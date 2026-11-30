@@ -1,11 +1,7 @@
 # Media management commands
 
 Command-line tools for ingesting, transcoding and tidying up personal media
-libraries — audiobooks, music, movies, comics and image galleries. Every one that
-renames files follows the same "never clobber, never lose a file" rules,
-described under [File safety](docs/file-safety.md). What they print, and the `-v` and
-`-q` that set how much, is described under
-[What a run prints](docs/output.md).
+libraries — audiobooks, music, movies, comics and image galleries.
 
 Each is an installed command. From a checkout, `pip install .` puts all twenty-three
 on your PATH. The per-machine files — the `data/` tables, the `logs/` logs —
@@ -16,7 +12,7 @@ points.
 
 ## At a glance
 
-Each command has a page of its own under [`docs/commands/`](docs/commands/), laid
+Each command has a page of its own, laid
 out the same way: what it does and its usage line, an *at a glance* table (what it
 takes and writes, whether it changes the input, what a rerun does, whether it
 reaches the network), then the details, and at the foot the shared rules that
@@ -76,6 +72,12 @@ what the commands do and the rules they all follow, and name a flag only where i
 changes what a command does.
 `cue-to-chapters` is the one exception: it takes two file names and no options,
 so any argument list but those two prints its usage and fails.
+
+Every one that
+renames files follows the same "never clobber, never lose a file" rules,
+described under [File safety](docs/file-safety.md). What they print, and the `-v` and
+`-q` that set how much, is described under
+[What a run prints](docs/output.md).
 
 Every option has both forms: `-j 8` and `--jobs 8` (or `--jobs=8`) are the same
 option. Abbreviations are not accepted — `--job` is not `--jobs` — so a new
