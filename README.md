@@ -109,10 +109,12 @@ network connection — rather than leaving most of it idle while one part works:
 
 A smaller machine runs them too — just with the CPU roads and less overlap.
 
-> **Platform:** these target **Linux**. **macOS** is untested (see
-> [Running on a Mac](docs/requirements.md#running-on-a-mac)). On a Windows
-> machine **WSL2** is the way to run them; native Windows is experimental, as
-> the commands that drive the media tools expect a POSIX host.
+> **Platform:** these target **Linux**. **macOS** support is aspirational and
+> untested (see [Running on a Mac](docs/requirements.md#running-on-a-mac)).
+> Its CI job only runs when started by hand, because GitHub's hosted macOS
+> runners are often unavailable and the job gets cancelled while waiting for
+> one. On a Windows machine **WSL2** is the way to run them; native Windows is
+> experimental, as the commands that drive the media tools expect a POSIX host.
 
 ## Requirements
 

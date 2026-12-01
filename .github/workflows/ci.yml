@@ -174,8 +174,13 @@ jobs:
   # the job that would notice a REGRESSION in that fallback is one where the
   # modern flag is what gets used, so both spellings want a host - and this is
   # the one that has the old one to fall back FROM.
+  #
+  # Started by hand only (workflow_dispatch), never on a push or pull request:
+  # GitHub's hosted macOS runners are short of capacity, and a job that waits
+  # for one gets cancelled after 15 minutes without a runner ever picking it up.
+  # That turned the whole run red for a platform nobody here uses.
   macos:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     # Gating like the rest: a job that cannot fail is a job nobody reads.
     # This is also the job with a clock worth bounding: its first run spent 47
