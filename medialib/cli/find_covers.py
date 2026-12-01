@@ -237,16 +237,6 @@ def album_cover(folder: str) -> str:
     return ""
 
 
-def image_named(folder: str, stem: str) -> str:
-    """An image in ``folder`` called ``stem`` with any image extension, or
-    ""."""
-    wanted = shell_lower(stem)
-    for name in _images(folder):
-        if shell_lower(_stem(name)) == wanted:
-            return os.path.join(folder, name)
-    return ""
-
-
 def is_track_name(name: str) -> bool:
     """Whether ``name`` opens with a track number, the way a ripped CD's
     tracks are named."""
@@ -386,9 +376,13 @@ class Run:
         """Whether the album in ``folder`` is looked for: whether it lacks a
         cover image - what its tracks carry is not asked."""
         shown = self.label_of_album(folder, len(tracks))
-        if image_named(self.copy_of(folder), ALBUM_COVER_STEM):
+        done = album_cover(self.copy_of(folder))
+        if not done and all(self.output_cover(t) for t in tracks):
+            done = "a cover for every track"
+        if done:
             self.tally.done_before += 1
-            runlog.detail("    %s: in the output already" % shown)
+            runlog.detail("    %s: in the output already (%s)"
+                          % (shown, os.path.basename(done)))
             return False
         if not ignore_folder_covers:
             beside = album_cover(os.path.join(self.input_dir, folder))
@@ -405,6 +399,31 @@ class Run:
                                  _shown(size)))
         self.albums[folder] = tracks
         return True
+
+    def output_cover(self, relative: str) -> str:
+        """What in the output already gives the file ``relative`` a cover,
+        whichever way it was written, or "": a cover image in its folder
+        there, an image named after it, or a copy of it - in any audio
+        format - that carries one."""
+        folder = self.copy_of(os.path.dirname(relative))
+        found = album_cover(folder)
+        if found:
+            return found
+        stem = shell_lower(_stem(relative))
+        try:
+            names = sorted(os.listdir(folder), key=version_key)
+        except OSError:
+            return ""
+        for name in names:
+            if shell_lower(_stem(name)) != stem:
+                continue
+            path = os.path.join(folder, name)
+            suffix = _suffix(name)
+            if suffix in _IMAGE_SUFFIXES or (
+                    suffix in _AUDIO_SUFFIXES and os.path.isfile(path)
+                    and onlinecover.has_embedded_cover(path)):
+                return path
+        return ""
 
     def below_minimum(self, source: str) -> str:
         """Why ``source`` is too short or too small to be looked for, or "".
@@ -426,22 +445,18 @@ class Run:
     def wanted(self, relative: str, ignore_folder_covers: bool) -> bool:
         """Whether ``relative`` is looked for, counting why not where not."""
         source = os.path.join(self.input_dir, relative)
-        if self.sidecar:
-            if image_named(self.copy_of(os.path.dirname(relative)),
-                           _stem(relative)):
-                self.tally.done_before += 1
-                runlog.detail("    %s: in the output already" % relative)
-                return False
-        else:
-            if not relative.lower().endswith(mutagentags.COVER_SUFFIXES):
-                self.tally.cannot_carry += 1
-                runlog.detail("    %s: a %s cannot carry a cover"
-                              % (relative, _suffix(relative)))
-                return False
-            if os.path.exists(self.copy_of(relative)):
-                self.tally.done_before += 1
-                runlog.detail("    %s: in the output already" % relative)
-                return False
+        done = self.output_cover(relative)
+        if done:
+            self.tally.done_before += 1
+            runlog.detail("    %s: in the output already (%s)"
+                          % (relative, os.path.basename(done)))
+            return False
+        if (not self.sidecar
+                and not relative.lower().endswith(mutagentags.COVER_SUFFIXES)):
+            self.tally.cannot_carry += 1
+            runlog.detail("    %s: a %s cannot carry a cover"
+                          % (relative, _suffix(relative)))
+            return False
         why = self.below_minimum(source)
         if why:
             self.tally.below_minimum += 1
