@@ -91,11 +91,42 @@ class TestWanted:
         assert run.tally.own_cover == 1
 
     def test_what_an_earlier_run_wrote_is_not_looked_for_again(
-            self, tmp_path, no_embedded):
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(onlinecover, "has_embedded_cover",
+                            lambda path: os.sep + "out" + os.sep in path)
         _touch(tmp_path, "in/track.mp3", "out/track.mp3")
         run = _run(tmp_path)
         assert not run.wanted("track.mp3", True)
         assert run.tally.done_before == 1
+
+    def test_a_copy_in_the_output_without_a_cover_does_not_count(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/track.mp3", "out/track.mp3")
+        assert _run(tmp_path).wanted("track.mp3", True)
+
+    def test_a_copy_in_another_format_with_a_cover_counts(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(onlinecover, "has_embedded_cover",
+                            lambda path: os.sep + "out" + os.sep in path)
+        _touch(tmp_path, "in/Book/Book.mp3", "out/Book/Book.m4b")
+        run = _run(tmp_path)
+        assert not run.wanted(os.path.join("Book", "Book.mp3"), True)
+        assert run.tally.done_before == 1
+
+    @pytest.mark.parametrize("image", ["track.png", "folder.jpg"])
+    def test_an_image_in_the_output_counts_without_s(
+            self, tmp_path, no_embedded, image):
+        _touch(tmp_path, "in/a/track.mp3", "out/a/" + image)
+        run = _run(tmp_path)
+        assert not run.wanted(os.path.join("a", "track.mp3"), True)
+        assert run.tally.done_before == 1
+
+    def test_one_in_the_output_is_not_counted_as_unable_to_carry(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/track.wav", "out/track.jpg")
+        run = _run(tmp_path)
+        assert not run.wanted("track.wav", True)
+        assert (run.tally.done_before, run.tally.cannot_carry) == (1, 0)
 
     @pytest.mark.parametrize("name", ["track.wav", "track.ape", "track.mka"])
     def test_a_format_that_cannot_carry_one_is_not_looked_for(
@@ -494,6 +525,28 @@ class TestAlbums:
         assert self._plan(run) == []
         assert run.tally.done_before == 1
 
+    def test_an_album_whose_tracks_were_each_done_before_is_not_looked_for(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/Album/01.mp3", "in/Album/02.mp3",
+               "out/Album/01.jpg", "out/Album/02.jpg")
+        run = _run(tmp_path)
+        assert self._plan(run) == []
+        assert run.tally.done_before == 1
+
+    def test_an_album_with_only_some_tracks_done_is_looked_for(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/Album/01.mp3", "in/Album/02.mp3",
+               "out/Album/01.jpg")
+        assert self._plan(_run(tmp_path)) == ["Album"]
+
+    def test_per_track_skips_the_tracks_of_an_album_written_before(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/Album/01.mp3", "in/Album/02.mp3",
+               "out/Album/folder.jpg")
+        run = _run(tmp_path, per_track=True)
+        assert self._plan(run) == []
+        assert run.tally.done_before == 2
+
     def test_a_small_album_cover_is_looked_past(self, tmp_path, no_embedded,
                                                 monkeypatch):
         monkeypatch.setattr(find_covers, "image_size", lambda _p: (200, 200))
@@ -560,10 +613,12 @@ class TestSidecarWanted:
         assert not run.wanted(os.path.join("a", "track.mp3"), True)
         assert run.tally.done_before == 1
 
-    def test_an_embedded_copy_from_before_does_not_count(self, tmp_path,
-                                                         no_embedded):
+    def test_an_embedded_copy_from_before_counts(self, tmp_path,
+                                                 monkeypatch):
+        monkeypatch.setattr(onlinecover, "has_embedded_cover",
+                            lambda path: os.sep + "out" + os.sep in path)
         _touch(tmp_path, "in/track.mp3", "out/track.mp3")
-        assert _run(tmp_path, sidecar=True).wanted("track.mp3", True)
+        assert not _run(tmp_path, sidecar=True).wanted("track.mp3", True)
 
 
 def test_an_mp3_takes_its_cover_in_an_id3_frame(tmp_path):

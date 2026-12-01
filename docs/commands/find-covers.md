@@ -12,7 +12,7 @@ is moved back.
 | **Takes** | one folder of audio files, read at every depth |
 | **Writes** | at the same relative path under `<outputDir>`: a `folder.jpg` for each album a cover was found for; for any other file, a copy with the cover embedded, or under `-s` an image named after the file |
 | **Input** | nothing is changed |
-| **Reruns** | an album or file whose cover is already in `<outputDir>` is skipped, so a rerun picks up where the last one stopped |
+| **Reruns** | an album or file whose cover is already in `<outputDir>` is skipped, whichever way it got there (see [Reruns](#reruns)), so a rerun picks up where the last one stopped |
 | **Network** | the cover catalogues (`coverSearch`), and under `-A` the language model's server |
 
 ## Albums
@@ -116,6 +116,23 @@ it could not be written, there is nothing for that album or file.
 
 The run ends with what no cover was found for, and a tally of what was looked
 for and what was skipped.
+
+## Reruns
+
+Before anything is looked for, `<outputDir>` is checked for a cover it
+already has, whichever way an earlier run (with or without `-s` or `-t`), or
+anything else, put it there. A file is skipped when, in its folder under
+`<outputDir>`:
+
+- there is an image named as a cover (`folder.jpg`, `cover.png`, ...);
+- there is an image named after it (`track.jpg`);
+- there is a copy of it, in any audio format (`Book.m4b` for `Book.mp3`),
+  that carries a cover. A copy without one does not count, and is replaced
+  if a cover is found.
+
+An album is skipped when its folder under `<outputDir>` holds an image named
+as a cover, or when every one of its tracks would be skipped by the rules
+above.
 
 ---
 
