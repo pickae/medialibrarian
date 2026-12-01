@@ -10,6 +10,11 @@ default - and commentary tracks are extracted and transcribed, and finally
 every film's main movie is remuxed once into an improved copy with the original
 kept beside it as "<name> - old.mkv".
 
+A main movie that is not Matroska is written into Matroska by that same remux,
+so it is copied once rather than twice, and the phases before it work on it as
+it arrived; its original is kept under its own extension ("<name> - old.mp4").
+Every other video is muxed into Matroska once the layout is done.
+
 The improvement is the interesting half, and it is one mkvmerge call: each
 lossless track that was converted swaps for its conversion in place, excessive audio
 and image-subtitle tracks are dropped, at most one surround tier survives per
@@ -46,6 +51,7 @@ from medialib.lib import (
     languages,
     llmroster,
     objectaudio,
+    pendingedits,
     plexnames,
     ramscratch,
     runlog,
@@ -131,7 +137,8 @@ USAGE_TAIL = """
     ------
     A full ingest runs all but backups (and extras-chapters without -A), one
     level below each folder given, and remuxes each film once into an
-    improved copy, keeping the original as "<name> - old.mkv". -O runs them
+    improved copy, keeping the original as "<name> - old.mkv". A film that
+    is not Matroska is written into it by that same remux. -O runs them
     one at a time over the whole tree.
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           remuxes into Matroska, gives each film a folder, sorts the
@@ -715,6 +722,49 @@ class Track:
         return self.audio_role == "description"
 
 
+# mkvmerge's name for a codec, as the Matroska codec id it writes it under:
+# what a file that is not Matroska yet reports in place of the id. Matched on
+# the start of the name, the longest first, so "E-AC-3" is not taken for
+# "AC-3" and "TrueHD Atmos" is still TrueHD.
+CODEC_IDS = {
+    "AVC/H.264": "V_MPEG4/ISO/AVC",
+    "HEVC/H.265": "V_MPEGH/ISO/HEVC",
+    "AV1": "V_AV1",
+    "VP8": "V_VP8",
+    "VP9": "V_VP9",
+    "MPEG-1/2": "V_MPEG2",
+    "MPEG-4p2": "V_MPEG4/ISO/ASP",
+    "AAC": "A_AAC",
+    "AC-3": "A_AC3",
+    "E-AC-3": "A_EAC3",
+    "DTS": "A_DTS",
+    "TrueHD": "A_TRUEHD",
+    "MLP": "A_MLP",
+    "FLAC": "A_FLAC",
+    "ALAC": "A_ALAC",
+    "PCM": "A_PCM/INT/LIT",
+    "MP3": "A_MPEG/L3",
+    "MP2": "A_MPEG/L2",
+    "Opus": "A_OPUS",
+    "Vorbis": "A_VORBIS",
+    "SubRip/SRT": "S_TEXT/UTF8",
+    "Timed Text": "S_TEXT/UTF8",
+    "WebVTT": "S_TEXT/WEBVTT",
+    "SubStationAlpha": "S_TEXT/ASS",
+    "VobSub": "S_VOBSUB",
+    "HDMV PGS": "S_HDMV/PGS",
+}
+
+
+def codec_id_for(name: str) -> str:
+    """The Matroska codec id mkvmerge writes a codec it names ``name`` under,
+    or ``name`` itself where it is none it is known to."""
+    for known in sorted(CODEC_IDS, key=len, reverse=True):
+        if name.startswith(known):
+            return CODEC_IDS[known]
+    return name or "null"
+
+
 def _identify(movie: str) -> list:
     """``mkvmerge -J``, read into tracks.
 
@@ -722,6 +772,11 @@ def _identify(movie: str) -> list:
     the exit is not checked: an unguarded non-zero there would abort the whole
     ingest mid-phase. A genuine parse failure yields no tracks, which every
     caller already treats as nothing to do.
+
+    A film that is not Matroska yet is read as the copy the improve remux
+    writes of it will read: the codec id mkvmerge gives each codec, every
+    track default and none forced, as mkvmerge writes them, and the edits
+    held for it (:mod:`pendingedits`) as though they had been written.
     """
     import json
     try:
@@ -732,11 +787,20 @@ def _identify(movie: str) -> list:
     if not isinstance(document, dict):
         return []
 
+    container = document.get("container")
+    matroska = not isinstance(container, dict) or \
+        container.get("type") in (None, "Matroska")
     tracks = []
     for entry in document.get("tracks") or []:
         if not isinstance(entry, dict):
             continue
         properties = entry.get("properties") or {}
+        if not matroska:
+            properties = dict(properties)
+            properties.setdefault("codec_id",
+                                  codec_id_for(_as_text(entry.get("codec"))))
+            properties.setdefault("default_track", True)
+            properties.setdefault("forced_track", False)
         tracks.append(Track(
             id=_as_text(entry.get("id")),
             type=_as_text(entry.get("type")),
@@ -754,7 +818,30 @@ def _identify(movie: str) -> list:
             hearing_impaired=_as_text(
                 properties.get("flag_hearing_impaired")),
             frames=_as_text(properties.get("tag_number_of_frames") or "")))
+    if not matroska:
+        for position, fields in pendingedits.track_edits(movie).items():
+            if 0 < position <= len(tracks):
+                for field, value in fields.items():
+                    setattr(tracks[position - 1], field, value)
     return tracks
+
+
+def propedit_tracks(movie: str, arguments: list) -> str:
+    """mkvpropedit's track ``arguments`` made on ``movie``: "" when they
+    were, its complaint when not. A film not Matroska yet has them held for
+    the improve remux to write into its copy (:mod:`pendingedits`)."""
+    if pendingedits.is_not_matroska(movie) \
+            and pendingedits.hold_track_edits(movie, arguments):
+        return ""
+    return _run_capture(["mkvpropedit", movie] + arguments)
+
+
+def needs_matroska_copy(movie: str) -> bool:
+    """Whether the improve remux's copy of ``movie`` is its first Matroska
+    ``.mkv``: a film that is not Matroska, or one that is under another
+    name (a WebM)."""
+    return _is_matroska(movie) is False \
+        or not movie.lower().endswith(".mkv")
 
 
 def _as_text(value) -> str:
@@ -835,10 +922,11 @@ def cleanup(root: str) -> None:
             if extension in junk or name in SAMPLE_NAMES:
                 _remove(path)
                 continue
-            # The sample clips are not always NAMED sample: an .mkv this small
-            # holds seconds of video, so it is one of those rather than a movie,
+            # The sample clips are not always NAMED sample: a video this small
+            # holds seconds of it, so it is one of those rather than a movie,
             # whatever it is called.
-            if name.endswith(".mkv") and _size_of(path) < MIN_MOVIE_BYTES:
+            if plexnames.is_video_name(name) \
+                    and _size_of(path) < MIN_MOVIE_BYTES:
                 _remove(path)
 
     for parent, dirs, _names in os.walk(root):
@@ -882,10 +970,10 @@ def movies_into_subfolders(root: str) -> None:
     """
     for name in sorted(_names_in(root)):
         path = os.path.join(root, name)
-        if not (os.path.isfile(path) and name.endswith(".mkv")):
+        if not (os.path.isfile(path) and plexnames.is_video_name(name)):
             continue
         folder = os.path.join(root, plexnames.folder_for(
-            os.path.splitext(name)[0]))
+            plexnames.video_stem(name)))
         target = os.path.join(folder, name)
         if os.path.exists(target):
             continue
@@ -932,9 +1020,9 @@ def rename_movies(root: str, fragments_file: str, skips) -> int:
     renamed = 0
     for movie in _movies_one_level_down(root):
         directory = os.path.dirname(movie)
-        base = os.path.splitext(os.path.basename(movie))[0]
+        base, extension = os.path.splitext(os.path.basename(movie))
         new_base = rename(base, fragments_file)
-        new_movie = os.path.join(directory, new_base + ".mkv")
+        new_movie = os.path.join(directory, new_base + extension)
 
         if new_movie != movie:
             if safety.would_hide(new_movie) or os.path.exists(new_movie):
@@ -997,21 +1085,26 @@ def conform_movie_names(root: str, skips) -> int:
         if not tag or not plexnames.year_of(base):
             continue
         for name in sorted(_names_in(folder)):
-            if not fnmatch.fnmatchcase(name, "*mkv"):
+            if not (fnmatch.fnmatchcase(name, "*mkv")
+                    or plexnames.is_video_name(name)):
                 continue
             path = os.path.join(folder, name)
             if not os.path.isfile(path) or plexnames.is_kept_copy(name):
                 continue
-            stem = name[:-4] if name.endswith(".mkv") else name[:-3]
+            if plexnames.is_video_name(name):
+                stem, extension = os.path.splitext(name)
+            else:
+                stem, extension = name[:-3], ".mkv"
             target, _unfixable = plexnames.conform_to_folder(base, tag, stem)
-            if not target or target + ".mkv" == name:
+            if not target or target + extension == name:
                 continue
             if not safety.safe_rename(
-                    path, os.path.join(folder, target + ".mkv"), skips):
+                    path, os.path.join(folder, target + extension), skips):
                 continue
             conformed += 1
             log("Conformed the movie's name to its folder's: ./"
-                + os.path.relpath(os.path.join(folder, target + ".mkv"), root))
+                + os.path.relpath(os.path.join(folder, target + extension),
+                                  root))
             _follow_sidecars(folder, stem, target, skips)
     return conformed
 
@@ -1025,7 +1118,7 @@ def _follow_sidecars(folder: str, old_stem: str, new_stem: str, skips) -> None:
     them.
     """
     for entry in sorted(_names_in(folder)):
-        if fnmatch.fnmatchcase(entry, "*mkv"):
+        if fnmatch.fnmatchcase(entry, "*mkv") or plexnames.is_video_name(entry):
             continue
         if not (entry.startswith(old_stem + " ")
                 or entry.startswith(old_stem + ".")
@@ -1062,7 +1155,7 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
     models_checked = models is not None
     for folder in _folders_below(root, min_depth=2):
         parent = os.path.dirname(folder)
-        if not any(enums.lower_extension_of(name) == "mkv"
+        if not any(plexnames.is_video_name(name)
                    and os.path.isfile(os.path.join(parent, name))
                    for name in _names_in(parent)):
             continue
@@ -1130,14 +1223,22 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
             _rename_quiet(os.path.join(folder, name), destination)
 
 
-def mkv_mux(root: str) -> None:
+def mkv_mux(root: str, leave=()) -> None:
     """``mkvMux``: every non-Matroska video remuxed into one.
 
     What makes a video non-Matroska is its first bytes, not its extension, so a
     file already named ".mkv" is read too: an MP4 shipped under that name would
     otherwise skip this pass and fail every mkvtoolnix call after it.
+
+    ``leave`` are the videos the improve remux is going to write into Matroska
+    anyway, as part of the one copy it makes: muxing them here as well would
+    write each of them out twice.
     """
+    left = {os.path.normpath(path) for path in leave}
     for path in _files_below(root, matches=_could_need_mux):
+        # A kept original is the film as it arrived, whatever it arrived as.
+        if os.path.normpath(path) in left or plexnames.is_kept_copy(path):
+            continue
         matroska = _is_matroska(path)
         if matroska:
             continue
@@ -1210,7 +1311,8 @@ def _is_matroska(path: str) -> bool | None:
         return None
 
 
-def update_tags(root: str, roles: bool = True, original_of=None) -> None:
+def update_tags(root: str, roles: bool = True, original_of=None,
+                remux_ahead: bool = False) -> None:
     """``updateTags``: the mkv title and every track's flags, refreshed from the
     track layout in ONE mkvpropedit call per file.
 
@@ -1220,6 +1322,10 @@ def update_tags(root: str, roles: bool = True, original_of=None) -> None:
     same call (:func:`_measured_role_edits`). ``original_of`` answers a film's
     original language for its path, "" when unknown, and the original flags
     are put right from it too; without it they are left alone.
+
+    ``remux_ahead`` is a run whose improve remux is still to come: a film that
+    is not Matroska yet is then one it will write into Matroska, and tag
+    there (:func:`refresh_tags`), rather than one to warn about.
     """
     for movie in _files_below(root, matches=lambda name:
                               name.endswith("mkv")):
@@ -1232,45 +1338,57 @@ def update_tags(root: str, roles: bool = True, original_of=None) -> None:
         # Said plainly, because mkvpropedit's own answer for one of these is
         # "not a Matroska file or it could not be found".
         if not _is_matroska(movie):
-            log("WARNING: not a Matroska file despite its name, tags left "
-                "alone: ./" + os.path.relpath(movie, root))
+            if remux_ahead:
+                runlog.detail("Not Matroska yet, tagged once the improve "
+                              "remux has written it: ./"
+                              + os.path.relpath(movie, root))
+            else:
+                log("WARNING: not a Matroska file despite its name, tags "
+                    "left alone: ./" + os.path.relpath(movie, root))
             continue
 
         log("Tagging tracks: ./" + os.path.relpath(movie, root))
+        refresh_tags(movie, roles, original_of)
 
-        # Remembered so that adjusting the tags does not count as editing the
-        # file.
+
+def refresh_tags(movie: str, roles: bool = True, original_of=None) -> None:
+    """:func:`update_tags` for ONE Matroska film: its title, its video track's
+    name and its tracks' flags, in place. A film that was not yet Matroska when
+    the tags were refreshed is given this once the improve remux has written
+    it into Matroska."""
+    # Remembered so that adjusting the tags does not count as editing the
+    # file.
+    try:
+        original = os.stat(movie).st_mtime
+    except OSError:
+        original = None
+
+    title = os.path.splitext(os.path.basename(movie))[0]
+    # Done before reading the track info, so the names read back reflect the
+    # freshly written video-track name.
+    if _run(["mkvpropedit", movie, "--edit", "info", "--set",
+             "title=" + title, "--edit", "track:v1", "--set",
+             "name=" + title]) >= 2:
+        log("WARNING: mkvpropedit could not set title/video-track name: "
+            + movie)
+    filmrecord.forget(movie)
+
+    tracks = _identify(movie)
+    edits = _measured_role_edits(movie, tracks) if roles else {}
+    arguments = _tag_arguments(
+        tracks, edits, original_of(movie) if original_of else "")
+    if arguments:
+        failure = _run_capture(["mkvpropedit", movie] + arguments)
+        if failure:
+            log("WARNING: mkvpropedit could not apply all track flags: %s "
+                ":: %s" % (movie, failure.replace("\n", " | ")))
+
+    filmrecord.forget(movie)
+    if original is not None:
         try:
-            original = os.stat(movie).st_mtime
+            os.utime(movie, (original, original))
         except OSError:
-            original = None
-
-        title = os.path.splitext(os.path.basename(movie))[0]
-        # Done before reading the track info, so the names read back reflect the
-        # freshly written video-track name.
-        if _run(["mkvpropedit", movie, "--edit", "info", "--set",
-                 "title=" + title, "--edit", "track:v1", "--set",
-                 "name=" + title]) >= 2:
-            log("WARNING: mkvpropedit could not set title/video-track name: "
-                + movie)
-        filmrecord.forget(movie)
-
-        tracks = _identify(movie)
-        edits = _measured_role_edits(movie, tracks) if roles else {}
-        arguments = _tag_arguments(
-            tracks, edits, original_of(movie) if original_of else "")
-        if arguments:
-            failure = _run_capture(["mkvpropedit", movie] + arguments)
-            if failure:
-                log("WARNING: mkvpropedit could not apply all track flags: %s "
-                    ":: %s" % (movie, failure.replace("\n", " | ")))
-
-        filmrecord.forget(movie)
-        if original is not None:
-            try:
-                os.utime(movie, (original, original))
-            except OSError:
-                pass
+            pass
 
 
 def update_roles(root: str) -> int:
@@ -2320,8 +2438,8 @@ def _files_below(root: str, matches=None, min_depth: int = 1) -> list:
 
 
 def _movies_one_level_down(root: str) -> list:
-    """``find -maxdepth 2 -mindepth 2 -name '*.mkv'``: the films in the folders
-    directly below the library root."""
+    """The films in the folders directly below the library root: their
+    videos, Matroska or not yet."""
     found = []
     for name in sorted(_names_in(root)):
         folder = os.path.join(root, name)
@@ -2329,7 +2447,7 @@ def _movies_one_level_down(root: str) -> list:
             continue
         for entry in sorted(_names_in(folder)):
             path = os.path.join(folder, entry)
-            if entry.endswith(".mkv") and os.path.isfile(path):
+            if plexnames.is_video_name(entry) and os.path.isfile(path):
                 found.append(path)
     return found
 

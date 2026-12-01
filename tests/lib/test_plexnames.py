@@ -270,6 +270,23 @@ class TestTheKeptCopy:
     def test_the_film_a_copy_was_kept_of(self, name, stem):
         assert plexnames.kept_copy_stem(name) == stem
 
+    @pytest.mark.parametrize("name,stem", [
+        ("The Movie (1999) - old.mp4", "The Movie (1999)"),
+        ("The Movie (1999) - OLD.AVI", "The Movie (1999)"),
+        ("The Movie (1999) - old.en.srt", "")])
+    def test_an_original_that_was_not_matroska_keeps_its_extension(
+            self, name, stem):
+        """The improve remux writes an MP4 straight into Matroska, and keeps
+        the MP4 as it was - under its own extension."""
+        assert plexnames.kept_copy_stem(name) == stem
+        assert plexnames.is_kept_copy(name) is bool(stem)
+
+    @pytest.mark.parametrize("movie,old", [
+        ("/f/The Movie (1999).mkv", "/f/The Movie (1999) - old.mkv"),
+        ("/f/The Movie (1999).MP4", "/f/The Movie (1999) - old.mp4")])
+    def test_the_name_a_copy_is_kept_under(self, movie, old):
+        assert plexnames.old_name_for(movie) == old
+
     def test_a_kept_copy_is_never_renamed_for_jellyfin(self, monkeypatch):
         monkeypatch.setenv("mediaServerNaming", "jellyfin")
         tag = "[imdbid-tt0000001]"
@@ -1379,3 +1396,33 @@ class TestACommentaryTitledByItsName:
         cut = plexnames.crop_commentary(wanted, tail)
         assert cut.startswith(wanted + ".2 Commentary") and cut.endswith(".en.srt")
         assert plexnames.fits_name(cut)
+
+
+class TestAFilmNotMatroskaYet:
+    """A main movie stays the video it arrived as until the improve remux
+    writes it into Matroska, and is a film to every phase before that."""
+
+    @pytest.mark.parametrize("name", [
+        "The Movie (1999).mkv", "The Movie (1999).mp4",
+        "The Movie (1999).M4V", "The Movie (1999).webm"])
+    def test_it_is_a_movie_file(self, name):
+        assert plexnames.is_movie_file(name) is True
+
+    @pytest.mark.parametrize("name", [
+        "The Movie (1999).en.srt", "The Movie (1999) - old.mp4",
+        "The Movie (1999).nfo"])
+    def test_and_its_sidecars_and_kept_copy_are_not(self, name):
+        assert plexnames.is_movie_file(name) is False
+
+    def test_its_stem_takes_the_extension_off_whatever_its_length(self):
+        assert plexnames.video_stem("The Movie (1999).webm") == \
+            "The Movie (1999)"
+        assert plexnames.video_stem("The Movie (1999).en.srt") == \
+            "The Movie (1999).en.srt"
+
+    def test_its_subtitles_follow_it_through_a_retag(self):
+        tag = "[imdbid-tt0000001]"
+        assert plexnames.id_tag_renames(
+            tag, ["The Movie (1999).webm", "The Movie (1999).en.srt"]) == [
+            ("The Movie (1999).en.srt", "The Movie (1999) %s.en.srt" % tag),
+            ("The Movie (1999).webm", "The Movie (1999) %s.webm" % tag)]

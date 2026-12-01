@@ -45,6 +45,7 @@ from typing import NamedTuple
 
 from medialib.lib import (
     filmrecord,
+    pendingedits,
     plexnames,
     politepacing,
     runlog,
@@ -469,8 +470,12 @@ def write_chapters(movie: str, chapter_set: ChapterSet) -> bool:
     and say whether the film now has them.
 
     mkvpropedit exits 1 for warnings with the edit made, and 2 when it could
-    not make it.
+    not make it. A film not Matroska yet has them held for the improve remux
+    to write into its copy (:mod:`pendingedits`).
     """
+    if pendingedits.is_not_matroska(movie):
+        pendingedits.hold_chapters(movie, chapters_xml(chapter_set))
+        return True
     handle, path = tempfile.mkstemp(suffix=".xml", prefix="chapters-")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:

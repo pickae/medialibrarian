@@ -281,3 +281,36 @@ class TestTaggingTheKeptOriginal:
         im.update_tags(str(tmp_path))
         assert [os.path.basename(argv[1]) for argv in calls] == [
             "A Film (2020).mkv"]
+
+
+class TestWhatIsLeftForTheImproveRemux:
+    """A main movie the improve remux writes into Matroska anyway is left as
+    it is: muxed here as well, it would be copied out whole twice."""
+
+    def test_a_film_left_to_the_remux_is_not_muxed(self, muxer):
+        path = muxer.film("A Film (2020).mp4", MP4)
+        im.mkv_mux(muxer.root, leave=[path])
+        assert muxer.calls == []
+        assert muxer.names() == ["A Film (2020).mp4"]
+
+    def test_the_rest_still_is(self, muxer):
+        path = muxer.film("A Film (2020).mp4", MP4)
+        extra = os.path.join(muxer.root, "A Film (2020)", "Featurettes",
+                             "Making Of.mp4")
+        _write(extra, MP4)
+        im.mkv_mux(muxer.root, leave=[path])
+        assert [argv[-1] for argv in muxer.calls] == [extra]
+
+
+class TestTaggingAheadOfTheRemux:
+    """Before the improve remux a main movie may not be Matroska yet; that is
+    the remux's to put right, and no cause for a warning."""
+
+    def test_it_is_skipped_without_a_warning(self, monkeypatch, tmp_path,
+                                             capsys):
+        calls = []
+        monkeypatch.setattr(im, "_run", lambda argv: calls.append(argv) or 0)
+        _write(str(tmp_path / "A Film (2020)" / "A Film (2020).mkv"), MP4)
+        im.update_tags(str(tmp_path), remux_ahead=True)
+        assert calls == []
+        assert "WARNING" not in capsys.readouterr().err
