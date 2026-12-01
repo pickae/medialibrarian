@@ -479,6 +479,39 @@ class TestAlbums:
             str(tmp_path), ["Z.mp3", "A.mp3"],
             probe=lambda path: tags[os.path.basename(path)]) is expected
 
+    @pytest.mark.parametrize("first,last,whole", [
+        ((4200.0, 0), (4500.0, 0), True),     # two CD-long volumes
+        ((900.0, 12), (800.0, 9), True),      # each chaptered
+        ((240.0, 0), (2700.0, 0), False),     # one long closing track
+        ((240.0, 0), (300.0, 2), False),      # a chapter or two is no whole
+        ((0.0, 0), (0.0, 0), False)])         # nothing could be read
+    def test_tracks_too_whole_to_be_tracks(self, tmp_path, first, last, whole):
+        shape = {"01 One.m4b": first, "09 Nine.m4b": last}
+        why = find_covers.whole_of_its_own(
+            str(tmp_path), ["09 Nine.m4b", "05 Five.m4b", "01 One.m4b"],
+            measure=lambda path: shape[os.path.basename(path)])
+        assert bool(why) is whole
+
+    def test_a_series_of_wholes_is_looked_for_file_by_file(
+            self, tmp_path, monkeypatch, no_embedded):
+        monkeypatch.setattr(find_covers, "length_and_chapters",
+                            lambda _p: (4500.0, 14))
+        _touch(tmp_path, "in/Series/01 One.m4b", "in/Series/02 Two.m4b")
+        run = _run(tmp_path)
+        assert self._plan(run) == [os.path.join("Series", "01 One.m4b"),
+                                   os.path.join("Series", "02 Two.m4b")]
+        assert run.albums == {}
+
+    def test_length_and_chapters_reads_ffprobe(self, monkeypatch):
+        class Done:
+            stdout = (b'{"chapters": [{}, {}, {}],'
+                      b' "format": {"duration": "4321.5"}}')
+        monkeypatch.setattr(find_covers.subprocess, "run",
+                            lambda *_a, **_k: Done())
+        assert find_covers.length_and_chapters("x.m4b") == (4321.5, 3)
+        Done.stdout = b"not json"
+        assert find_covers.length_and_chapters("x.m4b") == (0.0, 0)
+
     @pytest.fixture
     def embedded(self, monkeypatch):
         monkeypatch.setattr(onlinecover, "has_embedded_cover",
