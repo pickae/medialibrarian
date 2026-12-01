@@ -24,6 +24,13 @@ Where the names carry no numbers, the first and last track tagged with a track
 number and the same album make it one too. A name opening with a four-digit
 year (`2019-05-01 Episode`) is no track number.
 
+Files too long or too chaptered to be tracks make no album, whatever their
+names say: when the first and the last file each run over **40 minutes**, or
+each hold **3 chapters or more**, the folder is a series whose every file is a
+whole of its own — a volume ripped a CD to a file — and each is looked for by
+itself. Both ends are asked, so one long closing track leaves an album an
+album; a length or chapter count that cannot be read counts as neither.
+
 An album is looked for **once**, by its folder's name and its tracks' tags,
 and what is found is written as one image for the whole folder:
 `folder.jpg`, or `folder.png` when a PNG is what was found. Nothing is

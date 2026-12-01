@@ -9,6 +9,9 @@ A folder of numbered tracks, the way a CD is ripped, is an album: it is looked
 for once, by its folder's name and its tracks' tags, and what is found is
 written as one folder.jpg (or .png) for the whole folder. It is left alone when
 it holds a cover-named image already - what its tracks carry does not count.
+Tracks too whole to be tracks make no album, however they are named: when the
+first and the last each run over 40 minutes, or each hold 3 chapters or more,
+the folder is a series of such wholes, and each file is looked for by itself.
 Under -t its tracks are looked for one by one, like any other file.
 
 Any other file that is the only audio in its folder is looked for as a book,
@@ -31,6 +34,7 @@ carry a cover is not looked for to embed one.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -129,6 +133,12 @@ ALBUM_COVER_STEM = "folder"
 
 # The fewest tracks a folder holds to be an album.
 ALBUM_MIN_TRACKS = 2
+
+# A file this long, or holding this many chapters, is no album's track but a
+# whole of its own - one volume of a series ripped a CD to a file, say - even
+# when it is named like one: "01 Volume One.m4b" at 70 minutes and 12 chapters.
+TRACK_MAX_MINUTES = 40
+TRACK_MAX_CHAPTERS = 3
 
 # The track number a ripped CD's track name opens with: "01 Title",
 # "1-03 Title", "CD2-04 Title", "Disc 1 - 05", "03. Title", "Track 07", "07".
@@ -265,6 +275,45 @@ def is_album(folder: str, names: list[str],
             and bool(last.get("track", "").strip()))
 
 
+def length_and_chapters(path: str) -> tuple[float, int]:
+    """``path``'s length in seconds and its chapter count; (0, 0) when ffprobe
+    will not say."""
+    try:
+        done = subprocess.run(
+            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+             "-show_chapters", "-of", "json", path],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL)
+    except OSError:
+        return 0.0, 0
+    try:
+        parsed = json.loads(done.stdout.decode("utf-8", "replace") or "{}")
+        seconds = float((parsed.get("format") or {}).get("duration") or 0)
+        return seconds, len(parsed.get("chapters") or [])
+    except (AttributeError, TypeError, ValueError):
+        return 0.0, 0
+
+
+def whole_of_its_own(folder: str, names: list[str],
+                     measure: Callable[[str], tuple[float, int]]
+                     | None = None) -> str:
+    """Why the files ``names`` in ``folder``, though they look like an
+    album's tracks, are each a whole of its own, or "": the first and the
+    last both longer than TRACK_MAX_MINUTES, or both holding
+    TRACK_MAX_CHAPTERS chapters or more. Both are asked, so one long closing
+    track leaves an album an album; what cannot be read holds them to
+    nothing."""
+    reader = measure or length_and_chapters
+    ordered = sorted(names, key=version_key)
+    ends = [reader(os.path.join(folder, os.path.basename(name)))
+            for name in (ordered[0], ordered[-1])]
+    if all(seconds > TRACK_MAX_MINUTES * 60 for seconds, _ in ends):
+        return "its tracks run over %d minutes each" % TRACK_MAX_MINUTES
+    if all(chapters >= TRACK_MAX_CHAPTERS for _, chapters in ends):
+        return "its tracks hold %d and %d chapters" % (ends[0][1], ends[1][1])
+    return ""
+
+
 def image_size(path: str) -> tuple[int, int]:
     """An image file's (width, height), or (0, 0) when it cannot be read."""
     try:
@@ -362,11 +411,15 @@ class Run:
         file by itself - counting why not where not."""
         looked: list[str] = []
         for folder, files in by_folder(relatives).items():
-            if not self.per_track and is_album(
-                    os.path.join(self.input_dir, folder), files):
-                if self.wanted_album(folder, files, ignore_folder_covers):
-                    looked.append(folder)
-                continue
+            path = os.path.join(self.input_dir, folder)
+            if not self.per_track and is_album(path, files):
+                why = whole_of_its_own(path, files)
+                if not why:
+                    if self.wanted_album(folder, files, ignore_folder_covers):
+                        looked.append(folder)
+                    continue
+                runlog.detail("    %s: no album, %s"
+                              % (self.label_of_album(folder, len(files)), why))
             looked.extend(relative for relative in files
                           if self.wanted(relative, ignore_folder_covers))
         return looked
