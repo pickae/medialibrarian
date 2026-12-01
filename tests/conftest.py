@@ -188,6 +188,27 @@ _STATE_KNOBS = (
 
 
 @pytest.fixture(autouse=True)
+def environment_put_back():
+    """The test process's environment as it was before the case, after it.
+
+    ``runcontext.settle`` writes what a run settles into ``os.environ`` too,
+    so the run's children are handed it - and a case that settles a value, or
+    runs a command in-process that does, leaves it there. ``runcontext.reset``
+    starts a fresh run but cannot take those back, so every later case in the
+    same worker would inherit them, and so would every command it starts with
+    a copy of ``os.environ``: a ``--dateafter`` nobody asked for, in whichever
+    case a shuffled order puts after the one that settled it.
+    """
+    before = dict(os.environ)
+    yield
+    for name in [name for name in os.environ if name not in before]:
+        del os.environ[name]
+    for name, value in before.items():
+        if os.environ.get(name) != value:
+            os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
 def length_checks_need_real_media(request, monkeypatch):
     """Outside the media tier, a command does not measure what it produced.
 
