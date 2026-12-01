@@ -109,7 +109,9 @@ USAGE_TAIL = """
     ------
     A full ingest runs all but backups (and extras-chapters and split
     without -A), and remuxes each episode once into an improved copy,
-    keeping the original as "<name> - old.mkv". -O runs them one at a time.
+    keeping the original as "<name> - old.mkv". An episode that is not
+    Matroska is written into it by that same remux. -O runs them one at a
+    time.
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           remuxes into Matroska, sorts the episodes into Season
                      folders, the specials into Season 00 and the extras into
@@ -246,15 +248,15 @@ def films_in(root: str, duration=None) -> list[str]:
 
 
 def _is_episode_video(name: str) -> bool:
-    return (enums.lower_extension_of(name) == "mkv"
+    return (plexnames.is_video_name(name)
             and not plexnames.is_kept_copy(name)
             and not seriesnames.is_inline_extra(name))
 
 
 def episode_files(root: str, say=None) -> list[str]:
     """Every episode file under ``root`` the per-file phases work through:
-    the Matroska videos of every show's seasons (and any loose in a show
-    folder), not the extras, not a kept or converted copy. One already
+    the videos of every show's seasons (and any loose in a show folder),
+    Matroska or not yet, not the extras, not a kept or converted copy. One already
     improved is skipped, and said so to ``say``."""
     from medialib.cli import ingest_movies_run as movierun
     found = []
@@ -714,7 +716,7 @@ def plan_renames(show_path: str, show: seriesidentify.Show,
 def _sidecar_renames(folder: str, names: list, stem: str, wanted: str,
                      own: str) -> list[Rename]:
     """The files that follow an episode's name: its subtitles and
-    transcripts (``<stem>.…``), its kept original (``<stem> - old.mkv``) and
+    transcripts (``<stem>.…``), its kept original (``<stem> - old.mkv``, or its own extension) and
     its own extras (``<stem>-deleted.mkv``)."""
     found = []
     for other in names:
@@ -722,7 +724,7 @@ def _sidecar_renames(folder: str, names: list, stem: str, wanted: str,
             continue
         rest = other[len(stem):]
         kept = rest.lower().startswith(
-            tuple(suffix.lower() for suffix in plexnames.OLD_SUFFIXES))
+            plexnames.KEPT_SUFFIXES)
         extra = rest.startswith("-") and seriesnames.is_inline_extra(other)
         if rest.startswith(".") or kept or extra:
             found.append(Rename(os.path.join(folder, other),

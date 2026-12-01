@@ -848,11 +848,13 @@ def _keep_download(file: str, srt: str, language_code: str, provider: Provider,
 def subtitle_movies(directory: str) -> list:
     """Every movie under the tree that gets subtitles of its own.
 
-    A movie is anything named ``*mkv`` (case-sensitively) anywhere under the
-    tree, and one is NOT a movie when a folder on its way down from the tree is
-    a bonus folder (:func:`plexnames.is_bonus_folder_name` - a whole folder
-    name, so "The Otherwise Quiet Town (2001)" is a film), nor when it is the "(old)" copy an
-    improved remux kept: its living sibling is getting these same subtitles.
+    A movie is anything named ``*mkv`` (case-sensitively), or a video the
+    improve remux has still to write into Matroska, anywhere under the tree,
+    and one is NOT a movie when a folder on its way down from the tree is a
+    bonus folder (:func:`plexnames.is_bonus_folder_name` - a whole folder
+    name, so "The Otherwise Quiet Town (2001)" is a film), nor when it is the
+    "(old)" copy an improved remux kept: its living sibling is getting these
+    same subtitles.
     """
     def spell(rel):
         # how a path under the start point is spelled: a bare "." writes
@@ -866,7 +868,9 @@ def subtitle_movies(directory: str) -> list:
 
     movies = []
     for entry in treewalk.entries_below(directory):
-        if not entry.name.endswith("mkv"):
+        if not (entry.name.endswith("mkv")
+                or (plexnames.is_video_name(entry.name)
+                    and not entry.name.lower().endswith("mkv"))):
             continue
         relative = os.path.relpath(entry.path, directory).replace(os.sep, "/")
         movie = spell(relative)

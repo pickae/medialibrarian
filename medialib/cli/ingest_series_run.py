@@ -365,19 +365,25 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 
 # --- the layout ------------------------------------------------------------------
 
-def _lay_out(state, root: str, omit: frozenset = frozenset()) -> set:
+def _lay_out(state, root: str, omit: frozenset = frozenset(),
+            remux_ahead: bool = False) -> set:
     """The layout phases: the junk gone, every video Matroska, each loose
     episode and season pack in its show's folder, every season in a
     ``Season NN``, the specials in ``Season 00``, the extras where the
     servers read them and the subtitles beside their episode. Answers the
-    files named as remuxes, before anything renames them."""
+    files named as remuxes, before anything renames them.
+
+    ``remux_ahead`` is the full ingest, whose improve remux writes each
+    episode into Matroska as part of the one copy it makes: the episodes are
+    left as they are, and only the rest is muxed, once the layout is done."""
     if "junk" in omit:
         log("Phase: cleaning up junk files - OMITTED (-o junk)")
     else:
         log("Phase: cleaning up junk files")
         movierules.cleanup(root)
-    log("Phase: muxing non-Matroska videos into Matroska")
-    movierules.mkv_mux(root)
+    if not remux_ahead:
+        log("Phase: muxing non-Matroska videos into Matroska")
+        movierules.mkv_mux(root)
     named = (convertphase.named_remuxes(root)
              if getattr(state, "convert_remuxes", False) else set())
     log("Phase: normalising file extensions to lower case")
@@ -395,6 +401,8 @@ def _lay_out(state, root: str, omit: frozenset = frozenset()) -> set:
     log("Phase: moving subtitles beside their episodes")
     for show in rules.shows_in(root):
         rules.subtitles_beside(show, state.skips)
+    if remux_ahead:
+        movierun.mux_all_but_main(state, root)
     return named
 
 
@@ -1222,7 +1230,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
 def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     omit: frozenset = state.omit_phases
     log("Starting ingest: " + root)
-    named_remuxes = _lay_out(state, root, omit)
+    named_remuxes = _lay_out(state, root, omit, remux_ahead=True)
 
     # Each show asked for now, so the remux keeps the language the show was
     # made in; the names are written only at the end.
@@ -1242,7 +1250,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     else:
         log("Phase: refreshing mkv tags and track flags")
     movierules.update_tags(root, roles="roles" not in omit,
-                           original_of=state.known_original_language)
+                           original_of=state.known_original_language,
+                           remux_ahead=True)
     if "junk" not in omit:
         movierules.cleanup(root)
 
@@ -1271,6 +1280,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                                  and "commentary" not in omit)
     finally:
         run_console.hide()
+    movierun.mux_what_is_left(root)
 
     if state.ai and "split" not in omit:
         log("Phase: splitting the files holding several episodes")

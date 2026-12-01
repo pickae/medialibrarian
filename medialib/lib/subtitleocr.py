@@ -60,6 +60,7 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     modelserver,
+    pendingedits,
     subtitletracks,
     toolcapture,
     tooldeps,
@@ -252,12 +253,30 @@ def extract(film: str, tracks: Iterable, scratch: str) -> dict:
               for number, codec in tracks if readable(codec)]
     if not wanted:
         return {}
-    targets = ["%s:%s" % (number, os.path.join(scratch, "track%s%s"
-                                               % (number, extension)))
+    source, within = os.path.abspath(film), {number: number
+                                             for number, _ext in wanted}
+    if pendingedits.is_not_matroska(film):
+        # mkvextract reads Matroska alone: a film the improve remux has still
+        # to write into it has just these subtitles muxed out first, which
+        # is a few megabytes rather than the film.
+        source = os.path.join(scratch, "subtitles.mks")
+        ordered = sorted((number for number, _ext in wanted), key=int)
+        try:
+            toolcapture.watched(
+                ["mkvmerge", "-q", "-o", source, "-D", "-A", "-B", "-M",
+                 "--no-chapters", "-s", ",".join(ordered),
+                 os.path.abspath(film)],
+                announce=False, skipped="its picture subtitles were not read",
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        except OSError:
+            return {}
+        within = {number: str(index) for index, number in enumerate(ordered)}
+    targets = ["%s:%s" % (within[number], os.path.join(
+        scratch, "track%s%s" % (number, extension)))
                for number, extension in wanted]
     try:
         toolcapture.watched(
-            ["mkvextract", os.path.abspath(film), "tracks", *targets],
+            ["mkvextract", source, "tracks", *targets],
             announce=False, skipped="its picture subtitles were not read",
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     except OSError:

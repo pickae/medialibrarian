@@ -59,6 +59,7 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     overwrite,
+    pendingedits,
     plexnames,
     ramscratch,
     research,
@@ -150,7 +151,9 @@ class Run:
         """Remux ONE main movie into an improved copy, keeping the original
         beside it as "<name> - old.mkv" - so nothing is ever lost and a second
         run is a no-op, the "(old)" sibling being what makes the folder skip
-        itself.
+        itself. A film that is not Matroska yet is written into Matroska by
+        this same copy, its original kept under its own extension
+        ("<name> - old.mp4").
 
         The film's converted lossless tracks wait in RAM for this one remux
         and are let go after it, whatever came of it: the improved copy is the
@@ -253,6 +256,17 @@ class Run:
                 "of %s" % (tracks[position].id, tracks[position].name,
                            tracks[position].language, tracks[winner].name))
 
+        # A film that is not Matroska yet is improved by being written into
+        # it, whatever else is done to it: the layout left it for this one
+        # copy rather than muxing it on its own.
+        matroska = rules._is_matroska(movie) is not False
+        if rules.needs_matroska_copy(movie):
+            changed = True
+            extension = enums.lower_extension_of(movie)
+            say("  Writing it into Matroska: it is %s"
+                % ("not Matroska despite its name" if extension == "mkv"
+                   else extension.upper() or "not Matroska"))
+
         transcripts = rules.gather_commentary_transcripts(base, tracks,
                                                           say=say)
         if transcripts:
@@ -277,8 +291,11 @@ class Run:
         # element, so correcting it is two bytes and no remux at all, and a film
         # whose level is the only thing wrong with it needs nothing else done -
         # it would otherwise return just below, uncorrected.
-        dolbyvision.normalise_config_level(movie, script_dir=self.script_dir,
-                                           log=say)
+        # A film not Matroska yet has no such element to correct; its copy is
+        # given the correction once the remux has written it.
+        if matroska:
+            dolbyvision.normalise_config_level(
+                movie, script_dir=self.script_dir, log=say)
 
         if not changed and not job["wanted"]:
             log(("  No improvements needed: " if headed
@@ -503,6 +520,8 @@ class Run:
         """The improved copy itself: ONE mkvmerge call, however many of the
         improvements apply. ``original`` is the film's original language
         when the file has a soundtrack in it, "" otherwise."""
+        # A film that is not Matroska yet is written into it by this copy.
+        into_matroska = rules.needs_matroska_copy(movie)
         scratch, on_disk = self._scratch_for(movie, job)
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
@@ -518,15 +537,33 @@ class Run:
             if job["wanted"] and not hevc:
                 job["wanted"] = False
                 if not any(track.action != "keep" for track in tracks) \
-                        and not transcripts and not subtitles and not carried:
+                        and not transcripts and not subtitles and not carried \
+                        and not into_matroska:
                     log("  No other improvements needed, left untouched: "
                         + movie)
                     return
             argv, order, slots = self._mkvmerge_command(
                 movie, tracks, transcripts, job, hevc, subtitles, carried,
                 original)
-            if self._run_and_swap(movie, scratch, argv, order, job, hevc):
-                self._after_carrying(movie, base, carried, order, slots)
+            if into_matroska:
+                argv = _with_held_edits(movie, tracks, argv, scratch)
+            improved = self._run_and_swap(movie, scratch, argv, order, job,
+                                          hevc)
+            if improved:
+                self._after_carrying(improved, base, carried, order, slots)
+            if improved:
+                pendingedits.forget(movie)
+            if improved and into_matroska:
+                # Tagged now, being Matroska at last: the tag refresh before
+                # the lanes could not write into it, and the level correction
+                # before the remux had no Matroska element to correct.
+                dolbyvision.normalise_config_level(
+                    improved, script_dir=self.script_dir, log=log)
+                rules.refresh_tags(
+                    improved,
+                    roles="roles" not in getattr(self, "omit_phases",
+                                                 frozenset()),
+                    original_of=self.known_original_language)
         finally:
             # Handed back now rather than at exit, on every outcome: a run over a
             # folder would otherwise hold one abandoned copy of every film it
@@ -789,15 +826,17 @@ class Run:
                 dict(carried_audio + carried_text))
 
     def _run_and_swap(self, movie: str, scratch: str, argv: list, order: list,
-                      job: dict, hevc: str) -> bool:
+                      job: dict, hevc: str) -> str:
         """Remux into the scratch, then swap the files on disk.
 
         mkvmerge exits 0 on success, 1 on non-fatal WARNINGS while still
         producing a valid file, and 2 on real errors, so 0 and 1 are both success
-        - with any warning surfaced either way. True when the improved copy
-        is in place.
+        - with any warning surfaced either way. The improved copy's path when
+        it is in place, "" when it is not: ``movie`` with a ".mkv" for an
+        extension, since the copy is Matroska whatever the original was.
         """
-        out = os.path.join(scratch, "improve", os.path.basename(movie))
+        target = os.path.splitext(movie)[0] + ".mkv"
+        out = os.path.join(scratch, "improve", os.path.basename(target))
         os.makedirs(os.path.dirname(out), exist_ok=True)
         status, output = _mkvmerge(["--quiet", "-o", out, "--track-order",
                                     ",".join(order)] + argv)
@@ -815,26 +854,26 @@ class Run:
             log("  WARNING: %s, left original untouched: %s" % (reject, movie))
             if output:
                 log("    mkvmerge output: " + output)
-            return False
+            return ""
 
         if toolcapture.warnings_at_most(status):
-            old = os.path.splitext(movie)[0] + plexnames.OLD_SUFFIX
-            failure = _swap_in(out, movie, old)
+            old = plexnames.old_name_for(movie)
+            failure = _swap_in(out, movie, old, target)
             if failure:
                 rules._remove(out)
                 log("  WARNING: the improved copy could not be put in place "
                     "(%s), left original untouched: %s" % (failure, movie))
-                return False
+                return ""
             log('  Improved copy written (original kept as "%s"): %s'
-                % (os.path.basename(old), movie))
+                % (os.path.basename(old), target))
             if output:
                 log("    mkvmerge warnings (ignored): " + output)
-            return True
+            return target
         else:
             rules._remove(out)
             log("  WARNING: mkvmerge failed, left original untouched: " + movie)
             log("    reason: " + (output or "<no output>"))
-        return False
+        return ""
 
     def _after_carrying(self, movie: str, base: str, carried,
                         order: list, slots: dict) -> None:
@@ -889,6 +928,44 @@ class Run:
                         % (seen_profile or seen_settings))
             return "remux lost the HDR metadata the source had"
         return ""
+
+
+def _with_held_edits(movie: str, tracks: list, argv: list,
+                     scratch: str) -> list:
+    """``argv`` with the edits held for a film that was not Matroska
+    (:mod:`pendingedits`) written into its copy: each of its own tracks'
+    name and flags, set on that track as it is taken from the film, and the
+    chapters held for it in place of its own."""
+    options: list = []
+    flags = {"commentary": "--commentary-flag", "default":
+             "--default-track-flag", "forced": "--forced-display-flag",
+             "visual_impaired": "--visual-impaired-flag",
+             "hearing_impaired": "--hearing-impaired-flag"}
+    for position, fields in sorted(pendingedits.track_edits(movie).items()):
+        if not 0 < position <= len(tracks):
+            continue
+        track = tracks[position - 1]
+        if track.action != "keep":
+            continue
+        for field, value in sorted(fields.items()):
+            if field == "name":
+                options += ["--track-name", "%s:%s" % (track.id, value)]
+            elif field == "language":
+                options += ["--language", "%s:%s" % (track.id, value)]
+            elif field in flags:
+                options += [flags[field], "%s:%d" % (track.id,
+                                                     value == "true")]
+    at = argv.index(movie)
+    argv = argv[:at] + options + argv[at:]
+    xml = pendingedits.chapters(movie)
+    if xml:
+        path = os.path.join(scratch, "chapters.xml")
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(xml)
+        at = argv.index(movie)
+        argv = (["--chapters", path] + argv[:at] + ["--no-chapters"]
+                + argv[at:])
+    return argv
 
 
 def _carried_said(carried) -> str:
@@ -1037,16 +1114,20 @@ def _scratch_need(film_bytes: int, video_work: bool, stream_size) -> str:
     return str(need)
 
 
-def _swap_in(new: str, movie: str, old: str) -> str:
-    """Put ``new`` in ``movie``'s place and keep the original as ``old``:
+def _swap_in(new: str, movie: str, old: str, target: str = "") -> str:
+    """Put ``new`` in ``movie``'s place - or at ``target``, the name of its
+    Matroska copy, where that is another - and keep the original as ``old``:
     ``""`` when done, else the reason, with ``movie`` as it was.
 
     The copy out of the scratch - the step a full disk fails - happens first,
     beside the film; only then do the two renames within its folder run, and a
     failed second one puts the original back.
     """
+    target = target or movie
     if os.path.lexists(old):
         return '"%s" is already there' % os.path.basename(old)
+    if target != movie and os.path.lexists(target):
+        return '"%s" is already there' % os.path.basename(target)
     filmrecord.forget(movie)
     staged, failure = safety.stage_beside(new, movie)
     if failure:
@@ -1057,7 +1138,7 @@ def _swap_in(new: str, movie: str, old: str) -> str:
         rules._remove(staged)
         return error.strerror or str(error)
     try:
-        os.rename(staged, movie)
+        os.rename(staged, target)
     except OSError as error:
         try:
             os.rename(old, movie)
@@ -3057,7 +3138,7 @@ def _carry_out_commentary_names(plan: dict) -> str:
             original = os.stat(movie).st_mtime
         except OSError:
             original = None
-        failure = rules._run_capture(["mkvpropedit", movie] + plan["arguments"])
+        failure = rules.propedit_tracks(movie, plan["arguments"])
         filmrecord.forget(movie)
         if failure:
             return "mkvpropedit could not rename the tracks: " + \
@@ -3403,7 +3484,7 @@ def _flag_commentaries(movie: str, tracks: list, names: dict,
         original = os.stat(movie).st_mtime
     except OSError:
         original = None
-    failure = rules._run_capture(["mkvpropedit", movie] + arguments)
+    failure = rules.propedit_tracks(movie, arguments)
     filmrecord.forget(movie)
     if failure:
         log("  WARNING: mkvpropedit could not flag the tracks: "
@@ -3809,19 +3890,26 @@ def _settle_ffsubsync_quality(judged: str = "a downloaded subtitle",
     return "yes"
 
 
-def _lay_out(state, root: str, omit: frozenset = frozenset()) -> set:
+def _lay_out(state, root: str, omit: frozenset = frozenset(),
+            remux_ahead: bool = False) -> set:
     """The layout phases of a full ingest, which -O layout runs on their own:
     the junk gone, every video a Matroska file, each film in a folder of its
     own, the bonus material in the folders Plex reads, and the names cleaned.
     Answers the films named as remuxes before the cleaning takes the word out
-    of their names."""
+    of their names.
+
+    ``remux_ahead`` is the full ingest, whose improve remux writes each main
+    movie into Matroska as part of the one copy it makes: those are left as
+    they are, and only the rest is muxed - once the layout has said which
+    files the main movies are."""
     if "junk" in omit:
         log("Phase: cleaning up junk files - OMITTED (-o junk)")
     else:
         log("Phase: cleaning up junk files")
         rules.cleanup(root)
-    log("Phase: muxing non-Matroska videos into Matroska")
-    rules.mkv_mux(root)
+    if not remux_ahead:
+        log("Phase: muxing non-Matroska videos into Matroska")
+        rules.mkv_mux(root)
     # Before the cleaning takes the word out of the names: the films are known
     # again at the end by what the renames keep.
     named_remuxes = (convertphase.named_remuxes(root)
@@ -3850,7 +3938,26 @@ def _lay_out(state, root: str, omit: frozenset = frozenset()) -> set:
     # gain their id from the tagging below are conformed again after it.
     log("Phase: conforming mangled movie names to their folders'")
     rules.conform_movie_names(root, state.skips)
+    if remux_ahead:
+        mux_all_but_main(state, root)
     return named_remuxes
+
+
+def mux_all_but_main(state, root: str) -> None:
+    """Every non-Matroska video muxed into Matroska except the main movies
+    (ingest-series' episodes), which the improve remux writes into Matroska
+    in the same copy it improves them in."""
+    log("Phase: muxing non-Matroska videos into Matroska, the main movies "
+        "left for the improve remux")
+    rules.mkv_mux(root, leave=items_of(state, root))
+
+
+def mux_what_is_left(root: str) -> None:
+    """Whatever is still not Matroska once the improve remux is done - a film
+    it could not read or could not write - muxed on its own, so every phase
+    after it finds Matroska."""
+    log("Phase: muxing into Matroska what the improve remux did not")
+    rules.mkv_mux(root)
 
 
 def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
@@ -3860,7 +3967,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     omit: frozenset = getattr(state, "omit_phases", frozenset())
     log("Starting ingest: " + root)
 
-    named_remuxes = _lay_out(state, root, omit)
+    named_remuxes = _lay_out(state, root, omit, remux_ahead=True)
 
     # Which film each folder is, asked once for the subtitle lane, the remux
     # and the carry-over from the Plex library: the remux keeps the language
@@ -3893,7 +4000,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # already - by the id the name carries, as on every run after the first;
     # the remux sets them where it is not yet.
     rules.update_tags(root, roles="roles" not in omit,
-                      original_of=state.known_original_language)
+                      original_of=state.known_original_language,
+                      remux_ahead=True)
     if "junk" not in omit:
         rules.cleanup(root)
 
@@ -3964,6 +4072,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
             fetching.finish()
     finally:
         run_console.hide()
+    mux_what_is_left(root)
     proposal_reasons: list[ailistproposals.Reason] = []
     editions_meter = (os.path.join(state.ram_root, "editionsModel.meter")
                       if getattr(state, "ram_root", "") else "")

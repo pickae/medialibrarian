@@ -42,7 +42,7 @@ FIXTURE = [
 ]
 
 
-ORIGINAL = b"the film as it came"
+ORIGINAL = rules.MATROSKA_MAGIC + b"the film as it came"
 REMUXED = b"the film as mkvmerge wrote it"
 
 
@@ -58,10 +58,10 @@ def remux(tmp_path, monkeypatch, request):
     mkvmerge_status = param.get("status", 0)
     folder = tmp_path / "Film (2020)"
     folder.mkdir()
-    movie = str(folder / "Film (2020).mkv")
+    movie = str(folder / param.get("name", "Film (2020).mkv"))
     base = str(folder / "Film (2020)")
     with open(movie, "wb") as handle:
-        handle.write(ORIGINAL)
+        handle.write(param.get("content", ORIGINAL))
 
     # The opus waiting in RAM that drives the swap - the mono FLAC of track 1
     # is never transcoded - and the sidecars that drive the appends.
@@ -123,8 +123,12 @@ def remux(tmp_path, monkeypatch, request):
 
     state = run_module.Run(script_dir="", ram_root=ram,
                            skips=None, fragments_file="", whisper={})
+    refreshed = []
+    monkeypatch.setattr(rules, "refresh_tags",
+                        lambda path, **k: refreshed.append(path))
     run_module.improve_main_movies(state, str(tmp_path))
     return {"root": str(tmp_path), "movie": movie, "base": base, "opus": opus,
+            "refreshed": refreshed,
             "argv": recorded[0] if recorded else [], "calls": recorded,
             "state": state, "scratch": scratch}
 
@@ -185,6 +189,77 @@ class TestTheSwap:
         argv = remux["argv"]
         at = argv.index(remux["opus"])
         assert argv[argv.index("--track-name", at - 12) + 1] == "0:"
+
+
+MP4 = b"\x00\x00\x00\x20ftypisom the film as it came"
+
+
+class TestAFilmThatIsNotMatroskaYet:
+    """The layout leaves a main movie that is not Matroska for this remux,
+    which writes it into Matroska in the one copy it makes rather than after
+    a mux of its own has copied it once already."""
+
+    MP4_FILM = {"name": "Film (2020).mp4", "content": MP4}
+
+    @pytest.mark.parametrize("remux", [MP4_FILM], indirect=True)
+    def test_the_copy_is_the_mkv_and_the_original_keeps_its_extension(
+            self, remux):
+        assert sorted(name for name in os.listdir(os.path.dirname(
+            remux["movie"])) if not name.endswith(".srt")) == [
+            "Film (2020) - old.mp4", "Film (2020).mkv"]
+        with open(remux["base"] + ".mkv", "rb") as handle:
+            assert handle.read() == REMUXED
+
+    @pytest.mark.parametrize("remux", [MP4_FILM], indirect=True)
+    def test_the_mp4_itself_is_what_mkvmerge_reads(self, remux):
+        assert remux["movie"] in remux["argv"]
+        assert _after(remux["argv"], "-o").endswith("Film (2020).mkv")
+
+    @pytest.mark.parametrize("remux", [MP4_FILM], indirect=True)
+    def test_the_copy_is_tagged_once_it_is_matroska(self, remux):
+        assert remux["refreshed"] == [remux["base"] + ".mkv"]
+
+    @pytest.mark.parametrize("remux", [MP4_FILM], indirect=True)
+    def test_a_second_run_finds_it_done(self, remux):
+        assert run_module.main_movies(remux["root"]) == []
+
+    @pytest.mark.parametrize("remux", [dict(MP4_FILM, status=2)],
+                             indirect=True)
+    def test_a_failed_remux_leaves_the_mp4_as_it_was(self, remux):
+        assert sorted(name for name in os.listdir(os.path.dirname(
+            remux["movie"])) if not name.endswith(".srt")) == [
+            "Film (2020).mp4"]
+        assert remux["refreshed"] == []
+
+    def test_it_is_remuxed_when_nothing_else_would_be(self, tmp_path,
+                                                       monkeypatch, capsys):
+        """Being written into Matroska is improvement enough: no other change
+        is what would otherwise leave the film alone."""
+        folder = tmp_path / "Film (2020)"
+        folder.mkdir()
+        movie = folder / "Film (2020).mp4"
+        movie.write_bytes(MP4)
+        video = rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
+                            language="eng")
+        audio = rules.Track(id="1", type="audio", codec="A_AAC",
+                            channels="2", language="eng", default="true")
+        monkeypatch.setattr(rules, "_identify", lambda path: [video, audio])
+        monkeypatch.setattr(rules, "_object_flags", lambda path, found: None)
+        monkeypatch.setattr(run_module.dolbyvision, "read_video_info",
+                            lambda path, **_: {
+                                "PROFILE": "", "SETTINGS": "", "HDR": "",
+                                "TRANSFER": "", "FPS_SPEC": "",
+                                "STREAM_SIZE": ""})
+        monkeypatch.setattr(run_module.dolbyvision, "normalise_config_level",
+                            lambda *a, **k: 0)
+        calls = []
+        monkeypatch.setattr(run_module.Run, "remux",
+                            lambda self, *a, **k: calls.append(a[0]))
+        state = run_module.Run(script_dir="", ram_root=str(tmp_path / "ram"),
+                               skips=None, fragments_file="", whisper={})
+        state.improve_main_movie(str(movie))
+        assert calls == [str(movie)]
+        assert "Writing it into Matroska: it is MP4" in capsys.readouterr().err
 
 
 class TestWhatMkvmergeSaysDecides:
@@ -836,7 +911,8 @@ class TestWhatAFilmSays:
     def improve(self, tmp_path, monkeypatch):
         def run(tracks, level_line=""):
             movie = str(tmp_path / "Film (2020).mkv")
-            open(movie, "w").close()
+            with open(movie, "wb") as handle:
+                handle.write(rules.MATROSKA_MAGIC)
             monkeypatch.setattr(rules, "_identify", lambda path: tracks)
             monkeypatch.setattr(rules, "_object_flags", lambda *a: None)
             monkeypatch.setattr(run_module.dolbyvision, "read_video_info",

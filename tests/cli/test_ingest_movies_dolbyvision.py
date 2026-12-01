@@ -251,7 +251,8 @@ class TestWhenThePreparationFails:
         0 is falsy in Python, so reading them as booleans inverts every one of
         them."""
         movie = str(tmp_path / "Film (2020).mkv")
-        open(movie, "w").close()
+        with open(movie, "wb") as handle:
+            handle.write(rules.MATROSKA_MAGIC)
         monkeypatch.setattr(run_module, "log", lambda line: None)
         monkeypatch.setattr(run_module.dolbyvision, "convert_to_profile81",
                             lambda movie, out, **k: open(out, "w").close() or 0)
@@ -264,7 +265,8 @@ class TestWhenThePreparationFails:
     def test_a_failed_conversion_leaves_the_film_alone(self, tmp_path,
                                                        monkeypatch):
         movie = str(tmp_path / "Film (2020).mkv")
-        open(movie, "w").close()
+        with open(movie, "wb") as handle:
+            handle.write(rules.MATROSKA_MAGIC)
         logs = []
         monkeypatch.setattr(run_module, "log", logs.append)
         # A shell STATUS, so a failure is non-zero - `False` would read as the

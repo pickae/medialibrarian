@@ -947,7 +947,7 @@ class TestTheDownloadCall:
 class TestDownloadSubs:
     def test_every_movie_every_language_and_the_extras_alone(self, w, monkeypatch):
         tree = _tree(w, ("Featurettes", "d"), "Movie.mkv",
-                     "Featurettes/Clip.mkv", "Show.mp4")
+                     "Featurettes/Clip.mkv", "Show.nfo")
         monkeypatch.chdir(tree)
         w.install("pipx")
         w.install("ffsubsync")
@@ -997,6 +997,17 @@ class TestDownloadSubs:
         (folder / (film + ".mkv")).write_bytes(b"")
         assert subtitlefiles.subtitle_movies(str(tmp_path)) \
             == [str(tmp_path) + "/" + film + "/" + film + ".mkv"]
+
+    def test_a_film_not_matroska_yet_is_one_and_its_kept_original_not(
+            self, tmp_path):
+        """The improve remux writes an MP4 into Matroska; until then it is
+        the film, and once it has, the MP4 it kept is not."""
+        folder = tmp_path / "Movie (2001)"
+        folder.mkdir()
+        (folder / "Movie (2001).mp4").write_bytes(b"")
+        (folder / "Movie (2001) - old.mp4").write_bytes(b"")
+        assert subtitlefiles.subtitle_movies(str(tmp_path)) \
+            == [str(tmp_path) + "/Movie (2001)/Movie (2001).mp4"]
 
     @pytest.mark.parametrize("kept", [
         "Movie (old).mkv",

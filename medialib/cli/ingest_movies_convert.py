@@ -67,7 +67,7 @@ def named_remuxes(root: str) -> set:
     the ingest makes until the film is converted."""
     found = set()
     for path in rules._files_below(
-            root, matches=lambda name: name.lower().endswith(".mkv")):
+            root, matches=plexnames.is_video_name):
         if REMUX_WORD not in os.path.relpath(path, root).lower():
             continue
         try:
@@ -88,7 +88,7 @@ def kept_original(movie: str) -> str:
     """
     directory, name = os.path.split(movie)
     stem = os.path.splitext(name)[0]
-    for suffix in plexnames.OLD_SUFFIXES:
+    for suffix in plexnames.KEPT_SUFFIXES:
         own = os.path.join(directory, stem + suffix)
         if os.path.isfile(own):
             return own

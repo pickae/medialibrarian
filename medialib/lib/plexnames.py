@@ -29,7 +29,7 @@ import re
 from collections import Counter
 
 from medialib.lib import languages, mediaserver, titlematch
-from medialib.lib.enums import PART_WORDS, SOURCE_PART_WORDS, shell_lower
+from medialib.lib.enums import PART_WORDS, SOURCE_PART_WORDS, SOURCE_VIDEO_EXTENSIONS, shell_lower
 
 # The servers the names are written for, and how each of them wants a film
 # named, are :data:`mediaserver.PROVIDERS`. The mediaServerNaming setting - or
@@ -180,12 +180,42 @@ _YEAR_LEADING = re.compile(r"^\(?[12][0-9]{3}\)?")
 OLD_SUFFIX = " - old.mkv"
 LEGACY_OLD_SUFFIX = " (old).mkv"
 OLD_SUFFIXES = (OLD_SUFFIX, LEGACY_OLD_SUFFIX)
+# The label alone, for an original that was not Matroska: an MP4 the remux
+# wrote its Matroska copy straight from is kept under its own extension.
+OLD_LABEL = " - old"
+
+# What a film or an episode can arrive as: Matroska, or a video the improve
+# remux writes into Matroska.
+VIDEO_EXTENSIONS = ("mkv",) + SOURCE_VIDEO_EXTENSIONS
+
+
+def is_video_name(name: str) -> bool:
+    """Whether ``name`` is a film's or an episode's video, by its extension."""
+    _stem, dot, extension = name.rpartition(".")
+    return bool(dot) and extension.lower() in VIDEO_EXTENSIONS
+
+
+def video_stem(name: str) -> str:
+    """``name`` without its video extension."""
+    return name.rpartition(".")[0] if is_video_name(name) else name
+
+
+def old_name_for(movie: str) -> str:
+    """The name the improve remux keeps ``movie``'s original under: " - old"
+    after its stem, its own extension after that."""
+    stem, extension = os.path.splitext(movie)
+    return stem + OLD_LABEL + (extension.lower() or ".mkv")
+
+
+# Every suffix a kept original can carry, lower-cased for the compare.
+KEPT_SUFFIXES = OLD_SUFFIXES + tuple(
+    OLD_LABEL + "." + extension for extension in SOURCE_VIDEO_EXTENSIONS)
 
 
 def kept_copy_stem(name: str) -> str:
     """The film a kept original was copied from, by name: ``name`` with the
     kept copy's suffix taken off - "" where it carries none."""
-    for suffix in OLD_SUFFIXES:
+    for suffix in KEPT_SUFFIXES:
         if name.lower().endswith(suffix):
             return name[:-len(suffix)]
     return ""
@@ -381,7 +411,7 @@ def is_kept_copy(path: str) -> bool:
     The suffix comes last, after every tag, so a copy made from an
     already-tagged film answers yes as readily as one made before the tagging.
     """
-    return (os.path.basename(path).lower().endswith(OLD_SUFFIXES)
+    return (bool(kept_copy_stem(os.path.basename(path)))
             or is_converted_copy(path))
 
 
@@ -569,7 +599,7 @@ def plex_stem(base: str, tag: str, edition: str, part: str) -> str:
 def movie_stems(base: str, names) -> list:
     """The distinct films-on-disk a folder holds, longest first.
 
-    Taken from the .mkv files, which are the only names in a movie folder that
+    Taken from the video files, which are the only names in a movie folder that
     cannot be a suffix of something else; every sidecar is then matched to the
     longest of these it starts with, which is what keeps a transcript called
     "<film> 2 Commentary.en.srt" with its own film rather than with the shorter
@@ -577,9 +607,9 @@ def movie_stems(base: str, names) -> list:
     """
     stems = {base}
     for name in names:
-        if not name.lower().endswith(".mkv") or is_kept_copy(name):
+        if not is_video_name(name) or is_kept_copy(name):
             continue
-        stem = name[:-len(".mkv")]
+        stem = video_stem(name)
         if stem == base or stem.startswith(base + " "):
             stems.add(stem)
     return sorted(stems, key=len, reverse=True)
@@ -692,8 +722,8 @@ def strays_in(base: str, names) -> list:
     return sorted(
         name for name in names
         if is_movie_file(name)
-        and not (name[:-len(".mkv")] == base
-                 or name[:-len(".mkv")].startswith(base + " ")))
+        and not (video_stem(name) == base
+                 or video_stem(name).startswith(base + " ")))
 
 
 def untitled_base(base: str, year: str = "") -> str:
@@ -1007,14 +1037,15 @@ def spelling_renames(base: str, names, also=(), typos: bool = False) -> dict:
     """
     held = set(names)
     corrected: dict[str, str] = {}
-    films = sorted((name[:-len(".mkv")] for name in names
-                    if is_movie_file(name)), key=len, reverse=True)
+    film_names = {video_stem(name): name for name in names
+                  if is_movie_file(name)}
+    films = sorted(film_names, key=len, reverse=True)
     # A name that goes on to say the folder's year after a film that left it off
     # is the folder's own spelling already, and is read as one.
     dated = "(%s)" % year_of(base) if year_of(base) else ""
     followers = {}
     for name in names:
-        if name.lower().endswith(".mkv"):
+        if is_video_name(name):
             continue
         for stem in films:
             rest = name[len(stem):]
@@ -1032,10 +1063,10 @@ def spelling_renames(base: str, names, also=(), typos: bool = False) -> dict:
                 corrected[name] = wanted
                 held.add(wanted)
     for name, stem in sorted(followers.items()):
-        film = corrected.get(stem + ".mkv")
+        film = corrected.get(film_names[stem])
         if not film:
             continue
-        wanted = film[:-len(".mkv")] + name[len(stem):]
+        wanted = video_stem(film) + name[len(stem):]
         if wanted != name and wanted not in held:
             corrected[name] = wanted
             held.add(wanted)
@@ -1272,7 +1303,7 @@ def id_tag_renames(tag: str, names, cropped: list | None = None,
     ``cropped`` and ``over_limit`` collect what the file name limit did to the
     plan, exactly as they do for a folder being renamed outright.
     """
-    stems = sorted({name[:-len(".mkv")] for name in names if is_movie_file(name)},
+    stems = sorted({video_stem(name) for name in names if is_movie_file(name)},
                    key=len, reverse=True)
     plan = []
     for name in sorted(names):
@@ -1371,8 +1402,10 @@ def untagged_base(folder: str) -> tuple:
 
 
 def is_movie_file(name: str) -> bool:
-    """A playable film in a movie folder - not the copy an improvement kept."""
-    return name.lower().endswith(".mkv") and not is_kept_copy(name)
+    """A playable film in a movie folder - not the copy an improvement kept.
+    A film not yet in Matroska is one too: the improve remux writes it into
+    Matroska, and every phase before that works on it as it is."""
+    return is_video_name(name) and not is_kept_copy(name)
 
 
 def films_own_spelling(base: str, names) -> tuple:

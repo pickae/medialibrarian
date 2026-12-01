@@ -535,8 +535,8 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
 
 
 def _mkv_entries(top: str) -> list[str]:
-    """Every entry under ``top`` whose name ends in "mkv", spelled from
-    ``top``.
+    """Every entry under ``top`` whose name ends in "mkv", or that is a video
+    the improve remux has still to write into Matroska, spelled from ``top``.
 
     In the filesystem's own order: each directory's entries in readdir order,
     and a subdirectory descended into where it stands rather than after its
@@ -544,7 +544,9 @@ def _mkv_entries(top: str) -> list[str]:
     is tested against directories too, not only the files.
     """
     return [entry.path for entry in treewalk.entries_below(top)
-            if fnmatch.fnmatchcase(entry.name, "*mkv")]
+            if fnmatch.fnmatchcase(entry.name, "*mkv")
+            or (plexnames.is_video_name(entry.name)
+                and not entry.name.lower().endswith("mkv"))]
 
 
 def export_commentary(directory: str, read_track_info, is_bonus_folder,
@@ -625,7 +627,8 @@ def export_commentary(directory: str, read_track_info, is_bonus_folder,
             # would be written without a directory, in the library's root
             # rather than the film's folder. The film is left untranscribed and
             # handed over to be reported.
-            if not os.path.basename(file).endswith(".mkv"):
+            if not (os.path.basename(file).endswith(".mkv")
+                    or plexnames.is_video_name(os.path.basename(file))):
                 log("  WARNING: no dot before the extension in its name - "
                     "left untranscribed")
                 if unfixed is not None:

@@ -60,7 +60,9 @@ Usage:
     ------
     A full ingest runs all but backups (and extras-chapters and split
     without -A), and remuxes each episode once into an improved copy,
-    keeping the original as "<name> - old.mkv". -O runs them one at a time.
+    keeping the original as "<name> - old.mkv". An episode that is not
+    Matroska is written into it by that same remux. -O runs them one at a
+    time.
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           remuxes into Matroska, sorts the episodes into Season
                      folders, the specials into Season 00 and the extras into
