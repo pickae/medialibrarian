@@ -446,12 +446,29 @@ class TestFilmTags:
             return 0
 
         monkeypatch.setattr(lanes.tmdblookup, "tag_plex_ids", tag_plex_ids)
-        tags = lanes.FilmTags(str(tmp_path))
+        tags = lanes.FilmTags(str(tmp_path), imdb="/data/imdb.duckdb")
         tags.tags()
         state = run_module.Run(script_dir="", film_tags=tags)
         copy = pickle.loads(pickle.dumps(state)).film_tags
         movie = str(tmp_path / "Movie (1999)" / "Movie (1999).mkv")
         assert copy.tag_of(movie) == "{imdb-tt0000007}"
+        assert copy._imdb == "/data/imdb.duckdb"
+
+    def test_a_misspelt_folder_is_asked_of_the_imdb_lists(self, monkeypatch,
+                                                         tmp_path):
+        """The dry run hands the tagging the local IMDb lists, the one place
+        a title TMDb's search finds nothing under - a letter wrong - is
+        looked for a slip away."""
+        asked = []
+
+        def tag_plex_ids(directory, log, skip_log, dry_run=False,
+                         tagged=None, imdb="", **_kwargs):
+            asked.append(imdb)
+            return 0
+
+        monkeypatch.setattr(lanes.tmdblookup, "tag_plex_ids", tag_plex_ids)
+        lanes.FilmTags(str(tmp_path), imdb="/data/imdb.duckdb").tags()
+        assert asked == ["/data/imdb.duckdb"]
 
 
 class TestTheRemuxAsksForTheFilmsLanguages:
