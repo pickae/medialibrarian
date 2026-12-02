@@ -131,3 +131,11 @@ class TestTheCommentaryNames:
 
     def test_the_disc_database_is_never_asked(self):
         assert run._no_releases("Moss Harbour", "2005", "Blu-ray") is None
+
+    def test_a_shows_episodes_are_named_together(self, monkeypatch):
+        seen = {}
+        monkeypatch.setattr(run.movierun, "_commentary_names_in",
+                            lambda *_a, **kwargs: seen.update(kwargs))
+        run._names_in(None, "/library", "Shows", False, "/script", None)
+        assert seen["by_show"] is True
+        assert seen["films"] is run.commentary_episodes

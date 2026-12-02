@@ -544,6 +544,48 @@ SETTINGS: tuple[Setting, ...] = (
             "what they found by then; `0` is no limit",
             ("concat-audio", "content-census", "convert-and-concat",
              "convert-audio", "convert-comics", "ingest-books")),
+    Setting("coverSearchBatch", "The most episodes of one series find-covers "
+            "asks a web-searching model about in one request (the "
+            "`cover-search` task). A model with a smaller context window, or "
+            "one asked to reason harder, is asked about fewer, so the request "
+            "and its answers fit (docs/models.md, Batching); `1` asks one "
+            "episode a request", ("find-covers",)),
+    Setting("findGapsBatch", "The most numbered or dated runs find-gaps asks "
+            "a web-searching model about in one request (the `gaps-check` "
+            "task); fewer for a model with a smaller context window or a "
+            "higher reasoning effort (docs/models.md, Batching)",
+            ("find-gaps",)),
+    Setting("subtitleOcrBatch", "The most subtitle line pictures one vision "
+            "request reads (the `subtitle-ocr` task) - fewer for a model with "
+            "a smaller context window: the default fills a 4,096-token one "
+            "(docs/models.md, Batching)", ("ingest-movies", "ingest-series")),
+    Setting("letterboxdMatchBatch", "The most unmatched or ambiguous "
+            "Letterboxd entries one language-model request suggests matches "
+            "for (the `letterboxd-match` task); fewer for a model with a "
+            "smaller context window or a higher reasoning effort "
+            "(docs/models.md, Batching)", ("plex-letterboxd-sync",)),
+    Setting("bookJunkImagesBatch", "The most e-book images one vision request "
+            "judges (the `book-image-check` task); fewer for a model with a "
+            "smaller context window (docs/models.md, Batching)",
+            ("ingest-books",)),
+    Setting("comicEmptyPageBatch", "The most small comic pages one vision "
+            "request checks (the `comic-page-check` task); fewer for a model "
+            "with a smaller context window (docs/models.md, Batching)",
+            ("convert-comics",)),
+    Setting("commentaryNamesBatch", "The most commentary tracks one "
+            "language-model request names from their opening introductions "
+            "(the `commentary-names` task); fewer for a model with a smaller "
+            "context window or a higher reasoning effort, since each carries "
+            "its transcript (docs/models.md, Batching)",
+            ("ingest-movies", "ingest-series")),
+    Setting("bonusCategoryBatch", "The most unmatched extras of one film one "
+            "language-model request sorts into Plex bonus folders (the "
+            "`bonus-category` task); fewer for a model with a smaller context "
+            "window (docs/models.md, Batching)", ("ingest-movies",)),
+    Setting("subtitleAdsBatch", "The most subtitles one language-model request "
+            "spots advert cues in (the `subtitle-ads` task); fewer for a model "
+            "with a smaller context window (docs/models.md, Batching)",
+            ("ingest-movies", "ingest-series")),
     Setting("llmJobs", "How many requests are sent to the model at once, "
             "over the whole run. Whether the model is local is read off "
             "`llmUrl`: localhost, a private or Tailscale address, or a "

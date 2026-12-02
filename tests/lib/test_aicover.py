@@ -15,7 +15,7 @@ import pathlib
 
 import pytest
 
-from medialib.lib import aicover, llmclient, modelmeter, onlinecover
+from medialib.lib import aicover, llmclient, llmroster, modelmeter, onlinecover
 
 pytestmark = pytest.mark.pure
 
@@ -488,7 +488,7 @@ class TestSeriesCovers:
 
     def test_many_episodes_are_asked_in_batches(self, tmp_path, monkeypatch):
         (tmp_path / "scratch").mkdir()
-        monkeypatch.setattr(aicover, "MAX_SERIES_EPISODES", 2)
+        monkeypatch.setenv(llmroster.COVER_SEARCH_BATCH_VARIABLE, "2")
         model = _Model(_SERIES, sees=True, look='{"choice": 1}')
         images, show = self._covers(tmp_path, model,
                                     self._episodes(tmp_path, 3))

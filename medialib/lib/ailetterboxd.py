@@ -29,6 +29,17 @@ The task in :mod:`medialib.lib.llmroster` is :data:`llmroster.LETTERBOXD_MATCH`
 (prefers reasoning and web search, balanced lean). The ``letterboxdMatchLlm``
 setting turns this step off. What the model was asked is counted with
 :mod:`medialib.lib.modelmeter` and reported with the run.
+
+Entries are asked about in batches, not one request each: as many as the task
+batches for the first model of the ladder (:func:`llmroster.batch_size`: up to
+the ``letterboxdMatchBatch`` setting, fewer for a small window or a high
+reasoning effort). Each entry is numbered in the prompt, and the model answers
+one JSON object per entry under its number (:func:`batch_prompt`,
+:func:`parse_batch_answer`); each is held to the same guards as a single
+answer, and one under a number not offered is dropped. An entry the batch
+answer leaves out gets no suggestion - the report says so. A batch no model
+answers, or whose answer is not that structure, is asked again one entry at a
+time, as a batch of one always is.
 """
 
 from __future__ import annotations
@@ -39,6 +50,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from medialib.lib import (
+    llmbatch,
     llmclient,
     llmroster,
     modelmeter,
@@ -55,13 +67,16 @@ __all__ = [
     "MAX_CANDIDATES",
     "MAX_ENTRIES",
     "SYSTEM",
+    "BATCH_SYSTEM",
     "Entry",
     "Suggestion",
     "enabled",
     "close_candidates",
     "collect_entries",
     "prompt",
+    "batch_prompt",
     "parse_answer",
+    "parse_batch_answer",
     "suggest_matches",
     "suggest_for_sync",
     "format_suggestions",
@@ -77,7 +92,8 @@ PURPOSE = "letterboxd"
 # How many close candidate films from Plex are offered for an unmatched entry.
 MAX_CANDIDATES = 8
 
-# Upper bound on how many entries one sync run hands to the model.
+# Upper bound on how many entries one sync run hands to the model, over all
+# its batches (how many go in one request: llmroster.batch_size).
 MAX_ENTRIES = 40
 
 # Maximum length kept for a model's one-sentence explanation.
@@ -88,11 +104,11 @@ _CONFIDENCES = ("high", "medium", "low")
 _log = runlog.log
 _detail = runlog.detail
 
-SYSTEM = """You help review unmatched or ambiguous film matches between a \
+_INTRO = """You help review unmatched or ambiguous film matches between a \
 Letterboxd account and a Plex movie library. Your answer goes into a report \
-for a human to inspect; nothing in Plex is changed automatically.
+for a human to inspect; nothing in Plex is changed automatically."""
 
-Rules:
+_RULES = """Rules:
 1. When numbered candidate films are listed, "choice" MUST be either one of \
 those exact candidate numbers (1..N) or null when none of the candidates is \
 the same film. Never invent a candidate number outside the list.
@@ -105,11 +121,25 @@ merely share a word or year. A wrong suggestion is worse than null.
 (e.g. 129) only when you are sure of it; otherwise null. Never guess an id, \
 and never use an IMDb id (tt...) in the "tmdb" field.
 5. "confidence" is one of "high", "medium", or "low".
-6. "reason" is one concise sentence explaining the pick or why none matched.
+6. "reason" is one concise sentence explaining the pick or why none matched."""
+
+SYSTEM = _INTRO + "\n\n" + _RULES + """
 
 Answer with JSON only, in this form:
 {"choice": <1..N or null>, "tmdb": <positive integer or null>, \
 "confidence": "high|medium|low", "reason": "<one concise sentence>"}"""
+
+# What the model is told when several numbered entries go in one request.
+BATCH_SYSTEM = _INTRO + """ Several numbered entries are listed; judge each \
+on its own, against its own candidates only.
+
+""" + _RULES + """
+7. Answer every entry exactly once, under its own number "n".
+
+Answer with JSON only, in this form:
+{"entries": [{"n": <entry number>, "choice": <1..N or null>, \
+"tmdb": <positive integer or null>, "confidence": "high|medium|low", \
+"reason": "<one concise sentence>"}, ...]}"""
 
 
 @dataclass(frozen=True)
@@ -340,8 +370,9 @@ def _describe_film(film: Film) -> str:
     return " ".join(parts)
 
 
-def prompt(entry: Entry) -> str:
-    """What the model is told about one unmatched or ambiguous ``entry``."""
+def _entry_sections(entry: Entry) -> list[str]:
+    """What the model is told about ``entry``, its answer form aside: the
+    lead, the entry, and its numbered candidates."""
     if entry.direction == "letterboxd":
         subject_side, candidate_side = "Plex", "Letterboxd"
     else:
@@ -381,6 +412,12 @@ def prompt(entry: Entry) -> str:
         sections.append("## Candidate %s films\n\n%s" % (candidate_side, numbered))
     else:
         sections.append("## Candidate %s films\n\n(none)" % candidate_side)
+    return sections
+
+
+def prompt(entry: Entry) -> str:
+    """What the model is told about one unmatched or ambiguous ``entry``."""
+    sections = _entry_sections(entry)
     sections.append(
         'Answer with JSON only: {"choice": <1..%d or null>, '
         '"tmdb": <positive integer or null>, '
@@ -392,6 +429,27 @@ def prompt(entry: Entry) -> str:
         '"confidence": "high|medium|low", "reason": "<one concise sentence>"}'
     )
     return "\n\n".join(sections) + "\n"
+
+
+def batch_prompt(entries: Sequence[Entry]) -> str:
+    """What the model is told about several ``entries`` in one request: each
+    under its number from 1, with the range its ``choice`` may take."""
+    parts = ["%d unmatched or ambiguous entries follow, numbered 1 to %d. "
+             "Judge each on its own, against its own candidates only."
+             % (len(entries), len(entries))]
+    for number, entry in enumerate(entries, start=1):
+        allowed = ("1..%d or null" % len(entry.candidates)
+                   if entry.candidates else "null")
+        parts.append("# Entry %d (choice: %s)\n\n%s"
+                     % (number, allowed,
+                        "\n\n".join(_entry_sections(entry))))
+    parts.append(
+        'Answer with JSON only: {"entries": [{"n": <entry number>, '
+        '"choice": <candidate number or null>, '
+        '"tmdb": <positive integer or null>, '
+        '"confidence": "high|medium|low", "reason": "<one concise sentence>"}'
+        ', ...]} - one object for each entry 1..%d.' % len(entries))
+    return "\n\n".join(parts) + "\n"
 
 
 def _parse_choice(raw: object, count: int) -> tuple[int | None, str]:
@@ -437,7 +495,12 @@ def parse_answer(answer: str, entry: Entry, model: str = "") -> Suggestion:
     subject or chosen candidate. Whenever ``rejected`` is set, ``choice`` is
     None and ``tmdb`` is "".
     """
-    data = llmclient.first_json(answer)
+    return _judged(llmclient.first_json(answer), entry, model)
+
+
+def _judged(data: object, entry: Entry, model: str) -> Suggestion:
+    """The suggestion ``data`` - one answer's JSON value - makes for
+    ``entry``, held to every guard :func:`parse_answer` names."""
     if not isinstance(data, dict):
         return Suggestion(entry=entry, rejected="answer was not a JSON object",
                           model=model)
@@ -486,6 +549,39 @@ def parse_answer(answer: str, entry: Entry, model: str = "") -> Suggestion:
     )
 
 
+def parse_batch_answer(answer: str, entries: Sequence[Entry],
+                       model: str = "") -> list[Suggestion] | None:
+    """A model's suggestion for each of ``entries`` from its answer to
+    :func:`batch_prompt`, in their order - or None when the answer is not a
+    JSON object listing ``"entries"`` with at least one answer under a
+    number from 1 to ``len(entries)``.
+
+    Each numbered answer is held to the guards of :func:`parse_answer`. An
+    answer under a number outside that range, or one not a whole number, is
+    dropped; one under a number already answered is dropped too, the first
+    kept. An entry left without an answer gets no suggestion - its
+    ``rejected`` says the batch answer left it out."""
+    data = llmclient.first_json(answer)
+    listed = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(listed, list):
+        return None
+    by_number: dict[int, object] = {}
+    for item in listed:
+        number = item.get("n") if isinstance(item, dict) else None
+        if (not isinstance(number, int) or isinstance(number, bool)
+                or not 1 <= number <= len(entries) or number in by_number):
+            continue
+        by_number[number] = item
+    if not by_number:
+        return None
+    return [
+        _judged(by_number[number], entry, model) if number in by_number
+        else Suggestion(entry=entry, rejected="the batch answer left it out",
+                        model=model)
+        for number, entry in enumerate(entries, start=1)
+    ]
+
+
 def _ask_one(entry: Entry, models: Sequence[llmclient.Llm],
              spans: modelmeter.Spans, tally: modelmeter.Tally) -> Suggestion:
     request = prompt(entry)
@@ -507,13 +603,46 @@ def _ask_one(entry: Entry, models: Sequence[llmclient.Llm],
     )
 
 
+def _ask_batch(batch: Sequence[Entry], models: Sequence[llmclient.Llm],
+               spans: modelmeter.Spans, tally: modelmeter.Tally
+               ) -> list[Suggestion]:
+    """A suggestion for each entry of ``batch``, asked of the first model of
+    the ladder that answers in one request - or, where none answers or the
+    answer is not one per numbered entry, of each entry one at a time."""
+    if len(batch) == 1:
+        return [_ask_one(batch[0], models, spans, tally)]
+    request = batch_prompt(batch)
+    for llm in models:
+        try:
+            with llm.serving(_detail) as bound:
+                asker = bound.searching(PURPOSE) or bound
+                with spans.timing():
+                    answer = asker.ask(BATCH_SYSTEM, request, tally)
+        except llmclient.LlmError as error:
+            _log("No Letterboxd match suggestions from %s for %d entry(s) "
+                 "at once: %s" % (llm.name, len(batch), error))
+            continue
+        suggestions = parse_batch_answer(answer, batch, model=llm.name)
+        if suggestions is not None:
+            return suggestions
+        _log("%s's answer for %d Letterboxd entry(s) at once was not one "
+             "per entry" % (llm.name, len(batch)))
+        break
+    _detail("Asking about those %d Letterboxd entry(s) one at a time"
+            % len(batch))
+    return [_ask_one(entry, models, spans, tally) for entry in batch]
+
+
 def suggest_matches(entries: Sequence[Entry], *,
                     models: Sequence[llmclient.Llm] | None = None,
                     meter_file: str = "") -> list[Suggestion]:
     """Ask a language model to suggest matches for ``entries`` (report only).
 
     ``models`` is the ladder to try, best first - the roster's ladder for
-    :data:`llmroster.LETTERBOXD_MATCH` unless given. Returns ``[]`` when
+    :data:`llmroster.LETTERBOXD_MATCH` unless given. The entries are asked
+    about in batches of :func:`llmroster.batch_size` for the ladder's first
+    model, as it is asked (its searching copy where it has one); a
+    suggestion comes back for every entry, in order. Returns ``[]`` when
     disabled, when ``entries`` is empty, or when no model is available. What
     the model was asked is logged and, with ``meter_file``, recorded via
     :func:`modelmeter.record`.
@@ -534,9 +663,11 @@ def suggest_matches(entries: Sequence[Entry], *,
 
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     suggestions: list[Suggestion] = []
+    count = llmroster.batch_size(llmroster.LETTERBOXD_MATCH,
+                                 models[0].searching(PURPOSE) or models[0])
     try:
-        for entry in entries:
-            suggestions.append(_ask_one(entry, models, spans, tally))
+        for batch in llmbatch.split(entries, count):
+            suggestions.extend(_ask_batch(batch, models, spans, tally))
     finally:
         if tally.requests:
             _log(modelmeter.rate_line(PURPOSE, spans.seconds, tally))

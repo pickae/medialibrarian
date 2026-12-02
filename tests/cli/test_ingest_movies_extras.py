@@ -9,7 +9,9 @@ hard-coded destinations, so these hold for whatever the table is revised to say 
 which is the point of the table being data.
 """
 
+import json
 import os
+import re
 
 import pytest
 
@@ -411,16 +413,15 @@ class TestLlmFallback:
         _write(os.path.join(folder, "Featurettes", "Featurette.mkv"), "f")
 
         answers = {
-            "Photo Gallery.mkv":
-                '{"category": "Other", "confidence": "high", "why": "gallery"}',
-            "Storyboard Comparison.mkv":
-                '{"category": "Behind The Scenes", "confidence": "high", '
-                '"why": "storyboards"}',
-            "Making the Music.mkv":
-                '{"category": "Behind The Scenes", "confidence": "high", '
-                '"why": "scoring"}',
-            "Featurette.mkv":
-                '{"category": "none", "confidence": "high", "why": "generic"}',
+            "Photo Gallery.mkv": {"category": "Other", "confidence": "high",
+                                  "why": "gallery"},
+            "Storyboard Comparison.mkv": {"category": "Behind The Scenes",
+                                          "confidence": "high",
+                                          "why": "storyboards"},
+            "Making the Music.mkv": {"category": "Behind The Scenes",
+                                     "confidence": "high", "why": "scoring"},
+            "Featurette.mkv": {"category": "none", "confidence": "high",
+                               "why": "generic"},
         }
 
         class _StandIn:
@@ -435,20 +436,23 @@ class TestLlmFallback:
                 self.asked.append(prompt)
                 if tally is not None:
                     tally.add(0.2, 15, 200)
-                for key, reply in answers.items():
-                    if "Extra file: " + key in prompt:
-                        return reply
-                return '{"category": "none", "confidence": "low"}'
+                listed = re.findall(r"^(\d+)\. Extra file: (.+?);", prompt,
+                                    re.MULTILINE)
+                return json.dumps({"extras": [
+                    dict(answers[name], n=int(number))
+                    for number, name in listed]})
 
         model = _StandIn()
         meter = tmp_path / "bonus.jsonl"
         im.extras_into_subfolders(str(tmp_path), skips,
                                   meter_file=str(meter), models=[model])
 
-        # Keyword match moved without asking the model.
+        # Keyword match moved without asking the model; the four unmatched
+        # extras of the one film were asked about in one request.
         assert os.path.isfile(os.path.join(folder, "Trailers", "Theatrical Trailer.mkv"))
         assert not any("Theatrical Trailer.mkv" in p for p in model.asked)
-        assert len(model.asked) == 4
+        assert len(model.asked) == 1
+        assert model.asked[0].count("Film: Nightfall Harbour (1987)") == 1
 
         # High-confidence model matches moved to their categories.
         assert (tmp_path / "Nightfall Harbour (1987)" / "Other"
@@ -461,7 +465,7 @@ class TestLlmFallback:
         # "none" stayed in Featurettes.
         assert (tmp_path / "Nightfall Harbour (1987)" / "Featurettes"
                 / "Featurette.mkv").read_text() == "f"
-        assert modelmeter.gathered(str(meter))[1].requests == 4
+        assert modelmeter.gathered(str(meter))[1].requests == 1
 
     def test_model_match_never_clobbers_existing_target(
             self, tmp_path, skips, monkeypatch):

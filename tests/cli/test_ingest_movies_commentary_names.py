@@ -483,4 +483,96 @@ def test_intro_naming_handles_mixed_named_and_generic_tracks(film):
                       "name=Commentary with actors Oriel Pask and Tamsin Voller (EN)"]]
 
 
+def _batched_namer(monkeypatch, asked, names):
+    """The model's batched naming replaced by one that records each call's
+    intros, title and year and answers ``names[opening's text]``."""
+    from medialib.lib import aicommentarynames
+
+    def fake(intros, *, title="", year="", **_kwargs):
+        asked.append(([intro.text for intro in intros],
+                      [intro.source for intro in intros], title, year))
+        return [(next((name for text, name in names.items()
+                       if text in intro.text), ""), "named by stub-model")
+                for intro in intros]
+
+    monkeypatch.setattr(aicommentarynames, "available", lambda *_a: True)
+    monkeypatch.setattr(aicommentarynames, "names_from_intros", fake)
+
+
+def test_a_films_generic_commentaries_are_asked_about_together(
+        film, monkeypatch):
+    movie, lookup, calls = film(_tracks("Commentary 1", "Commentary 2"), None)
+    folder = os.path.dirname(movie)
+    for track_id, name, text in (
+            ("2", "Commentary 1", "Hi, I'm Wenna Castellane."),
+            ("3", "Commentary 2", "This is Oriel Pask.")):
+        with open(os.path.join(folder, "%s %s %s.en.srt"
+                               % (FILM, track_id, name)),
+                  "w", encoding="utf-8") as handle:
+            handle.write(_srt(text))
+    asked: list = []
+    _batched_namer(monkeypatch, asked, {
+        "Wenna": "Commentary by director Wenna Castellane",
+        "Oriel": "Commentary with actor Oriel Pask"})
+
+    plan, why = run_module._plan_commentary_names(movie, FILM, lookup, "")
+
+    assert why == "" and plan is not None
+    [(texts, sources, title, year)] = asked
+    assert len(texts) == 2 and sources == ["", ""]
+    assert (title, year) == ("Nightfall Harbour", "1987")
+    assert run_module._carry_out_commentary_names(plan) == ""
+    [argv] = calls
+    assert "name=Commentary by director Wenna Castellane" in argv
+    assert "name=Commentary with actor Oriel Pask" in argv
+
+
+def test_by_show_episodes_are_asked_about_together_show_by_show(
+        tmp_path, monkeypatch):
+    shows = {"Quillfeather Lane (2004)": ("Wenna", "Oriel"),
+             "Moss Harbour (2005)": ("Maren",)}
+    names = {"Wenna": "Commentary by director Wenna Castellane",
+             "Oriel": "Commentary with actor Oriel Pask",
+             "Maren": "Commentary by film historian Maren Halvorsen"}
+    episodes = []
+    for show, speakers in shows.items():
+        for number, speaker in enumerate(speakers, start=1):
+            folder = tmp_path / show
+            folder.mkdir(exist_ok=True)
+            stem = "%s - s01e%02d" % (show, number)
+            (folder / (stem + ".mkv")).write_bytes(b"")
+            (folder / (stem + " 2 Commentary.en.srt")).write_text(
+                _srt("Hi, this is %s." % speaker), encoding="utf-8")
+            episodes.append((str(folder / (stem + ".mkv")), show))
+    calls = []
+    monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+    monkeypatch.setattr(run_module.rules, "_run_capture",
+                        lambda argv: calls.append(argv) or "")
+    monkeypatch.setattr(run_module.rules, "_identify",
+                        lambda _m: _tracks("Commentary"))
+    asked: list = []
+    _batched_namer(monkeypatch, asked, names)
+
+    run_module._commentary_names_in(
+        str(tmp_path), "Shows", True, lambda *_a: None, "",
+        str(tmp_path / "script"), queued=False,
+        films=lambda _root: iter(episodes), by_show=True)
+
+    # One call for each show, its episodes in order, each said where from.
+    assert [(len(texts), title, year) for texts, _s, title, year in asked] == [
+        (2, "Quillfeather Lane", "2004"), (1, "Moss Harbour", "2005")]
+    assert asked[0][1] == ["Quillfeather Lane (2004) - s01e01",
+                           "Quillfeather Lane (2004) - s01e02"]
+    assert "Wenna" in asked[0][0][0] and "Oriel" in asked[0][0][1]
+    # Each episode renamed with its own speakers' name.
+    renamed = {os.path.basename(argv[1]): argv[5] for argv in calls}
+    assert renamed == {
+        "Quillfeather Lane (2004) - s01e01.mkv":
+            "name=Commentary by director Wenna Castellane",
+        "Quillfeather Lane (2004) - s01e02.mkv":
+            "name=Commentary with actor Oriel Pask",
+        "Moss Harbour (2005) - s01e01.mkv":
+            "name=Commentary by film historian Maren Halvorsen"}
+
+
 

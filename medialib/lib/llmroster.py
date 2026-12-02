@@ -31,6 +31,8 @@ after the file's. What each model is - :mod:`medialib.lib.llmtraits` - is
 found out, or declared under ``traits``. A model's ``tasks`` keeps it to
 those; a task's ``models`` gives its ladder outright, and its ``lean``
 overrides the task's own, as :data:`LEAN_VARIABLE` does for every task.
+A task that asks about many items in one request has a :attr:`Task.batching`,
+whose setting says how many (:func:`batch_size`, :mod:`medialib.lib.llmbatch`).
 
 :meth:`Roster.ladder` is a task's models, best first: those without what it
 needs left out; then those with more of what it prefers first; then by its
@@ -47,7 +49,7 @@ import threading
 import tomllib
 from dataclasses import dataclass
 
-from medialib.lib import llmclient, llmtraits, runcontext, runlog, settings
+from medialib.lib import llmbatch, llmclient, llmtraits, runcontext, runlog, settings
 
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
@@ -58,13 +60,33 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "FILM_YEAR", "FILM_IDENTIFY", "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "BONUS_CATEGORY", "TRACK_ROLE",
            "COMMENTARY_JUDGE", "SUBTITLE_ADS", "CURATED_LISTS", "Roster",
-           "RosterError", "load", "require", "optional", "chapters_task"]
+           "RosterError", "load", "require", "optional", "chapters_task",
+           "batch_size"]
 
 MODELS_VARIABLE = "llmModels"
 LEAN_VARIABLE = "llmLean"
 MODELS_NAME = "models.toml"
 
 LEANS = ("light", "balanced", "precise")
+
+# The settings giving the most items one request of a batching task takes.
+COVER_SEARCH_BATCH_VARIABLE = "coverSearchBatch"
+GAPS_CHECK_BATCH_VARIABLE = "findGapsBatch"
+SUBTITLE_OCR_BATCH_VARIABLE = "subtitleOcrBatch"
+LETTERBOXD_MATCH_BATCH_VARIABLE = "letterboxdMatchBatch"
+BOOK_IMAGE_CHECK_BATCH_VARIABLE = "bookJunkImagesBatch"
+COMIC_PAGE_CHECK_BATCH_VARIABLE = "comicEmptyPageBatch"
+COMMENTARY_NAMES_BATCH_VARIABLE = "commentaryNamesBatch"
+BONUS_CATEGORY_BATCH_VARIABLE = "bonusCategoryBatch"
+SUBTITLE_ADS_BATCH_VARIABLE = "subtitleAdsBatch"
+
+# What one picture takes of a vision model's window, roughly: a page or an
+# e-book image scaled for looking.
+_PICTURE_TOKENS = 1000
+
+# A web search reads pages into the window, so the tasks that search keep
+# room for them.
+_SEARCH_TOKENS = 12000
 
 # The traits a task may need or prefer: llmtraits' yes-or-no ones, and web.
 TRAITS = ("tools", "web", "vision", "reasoning", "images_out", "local", "cloud",
@@ -79,13 +101,15 @@ class RosterError(llmclient.LlmError):
 class Task:
     """One use of a model: its name (as the roster file's ``[tasks.*]``
     calls it), what it is, the traits it cannot do without and those it
-    would rather have, and its lean (:data:`LEANS`)."""
+    would rather have, and its lean (:data:`LEANS`) - and, for a task that
+    asks about many items in one request, how it batches them."""
 
     name: str
     about: str
     requires: tuple[str, ...] = ()
     prefers: tuple[str, ...] = ()
     lean: str = "balanced"
+    batching: llmbatch.Batching | None = None
 
 
 CHAPTERS = Task("chapters", "chapter a recording from its transcript",
@@ -99,14 +123,23 @@ CHAPTERDB_CHOOSE = Task(
     "pick or translate a ChapterDB chapter set for the library's language",
     prefers=("reasoning",))
 COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
-                    requires=("web",), prefers=("reasoning",))
+                    requires=("web",), prefers=("reasoning",),
+                    # a series' episodes: each a line of tags, three images back
+                    batching=llmbatch.Batching(COVER_SEARCH_BATCH_VARIABLE,
+                                               item_tokens=150, answer_tokens=250,
+                                               base_tokens=_SEARCH_TOKENS))
 COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
                   "recording's own", requires=("vision",), lean="light")
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
                        requires=("web",), prefers=("reasoning",))
 SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
-                    requires=("vision",), prefers=("local", "cheap"), lean="light")
+                    requires=("vision",), prefers=("local", "cheap"), lean="light",
+                    # a line's picture and its text back: 16 fill a 4,096-token
+                    # window (subtitleocr's measurement)
+                    batching=llmbatch.Batching(SUBTITLE_OCR_BATCH_VARIABLE,
+                                               item_tokens=192, answer_tokens=64,
+                                               base_tokens=0))
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
     "encoding profile", requires=("vision",), lean="light")
@@ -125,21 +158,39 @@ FRAGMENT_CLASSIFY = Task(
 )
 GAPS_CHECK = Task("gaps-check", "check a tree's numbered and dated runs "
                   "against real episode lists and release schedules",
-                  requires=("web",), prefers=("reasoning",), lean="balanced")
+                  requires=("web",), prefers=("reasoning",), lean="balanced",
+                  # a run: its folder, its numbers and a few sample names
+                  batching=llmbatch.Batching(GAPS_CHECK_BATCH_VARIABLE,
+                                             item_tokens=300, answer_tokens=200,
+                                             base_tokens=_SEARCH_TOKENS))
 LETTERBOXD_MATCH = Task(
     "letterboxd-match", "suggest matches for unmatched or ambiguous Letterboxd "
-    "entries for the sync report", prefers=("reasoning", "web"), lean="balanced")
+    "entries for the sync report", prefers=("reasoning", "web"), lean="balanced",
+    # an entry and its few candidate films; a pick and a reason back
+    batching=llmbatch.Batching(LETTERBOXD_MATCH_BATCH_VARIABLE,
+                               item_tokens=400, answer_tokens=120,
+                               base_tokens=_SEARCH_TOKENS))
 BOOK_LANGUAGE = Task("book-language", "identify a book's language from a short "
                      "excerpt", requires=(), prefers=(), lean="light")
 BOOK_IMAGE_CHECK = Task("book-image-check", "tell whether an image inside an "
                         "e-book is part of the book or advertising",
-                        requires=("vision",), lean="light")
+                        requires=("vision",), lean="light",
+                        # a picture; a word back
+                        batching=llmbatch.Batching(BOOK_IMAGE_CHECK_BATCH_VARIABLE,
+                                                   item_tokens=_PICTURE_TOKENS,
+                                                   answer_tokens=40,
+                                                   base_tokens=800))
 ERROR_TRIAGE = Task("error-triage", "suggest a likely cause and next step for "
                     "unexplained errors in the error log",
                     prefers=("reasoning", "local"), lean="balanced")
 COMIC_PAGE_CHECK = Task("comic-page-check", "check whether a small comic page "
                         "has real content worth keeping or should be dropped",
-                        requires=("vision",), lean="light")
+                        requires=("vision",), lean="light",
+                        # a page; a word back
+                        batching=llmbatch.Batching(COMIC_PAGE_CHECK_BATCH_VARIABLE,
+                                                   item_tokens=_PICTURE_TOKENS,
+                                                   answer_tokens=40,
+                                                   base_tokens=800))
 COMIC_PDF_JUDGE = Task("comic-pdf-judge", "judge whether a borderline PDF is "
                        "a comic book", requires=("vision",), lean="light")
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
@@ -160,9 +211,18 @@ COMMENTARY_NAMES = Task(
     "commentary-names",
     "match commentary tracks to a disc listing, name generic commentaries "
     "from opening introductions, and tell apart fitting disc pages",
-    prefers=("reasoning", "web"))
+    prefers=("reasoning", "web"),
+    # naming from introductions: a track's opening transcript; names back
+    batching=llmbatch.Batching(COMMENTARY_NAMES_BATCH_VARIABLE,
+                               item_tokens=3500, answer_tokens=150,
+                               base_tokens=_SEARCH_TOKENS))
 BONUS_CATEGORY = Task("bonus-category", "sort an unmatched extra into its "
-                      "Plex bonus folder", lean="light")
+                      "Plex bonus folder", lean="light",
+                      # an extra's file name; its folder back. The disc's
+                      # extras list is said once
+                      batching=llmbatch.Batching(BONUS_CATEGORY_BATCH_VARIABLE,
+                                                 item_tokens=60, answer_tokens=40,
+                                                 base_tokens=4000))
 TRACK_ROLE = Task("track-role", "classify a subtitle or audio track's role "
                   "where tags and counts are borderline", lean="light")
 COMMENTARY_JUDGE = Task(
@@ -170,7 +230,11 @@ COMMENTARY_JUDGE = Task(
     "judge an ambiguous audio track from its sampled transcript",
     prefers=("reasoning",))
 SUBTITLE_ADS = Task("subtitle-ads", "spot advert cues in a subtitle",
-                    lean="light")
+                    lean="light",
+                    # a subtitle's first and last cues; the advert cues back
+                    batching=llmbatch.Batching(SUBTITLE_ADS_BATCH_VARIABLE,
+                                               item_tokens=1500, answer_tokens=150,
+                                               base_tokens=1500))
 EPISODE_SEAM = Task("episode-seam", "confirm where one episode ends and the "
                     "next begins in a file holding several",
                     prefers=("reasoning",))
@@ -390,6 +454,15 @@ def run_models(tasks) -> list[llmclient.Llm]:
         for llm in optional(task)[0]:
             found.setdefault(llm.name, llm)
     return list(found.values())
+
+
+def batch_size(task: Task, llm: llmclient.Llm | None = None) -> int:
+    """How many of ``task``'s items one request to ``llm`` asks about: its
+    setting, lowered to what fits the model's window at its reasoning effort
+    (:func:`llmbatch.size`). 1 for a task that does not batch."""
+    if task.batching is None:
+        return 1
+    return llmbatch.size(task.batching, llm)
 
 
 def forget() -> None:

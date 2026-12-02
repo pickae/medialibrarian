@@ -21,11 +21,13 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from medialib import helpers
 from medialib.lib import (
+    aisubtitleads,
     diskturn,
     donelog,
     episodes,
@@ -736,6 +738,24 @@ def _clean(srt: str, language_code: str, log: Callable[[str], None]) -> int:
                              lambda text: log(_said(language_code, text)))
 
 
+def _clean_together(subtitles: list[tuple[str, str]],
+                    log: Callable[[str], None], done: str) -> None:
+    """The adverts taken out of several subtitles of one film - each its file
+    and language code - at once (:func:`subtitleads.clean_many`, which asks
+    a language model about them together), how many each lost said under its
+    language as ``done``."""
+    if not subtitles:
+        return
+    def under(code: str) -> Callable[[str], None]:
+        return lambda text: log(_said(code, text))
+
+    jobs = [aisubtitleads.Job(srt, code, under(code)) for srt, code in subtitles]
+    for (_srt, code), removed in zip(subtitles, subtitleads.clean_many(jobs),
+                                     strict=True):
+        if removed:
+            log(_said(code, _adverts(removed) + " " + done))
+
+
 def _adverts(count: int) -> str:
     return "{} advert cue{}".format(count, "" if count == 1 else "s")
 
@@ -746,7 +766,8 @@ def download_srt(file: str, language_code: str, providers: tuple,
                  log: Callable[[str], None],
                  timing: TimingReference | None = None,
                  imdb: str | None = None,
-                 first: tuple | None = None) -> None:
+                 first: tuple | None = None,
+                 cleaned: bool = False) -> None:
     """Fetch one missing subtitle for one movie and one language.
 
     A sidecar that already exists is left in place - that is the resume
@@ -771,7 +792,9 @@ def download_srt(file: str, language_code: str, providers: tuple,
     one its name carries - the id a run has found for a film it has yet to
     rename. ``first``, when given, is the first provider's answer to the first
     try, already asked (see :func:`_first_tries`): its sidecar is that answer
-    rather than a resume, and the try is not asked again.
+    rather than a resume, and the try is not asked again. ``cleaned`` says
+    that sidecar is already SubRip and cleaned of adverts, with the film's
+    other languages.
     """
     srt = _sidecar(file, language_code)
     if first is None and os.path.isfile(srt):
@@ -780,7 +803,8 @@ def download_srt(file: str, language_code: str, providers: tuple,
         with TimingReference(file) as own:
             return download_srt(file, language_code, providers,
                                 max_sync_offset, max_sync_quality_offset,
-                                ffsubsync_quality, log, own, imdb, first)
+                                ffsubsync_quality, log, own, imdb, first,
+                                cleaned)
     if imdb is None:
         imdb = film_imdb_id(file)
     tries = 0
@@ -790,9 +814,11 @@ def download_srt(file: str, language_code: str, providers: tuple,
             break
         thrown: list = []
         while len(thrown) < TRIES_PER_PROVIDER and tries < TRIES_PER_LANGUAGE:
+            prepared = False
             if first is not None:
                 status, subtitle_id = first
                 first = None
+                prepared = cleaned
             else:
                 status, subtitle_id = _fetch(file, language_code, imdb,
                                              provider, thrown)
@@ -802,7 +828,7 @@ def download_srt(file: str, language_code: str, providers: tuple,
             tries += 1
             if _keep_download(file, srt, language_code, provider,
                               max_sync_offset, max_sync_quality_offset,
-                              ffsubsync_quality, log, timing):
+                              ffsubsync_quality, log, timing, prepared):
                 return
             if not subtitle_id:
                 # Nothing to tell the provider not to offer again.
@@ -815,13 +841,15 @@ def download_srt(file: str, language_code: str, providers: tuple,
 def _keep_download(file: str, srt: str, language_code: str, provider: Provider,
                    max_sync_offset: str, max_sync_quality_offset: str,
                    ffsubsync_quality: str, log: Callable[[str], None],
-                   timing: TimingReference) -> bool:
+                   timing: TimingReference, cleaned: bool = False) -> bool:
     """:func:`download_srt`'s test of one downloaded subtitle, which is synced
-    and kept or deleted: whether it was kept."""
-    _to_subrip(srt, language_code, file, log)
-    removed = _clean(srt, language_code, log)
-    if removed:
-        log(_said(language_code, _adverts(removed) + " removed"))
+    and kept or deleted: whether it was kept. ``cleaned`` says it is already
+    SubRip and cleaned of adverts."""
+    if not cleaned:
+        _to_subrip(srt, language_code, file, log)
+        removed = _clean(srt, language_code, log)
+        if removed:
+            log(_said(language_code, _adverts(removed) + " removed"))
 
     measured: dict = {}
     status = _sync_to_film(file, srt, timing.path(), max_sync_offset,
@@ -945,10 +973,19 @@ def _download_missing(movie: str, providers: tuple,
         # on its own as if the call had never been made.
         if code not in firsts:
             _discard(_sidecar(movie, code))
+    # The first tries saved are converted and cleaned of adverts together,
+    # so a language model asks about them in one request.
+    saved = [(_sidecar(movie, code), code) for code in missing
+             if code in firsts and firsts[code][0] == 0
+             and os.path.isfile(_sidecar(movie, code))]
+    for srt, code in saved:
+        _to_subrip(srt, code, movie, log)
+    _clean_together(saved, log, "removed")
+    ready = {code for _srt, code in saved}
     for code in missing:
         download_srt(movie, code, providers, max_sync_offset,
                      max_sync_quality_offset, ffsubsync_quality, log, timing,
-                     imdb, firsts.get(code))
+                     imdb, firsts.get(code), code in ready)
 
 
 def download_subs_for(films: list, providers: tuple, max_sync_offset: str,
@@ -980,7 +1017,8 @@ def download_subs_for(films: list, providers: tuple, max_sync_offset: str,
 def check_srt(file: str, srt: str, language_code: str, max_sync_offset: str,
               max_sync_quality_offset: str, ffsubsync_quality: str,
               write: bool, log: Callable[[str], None],
-              timing: TimingReference | None = None) -> str:
+              timing: TimingReference | None = None,
+              prepared: str | None = None) -> str:
     """Judge one subtitle already beside its film by the alignment a download
     is judged by, and say what it came to: "kept", "discarded" or "untested".
 
@@ -991,14 +1029,22 @@ def check_srt(file: str, srt: str, language_code: str, max_sync_offset: str,
     not align at all is left alone either way: unlike a download it may be a
     subtitle that cannot be fetched again, and a tool that failed says nothing
     about whether it is in step.
+
+    ``prepared``, when given, is the subtitle already converted and cleaned
+    of adverts with the film's other languages (:func:`_prepared`): with
+    ``write`` the sidecar itself, without it the copy the test is run on.
     """
     if timing is None:
         with TimingReference(file) as own:
             return check_srt(file, srt, language_code, max_sync_offset,
                              max_sync_quality_offset, ffsubsync_quality,
-                             write, log, own)
+                             write, log, own, prepared)
     measured: dict = {}
-    if write:
+    if prepared is not None:
+        status = _sync_to_film(file, prepared, timing.path(), max_sync_offset,
+                               max_sync_quality_offset, ffsubsync_quality,
+                               measured)
+    elif write:
         _to_subrip(srt, language_code, file, log)
         removed = _clean(srt, language_code, log)
         if removed:
@@ -1059,6 +1105,47 @@ def _test_copy(file: str, srt: str, language_code: str, max_sync_offset: str,
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+@contextmanager
+def _prepared(file: str, sidecars: list[tuple[str, str]], write: bool,
+              log: Callable[[str], None]) -> Iterator[dict]:
+    """The ``sidecars`` of one film - each its file and language code -
+    converted to SubRip and cleaned of adverts together, so a language model
+    asks about them in one request: {sidecar: what to sync}. With ``write``
+    that is the sidecar itself; without, a copy that is gone when the block
+    ends, the sidecar left as it was (:func:`_test_copy`). A sidecar that
+    could not be copied is left out, and :func:`check_srt` tests it alone."""
+    if write:
+        for srt, code in sidecars:
+            _to_subrip(srt, code, file, log)
+        _clean_together(sidecars, log, "removed")
+        yield {srt: srt for srt, _code in sidecars}
+        return
+    if not sidecars:
+        yield {}
+        return
+    try:
+        scratch = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
+    except OSError:
+        yield {}
+        return
+    try:
+        copies: list[tuple[str, str]] = []
+        ready: dict = {}
+        for srt, code in sidecars:
+            copy = os.path.join(scratch, os.path.basename(srt))
+            try:
+                shutil.copyfile(srt, copy)
+            except OSError:
+                continue
+            _to_subrip(copy, code, file, lambda _line: None)
+            copies.append((copy, code))
+            ready[srt] = copy
+        _clean_together(copies, log, "would be removed")
+        yield ready
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def check_subs(directory: str, max_sync_offset: str,
                max_sync_quality_offset: str, ffsubsync_quality: str,
                write: bool, log: Callable[[str], None],
@@ -1104,14 +1191,17 @@ def check_subs(directory: str, max_sync_offset: str,
         log(runlog.film_header(index, len(movies), directory, movie))
         untested = len(verdicts["untested"])
         with TimingReference(movie) as timing:
-            for row in wanted:
-                srt = _sidecar(movie, row.code2)
-                if os.path.islink(srt) or not os.path.isfile(srt):
-                    continue
-                verdict = check_srt(movie, srt, row.code2, max_sync_offset,
-                                    max_sync_quality_offset, ffsubsync_quality,
-                                    write, log, timing)
-                verdicts[verdict].append(srt)
+            sidecars = [(_sidecar(movie, row.code2), row.code2)
+                        for row in wanted]
+            sidecars = [(srt, code) for srt, code in sidecars
+                        if not os.path.islink(srt) and os.path.isfile(srt)]
+            with _prepared(movie, sidecars, write, log) as ready:
+                for srt, code in sidecars:
+                    verdict = check_srt(movie, srt, code, max_sync_offset,
+                                        max_sync_quality_offset,
+                                        ffsubsync_quality, write, log, timing,
+                                        ready.get(srt))
+                    verdicts[verdict].append(srt)
             if providers:
                 _download_missing(movie, providers, max_sync_offset,
                                   max_sync_quality_offset, ffsubsync_quality,

@@ -8,11 +8,16 @@ What is pinned:
   confidence is accepted; "none", "unsure", "Featurettes", lower confidence,
   unknown names, malformed JSON, LlmError, switch off, and no model all leave
   the file unmatched ("");
-- model decisions are logged and usage is recorded with modelmeter.
+- model decisions are logged and usage is recorded with modelmeter;
+- a film's extras are asked about in batches of bonusCategoryBatch, each
+  answer mapped back by its number and held to the same guard; a failed or
+  unreadable batch is asked again one extra at a time.
 """
 
 import contextlib
 import hashlib
+import json
+import re
 
 import pytest
 
@@ -210,3 +215,141 @@ class TestClassify:
         only_broken = _Model(llmclient.LlmError("timeout"), name="only")
         assert aibonuscategory.classify(
             "Photo Gallery.mkv", models=[only_broken]) == ""
+
+
+_GALLERY = {"category": "Other", "confidence": "high", "why": "gallery"}
+_MAKING = {"category": "Behind The Scenes", "confidence": "high",
+           "why": "making-of"}
+_NONE = {"category": "none", "confidence": "high", "why": "generic"}
+
+
+class _ByNumber(_Model):
+    """A stand-in answering a batch from ``verdicts`` by extra file name,
+    numbered as the prompt numbers them, and a single extra the old way."""
+
+    def __init__(self, verdicts, name="stand-in"):
+        super().__init__("", name=name)
+        self.verdicts = verdicts
+
+    def ask(self, system, prompt, tally=None, images=()):
+        self.asked.append((system, prompt))
+        if tally is not None:
+            tally.add(0.4, 25, 300)
+        listed = re.findall(r"^(\d+)\. Extra file: (.+?);", prompt, re.MULTILINE)
+        if listed:
+            return json.dumps({"extras": [dict(self.verdicts[name], n=int(n))
+                                          for n, name in listed]})
+        single = re.search(r"^Extra file: (.+)$", prompt, re.MULTILINE)
+        return json.dumps(self.verdicts[single.group(1)])
+
+
+class TestBatchPromptAndParse:
+    def test_film_and_listing_said_once_and_extras_numbered(self):
+        text = aibonuscategory.batch_prompt(
+            ["Photo Gallery.mkv", "Making the Music.mkv"],
+            film_title="Nightfall Harbour", film_year="1987",
+            disc_extras=["Deleted scenes"])
+        assert text.count("Film: Nightfall Harbour (1987)") == 1
+        assert text.count("Cached disc extras listing (dvdcompare):") == 1
+        assert "1. Extra file: Photo Gallery.mkv; extra title: Photo Gallery" in text
+        assert "2. Extra file: Making the Music.mkv" in text
+        assert "Behind The Scenes" in text
+
+    def test_each_answer_held_to_the_single_extra_rules(self):
+        answer = json.dumps({"extras": [
+            dict(_GALLERY, n=1),
+            {"n": 2, "category": "Behind The Scenes", "confidence": "medium"},
+            {"n": 3, "category": "Documentaries", "confidence": "high"},
+            {"n": 4, "category": "Featurettes", "confidence": "high"},
+            dict(_MAKING, n=5),
+        ]})
+        verdicts = aibonuscategory.parse_batch(answer, 5)
+        assert {n: category for n, (category, _why) in verdicts.items()} == {
+            1: "Other", 2: "", 3: "", 4: "", 5: "Behind The Scenes"}
+
+    def test_unknown_and_repeated_numbers_are_dropped(self):
+        answer = json.dumps({"extras": [
+            dict(_GALLERY, n=0), dict(_GALLERY, n=3), dict(_GALLERY, n="1"),
+            dict(_GALLERY, n=True), dict(_GALLERY, n=1), dict(_MAKING, n=1),
+            dict(_MAKING, n=2), "not an entry",
+        ]})
+        assert aibonuscategory.parse_batch(answer, 2) == {
+            2: ("Behind The Scenes", "making-of")}
+
+    @pytest.mark.parametrize("answer", [
+        "not json at all", '{"category": "Other"}', '{"extras": "Other"}', ""])
+    def test_an_answer_that_is_no_batch_cannot_be_read(self, answer):
+        assert aibonuscategory.parse_batch(answer, 2) is None
+
+
+class TestClassifyMany:
+    def test_extras_grouped_by_the_setting(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("bonusCategoryBatch", "2")
+        names = ["Photo Gallery.mkv", "Making the Music.mkv",
+                 "Featurette.mkv", "Stills Archive.mkv", "Set Visit.mkv"]
+        model = _ByNumber({names[0]: _GALLERY, names[1]: _MAKING,
+                           names[2]: _NONE, names[3]: _GALLERY,
+                           names[4]: _MAKING})
+        meter = tmp_path / "meter.jsonl"
+        got = aibonuscategory.classify_many(
+            names, film_title="Nightfall Harbour", film_year="1987",
+            disc_extras=["Deleted scenes"], models=[model],
+            meter_file=str(meter))
+        assert got == ["Other", "Behind The Scenes", "", "Other",
+                       "Behind The Scenes"]
+        # Two batches of two, the last extra alone the single-extra way.
+        assert [system for system, _prompt in model.asked] == [
+            aibonuscategory.BATCH_SYSTEM, aibonuscategory.BATCH_SYSTEM,
+            aibonuscategory.SYSTEM]
+        assert "1. Extra file: Featurette.mkv" in model.asked[1][1]
+        assert "2. Extra file: Stills Archive.mkv" in model.asked[1][1]
+        assert modelmeter.gathered(str(meter))[1].requests == 3
+
+    def test_answers_mapped_to_their_extras_whatever_the_order(self, capsys):
+        names = ["Alpha Reel.mkv", "Beta Reel.mkv", "Gamma Reel.mkv"]
+        model = _Model(json.dumps({"extras": [
+            dict(_MAKING, n=3), dict(_GALLERY, n=1)]}))
+        got = aibonuscategory.classify_many(names, models=[model])
+        assert got == ["Other", "", "Behind The Scenes"]
+        assert len(model.asked) == 1
+        err = capsys.readouterr().err
+        assert "Alpha Reel.mkv -> Other" in err
+        assert "Beta Reel.mkv -> left in Featurettes" in err
+        assert "Gamma Reel.mkv -> Behind The Scenes" in err
+
+    def test_an_unreadable_batch_is_asked_one_extra_at_a_time(self):
+        class _NoBatch(_ByNumber):
+            def ask(self, system, prompt, tally=None, images=()):
+                if system == aibonuscategory.BATCH_SYSTEM:
+                    self.asked.append((system, prompt))
+                    return "I cannot say."
+                return super().ask(system, prompt, tally, images)
+
+        names = ["Photo Gallery.mkv", "Making the Music.mkv"]
+        model = _NoBatch({names[0]: _GALLERY, names[1]: _MAKING})
+        got = aibonuscategory.classify_many(names, models=[model])
+        assert got == ["Other", "Behind The Scenes"]
+        assert [system for system, _prompt in model.asked] == [
+            aibonuscategory.BATCH_SYSTEM, aibonuscategory.SYSTEM,
+            aibonuscategory.SYSTEM]
+
+    def test_a_failed_batch_is_asked_one_extra_at_a_time(self):
+        class _Flaky(_ByNumber):
+            def ask(self, system, prompt, tally=None, images=()):
+                if system == aibonuscategory.BATCH_SYSTEM:
+                    self.asked.append((system, prompt))
+                    raise llmclient.LlmError("too long")
+                return super().ask(system, prompt, tally, images)
+
+        names = ["Photo Gallery.mkv", "Featurette.mkv"]
+        model = _Flaky({names[0]: _GALLERY, names[1]: _NONE})
+        assert aibonuscategory.classify_many(names, models=[model]) == [
+            "Other", ""]
+        assert len(model.asked) == 3
+
+    def test_switch_off_never_asks_the_model(self, monkeypatch):
+        monkeypatch.setenv(aibonuscategory.SWITCH_VARIABLE, "off")
+        model = _Model("")
+        assert aibonuscategory.classify_many(
+            ["Photo Gallery.mkv", "Featurette.mkv"], models=[model]) == ["", ""]
+        assert model.asked == []

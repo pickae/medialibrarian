@@ -11,6 +11,13 @@ or subtitle-site adverts. Any cue number outside the shown window, any non-int
 value, or a response that asks to remove too many (or all) cues is refused,
 leaving the subtitle untouched.
 
+Several subtitles known together - a film's or an episode's languages - are
+asked about in one request (:func:`clean_files`), as many as the
+``subtitleAdsBatch`` setting allows for the model, numbered, and the answer
+names each one's advert cues by its number. Each is guarded exactly as when
+asked alone; a batch that gets no readable answer is asked again one
+subtitle at a time.
+
 The ``subtitleAdsLlm`` setting turns this fallback off alone. What the model
 was asked is counted (:mod:`medialib.lib.modelmeter`), logged, and recorded
 for the run's total.
@@ -37,9 +44,11 @@ __all__ = [
     "MAX_REMOVAL_FRACTION",
     "MAX_CUE_CHARS",
     "SYSTEM",
+    "BATCH_SYSTEM",
     "Cue",
     "SubtitleFile",
     "Result",
+    "Job",
     "enabled",
     "parse_subtitle",
     "read_subtitle",
@@ -47,10 +56,13 @@ __all__ = [
     "write_subtitle",
     "sample_cues",
     "prompt",
+    "batch_prompt",
     "max_removals",
     "parse_ad_cues",
+    "parse_batch_ads",
     "metering",
     "clean_file",
+    "clean_files",
     "clean",
 ]
 
@@ -78,11 +90,7 @@ _TIMING_LINE = re.compile(
     r"^\s*(?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{3}\s*-->\s*(?:\d{1,2}:)?\d{2}:\d{2}[,.]\d{3}"
 )
 
-SYSTEM = """You inspect the opening and closing cues of a film or TV subtitle \
-file to find advertising and credit-spam cues added by subtitle sites, \
-uploaders, rippers, encoders, or syncers - NOT part of the film or show.
-
-Remove ONLY cues that are clearly one of:
+_RULES = """Remove ONLY cues that are clearly one of:
 1. Subtitle website plugs, URLs, or invitations to register, donate, download, \
 or advertise (for example OpenSubtitles, Subscene, Addic7ed, Podnapisi, YIFY, \
 or any website/domain).
@@ -100,11 +108,30 @@ NEVER remove:
 When in doubt, keep the cue: losing a real line is worse than leaving an advert.
 
 List ONLY cue numbers from the cues shown to you. Never invent or guess cue \
-numbers that were not shown.
+numbers that were not shown."""
+
+SYSTEM = """You inspect the opening and closing cues of a film or TV subtitle \
+file to find advertising and credit-spam cues added by subtitle sites, \
+uploaders, rippers, encoders, or syncers - NOT part of the film or show.
+
+""" + _RULES + """
 
 Answer with JSON only, in this form:
 {"ads": [1, 2], "why": "one short sentence naming what the removed cues are"}
 Use {"ads": [], "why": ""} when none of the shown cues are adverts."""
+
+BATCH_SYSTEM = """You inspect the opening and closing cues of several film or \
+TV subtitle files, numbered, to find in each the advertising and credit-spam \
+cues added by subtitle sites, uploaders, rippers, encoders, or syncers - NOT \
+part of the film or show. Judge each subtitle on its own cues: cue numbers \
+belong to the subtitle they are shown under.
+
+""" + _RULES + """
+
+Answer with JSON only, in this form, with one entry for every subtitle shown:
+{"subtitles": [{"n": 1, "ads": [1, 2], "why": "one short sentence naming \
+what the removed cues are"}, {"n": 2, "ads": [], "why": ""}]}
+Use "ads": [] for a subtitle none of whose shown cues are adverts."""
 
 _detail = runlog.detail
 _meter_file: str = ""
@@ -336,24 +363,47 @@ def _format_cue(cue: Cue) -> str:
 def prompt(head_cues: Sequence[Cue], tail_cues: Sequence[Cue],
            language_code: str, total_cues: int) -> str:
     """Build the user prompt showing only the sampled head and tail cues."""
-    sections = [
-        "Identify advert cues in this subtitle file.",
-        "Language: %s\nTotal cues in file: %d" % (
-            _language_label(language_code), total_cues),
-    ]
+    sections = ["Identify advert cues in this subtitle file."]
+    sections.extend(_subtitle_sections(head_cues, tail_cues, language_code,
+                                       total_cues, "##"))
+    return "\n\n".join(sections) + "\n"
+
+
+def _subtitle_sections(head_cues: Sequence[Cue], tail_cues: Sequence[Cue],
+                       language_code: str, total_cues: int,
+                       heading: str) -> list[str]:
+    """One subtitle's language, cue count and sampled cues, under headings
+    of ``heading``'s level."""
+    sections = ["Language: %s\nTotal cues in file: %d" % (
+        _language_label(language_code), total_cues)]
     if not tail_cues:
-        sections.append("## All %d cues\n\n%s" % (
-            len(head_cues),
+        sections.append("%s All %d cues\n\n%s" % (
+            heading, len(head_cues),
             "\n\n".join(_format_cue(cue) for cue in head_cues)))
     else:
         omitted = max(0, total_cues - len(head_cues) - len(tail_cues))
-        sections.append("## First %d cues\n\n%s" % (
-            len(head_cues),
+        sections.append("%s First %d cues\n\n%s" % (
+            heading, len(head_cues),
             "\n\n".join(_format_cue(cue) for cue in head_cues)))
         sections.append("(... %d middle cues omitted ...)" % omitted)
-        sections.append("## Last %d cues\n\n%s" % (
-            len(tail_cues),
+        sections.append("%s Last %d cues\n\n%s" % (
+            heading, len(tail_cues),
             "\n\n".join(_format_cue(cue) for cue in tail_cues)))
+    return sections
+
+
+def batch_prompt(subtitles: Sequence[tuple[Sequence[Cue], Sequence[Cue], str,
+                                           int]]) -> str:
+    """Build the user prompt for several subtitles - each its sampled head
+    and tail cues, its language and its total cue count - numbered from 1 as
+    the answer names them."""
+    sections = ["Identify advert cues in each of these %d subtitle files."
+                % len(subtitles)]
+    for number, (head_cues, tail_cues, language_code, total_cues) in enumerate(
+            subtitles, 1):
+        sections.append("## Subtitle %d" % number)
+        sections.extend(_subtitle_sections(head_cues, tail_cues, language_code,
+                                           total_cues, "###"))
     return "\n\n".join(sections) + "\n"
 
 
@@ -381,6 +431,13 @@ def parse_ad_cues(answer: str, allowed: Collection[int],
     found = llmclient.first_json(answer)
     if not isinstance(found, dict):
         return [], "", "answer held no JSON object"
+    return _guard(found, allowed, total_cues)
+
+
+def _guard(found: dict, allowed: Collection[int],
+           total_cues: int) -> tuple[list[int], str, str]:
+    """:func:`parse_ad_cues` for one subtitle's answer, already read as a
+    JSON object holding its ``ads`` and ``why``."""
     raw_ads = found.get("ads")
     if not isinstance(raw_ads, list):
         return [], "", "answer JSON had no 'ads' list"
@@ -411,34 +468,92 @@ def parse_ad_cues(answer: str, allowed: Collection[int],
     return kept, why, ""
 
 
-def clean_file(srt: str, language_code: str, log: Callable[[str], None], *,
-               models: Sequence[llmclient.Llm] | None = None,
-               meter_file: str = "") -> Result:
-    """Ask a language model to spot and remove advert cues from ``srt`` in
-    place, returning a :class:`Result` with how many cues went and whether a
-    model actually inspected the file."""
+def parse_batch_ads(answer: str, samples: Sequence[tuple[Collection[int], int]]
+                    ) -> dict[int, tuple[list[int], str, str]] | None:
+    """Strictly parse the model's JSON answer about several subtitles, each
+    given as (the cue numbers shown of it, its total cue count) and numbered
+    from 1: each subtitle's :func:`parse_ad_cues` outcome by its number.
+
+    An entry whose number is not one shown, repeats an earlier one, or is not
+    a JSON object is dropped, as is a subtitle the answer leaves out. None
+    when the answer holds no JSON object with a ``subtitles`` list."""
+    found = llmclient.first_json(answer)
+    if not isinstance(found, dict):
+        return None
+    listed = found.get("subtitles")
+    if not isinstance(listed, list):
+        return None
+    outcomes: dict[int, tuple[list[int], str, str]] = {}
+    for entry in listed:
+        if not isinstance(entry, dict):
+            continue
+        number = entry.get("n")
+        if (not isinstance(number, int) or isinstance(number, bool)
+                or not 1 <= number <= len(samples) or number in outcomes):
+            continue
+        allowed, total_cues = samples[number - 1]
+        outcomes[number] = _guard(entry, allowed, total_cues)
+    return outcomes
+
+
+@dataclass(frozen=True)
+class Job:
+    """One subtitle to clean: its file, its language, and where what is said
+    of it goes."""
+
+    srt: str
+    language_code: str
+    log: Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class _Sample:
+    """A subtitle read for asking: the file, and the cues shown of it."""
+
+    sub: SubtitleFile
+    head: list[Cue]
+    tail: list[Cue]
+
+    @property
+    def total(self) -> int:
+        return len(self.sub.cues)
+
+    @property
+    def allowed(self) -> set[int]:
+        return {cue.number for cue in self.head} | {cue.number for cue in self.tail}
+
+
+def _models(models: Sequence[llmclient.Llm] | None
+            ) -> Sequence[llmclient.Llm] | None:
+    """The models to ask, or None when none is: the setting is off, or the
+    roster has none for the task."""
     if not enabled():
         _detail("    No model asked for subtitle adverts: the %s setting is off"
                 % SWITCH_VARIABLE)
-        return Result(0, False)
-
+        return None
     if models is None:
         models, why_none = llmroster.optional(llmroster.SUBTITLE_ADS)
         if not models:
             _detail("    No model asked for subtitle adverts: %s" % why_none)
-            return Result(0, False)
+            return None
+    return models
 
+
+def _sample(srt: str) -> _Sample | None:
+    """``srt`` read and sampled, or None when it cannot be read or has fewer
+    than two cues."""
     sub = read_subtitle(srt)
-    if sub is None:
-        return Result(0, False)
-    cues = sub.cues
-    if len(cues) < 2:
-        return Result(0, False)
+    if sub is None or len(sub.cues) < 2:
+        return None
+    head_cues, tail_cues = sample_cues(sub.cues)
+    return _Sample(sub, head_cues, tail_cues)
 
-    head_cues, tail_cues = sample_cues(cues)
-    allowed = {cue.number for cue in head_cues} | {cue.number for cue in tail_cues}
-    request = prompt(head_cues, tail_cues, language_code, len(cues))
 
+def _ask(models: Sequence[llmclient.Llm], system: str, request: str,
+         log: Callable[[str], None], meter_file: str) -> tuple[str, str]:
+    """The first answer a model in ``models`` gives, and which model gave it;
+    ("", "") when all fail. Each failure is said through ``log``, and the
+    requests are counted and recorded."""
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     answer = ""
     used_model = ""
@@ -448,7 +563,7 @@ def clean_file(srt: str, language_code: str, log: Callable[[str], None], *,
             try:
                 with llm.serving(_detail) as bound:
                     with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
+                        answer = bound.ask(system, request, tally)
                     used_model = bound.model or llm.name
                 break
             except llmclient.LlmError as error:
@@ -458,11 +573,14 @@ def clean_file(srt: str, language_code: str, log: Callable[[str], None], *,
             _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
         if target_meter:
             modelmeter.record(target_meter, spans, tally)
+    return answer, used_model
 
-    if not answer:
-        return Result(0, False)
 
-    to_remove, why, refusal = parse_ad_cues(answer, allowed, len(cues))
+def _settle(srt: str, sample: _Sample, outcome: tuple[list[int], str, str],
+            used_model: str, log: Callable[[str], None]) -> Result:
+    """Carry out what the model answered of one subtitle - its guarded
+    (cue numbers, why, refusal) - and say what came of it."""
+    to_remove, why, refusal = outcome
     if refusal:
         log("WARNING: model (%s) %s - left untouched" % (used_model, refusal))
         return Result(0, True, why)
@@ -470,7 +588,7 @@ def clean_file(srt: str, language_code: str, log: Callable[[str], None], *,
         log("model (%s) found no advert cues%s" % (
             used_model, ": " + why if why else ""))
         return Result(0, True, why)
-    if not write_subtitle(srt, sub, to_remove):
+    if not write_subtitle(srt, sample.sub, to_remove):
         log("WARNING: model (%s) found %d advert cue%s, but could not write "
             "the cleaned subtitle - left untouched" % (
                 used_model, len(to_remove), "" if len(to_remove) == 1 else "s"))
@@ -479,6 +597,85 @@ def clean_file(srt: str, language_code: str, log: Callable[[str], None], *,
         used_model, len(to_remove), "" if len(to_remove) == 1 else "s",
         ": " + why if why else ""))
     return Result(len(to_remove), True, why)
+
+
+def clean_file(srt: str, language_code: str, log: Callable[[str], None], *,
+               models: Sequence[llmclient.Llm] | None = None,
+               meter_file: str = "") -> Result:
+    """Ask a language model to spot and remove advert cues from ``srt`` in
+    place, returning a :class:`Result` with how many cues went and whether a
+    model actually inspected the file."""
+    models = _models(models)
+    if models is None:
+        return Result(0, False)
+    sample = _sample(srt)
+    if sample is None:
+        return Result(0, False)
+    return _clean_sampled(Job(srt, language_code, log), sample, models,
+                          meter_file)
+
+
+def _clean_sampled(job: Job, sample: _Sample, models: Sequence[llmclient.Llm],
+                   meter_file: str) -> Result:
+    """:func:`clean_file` for a subtitle already read and sampled."""
+    request = prompt(sample.head, sample.tail, job.language_code, sample.total)
+    answer, used_model = _ask(models, SYSTEM, request, job.log, meter_file)
+    if not answer:
+        return Result(0, False)
+    return _settle(job.srt, sample,
+                   parse_ad_cues(answer, sample.allowed, sample.total),
+                   used_model, job.log)
+
+
+def clean_files(jobs: Sequence[Job], *,
+                models: Sequence[llmclient.Llm] | None = None,
+                meter_file: str = "") -> list[Result]:
+    """:func:`clean_file` for several subtitles, a :class:`Result` for each
+    in order, asking about them together: as many in one request as the
+    task batches for the first model (:func:`llmroster.batch_size`: up to
+    the ``subtitleAdsBatch`` setting, fewer for a small window), numbered,
+    the answer naming each one's advert cues by its number.
+
+    Each subtitle's cues are guarded as strictly as when it is asked alone.
+    A batch no model answered, or whose answer cannot be read, is asked
+    again one subtitle at a time, as is a subtitle its batch's answer left
+    out; an entry for a subtitle not in the batch is dropped."""
+    results = [Result(0, False)] * len(jobs)
+    if not jobs:
+        return results
+    models = _models(models)
+    if models is None:
+        return results
+    sampled = [(index, sample) for index, job in enumerate(jobs)
+               for sample in [_sample(job.srt)] if sample is not None]
+    count = llmroster.batch_size(llmroster.SUBTITLE_ADS,
+                                 models[0] if models else None)
+    for start in range(0, len(sampled), count):
+        batch = sampled[start:start + count]
+        outcomes = None
+        used_model = ""
+        if len(batch) > 1:
+            _detail("    Asking a model about %d subtitles' adverts at once"
+                    % len(batch))
+            request = batch_prompt([
+                (sample.head, sample.tail, jobs[index].language_code,
+                 sample.total) for index, sample in batch])
+            answer, used_model = _ask(models, BATCH_SYSTEM, request, _detail,
+                                      meter_file)
+            outcomes = parse_batch_ads(
+                answer, [(sample.allowed, sample.total)
+                         for _index, sample in batch]) if answer else None
+            if outcomes is None:
+                _detail("    No answer about the %d subtitles together - "
+                        "asking one at a time" % len(batch))
+        for number, (index, sample) in enumerate(batch, 1):
+            job = jobs[index]
+            if outcomes is not None and number in outcomes:
+                results[index] = _settle(job.srt, sample, outcomes[number],
+                                         used_model, job.log)
+            else:
+                results[index] = _clean_sampled(job, sample, models, meter_file)
+    return results
 
 
 def clean(srt: str, language_code: str, log: Callable[[str], None], *,

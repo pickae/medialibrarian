@@ -98,7 +98,9 @@ A series is looked for **as a whole**, not episode by episode:
   series' artwork (their `show` rows, matching the show's name rather than
   the episode's title) until one has it.
 - Under `-A`, the episodes the catalogues found nothing for are put to the
-  language model **in one search**, up to 20 episodes at a time, together
+  language model **in one search**, up to 20 episodes at a time (fewer for
+  a model with a small context window; `coverSearchBatch` sets the most,
+  see Batching in [models.md](../models.md)), together
   with the series' artwork where that is still missing. The model visits
   the show's pages once and answers which image belongs to which episode,
   and which is the series'. Each episode's images are then judged on sight

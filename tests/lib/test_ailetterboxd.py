@@ -9,7 +9,10 @@ What is pinned:
 - full sync-run integration verifying suggestions reach the report while Plex
   and sync state are NEVER mutated;
 - switch off, no model available, LlmError handling/fallback, and modelmeter
-  recording.
+  recording;
+- batching: entries split by the ``letterboxdMatchBatch`` setting, a batch
+  answer mapped to its entries by number with unknown or duplicate numbers
+  dropped, and a failed or unstructured batch asked one entry at a time.
 """
 
 from __future__ import annotations
@@ -364,6 +367,152 @@ class TestExecutionAndMetering:
         assert "timeout" in failed[0].rejected
         assert failed[0].choice is None
         assert modelmeter.gathered(str(meter))[1].requests == 0
+
+
+# --- batching ----------------------------------------------------------------
+
+def _invented_entries() -> list[ailetterboxd.Entry]:
+    """Three unmatched entries with invented films, two candidates each."""
+    return [
+        ailetterboxd.Entry(
+            status="unmatched", subject=Film(title, year),
+            candidates=(Film(first, year), Film(second, year, tmdb=tmdb)))
+        for title, year, first, second, tmdb in (
+            ("The Copper Lantern", "2011", "Copper Lantern", "Lantern Hill", "7101"),
+            ("Quiet Harbour", "1998", "Harbour of Quiet", "Harbour Lights", "7102"),
+            ("Marrow Street", "2005", "Marrow Lane", "Rue Marrow", "7103"),
+        )
+    ]
+
+
+def _batch_answer(*items: dict) -> str:
+    import json
+    return json.dumps({"entries": list(items)})
+
+
+class TestBatching:
+    def test_entries_split_into_batches_by_the_setting(self, monkeypatch):
+        monkeypatch.setenv("letterboxdMatchBatch", "2")
+        entries = _invented_entries()
+        model = _Model([
+            _batch_answer({"n": 1, "choice": 1, "tmdb": None,
+                           "confidence": "high", "reason": "a"},
+                          {"n": 2, "choice": None, "tmdb": None,
+                           "confidence": "low", "reason": "b"}),
+            '{"choice": 2, "tmdb": 7103, "confidence": "medium", "reason": "c"}',
+        ])
+        suggestions = ailetterboxd.suggest_matches(entries, models=[model])
+        assert [system for system, _prompt in model.asked] == [
+            ailetterboxd.BATCH_SYSTEM, ailetterboxd.SYSTEM]
+        first_prompt = model.asked[0][1]
+        assert "# Entry 1 (choice: 1..2 or null)" in first_prompt
+        assert "# Entry 2" in first_prompt and "# Entry 3" not in first_prompt
+        assert "The Copper Lantern (2011)" in first_prompt
+        assert "Quiet Harbour (1998)" in first_prompt
+        assert "Marrow Street (2005)" in model.asked[1][1]
+        assert [s.entry for s in suggestions] == entries
+        assert suggestions[0].choice == entries[0].candidates[0]
+        assert suggestions[1].choice is None and not suggestions[1].rejected
+        assert suggestions[2].choice == entries[2].candidates[1]
+
+    def test_batch_answer_mapped_to_entries_by_number(self, monkeypatch):
+        monkeypatch.setenv("letterboxdMatchBatch", "3")
+        entries = _invented_entries()
+        model = _Model(_batch_answer(
+            {"n": 3, "choice": 2, "tmdb": 7103, "confidence": "high", "reason": "c"},
+            {"n": 1, "choice": 2, "tmdb": None, "confidence": "low", "reason": "a"},
+            {"n": 2, "choice": 1, "tmdb": None, "confidence": "medium", "reason": "b"},
+        ), name="batcher")
+        suggestions = ailetterboxd.suggest_matches(entries, models=[model])
+        assert len(model.asked) == 1
+        assert [s.choice for s in suggestions] == [
+            entries[0].candidates[1], entries[1].candidates[0],
+            entries[2].candidates[1]]
+        assert [s.reason for s in suggestions] == ["a", "b", "c"]
+        assert {s.model for s in suggestions} == {"batcher"}
+
+    def test_unknown_duplicate_and_missing_numbers(self, monkeypatch):
+        monkeypatch.setenv("letterboxdMatchBatch", "3")
+        entries = _invented_entries()
+        model = _Model(_batch_answer(
+            {"n": 1, "choice": 1, "tmdb": None, "confidence": "high", "reason": "kept"},
+            {"n": 1, "choice": 2, "tmdb": None, "confidence": "high", "reason": "dup"},
+            {"n": 4, "choice": 1, "tmdb": None, "confidence": "high", "reason": "x"},
+            {"n": True, "choice": 1, "tmdb": None, "confidence": "high", "reason": "x"},
+            {"n": "2", "choice": 1, "tmdb": None, "confidence": "high", "reason": "x"},
+            {"n": 3, "choice": 5, "tmdb": None, "confidence": "high", "reason": "x"},
+        ))
+        suggestions = ailetterboxd.suggest_matches(entries, models=[model])
+        assert len(model.asked) == 1
+        assert suggestions[0].choice == entries[0].candidates[0]
+        assert suggestions[0].reason == "kept"
+        assert "left it out" in suggestions[1].rejected
+        assert suggestions[1].choice is None
+        assert "invented candidate index 5" in suggestions[2].rejected
+        assert suggestions[2].choice is None
+
+    def test_batch_guards_match_a_single_answer(self):
+        entries = _invented_entries()
+        answer = _batch_answer(
+            {"n": 1, "choice": 1, "tmdb": 0, "confidence": "high", "reason": "x"},
+            {"n": 2, "choice": 2, "tmdb": 9999, "confidence": "high", "reason": "x"},
+            {"n": 3, "choice": "2", "tmdb": None, "confidence": "high", "reason": "x"},
+        )
+        batched = ailetterboxd.parse_batch_answer(answer, entries)
+        assert batched is not None
+        import json
+        for suggestion, item, entry in zip(
+                batched, json.loads(answer)["entries"], entries, strict=True):
+            single = ailetterboxd.parse_answer(json.dumps(item), entry)
+            assert suggestion.rejected and suggestion.rejected == single.rejected
+
+    @pytest.mark.parametrize("raw", [
+        "not json", '{"choice": 1}', '{"entries": {"n": 1}}',
+        '{"entries": [{"n": 9, "choice": 1}]}', "[]"])
+    def test_unstructured_batch_answer_is_none(self, raw):
+        assert ailetterboxd.parse_batch_answer(raw, _invented_entries()) is None
+
+    def test_failed_batch_falls_back_to_one_at_a_time(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("letterboxdMatchBatch", "3")
+        entries = _invented_entries()
+        model = _Model([
+            llmclient.LlmError("too long"),
+            '{"choice": 1, "tmdb": null, "confidence": "high", "reason": "a"}',
+            '{"choice": null, "tmdb": null, "confidence": "low", "reason": "b"}',
+            '{"choice": 2, "tmdb": 7103, "confidence": "high", "reason": "c"}',
+        ])
+        meter = tmp_path / "meter"
+        suggestions = ailetterboxd.suggest_matches(
+            entries, models=[model], meter_file=str(meter))
+        assert [system for system, _prompt in model.asked] == [
+            ailetterboxd.BATCH_SYSTEM] + [ailetterboxd.SYSTEM] * 3
+        assert [s.reason for s in suggestions] == ["a", "b", "c"]
+        assert suggestions[2].choice == entries[2].candidates[1]
+        assert modelmeter.gathered(str(meter))[1].requests == 3
+
+    def test_unparsed_batch_answer_falls_back_to_one_at_a_time(self, monkeypatch):
+        monkeypatch.setenv("letterboxdMatchBatch", "2")
+        entries = _invented_entries()[:2]
+        model = _Model([
+            "I could not decide.",
+            '{"choice": 1, "tmdb": null, "confidence": "high", "reason": "a"}',
+            '{"choice": 2, "tmdb": 7102, "confidence": "high", "reason": "b"}',
+        ])
+        suggestions = ailetterboxd.suggest_matches(entries, models=[model])
+        assert len(model.asked) == 3
+        assert [s.choice for s in suggestions] == [
+            entries[0].candidates[0], entries[1].candidates[1]]
+
+    def test_batch_falls_to_the_next_model_before_one_at_a_time(self, monkeypatch):
+        monkeypatch.setenv("letterboxdMatchBatch", "3")
+        entries = _invented_entries()
+        broken = _Model(llmclient.LlmError("server down"), name="first")
+        backup = _Model(_batch_answer(
+            *({"n": n, "choice": 1, "tmdb": None, "confidence": "high",
+               "reason": "r%d" % n} for n in (1, 2, 3))), name="second")
+        suggestions = ailetterboxd.suggest_matches(entries, models=[broken, backup])
+        assert len(backup.asked) == 1
+        assert [s.model for s in suggestions] == ["second"] * 3
 
 
 # --- report formatting & report-only guarantee in full sync ------------------

@@ -1144,9 +1144,10 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
     box set working, which a fixed depth would not.
 
     Each file is classified first by :func:`bonus_category_for`. Only when no
-    keyword matches is :func:`aibonuscategory.classify` asked as an optional
-    light-model fallback, using cached dvdcompare listings when already on
-    disk under ``script_dir``.
+    keyword matches is a light model asked, as an optional fallback, about a
+    folder's unmatched extras together (:func:`aibonuscategory.classify_many`),
+    using cached dvdcompare listings when already on disk under
+    ``script_dir``.
     """
     root = root.rstrip("/")
     categories = tuple(name for name, _keywords in BONUS_CATEGORIES)
@@ -1184,36 +1185,36 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
             _rename_quiet(nested, destination)
         _remove_empty_below(folder)
 
-        disc_extras: list[str] | None = None
-        film_title = ""
-        film_year = ""
-        for name in sorted(_names_in(folder)):
-            subfolder = bonus_category_for(name)
-            if not subfolder and aibonuscategory.enabled():
-                if not models_checked:
-                    resolved_models, why_none = llmroster.optional(
-                        llmroster.BONUS_CATEGORY)
-                    models_checked = True
-                    if not resolved_models:
-                        runlog.detail(
-                            "  No model asked for unmatched extras: %s"
-                            % why_none)
-                if resolved_models:
-                    if disc_extras is None:
-                        film_title, film_year = _film_title_year(parent)
-                        disc_extras = (
-                            dvdcompare.cached_extras(
-                                dvd_dir, film_title, film_year)
-                            if dvd_dir and film_title and film_year else [])
-                    subfolder = aibonuscategory.classify(
-                        name,
-                        film_title=film_title,
-                        film_year=film_year,
-                        disc_extras=disc_extras,
-                        categories=categories,
-                        models=resolved_models,
-                        meter_file=meter_file,
-                    )
+        names = sorted(_names_in(folder))
+        subfolders = {name: bonus_category_for(name) for name in names}
+        unmatched = [name for name in names if not subfolders[name]]
+        if unmatched and aibonuscategory.enabled():
+            if not models_checked:
+                resolved_models, why_none = llmroster.optional(
+                    llmroster.BONUS_CATEGORY)
+                models_checked = True
+                if not resolved_models:
+                    runlog.detail(
+                        "  No model asked for unmatched extras: %s" % why_none)
+            if resolved_models:
+                # The film and its disc listing are the same for every
+                # extra of the folder, so they are asked about together.
+                film_title, film_year = _film_title_year(parent)
+                disc_extras = (
+                    dvdcompare.cached_extras(dvd_dir, film_title, film_year)
+                    if dvd_dir and film_title and film_year else [])
+                answered = aibonuscategory.classify_many(
+                    unmatched,
+                    film_title=film_title,
+                    film_year=film_year,
+                    disc_extras=disc_extras,
+                    categories=categories,
+                    models=resolved_models,
+                    meter_file=meter_file,
+                )
+                subfolders.update(zip(unmatched, answered, strict=True))
+        for name in names:
+            subfolder = subfolders[name]
             if not subfolder:
                 continue
             category_dir = os.path.join(parent, subfolder)

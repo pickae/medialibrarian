@@ -56,3 +56,14 @@ ramScratchMinFreeBytes=1073741824
 # --- language models
 # How long one item's model steps may take together, in seconds.
 llmItemSeconds=300
+# The most items one request of a batching task asks about; a model with a
+# smaller window or a higher reasoning effort is asked about fewer.
+coverSearchBatch=20
+findGapsBatch=25
+subtitleOcrBatch=16
+letterboxdMatchBatch=20
+bookJunkImagesBatch=8
+comicEmptyPageBatch=8
+commentaryNamesBatch=4
+bonusCategoryBatch=30
+subtitleAdsBatch=8

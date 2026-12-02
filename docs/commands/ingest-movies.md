@@ -305,7 +305,8 @@ The `vision` engine walks the `subtitle-ocr` ladder from
 the first server with `serve` when the GPU has `serve_mib` free, and falling
 through to the next model or server — and then to paddle and tesseract — when
 none can be had. Up to 16 pictures go in one request at a 4,096-token context
-(scaled down for smaller contexts), with concurrency held to the model's
+(scaled down for smaller contexts; `subtitleOcrBatch` sets the most, see
+Batching in [models.md](../models.md)), with concurrency held to the model's
 `jobs` setting since batching carries the speed.
 
 For example, a small vision model started on port 8082 when the card is

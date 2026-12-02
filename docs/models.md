@@ -197,3 +197,32 @@ models = ["claude", "qwen-local"]     # this ladder, in this order
 ```
 
 `llmLean` sets the lean of every task the file does not.
+
+## Batching
+
+Some tasks ask about many items of one kind in one request, because the
+items share what the model has to work out first. Each has a
+[setting](settings.md) for the most items one request takes:
+
+| Task | What goes in one request | Setting | Default |
+| --- | --- | --- | --- |
+| `cover-search` | the episodes of one series (`find-covers -A`) | `coverSearchBatch` | 20 |
+| `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | `findGapsBatch` | 25 |
+| `subtitle-ocr` | a subtitle's line pictures | `subtitleOcrBatch` | 16 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
+| `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
+| `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
+| `commentary-names` | commentary tracks named from their opening introductions | `commentaryNamesBatch` | 4 |
+| `bonus-category` | a film's unmatched extras (`ingest-movies -A`) | `bonusCategoryBatch` | 30 |
+| `subtitle-ads` | subtitles to spot advert cues in | `subtitleAdsBatch` | 8 |
+
+The setting is the size for a model with room for it. A model with a
+smaller context window (`context`) is asked about fewer, so the request and
+its answers still fit; a setting too large for a model never overflows its
+window. A model asked to reason harder is asked about fewer too, because it
+spends more tokens on each item: twice the answer at `medium`, three times
+at `high`. Only an effort the request sets counts. That is Claude's own
+(`medium` unless raised) and the `medium` of every task that searches the
+web. A model left at its server's default effort is counted without
+thinking. With several models for a task, the size is the first one's that
+can do it. A setting of `1` asks one item a request.
