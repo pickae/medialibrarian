@@ -73,11 +73,11 @@ __all__ = [
     "book_cover",
     "book_subject",
     "enabled",
-    "episode_images",
     "is_series_art",
     "providers_for",
     "probable_content",
     "read_table",
+    "series_images",
     "track_cover",
     "track_image",
     "track_subject",
@@ -1330,47 +1330,59 @@ def track_image(source: str, seconds: float, dest_dir: str,
     return image
 
 
-def episode_images(source: str, seconds: float, dest_dir: str,
-                   search: CoverSearch | None = None, *,
-                   stereo: bool = False, meter_file: str = "",
-                   classifiers: Sequence[Any] | None = None,
-                   root: str = "", want_series: bool = True
-                   ) -> tuple[str, str]:
-    """The episode's own image and its series' artwork found for the track
-    at ``source``, each saved in ``dest_dir``, either "" where none was
-    found: the catalogues' episode rows for the first, their show rows -
-    under ``want_series`` - for the second, and where the episode rows find
-    nothing, :func:`medialib.lib.aicover.track_cover`, whose image goes to
-    whichever of the two it is said to be (see :func:`is_series_art`)."""
-    tags = probe_tags(source)
-    subject = track_subject(source, seconds, stereo=stereo, tags=tags,
-                            meter_file=meter_file, classifiers=classifiers,
-                            root=root)
+def series_images(sources: Sequence[tuple[str, float, bool]], dest_dir: str,
+                  search: CoverSearch | None = None, *,
+                  meter_file: str = "",
+                  classifiers: Sequence[Any] | None = None,
+                  root: str = "", want_series: bool = True
+                  ) -> tuple[dict[str, str], str]:
+    """The episodes' own images found for the tracks of one series -
+    ``sources``, each its path, its length and whether it is stereo - by
+    their path, and under ``want_series`` the series' artwork, or "": all
+    saved in ``dest_dir``.
+
+    What the series is, asked of a classifier for the first episode that
+    can be, is taken as every other's; each episode is looked for in the
+    catalogues' episode rows, and the series in their show rows until one
+    has it; the episodes they found nothing for are asked of a model
+    together (:func:`medialib.lib.aicover.series_covers`), with the series'
+    artwork where it is still wanted."""
     if search is None:
         search = CoverSearch(read_table(table_path()))
-    episode = _search(subject, os.path.join(dest_dir, "online"), search,
-                      show=False)
-    series = (_search(subject, os.path.join(dest_dir, "show"), search,
-                      show=True) if want_series else "")
-    if episode:
-        return episode, series
+    episodes: list[tuple[str, Subject, dict[str, str]]] = []
+    classified: Subject | None = None
+    for source, seconds, stereo in sources:
+        tags = probe_tags(source)
+        subject = track_subject(
+            source, seconds, stereo=stereo, tags=tags, meter_file=meter_file,
+            classifiers=classifiers if classified is None else [], root=root)
+        if not subject.youtube_id:
+            if classified is None:
+                classified = subject
+            else:
+                subject.content, subject.why = (classified.content,
+                                                classified.why)
+        episodes.append((source, subject, tags))
+    images: dict[str, str] = {}
+    series = ""
+    for number, (source, subject, _tags) in enumerate(episodes, 1):
+        _log("    %s:" % os.path.splitext(os.path.basename(source))[0])
+        image = _search(subject, os.path.join(dest_dir, "online%d" % number),
+                        search, show=False)
+        if image:
+            images[source] = image
+        if want_series and not series:
+            series = _search(subject, os.path.join(dest_dir, "show"), search,
+                             show=True)
+    missing = [episode for episode in episodes if episode[0] not in images]
+    if not missing:
+        return images, series
     from medialib.lib import aicover
-    meta: dict[str, str] = {}
-    image = aicover.track_cover(
-        source, seconds, os.path.join(dest_dir, "model"),
-        stereo=stereo, subject=subject, meter_file=meter_file,
-        probe=lambda _path: tags, found_meta=meta)
-    if not image:
-        return "", series
-    if not is_series_art(meta):
-        return image, series
-    if series or not want_series:
-        try:
-            os.remove(image)
-        except OSError:
-            pass
-        return "", series
-    return "", image
+    found, show = aicover.series_covers(
+        missing, dest_dir, want_show=want_series and not series,
+        meter_file=meter_file)
+    images.update(found)
+    return images, series or show
 
 
 # What a model calls an image that is the show's or the series' artwork

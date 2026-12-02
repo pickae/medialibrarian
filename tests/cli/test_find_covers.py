@@ -224,7 +224,7 @@ class TestFound:
         marker file beside the target and answers ``status``."""
         calls = {"status": 0, "track": [], "book": [], "seconds": [],
                  "suffix": ".jpg", "episode": ".jpg", "series": "",
-                 "want_series": []}
+                 "want_series": [], "series_batches": [], "unfound": ()}
 
         def track_image(source, seconds, dest_dir, search=None, **kw):
             calls["track"].append(source)
@@ -248,24 +248,28 @@ class TestFound:
                 handle.write(b"+cover")
             return calls["status"]
 
-        def episode_images(source, seconds, dest_dir, search=None, **kw):
-            calls["track"].append(source)
+        def series_images(sources, dest_dir, search=None, **kw):
+            calls["series_batches"].append([source for source, _s, _st
+                                            in sources])
             calls["want_series"].append(kw.get("want_series"))
-            found = []
-            for stem, suffix in (("online", calls["episode"]),
-                                 ("show", calls["series"])):
-                if not suffix or (stem == "show"
-                                  and not kw.get("want_series")):
-                    found.append("")
-                    continue
-                image = os.path.join(dest_dir, stem + suffix)
-                with open(image, "wb") as handle:
-                    handle.write(stem.upper().encode())
-                found.append(image)
-            return found[0], found[1]
+            images = {}
+            for number, (source, _seconds, _stereo) in enumerate(sources):
+                suffix = calls["episode"]
+                if suffix and number not in calls["unfound"]:
+                    image = os.path.join(dest_dir, "online%d%s"
+                                         % (number, suffix))
+                    with open(image, "wb") as handle:
+                        handle.write(b"ONLINE")
+                    images[source] = image
+            series = ""
+            if calls["series"] and kw.get("want_series"):
+                series = os.path.join(dest_dir, "show" + calls["series"])
+                with open(series, "wb") as handle:
+                    handle.write(b"SHOW")
+            return images, series
 
         monkeypatch.setattr(onlinecover, "track_image", track_image)
-        monkeypatch.setattr(onlinecover, "episode_images", episode_images)
+        monkeypatch.setattr(onlinecover, "series_images", series_images)
         monkeypatch.setattr(onlinecover, "media_seconds", lambda _p: 3600.0)
         monkeypatch.setattr(onlinecover, "media_channels", lambda _p: 1)
         monkeypatch.setattr(thumbnails, "online_book_cover", book_cover)
@@ -363,52 +367,60 @@ class TestFound:
         assert run.tally.missed == [os.path.join("a", "01.mp3")]
         assert os.listdir(tmp_path / "out") == []
 
-    def _find_episode(self, tmp_path, relative, **options):
-        run = _run(tmp_path, **options)
-        run.episode_folders[os.path.dirname(relative)] = True
+    def _find_series(self, tmp_path, relatives, run=None, **options):
+        run = run or _run(tmp_path, **options)
+        folder = os.path.dirname(relatives[0])
+        run.episode_folders.setdefault(folder, True)
         scratch = tmp_path / "scratch"
         scratch.mkdir(exist_ok=True)
-        run._find_in(relative, os.path.join(run.input_dir, relative),
-                     str(scratch))
+        run._find_series_in(folder, relatives, str(scratch))
         return run
 
-    def test_an_episode_gets_its_own_embedded_and_the_series_as_the_folders(
-            self, tmp_path, found):
+    def test_a_series_is_looked_for_at_once(self, tmp_path, found):
         found["series"] = ".png"
         _touch(tmp_path, "in/Show/20240105 One.mp3",
                "in/Show/20240112 Two.mp3", data=b"audio")
         first = os.path.join("Show", "20240105 One.mp3")
-        run = self._find_episode(tmp_path, first)
+        second = os.path.join("Show", "20240112 Two.mp3")
+        run = self._find_series(tmp_path, [first, second])
+        assert found["series_batches"] == [
+            [str(tmp_path / "in" / first), str(tmp_path / "in" / second)]]
+        assert found["want_series"] == [True]
         assert sorted(os.listdir(tmp_path / "out/Show")) == [
-            "20240105 One.mp3", "folder.png"]
+            "20240105 One.mp3", "20240112 Two.mp3", "folder.png"]
         assert (tmp_path / "out/Show/folder.png").read_bytes() == b"SHOW"
-        assert (tmp_path / "out/Show/20240105 One.mp3").read_bytes()             == b"audio+cover"
-        assert run.tally.embedded == [first]
+        assert (tmp_path / "out/Show/20240105 One.mp3").read_bytes() \
+            == b"audio+cover"
+        assert run.tally.embedded == [first, second]
         assert run.tally.series == ["Show"]
         assert run.tally.beside == []
 
-        # The next episode is not looked for the series' artwork again.
-        second = os.path.join("Show", "20240112 Two.mp3")
-        run = self._find_episode(tmp_path, second)
-        assert found["want_series"] == [True, False]
-        assert run.tally.embedded == [second]
-        assert run.tally.series == []
-
-    def test_only_the_series_artwork_found_is_the_folders_cover_alone(
+    def test_the_series_artwork_written_is_not_looked_for_again(
             self, tmp_path, found):
-        found["episode"], found["series"] = "", ".jpg"
+        found["series"] = ".jpg"
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3",
+               "out/Show/folder.jpg")
+        self._find_series(tmp_path, [os.path.join("Show", "01.mp3")])
+        assert found["want_series"] == [False]
+
+    def test_an_episode_unfound_beside_the_series_artwork_has_it_alone(
+            self, tmp_path, found):
+        found["series"], found["unfound"] = ".jpg", (1,)
         _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
-        relative = os.path.join("Show", "01.mp3")
-        run = self._find_episode(tmp_path, relative)
-        assert os.listdir(tmp_path / "out/Show") == ["folder.jpg"]
-        assert run.tally.series_only == [relative]
+        first = os.path.join("Show", "01.mp3")
+        second = os.path.join("Show", "02.mp3")
+        run = self._find_series(tmp_path, [first, second])
+        assert sorted(os.listdir(tmp_path / "out/Show")) == ["01.mp3",
+                                                             "folder.jpg"]
+        assert run.tally.embedded == [first]
+        assert run.tally.series_only == [second]
         assert run.tally.missed == []
 
     def test_nothing_found_for_an_episode_is_missed(self, tmp_path, found):
         found["episode"] = ""
         _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
         relative = os.path.join("Show", "01.mp3")
-        run = self._find_episode(tmp_path, relative)
+        run = self._find_series(tmp_path, [relative])
         assert run.tally.missed == [relative]
         assert os.listdir(tmp_path / "out") == []
 
@@ -416,21 +428,17 @@ class TestFound:
             self, tmp_path, found):
         found["series"] = ".jpg"
         _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
-        relative = os.path.join("Show", "01.mp3")
         run = _run(tmp_path)
         run.episode_folders["Show"] = False
-        scratch = tmp_path / "scratch"
-        scratch.mkdir()
-        run._find_in(relative, os.path.join(run.input_dir, relative),
-                     str(scratch))
+        self._find_series(tmp_path, [os.path.join("Show", "01.mp3")], run)
         assert found["want_series"] == [False]
         assert os.listdir(tmp_path / "out/Show") == ["01.mp3"]
 
     def test_under_s_both_are_images(self, tmp_path, found):
         found["series"] = ".jpg"
         _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
-        self._find_episode(tmp_path, os.path.join("Show", "01.mp3"),
-                           sidecar=True)
+        self._find_series(tmp_path, [os.path.join("Show", "01.mp3")],
+                          sidecar=True)
         assert sorted(os.listdir(tmp_path / "out/Show")) == ["01.jpg",
                                                              "folder.jpg"]
 
@@ -442,9 +450,22 @@ class TestFound:
                             else (1000, 1000))
         found["series"] = ".jpg"
         _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
-        self._find_episode(tmp_path, os.path.join("Show", "01.mp3"),
-                           min_pixels=QUARTER_MP)
+        self._find_series(tmp_path, [os.path.join("Show", "01.mp3")],
+                          min_pixels=QUARTER_MP)
         assert os.listdir(tmp_path / "out/Show") == ["01.mp3"]
+
+    def test_a_run_batches_a_series_and_leaves_the_rest_one_by_one(
+            self, tmp_path):
+        run = _run(tmp_path)
+        run.episode_folders["Show"] = True
+        run.albums["Album"] = ["Album/01.mp3"]
+        wanted = ["Album", os.path.join("Show", "a.mp3"),
+                  os.path.join("Other", "x.mp3"), os.path.join("Show", "b.mp3")]
+        assert run.batches(wanted) == [
+            (None, ["Album"]),
+            ("Show", [os.path.join("Show", "a.mp3"),
+                      os.path.join("Show", "b.mp3")]),
+            (None, [os.path.join("Other", "x.mp3")])]
 
     def _find_album(self, tmp_path, folder, tracks, **options):
         run = _run(tmp_path, **options)

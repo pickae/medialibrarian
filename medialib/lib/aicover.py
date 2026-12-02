@@ -394,6 +394,12 @@ def candidates(answer: str) -> list[dict]:
         found = found.get("images")
     if not isinstance(found, list):
         return []
+    return _image_items(found)[:MAX_IMAGES]
+
+
+def _image_items(found: list) -> list[dict]:
+    """The items of ``found`` that are images, each a dict with an http(s)
+    ``url`` - a bare address taken as one."""
     kept = []
     for item in found:
         if isinstance(item, str):
@@ -404,7 +410,7 @@ def candidates(answer: str) -> list[dict]:
         if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
             continue
         kept.append({**item, "url": url})
-    return kept[:MAX_IMAGES]
+    return kept
 
 
 def _resolve_models(
@@ -435,19 +441,11 @@ def _resolve_models(
     return searchers, lookers, True
 
 
-def _search_and_look(
-    request: str, output_name: str, dest_base: str,
-    subject: onlinecover.Subject, *,
-    searchers: Sequence[llmclient.Llm],
-    lookers: Sequence[llmclient.Llm] | None,
-    meter_file: str,
-    download: Download,
-    prepare: Callable[[str, str], str],
-    require_look: bool,
-    found_meta: dict[str, str] | None = None,
-) -> str:
-    """Ask ``searchers`` for candidate URLs, download them, and let
-    ``lookers`` choose one (required when ``require_look`` is True)."""
+def _ask_searchers(system: str, request: str,
+                   searchers: Sequence[llmclient.Llm], meter_file: str) -> str:
+    """The answer of the first of ``searchers`` that can search and answers
+    ``request``, or ""; what it took said and, with ``meter_file``,
+    recorded there."""
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     answer = ""
     try:
@@ -457,7 +455,7 @@ def _search_and_look(
                 continue
             try:
                 with spans.timing():
-                    answer = searcher.ask(SYSTEM, request, tally)
+                    answer = searcher.ask(system, request, tally)
                 break
             except llmclient.LlmError as error:
                 _log("    No cover from %s: %s" % (llm.name, error))
@@ -466,9 +464,21 @@ def _search_and_look(
             _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
         if meter_file:
             modelmeter.record(meter_file, spans, tally)
-    if not answer:
-        return ""
-    found = _downloaded(candidates(answer), dest_base, download)
+    return answer
+
+
+def _pick(items: list[dict], output_name: str, dest_base: str,
+          subject: onlinecover.Subject, *,
+          lookers: Sequence[llmclient.Llm] | None,
+          meter_file: str,
+          download: Download,
+          prepare: Callable[[str, str], str],
+          require_look: bool,
+          found_meta: dict[str, str] | None = None) -> str:
+    """The one of the images ``items`` a model found that ``lookers`` take
+    as ``output_name``'s cover, saved beside ``dest_base`` with its own
+    extension, or "" (see :func:`_look` for ``require_look``)."""
+    found = _downloaded(items, dest_base, download)
     if not found:
         _log("    No cover found by the model either")
         return ""
@@ -499,6 +509,28 @@ def _search_and_look(
         ", " + title if title else "",
         "; picked on sight of %d: %s" % (len(found), why) if why else ""))
     return image
+
+
+def _search_and_look(
+    request: str, output_name: str, dest_base: str,
+    subject: onlinecover.Subject, *,
+    searchers: Sequence[llmclient.Llm],
+    lookers: Sequence[llmclient.Llm] | None,
+    meter_file: str,
+    download: Download,
+    prepare: Callable[[str, str], str],
+    require_look: bool,
+    found_meta: dict[str, str] | None = None,
+) -> str:
+    """Ask ``searchers`` for candidate URLs, download them, and let
+    ``lookers`` choose one (required when ``require_look`` is True)."""
+    answer = _ask_searchers(SYSTEM, request, searchers, meter_file)
+    if not answer:
+        return ""
+    return _pick(candidates(answer), output_name, dest_base, subject,
+                 lookers=lookers, meter_file=meter_file, download=download,
+                 prepare=prepare, require_look=require_look,
+                 found_meta=found_meta)
 
 
 def book_cover(input_path: str, output_name: str, tracks: Sequence[str],
@@ -573,6 +605,193 @@ def track_cover(source: str, seconds: float, dest_base: str, *,
         searchers=searchers, lookers=lookers, meter_file=meter_file,
         download=download, prepare=prepare or _for_looking,
         require_look=True, found_meta=found_meta)
+
+
+# --- a whole series of episodes at once ----------------------------------------
+
+# The episodes one search is asked for together: the model visits the same
+# show pages for each of them, so it is asked once for many - but not for so
+# many that its answer is cut short.
+MAX_SERIES_EPISODES = 20
+# The images given for each episode, and for the show.
+MAX_EPISODE_IMAGES = 3
+
+SERIES_SYSTEM = """You find cover images for a personal audio library. You can \
+search the web and read pages. You are given what is known about a series of \
+episodes - a podcast, a show, a series of recordings - and a numbered list of \
+its episodes that have no image yet. The episodes are of the same show, so \
+the same sites and pages will serve most of them: find the show's pages \
+once, then each episode's own page or image from there.
+
+For each episode, give the images that are THIS episode's own image - the \
+same title, the same date or number. A wrong image is worse than none: give \
+no image for an episode rather than one you are not sure of. The show's or \
+the series' artwork, the same for every episode, is never an episode's own \
+image: give it only under "show", and only when you are asked for it.
+
+Prefer high resolution: the largest version a site offers (at least 500 \
+pixels on the short side where there is one), square or portrait, without \
+watermarks, stickers, borders or a store's overlay. Any image format.
+
+Each address must be the image file itself - one a plain HTTP GET downloads \
+as an image, without a login or cookies - not the page it is shown on. \
+Prefer the site's original over a thumbnail-sized copy.
+
+Answer with JSON only, in this form:
+{"show": [{"url": "https://...", "page": "the page you found it on", \
+"title": "the show's name as that page gives it", "why": "one sentence"}], \
+"episodes": [{"n": 1, "images": [{"url": "https://...", "page": "...", \
+"title": "the episode's title as that page gives it", "why": "one \
+sentence on why it is this episode"}]}]}
+Best first, at most %d images for each episode and for the show. Leave out \
+an episode you found nothing sure for; "show": [] when not asked for it or \
+nothing was found.""" % MAX_EPISODE_IMAGES
+
+
+def series_prompt(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
+                  want_show: bool) -> str:
+    """What the model is told about the ``episodes`` of one series - each
+    its file, what it is looked for as, and its tags - numbered from 1 as
+    the answer names them, and whether the show's artwork is wanted too."""
+    first, subject, _tags = episodes[0]
+    norm = os.path.normpath(first)
+    parent_dir = os.path.dirname(norm)
+    parent = os.path.basename(parent_dir) if parent_dir else ""
+    parents = [part for part in parent_dir.replace(os.sep, "/").split("/")[-3:]
+               if part]
+    cleaned = [_clean_tags(tags) for _source, _subject, tags in episodes]
+    shows = _unique_values([tags.get(key, "") for tags in cleaned
+                            for key in ("album", "album_artist", "artist")]
+                           + [parent])
+    content = _CONTENT.get(subject.content, subject.content)
+    if subject.why:
+        content += ", because of %s" % subject.why
+    tried = onlinecover.providers_for(subject.content)
+    listed = []
+    for number, ((source, episode_subject, _tags), clean) in enumerate(
+            zip(episodes, cleaned, strict=True), 1):
+        name = os.path.basename(source)
+        title = (clean.get("title", "") or episode_subject.episode
+                 or episode_subject.title
+                 or onlinecover.clean_name(os.path.splitext(name)[0]))
+        said = ["title: %s" % (title or "(none)")]
+        date = _track_date(name, clean)
+        if date:
+            said.append("date: %s" % date)
+        for key in ("track", "episode_id", "comment"):
+            if clean.get(key):
+                said.append("%s: %s" % (key, clean[key][:120]))
+        if episode_subject.seconds > 0:
+            said.append("length: %s"
+                        % formatting.fmt_clock(episode_subject.seconds))
+        listed.append("%d. %s - %s" % (number, name, "; ".join(said)))
+    sections = [
+        "Find the images of these episodes%s." % (
+            ", and the show's artwork" if want_show else ""),
+        "## The show\n\nShow: %s\nFolder: %s\n%s" % (
+            "; ".join(shows) or "(none)", parent or "(none)",
+            _folders_line(subject.folders, parents)),
+        "## What it probably is\n\nProvisionally, and not certainly: %s.\n"
+        "Who may have made it: %s\n"
+        "If what you find says otherwise, trust what you find." % (
+            content, "; ".join(subject.creators) or "(none)"),
+        "## The episodes\n\n%s" % "\n".join(listed),
+        "## Already tried\n\nA search of %s by each episode's title found "
+        "nothing sure enough. Look further: the show's own site and feed, "
+        "its pages on the podcast directories and video sites, other "
+        "spellings." % (", ".join(tried) or "the usual catalogues"),
+        "## The show's artwork\n\n%s" % (
+            "Wanted too: give it under \"show\"." if want_show else
+            "Not wanted: the show already has it. Give \"show\": []."),
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def series_candidates(answer: str, count: int
+                      ) -> tuple[list[dict], dict[int, list[dict]]]:
+    """The show's images and each episode's, by its number from 1 to
+    ``count``, as the model answered them about a series."""
+    found = llmclient.first_json(answer)
+    if not isinstance(found, dict):
+        return [], {}
+
+    def kept(items: object) -> list[dict]:
+        if not isinstance(items, list):
+            return []
+        return _image_items(items)[:MAX_EPISODE_IMAGES]
+
+    show = kept(found.get("show"))
+    episodes: dict[int, list[dict]] = {}
+    listed = found.get("episodes")
+    for entry in listed if isinstance(listed, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        number = entry.get("n")
+        if (not isinstance(number, int) or isinstance(number, bool)
+                or not 1 <= number <= count or number in episodes):
+            continue
+        images = [item for item in kept(entry.get("images"))
+                  if not onlinecover.is_series_art(item)]
+        if images:
+            episodes[number] = images
+    return show, episodes
+
+
+def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
+                  dest_dir: str, *, want_show: bool = True,
+                  searchers: Sequence[llmclient.Llm] | None = None,
+                  lookers: Sequence[llmclient.Llm] | None = None,
+                  meter_file: str = "",
+                  download: Download = onlinecover.curl_download,
+                  prepare: Callable[[str, str], str] | None = None
+                  ) -> tuple[dict[str, str], str]:
+    """The images a model found for the ``episodes`` of one series - each
+    its file, what it is looked for as, and its tags - by their file, and
+    under ``want_show`` the show's artwork, or "": all saved in
+    ``dest_dir``.
+
+    The model searches once for up to :data:`MAX_SERIES_EPISODES` of them
+    together, since the same show pages serve them all, and answers which
+    image is whose. A model that sees then judges each episode's
+    candidates, and the show's, apart - as :func:`track_cover` does, the
+    look is required: where none can be had, nothing is taken."""
+    searchers, lookers, ok = _resolve_models(searchers, lookers,
+                                             require_look=True)
+    if not ok or searchers is None or not episodes:
+        return {}, ""
+    prepare = prepare or _for_looking
+    images: dict[str, str] = {}
+    show = ""
+    for start in range(0, len(episodes), MAX_SERIES_EPISODES):
+        batch = episodes[start:start + MAX_SERIES_EPISODES]
+        asking_show = want_show and not show
+        _log("    Asking a model for %d episode(s)%s at once"
+             % (len(batch), " and the show's artwork" if asking_show else ""))
+        answer = _ask_searchers(SERIES_SYSTEM,
+                                series_prompt(batch, asking_show),
+                                searchers, meter_file)
+        if not answer:
+            continue
+        show_items, by_number = series_candidates(answer, len(batch))
+        if asking_show and show_items:
+            _source, subject, _tags = batch[0]
+            show = _pick(show_items, "the show's artwork",
+                         os.path.join(dest_dir, "show-model"), subject,
+                         lookers=lookers, meter_file=meter_file,
+                         download=download, prepare=prepare,
+                         require_look=True)
+        for number, items in sorted(by_number.items()):
+            source, subject, _tags = batch[number - 1]
+            stem = os.path.splitext(os.path.basename(source))[0]
+            _log("    %s:" % stem)
+            image = _pick(items, stem,
+                          os.path.join(dest_dir, "model%d" % (start + number)),
+                          subject, lookers=lookers, meter_file=meter_file,
+                          download=download, prepare=prepare,
+                          require_look=True)
+            if image:
+                images[source] = image
+    return images, show
 
 
 def _downloaded(items: list[dict], dest_base: str,

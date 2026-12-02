@@ -427,6 +427,92 @@ class TestTrackCover:
         assert model.shown == []
 
 
+_SERIES = ('{"show": [{"url": "https://s.test/show.jpg", "title": "Kite Talk"}],'
+           ' "episodes": [{"n": 2, "images": [{"url": "https://e.test/2.jpg"}]},'
+           ' {"n": 1, "images": [{"url": "https://e.test/1s.jpg",'
+           ' "edition": "show"}, {"url": "https://e.test/1.jpg"}]},'
+           ' {"n": 9, "images": [{"url": "https://e.test/9.jpg"}]},'
+           ' {"n": true, "images": [{"url": "https://e.test/t.jpg"}]}]}')
+
+
+class TestSeriesCovers:
+    """The episodes of one series asked for in one search."""
+
+    def _episodes(self, tmp_path, count=2):
+        episodes = []
+        for day in range(count):
+            track = _episode(tmp_path, "202401%02d Part %d.opus"
+                             % (day + 1, day + 1))
+            subject = onlinecover.track_subject(
+                str(track), 45 * 60, tags=_episode_tags(str(track)),
+                classifiers=[])
+            episodes.append((str(track), subject, _episode_tags(str(track))))
+        return episodes
+
+    def _covers(self, tmp_path, model, episodes, **kw):
+        return aicover.series_covers(
+            episodes, str(tmp_path / "scratch"), searchers=[model],
+            lookers=[model], download=_all(), prepare=_as_is, **kw)
+
+    def test_one_search_names_whose_each_image_is(self, tmp_path):
+        (tmp_path / "scratch").mkdir()
+        episodes = self._episodes(tmp_path)
+        model = _Model(_SERIES, sees=True, look='{"choice": 1}')
+        images, show = self._covers(tmp_path, model, episodes)
+        assert len(model.asked) == 1
+        system, prompt = model.asked[0]
+        assert system == aicover.SERIES_SYSTEM
+        assert ("1. 20240101 Part 1.opus - title: Flying in Winter; "
+                "date: 2024-01-01") in prompt
+        assert "2. 20240102 Part 2.opus" in prompt
+        assert 'give it under "show"' in prompt
+        # The show's image given for episode 1 is not its own; numbers that
+        # are no episode's are passed over.
+        assert pathlib.Path(images[episodes[0][0]]).read_bytes().endswith(
+            b"https://e.test/1.jpg")
+        assert pathlib.Path(images[episodes[1][0]]).read_bytes().endswith(
+            b"https://e.test/2.jpg")
+        assert pathlib.Path(show).read_bytes().endswith(
+            b"https://s.test/show.jpg")
+        # Each episode's candidates, and the show's, are looked at apart.
+        assert len(model.shown) == 3
+
+    def test_the_show_not_wanted_is_not_asked_for(self, tmp_path):
+        (tmp_path / "scratch").mkdir()
+        model = _Model(_SERIES, sees=True, look='{"choice": 1}')
+        images, show = self._covers(tmp_path, model, self._episodes(tmp_path),
+                                    want_show=False)
+        assert 'Give "show": []' in model.asked[0][1]
+        assert show == ""
+        assert len(images) == 2
+
+    def test_many_episodes_are_asked_in_batches(self, tmp_path, monkeypatch):
+        (tmp_path / "scratch").mkdir()
+        monkeypatch.setattr(aicover, "MAX_SERIES_EPISODES", 2)
+        model = _Model(_SERIES, sees=True, look='{"choice": 1}')
+        images, show = self._covers(tmp_path, model,
+                                    self._episodes(tmp_path, 3))
+        assert len(model.asked) == 2
+        # The show's artwork found with the first batch is not asked again.
+        assert 'Give "show": []' in model.asked[1][1]
+        assert "1. 20240103 Part 3.opus" in model.asked[1][1]
+        assert len(images) == 3 and show
+
+    def test_no_vision_model_asks_nothing(self, tmp_path):
+        model = _Model(_SERIES, sees=False)
+        assert aicover.series_covers(
+            self._episodes(tmp_path), str(tmp_path), searchers=[model],
+            lookers=[], download=_all(), prepare=_as_is) == ({}, "")
+        assert model.asked == []
+
+    def test_a_rejected_look_takes_nothing(self, tmp_path):
+        (tmp_path / "scratch").mkdir()
+        model = _Model(_SERIES, sees=True, look='{"choice": null}')
+        assert self._covers(tmp_path, model, self._episodes(tmp_path)) \
+            == ({}, "")
+        assert os.listdir(tmp_path / "scratch") == []
+
+
 class TestFolderCoverLook:
     """Looking at a folder's unnamed image files to pick the front cover."""
 

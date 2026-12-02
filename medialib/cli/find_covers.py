@@ -13,7 +13,7 @@ Tracks too whole to be tracks make no album, however they are named: when the
 first and the last each run longer than the findCoversEpisodeMinutes setting
 (30), or each hold 3 chapters or more, or all of them together run longer
 than findCoversSeriesHours (5) at 10 minutes or more each on average, the
-folder is a series of episodes, and each file is looked for by itself. Under
+folder is a series of episodes, and each file is an episode of it. Under
 -t an album's tracks are looked for one by one, like any other file.
 
 Any other file that is the only audio in its folder is looked for as a book,
@@ -27,13 +27,16 @@ named after it.
 
 A folder is a series of episodes also when most of its files are named the
 way podcast downloads are, opening with a date or ending in a YouTube id, or
-when its files are too whole to be tracks though not named like them. Each
-episode is looked for twice over: for its own image, which is embedded (or
-under -s written beside it), and for the series' artwork - a catalogue
+when its files are too whole to be tracks though not named like them. Its
+episodes are looked for together: each for its own image, which is embedded
+(or under -s written beside it), and the series for its artwork - a catalogue
 matching the show, or a model saying so - which is written once as the
-folder's folder.jpg (or .png), never embedded. That folder image is not the
-episode's own cover, so it neither stops an episode being looked for nor
-counts as one done; it is only not looked for again once there.
+folder's folder.jpg (or .png), never embedded. The catalogues are asked
+episode by episode; what they find nothing for is asked of the model in one
+search for the whole series, since the same show pages serve every episode.
+That folder image is not the episode's own cover, so it neither stops an
+episode being looked for nor counts as one done; it is only not looked for
+again once there.
 
 A cover smaller than -m megapixels is overlooked: the file or album is then
 looked for. What is found is never written when it is smaller than -m
@@ -532,6 +535,24 @@ class Run:
                           if self.wanted(relative, ignore_folder_covers))
         return looked
 
+    def batches(self, wanted: list[str]
+                ) -> list[tuple[str | None, list[str]]]:
+        """``wanted`` as it is looked for: each episode of a series together
+        with the others of its folder, by that folder, and anything else by
+        itself, under None - in the order of each one's first."""
+        batched: list[tuple[str | None, list[str]]] = []
+        series: dict[str, list[str]] = {}
+        for relative in wanted:
+            folder = os.path.dirname(relative)
+            if relative in self.albums or folder not in self.episode_folders:
+                batched.append((None, [relative]))
+            elif folder in series:
+                series[folder].append(relative)
+            else:
+                series[folder] = [relative]
+                batched.append((folder, series[folder]))
+        return batched
+
     def input_lacks_series_art(self, folder: str,
                           ignore_folder_covers: bool) -> bool:
         """Whether the series of episodes in ``folder`` lacks a cover image
@@ -726,37 +747,52 @@ class Run:
             return False
         return self.episode_folders.get(folder, True)
 
-    def _find_episode(self, relative: str, source: str, scratch: str) -> None:
-        """An episode's own image and its series' artwork looked for: the
-        first embedded or written beside it, the second written once as
-        its folder's cover image."""
-        folder = os.path.dirname(relative)
+    def find_series(self, folder: str, relatives: list[str]) -> None:
+        """The episodes ``relatives`` of the series in ``folder`` looked for
+        together, and the series' artwork with them while it is wanted: what
+        is found for each episode embedded or written beside it, the
+        series' written once as the folder's cover image."""
+        scratch, status = ramscratch.ram_scratch_dir("findCovers")
+        if status != 0 or not scratch:
+            runlog.error("no scratch directory for %s" % (folder or "."))
+            self.tally.missed.extend(relatives)
+            return
+        try:
+            self._find_series_in(folder, relatives, scratch)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def _find_series_in(self, folder: str, relatives: list[str],
+                        scratch: str) -> None:
         want_series = self.wants_series_art(folder)
-        seconds = onlinecover.media_seconds(source)
-        stereo = onlinecover.media_channels(source) >= 2
-        episode, series = onlinecover.episode_images(
-            source, seconds, scratch, stereo=stereo,
-            meter_file=self.model_meter, root=self.input_dir,
+        sources = [os.path.normpath(os.path.join(self.input_dir, relative))
+                   for relative in relatives]
+        images, series = onlinecover.series_images(
+            [(source, onlinecover.media_seconds(source),
+              onlinecover.media_channels(source) >= 2) for source in sources],
+            scratch, meter_file=self.model_meter, root=self.input_dir,
             want_series=want_series)
         if series and want_series:
-            self._write_series(relative, folder, series, scratch)
-        if not episode:
-            if series:
-                runlog.detail("    %s: only the series' artwork found"
-                              % self.label(relative))
-                self.tally.series_only.append(relative)
-            else:
+            self._write_series(relatives[0], folder, series, scratch)
+        for relative, source in zip(relatives, sources, strict=True):
+            image = images.get(source)
+            if not image:
+                if series:
+                    runlog.detail("    %s: only the series' artwork found"
+                                  % self.label(relative))
+                    self.tally.series_only.append(relative)
+                else:
+                    self.tally.missed.append(relative)
+                continue
+            found = settled_image(image, scratch, keep_png=self.sidecar)
+            if not found:
                 self.tally.missed.append(relative)
-            return
-        found = settled_image(episode, scratch, keep_png=self.sidecar)
-        if not found:
-            self.tally.missed.append(relative)
-            return
-        self._write_found(relative, source, found, scratch, album=False)
+                continue
+            self._write_found(relative, source, found, scratch, album=False)
 
     def _write_series(self, relative: str, folder: str, image: str,
                       scratch: str) -> None:
-        """The series' artwork ``image``, found for the episode
+        """The series' artwork ``image``, found with the episode
         ``relative``, written as ``folder``'s cover image unless it is under
         the minimum."""
         found = settled_image(image, scratch, keep_png=True, stem="series")
@@ -774,9 +810,6 @@ class Run:
 
     def _find_in(self, relative: str, source: str, scratch: str) -> None:
         album = relative in self.albums
-        if not album and os.path.dirname(relative) in self.episode_folders:
-            self._find_episode(relative, source, scratch)
-            return
         image = self._search(relative, source, scratch)
         if not image:
             self.tally.missed.append(relative)
@@ -1035,10 +1068,19 @@ def _run(run: Run, relatives: list[str], ignore_folder_covers: bool,
         runlog.result("%d file(s) or album(s) would be looked for."
                       % len(wanted))
         return 0
-    for index, relative in enumerate(wanted, 1):
+    index = 0
+    for folder, relatives in run.batches(wanted):
         safety.exit_if_aborted()
-        log("[%d/%d] %s" % (index, len(wanted), run.label(relative)))
-        run.find(relative)
+        if folder is None:
+            index += 1
+            log("[%d/%d] %s" % (index, len(wanted), run.label(relatives[0])))
+            run.find(relatives[0])
+            continue
+        log("[%d-%d/%d] %s: %d episode(s) of one series" % (
+            index + 1, index + len(relatives), len(wanted), folder or ".",
+            len(relatives)))
+        index += len(relatives)
+        run.find_series(folder, relatives)
     report(run, wanted)
     return 0
 
