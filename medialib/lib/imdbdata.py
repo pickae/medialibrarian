@@ -32,6 +32,8 @@ import subprocess
 import time
 from collections.abc import Callable
 
+from medialib.lib import settings
+
 # Where IMDb publishes the lists.
 BASE_URL = "https://datasets.imdbws.com/"
 BASICS = "title.basics.tsv.gz"
@@ -43,10 +45,15 @@ DATABASE = "imdb.duckdb"
 # release and a short are, and they are exactly what TMDb is thinnest on.
 KINDS = ("movie", "tvMovie", "tvSpecial", "video", "short")
 
-# How old the lists may get before they are fetched again. IMDb refreshes them
-# daily; a film's id does not change, and what a month adds is the films
-# released in it.
-MAX_AGE_DAYS = 30
+# The setting for how old the lists may get, in days, before they are fetched
+# again. IMDb refreshes them daily; a film's id does not change, and what a
+# month - the default - adds is the films released in it.
+MAX_AGE_VARIABLE = "imdbListsMaxAgeDays"
+
+
+def max_age_days() -> float:
+    """How old, in days, the lists may get before they are fetched again."""
+    return settings.number(MAX_AGE_VARIABLE)
 
 # The articles a title may lead with, in the languages the fold knows. Kept in
 # step with :data:`medialib.lib.titlematch.ARTICLES` by the tests.
@@ -102,7 +109,7 @@ def _fetch(where: str, name: str, log: Callable[[str], None]) -> None:
     """
     path = os.path.join(where, name)
     if os.path.isfile(path) and \
-            time.time() - os.path.getmtime(path) < MAX_AGE_DAYS * 86400:
+            time.time() - os.path.getmtime(path) < max_age_days() * 86400:
         return
     log("Fetching %s from %s" % (name, BASE_URL))
     part = path + ".part"

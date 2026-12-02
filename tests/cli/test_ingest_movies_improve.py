@@ -16,7 +16,9 @@ import sys
 import pytest
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import runlog
 
 pytestmark = pytest.mark.fs
@@ -77,10 +79,10 @@ def remux(tmp_path, monkeypatch, request):
         with open(base + name, "w") as handle:
             handle.write("1\n00:00:01,000 --> 00:00:02,000\nHello\n")
 
-    tracks = [rules.Track(id=str(id), type=kind, codec=codec,
-                          channels=channels, language=language, name=name,
-                          commentary=commentary, default=default,
-                          forced="false")
+    tracks = [trackmodel.Track(id=str(id), type=kind, codec=codec,
+                               channels=channels, language=language, name=name,
+                               commentary=commentary, default=default,
+                               forced="false")
               for id, kind, codec, channels, language, name, commentary,
               default in FIXTURE]
     monkeypatch.setattr(rules, "_identify", lambda path: tracks)
@@ -124,7 +126,7 @@ def remux(tmp_path, monkeypatch, request):
     state = run_module.Run(script_dir="", ram_root=ram,
                            skips=None, fragments_file="", whisper={})
     refreshed = []
-    monkeypatch.setattr(rules, "refresh_tags",
+    monkeypatch.setattr(muxphase, "refresh_tags",
                         lambda path, **k: refreshed.append(path))
     run_module.improve_main_movies(state, str(tmp_path))
     return {"root": str(tmp_path), "movie": movie, "base": base, "opus": opus,
@@ -239,10 +241,10 @@ class TestAFilmThatIsNotMatroskaYet:
         folder.mkdir()
         movie = folder / "Film (2020).mp4"
         movie.write_bytes(MP4)
-        video = rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
-                            language="eng")
-        audio = rules.Track(id="1", type="audio", codec="A_AAC",
-                            channels="2", language="eng", default="true")
+        video = trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
+                                 language="eng")
+        audio = trackmodel.Track(id="1", type="audio", codec="A_AAC",
+                                 channels="2", language="eng", default="true")
         monkeypatch.setattr(rules, "_identify", lambda path: [video, audio])
         monkeypatch.setattr(rules, "_object_flags", lambda path, found: None)
         monkeypatch.setattr(run_module.dolbyvision, "read_video_info",
@@ -522,8 +524,8 @@ class TestTheDownloadedSubtitles:
             self):
         """And a commentary audio track ahead of the main one moves below
         it, past the subtitle that sat between them."""
-        tracks = [rules.Track(id=str(id), type=kind, codec=codec,
-                              name=name, commentary=commentary)
+        tracks = [trackmodel.Track(id=str(id), type=kind, codec=codec,
+                                   name=name, commentary=commentary)
                   for id, kind, codec, name, commentary in [
                       (0, "video", "V_MPEGH/ISO/HEVC", "", "false"),
                       (1, "audio", "A_AC3", "Director", "true"),
@@ -541,7 +543,7 @@ class TestTheDownloadedSubtitles:
                 "language": "eng", "name": "", "commentary": "false",
                 "forced": "false", "hearing_impaired": "false"}
         base.update(fields)
-        return rules.Track(**base)
+        return trackmodel.Track(**base)
 
     @pytest.mark.parametrize("fields", [
         {"codec": "S_HDMV/PGS"},
@@ -599,9 +601,9 @@ class TestTheEXRung:
     def _tracks(self, rows):
         found = []
         for id, codec, channels, name, ex in rows:
-            track = rules.Track(id=str(id), type="audio", codec=codec,
-                                channels=channels, language="eng", name=name,
-                                commentary="false", default="false")
+            track = trackmodel.Track(id=str(id), type="audio", codec=codec,
+                                     channels=channels, language="eng", name=name,
+                                     commentary="false", default="false")
             track.ex = ex
             found.append(track)
         return found
@@ -655,7 +657,7 @@ class TestWhatCountsAsAlreadyThere:
         base = str(folder / "Film (2020)")
         tracks = []
         for id, name in audio:
-            tracks.append(rules.Track(
+            tracks.append(trackmodel.Track(
                 id=str(id), type="audio", codec="A_AC3", channels="2",
                 language="eng", name=name, commentary="true",
                 default="false", forced="false"))
@@ -663,7 +665,7 @@ class TestWhatCountsAsAlreadyThere:
         for entry in subtitles:
             id, name = entry[0], entry[1]
             codec = entry[2] if len(entry) > 2 else "S_TEXT/UTF8"
-            tracks.append(rules.Track(
+            tracks.append(trackmodel.Track(
                 id=str(id), type="subtitles", codec=codec, channels="null",
                 language="eng", name=name, commentary="true",
                 default="false", forced="false"))
@@ -770,13 +772,13 @@ class TestWhatCountsAsAlreadyThere:
         base = str(folder / "Film (2020)")
         open(base + " 1 Commentary by Director.en.srt", "w").close()
         tracks = [
-            rules.Track(id="1", type="audio", codec="A_AC3", channels="2",
-                        language="eng", name="Commentary by Director",
-                        commentary="true", default="false", forced="false"),
-            rules.Track(id="2", type="subtitles", codec="S_TEXT/UTF8",
-                        channels="null", language="ger",
-                        name="Commentary by Director", commentary="true",
-                        default="false", forced="false")]
+            trackmodel.Track(id="1", type="audio", codec="A_AC3", channels="2",
+                             language="eng", name="Commentary by Director",
+                             commentary="true", default="false", forced="false"),
+            trackmodel.Track(id="2", type="subtitles", codec="S_TEXT/UTF8",
+                             channels="null", language="ger",
+                             name="Commentary by Director", commentary="true",
+                             default="false", forced="false")]
         assert [title for _srt, _language, title
                 in rules.gather_commentary_transcripts(base, tracks)] == \
             ["Commentary by Director"]
@@ -794,9 +796,9 @@ class TestATranscriptCutForLength:
         folder.mkdir()
         base = str(folder / "Film (2020)")
         open(written, "w").close()
-        track = rules.Track(id=track_id, type="audio", codec="A_AC3",
-                            channels="2", language="eng", name=name,
-                            commentary="true")
+        track = trackmodel.Track(id=track_id, type="audio", codec="A_AC3",
+                                 channels="2", language="eng", name=name,
+                                 commentary="true")
         return rules.gather_commentary_transcripts(base, [track])
 
     def test_one_cut_at_another_place_is_still_this_track_s(self, tmp_path):
@@ -821,8 +823,8 @@ class TestATranscriptCutForLength:
         (tmp_path / "Film (2020)").mkdir()
         for path in (stem + ".en.srt", stem[:-12] + ".en.srt"):
             open(path, "w").close()
-        track = rules.Track(id="3", type="audio", codec="A_AC3", channels="2",
-                            language="eng", name=name, commentary="true")
+        track = trackmodel.Track(id="3", type="audio", codec="A_AC3", channels="2",
+                                 language="eng", name=name, commentary="true")
         assert rules.gather_commentary_transcripts(base, [track]) == \
             [(stem + ".en.srt", "en", name)]
 
@@ -938,10 +940,10 @@ class TestWhatAFilmSays:
         return run
 
     def _plain(self):
-        return [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                rules.Track(id="1", type="audio", codec="A_AC3", channels="6",
-                            language="eng", name="AC3 5.1",
-                            default="true")]
+        return [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                trackmodel.Track(id="1", type="audio", codec="A_AC3", channels="6",
+                                 language="eng", name="AC3 5.1",
+                                 default="true")]
 
     def test_keeping_a_language_besides_the_first_track_s_is_said(
             self, improve, monkeypatch):
@@ -950,16 +952,16 @@ class TestWhatAFilmSays:
             lambda self, movie: run_module.tmdbidentify.FilmLanguages(
                 "ja", ("ja", "de")))
         monkeypatch.setattr(run_module.Run, "remux", lambda *a: None)
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="ger",
-                              language_ietf="de"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="6", language="jpn",
-                              language_ietf="ja"),
-                  rules.Track(id="3", type="audio", codec="A_AC3",
-                              channels="6", language="fre",
-                              language_ietf="fr")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="ger",
+                                   language_ietf="de"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="6", language="jpn",
+                                   language_ietf="ja"),
+                  trackmodel.Track(id="3", type="audio", codec="A_AC3",
+                                   channels="6", language="fre",
+                                   language_ietf="fr")]
         _movie, logs, _details = improve(tracks)
         assert ("  Keeping the film's original language (ja, per TMDb), the "
                 "first audio track's (de, which TMDb lists as spoken in it) "
@@ -977,16 +979,16 @@ class TestWhatAFilmSays:
             lambda self, movie: run_module.tmdbidentify.FilmLanguages(
                 "ja", ("ja", "de")))
         monkeypatch.setattr(run_module.Run, "remux", lambda *a: None)
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="ger",
-                              language_ietf="de"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="6", language="jpn",
-                              language_ietf="ja"),
-                  rules.Track(id="3", type="audio", codec="A_AC3",
-                              channels="6", language="eng",
-                              language_ietf="en")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="ger",
+                                   language_ietf="de"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="6", language="jpn",
+                                   language_ietf="ja"),
+                  trackmodel.Track(id="3", type="audio", codec="A_AC3",
+                                   channels="6", language="eng",
+                                   language_ietf="en")]
         _movie, logs, _details = improve(tracks)
         assert ("  Keeping the film's original language (ja, per TMDb), the "
                 "first audio track's (de, which TMDb lists as spoken in it) "
@@ -999,22 +1001,22 @@ class TestWhatAFilmSays:
             self, improve):
         """No catalogue: the rule keeps the first audio track's language and
         the kept ones, and a track it drops is said on those figures."""
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="eng", name="AC3 5.1"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="6", language="ger", name="AC3 German")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="eng", name="AC3 5.1"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="6", language="ger", name="AC3 German")]
         _movie, logs, _details = improve(tracks)
         assert ("  Dropping audio track 2 (AC3 German, ger): its language is "
                 "not the first audio track's (eng) or a kept one (en)") in logs
 
     def test_an_image_subtitle_the_rule_drops_is_said_the_same(self,
                                                                improve):
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="eng", name="AC3 5.1"),
-                  rules.Track(id="2", type="subtitles", codec="S_HDMV/PGS",
-                              language="ger", name="PGS German")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="eng", name="AC3 5.1"),
+                  trackmodel.Track(id="2", type="subtitles", codec="S_HDMV/PGS",
+                                   language="ger", name="PGS German")]
         _movie, logs, _details = improve(tracks)
         assert ("  Dropping image subtitle track 2 (PGS German, ger): its "
                 "language is not the first audio track's (eng) or a kept one "
@@ -1025,12 +1027,12 @@ class TestWhatAFilmSays:
         """A foreign-language commentary is never dropped for its language,
         and the run says so on the figures the rule would have dropped it
         on."""
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="eng", name="AC3 5.1"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="2", language="nld",
-                              name="Commentary Dutch", commentary="true")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="eng", name="AC3 5.1"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="2", language="nld",
+                                   name="Commentary Dutch", commentary="true")]
         _movie, logs, _details = improve(tracks)
         assert tracks[2].action == "keep"
         assert ("  Keeping audio track 2 (Commentary Dutch, nld): a commentary "
@@ -1043,12 +1045,12 @@ class TestWhatAFilmSays:
         """An isolated score: no linguistic content, kept without the rule
         being taken on a figure, so no figure is said at normal verbosity -
         and -v says the one figure there is."""
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="eng", name="AC3 5.1"),
-                  rules.Track(id="2", type="audio", codec="A_DTS",
-                              channels="5", language="zxx",
-                              name="Isolated Score")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="eng", name="AC3 5.1"),
+                  trackmodel.Track(id="2", type="audio", codec="A_DTS",
+                                   channels="5", language="zxx",
+                                   name="Isolated Score")]
         _movie, logs, details = improve(tracks)
         assert tracks[2].action == "keep"
         assert not any("Dropping" in line or "exempt" in line
@@ -1063,16 +1065,16 @@ class TestWhatAFilmSays:
             lambda self, movie: run_module.tmdbidentify.FilmLanguages(
                 "ja", ("ja", "de")))
         monkeypatch.setattr(run_module.Run, "remux", lambda *a: None)
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="ger",
-                              language_ietf="de", name="AC3 German"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="6", language="jpn",
-                              language_ietf="ja", name="FLAC Japanese"),
-                  rules.Track(id="3", type="audio", codec="A_AC3",
-                              channels="6", language="fre",
-                              language_ietf="fr", name="AC3 French")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="ger",
+                                   language_ietf="de", name="AC3 German"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="6", language="jpn",
+                                   language_ietf="ja", name="FLAC Japanese"),
+                  trackmodel.Track(id="3", type="audio", codec="A_AC3",
+                                   channels="6", language="fre",
+                                   language_ietf="fr", name="AC3 French")]
         _movie, logs, _details = improve(tracks)
         assert ("  Dropping audio track 3 (AC3 French, fre): its language is "
                 "not the film's own (ja, per TMDb), the first audio track's "
@@ -1088,16 +1090,16 @@ class TestWhatAFilmSays:
             lambda self, movie: run_module.tmdbidentify.FilmLanguages(
                 "ja", ("de",)))
         monkeypatch.setattr(run_module.Run, "remux", lambda *a: None)
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="eng",
-                              language_ietf="en", name="AC3 5.1"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="6", language="jpn",
-                              language_ietf="ja", name="FLAC Japanese"),
-                  rules.Track(id="3", type="audio", codec="A_AC3",
-                              channels="6", language="ger",
-                              language_ietf="de", name="AC3 German")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="eng",
+                                   language_ietf="en", name="AC3 5.1"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="6", language="jpn",
+                                   language_ietf="ja", name="FLAC Japanese"),
+                  trackmodel.Track(id="3", type="audio", codec="A_AC3",
+                                   channels="6", language="ger",
+                                   language_ietf="de", name="AC3 German")]
         _movie, logs, _details = improve(tracks)
         assert ("  Keeping the film's original language (ja, per TMDb) and "
                 "the kept languages (en), not the first audio track's (en)") \
@@ -1112,18 +1114,18 @@ class TestWhatAFilmSays:
         judge: the video track and the text subtitle are not in its way."""
         monkeypatch.setattr(run_module.Run, "keep_languages", ("en", "de"),
                             raising=False)
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="eng", name="AC3 5.1"),
-                  rules.Track(id="2", type="audio", codec="A_FLAC",
-                              channels="2", language="ger",
-                              name="FLAC German"),
-                  rules.Track(id="3", type="subtitles",
-                              codec="S_HDMV/PGS", language="ger",
-                              name="PGS German"),
-                  rules.Track(id="4", type="subtitles",
-                              codec="S_TEXT/UTF8", language="eng",
-                              name="English")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="eng", name="AC3 5.1"),
+                  trackmodel.Track(id="2", type="audio", codec="A_FLAC",
+                                   channels="2", language="ger",
+                                   name="FLAC German"),
+                  trackmodel.Track(id="3", type="subtitles",
+                                   codec="S_HDMV/PGS", language="ger",
+                                   name="PGS German"),
+                  trackmodel.Track(id="4", type="subtitles",
+                                   codec="S_TEXT/UTF8", language="eng",
+                                   name="English")]
         movie, logs, details = improve(tracks)
         assert logs == ["No improvements needed: " + movie]
         assert details == [
@@ -1141,13 +1143,13 @@ class TestWhatAFilmSays:
             run_module.Run, "film_languages",
             lambda self, movie: run_module.tmdbidentify.FilmLanguages(
                 "ja", ("ja", "de")))
-        tracks = [rules.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
-                  rules.Track(id="1", type="audio", codec="A_AC3",
-                              channels="6", language="ger",
-                              language_ietf="de", name="AC3 German"),
-                  rules.Track(id="2", type="audio", codec="A_AC3",
-                              channels="6", language="jpn",
-                              language_ietf="ja", name="FLAC Japanese")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   channels="6", language="ger",
+                                   language_ietf="de", name="AC3 German"),
+                  trackmodel.Track(id="2", type="audio", codec="A_AC3",
+                                   channels="6", language="jpn",
+                                   language_ietf="ja", name="FLAC Japanese")]
         _movie, _logs, details = improve(tracks)
         assert details == [
             "  Keeping audio track 1 (AC3 German, ger): the first audio "

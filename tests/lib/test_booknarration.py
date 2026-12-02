@@ -1,4 +1,6 @@
-"""The white box for medialib/lib/booknarration.py.
+"""The white box for medialib/lib/booknarration.py, with the environment it
+builds (medialib/lib/narrationenv.py) and the voice samples it clones from
+(medialib/lib/voicesamples.py).
 
 What is pinned here: the exact argv each probe and each engine call is handed,
 the three stderr refusals, the venv bootstrap branch, the PATH the engine call runs
@@ -17,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from medialib.lib import booknarration as bn
+from medialib.lib import narrationenv, voicesamples
 from tests import blackbox
 
 pytestmark = pytest.mark.stubbed
@@ -212,7 +215,7 @@ class TestBasePython:
         ])
         nb.install("python3", path=py312)
         nb.table("python3", [_table_line(["-c", _PROBE], 0, "3.12")])
-        assert bn.narration_base_python() == str(py312)
+        assert narrationenv.narration_base_python() == str(py312)
         assert nb.calls() == [
             ["pyenv", "root"], ["pyenv", "versions", "--bare"],
             ["python3", "-c", _PROBE],
@@ -229,7 +232,7 @@ class TestBasePython:
         ])
         nb.install("python3", path=py310)
         nb.table("python3", [_table_line(["-c", _PROBE], 0, "3.100")])
-        assert bn.narration_base_python() is None
+        assert narrationenv.narration_base_python() is None
         assert nb.calls() == [["pyenv", "root"], ["pyenv", "versions", "--bare"]]
 
     def test_without_pyenv_path_is_scanned_newest_first(self, nb):
@@ -238,7 +241,7 @@ class TestBasePython:
             nb.install("python3.%s" % minor)
             nb.table("python3.%s" % minor,
                      [_table_line(["-c", _PROBE], 0, version)])
-        assert bn.narration_base_python() == str(nb.bin_dir / "python3.12")
+        assert narrationenv.narration_base_python() == str(nb.bin_dir / "python3.12")
         assert nb.calls() == [["python3.12", "-c", _PROBE]]
 
     def test_a_failing_probe_moves_on_to_the_next_newer_is_tried_first(self, nb):
@@ -246,21 +249,21 @@ class TestBasePython:
         nb.table("python3.12", [_table_line(["-c", _PROBE], 1, "")])
         nb.install("python3.11")
         nb.table("python3.11", [_table_line(["-c", _PROBE], 0, "3.11")])
-        assert bn.narration_base_python() == str(nb.bin_dir / "python3.11")
+        assert narrationenv.narration_base_python() == str(nb.bin_dir / "python3.11")
 
     def test_a_version_out_of_range_is_not_an_interpreter(self, nb):
         nb.install("python3.13")
         nb.table("python3.13", [_table_line(["-c", _PROBE], 0, "3.13")])
         nb.install("python3.9")
         nb.table("python3.9", [_table_line(["-c", _PROBE], 0, "3.9")])
-        assert bn.narration_base_python() is None
+        assert narrationenv.narration_base_python() is None
 
     def test_pyenv_root_that_says_nothing_falls_back_to_path(self, nb):
         nb.install("pyenv")
         nb.table("pyenv", [_table_line(["root"], 1, "")])
         nb.install("python3.10")
         nb.table("python3.10", [_table_line(["-c", _PROBE], 0, "3.10")])
-        assert bn.narration_base_python() == str(nb.bin_dir / "python3.10")
+        assert narrationenv.narration_base_python() == str(nb.bin_dir / "python3.10")
         assert nb.calls() == [["pyenv", "root"], ["python3.10", "-c", _PROBE]]
 
     def test_a_root_named_and_then_failed_is_still_the_root(self, nb):
@@ -281,7 +284,7 @@ class TestBasePython:
         nb.table("python3", [_table_line(["-c", _PROBE], 0, "3.12")])
         nb.install("python3.10")
         nb.table("python3.10", [_table_line(["-c", _PROBE], 0, "3.10")])
-        assert bn.narration_base_python() == str(py312)
+        assert narrationenv.narration_base_python() == str(py312)
         assert nb.calls()[:2] == [["pyenv", "root"],
                                   ["pyenv", "versions", "--bare"]]
 
@@ -294,17 +297,17 @@ class TestBasePython:
             _table_line(["root"], 0, " /nowhere \n"),
             _table_line(["versions", "--bare"], 0, "3.12.1\n"),
         ])
-        assert bn.narration_base_python() is None
+        assert narrationenv.narration_base_python() is None
         assert nb.calls() == [["pyenv", "root"], ["pyenv", "versions", "--bare"]]
 
     def test_a_directory_wearing_a_candidates_name_is_not_it(self, nb):
         (nb.bin_dir / "python3.12").mkdir()
         nb.install("python3.11")
         nb.table("python3.11", [_table_line(["-c", _PROBE], 0, "3.11")])
-        assert bn.narration_base_python() == str(nb.bin_dir / "python3.11")
+        assert narrationenv.narration_base_python() == str(nb.bin_dir / "python3.11")
 
     def test_nothing_qualifying_is_no_python(self, nb):
-        assert bn.narration_base_python() is None
+        assert narrationenv.narration_base_python() is None
         assert nb.calls() == []
 
 
@@ -315,7 +318,7 @@ class TestEnsureVenv:
     def test_a_prepared_env_is_echoed_without_any_call(self, nb):
         checkout = _checkout(nb)
         os.environ["narrationHome"] = checkout
-        python = bn.narration_ensure_venv()
+        python = narrationenv.narration_ensure_venv()
         assert python == os.path.join(checkout, "python_env", "bin", "python")
         assert nb.calls() == []
 
@@ -324,7 +327,7 @@ class TestEnsureVenv:
         exe = os.path.join(checkout, "python_env", "bin", "python")
         os.chmod(exe, 0o644)
         os.environ["narrationHome"] = checkout
-        assert bn.narration_ensure_venv() is None
+        assert narrationenv.narration_ensure_venv() is None
 
     def test_the_bootstrap_has_uv_build_the_env_and_echoes_the_path(self, nb):
         # uv is a script, not the stub: the venv step has to MATERIALISE an
@@ -348,7 +351,7 @@ printf '#!/bin/bash\nexit 0\n' > "$env/bin/python"
 /bin/chmod +x "$env/bin/python"
 """, encoding="ascii")
         os.chmod(str(uv), 0o755)
-        python = bn.narration_ensure_venv()
+        python = narrationenv.narration_ensure_venv()
         env_dir = str(checkout / "python_env")
         assert python == env_dir + "/bin/python"
         assert os.access(python, os.X_OK)
@@ -365,7 +368,7 @@ printf '#!/bin/bash\nexit 0\n' > "$env/bin/python"
         nb.table("python3.12", [_table_line(["-c", _PROBE], 0, "3.12")])
         nb.install("uv")
         nb.rc("uv", "7")
-        assert bn.narration_ensure_venv() is None
+        assert narrationenv.narration_ensure_venv() is None
 
     def test_an_env_python_venv_made_is_handed_to_uv_in_place(self, nb):
         # The packages already in it stay: uv is pointed at the env's own
@@ -378,7 +381,7 @@ printf '#!/bin/bash\nexit 0\n' > "$env/bin/python"
         os.environ["narrationHome"] = checkout
         nb.install("uv")
         nb.rc("uv", "0")
-        python = bn.narration_ensure_venv()
+        python = narrationenv.narration_ensure_venv()
         env_dir = os.path.join(checkout, "python_env")
         assert python == os.path.join(env_dir, "bin", "python")
         assert nb.calls() == [
@@ -389,7 +392,7 @@ printf '#!/bin/bash\nexit 0\n' > "$env/bin/python"
         checkout = _checkout(nb)
         os.remove(os.path.join(checkout, "python_env", "pyvenv.cfg"))
         os.environ["narrationHome"] = checkout
-        assert bn.narration_ensure_venv() is None
+        assert narrationenv.narration_ensure_venv() is None
         assert capsys.readouterr().err == (
             "\n"
             "Cannot narrate: uv is not installed.\n\n"
@@ -401,7 +404,7 @@ printf '#!/bin/bash\nexit 0\n' > "$env/bin/python"
     def test_no_base_python_prints_the_refusal_and_returns_none(self, nb, capsys):
         os.environ["narrationHome"] = str(nb.tmp_path / "checkout")
         nb.install("uv")
-        assert bn.narration_ensure_venv() is None
+        assert narrationenv.narration_ensure_venv() is None
         assert capsys.readouterr().err == (
             "\n"
             "Cannot narrate: no Python 3.10-3.12 interpreter found on this "
@@ -415,7 +418,7 @@ printf '#!/bin/bash\nexit 0\n' > "$env/bin/python"
         monkeypatch.setenv("narrationPythonMinMinor", "9")
         monkeypatch.setenv("narrationPythonMaxMinor", "11")
         nb.install("uv")
-        assert bn.narration_ensure_venv() is None
+        assert narrationenv.narration_ensure_venv() is None
         err = capsys.readouterr().err
         assert "no Python 3.9-3.11 interpreter" in err
         assert "python3.9-3.11  what ebook2audiobook runs on" in err
@@ -439,11 +442,11 @@ class TestPackageSeries:
             "Version: 0.7.0+cu129\n", encoding="ascii")
         monkeypatch.setenv("narrationPython", sys.executable)
         monkeypatch.setenv("PYTHONPATH", str(site))
-        assert bn.narration_package_series("torchcodec") == "0.7"
-        assert bn.narration_package_series("not-installed-here") is None
+        assert narrationenv.narration_package_series("torchcodec") == "0.7"
+        assert narrationenv.narration_package_series("not-installed-here") is None
 
     def test_without_a_settled_python_there_is_no_series(self, nb):
-        assert bn.narration_package_series("torch") is None
+        assert narrationenv.narration_package_series("torch") is None
 
 
 class TestEnsureTorchcodec:
@@ -455,7 +458,7 @@ class TestEnsureTorchcodec:
         checkout = _checkout(nb)
         self._stub_python(nb, checkout)
         nb.table("python", [_table_line(["-c", "import torchcodec"], 0, "")])
-        assert bn.narration_ensure_torchcodec() is True
+        assert narrationenv.narration_ensure_torchcodec() is True
         assert nb.calls() == [["python", "-c", "import torchcodec"]]
 
     def test_no_torchcodec_at_all_is_the_shim_answer(self, nb):
@@ -465,7 +468,7 @@ class TestEnsureTorchcodec:
             _table_line(["-c", "import torchcodec"], 1, ""),
             _table_line(["-", "torchcodec"], 1, ""),
         ])
-        assert bn.narration_ensure_torchcodec() is False
+        assert narrationenv.narration_ensure_torchcodec() is False
         assert nb.calls() == [["python", "-c", "import torchcodec"],
                               ["python", "-", "torchcodec"]]
 
@@ -484,7 +487,7 @@ class TestEnsureTorchcodec:
         # the table answers a repeated argv with its first matching line, and
         # that one is the failure. What is pinned is the dispatch - the
         # correction reached for, and the re-import it is followed by.
-        assert bn.narration_ensure_torchcodec(logs.append) is False
+        assert narrationenv.narration_ensure_torchcodec(logs.append) is False
         assert nb.calls() == [
             ["python", "-c", "import torchcodec"],
             ["python", "-", "torchcodec"],
@@ -509,7 +512,7 @@ class TestEnsureTorchcodec:
             _table_line(["-", "torch"], 0, "2.9"),
             _table_line(["-c", "import torchcodec"], 1, ""),
         ])
-        assert bn.narration_ensure_torchcodec() is False
+        assert narrationenv.narration_ensure_torchcodec() is False
 
     def test_install_failure_is_false(self, nb):
         checkout = _checkout(nb)
@@ -521,7 +524,7 @@ class TestEnsureTorchcodec:
             _table_line(["-c", "import torchcodec"], 0, ""),
         ])
         nb.rc("python", "7")
-        assert bn.narration_ensure_torchcodec() is False
+        assert narrationenv.narration_ensure_torchcodec() is False
 
     def test_the_paired_series_still_not_loading_is_not_a_mismatch(self, nb):
         checkout = _checkout(nb)
@@ -531,7 +534,7 @@ class TestEnsureTorchcodec:
             _table_line(["-", "torchcodec"], 0, "0.9"),
             _table_line(["-", "torch"], 0, "2.9"),
         ])
-        assert bn.narration_ensure_torchcodec() is False
+        assert narrationenv.narration_ensure_torchcodec() is False
         assert len(nb.calls()) == 3
 
     def test_a_torch_with_no_paired_row_is_left_alone(self, nb):
@@ -542,18 +545,18 @@ class TestEnsureTorchcodec:
             _table_line(["-", "torchcodec"], 0, "0.7"),
             _table_line(["-", "torch"], 0, "2.12"),
         ])
-        assert bn.narration_ensure_torchcodec() is False
+        assert narrationenv.narration_ensure_torchcodec() is False
 
     @pytest.mark.parametrize("torch,expected", [
         ("2.9", "0.9"), ("2.10", "0.10"), ("2.11", "0.11"),
         ("2.13", "0.15"), ("2.14", "0.17"),
     ])
     def test_the_pairs_table(self, nb, torch, expected):
-        assert bn.narration_wanted_torchcodec(torch) == expected
+        assert narrationenv.narration_wanted_torchcodec(torch) == expected
 
     def test_a_torch_not_in_the_table_has_no_wanted_series(self, nb):
-        assert bn.narration_wanted_torchcodec("2.8") is None
-        assert bn.narration_wanted_torchcodec("2.12") is None
+        assert narrationenv.narration_wanted_torchcodec("2.8") is None
+        assert narrationenv.narration_wanted_torchcodec("2.12") is None
 
 
 # --- the soundfile shim -----------------------------------------------------------
@@ -571,21 +574,21 @@ class TestSoundfileShim:
         checkout = _checkout(nb)
         _venv_env(nb, checkout)
         site = self._site(nb, checkout)
-        assert bn.narration_install_soundfile_fallback() == 0
+        assert narrationenv.narration_install_soundfile_fallback() == 0
         with open(os.path.join(site, "sitecustomize.py"),
                   encoding="utf-8") as written:
             text = written.read()
-        assert text == bn._SITECUSTOMIZE
+        assert text == narrationenv._SITECUSTOMIZE
         assert "_load_with_soundfile_fallback" in text
 
     def test_install_without_a_site_directory_is_a_noop(self, nb):
         checkout = _checkout(nb)
         _venv_env(nb, checkout)
         self._site(nb, checkout, exists=False)
-        assert bn.narration_install_soundfile_fallback() == 0
+        assert narrationenv.narration_install_soundfile_fallback() == 0
 
     def test_install_without_a_settled_python_is_a_noop(self, nb):
-        assert bn.narration_install_soundfile_fallback() == 0
+        assert narrationenv.narration_install_soundfile_fallback() == 0
 
     def test_remove_takes_only_the_repo_s_own_file(self, nb):
         checkout = _checkout(nb)
@@ -594,7 +597,7 @@ class TestSoundfileShim:
         target = os.path.join(site, "sitecustomize.py")
         with open(target, "w", encoding="utf-8") as f:
             f.write("not ours\n")
-        assert bn.narration_remove_soundfile_fallback() == 0
+        assert narrationenv.narration_remove_soundfile_fallback() == 0
         assert os.path.isfile(target)
 
     def test_remove_finds_the_mark_anywhere_in_the_file(self, nb):
@@ -605,14 +608,14 @@ class TestSoundfileShim:
         with open(target, "w", encoding="utf-8") as f:
             f.write("an earlier version's head\n")
             f.write("    def _load_with_soundfile_fallback(uri):\n")
-        assert bn.narration_remove_soundfile_fallback() == 0
+        assert narrationenv.narration_remove_soundfile_fallback() == 0
         assert not os.path.exists(target)
 
     def test_remove_without_the_file_is_a_noop(self, nb):
         checkout = _checkout(nb)
         _venv_env(nb, checkout)
         self._site(nb, checkout)
-        assert bn.narration_remove_soundfile_fallback() == 0
+        assert narrationenv.narration_remove_soundfile_fallback() == 0
 
 
 # --- the engine's CUDA range ---------------------------------------------------------
@@ -640,7 +643,7 @@ class TestCudaCap:
     def test_a_range_past_13_0_is_capped_there(self, nb):
         conf = self._engine(nb)
         logs = []
-        assert bn.narration_cap_cuda_range(logs.append) == 0
+        assert narrationenv.narration_cap_cuda_range(logs.append) == 0
         assert conf.read_text(encoding="utf-8") == _CONF.replace(
             '"max": (13,2)', '"max": (13,0)')
         assert len(logs) == 1
@@ -649,31 +652,31 @@ class TestCudaCap:
         capped = _CONF.replace('"max": (13,2)', '"max": (13,0)')
         conf = self._engine(nb, conf=capped)
         logs = []
-        assert bn.narration_cap_cuda_range(logs.append) == 0
+        assert narrationenv.narration_cap_cuda_range(logs.append) == 0
         assert conf.read_text(encoding="utf-8") == capped
         assert logs == []
 
     def test_a_range_below_the_cap_is_not_raised(self, nb):
         lower = _CONF.replace('"max": (13,2)', '"max": (12,9)')
         conf = self._engine(nb, conf=lower)
-        assert bn.narration_cap_cuda_range() == 0
+        assert narrationenv.narration_cap_cuda_range() == 0
         assert conf.read_text(encoding="utf-8") == lower
 
     def test_an_installer_that_pairs_torchaudio_itself_is_not_capped(self, nb):
         # The cap is for one installer rule: once it is gone, so is the reason.
         conf = self._engine(nb, installer="torchaudio_url_tag = tag_dir\n")
-        assert bn.narration_cap_cuda_range() == 0
+        assert narrationenv.narration_cap_cuda_range() == 0
         assert conf.read_text(encoding="utf-8") == _CONF
 
     def test_an_unrecognised_range_is_not_guessed_at(self, nb):
         other = _CONF.replace('"max": (13,2)', '"max": (13, 2)')
         conf = self._engine(nb, conf=other)
-        assert bn.narration_cap_cuda_range() == 0
+        assert narrationenv.narration_cap_cuda_range() == 0
         assert conf.read_text(encoding="utf-8") == other
 
     def test_without_a_home_there_is_nothing_to_cap(self, nb, monkeypatch):
         monkeypatch.delenv("narrationHome", raising=False)
-        assert bn.narration_cap_cuda_range() == 0
+        assert narrationenv.narration_cap_cuda_range() == 0
 
 
 # --- the ffmpeg the engine exports with ----------------------------------------------
@@ -688,7 +691,7 @@ class TestFfmpegShim:
 
     def test_the_shim_drops_thread_queue_size_and_runs_the_real_one(self, nb):
         venv_bin = self._venv(nb)
-        assert bn.narration_install_ffmpeg_shim() == 0
+        assert narrationenv.narration_install_ffmpeg_shim() == 0
         shim = venv_bin / "ffmpeg"
         assert os.access(str(shim), os.X_OK)
         real_dir = nb.tmp_path / "real"
@@ -711,17 +714,17 @@ class TestFfmpegShim:
     def test_an_ffmpeg_the_repo_did_not_write_stays(self, nb):
         venv_bin = self._venv(nb)
         (venv_bin / "ffmpeg").write_text("#!/bin/sh\nexit 0\n")
-        assert bn.narration_install_ffmpeg_shim() == 0
+        assert narrationenv.narration_install_ffmpeg_shim() == 0
         assert (venv_bin / "ffmpeg").read_text() == "#!/bin/sh\nexit 0\n"
 
     def test_the_repo_s_own_shim_is_rewritten(self, nb):
         venv_bin = self._venv(nb)
         (venv_bin / "ffmpeg").write_text("# medialib ffmpeg shim\nold\n")
-        assert bn.narration_install_ffmpeg_shim() == 0
+        assert narrationenv.narration_install_ffmpeg_shim() == 0
         assert "-thread_queue_size" in (venv_bin / "ffmpeg").read_text()
 
     def test_without_a_settled_python_it_is_a_noop(self, nb):
-        assert bn.narration_install_ffmpeg_shim() == 0
+        assert narrationenv.narration_install_ffmpeg_shim() == 0
 
 
 # --- the emptied unidic -------------------------------------------------------------
@@ -739,7 +742,7 @@ class TestEmptyUnidic:
         _venv_env(nb, checkout)
         site = self._site(nb, checkout)
         (site / "unidic").mkdir()
-        assert bn.narration_drop_empty_unidic() == 0
+        assert narrationenv.narration_drop_empty_unidic() == 0
         assert not (site / "unidic").exists()
 
     def test_a_unidic_with_its_dictionary_stays(self, nb):
@@ -747,17 +750,17 @@ class TestEmptyUnidic:
         _venv_env(nb, checkout)
         site = self._site(nb, checkout)
         (site / "unidic" / "dicdir").mkdir(parents=True)
-        assert bn.narration_drop_empty_unidic() == 0
+        assert narrationenv.narration_drop_empty_unidic() == 0
         assert (site / "unidic" / "dicdir").exists()
 
     def test_no_unidic_at_all_is_a_noop(self, nb):
         checkout = _checkout(nb)
         _venv_env(nb, checkout)
         self._site(nb, checkout)
-        assert bn.narration_drop_empty_unidic() == 0
+        assert narrationenv.narration_drop_empty_unidic() == 0
 
     def test_without_a_settled_python_is_a_noop(self, nb):
-        assert bn.narration_drop_empty_unidic() == 0
+        assert narrationenv.narration_drop_empty_unidic() == 0
 
 
 # --- settling the run ---------------------------------------------------------------
@@ -1720,7 +1723,7 @@ class TestVoiceSampleWindow:
     def _window(self, nb, duration, silence=""):
         nb.install("ffmpeg")
         nb.say("ffmpeg", silence)
-        return bn.voice_sample_window(str(nb.tmp_path / "src.wav"), duration)
+        return voicesamples.voice_sample_window(str(nb.tmp_path / "src.wav"), duration)
 
     def test_the_probe_only_decodes_the_middle(self, nb):
         self._window(nb, "1000")
@@ -1818,7 +1821,7 @@ class TestPrepareVoiceSample:
         src = nb.tmp_path / "voice.wav"
         src.write_bytes(b"audio")
         self._probes(nb, str(src), "10.000000", "pcm_s16le")
-        assert bn.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) == str(src)
+        assert voicesamples.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) == str(src)
         assert nb.calls() == [
             ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
              "-of", "default=nk=1:nw=1", str(src)],
@@ -1837,8 +1840,8 @@ class TestPrepareVoiceSample:
         nb.say("ffmpeg", "x")
         nb.write("ffmpeg", [sample])
         os.makedirs(os.path.dirname(sample), exist_ok=True)
-        assert bn.prepare_voice_sample(str(src),
-                                        str(nb.tmp_path / "s")) == sample
+        assert voicesamples.prepare_voice_sample(str(src),
+                                                 str(nb.tmp_path / "s")) == sample
         assert nb.calls()[-1] == [
             "ffmpeg",
             "-y", "-nostdin", "-hide_banner", "-loglevel", "info",
@@ -1861,7 +1864,7 @@ class TestPrepareVoiceSample:
         nb.write("ffmpeg", [sample])
         os.makedirs(os.path.dirname(sample), exist_ok=True)
         logs = []
-        assert bn.prepare_voice_sample(
+        assert voicesamples.prepare_voice_sample(
             str(src), str(nb.tmp_path / "s"), logs.append) == sample
         transcode = [c for c in nb.calls()
                      if len(c) > 1 and c[1] == "-y"]
@@ -1891,7 +1894,7 @@ class TestPrepareVoiceSample:
         nb.rc("ffmpeg", "0 0")
         nb.write("ffmpeg", ["-", sample])
         os.makedirs(os.path.dirname(sample), exist_ok=True)
-        assert bn.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) == sample
+        assert voicesamples.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) == sample
         # the silence probe ran, which is what "over-long" means here
         assert nb.calls()[2][:4] == ["ffmpeg", "-nostdin", "-hide_banner",
                                      "-copyts"]
@@ -1900,13 +1903,13 @@ class TestPrepareVoiceSample:
         src = nb.tmp_path / "voice.wav"
         src.write_bytes(b"audio")
         self._probes(nb, str(src), "60.000000", "pcm_s16le")
-        assert bn.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) == str(src)
+        assert voicesamples.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) == str(src)
 
     def test_no_codec_is_no_sample(self, nb):
         src = nb.tmp_path / "voice.bin"
         src.write_bytes(b"audio")
         self._probes(nb, str(src), "10.000000", "")
-        assert bn.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) is None
+        assert voicesamples.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) is None
 
     def test_a_failed_transcode_is_no_sample(self, nb):
         src = nb.tmp_path / "voice.mp3"
@@ -1915,11 +1918,11 @@ class TestPrepareVoiceSample:
         nb.install("ffmpeg")
         nb.rc("ffmpeg", "7")
         os.makedirs(str(nb.tmp_path / "s"), exist_ok=True)
-        assert bn.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) is None
+        assert voicesamples.prepare_voice_sample(str(src), str(nb.tmp_path / "s")) is None
 
     def test_a_missing_file_is_no_sample(self, nb):
-        assert bn.prepare_voice_sample(str(nb.tmp_path / "nope"),
-                                       str(nb.tmp_path / "s")) is None
+        assert voicesamples.prepare_voice_sample(str(nb.tmp_path / "nope"),
+                                                 str(nb.tmp_path / "s")) is None
 
 
 # --- naming the languages ---------------------------------------------------------------
@@ -1943,12 +1946,12 @@ class TestVoiceSampleLanguage:
         ("english.deu.ogg", "deu"),
     ])
     def test_the_name_says_one_language(self, nb, name, expected):
-        assert bn.voice_sample_language("/voices/" + name) == expected
+        assert voicesamples.voice_sample_language("/voices/" + name) == expected
 
     def test_the_fallback_names_are_configured(self, nb, monkeypatch):
         monkeypatch.setenv("narrationVoiceFallbackNames", "base")
-        assert bn.voice_sample_language("base.mp3") == "-"
-        assert bn.voice_sample_language("default.mp3") == ""
+        assert voicesamples.voice_sample_language("base.mp3") == "-"
+        assert voicesamples.voice_sample_language("default.mp3") == ""
 
 
 # --- the voice map ------------------------------------------------------------------------
@@ -1977,7 +1980,7 @@ class TestPrepareVoiceSamples:
         self._probes(nb, str(src), "10.000000", "pcm_s16le")
         scratch = str(nb.tmp_path / "scratch")
         os.makedirs(scratch, exist_ok=True)
-        got = bn.prepare_voice_samples(str(src), scratch)
+        got = voicesamples.prepare_voice_samples(str(src), scratch)
         expected = os.path.join(scratch, "voices", "fallback",
                                 "voiceSample.wav")
         assert got == "-\t" + expected
@@ -1991,7 +1994,7 @@ class TestPrepareVoiceSamples:
         self._probes(nb, str(src), "10.000000", "")
         scratch = str(nb.tmp_path / "scratch")
         os.makedirs(scratch, exist_ok=True)
-        assert bn.prepare_voice_samples(str(src), scratch) is None
+        assert voicesamples.prepare_voice_samples(str(src), scratch) is None
 
     def test_a_directory_is_one_voice_per_language(self, nb):
         voices = nb.tmp_path / "voices"
@@ -2016,9 +2019,9 @@ class TestPrepareVoiceSamples:
                 / "voiceSample.wav"),
         ])
         logs = []
-        got = bn.prepare_voice_samples(str(voices),
-                                        str(nb.tmp_path / "scratch"),
-                                        logs.append)
+        got = voicesamples.prepare_voice_samples(str(voices),
+                                                 str(nb.tmp_path / "scratch"),
+                                                 logs.append)
         # The map is in the walk's order: find -maxdepth 1 | sort, so
         # default.mp3 comes before deu.wav.
         expected = "\n".join([
@@ -2047,9 +2050,9 @@ class TestPrepareVoiceSamples:
         self._probes(nb, str(second), "10.000000", "pcm_s16le")
         os.makedirs(str(nb.tmp_path / "scratch"), exist_ok=True)
         logs = []
-        got = bn.prepare_voice_samples(str(voices),
-                                       str(nb.tmp_path / "scratch"),
-                                       logs.append)
+        got = voicesamples.prepare_voice_samples(str(voices),
+                                                 str(nb.tmp_path / "scratch"),
+                                                 logs.append)
         assert got.count("deu\t") == 1
         assert logs == ['Voice sample "de_2.wav" is a second sample for the '
                         'same voice - ignored.']
@@ -2065,9 +2068,9 @@ class TestPrepareVoiceSamples:
         self._probes(nb, str(bad), "10.000000", "")
         os.makedirs(str(nb.tmp_path / "scratch"), exist_ok=True)
         logs = []
-        got = bn.prepare_voice_samples(str(voices),
-                                       str(nb.tmp_path / "scratch"),
-                                       logs.append)
+        got = voicesamples.prepare_voice_samples(str(voices),
+                                                 str(nb.tmp_path / "scratch"),
+                                                 logs.append)
         assert "fra\t" not in (got or "")
         assert not (nb.tmp_path / "scratch" / "voices" / "fra").exists()
         assert 'No audio could be read from the voice sample "fra.bin" - ' \
@@ -2077,12 +2080,12 @@ class TestPrepareVoiceSamples:
         empty = nb.tmp_path / "empty"
         empty.mkdir()
         os.makedirs(str(nb.tmp_path / "scratch"), exist_ok=True)
-        assert bn.prepare_voice_samples(str(empty),
-                                        str(nb.tmp_path / "scratch")) is None
+        assert voicesamples.prepare_voice_samples(str(empty),
+                                                  str(nb.tmp_path / "scratch")) is None
 
     def test_nothing_given_is_no_map(self, nb):
-        assert bn.prepare_voice_samples(str(nb.tmp_path / "nowhere"),
-                                        str(nb.tmp_path / "scratch")) is None
+        assert voicesamples.prepare_voice_samples(str(nb.tmp_path / "nowhere"),
+                                                  str(nb.tmp_path / "scratch")) is None
 
 
 class TestVoiceSampleFor:
@@ -2093,28 +2096,28 @@ class TestVoiceSampleFor:
 
     def test_its_own_language_wins(self, nb):
         self._map(nb)
-        assert bn.voice_sample_for("deu") == "/a/deu.wav"
+        assert voicesamples.voice_sample_for("deu") == "/a/deu.wav"
 
     def test_without_one_the_fallback_is_the_answer(self, nb):
         self._map(nb)
-        assert bn.voice_sample_for("spa") == "/c/fallback.wav"
-        assert bn.voice_sample_for(None) == "/c/fallback.wav"
-        assert bn.voice_sample_for("") == "/c/fallback.wav"
+        assert voicesamples.voice_sample_for("spa") == "/c/fallback.wav"
+        assert voicesamples.voice_sample_for(None) == "/c/fallback.wav"
+        assert voicesamples.voice_sample_for("") == "/c/fallback.wav"
 
     def test_without_a_map_there_is_no_voice(self, nb):
-        assert bn.voice_sample_for("deu") == ""
+        assert voicesamples.voice_sample_for("deu") == ""
 
     def test_a_path_may_hold_a_tab(self, nb):
         self._map(nb, "deu\t/a\tb.wav\n-\t/c.wav")
-        assert bn.voice_sample_for("deu") == "/a\tb.wav"
+        assert voicesamples.voice_sample_for("deu") == "/a\tb.wav"
 
     def test_a_later_fallback_entry_wins(self, nb):
         self._map(nb, "-\t/first.wav\n-\t/second.wav")
-        assert bn.voice_sample_for("deu") == "/second.wav"
+        assert voicesamples.voice_sample_for("deu") == "/second.wav"
 
     def test_a_line_without_a_tab_names_no_path(self, nb):
         self._map(nb, "deu\n-\t/c.wav")
-        assert bn.voice_sample_for("deu") == "/c.wav"
+        assert voicesamples.voice_sample_for("deu") == "/c.wav"
 
 
 # --- the nvidia question ------------------------------------------------------------------

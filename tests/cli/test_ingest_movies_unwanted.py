@@ -8,6 +8,7 @@ is the rule: a film folder whose name merely has the word in it is a film.
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_layout as layoutphase
 
 pytestmark = pytest.mark.fs
 
@@ -31,7 +32,7 @@ class TestTheUnwantedFolder:
         (tmp_path / "A Film (2020)" / ".unwanted" / "cover.jpg").write_bytes(
             b"jpeg")
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _files_left(tmp_path) == ["A Film (2020)/A Film (2020).mkv"]
         assert not (tmp_path / "A Film (2020)" / ".unwanted").exists()
@@ -41,7 +42,7 @@ class TestTheUnwantedFolder:
         _film(nested, "featurette.mkv")
         _film(tmp_path / "Pack" / "A Film (2020)", "A Film (2020).mkv")
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _files_left(tmp_path) == [
             "Pack/A Film (2020)/A Film (2020).mkv"]
@@ -52,6 +53,6 @@ class TestTheUnwantedFolder:
                                                           folder):
         _film(tmp_path / folder, "film.mkv")
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _files_left(tmp_path) == [folder + "/film.mkv"]

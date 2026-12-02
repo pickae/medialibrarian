@@ -1,31 +1,37 @@
 """ingest-movies's run: the phase sequence, and the improved-copy remux.
 
 The decisions - which track is kept, dropped or swapped, which folder is bonus
-material, what a name cleans to - are `medialib/cli/ingest_movies.py`. This is
+material, what a name cleans to - are `medialib/cli/ingest_movies.py`, with the
+track model, the layout and the tags in modules of their own beside it. This is
 what those decisions are carried out by, and it is separate for the same reason
 the census is: the rules are worth reading on their own, and the run around them
-is mostly plumbing.
+is mostly plumbing. The sweeps that need none of the run's state, and the
+commentary naming, are `ingest_movies_phases.py` and
+`ingest_movies_commentary.py`.
 """
 
 import contextlib
 import dataclasses
 import functools
-import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_carry as carryphase
+from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_convert as convertphase
 from medialib.cli import ingest_movies_lanes as lanes
+from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_mux as muxphase
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_plex as plexphase
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli.ingest_movies import log
 from medialib.lib import (
     aibonuscategory,
@@ -40,16 +46,13 @@ from medialib.lib import (
     cleannamesindividually,
     clioptions,
     commentarydetection,
-    commentarynames,
     commentarytranscription,
     console,
     diskturn,
     dolbyvision,
     donelog,
     durationcheck,
-    dvdcompare,
     enums,
-    errorlog,
     ffmpegselect,
     filmrecord,
     fixedpoint,
@@ -57,9 +60,7 @@ from medialib.lib import (
     imdbdata,
     keepparts,
     languages,
-    llmroster,
     modelmeter,
-    overwrite,
     pendingedits,
     plexnames,
     ramscratch,
@@ -198,7 +199,8 @@ class Run:
         changed = rules.decide_actions(tracks, movie, self.ram_root,
                                        film.original, film.spoken, keep_parts,
                                        kept)
-        choice = rules.choose_languages(tracks, film.original, film.spoken)
+        choice = trackmodel.choose_languages(tracks, film.original,
+                                             film.spoken)
         if choice.original and choice.first and not keep_tracks \
                 and not languages.speaks(choice.first, "", choice.original):
             if not choice.keep_first:
@@ -229,24 +231,24 @@ class Run:
                     say("  Dropping %s track %s (%s, %s): %s"
                         % ("audio" if track.is_audio else "image subtitle",
                            track.id, track.name, track.language,
-                           rules.language_drop_reason(primary, choice,
-                                                      kept)))
+                           trackmodel.language_drop_reason(primary, choice,
+                                                           kept)))
                 elif (track.is_audio and track.is_commentary
-                        and not rules._language_kept(track, primary, choice,
-                                                     kept)):
+                        and not trackmodel._language_kept(
+                            track, primary, choice, kept)):
                     say("  Keeping audio track %s (%s, %s): a commentary is "
                         "exempt from the language rule - %s"
                         % (track.id, track.name, track.language,
-                           rules.language_drop_reason(primary, choice,
-                                                      kept)))
-                elif track.is_audio or rules.is_image_sub_codec(
+                           trackmodel.language_drop_reason(primary, choice,
+                                                           kept)))
+                elif track.is_audio or trackmodel.is_image_sub_codec(
                         track.codec):
                     runlog.detail(
                         "  Keeping %s track %s (%s, %s): %s"
                         % ("audio" if track.is_audio else "image subtitle",
                            track.id, track.name, track.language,
-                           rules.language_keep_reason(track, primary,
-                                                      choice, kept)))
+                           trackmodel.language_keep_reason(track, primary,
+                                                           choice, kept)))
         for position in ([] if keep_tracks
                          else rules.drop_audio_descriptions(tracks)):
             changed = True
@@ -377,14 +379,16 @@ class Run:
         film = self.film_languages(movie)
         primary = next((enums.shell_lower(track.language) for track in tracks
                         if track.is_audio), "")
-        choice = rules.choose_languages(tracks, film.original, film.spoken)
+        choice = trackmodel.choose_languages(tracks, film.original,
+                                             film.spoken)
         kept = getattr(self, "keep_languages", ("en",))
 
         def keeps(audio) -> bool:
             if "tracks" in getattr(self, "keep_parts", frozenset()):
                 return True
-            return rules._language_kept(
-                rules.Track(language=audio.language, language_ietf=audio.ietf),
+            return trackmodel._language_kept(
+                trackmodel.Track(language=audio.language,
+                                 language_ietf=audio.ietf),
                 primary, choice, kept)
         return keeps
 
@@ -396,12 +400,12 @@ class Run:
         commentaries = [track for track in tracks
                         if track.is_audio and track.is_commentary]
         renames = [(str(track_id), name) for track_id, name in names]
-        plan, why = _commentary_rename_plan(movie, tracks, commentaries,
-                                            renames, self.fragments_file,
-                                            "the library's copy", say=False)
+        plan, why = commentarynaming._commentary_rename_plan(
+            movie, tracks, commentaries, renames, self.fragments_file,
+            "the library's copy", say=False)
         if plan is None:
             return why
-        return _carry_out_commentary_names(plan)
+        return commentarynaming._carry_out_commentary_names(plan)
 
     def film_languages(self, movie: str) -> tmdbidentify.FilmLanguages:
         """What TMDb says the film is spoken in, or nothing - which keeps the
@@ -564,7 +568,7 @@ class Run:
                 # before the remux had no Matroska element to correct.
                 dolbyvision.normalise_config_level(
                     improved, script_dir=self.script_dir, log=log)
-                rules.refresh_tags(
+                muxphase.refresh_tags(
                     improved,
                     roles="roles" not in getattr(self, "omit_phases",
                                                  frozenset()),
@@ -674,8 +678,8 @@ class Run:
             if not original:
                 return []
             return ["--original-flag", "%s:%d" % (
-                selector, rules.is_original_version(track, original,
-                                                    role=role))]
+                selector, trackmodel.is_original_version(track, original,
+                                                         role=role))]
 
         if job["wanted"] and hevc:
             video = tracks[job["video_index"]]
@@ -729,7 +733,8 @@ class Run:
                 extra += ["--track-name", "0:SDH",
                           "--hearing-impaired-flag", "0:1"]
             extra += original_flag(
-                "0", rules.Track(type="subtitles", language=language), role)
+                "0", trackmodel.Track(type="subtitles", language=language),
+                role)
             extra += ["--no-chapters", srt]
 
         carried_audio, carried_text = [], []
@@ -747,7 +752,7 @@ class Run:
                 extra += ["--language", "0:" + item.language, "--track-name",
                           "0:" + title, "--commentary-flag", "0:1",
                           "--default-track-flag", "0:0"]
-                extra += original_flag("0", rules.Track(
+                extra += original_flag("0", trackmodel.Track(
                     type="subtitles", language=item.language,
                     commentary="true"))
                 extra += [item.path]
@@ -758,7 +763,7 @@ class Run:
                       "--default-track-flag", "%d:0" % within]
             if item.carried.kind == "commentary":
                 extra += ["--commentary-flag", "%d:1" % within]
-            extra += original_flag(str(within), rules.Track(
+            extra += original_flag(str(within), trackmodel.Track(
                 type="audio", language=audio.language, language_ietf=audio.ietf,
                 name=audio.name, commentary="true"
                 if item.carried.kind == "commentary" else "false"))
@@ -779,7 +784,7 @@ class Run:
             extra += ["--language", "0:" + language, "--track-name",
                       "0:" + title, "--commentary-flag", "0:1",
                       "--default-track-flag", "0:0"]
-            extra += original_flag("0", rules.Track(
+            extra += original_flag("0", trackmodel.Track(
                 type="subtitles", language=language, commentary="true"))
             extra += [srt]
 
@@ -815,9 +820,9 @@ class Run:
                               in enumerate(placed) if track.is_audio),
                              default=len(placed) - 1)
             placed = (placed[:last_audio + 1]
-                      + [(rules.Track(type="audio", commentary="true"
-                                      if item.carried.kind == "commentary"
-                                      else "false"), slot)
+                      + [(trackmodel.Track(type="audio", commentary="true"
+                                           if item.carried.kind == "commentary"
+                                           else "false"), slot)
                          for slot, item in carried_audio]
                       + placed[last_audio + 1:])
         placed = _commentary_audio_last(placed)
@@ -894,8 +899,8 @@ class Run:
             if not item.is_transcript or id(item.carried) not in audio_at:
                 continue
             name = item.carried.audio.name or "Commentary"
-            name = rules.rename(name.replace("/", "").replace("&", "and"),
-                                self.fragments_file)
+            name = layoutphase.rename(
+                name.replace("/", "").replace("&", "and"), self.fragments_file)
             stem = commentarytranscription.commentary_stem(
                 base, audio_at[id(item.carried)], name)
             extracts.append("%d:%s.%s.srt" % (position[slot], stem,
@@ -1268,7 +1273,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
     # here, before any film is touched: a code the language table does not
     # know is refused with the page, like a bad option.
     try:
-        kept = rules.kept_languages()
+        kept = trackmodel.kept_languages()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -1318,7 +1323,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
     # The codec the lossless audio is converted to, settled here too: a value
     # the run does not know is refused with the page, like a bad option.
     try:
-        rules.lossless_audio_target()
+        trackmodel.lossless_audio_target()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -1409,8 +1414,9 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     # folders given: the walk and the transcription, and not the rest of the
     # run around them.
     if phase == "commentary":
-        if not _may_overwrite(script_dir, names, (), (COMMENTARY_ORPHANS_LIST,
-                                                    UNFIXED_MOVIES_LIST)):
+        if not phasemodes._may_overwrite(
+                script_dir, names, (), (phasemodes.COMMENTARY_ORPHANS_LIST,
+                                        phasemodes.UNFIXED_MOVIES_LIST)):
             return 1
         return _commentary_only(program, script_dir, roots, fragments_file)
 
@@ -1418,7 +1424,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         return _layout_only(program, script_dir, roots, fragments_file)
 
     if phase == "roles":
-        return _roles_only(program, roots)
+        return phasemodes._roles_only(program, roots)
 
     if phase == "ocr":
         return _ocr_only(program, script_dir, roots, wanted)
@@ -1433,11 +1439,13 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         if tooldeps.require_tools(program, ["curl", "mkvmerge"]
                                   + (["mkvpropedit"] if write else [])):
             return 1
-        if not _may_overwrite(script_dir, names, (COMMENTARY_NAMES_LIST,)):
+        if not phasemodes._may_overwrite(script_dir, names,
+                                         (phasemodes.COMMENTARY_NAMES_LIST,)):
             return 1
         usage = aicommentarynames.Usage()
         film_tags: dict[tuple[str, str], str] = {}
-        site = _make_dvdcompare_site(script_dir, log, usage, film_tags)
+        site = commentarynaming._make_dvdcompare_site(script_dir, log, usage,
+                                                      film_tags)
         lazy_whisper: list[dict | None] = [None]
 
         def _names_whisper() -> dict:
@@ -1449,20 +1457,21 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                 lazy_whisper[0] = settled
             return settled
 
-        return _commentary_names(roots, names, write, site.releases,
-                                 fragments_file, script_dir, queued=True,
-                                 site=site, usage=usage, film_tags=film_tags,
-                                 whisper_provider=_names_whisper)
+        return commentarynaming._commentary_names(
+            roots, names, write, site.releases, fragments_file, script_dir,
+            queued=True, site=site, usage=usage, film_tags=film_tags,
+            whisper_provider=_names_whisper)
 
     if phase == "subtitles":
-        if not _may_overwrite(script_dir, names, (SUBTITLES_LIST,)):
+        if not phasemodes._may_overwrite(script_dir, names,
+                                         (phasemodes.SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names,
                                bool(result.values.get("writeTags")),
                                wanted)
 
     if phase == "chapters":
-        return _chapters_only(program, roots)
+        return phasemodes._chapters_only(program, roots)
 
     if phase == "plex":
         if tooldeps.require_tools(program, ["curl", "mkvmerge", "mediainfo",
@@ -1473,19 +1482,21 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                                            keep_languages=kept).carry_keeps)
 
     if phase == "backups":
-        if not _may_overwrite(script_dir, names, (BACKUPS_LIST,)):
+        if not phasemodes._may_overwrite(script_dir, names,
+                                         (phasemodes.BACKUPS_LIST,)):
             return 1
-        return _drop_backups(program, script_dir, roots, names,
-                             bool(result.values.get("writeTags")), kept)
+        return phasemodes._drop_backups(program, script_dir, roots, names,
+                                        bool(result.values.get("writeTags")), kept)
 
     if phase == "tagging":
-        if not _may_overwrite(script_dir, names,
-                              *_tag_lists(bool(result.values.get("idList")),
-                                          bool(result.values.get("writeTags")))):
+        if not phasemodes._may_overwrite(
+                script_dir, names,
+                *phasemodes._tag_lists(bool(result.values.get("idList")),
+                                       bool(result.values.get("writeTags")))):
             return 1
-        return _tags_only(program, script_dir, roots, names,
-                          bool(result.values.get("writeTags")),
-                          result.values.get("idList") or "")
+        return phasemodes._tags_only(program, script_dir, roots, names,
+                                     bool(result.values.get("writeTags")),
+                                     result.values.get("idList") or "")
 
     # Which ffmpeg of the ones installed, before the preflight asks whether PATH
     # can reach one.
@@ -1586,7 +1597,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     def recap() -> None:
         safety.report_safety_skips()
         durationcheck.report()
-        _report_long_names(long_names)
+        phasemodes._report_long_names(long_names)
         _report_unfixed_movies(unfixed_movies)
         _report_unsure_commentaries(unsure_commentaries)
         if commentary_judge_usage.requests:
@@ -1596,7 +1607,8 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         _report_subtitle_ads_usage(ads_meter)
         _report_bonus_category_usage(bonus_meter)
         if commentary_names_usage.requests:
-            _report_commentary_names_usage(commentary_names_usage)
+            commentarynaming._report_commentary_names_usage(
+                commentary_names_usage)
         spans, tally = modelmeter.gathered(film_year_meter)
         if tally.requests > 1:
             log("Undated folder year model: "
@@ -1649,314 +1661,6 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     return workerpool.exit_status(1 if durationcheck.failures() else 0)
 
 
-# Every file this command leaves behind about a run goes in one folder of its
-# own under logs/ in the medialib data directory, and not in the library: a run over the
-# library deletes stray .txt files as junk, and these are worklists rather than
-# part of the collection.
-LOGS = "ingest-movies"
-
-# Where the films TMDb could not identify are listed when -i named no file of
-# its own. One file per folder given, named after it, because the lists are
-# worked through by hand: two libraries' unnamed films in one file would be a
-# worklist nobody could tell apart, and each folder overwriting the last one's
-# file would be worse.
-UNMATCHED_LIST = os.path.join(LOGS, "ingest-movies-unmatched-%s.tsv")
-
-# And the folders holding more than one film, which no id can settle - named
-# the same way and for the same reason.
-AMBIGUOUS_LIST = os.path.join(LOGS, "ingest-movies-ambiguous-%s.txt")
-
-# And what a dry run WOULD have renamed. A library of any size prints thousands
-# of those lines, and a file is where they can be read through rather than
-# scrolled past.
-RENAMES_LIST = os.path.join(LOGS, "ingest-movies-renames-%s.txt")
-
-# And how close the folders in the first two lists came - what TMDb was asked,
-# what it offered, and why none of it was certain. A dry run only: it is what
-# says whether the two lists above are the right length, and the answer is only
-# worth having before anything has been renamed.
-NEAR_MISS_LIST = os.path.join(LOGS, "ingest-movies-nearmisses-%s.txt")
-
-# And the folders holding one film under several of its own titles, which is
-# the one outcome nothing else records: no name changed, so the rename list is
-# silent about them, and they are not a problem, so the other two are too.
-ALIAS_LIST = os.path.join(LOGS, "ingest-movies-othertitles-%s.txt")
-
-# And the renames held back because their target was already there - per folder,
-# like the rest, since the fix for each is made in that folder.
-CONFLICTS_LIST = os.path.join(LOGS, "ingest-movies-conflicts-%s.txt")
-
-# And the films kept in more than one folder. One file for the whole run rather
-# than one per folder: the two copies are as likely to be in two of the folders
-# given as in one.
-DUPLICATES_LIST = os.path.join(LOGS, "ingest-movies-duplicates.txt")
-
-# And the subtitles a -s run found out of step with their film, or could not
-# test at all: the worklist of a dry run, and under -w the record of what was
-# deleted.
-SUBTITLES_LIST = os.path.join(LOGS, "ingest-movies-subtitles-%s.txt")
-
-# And the films a -sw run has finished, by id, which every -s run after it
-# skips: the ffsubsync passes are what a run over a library spends its hours
-# on. One file for every folder, appended to rather than replaced - a film is
-# known by its id however it has since been moved or renamed.
-SUBTITLES_DONE = os.path.join(LOGS, "ingest-movies-subtitles-done.txt")
-
-# And the (old) originals a -d run kept because the improved copy failed its
-# check, with the reason: the worklist of a dry run, and under -w the record
-# of what was not dropped.
-BACKUPS_LIST = os.path.join(LOGS, "ingest-movies-backups-%s.txt")
-
-# And the commentary tracks a -n run named, or would name, and the films it
-# left alone with the reason for each.
-COMMENTARY_NAMES_LIST = os.path.join(LOGS,
-                                     "ingest-movies-commentarynames-%s.txt")
-
-# And the two lists of a -a run, one for the whole run rather than per folder.
-COMMENTARY_ORPHANS_LIST = os.path.join(LOGS, "commentaryOrphans.txt")
-UNFIXED_MOVIES_LIST = os.path.join(LOGS, "unfixedMovies.txt")
-
-
-def _tag_lists(id_list: bool, write: bool) -> tuple[tuple, tuple]:
-    """The lists a -t or -i run can write: (per folder, for the whole run).
-    Under -i only the conflicts and duplicates, and the near misses only on a
-    dry run - the same choices :func:`_tags_only` makes."""
-    if id_list:
-        return (CONFLICTS_LIST,), (DUPLICATES_LIST,)
-    per_folder = (CONFLICTS_LIST, UNMATCHED_LIST, AMBIGUOUS_LIST, RENAMES_LIST,
-                  ALIAS_LIST) + (() if write else (NEAR_MISS_LIST,))
-    return per_folder, (DUPLICATES_LIST,)
-
-
-def _may_overwrite(script_dir: str, names: list, per_folder: tuple,
-                   shared: tuple = ()) -> bool:
-    """Asked before a phase that writes lists runs at all: whether the ones an
-    earlier run left for these folders may be replaced."""
-    return overwrite.confirm_overwrite(
-        [commands.logs_file(script_dir, pattern % name)
-         for name in names for pattern in per_folder]
-        + [commands.logs_file(script_dir, path) for path in shared])
-
-
-def _preview_log(write: bool):
-    """How a mode that dry-runs by default says what it found: a dry run's
-    account of what it would change is its result, so -q leaves it standing;
-    under -w it is a run's progress like any other."""
-    if write or runlog.verbosity() >= runlog.NORMAL:
-        return log
-    return runlog.result
-
-
-def _tags_only(program: str, script_dir: str, roots: list, names: list,
-               write: bool, id_list: str) -> int:
-    """The naming phase on its own: the id, the editions and a split film's
-    stacking token, and not one thing else.
-
-    A dry run unless asked otherwise, because this is the phase whose whole
-    effect is the names - there is no output to inspect afterwards and compare,
-    only the library it already renamed. Everything the full run sets up first -
-    the RAM scratch, the whisper model, the ffmpeg it picked - belongs to work
-    this mode does not do, so none of it is built.
-
-    Two modes share this, and what they write is what tells them apart. -t is
-    the pass that has nothing to go on but TMDb: it tags what it can and writes
-    down everything it could not, one set of lists per folder, for someone to
-    read and fill in. -i is the pass that reads a filled-in list back, and it
-    writes none of those lists - they are -t's, and a run that rewrote them
-    from a partial answer would lose the question. The conflicts and the
-    duplicates are written by both, being a record of the run and not a
-    question. What -i shows is what those hand-written ids would do, on
-    screen, and -iw is what carries it out.
-
-    Under -t every folder given is tagged in turn, each with a list of its own
-    named after it. Under -i the one file someone named holds them all and is
-    read once for every folder.
-    """
-    log = _preview_log(write)
-    # First, being about what was typed rather than about the environment: a -i
-    # file that cannot be read STOPS the run, the way a -f one does. Read as an
-    # empty list it would throw away every id in the file someone meant and put
-    # the whole library back through the lookups that already failed on it,
-    # which is the one outcome -i exists to avoid.
-    blank: list = []
-    ids = tmdbworklists.read_id_list(id_list, blank) if id_list else {}
-    if ids is None:
-        sys.stderr.write('The id list "%s" cannot be read.\nNothing was '
-                         "changed.\n" % id_list)
-        return 1
-
-    if not os.environ.get("tmdbApiKey"):
-        sys.stderr.write("tmdbApiKey is not set, so there is nothing to tag "
-                         "with.\n")
-        return 1
-    if tooldeps.require_tools(program, ["curl"]):
-        return 1
-
-    if id_list:
-        log("Read %d hand-written id(s) from %s" % (len(ids), id_list)
-            + (", and %d row(s) still blank" % len(blank) if blank else ""))
-
-    long_names = tmdblookup.LongNames()
-    imdb = imdbdata.prepare(imdbdata.directory(script_dir), log)
-    log("Phase: tagging movies with IMDb ids (Plex/Jellyfin naming)"
-        + ("" if write else " - DRY RUN, nothing will be renamed"))
-    # Every folder's unnamed films together, for the one file -i named. Only
-    # that mode collects them: without -i each folder's are written as its own
-    # folder is finished.
-    shared: list = []
-    shared_suggestions: dict = {}
-    # Every film folder the walk considered, across all the folders given: a row
-    # in the id list is checked against the whole run rather than against each
-    # folder in turn, or the one that named a film in the second library would
-    # be called missing by the first.
-    seen: set | None = set() if id_list else None
-    # Every folder's id across all the folders given, since the same film kept
-    # twice is as likely to be on two disks as in two corners of one.
-    tagged: dict = {}
-    proposal_reasons: list[ailistproposals.Reason] = []
-    editions_tally = modelmeter.Tally()
-    editions_spans = modelmeter.Spans()
-    model_meter = (modelmeter.Spans(), modelmeter.Tally())
-    for root, name in zip(roots, names, strict=True):
-        if len(roots) > 1:
-            log('Tagging "%s"' % root)
-        unmatched: list = []
-        suggestions: dict = {}
-        ambiguous: list | None = None if id_list else []
-        planned: list | None = None if id_list else []
-        alias_titles: list | None = None if id_list else []
-        near_misses: list | None = None if id_list or write else []
-        skips = safety.RunSkipLog()
-        # Recursive here and only here: this mode is pointed at a library, where
-        # a full ingest is pointed at the folder that holds the films.
-        tmdblookup.tag_plex_ids(root, log, skips, dry_run=not write, ids=ids,
-                                unmatched=unmatched, recursive=True,
-                                ambiguous=ambiguous, planned=planned,
-                                near_misses=near_misses,
-                                aliases=alias_titles, seen=seen,
-                                skip=set(blank), long_names=long_names,
-                                imdb=imdb, tagged=tagged,
-                                suggestions=suggestions,
-                                model_meter=model_meter)
-        # Under -i as well: this is not one of -t's worklists but a record of
-        # what the run did, and a -iw run refuses renames like any other.
-        if skips.skips:
-            listing = commands.logs_file(script_dir, CONFLICTS_LIST % name)
-            if tmdbworklists.write_conflict_list(listing, skips.skips, root, log):
-                log('%d rename(s) in "%s" were held back, the name already '
-                    'taken - listed in "%s"' % (len(skips.skips), root, listing))
-        if id_list:
-            shared += unmatched
-            shared_suggestions.update(suggestions)
-            continue
-        if unmatched:
-            listing = commands.logs_file(script_dir, UNMATCHED_LIST % name)
-            if tmdbworklists.write_id_list(listing, unmatched, None, log,
-                                           suggestions=suggestions):
-                suggested = sum(1 for one in unmatched if one in suggestions)
-                if suggested:
-                    log('%d film(s) in "%s" could not be identified (%d with '
-                        'model suggestions) - listed in "%s" to review and '
-                        'fill in' % (len(unmatched), root, suggested, listing))
-                else:
-                    log('%d film(s) in "%s" could not be identified - listed '
-                        'in "%s" to fill in by hand'
-                        % (len(unmatched), root, listing))
-        if ambiguous:
-            suggestions = aieditions.suggest_for_ambiguous(
-                ambiguous, log=log, tally=editions_tally,
-                spans=editions_spans)
-            listing = commands.logs_file(script_dir, AMBIGUOUS_LIST % name)
-            if tmdbworklists.write_ambiguous_list(
-                    listing, ambiguous, root, log, suggestions=suggestions):
-                log('%d folder(s) in "%s" hold more than one film - listed in '
-                    '"%s"' % (len(ambiguous), root, listing))
-        if planned:
-            listing = commands.logs_file(script_dir, RENAMES_LIST % name)
-            if tmdbworklists.write_rename_list(listing, planned, root, log):
-                log('%d rename(s) in "%s" would be made - listed in "%s"'
-                    % (len(planned), root, listing))
-        if alias_titles:
-            listing = commands.logs_file(script_dir, ALIAS_LIST % name)
-            if tmdbworklists.write_alias_list(listing, alias_titles, root, log):
-                log('%d folder(s) in "%s" hold one film under several of its '
-                    'titles - listed in "%s"'
-                    % (len(alias_titles), root, listing))
-        if near_misses:
-            listing = commands.logs_file(script_dir, NEAR_MISS_LIST % name)
-            if tmdbworklists.write_near_miss_list(listing, near_misses, root, log):
-                log('%d folder(s) in "%s" were left alone - what was asked and '
-                    'what came back is in "%s"'
-                    % (len(near_misses), root, listing))
-        proposal_reasons.extend(ailistproposals.reasons_from_tagging(
-            unmatched=unmatched,
-            ambiguous=ambiguous or (),
-            near_misses=near_misses or (),
-            skips=skips.skips,
-            root=root,
-        ))
-
-    _report_long_names(long_names)
-    if editions_tally.requests:
-        log("Ambiguous-editions model over the run: "
-            + modelmeter.rate_line("all", editions_spans.seconds,
-                                   editions_tally))
-    duplicates = tmdblookup.duplicate_films(tagged)
-    if duplicates:
-        listing = commands.logs_file(script_dir, DUPLICATES_LIST)
-        if tmdbworklists.write_duplicate_list(listing, duplicates, log):
-            log('WARNING: %d film(s) are kept in more than one folder - listed '
-                'in "%s"' % (len(duplicates), listing))
-
-    # A row someone filled in that names no folder here. Said per row, and the
-    # run carries on to the next: the other ids are somebody's afternoon of
-    # looking things up, and one stale line is not a reason to drop them. A row
-    # still BLANK is not this - those are simply the ones still to do.
-    stale = sorted(set(ids) - (seen or set())) if id_list else []
-    if stale:
-        sys.stderr.write(
-            "\nERROR: %d row(s) in %s carry an id but name no film folder "
-            "that is here.\nThe id was not applied to anything. Check the "
-            "name against the library, or\ndrop the row:\n"
-            % (len(stale), id_list))
-        for base in stale:
-            sys.stderr.write('  "%s"\t%s\n' % (base, ids[base]))
-        errorlog.record("error", "%d row(s) in %s carry an id but name no film "
-                        "folder that is here: %s"
-                        % (len(stale), id_list, ", ".join(stale[:20])),
-                        files=[id_list], stack=False)
-
-    # The ids already in the file are written back beside what is still unnamed:
-    # they are the only record anywhere of a lookup someone did by hand, and
-    # dropping them would un-identify the film on the very next run. Only -iw
-    # rewrites it, because -i is read while the file is being filled in and a
-    # dry run has no business editing the document it was handed.
-    if id_list and write:
-        if tmdbworklists.write_id_list(id_list, shared, ids, log,
-                                       suggestions=shared_suggestions) and shared:
-            log('%d film(s) could not be identified - listed in "%s" to fill '
-                "in by hand" % (len(shared), id_list))
-
-    # Once, at the end, rather than a line per film: a row left blank was never
-    # asked about, so there is nothing per film to say about it.
-    if id_list:
-        unasked = len(set(blank) & (seen or set()))
-        if unasked:
-            log("%d film(s) had no id filled in and were not asked about"
-                % unasked)
-
-    if proposal_reasons:
-        ailistproposals.propose(proposal_reasons, script_dir, log=log)
-    if model_meter[1].requests > 1:
-        log("Model time over the run (film identify):\n    %s"
-            % modelmeter.rate_line(aitmdb.PURPOSE, model_meter[0].seconds,
-                                   model_meter[1]))
-
-    if not write:
-        log("Dry run: nothing was renamed. Pass -w to carry these out.")
-    return 0
-
-
 def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
                     write: bool, wanted: tuple | None = None) -> int:
     """The subtitle phase on its own, and a test of the subtitles already there.
@@ -1978,7 +1682,7 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
     """
     if wanted is None:
         wanted = languages.spoken_languages()
-    log = _preview_log(write)
+    log = phasemodes._preview_log(write)
     # Which ffmpeg of the ones installed, before the preflight asks whether PATH
     # can reach one.
     ffmpegselect.select_ffmpeg()
@@ -2012,7 +1716,8 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
                "tested"))
     _warn_without_subcleaner()
 
-    done = donelog.DoneLog(commands.logs_file(script_dir, SUBTITLES_DONE))
+    done = donelog.DoneLog(commands.logs_file(script_dir,
+                                              phasemodes.SUBTITLES_DONE))
     totals = {"kept": 0, "discarded": 0, "untested": 0}
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as meter_dir:
         ads_meter = os.path.join(meter_dir, "subtitleAds.meter")
@@ -2027,9 +1732,10 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
                     wanted=wanted)
                 for verdict, found in verdicts.items():
                     totals[verdict] += len(found)
-                _write_subtitle_list(commands.logs_file(script_dir,
-                                                        SUBTITLES_LIST % name),
-                                     root, verdicts, write)
+                _write_subtitle_list(
+                    commands.logs_file(script_dir,
+                                       phasemodes.SUBTITLES_LIST % name),
+                    root, verdicts, write)
 
         log(_subtitle_totals(totals))
         _report_subtitle_ads_usage(ads_meter)
@@ -2060,98 +1766,6 @@ def _subtitle_totals(totals: dict) -> str:
     if totals["untested"]:
         line += ", %d could not be tested" % totals["untested"]
     return line
-
-
-def _drop_backups(program: str, script_dir: str, roots: list, names: list,
-                  write: bool, kept: tuple, items=None,
-                  backups_list: str = "") -> int:
-    """The drop-backups sweep: the "(old)" originals kept beside the improved
-    copies, asked the three things the copy was asked by, and dropped where it
-    stands up to them.
-
-    A dry run unless -w: the answer for each original is the check's - dropped
-    or not, and why not. With -w the copy that passes is tagged first, so a
-    later run does not remux the film again, and only then is the original
-    dropped: a tag that cannot be written keeps the original, since it is what
-    would then stand in for it.
-
-    ``items`` and ``backups_list`` are another command's walker and list
-    (ingest-series'), where it runs this sweep over its own files.
-    """
-    tools = ["mkvmerge", "ffprobe"] + (["mkvpropedit"] if write else [])
-    if tooldeps.require_tools(program, tools):
-        return 1
-    log = _preview_log(write)
-    dropped = 0
-    held_back = 0
-    for root, name in zip(roots, names, strict=True):
-        log('Phase: checking the "(old)" originals kept beside the improved '
-            'copies in "%s"' % root
-            + ("" if write else " - DRY RUN, nothing will be changed"))
-        held: list = []
-        candidates = convertphase.drop_candidates([root], items)
-        if not candidates:
-            log("  No (old) original kept beside an improved copy")
-        for movie, old in candidates:
-            place = "./" + os.path.relpath(old, root)
-            reason = convertphase.backup_is_whole(movie, old, kept)
-            if not reason and write:
-                failure = convertphase.mark_ingested(movie)
-                if failure:
-                    reason = "the ingested tag could not be written: " + failure
-            if reason:
-                log("  %s - %s, %s"
-                    % (place, "kept" if write else "would be kept", reason))
-                held.append((place, reason))
-                held_back += 1
-            else:
-                if write:
-                    safety.remove_quietly(old)
-                log("  %s - %s" % (place, "dropped" if write
-                                   else "would be dropped"))
-                dropped += 1
-        _write_backup_list(commands.logs_file(script_dir, (backups_list
-                                                           or BACKUPS_LIST)
-                                              % name),
-                           root, held, write)
-        safety.exit_if_aborted()
-    if not write:
-        if dropped:
-            log("Dry run: nothing was changed. Pass -w to drop the %d "
-                "original%s." % (dropped, "s" if dropped != 1 else ""))
-        return 0
-    if dropped and held_back:
-        log("Dropped %d (old) original%s; %d kept, the copy failing its "
-            "check." % (dropped, "s" if dropped != 1 else "", held_back))
-    elif dropped:
-        log("Dropped %d (old) original%s."
-            % (dropped, "s" if dropped != 1 else ""))
-    elif held_back:
-        log("No (old) original dropped: %d kept, the copy failing its check."
-            % held_back)
-    return 0
-
-
-def _write_backup_list(listing: str, root: str, held: list,
-                       write: bool) -> None:
-    """The (old) originals one folder kept because the improved copy failed
-    its check, with the reason. A folder that dropped everything, or had
-    nothing to check, leaves no list - and removes the one an earlier run left,
-    which would otherwise read as still standing."""
-    if not held:
-        try:
-            os.remove(listing)
-        except OSError:
-            pass
-        return
-    with open(listing, "w", encoding="utf-8") as handle:
-        handle.write("# %s, the copy failing its check:\n"
-                     % ("Kept" if write else "Would be kept"))
-        for place, reason in held:
-            handle.write(place + "\n")
-            handle.write("    " + reason + "\n")
-    log('%d (old) original(s) in "%s" %s - listed in "%s"'
-        % (len(held), root, "kept" if write else "would be kept", listing))
 
 
 def _layout_only(program: str, script_dir: str, roots: list,
@@ -2190,30 +1804,13 @@ def _layout_only(program: str, script_dir: str, roots: list,
             log("Phase: moving and renaming pre-existing subtitles")
             subtitlefiles.move_subs(root)
             subtitlefiles.rename_subs(root, state.skips)
-            rules.cleanup(root)
+            layoutphase.cleanup(root)
             log("Phase: checking for folders without a movie")
             check_folders(root)
             safety.exit_if_aborted()
         safety.print_run_footer()
     finally:
         ramscratch.run_exit_cleanup()
-    return 0
-
-
-def _roles_only(program: str, roots: list) -> int:
-    """The subtitle roles phase on its own: every subtitle of every film below
-    each folder given measured, and its forced and SDH flags put right where
-    the file says otherwise, in place with mkvpropedit. No other flag, name or
-    title is touched."""
-    if tooldeps.require_tools(program, ["mkvmerge", "mkvpropedit",
-                                        "mkvextract", "ffprobe", "mediainfo"]):
-        return 1
-    changed = 0
-    for root in roots:
-        log('Phase: measuring the subtitle roles of the films in "%s"' % root)
-        changed += rules.update_roles(root)
-        safety.exit_if_aborted()
-    log("Subtitle roles: %d film(s) had flags put right" % changed)
     return 0
 
 
@@ -2301,50 +1898,6 @@ def _extras_chapters_only(program: str, script_dir: str, roots: list,
     return 0
 
 
-def _chapters_only(program: str, roots: list) -> int:
-    """The chapter phase on its own: every tagged film under each folder given
-    that has no chapters, or numbered ones a named set can replace, looked up
-    in the ChapterDB archive and written in place."""
-    if tooldeps.require_tools(program, ["ffprobe", "curl", "mkvpropedit"]):
-        return 1
-    totals: dict = {}
-    for root in roots:
-        log('Phase: looking up chapters for the films in "%s"' % root)
-        for verdict, films in _queued_chapters(root).items():
-            totals[verdict] = totals.get(verdict, 0) + len(films)
-        safety.exit_if_aborted()
-    _report_chapters(totals)
-    return 0
-
-
-def _queued_chapters(root: str) -> dict:
-    """One folder's chapters, looked up and written at once: the lookup,
-    paced to the archive, is the producer of a queue of prepared items, and
-    each film it has found a set for is written by a worker while it goes on
-    to the next - so the lookup, which is what the run waits for, never
-    waits for a write."""
-    outcome = chapterdb.empty_outcome()
-    found: list = []
-
-    def prepared():
-        for movie, verdict, existing, chosen in chapterdb.findings(root, log):
-            if verdict != "found":
-                outcome[verdict].append(movie)
-                continue
-            found.append(movie)
-            yield movie, (movie, existing, chosen)
-
-    verdicts = _apply_as_prepared(prepared(), _write_chapter_set)
-    for movie, verdict in zip(found, verdicts, strict=True):
-        outcome[verdict or "failed"].append(movie)
-    return outcome
-
-
-def _write_chapter_set(work: tuple) -> str:
-    movie, existing, chosen = work
-    return chapterdb.apply_set(movie, existing, chosen, log)
-
-
 def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
     """The full ingest's chapter lookup, which needs curl and nothing that
     would stop the rest of the run without it - asked of the pages its
@@ -2356,8 +1909,8 @@ def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
     ahead["chapters"].finish(log)
     outcome = chapterdb.add_chapters(root, log, ahead["chapter pages"],
                                      meter_file=meter_file)
-    _report_chapters({verdict: len(films)
-                      for verdict, films in outcome.items()})
+    phasemodes._report_chapters({verdict: len(films)
+                                 for verdict, films in outcome.items()})
     if meter_file:
         spans, tally = modelmeter.gathered(meter_file)
         if tally.requests > 1:
@@ -2440,28 +1993,6 @@ def _plex_phase(root: str, state=None, *,
                             meter_file=meter_file)
 
 
-# How each verdict of the chapter lookup is counted in its closing line.
-_CHAPTER_VERDICTS = (("added", "given chapters"),
-                     ("replaced", "had numbered ones replaced"),
-                     ("kept", "already named"),
-                     ("unmatched", "with no set that fits"),
-                     ("untagged", "untagged"), ("failed", "failed"))
-
-
-def _report_chapters(totals: dict) -> None:
-    """The chapter lookup's closing count: only the verdicts some film came
-    to, and a run that found no film at all says that rather than six
-    zeros."""
-    parts = [(totals[verdict], said)
-             for verdict, said in _CHAPTER_VERDICTS if totals.get(verdict)]
-    if not parts:
-        log("Chapters: no film found")
-        return
-    log("Chapters: " + ", ".join(
-        ("%d film(s) %s" if index == 0 else "%d %s") % part
-        for index, part in enumerate(parts)))
-
-
 def _write_subtitle_list(listing: str, root: str, verdicts: dict,
                          write: bool) -> None:
     """The subtitles of one folder found out of step, and the ones that could
@@ -2494,859 +2025,6 @@ def _write_subtitle_list(listing: str, root: str, verdicts: dict,
     else:
         what = '%d subtitle(s) in "%s" untested' % (len(untested), root)
     log('%s - listed in "%s"' % (what, listing))
-
-
-def _film_id_tag(movie: str) -> str:
-    """The ``{tmdb-...}`` or ``{imdb-...}`` tag on ``movie`` or its folder,
-    or "" when neither carries one."""
-    for candidate in (os.path.basename(os.path.dirname(movie)),
-                      os.path.splitext(os.path.basename(movie))[0]):
-        _base, tag = plexnames.untagged_base(candidate)
-        if tag:
-            return tag
-    return ""
-
-
-def _make_dvdcompare_site(script_dir: str, log_fn,
-                          usage: aicommentarynames.Usage | None,
-                          film_tags: dict[tuple[str, str], str]) -> dvdcompare.Site:
-    """A dvdcompare.net site whose ambiguous disc-page picks fall back to the
-    commentary-names model when it is enabled and configured."""
-    def choose_page(fitting, title: str, year: str, kind: str) -> tuple[str, str]:
-        if not aicommentarynames.enabled():
-            return "", ""
-        models, _why = llmroster.optional(llmroster.COMMENTARY_NAMES)
-        if not models:
-            return "", ""
-        tag = film_tags.get((title, year), "")
-        info = tmdbidentify.film_info(title, year, tag)
-        return aicommentarynames.pick_page(
-            fitting, title, year, kind,
-            tmdb_id=info.tmdb, imdb_id=info.imdb, aliases=info.aliases,
-            models=models, usage=usage, log=log_fn)
-
-    return dvdcompare.Site(dvdcompare.directory(script_dir), log_fn,
-                           choose_page=choose_page)
-
-
-def _commentary_names(roots: list, names: list, write: bool, lookup,
-                      fragments_file: str, script_dir: str,
-                      queued: bool = False, *,
-                      site: dvdcompare.Site | None = None,
-                      usage: aicommentarynames.Usage | None = None,
-                      film_tags: dict[tuple[str, str], str] | None = None,
-                      whisper: dict | None = None,
-                      whisper_provider=None) -> int:
-    """The commentary naming phase on its own: a film whose commentary tracks
-    are only numbered has them named after who is speaking in each, read from
-    the disc database - and nothing else is done.
-
-    A DRY RUN unless asked otherwise, like -t: a name put on the wrong track is
-    what this phase must never do, and the dry run is where its refusals are
-    read. Every folder given leaves a list of what was named and what was left
-    alone, and why. ``lookup`` is the database, asked ``(title, year, kind
-    of disc)`` and answering with the film's releases or None. ``queued``
-    renames each film while the database is asked about the next.
-    """
-    proposal_reasons: list[ailistproposals.Reason] = []
-    for root, name in zip(roots, names, strict=True):
-        log('Phase: naming numbered commentary tracks in "%s"' % root
-            + ("" if write else " - DRY RUN, nothing will be renamed"))
-        _commentary_names_in(root, name, write, lookup, fragments_file,
-                             script_dir, queued,
-                             proposal_reasons=proposal_reasons,
-                             site=site, usage=usage,
-                             film_tags=film_tags, whisper=whisper,
-                             whisper_provider=whisper_provider)
-        safety.exit_if_aborted()
-    if proposal_reasons:
-        ailistproposals.propose(proposal_reasons, script_dir,
-                                log=_preview_log(write))
-    if usage is not None and usage.requests:
-        _report_commentary_names_usage(usage)
-    if not write:
-        log("Dry run: nothing was renamed. Pass -w to carry these out.")
-    return 0
-
-
-def _commentary_names_in(root: str, name: str, write: bool, lookup,
-                         fragments_file: str, script_dir: str,
-                         queued: bool = False,
-                         proposal_reasons: list | None = None, *,
-                         site: dvdcompare.Site | None = None,
-                         usage: aicommentarynames.Usage | None = None,
-                         film_tags: dict[tuple[str, str], str] | None = None,
-                         whisper: dict | None = None,
-                         whisper_provider=None, films=None,
-                         names_list: str = "", by_show: bool = False) -> None:
-    """One folder's commentary tracks named, or what would be, and its list
-    written. ``films`` and ``names_list`` are another command's files - as
-    ``(file, the title and year it is named for)`` - and list
-    (ingest-series': its episodes, named for their show). Under ``by_show``,
-    the files named for one title and year are named from their speakers'
-    introductions together, in batches across them, once the last is read.
-
-    Queued, the naming is a queue of prepared items: working out each film's
-    names - the database asked at its polite pace - is the producer, and each
-    film whose names are settled is renamed by a worker while the producer
-    goes on to the next. The database is what the run waits for, and it is
-    never kept waiting for a rename. Unqueued, each film is renamed as it is
-    settled: the full ingest's way, whose research asked the database long
-    before.
-    """
-    log = _preview_log(write)
-    named: list = []
-    refused: list = []
-    refusal_contexts: dict[str, list[str]] = {}
-    planned: list = []
-
-    def outcome(relative: str, plan, why: str, context: list[str],
-                later: bool = False):
-        if plan is None:
-            if why:
-                log("  %sleft alone: %s"
-                    % (relative + " " if later else "", why))
-                if why not in _QUIET_REFUSALS:
-                    refused.append((relative, why))
-                    if context:
-                        refusal_contexts[relative] = context
-            return
-        yield relative, plan
-
-    # Under by_show, the episodes of one show left to be named from their
-    # speakers' introductions wait for the show's last, and are asked about
-    # together (aicommentarynames.names_from_intros).
-    waiting: list[tuple[str, _IntroAsk, list[str]]] = []
-
-    def asked():
-        intros = [intro for _relative, ask, _context in waiting
-                  for intro in ask.intros]
-        answers = aicommentarynames.names_from_intros(
-            intros, title=waiting[0][1].title, year=waiting[0][1].year,
-            usage=usage, log=log)
-        start = 0
-        for relative, ask, context in waiting:
-            part = answers[start:start + len(ask.intros)]
-            start += len(ask.intros)
-            plan, why = ask.finish(part)
-            yield from outcome(relative, plan, why, context, later=True)
-        waiting.clear()
-
-    def plans():
-        found = list(films(root) if films is not None
-                     else _commentary_films(root))
-        for index, (movie, base) in enumerate(found, start=1):
-            log(runlog.film_header(index, len(found), root, movie))
-            context: list[str] = []
-            plan, why = _plan_commentary_names(
-                movie, base, lookup, fragments_file,
-                context_out=context if proposal_reasons is not None else None,
-                site=site, usage=usage, film_tags=film_tags,
-                whisper=whisper, whisper_provider=whisper_provider,
-                defer=by_show)
-            relative = "./" + os.path.relpath(movie, root)
-            if isinstance(plan, _IntroAsk):
-                if waiting and (waiting[0][1].title, waiting[0][1].year) != (
-                        plan.title, plan.year):
-                    yield from asked()
-                log("  its commentary openings wait to be asked about with "
-                    "the rest of the show's")
-                waiting.append((relative, plan, context))
-                continue
-            yield from outcome(relative, plan, why, context)
-        if waiting:
-            yield from asked()
-
-    if not write:
-        named = [(relative, plan["lines"]) for relative, plan in plans()]
-    elif not queued:
-        for relative, plan in plans():
-            failure = _carry_out_commentary_names(plan)
-            if failure:
-                refused.append((relative, failure))
-            else:
-                named.append((relative, plan["lines"]))
-    else:
-        def prepared():
-            for relative, plan in plans():
-                planned.append((relative, plan))
-                yield plan["movie"], plan
-
-        failures = _apply_as_prepared(prepared(), _carry_out_commentary_names)
-        for (relative, plan), failure in zip(planned, failures, strict=True):
-            if failure is None:
-                refused.append((relative, "the rename was never carried out"))
-            elif failure:
-                refused.append((relative, failure))
-            else:
-                named.append((relative, plan["lines"]))
-    _write_commentary_names_list(
-        commands.logs_file(script_dir, (names_list or COMMENTARY_NAMES_LIST)
-                           % name),
-        root, named, refused, write)
-    if proposal_reasons is not None and refused:
-        proposal_reasons.extend(ailistproposals.reasons_from_commentary(
-            refused, refusal_contexts))
-
-
-def _commentary_films(root: str):
-    """Every film under ``root`` whose commentaries could be named, as
-    ``(movie, the folder's name without its id)``: the one film of each folder
-    that is not bonus material."""
-    for directory in [root] + rules._folders_below(root):
-        if rules.is_bonus_folder(directory):
-            continue
-        base, _tag = plexnames.untagged_base(os.path.basename(
-            directory.rstrip("/")))
-        entries = [entry for entry in rules._names_in(directory)
-                   if os.path.isfile(os.path.join(directory, entry))]
-        for film in plexnames.one_film_in(base, entries):
-            yield os.path.join(directory, film), base
-
-
-# The reasons a film is left alone that are not worth a line in the list: it
-# has nothing to name, or somebody already named it. They are still said under
-# the film's header as the walk passes it.
-_QUIET_REFUSALS = ("no commentary track", "a commentary track already has a name")
-
-
-def _commentary_film(movie: str, base: str) -> tuple:
-    """What naming a film's commentaries starts from, the database not yet
-    asked: ((tracks, its commentaries, those as the naming reads them, title,
-    year, kind of disc), "") - or (None, why not)."""
-    tracks = rules._identify(movie)
-    commentaries = [track for track in tracks
-                    if track.is_audio and track.is_commentary]
-    file_tracks = [commentarynames.FileCommentary(track.id, track.name)
-                   for track in commentaries]
-    ordered, why = commentarynames.order_file_commentaries(file_tracks)
-    if not ordered:
-        return None, why
-
-    year = plexnames.year_of(base)
-    title = plexnames.untitled_base(base, year).strip()
-    video = next((track for track in tracks if track.is_video), None)
-    width, _x, height = (video.dimensions if video else "").partition("x")
-    kind = commentarynames.disc_format(width, height)
-    return (tracks, commentaries, file_tracks, title, year, kind), ""
-
-
-def _commentary_questions(root: str, lookup,
-                          film_tags: dict[tuple[str, str], str] | None = None) -> None:
-    """Every film under ``root`` with commentaries to name asked about, and
-    nothing else done: the full ingest's research, on a thread of its own."""
-    for movie, base in _commentary_films(root):
-        if safety.abort_requested():
-            return
-        film, _why = _commentary_film(movie, base)
-        if film is not None and film[5]:
-            if film_tags is not None:
-                tag = _film_id_tag(movie)
-                if tag:
-                    film_tags[(film[3], film[4])] = tag
-            lookup(*film[3:])
-
-
-def _srt_opening_excerpt(srt: str, limit: int = 200) -> str:
-    """Spoken opening lines of an SRT transcript, stripped of cue numbers and
-    timestamps, for list-proposal context."""
-    words: list[str] = []
-    for raw in (srt or "").splitlines():
-        line = raw.strip()
-        if not line or line.isdigit() or "-->" in line:
-            continue
-        words.append(line)
-        if sum(len(part) + 1 for part in words) >= limit:
-            break
-    text = " ".join(words)
-    return text[:limit]
-
-
-def _commentary_refusal_context(releases, kind: str,
-                                transcripts: dict) -> list[str]:
-    """Brief listed commentary descriptions and transcript openings explaining
-    why commentary naming refused a film."""
-    notes: list[str] = []
-    if releases:
-        seen_descriptions: set[str] = set()
-        for release in releases:
-            for disc in getattr(release, "discs", ()):
-                if kind and getattr(disc, "format", "") != kind:
-                    continue
-                for description in getattr(disc, "commentaries", ()):
-                    if description and description not in seen_descriptions:
-                        seen_descriptions.add(description)
-                        notes.append("listed: %s" % description)
-                        if len(notes) >= 3:
-                            break
-                if len(notes) >= 3:
-                    break
-            if len(notes) >= 3:
-                break
-    for track_id, srt in list(transcripts.items())[:3]:
-        excerpt = _srt_opening_excerpt(srt)
-        if excerpt:
-            notes.append("transcript (%s): %s" % (track_id, excerpt))
-    return notes
-
-
-def _plan_commentary_names(movie: str, base: str, lookup,
-                           fragments_file: str,
-                           context_out: list[str] | None = None, *,
-                           site: dvdcompare.Site | None = None,
-                           usage: aicommentarynames.Usage | None = None,
-                           film_tags: dict[tuple[str, str], str] | None = None,
-                           fallback=None,
-                           intro_namer=None,
-                           transcribe_opening=None,
-                           extract_subtitle=None,
-                           whisper: dict | None = None,
-                           whisper_provider=None,
-                           defer: bool = False) -> tuple:
-    """How one film's commentary tracks are to be named, said and not yet
-    done: (the plan, "") - the renames as lines, and what carries them out -
-    or (None, why not). Under ``defer``, a film left to be named from its
-    speakers' introductions is not asked about yet: its :class:`_IntroAsk`
-    stands in the plan's place."""
-    tracks = rules._identify(movie)
-    commentaries = [track for track in tracks
-                    if track.is_audio and track.is_commentary]
-    file_tracks = [commentarynames.FileCommentary(track.id, track.name)
-                   for track in commentaries]
-    ordered, order_why = commentarynames.order_file_commentaries(file_tracks)
-
-    year = plexnames.year_of(base)
-    title = plexnames.untitled_base(base, year).strip()
-    video = next((track for track in tracks if track.is_video), None)
-    width, _x, height = (video.dimensions if video else "").partition("x")
-    kind = commentarynames.disc_format(width, height)
-
-    stem = os.path.splitext(movie)[0]
-    directory = os.path.dirname(movie) or "."
-    entries = rules._names_in(directory)
-    movie_stem = os.path.basename(stem)
-
-    if not ordered:
-        groups = commentarynames.generic_groups(tracks, entries, movie_stem)
-        if not groups or (intro_namer is None
-                          and not aicommentarynames.available()):
-            return None, order_why
-        return _plan_commentary_names_from_intro(
-            movie, tracks, groups, entries, movie_stem, fragments_file,
-            title=title, year=year, fallback_reason=order_why,
-            usage=usage, intro_namer=intro_namer,
-            transcribe_opening=transcribe_opening,
-            extract_subtitle=extract_subtitle,
-            whisper=whisper, whisper_provider=whisper_provider, defer=defer)
-
-    if film_tags is not None:
-        tag = _film_id_tag(movie)
-        if tag:
-            film_tags[(title, year)] = tag
-    releases = lookup(title, year, kind) if kind else None
-    site_notes = (site.page_notes(title, year, kind)
-                  if site is not None and kind else ())
-
-    if fallback is None:
-        def _fallback(ordered, candidates, texts, film_title):
-            return aicommentarynames.match_tracks(
-                ordered, candidates, texts, film_title,
-                year=year, disc_kind=kind, usage=usage, log=log)
-        fallback = _fallback
-
-    transcripts = _commentary_transcripts(stem, file_tracks)
-    decision = commentarynames.decide(
-        file_tracks, releases, kind, transcripts, title,
-        fallback=fallback)
-    notes = tuple(note for note in (*site_notes, decision.model_note) if note)
-    if decision.names:
-        return _commentary_rename_plan(movie, tracks, commentaries,
-                                       list(decision.names), fragments_file,
-                                       decision.source, model_notes=notes)
-
-    reason = decision.reason
-    if notes:
-        reason = "%s; %s" % (reason, "; ".join(notes))
-    groups = commentarynames.generic_groups(tracks, entries, movie_stem)
-    if groups and (intro_namer is not None or aicommentarynames.available()):
-        def settled(intro_plan, intro_why) -> tuple:
-            if intro_plan is not None:
-                return intro_plan, ""
-            if context_out is not None and intro_why not in _QUIET_REFUSALS:
-                context_out.extend(_commentary_refusal_context(
-                    releases, kind, transcripts))
-            return None, intro_why
-
-        intro_plan, intro_why = _plan_commentary_names_from_intro(
-            movie, tracks, groups, entries, movie_stem, fragments_file,
-            title=title, year=year, fallback_reason=reason,
-            prior_notes=notes, usage=usage, intro_namer=intro_namer,
-            transcribe_opening=transcribe_opening,
-            extract_subtitle=extract_subtitle,
-            whisper=whisper, whisper_provider=whisper_provider, defer=defer)
-        if isinstance(intro_plan, _IntroAsk):
-            finish = intro_plan.finish
-            intro_plan.finish = lambda answers: settled(*finish(answers))
-            return intro_plan, ""
-        return settled(intro_plan, intro_why)
-    if context_out is not None and decision.reason not in _QUIET_REFUSALS:
-        context_out.extend(_commentary_refusal_context(
-            releases, kind, transcripts))
-    return None, reason
-
-
-def _sidecar_text_rank(filename: str) -> tuple[int, str]:
-    """Sort key preferring English text sidecar subtitles over other languages
-    so equivalent translations are analysed once from the clearest source."""
-    lowered = filename.lower()
-    if ".en." in lowered or ".eng." in lowered or "(en)" in lowered:
-        return (0, filename)
-    return (1, filename)
-
-
-def _embedded_subtitle_rank(track) -> tuple[int, str]:
-    """Sort key preferring English embedded text subtitle tracks."""
-    lang = (getattr(track, "language", "") or "").lower()
-    name = (getattr(track, "name", "") or "").lower()
-    if lang in ("en", "eng") or "(en)" in name or "english" in name:
-        return (0, str(track.id))
-    return (1, str(track.id))
-
-
-def _extract_embedded_subtitle(movie: str, track_id: str) -> str:
-    """Extract one embedded text subtitle track from ``movie`` and return its
-    text, or ``""`` when extraction fails."""
-    scratch = tempfile.mkdtemp(prefix="ingest-movies-subintro-")
-    try:
-        target = os.path.join(scratch, "track.sub")
-        failure = rules._run_capture(
-            ["mkvextract", movie, "tracks", "%s:%s" % (track_id, target)])
-        if failure or not os.path.isfile(target):
-            return ""
-        with open(target, encoding="utf-8", errors="replace") as handle:
-            return handle.read()
-    except OSError:
-        return ""
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-
-
-def _plan_commentary_names_from_intro(
-        movie: str, tracks: list,
-        groups: list[commentarynames.CommentaryGroup],
-        entries: list[str], movie_stem: str, fragments_file: str, *,
-        title: str, year: str, fallback_reason: str,
-        prior_notes: tuple[str, ...] = (),
-        usage: aicommentarynames.Usage | None = None,
-        intro_namer=None, transcribe_opening=None, extract_subtitle=None,
-        whisper: dict | None = None, whisper_provider=None,
-        defer: bool = False) -> tuple:
-    """Name generically labelled commentary groups (``Commentary`` /
-    ``Commentary N``) from speaker introductions in their first 5 minutes.
-
-    Each :class:`commentarynames.CommentaryGroup` bundles equivalent audio,
-    embedded subtitle (all languages) and sidecar subtitle (all languages)
-    surfaces so the opening 5 minutes are obtained and analysed **once** per
-    group and the resolved name is applied to every surface in the group.
-
-    The film's groups are asked about together
-    (:func:`aicommentarynames.names_from_intros`), or, given ``intro_namer``,
-    one at a time through it. Under ``defer``, they are not asked yet: an
-    :class:`_IntroAsk` is returned in the plan's place.
-    """
-    directory = os.path.dirname(movie) or "."
-    by_id = {track.id: track for track in tracks}
-    types = [track.type for track in tracks]
-    position_by_id = {track.id: pos for pos, track in enumerate(tracks, start=1)}
-    extract = extract_subtitle or _extract_embedded_subtitle
-
-    openings: dict[str, str] = {}
-    need_audio: list[tuple[commentarynames.CommentaryGroup,
-                           commentarydetection.AudioTrack]] = []
-
-    for group in groups:
-        opening = ""
-        text_sidecars = [
-            name for name in group.sidecars
-            if name.rsplit(".", 1)[-1].lower()
-            in commentarynames.TEXT_SUBTITLE_EXTENSIONS
-        ]
-        for filename in sorted(text_sidecars, key=_sidecar_text_rank):
-            try:
-                with open(os.path.join(directory, filename),
-                          encoding="utf-8", errors="replace") as handle:
-                    raw = handle.read()
-            except OSError:
-                continue
-            opening = commentarynames.opening_subtitle_text(
-                raw, limit=commentarynames.INTRO_SAMPLE_SECONDS)
-            if opening:
-                break
-
-        if not opening and group.subtitle_ids:
-            text_subs = [
-                by_id[tid] for tid in group.subtitle_ids
-                if tid in by_id
-                and subtitletracks.subtitle_form(by_id[tid].codec) == "text"
-            ]
-            for sub in sorted(text_subs, key=_embedded_subtitle_rank):
-                raw = extract(movie, sub.id)
-                opening = commentarynames.opening_subtitle_text(
-                    raw, limit=commentarynames.INTRO_SAMPLE_SECONDS)
-                if opening:
-                    break
-
-        if opening:
-            openings[group.key] = opening
-        elif group.audio_ids:
-            audio_id = group.audio_ids[0]
-            track = by_id.get(audio_id)
-            if track is not None:
-                need_audio.append((
-                    group,
-                    commentarydetection.AudioTrack(
-                        track.id,
-                        rules.audio_stream_index(position_by_id[track.id],
-                                                 types),
-                        track.channels,
-                        "" if track.name == "null" else track.name,
-                        track.is_commentary,
-                        track.visual_impaired == "true"),
-                ))
-
-    if need_audio:
-        audio_tracks = [audio for _group, audio in need_audio]
-        measures: dict[str, commentarydetection.Measure] = {}
-        probe_why = ""
-        if transcribe_opening is not None:
-            measures, probe_why = transcribe_opening(movie, audio_tracks)
-        else:
-            settled = whisper or (whisper_provider() if whisper_provider else None)
-            if settled:
-                measures, probe_why = commentarydetection.probe_opening(
-                    movie, audio_tracks, settled,
-                    seconds=commentarynames.INTRO_SAMPLE_SECONDS)
-        if probe_why:
-            log("  WARNING: could not transcribe commentary opening: "
-                + probe_why)
-        for group, audio in need_audio:
-            heard = measures.get(audio.id)
-            if heard and heard.text.strip():
-                openings[group.key] = commentarynames.opening_subtitle_text(
-                    heard.text, limit=commentarynames.INTRO_SAMPLE_SECONDS)
-
-    asked = [(group, openings[group.key]) for group in groups
-             if openings.get(group.key)]
-
-    def finish(answers: list[tuple[str, str]]) -> tuple:
-        resolved: list[tuple[commentarynames.CommentaryGroup, str]] = []
-        notes = list(prior_notes)
-        for (group, _opening), (new_name, note) in zip(asked, answers,
-                                                        strict=True):
-            if note:
-                notes.append(note)
-            if new_name:
-                resolved.append((group, new_name))
-
-        if not resolved:
-            new_notes = notes[len(prior_notes):]
-            reason = fallback_reason
-            if new_notes:
-                reason = "%s; %s" % (reason, "; ".join(new_notes))
-            return None, reason
-
-        return _commentary_group_rename_plan(
-            movie, tracks, resolved, movie_stem, fragments_file,
-            source="opening introduction", model_notes=tuple(notes))
-
-    if intro_namer is not None:
-        return finish([intro_namer(opening, title=title, year=year,
-                                   track_name=group.label)
-                       for group, opening in asked])
-    intros = [aicommentarynames.Intro(
-        opening, group.label, movie_stem if defer else "")
-        for group, opening in asked]
-    if defer and intros:
-        return _IntroAsk(title, year, intros, finish), ""
-    return finish(aicommentarynames.names_from_intros(
-        intros, title=title, year=year, usage=usage, log=log))
-
-
-@dataclasses.dataclass
-class _IntroAsk:
-    """A film's generically named commentary groups whose openings are read
-    and whose names are not yet asked for: asked about together with the
-    other episodes of its show (``title`` and ``year``), then ``finish``
-    turns each intro's ``(name, note)`` into ``(the plan, "")`` or
-    ``(None, why not)``, as :func:`_plan_commentary_names` answers."""
-
-    title: str
-    year: str
-    intros: list[aicommentarynames.Intro]
-    finish: Callable[[list[tuple[str, str]]], tuple]
-
-
-def _commentary_group_rename_plan(
-        movie: str, tracks: list,
-        resolved: list[tuple[commentarynames.CommentaryGroup, str]],
-        movie_stem: str, fragments_file: str, *, source: str,
-        say: bool = True,
-        model_notes: tuple[str, ...] = ()) -> tuple:
-    """Build a rename plan that applies each resolved group name across all
-    audio tracks, embedded commentary subtitles (preserving language markers)
-    and sidecar files in the group."""
-    by_id = {track.id: track for track in tracks}
-    audio_new: dict[str, str] = {}
-    subtitle_new: dict[str, str] = {}
-    sidecars: list[tuple[str, str]] = []
-    seen_sidecars: set[str] = set()
-
-    def clean(name: str) -> str:
-        return rules.rename(name.replace("/", "").replace("&", "and"),
-                            fragments_file)
-
-    for group, new_name in resolved:
-        old_audio_names: dict[str, str] = {}
-        for aid in group.audio_ids:
-            if aid in by_id:
-                audio_new[aid] = new_name
-                old_audio_names[aid] = by_id[aid].name
-        for sid in group.subtitle_ids:
-            track = by_id.get(sid)
-            if track is None:
-                continue
-            marker = commentarynames._LANGUAGE_MARKER.search(track.name)
-            renamed = new_name + (marker.group(0) if marker else "")
-            if renamed != track.name:
-                subtitle_new[sid] = renamed
-        for old_sc, new_sc in commentarynames.group_sidecar_renames(
-                group.sidecars, movie_stem, new_name, clean,
-                old_audio_names=old_audio_names):
-            if old_sc not in seen_sidecars:
-                sidecars.append((old_sc, new_sc))
-                seen_sidecars.add(old_sc)
-
-    lines = ['track %s "%s" -> "%s"' % (tid, by_id[tid].name, name)
-             for tid, name in audio_new.items()]
-    lines += ['subtitle track %s "%s" -> "%s"'
-              % (track.id, track.name, subtitle_new[track.id])
-              for track in tracks if track.id in subtitle_new]
-    lines += ['"%s" -> "%s"' % pair for pair in sidecars]
-    lines.append("(listed by: %s)" % source)
-    for note in model_notes:
-        lines.append("(%s)" % note)
-    if say:
-        for line in lines:
-            log("  " + line)
-
-    arguments = []
-    for position, track in enumerate(tracks, start=1):
-        if track.id in audio_new:
-            arguments += ["--edit", "track:%d" % position,
-                          "--set", "name=" + audio_new[track.id],
-                          "--set", "flag-commentary=1"]
-        elif track.id in subtitle_new:
-            arguments += ["--edit", "track:%d" % position,
-                          "--set", "name=" + subtitle_new[track.id]]
-    return {"movie": movie, "lines": lines, "arguments": arguments,
-            "sidecars": sidecars}, ""
-
-
-def _commentary_rename_plan(movie: str, tracks: list, commentaries: list,
-                            renames: list, fragments_file: str, source: str,
-                            say: bool = True,
-                            model_notes: tuple[str, ...] = ()) -> tuple:
-    """The commentary tracks ``renames`` names, as ``(track id, name)``, each
-    with its transcripts' subtitle tracks and sidecars: (the plan, "") or
-    (None, why not). ``source`` is who listed the names; ``say`` whether the
-    renames are said as they are planned; ``model_notes`` any model decisions
-    that settled the disc page or track order."""
-    stem = os.path.splitext(movie)[0]
-    new = dict(renames)
-    old = {track.id: track.name for track in commentaries}
-    subtitles, why = commentarynames.subtitle_renames(
-        tracks, [(old[track_id], name) for track_id, name in renames])
-    if why:
-        if model_notes:
-            why = "%s; %s" % (why, "; ".join(model_notes))
-        return None, why
-
-    def clean(name: str) -> str:
-        return rules.rename(name.replace("/", "").replace("&", "and"),
-                            fragments_file)
-
-    directory = os.path.dirname(movie)
-    sidecars = commentarynames.sidecar_renames(
-        rules._names_in(directory), os.path.basename(stem),
-        [(track_id, old[track_id], name) for track_id, name in renames],
-        clean)
-
-    lines = ['track %s "%s" -> "%s"' % (track_id, old[track_id], name)
-             for track_id, name in renames]
-    subtitle_names = dict(subtitles)
-    lines += ['subtitle track %s "%s" -> "%s"'
-              % (track.id, track.name, subtitle_names[track.id])
-              for track in tracks if track.id in subtitle_names]
-    lines += ['"%s" -> "%s"' % pair for pair in sidecars]
-    lines.append("(listed by: %s)" % source)
-    for note in model_notes:
-        lines.append("(%s)" % note)
-    if say:
-        for line in lines:
-            log("  " + line)
-
-    arguments = []
-    for position, track in enumerate(tracks, start=1):
-        if track.id in new:
-            arguments += ["--edit", "track:%d" % position,
-                          "--set", "name=" + new[track.id],
-                          "--set", "flag-commentary=1"]
-        elif track.id in subtitle_names:
-            arguments += ["--edit", "track:%d" % position,
-                          "--set", "name=" + subtitle_names[track.id]]
-    return {"movie": movie, "lines": lines, "arguments": arguments,
-            "sidecars": sidecars}, ""
-
-
-def _carry_out_commentary_names(plan: dict) -> str:
-    """The renames a plan says, made: "" when they were, and why not when
-    mkvpropedit could not make them."""
-    movie = plan["movie"]
-    if plan["arguments"]:
-        try:
-            original = os.stat(movie).st_mtime
-        except OSError:
-            original = None
-        failure = rules.propedit_tracks(movie, plan["arguments"])
-        filmrecord.forget(movie)
-        if failure:
-            return "mkvpropedit could not rename the tracks: " + \
-                failure.replace("\n", " | ")
-        if original is not None:
-            try:
-                os.utime(movie, (original, original))
-            except OSError:
-                pass
-    else:
-        filmrecord.forget(movie)
-    directory = os.path.dirname(movie)
-    skips = safety.RunSkipLog()
-    for old_name, new_name in plan["sidecars"]:
-        if not safety.safe_rename(os.path.join(directory, old_name),
-                                  os.path.join(directory, new_name), skips):
-            log('  WARNING: sidecar not renamed, "%s" is in the way: %s'
-                % (new_name, old_name))
-    return ""
-
-
-# The workers carrying out what a paced lookup has prepared. One is plenty: a
-# rename or a chapter write takes a moment, the lookup seconds a film. The
-# buffer is kept generous so a run of films the lookup settles from its kept
-# pages never has it wait on the worker.
-APPLY_JOBS = 1
-APPLY_BUFFER_FACTOR = 8
-
-
-def _apply_as_prepared(prepared, target) -> list:
-    """Every ``(label, work)`` the ``prepared`` generator yields handed to
-    ``target`` in a worker, while the generator goes on preparing the next -
-    the queue, with the preparation as its producer. ``target``'s
-    answers come back in the order prepared, None for one whose worker never
-    answered: it was stopped, or died. Each label is the film the worker
-    writes to, and what this process read of it is forgotten."""
-    results = tempfile.mkdtemp(prefix="ingest-movies-results-")
-    count = [0]
-    labels: list = []
-
-    def items():
-        for label, work in prepared:
-            count[0] += 1
-            labels.append(label)
-            yield (label, count[0] - 1, work, results), 1
-
-    try:
-        try:
-            workerpool.run(items(), APPLY_JOBS, _in_apply_worker,
-                           lambda item: (target, item), prepared=True,
-                           buffer_factor=APPLY_BUFFER_FACTOR, log=log)
-        finally:
-            for label in labels:
-                filmrecord.forget(label)
-        answers: list = []
-        for index in range(count[0]):
-            try:
-                with open(os.path.join(results, "%d.json" % index),
-                          encoding="utf-8") as handle:
-                    answers.append(json.load(handle))
-            except (OSError, ValueError):
-                answers.append(None)
-        return answers
-    finally:
-        shutil.rmtree(results, ignore_errors=True)
-
-
-def _in_apply_worker(target, item: tuple) -> None:
-    """One prepared item carried out, in a worker PROCESS, its answer left
-    where :func:`_apply_as_prepared` reads it back."""
-    safety.trap_worker_abort()
-    _label, index, work, results = item
-    answer = target(work)
-    path = os.path.join(results, "%d.json" % index)
-    with open(path + ".part", "w", encoding="utf-8") as handle:
-        json.dump(answer, handle)
-    os.replace(path + ".part", path)
-
-
-def _commentary_transcripts(stem: str, tracks: list) -> dict:
-    """Each commentary track's transcript beside the film, as text: every
-    ``.srt`` the transcription wrote for that track, in every language, run
-    together. A track with none is left out."""
-    directory, _name = os.path.split(stem)
-    entries = sorted(rules._names_in(directory or "."))
-    found = {}
-    for track in tracks:
-        _where, prefix = commentarytranscription.split_prefixes(
-            commentarytranscription.commentary_prefixes(stem, track.id))
-        texts = []
-        for entry in entries:
-            if not (entry.startswith(prefix) and entry.endswith(".srt")):
-                continue
-            try:
-                with open(os.path.join(directory or ".", entry),
-                          encoding="utf-8", errors="replace") as handle:
-                    texts.append(handle.read())
-            except OSError:
-                continue
-        if texts:
-            found[track.id] = "\n\n".join(texts)
-    return found
-
-
-def _write_commentary_names_list(listing: str, root: str, named: list,
-                                 refused: list, write: bool) -> None:
-    """What one folder's commentary naming did, or would do, and every film it
-    left alone with the reason. A folder with nothing to say of either leaves
-    no list - and removes one an earlier run left."""
-    if not named and not refused:
-        try:
-            os.remove(listing)
-        except OSError:
-            pass
-        return
-    with open(listing, "w", encoding="utf-8") as handle:
-        if named:
-            handle.write("# %s:\n" % ("Named" if write else "Would be named"))
-            for movie, lines in named:
-                handle.write(movie + "\n")
-                for line in lines:
-                    handle.write("    " + line + "\n")
-        if refused:
-            handle.write("# Left alone:\n")
-            for movie, why in refused:
-                handle.write("%s\n    %s\n" % (movie, why))
-    log('%d film(s) in "%s" %s and %d left alone - listed in "%s"'
-        % (len(named), root, "named" if write else "would be named",
-           len(refused), listing))
 
 
 def _sidecar_too_small(prefix, movie: str, durations: dict) -> bool:
@@ -3394,33 +2072,12 @@ def _write_commentary_orphans(script_dir: str, orphans: list) -> None:
     nothing, so a run with nothing to report leaves no file behind."""
     if not orphans:
         return
-    path = commands.logs_file(script_dir, COMMENTARY_ORPHANS_LIST)
+    path = commands.logs_file(script_dir, phasemodes.COMMENTARY_ORPHANS_LIST)
     with open(path, "w", encoding="utf-8") as handle:
         for orphan in orphans:
             handle.write(orphan + "\n")
     log("Commentary transcript(s) with no matching track in the film, "
         "written to %s" % path)
-
-
-def _report_long_names(long_names: tmdblookup.LongNames) -> None:
-    """The file name limit's closing lines on stderr. Its WARNING section - names
-    cut to fit, the rename still made - is left out under -q; its ERROR section -
-    folders left unrenamed - never is."""
-    warning = False
-    refused: list[str] = []
-    for line in long_names.report():
-        # A section opens on an unindented line; the lines under it are indented.
-        if not line.startswith(" "):
-            warning = line.startswith("WARNING:")
-        if warning:
-            runlog.say(line + "\n", sys.stderr)
-        else:
-            sys.stderr.write(line + "\n")
-            refused.append(line)
-    if refused:
-        errorlog.record("error", refused[0][len("ERROR: "):],
-                        files=[folder for folder, _name, _why in long_names.refused],
-                        stack=False)
 
 
 def _report_unfixed_movies(movies: list) -> None:
@@ -3456,7 +2113,7 @@ def _detect_commentaries(state, root: str) -> None:
         tracks = rules._identify(movie)
         types = [track.type for track in tracks]
         audio = [commentarydetection.AudioTrack(
-                     track.id, rules.audio_stream_index(position, types),
+                     track.id, trackmodel.audio_stream_index(position, types),
                      track.channels,
                      "" if track.name == "null" else track.name,
                      track.is_commentary, track.visual_impaired == "true")
@@ -3613,13 +2270,6 @@ def _report_bonus_category_usage(meter_file: str) -> None:
                                    tally))
 
 
-def _report_commentary_names_usage(usage: aicommentarynames.Usage) -> None:
-    """The commentary-naming model's account over the run."""
-    if usage.requests:
-        log("Model time over the run (commentary names):\n    %s"
-            % usage.line())
-
-
 def _report_unsure_commentaries(lines: list) -> None:
     """The audio tracks that may be a commentary but were left as they are,
     named on stderr at the end of a full ingest, beside the other things a
@@ -3639,7 +2289,7 @@ def _write_unfixed_movies(script_dir: str, movies: list) -> None:
     nothing, so a run with nothing to report leaves no file behind."""
     if not movies:
         return
-    path = commands.logs_file(script_dir, UNFIXED_MOVIES_LIST)
+    path = commands.logs_file(script_dir, phasemodes.UNFIXED_MOVIES_LIST)
     with open(path, "w", encoding="utf-8") as handle:
         for movie in movies:
             handle.write(movie + "\n")
@@ -3752,7 +2402,7 @@ def _commentary_only(program: str, script_dir: str, roots: list,
             # A mangled name put right before the walk reads the tracks, so the
             # film is transcribed under the name its folder spells it rather
             # than left with no stem to read.
-            rules.conform_movie_names(root, state.skips)
+            layoutphase.conform_movie_names(root, state.skips)
             # Fresh per root: the movie paths handed down are relative to this
             # root, so a cache keyed on them is only valid for it.
             durations: dict[str, int] = {}
@@ -3760,8 +2410,10 @@ def _commentary_only(program: str, script_dir: str, roots: list,
             root_unfixed: list[str] = []
             commentarytranscription.export_commentary(
                 root, rules.read_track_info, rules.is_bonus_folder,
-                lambda name: rules.rename(name, state.fragments_file),
-                rules.audio_stream_index, state.ram_root, state.whisper,
+                lambda name: layoutphase.rename(name,
+                                                state.fragments_file),
+                trackmodel.audio_stream_index, state.ram_root,
+                state.whisper,
                 log,
                 lambda producer: _drain_commentary(state, producer, jobs),
                 rules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
@@ -3985,20 +2637,20 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
         log("Phase: cleaning up junk files - OMITTED (-o junk)")
     else:
         log("Phase: cleaning up junk files")
-        rules.cleanup(root)
+        layoutphase.cleanup(root)
     if not remux_ahead:
         log("Phase: muxing non-Matroska videos into Matroska")
-        rules.mkv_mux(root)
+        muxphase.mkv_mux(root)
     # Before the cleaning takes the word out of the names: the films are known
     # again at the end by what the renames keep.
     named_remuxes = (convertphase.named_remuxes(root)
                      if getattr(state, "convert_remuxes", False) else set())
     log("Phase: sorting loose movies into subfolders")
-    rules.movies_into_subfolders(root)
+    layoutphase.movies_into_subfolders(root)
     log("Phase: normalising file extensions to lower case")
     safety.lower_case_extensions(root, state.skips)
     log("Phase: sorting bonus material into Plex folders")
-    rules.extras_into_subfolders(
+    layoutphase.extras_into_subfolders(
         root, state.skips,
         script_dir=state.script_dir,
         meter_file=getattr(state, "bonus_meter", ""))
@@ -4006,9 +2658,9 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     # Repeated until the names stop changing: some changes around parentheses
     # induce new double spaces, so a pass can create work for the next.
     log("Phase: cleaning up names")
-    fixedpoint.until_stable(lambda: rules.rename_folders(
+    fixedpoint.until_stable(lambda: layoutphase.rename_folders(
         root, state.fragments_file, state.skips), MAX_RENAME_PASSES)
-    fixedpoint.until_stable(lambda: rules.rename_movies(
+    fixedpoint.until_stable(lambda: layoutphase.rename_movies(
         root, state.fragments_file, state.skips), MAX_RENAME_PASSES)
 
     # Once the names have settled, a movie whose name never got the dot before
@@ -4016,7 +2668,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     # folder already carries the id the file is matched against. Folders that
     # gain their id from the tagging below are conformed again after it.
     log("Phase: conforming mangled movie names to their folders'")
-    rules.conform_movie_names(root, state.skips)
+    layoutphase.conform_movie_names(root, state.skips)
     if remux_ahead:
         mux_all_but_main(state, root)
     return named_remuxes
@@ -4028,7 +2680,7 @@ def mux_all_but_main(state, root: str) -> None:
     in the same copy it improves them in."""
     log("Phase: muxing non-Matroska videos into Matroska, the main movies "
         "left for the improve remux")
-    rules.mkv_mux(root, leave=items_of(state, root))
+    muxphase.mkv_mux(root, leave=items_of(state, root))
 
 
 def mux_what_is_left(root: str) -> None:
@@ -4036,7 +2688,7 @@ def mux_what_is_left(root: str) -> None:
     it could not read or could not write - muxed on its own, so every phase
     after it finds Matroska."""
     log("Phase: muxing into Matroska what the improve remux did not")
-    rules.mkv_mux(root)
+    muxphase.mkv_mux(root)
 
 
 def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
@@ -4082,11 +2734,11 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # The original flags from the film's original language where it is known
     # already - by the id the name carries, as on every run after the first;
     # the remux sets them where it is not yet.
-    rules.update_tags(root, roles="roles" not in omit,
-                      original_of=state.known_original_language,
-                      remux_ahead=True)
+    muxphase.update_tags(root, roles="roles" not in omit,
+                         original_of=state.known_original_language,
+                         remux_ahead=True)
     if "junk" not in omit:
-        rules.cleanup(root)
+        layoutphase.cleanup(root)
 
     # Before anything reads which tracks are commentaries: the transcription,
     # the surround ladder that would drop one as a lesser soundtrack, and the
@@ -4127,8 +2779,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # What each lane is doing is the row's to say while they run; on a
     # terminal each lane's lines about a film come out as one block.
     locks = lanes.FilmLocks()
-    row = console.LaneRow((rules.lossless_audio_target(), "whisper", "remux",
-                           "subs", "chapters"))
+    row = console.LaneRow((trackmodel.lossless_audio_target(), "whisper",
+                           "remux", "subs", "chapters"))
     run_console = console.current()
     run_console.show(row.render, travels=False)
     try:
@@ -4197,7 +2849,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # is reported as such - but the name is right for the phases that follow and
     # for the next run.
     log("Phase: conforming mangled movie names to their folders'")
-    rules.conform_movie_names(root, state.skips)
+    layoutphase.conform_movie_names(root, state.skips)
 
     # Asked again, now that the tagging has given the rest of the folders the
     # title they are looked up by: what was asked before is remembered, so this
@@ -4254,7 +2906,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         report_entries = list(ambiguous) + [
             entry for entry in cut_entries if entry[0] not in seen_folders
         ]
-        listing = commands.logs_file(state.script_dir, AMBIGUOUS_LIST % name)
+        listing = commands.logs_file(state.script_dir,
+                                     phasemodes.AMBIGUOUS_LIST % name)
         if tmdbworklists.write_ambiguous_list(
                 listing, report_entries, root, log,
                 suggestions=all_suggestions):
@@ -4276,7 +2929,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         safety.exit_if_aborted()
 
     if "junk" not in omit:
-        rules.cleanup(root)
+        layoutphase.cleanup(root)
     log("Phase: checking for folders without a movie")
     check_folders(root)
 
@@ -4344,7 +2997,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                             subtitles=fetching, carry=carry)
     beside = commentary_work and state.whisper.get("device") == "cuda"
     transcoding = None
-    target = rules.lossless_audio_target()
+    target = trackmodel.lossless_audio_target()
     try:
         if beside:
             log("Phase: transcoding lossless audio to %s, beside the "
@@ -4370,8 +3023,10 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
             try:
                 commentarytranscription.export_commentary(
                     root, rules.read_track_info, rules.is_bonus_folder,
-                    lambda name: rules.rename(name, state.fragments_file),
-                    rules.audio_stream_index, state.ram_root, state.whisper,
+                    lambda name: layoutphase.rename(name,
+                                                    state.fragments_file),
+                    trackmodel.audio_stream_index, state.ram_root,
+                    state.whisper,
                     log,
                     lambda producer: _drain_commentary(
                         state, _with_carried(state, producer), jobs, tracker),
@@ -4512,7 +3167,7 @@ def _start_research(state, root: str, omit: frozenset = frozenset()) -> dict:
     if "commentary" not in omit:
         said: list = []
         film_tags: dict[tuple[str, str], str] = {}
-        site = _make_dvdcompare_site(
+        site = commentarynaming._make_dvdcompare_site(
             state.script_dir, said.append,
             getattr(state, "commentary_names_usage", None), film_tags)
         ahead["names"] = research.Research("commentary name", site.releases)
@@ -4535,7 +3190,7 @@ def _research_again(ahead: dict, root: str) -> None:
         ahead["chapters"].ahead(lambda: _chapter_questions(root,
                                                            ahead["chapter pages"]))
     if "names" in ahead:
-        ahead["names"].ahead(lambda: _commentary_questions(
+        ahead["names"].ahead(lambda: commentarynaming._commentary_questions(
             root, ahead["names"], ahead.get("film_tags")))
 
 
@@ -4567,13 +3222,13 @@ def _commentary_name_phase(state, root: str, name: str, ahead: dict,
     log("Phase: naming numbered commentary tracks")
     ahead["names"].finish(log)
     _say_what_was_said(ahead)
-    _commentary_names_in(root, name, True, ahead["names"],
-                         state.fragments_file, state.script_dir,
-                         proposal_reasons=proposal_reasons,
-                         site=ahead.get("site"),
-                         usage=getattr(state, "commentary_names_usage", None),
-                         film_tags=ahead.get("film_tags"),
-                         whisper=getattr(state, "whisper", None))
+    commentarynaming._commentary_names_in(
+        root, name, True, ahead["names"], state.fragments_file,
+        state.script_dir, proposal_reasons=proposal_reasons,
+        site=ahead.get("site"),
+        usage=getattr(state, "commentary_names_usage", None),
+        film_tags=ahead.get("film_tags"),
+        whisper=getattr(state, "whisper", None))
     _say_what_was_said(ahead)
 
 
@@ -4688,13 +3343,13 @@ def _transcode_lossless(state, root: str, jobs: int | None = None,
             if on_done is not None:
                 on_done(movie)
             if row is not None:
-                row.done(rules.lossless_audio_target())
+                row.done(trackmodel.lossless_audio_target())
         return
     if jobs is None:
         jobs = runlog.jobs_per_core(CORES_PER_JOB)
     lane = ""
     if row is not None:
-        lane = rules.lossless_audio_target()
+        lane = trackmodel.lossless_audio_target()
         row.total(lane, len(movies))
     told = on_done
 

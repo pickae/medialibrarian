@@ -1235,18 +1235,18 @@ class TestTheTidySummary:
     never remuxes, and most nights leave nothing interrupted behind."""
 
     def test_the_noughts_are_left_out(self):
-        from medialib.cli import ytdlp
-        assert ytdlp.tidy_summary(3, 0, 5, 0, 0) \
+        from medialib.cli import ytdlp_report
+        assert ytdlp_report.tidy_summary(3, 0, 5, 0, 0) \
             == "Tidied 3 episode(s): 5 sidecar(s) removed"
 
     def test_every_figure_that_happened_is_named(self):
-        from medialib.cli import ytdlp
-        assert ytdlp.tidy_summary(1, 1, 1, 1, 2) == (
+        from medialib.cli import ytdlp_report
+        assert ytdlp_report.tidy_summary(1, 1, 1, 1, 2) == (
             "Tidied 1 episode(s): 1 remuxed into Matroska, 1 sidecar(s) "
             "removed, 1 interrupted download(s) swept, 2 empty folder(s) "
             "removed")
 
     def test_a_tidy_up_with_nothing_to_do_says_so(self):
-        from medialib.cli import ytdlp
-        assert ytdlp.tidy_summary(2, 0, 0, 0, 0) \
+        from medialib.cli import ytdlp_report
+        assert ytdlp_report.tidy_summary(2, 0, 0, 0, 0) \
             == "Tidied 2 episode(s), nothing to remove"

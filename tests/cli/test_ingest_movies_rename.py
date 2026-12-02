@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.lib import safety
 
 pytestmark = pytest.mark.fs
@@ -26,7 +26,7 @@ def film(tmp_path):
 
 
 def test_the_commentary_transcripts_follow_the_film(film, tmp_path):
-    assert im.rename_movies(str(tmp_path), "", safety.RunSkipLog()) == 1
+    assert layoutphase.rename_movies(str(tmp_path), "", safety.RunSkipLog()) == 1
     assert sorted(path.name for path in film.iterdir()) == [
         NEW + " 2 Commentary 1.en.srt", NEW + " 2 Commentary 1.fr.srt",
         NEW + ".de.srt", NEW + ".mkv"]
@@ -35,6 +35,6 @@ def test_the_commentary_transcripts_follow_the_film(film, tmp_path):
 def test_a_rename_refused_leaves_the_transcripts_with_the_film(film, tmp_path):
     (film / (NEW + ".mkv")).write_text("another film already there")
     skips = safety.RunSkipLog()
-    assert im.rename_movies(str(tmp_path), "", skips) == 0
+    assert layoutphase.rename_movies(str(tmp_path), "", skips) == 0
     assert (film / (OLD + " 2 Commentary 1.en.srt")).is_file()
     assert not (film / (NEW + " 2 Commentary 1.en.srt")).exists()

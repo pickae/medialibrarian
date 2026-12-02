@@ -25,6 +25,7 @@ from medialib.lib import (
     onlinecover,
     runlog,
     safety,
+    settings,
     toolcapture,
     treewalk,
 )
@@ -39,8 +40,8 @@ from medialib.lib.versionsort import version_key
 _AUDIO_EXTENSIONS = frozenset((*AUDIO_EXTENSIONS, *LOSSLESS_AUDIO_EXTENSIONS))
 
 __all__ = [
-    "COVER_THRESHOLD",
-    "COVER_QUALITY",
+    "cover_threshold",
+    "cover_quality",
     "choose_thumbnail",
     "extract_thumbnail",
     "embed_thumbnail",
@@ -71,9 +72,20 @@ _LADDER: tuple[tuple[tuple[str, bool], ...], ...] = (
 Runner = Callable[..., "toolcapture.ToolRun"]
 
 # A cover embedded in a track is recompressed when it is larger than this, in
-# bytes, and to this JPEG quality: one figure for every command that embeds one.
-COVER_THRESHOLD = 500000
-COVER_QUALITY = 75
+# bytes, and to this JPEG quality: one figure for every command that embeds
+# one, each a setting.
+COVER_THRESHOLD_VARIABLE = "coverRecompressBytes"
+COVER_QUALITY_VARIABLE = "coverJpegQuality"
+
+
+def cover_threshold() -> int:
+    """The size, in bytes, past which an embedded cover is recompressed."""
+    return int(settings.number(COVER_THRESHOLD_VARIABLE))
+
+
+def cover_quality() -> int:
+    """The JPEG quality an embedded cover is recompressed to."""
+    return int(settings.number(COVER_QUALITY_VARIABLE, least=1.0))
 
 
 def _run(argv: Sequence[str], may_fail: bool = False) -> toolcapture.ToolRun:

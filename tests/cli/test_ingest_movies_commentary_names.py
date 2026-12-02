@@ -10,8 +10,10 @@ import os
 
 import pytest
 
-from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_commentary as commentarynaming
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib.commentarynames import Disc, Release
 
 pytestmark = pytest.mark.fs
@@ -22,21 +24,28 @@ CAST = "Audio commentary with actors Oriel Pask and Tamsin Voller"
 
 
 def _tracks(*commentary_names, subtitles=()):
-    tracks = [im.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
-                       dimensions="1920x1080"),
-              im.Track(id="1", type="audio", codec="A_DTS", name="Surround")]
+    tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
+                               dimensions="1920x1080"),
+              trackmodel.Track(id="1", type="audio", codec="A_DTS", name="Surround")]
     for name in commentary_names:
-        tracks.append(im.Track(id=str(len(tracks)), type="audio",
-                               codec="A_AC3", name=name))
+        tracks.append(trackmodel.Track(id=str(len(tracks)), type="audio",
+                                       codec="A_AC3", name=name))
     for name in subtitles:
-        tracks.append(im.Track(id=str(len(tracks)), type="subtitles",
-                               codec="S_TEXT/UTF8", name=name,
-                               commentary="true"))
+        tracks.append(trackmodel.Track(id=str(len(tracks)), type="subtitles",
+                                       codec="S_TEXT/UTF8", name=name,
+                                       commentary="true"))
     return tracks
 
 
 def _srt(text):
     return "1\n00:00:10,000 --> 00:00:12,000\n%s\n" % text
+
+
+def _say_to(monkeypatch, sink):
+    """Every line the naming says - its own, and its dry run's through
+    the log the single-phase sweeps share - sent to ``sink``."""
+    monkeypatch.setattr(commentarynaming, "log", sink)
+    monkeypatch.setattr(phasemodes, "log", sink)
 
 
 @pytest.fixture
@@ -48,7 +57,7 @@ def film(tmp_path, monkeypatch):
     movie = folder / (FILM + ".mkv")
     movie.write_bytes(b"")
     calls = []
-    monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+    _say_to(monkeypatch, lambda *a, **k: None)
     monkeypatch.setattr(run_module.rules, "_run_capture",
                         lambda argv: calls.append(argv) or "")
 
@@ -63,8 +72,8 @@ def _name(movie, lookup, write):
     one film at a time: the list it leaves, "" when it leaves none."""
     root = os.path.dirname(os.path.dirname(movie))
     script = os.path.join(root, "script")
-    run_module._commentary_names_in(root, "Films", write, lookup, "", script,
-                                    queued=False)
+    commentarynaming._commentary_names_in(root, "Films", write, lookup, "", script,
+                                          queued=False)
     listing = os.path.join(script, "logs", "ingest-movies",
                            "ingest-movies-commentarynames-Films.txt")
     if not os.path.exists(listing):
@@ -175,8 +184,8 @@ def test_a_subtitle_no_commentary_owns_leaves_the_film_alone(film, tmp_path):
             handle.write(_srt(text))
     script = tmp_path / "script"
 
-    run_module._commentary_names_in(str(tmp_path), "Films", True, lookup, "",
-                                    str(script), queued=False)
+    commentarynaming._commentary_names_in(str(tmp_path), "Films", True, lookup, "",
+                                          str(script), queued=False)
 
     listing = (script / "logs" / "ingest-movies"
                / "ingest-movies-commentarynames-Films.txt")
@@ -193,7 +202,7 @@ def test_each_film_is_announced_with_the_renames_under_it(film,
         _tracks("Commentary"),
         [Release("Region A", (Disc("bluray", (DIRECTOR,)),))])
     lines = []
-    monkeypatch.setattr(run_module, "log", lines.append)
+    _say_to(monkeypatch, lines.append)
     _name(movie, lookup, False)
     assert lines[0] == "[1/1] " + os.path.join(FILM, FILM + ".mkv")
     assert lines[1] == ('  track 2 "Commentary" -> "Commentary by director '
@@ -204,7 +213,7 @@ def test_a_film_with_nothing_to_name_says_so_and_stays_off_the_list(
         film, monkeypatch):
     movie, lookup, _calls = film(_tracks(), [])
     lines = []
-    monkeypatch.setattr(run_module, "log", lines.append)
+    _say_to(monkeypatch, lines.append)
     assert _name(movie, lookup, True) == ""
     assert lines == ["[1/1] " + os.path.join(FILM, FILM + ".mkv"),
                      "  left alone: no commentary track"]
@@ -227,7 +236,7 @@ def test_model_fallback_records_decision_in_output_and_report_file(
             handle.write(_srt(text))
 
     lines = []
-    monkeypatch.setattr(run_module, "log", lines.append)
+    _say_to(monkeypatch, lines.append)
     monkeypatch.setattr(
         aicommentarynames, "match_tracks",
         lambda *_a, **_k: (0, (1, 0),
@@ -235,8 +244,8 @@ def test_model_fallback_records_decision_in_output_and_report_file(
 
     root = os.path.dirname(folder)
     script = os.path.join(root, "script")
-    run_module._commentary_names_in(root, "Films", True, lookup, "", script,
-                                    queued=False)
+    commentarynaming._commentary_names_in(root, "Films", True, lookup, "", script,
+                                          queued=False)
     listing = os.path.join(script, "logs", "ingest-movies",
                            "ingest-movies-commentarynames-Films.txt")
     with open(listing, encoding="utf-8") as handle:
@@ -265,7 +274,7 @@ def test_model_unsure_keeps_fallback_reason_and_reports_model_note(
             handle.write(_srt(text))
 
     lines = []
-    monkeypatch.setattr(run_module, "log", lines.append)
+    _say_to(monkeypatch, lines.append)
     monkeypatch.setattr(
         aicommentarynames, "match_tracks",
         lambda *_a, **_k: (None, None, "stub-model unsure: no speakers heard"))
@@ -321,13 +330,13 @@ def test_site_page_pick_passes_tmdb_info_and_records_decision(
         lambda url, _form=None: two_search if url.endswith("search.php") else film_html)
 
     lines = []
-    monkeypatch.setattr(run_module, "log", lines.append)
+    _say_to(monkeypatch, lines.append)
     script = str(tmp_path / "script")
     usage = aicommentarynames.Usage()
     film_tags: dict[tuple[str, str], str] = {}
-    site = run_module._make_dvdcompare_site(script, lines.append, usage, film_tags)
+    site = commentarynaming._make_dvdcompare_site(script, lines.append, usage, film_tags)
 
-    run_module._commentary_names_in(
+    commentarynaming._commentary_names_in(
         str(tmp_path), "Films", False, site.releases, "", script,
         queued=False, site=site, usage=usage, film_tags=film_tags)
 
@@ -366,7 +375,7 @@ def test_intro_naming_analyses_once_and_renames_audio_embedded_and_sidecar_trans
         return ("Commentary by director Wenna Castellane",
                 "named from opening 5 min by stub-model")
 
-    plan, why = run_module._plan_commentary_names(
+    plan, why = commentarynaming._plan_commentary_names(
         movie, FILM, lookup, "",
         intro_namer=fake_intro,
         transcribe_opening=lambda *a: transcribe_calls.append(a) or ({}, ""))
@@ -377,7 +386,7 @@ def test_intro_naming_analyses_once_and_renames_audio_embedded_and_sidecar_trans
     assert "Wenna Castellane" in intro_calls[0][0]
     assert transcribe_calls == []
 
-    assert run_module._carry_out_commentary_names(plan) == ""
+    assert commentarynaming._carry_out_commentary_names(plan) == ""
     assert calls == [["mkvpropedit", movie,
                       "--edit", "track:3", "--set",
                       "name=Commentary by director Wenna Castellane",
@@ -408,7 +417,7 @@ def test_intro_naming_transcribes_opening_when_no_subtitles_exist(film):
         }, "")
 
     intro_calls = []
-    plan, why = run_module._plan_commentary_names(
+    plan, why = commentarynaming._plan_commentary_names(
         movie, FILM, lookup, "",
         intro_namer=lambda text, **_k: intro_calls.append(text) or (
             "Commentary with actor Oriel Pask", "named from opening 5 min"),
@@ -417,7 +426,7 @@ def test_intro_naming_transcribes_opening_when_no_subtitles_exist(film):
     assert why == "" and plan is not None
     assert transcribed == [["2"]]
     assert len(intro_calls) == 1
-    assert run_module._carry_out_commentary_names(plan) == ""
+    assert commentarynaming._carry_out_commentary_names(plan) == ""
     assert calls == [["mkvpropedit", movie,
                       "--edit", "track:3", "--set",
                       "name=Commentary with actor Oriel Pask",
@@ -436,7 +445,7 @@ def test_intro_naming_extracts_one_embedded_subtitle_and_renames_all_translation
         extracted.append(track_id)
         return _srt("Hello, I'm film historian Maren Halvorsen.")
 
-    plan, why = run_module._plan_commentary_names(
+    plan, why = commentarynaming._plan_commentary_names(
         movie, FILM, lookup, "",
         extract_subtitle=fake_extract,
         transcribe_opening=lambda *a: transcribe_calls.append(a) or ({}, ""),
@@ -446,7 +455,7 @@ def test_intro_naming_extracts_one_embedded_subtitle_and_renames_all_translation
 
     assert why == "" and plan is not None
     assert len(extracted) == 1 and transcribe_calls == []
-    assert run_module._carry_out_commentary_names(plan) == ""
+    assert commentarynaming._carry_out_commentary_names(plan) == ""
     assert calls == [["mkvpropedit", movie,
                       "--edit", "track:3", "--set",
                       "name=Commentary by film historian Maren Halvorsen",
@@ -467,14 +476,14 @@ def test_intro_naming_handles_mixed_named_and_generic_tracks(film):
               "w", encoding="utf-8") as handle:
         handle.write(_srt("Hi, we are Oriel Pask and Tamsin Voller."))
 
-    plan, why = run_module._plan_commentary_names(
+    plan, why = commentarynaming._plan_commentary_names(
         movie, FILM, lookup, "",
         intro_namer=lambda *_a, **_k: (
             "Commentary with actors Oriel Pask and Tamsin Voller",
             "named from opening 5 min"))
 
     assert why == "" and plan is not None
-    assert run_module._carry_out_commentary_names(plan) == ""
+    assert commentarynaming._carry_out_commentary_names(plan) == ""
     assert calls == [["mkvpropedit", movie,
                       "--edit", "track:4", "--set",
                       "name=Commentary with actors Oriel Pask and Tamsin Voller",
@@ -515,13 +524,13 @@ def test_a_films_generic_commentaries_are_asked_about_together(
         "Wenna": "Commentary by director Wenna Castellane",
         "Oriel": "Commentary with actor Oriel Pask"})
 
-    plan, why = run_module._plan_commentary_names(movie, FILM, lookup, "")
+    plan, why = commentarynaming._plan_commentary_names(movie, FILM, lookup, "")
 
     assert why == "" and plan is not None
     [(texts, sources, title, year)] = asked
     assert len(texts) == 2 and sources == ["", ""]
     assert (title, year) == ("Nightfall Harbour", "1987")
-    assert run_module._carry_out_commentary_names(plan) == ""
+    assert commentarynaming._carry_out_commentary_names(plan) == ""
     [argv] = calls
     assert "name=Commentary by director Wenna Castellane" in argv
     assert "name=Commentary with actor Oriel Pask" in argv
@@ -545,7 +554,7 @@ def test_by_show_episodes_are_asked_about_together_show_by_show(
                 _srt("Hi, this is %s." % speaker), encoding="utf-8")
             episodes.append((str(folder / (stem + ".mkv")), show))
     calls = []
-    monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+    _say_to(monkeypatch, lambda *a, **k: None)
     monkeypatch.setattr(run_module.rules, "_run_capture",
                         lambda argv: calls.append(argv) or "")
     monkeypatch.setattr(run_module.rules, "_identify",
@@ -553,7 +562,7 @@ def test_by_show_episodes_are_asked_about_together_show_by_show(
     asked: list = []
     _batched_namer(monkeypatch, asked, names)
 
-    run_module._commentary_names_in(
+    commentarynaming._commentary_names_in(
         str(tmp_path), "Shows", True, lambda *_a: None, "",
         str(tmp_path / "script"), queued=False,
         films=lambda _root: iter(episodes), by_show=True)

@@ -14,6 +14,9 @@ from types import SimpleNamespace
 import pytest
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_commentary as commentarynaming
+from medialib.cli import ingest_movies_mux as muxphase
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run_module
 from medialib.lib import chapterdb, filmrecord, plexcompare
 
@@ -119,7 +122,7 @@ def test_the_tagging_reads_the_tracks_after_its_own_edit(film, monkeypatch):
     rules._identify(film.path)
     monkeypatch.setattr(rules, "_run", lambda argv: 0)
     monkeypatch.setattr(rules, "_run_capture", lambda argv: "")
-    rules.update_tags(film.root)
+    muxphase.update_tags(film.root)
     assert film.asked("mkvmerge") == 2
     rules._identify(film.path)
     assert film.asked("mkvmerge") == 3
@@ -136,7 +139,7 @@ def test_flagging_a_commentary_forgets_the_tracks(film, monkeypatch):
 def test_naming_the_commentaries_forgets_the_tracks(film, monkeypatch):
     rules._identify(film.path)
     monkeypatch.setattr(rules, "_run_capture", lambda argv: "")
-    run_module._carry_out_commentary_names(
+    commentarynaming._carry_out_commentary_names(
         {"movie": film.path, "arguments": [], "sidecars": []})
     rules._identify(film.path)
     assert film.asked("mkvmerge") == 2
@@ -150,7 +153,7 @@ def test_a_worker_writing_a_film_has_this_process_forget_it(film,
     rules._identify(film.path)
     monkeypatch.setattr(run_module.workerpool, "run",
                         lambda items, *a, **k: list(items))
-    run_module._apply_as_prepared(iter([(film.path, "work")]),
+    phasemodes._apply_as_prepared(iter([(film.path, "work")]),
                                   lambda work: "")
     rules._identify(film.path)
     assert film.asked("mkvmerge") == 2

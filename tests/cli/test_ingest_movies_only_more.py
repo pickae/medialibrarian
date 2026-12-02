@@ -8,6 +8,8 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_mux as muxphase
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
 from medialib.lib import tooldeps
 
@@ -15,9 +17,9 @@ from medialib.lib import tooldeps
 @pytest.fixture
 def phases(monkeypatch):
     seen = []
-    for name in ("_layout_only", "_roles_only", "_ocr_only",
-                 "_extras_chapters_only"):
-        monkeypatch.setattr(run, name,
+    for module, name in ((run, "_layout_only"), (phasemodes, "_roles_only"),
+                         (run, "_ocr_only"), (run, "_extras_chapters_only")):
+        monkeypatch.setattr(module, name,
                             lambda *a, _n=name: seen.append(_n) or 0)
     return seen
 
@@ -106,7 +108,7 @@ def test_roles_touches_only_the_films_with_a_wrong_subtitle_flag(
         if movie.endswith("a.mkv") else {})
     monkeypatch.setattr(rules, "_run_capture",
                         lambda argv: calls.append(argv) or "")
-    assert rules.update_roles(str(tmp_path)) == 1
+    assert muxphase.update_roles(str(tmp_path)) == 1
     assert len(calls) == 1
     assert calls[0][0] == "mkvpropedit"
     # Only the subtitle's own scope and flag: nothing else is rewritten.

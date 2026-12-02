@@ -16,6 +16,7 @@ import json
 import pytest
 
 from medialib.cli import ingest_movies
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     aitrackrole,
     audiotracks,
@@ -431,12 +432,12 @@ class TestSubtitleAndAudioIntegration:
         model = _FakeModel(_json_reply("commentary", "high", "speaker talks about film"))
         monkeypatch.setattr(llmroster, "optional", lambda task: ([model], ""))
 
-        full = ingest_movies.Track(
+        full = trackmodel.Track(
             id="1", type="subtitles", codec="S_TEXT/UTF8", language="eng",
             name="English", forced="false", hearing_impaired="false",
             commentary="false", frames="1000",
         )
-        borderline = ingest_movies.Track(
+        borderline = trackmodel.Track(
             id="2", type="subtitles", codec="S_TEXT/UTF8", language="eng",
             name="Bonus Text", forced="false", hearing_impaired="false",
             commentary="false", frames="260",

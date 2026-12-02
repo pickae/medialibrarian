@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
 from medialib.lib import tmdblookup
 
@@ -110,7 +111,7 @@ class TestUnderQuiet:
     def test_the_cut_names_go_and_the_unrenamed_folders_stay(
             self, monkeypatch, capsys, long_names):
         monkeypatch.setenv("LOG_VERBOSITY", "quiet")
-        run._report_long_names(long_names)
+        phasemodes._report_long_names(long_names)
         errors = capsys.readouterr().err
         assert "WARNING" not in errors
         assert "A.comm.srt" not in errors
@@ -120,7 +121,7 @@ class TestUnderQuiet:
     def test_and_at_normal_verbosity_both_are_said(self, monkeypatch, capsys,
                                                    long_names):
         monkeypatch.setenv("LOG_VERBOSITY", "")
-        run._report_long_names(long_names)
+        phasemodes._report_long_names(long_names)
         assert capsys.readouterr().err == "".join(
             line + "\n" for line in long_names.report())
 
@@ -132,10 +133,10 @@ class TestADryRunUnderQuiet:
     def test_the_preview_is_said_under_quiet(self, monkeypatch, capsys):
         monkeypatch.setenv("LOG_VERBOSITY", "quiet")
         monkeypatch.delenv("LOG_TIMESTAMPS", raising=False)
-        run._preview_log(write=False)('    would rename: "a" -> "b"')
+        phasemodes._preview_log(write=False)('    would rename: "a" -> "b"')
         assert capsys.readouterr().err == '==>     would rename: "a" -> "b"\n'
 
     def test_but_under_w_it_is_progress(self, monkeypatch, capsys):
         monkeypatch.setenv("LOG_VERBOSITY", "quiet")
-        run._preview_log(write=True)("TMDb: tagged")
+        phasemodes._preview_log(write=True)("TMDb: tagged")
         assert capsys.readouterr().err == ""

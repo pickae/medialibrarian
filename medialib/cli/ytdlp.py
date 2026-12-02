@@ -11,6 +11,10 @@ table is dozens of unrelated servers who cannot see each other.
 Anything counted across the whole run is counted in FILES, one line per
 occurrence, because a lane and a parallel table's feeds run in separate
 processes and nothing they add to a variable reaches the parent.
+
+The library copy built during the run (-i) is `medialib/cli/ytdlp_library.py`,
+and what the run says before it starts and after it ends,
+`medialib/cli/ytdlp_report.py`.
 """
 
 import functools
@@ -22,15 +26,14 @@ import time
 from typing import Any
 
 from medialib import commands
+from medialib.cli import ytdlp_library as librarycopy
+from medialib.cli import ytdlp_report as report
 from medialib.lib import (
-    aipodcastads,
     clioptions,
     downloadcleanup,
-    feedtranscripts,
     ffmpegselect,
     languages,
     llmroster,
-    modelmeter,
     podcastfeeds,
     ramscratch,
     runcontext,
@@ -42,7 +45,6 @@ from medialib.lib import (
     workerpool,
     xheaac,
 )
-from medialib.lib.formatting import fmt_bytes, fmt_hms
 from medialib.lib.runlog import log
 
 USAGE_HEAD = """Usage:
@@ -342,8 +344,8 @@ class Run:
                                                             self.platform)))
 
         if self.status_dir:
-            _write(os.path.join(self.status_dir, "%d.profile" % index),
-                   profile + "\n")
+            librarycopy._write(os.path.join(self.status_dir, "%d.profile" % index),
+                               profile + "\n")
 
         manifest = os.path.join(self.manifest_dir, "feed%d" % index)
         block_flag = os.path.join(self.status_dir, "blocked." + provider)
@@ -398,7 +400,7 @@ class Run:
         if (self.ingest is None or profile not in self.staging_for_profile
                 or not podcastfeeds.manifest_paths(manifest)):
             return
-        queue = os.path.join(self.status_dir, LIBRARY_QUEUE)
+        queue = os.path.join(self.status_dir, librarycopy.LIBRARY_QUEUE)
         try:
             os.makedirs(queue, exist_ok=True)
             entry = os.path.join(queue, "%06d" % index)
@@ -562,8 +564,6 @@ class Run:
             self.run_table(profile, jobs, tables[index], rows)
 
 
-
-
 def _feed(state, provider, root, profile, item) -> None:
     """One feed of a table, numbered as it starts: a feed the queue had
     prepared but never got to - the run stopped, or the provider refused us -
@@ -573,284 +573,6 @@ def _feed(state, provider, root, profile, item) -> None:
         return
     index = state.number_feed(subdir)
     state.run_feed(index, subdir, row, provider, root, profile)
-
-
-# The folder of the run's scratch the downloads hand their finished feeds to the
-# library copy through, one file each, and the flag that says no more will come.
-LIBRARY_QUEUE = "library"
-DOWNLOADS_DONE = "downloadsDone"
-
-# How many new episodes a batch of the library copy waits for. Each batch is
-# one convert-audio, and with -A one transcription and one round of the model:
-# its whisper starts once, with the probe that settles the GPU, and the model
-# and whisper take turns on the card once a batch and not once an episode. A
-# few is enough for that; more only leaves the card idle longer while the
-# downloads wait on a provider.
-LIBRARY_BATCH = 5
-
-# How often, in seconds, the library copy looks for a finished feed.
-LIBRARY_POLL = 2
-
-
-class LibraryQueue:
-    """The library copy, built while the downloads go on.
-
-    The downloads wait on the network and on the pauses a provider asks for,
-    and leave the processor all but idle; the conversion - and with -A the
-    transcription and the model, which take far longer - is work that would
-    otherwise begin only once the last feed is fetched. So each feed that
-    brought episodes is taken up as soon as it is finished: its captions
-    chosen, its sidecars tidied, its names cleaned, and then, a few episodes
-    at a time, the folders of a staging kind converted with one convert-audio
-    (-r for each). The pass over every staging folder at the end of the run
-    then finds them done.
-
-    One process, and one batch at a time: the batches share the card, and a
-    second convert-audio would load a second whisper beside the first.
-    """
-
-    def __init__(self, state: Run):
-        self.state = state
-        self.ingest = state.ingest or {}
-        self.queue = os.path.join(state.status_dir, LIBRARY_QUEUE)
-        self.taken: set = set()
-        self.waiting: dict = {}  # kind -> [(subdir, episode count)]
-        self.batch = 0
-
-    def run(self) -> None:
-        while not safety.abort_requested():
-            # Read before the folder is: a feed queued after it was set is
-            # one the listing below still sees.
-            downloads_over = os.path.exists(
-                os.path.join(self.state.status_dir, DOWNLOADS_DONE))
-            fresh = self._fresh()
-            for name in fresh:
-                self._take(name)
-            for kind in list(self.waiting):
-                if sum(count for _subdir, count in self.waiting[kind]) >= LIBRARY_BATCH:
-                    self._convert(kind)
-            if downloads_over and not fresh:
-                for kind in list(self.waiting):
-                    if safety.abort_requested():
-                        return
-                    self._convert(kind)
-                return
-            if not fresh:
-                time.sleep(LIBRARY_POLL)
-
-    def _fresh(self) -> list:
-        try:
-            names = os.listdir(self.queue)
-        except OSError:
-            return []
-        fresh = sorted(name for name in names
-                       if name.isdigit() and name not in self.taken)
-        self.taken.update(fresh)
-        return fresh
-
-    def _take(self, name: str) -> None:
-        """One finished feed made ready for its conversion."""
-        try:
-            with open(os.path.join(self.queue, name), encoding="utf-8") as handle:
-                profile, subdir = handle.read().split("\n")[:2]
-        except (OSError, ValueError):
-            return
-        state = self.state
-        kind = (podcastfeeds.podcast_profile_ingest(profile) or "").partition(" ")[0]
-        if kind not in self.ingest.get("staging", {}):
-            return
-        feed = "feed%d" % int(name)
-        manifest = os.path.join(state.manifest_dir, feed)
-        episodes = podcastfeeds.manifest_paths(manifest)
-        # Measured now: the names are about to change under the manifest.
-        podcastfeeds.record_manifest_bytes(manifest)
-        spoken = state.transcripts_for(profile)
-        for episode in episodes if spoken else ():
-            choice = feedtranscripts.choose(episode, spoken)
-            log("%s: transcript %s" % (os.path.basename(episode),
-                                       choice.language if choice else "none on YouTube"))
-        if state.options["cleanUp"]:
-            files = sidecars = remuxed = 0
-            for episode in episodes:
-                _where, removed, was_remuxed = downloadcleanup.clean_downloaded_file(
-                    episode, keep_transcript=bool(spoken))
-                files += 1
-                sidecars += removed
-                remuxed += 1 if was_remuxed else 0
-            _write(os.path.join(state.status_dir, TIDIED + feed),
-                   "%d %d %d\n" % (files, remuxed, sidecars))
-        self.waiting.setdefault(kind, []).append((subdir, len(episodes)))
-
-    def _convert(self, kind: str) -> None:
-        """The waiting feeds of one staging kind, named and converted."""
-        feeds = self.waiting.pop(kind, [])
-        subdirs = list(dict.fromkeys(subdir for subdir, _count in feeds))
-        if not subdirs:
-            return
-        state, staging = self.state, self.ingest["staging"][kind]
-        self.batch += 1
-        failures = []
-        for subdir in subdirs:
-            folder = os.path.join(staging, subdir)
-            if os.path.isdir(folder) and commands.run_command(
-                    "clean-folder-structure", [folder],
-                    script_dir=state.script_dir).returncode != 0:
-                failures.append(subdir + " names")
-        present = [subdir for subdir in subdirs
-                   if os.path.isdir(os.path.join(staging, subdir))]
-        log("Library copy, batch %d: %d episode(s) of %s"
-            % (self.batch, sum(count for _subdir, count in feeds), ", ".join(present)))
-        profile = _kind_profile(self.ingest, kind)
-        check_ads = (aipodcastads.enabled() and aipodcastads.eligible_profile(profile)
-                     and bool(present))
-        out_dirs = [os.path.join(self.ingest["root"], subdir) for subdir in present]
-        before_ads = _snapshot_files(out_dirs) if check_ads else {}
-        only = [argument for subdir in present for argument in ("-O", subdir)]
-        converted_ok = False
-        if present and not safety.abort_requested():
-            if commands.run_command(
-                    "convert-audio",
-                    self.ingest["args"][kind].split() + self.ingest.get("prompt", [])
-                    + only + [staging, self.ingest["root"]],
-                    script_dir=state.script_dir).returncode != 0:
-                failures.append(kind + " audio (%s)" % ", ".join(present))
-            else:
-                converted_ok = True
-        if check_ads and converted_ok and not safety.abort_requested():
-            _process_ad_reads_for_files(
-                state, _new_or_changed(before_ads, out_dirs), profile)
-        if failures:
-            _write(os.path.join(state.status_dir, LIBRARY_FAILED + str(self.batch)),
-                   "".join(failure + "\n" for failure in failures))
-
-
-# What the library copy leaves in the scratch for the summary: a feed it tidied
-# (with its figures), and the steps of a batch that failed.
-TIDIED = "tidied."
-LIBRARY_FAILED = "libraryFailed."
-AD_READS_METER = "podcastAds.meter"
-AD_READS_DONE = "podcastAds.done"
-
-
-def _kind_profile(ingest: dict, kind: str) -> str:
-    """The podcast profile that feeds a staging ``kind`` (e.g. Speech -> rssAudio)."""
-    mapped = ingest.get("profileForKind", {}).get(kind, "")
-    if mapped:
-        return mapped
-    for profile in podcastfeeds.PODCAST_PROFILES:
-        spec_line = podcastfeeds.podcast_profile_ingest(profile)
-        if spec_line and spec_line.partition(" ")[0] == kind:
-            return profile
-    return ""
-
-
-def _snapshot_files(roots) -> dict[str, int]:
-    """Current ``{abspath: mtime_ns}`` for every file under ``roots``."""
-    found: dict[str, int] = {}
-    for root in roots:
-        if not os.path.isdir(root):
-            continue
-        for parent, _dirs, files in os.walk(root):
-            for name in files:
-                path = os.path.abspath(os.path.join(parent, name))
-                try:
-                    found[path] = os.stat(path).st_mtime_ns
-                except OSError:
-                    pass
-    return found
-
-
-def _new_or_changed(before: dict[str, int], roots) -> list[str]:
-    """Files under ``roots`` created or modified since ``before``."""
-    after = _snapshot_files(roots)
-    return sorted(path for path, mtime in after.items()
-                  if before.get(path) != mtime)
-
-
-def _ad_checked_set(status_dir: str) -> set[str]:
-    if not status_dir:
-        return set()
-    try:
-        with open(os.path.join(status_dir, AD_READS_DONE), encoding="utf-8") as handle:
-            return {line.strip() for line in handle if line.strip()}
-    except OSError:
-        return set()
-
-
-def _record_ad_checked(status_dir: str, path: str) -> None:
-    if not status_dir:
-        return
-    try:
-        with open(os.path.join(status_dir, AD_READS_DONE), "a", encoding="utf-8") as handle:
-            handle.write(os.path.abspath(path) + "\n")
-    except OSError:
-        pass
-
-
-def _process_ad_reads_for_files(state, files, profile: str) -> None:
-    """Run podcast ad-read detection on each eligible episode not yet checked."""
-    if not files or not aipodcastads.enabled() or not aipodcastads.eligible_profile(profile):
-        return
-    meter_file = os.path.join(state.status_dir, AD_READS_METER) if state.status_dir else ""
-    done = _ad_checked_set(state.status_dir)
-    for path in files:
-        if safety.abort_requested():
-            return
-        full = os.path.abspath(path)
-        if full in done or not os.path.isfile(full):
-            continue
-        # One episode's check that breaks is said and left for the next run,
-        # and never stops the library copy that called it.
-        try:
-            aipodcastads.process_episode(
-                full, profile, meter_file=meter_file, tmp_dir=state.status_dir)
-        except Exception as error:
-            log("WARNING: the ad-read check of %s failed and is left for the "
-                "next run: %s" % (os.path.basename(full),
-                                  str(error) or type(error).__name__))
-            continue
-        _record_ad_checked(state.status_dir, full)
-        done.add(full)
-
-
-def _process_non_ingested_ad_reads(state) -> None:
-    """Check downloaded episodes of eligible non-ingested feeds (such as
-    rssVideo, siteVideo, or rssAudio without -i) that carry a transcript."""
-    if (not state.native_manifest_dir or not state.status_dir
-            or not aipodcastads.enabled()):
-        return
-    for name in sorted(os.listdir(state.manifest_dir), key=os.fsencode):
-        if safety.abort_requested():
-            return
-        if not name.startswith("feed") or not name[4:].isdigit():
-            continue
-        profile_file = os.path.join(state.status_dir, name[4:] + ".profile")
-        try:
-            with open(profile_file, encoding="utf-8") as handle:
-                profile = handle.read().strip()
-        except OSError:
-            continue
-        if profile in state.staging_for_profile or not aipodcastads.eligible_profile(profile):
-            continue
-        manifest = os.path.join(state.manifest_dir, name)
-        episodes = [path for path in podcastfeeds.manifest_paths(manifest)
-                    if os.path.isfile(path)]
-        if episodes:
-            _process_ad_reads_for_files(state, episodes, profile)
-
-
-def _write(path: str, text: str) -> None:
-    try:
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(text)
-    except OSError:
-        pass
-
-
-def _library_worker(state) -> None:
-    """The library copy, in a process of its own beside the downloads."""
-    safety.trap_worker_abort()
-    LibraryQueue(state).run()
 
 
 def _archive_location(archive_file: str, script_dir: str) -> str:
@@ -1408,13 +1130,9 @@ def _plan_ingest(output_path: str, profiles, ingests, tables, script_dir: str):
         if kind in this_run:
             continue
         staging = plan["staging"][kind]
-        if os.path.isdir(staging) and _holds_a_file(staging):
+        if os.path.isdir(staging) and librarycopy._holds_a_file(staging):
             plan["carried"].append(kind)
     return plan
-
-
-def _holds_a_file(directory: str) -> bool:
-    return any(files for _parent, _dirs, files in os.walk(directory))
 
 
 def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
@@ -1508,9 +1226,10 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
             state.ingest = ingest
 
         started = time.time()
-        _announce(state, tables, feed_count, ingest, native_output)
+        report._announce(state, tables, feed_count, ingest, native_output)
         if state.ingest:
-            library = workerpool.start_worker(_library_worker, (state,), "library")
+            library = workerpool.start_worker(librarycopy._library_worker, (state,),
+                                              "library")
 
         order, lanes = _lanes(profiles)
         if len(order) == 1 or options["dryRun"]:
@@ -1526,12 +1245,12 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
                                          jobs_of))
 
         if library is not None:
-            _write(os.path.join(status_dir, DOWNLOADS_DONE), "")
+            librarycopy._write(os.path.join(status_dir, librarycopy.DOWNLOADS_DONE), "")
             if library.is_alive():
                 log("Downloads over - finishing the library copy of the last feeds")
             workerpool.join_all([library])
 
-        return _report(state, ingest, started, feed_count)
+        return report._report(state, ingest, started, feed_count)
     finally:
         ramscratch.run_exit_cleanup()
 
@@ -1539,321 +1258,6 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
 def _lane_worker(state, lane_tables, tables, profiles, jobs_of) -> None:
     safety.trap_worker_abort()
     state.run_lane(lane_tables, tables, profiles, jobs_of)
-
-
-def _announce_ffmpeg(state) -> None:
-    """Which ffmpeg the downloads mux through, and whether yt-dlp was told.
-
-    The build is yt-dlp's as much as this script's and the two find one by
-    different rules, so the summary says whether they were made to agree.
-    """
-    binary = ffmpegselect.selected_ffmpeg()
-    if not binary:
-        log("ffmpeg: none found - yt-dlp will look for its own")
-        return
-    version = ffmpegselect.ffmpeg_version(binary) or "version not reported"
-    if state.ffmpeg_location:
-        log("ffmpeg: %s (%s), handed to yt-dlp" % (binary, version))
-    else:
-        # No directory to name, so yt-dlp is left to the PATH search - which
-        # this run has already pointed at the pair it chose.
-        log("ffmpeg: %s (%s), reached by yt-dlp through PATH"
-            % (binary, version))
-
-
-def _announce(state, tables, feed_count, ingest, native_output) -> None:
-    log("yt-dlp: %s (%s call style)" % (" ".join(state.ytdlp_command),
-                                        state.platform))
-    _announce_ffmpeg(state)
-    log("Output: " + native_output)
-    log("Archive: " + state.native_archive)
-    if ingest:
-        for kind in ingest["kinds"]:
-            log("Staging %s: %s (convert-audio %s)"
-                % (kind, ingest["staging"][kind], ingest["args"][kind]))
-        for kind in ingest["carried"]:
-            log("Also converting %s, left full by an earlier run: %s"
-                % (kind, ingest["staging"][kind]))
-        if ingest["kinds"] or ingest["carried"]:
-            log("Library built in: " + ingest["root"])
-        if state.options.get("aiChapters"):
-            log("Chapters for the episodes with none; YouTube transcripts in "
-                "%s, else en" % ",".join(state.spoken))
-            if state.options.get("instructions"):
-                log("Chapter instructions: " + state.options["instructions"])
-            if aipodcastads.enabled():
-                mode = ("cut out (%s=on)" % aipodcastads.CUT_VARIABLE
-                        if aipodcastads.cut_enabled()
-                        else "marked as skippable chapters")
-                log("RSS/site podcast ad reads: " + mode)
-        if ingest["notIngested"]:
-            log("Not converted, downloaded straight to %s: %s"
-                % (native_output, " ".join(ingest["notIngested"])))
-    if runcontext.get("PODCAST_DATE_AFTER", None):
-        log("Only uploads after " + runcontext.get("PODCAST_DATE_AFTER"))
-    if runcontext.get("PODCAST_DATE_BEFORE", None):
-        log("Only uploads before " + runcontext.get("PODCAST_DATE_BEFORE"))
-    log("%d table(s), %d feed(s) in all" % (len(tables), feed_count))
-
-
-def _report(state, ingest, started, feed_count) -> int:
-    """What happened, read back from the scratch rather than from variables: a
-    lane and a parallel table's feeds are separate processes, and one file per
-    counted thing is what makes the count the same whether the run forked."""
-    options = state.options
-    selected = state.counters.count("feedIndex")
-    skipped_inactive = state.counters.count("skip.inactive")
-    skipped_unmatched = state.counters.count("skip.unmatched")
-
-    failed, blocked = 0, 0
-    failed_feeds, blocked_providers, ingest_failures = [], [], []
-    if not options["dryRun"]:
-        for name in sorted(os.listdir(state.status_dir), key=os.fsencode):
-            if name.endswith((".name", ".part")) or not name.isdigit():
-                continue
-            path = os.path.join(state.status_dir, name)
-            try:
-                with open(path) as handle:
-                    status = handle.read().strip()
-            except OSError:
-                status = "1"
-            if status == "0":
-                continue
-            if status == "blocked":
-                blocked += 1
-                continue
-            failed += 1
-            feed_name = "?"
-            name_file = os.path.join(state.status_dir, name + ".name")
-            if os.path.isfile(name_file):
-                with open(name_file) as handle:
-                    feed_name = handle.read().strip() or "?"
-            failed_feeds.append(feed_name)
-        for entry in sorted(os.listdir(state.status_dir), key=os.fsencode):
-            if entry.startswith("blocked."):
-                blocked_providers.append(entry[len("blocked."):])
-            elif entry.startswith(LIBRARY_FAILED):
-                with open(os.path.join(state.status_dir, entry),
-                          encoding="utf-8") as handle:
-                    ingest_failures += handle.read().splitlines()
-
-    if options["dryRun"]:
-        if ingest:
-            # The two calls each staging folder would end up in as well: they
-            # are the rest of what -i does, and a dry run that showed only the
-            # downloads would answer half the question.
-            for kind in ingest["kinds"] + ingest["carried"]:
-                print(podcastfeeds.render_call(
-                    ["clean-folder-structure", ingest["staging"][kind]],
-                    state.platform))
-                print(podcastfeeds.render_call(
-                    ["convert-audio"]
-                    + ingest["args"][kind].split() + ingest.get("prompt", [])
-                    + [ingest["staging"][kind], ingest["root"]],
-                    state.platform))
-        log("Dry run: %d call(s) printed for %s, nothing was downloaded"
-            % (selected, state.platform))
-        _skips(skipped_inactive, skipped_unmatched, options["match"])
-        return 0
-
-    interrupted = safety.abort_requested()
-    if interrupted:
-        log("Interrupted: %d feed(s) started, %d failed, the rest was not "
-            "begun" % (selected, failed))
-    elif blocked_providers:
-        log("Stopped: %d feed(s) started, %d failed, %d cut short by a provider"
-            % (selected, failed, blocked))
-    else:
-        log("Done: %d feed(s) fetched, %d failed" % (selected, failed))
-
-    # What the run actually produced, which the feed count cannot say: sixty
-    # feeds all up to date and sixty with a new episode take the same line above
-    # and a very different amount of time and disk.
-    elapsed = int(time.time() - started)
-    if state.native_manifest_dir:
-        files, byte_count = podcastfeeds.podcast_download_stats(
-            state.manifest_dir)
-        rate = ""
-        if elapsed > 0 and byte_count > 0:
-            rate = " at %s/s" % fmt_bytes(byte_count // elapsed)
-        if files:
-            log("Downloaded %d file(s), %s, in %s%s"
-                % (files, fmt_bytes(byte_count), fmt_hms(elapsed), rate))
-        else:
-            # Every feed up to date - the ordinary night - rather than a
-            # "0 file(s), 0 B" that reads like something went wrong.
-            log("Nothing new downloaded, ran for " + fmt_hms(elapsed))
-    else:
-        log("Ran for " + fmt_hms(elapsed))
-
-    if options["cleanUp"]:
-        _tidy_up(state)
-
-    if ingest and not interrupted:
-        # The pass over every staging folder tries again what a batch during
-        # the downloads failed at, so its answer is the one that stands.
-        ingest_failures = _build_library(state, ingest)
-    elif ingest and (ingest["kinds"] or ingest["carried"]):
-        # An interrupted run is a run the user stopped. Starting an hour of
-        # encoding at that moment is the opposite of what was asked.
-        log("Interrupted before the library copy was finished - the downloads "
-            "are in %s/Staging, -i again ingests them" % ingest["base"])
-
-    if not interrupted:
-        _process_non_ingested_ad_reads(state)
-
-    if state.status_dir:
-        ad_spans, ad_tally = modelmeter.gathered(
-            os.path.join(state.status_dir, AD_READS_METER))
-        if ad_tally.requests:
-            log(modelmeter.rate_line(aipodcastads.PURPOSE, ad_spans.seconds,
-                                     ad_tally))
-
-    _skips(skipped_inactive, skipped_unmatched, options["match"])
-
-    # Said again, last, because the first time was an hour of output ago and a
-    # run that stopped early has to end by saying why.
-    if blocked_providers:
-        sys.stderr.write("\n")
-        for provider in blocked_providers:
-            podcastfeeds.podcast_bot_block_warning(provider)
-
-    if failed:
-        sys.stderr.write("\n%d feed(s) failed:\n" % failed)
-        for name in failed_feeds:
-            sys.stderr.write("  %s\n" % name)
-        return 1
-    if ingest_failures:
-        sys.stderr.write("\n%d step(s) of the library copy (-i) failed:\n"
-                         % len(ingest_failures))
-        for name in ingest_failures:
-            sys.stderr.write("  %s\n" % name)
-        return 1
-    if interrupted:
-        return safety.INTERRUPTED_EXIT_STATUS
-    # A run cut short by a provider did not do what it was asked to do, so it
-    # does not get to report success - a nightly cron that only looks at the
-    # status would otherwise never learn that half the library stopped arriving.
-    return workerpool.exit_status(1 if blocked_providers else 0)
-
-
-def _skips(inactive: int, unmatched: int, match: str) -> None:
-    if inactive > 0:
-        log("Skipped %d inactive feed(s) (-a includes them)" % inactive)
-    if unmatched > 0:
-        log('Skipped %d feed(s) not matching "%s"' % (unmatched, match))
-
-
-def _tidy_up(state) -> None:
-    """Driven by the MANIFESTS, so it touches the episodes this run produced
-    and nothing else in a library of forty thousand files. Deliberately after
-    the figures above: those are about what came off the network, and this is
-    about to remux some of it and delete files alongside."""
-    files = sidecars = remuxed = 0
-    if state.native_manifest_dir:
-        for name in sorted(os.listdir(state.manifest_dir), key=os.fsencode):
-            manifest = os.path.join(state.manifest_dir, name)
-            if not os.path.isfile(manifest):
-                continue
-            # A feed the library copy tidied during the run, before it
-            # renamed its episodes: counted, and not looked for again.
-            tidied = os.path.join(state.status_dir, TIDIED + name)
-            if os.path.isfile(tidied):
-                with open(tidied, encoding="utf-8") as handle:
-                    figures = [int(figure) for figure in handle.read().split()]
-                files += figures[0]
-                remuxed += figures[1]
-                sidecars += figures[2]
-                continue
-            with open(manifest, encoding="utf-8",
-                      errors="surrogateescape") as handle:
-                for episode in handle:
-                    episode = episode.rstrip("\n").rstrip("\r")
-                    if not episode:
-                        continue
-                    # (where it ended up, sidecars removed, WAS it remuxed) -
-                    # the third is a flag, so the run's total counts the files
-                    # that were remuxed rather than summing a count.
-                    _where, these_sidecars, was_remuxed = \
-                        downloadcleanup.clean_downloaded_file(episode)
-                    files += 1
-                    sidecars += these_sidecars
-                    remuxed += 1 if was_remuxed else 0
-    else:
-        log("The tidy-up has no manifest to work from, so only the leftovers "
-            "of interrupted")
-        log("downloads and the empty folders are cleaned up.")
-
-    swept = downloadcleanup.sweep_partial_downloads(state.options["outputPath"])
-    pruned = downloadcleanup.prune_empty_folders(state.options["outputPath"])
-    log(tidy_summary(files, remuxed, sidecars, swept, pruned))
-
-
-def tidy_summary(files: int, remuxed: int, sidecars: int, swept: int,
-                 pruned: int) -> str:
-    """What the tidy-up did, in the figures that are not nought.
-
-    An audio run never remuxes anything and most nights leave no interrupted
-    download behind, so a sentence carrying every figure would mostly be a row
-    of zeroes about work there was no call for.
-    """
-    done = []
-    if remuxed:
-        done.append("%d remuxed into Matroska" % remuxed)
-    if sidecars:
-        done.append("%d sidecar(s) removed" % sidecars)
-    if swept:
-        done.append("%d interrupted download(s) swept" % swept)
-    if pruned:
-        done.append("%d empty folder(s) removed" % pruned)
-    line = "Tidied %d episode(s)" % files
-    return line + (": " + ", ".join(done) if done else ", nothing to remove")
-
-
-def _build_library(state, ingest):
-    """The library copy, last and after the tidy-up: with -c the sidecars are
-    gone by now, so the thumbnail that was embedded is not copied into the
-    library beside the episode it is already inside.
-
-    A staging FOLDER rather than the manifests, unlike the tidy-up: the two
-    scripts this delegates to consider the names of a file's siblings and skip
-    the outputs that are already up to date, and handing them only this run's
-    new episodes would break both.
-    """
-    failures, ingested = [], 0
-    for kind in ingest["kinds"] + ingest["carried"]:
-        if safety.abort_requested():
-            break
-        staging = ingest["staging"][kind]
-        # Nothing downloaded into it yet - the first run of a table whose every
-        # feed was up to date, not a fault.
-        if not os.path.isdir(staging) or not _holds_a_file(staging):
-            continue
-        ingested += 1
-        log("Cleaning the names in " + staging)
-        if commands.run_command("clean-folder-structure", [staging],
-                                script_dir=state.script_dir).returncode != 0:
-            failures.append(kind + " names")
-        log("Converting %s into %s (%s)" % (staging, ingest["root"],
-                                            ingest["args"][kind]))
-        profile = _kind_profile(ingest, kind)
-        check_ads = aipodcastads.enabled() and aipodcastads.eligible_profile(profile)
-        before_ads = _snapshot_files([ingest["root"]]) if check_ads else {}
-        if commands.run_command(
-                "convert-audio",
-                ingest["args"][kind].split() + ingest.get("prompt", [])
-                + [staging, ingest["root"]],
-                script_dir=state.script_dir).returncode != 0:
-            failures.append(kind + " audio")
-        elif check_ads and not safety.abort_requested():
-            _process_ad_reads_for_files(
-                state, _new_or_changed(before_ads, [ingest["root"]]), profile)
-    if failures:
-        log("The library copy did not finish: " + " ".join(failures))
-    elif ingested > 0:
-        log("Library copy up to date in %s; the downloads are kept in %s/Staging"
-            % (ingest["root"], ingest["base"]))
-    return failures
 
 
 def cli(argv: list | None = None) -> int:

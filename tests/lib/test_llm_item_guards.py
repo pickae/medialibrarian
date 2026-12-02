@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from medialib.cli import convert_audio, convert_comics, ingest_books, ytdlp
+from medialib.cli import convert_audio, convert_comics, ingest_books, ytdlp_library
 from medialib.lib import comicpdf, llmclient, llmroster, runcontext
 
 pytestmark = pytest.mark.fs
@@ -112,14 +112,14 @@ class TestYtdlpAdReads:
             if path.endswith("one.m4a"):
                 raise RuntimeError("the transcript would not parse")
 
-        monkeypatch.setattr(ytdlp.aipodcastads, "enabled", lambda: True)
-        monkeypatch.setattr(ytdlp.aipodcastads, "eligible_profile", lambda _p: True)
-        monkeypatch.setattr(ytdlp.aipodcastads, "process_episode", process)
+        monkeypatch.setattr(ytdlp_library.aipodcastads, "enabled", lambda: True)
+        monkeypatch.setattr(ytdlp_library.aipodcastads, "eligible_profile", lambda _p: True)
+        monkeypatch.setattr(ytdlp_library.aipodcastads, "process_episode", process)
         state = types.SimpleNamespace(status_dir=str(tmp_path))
-        ytdlp._process_ad_reads_for_files(state, [str(first), str(second)],
-                                          "rssAudio")
+        ytdlp_library._process_ad_reads_for_files(state, [str(first), str(second)],
+                                                  "rssAudio")
         assert asked == ["one.m4a", "two.m4a"]
-        assert ytdlp._ad_checked_set(str(tmp_path)) == {str(second)}
+        assert ytdlp_library._ad_checked_set(str(tmp_path)) == {str(second)}
 
 
 class TestHoldingForARun:

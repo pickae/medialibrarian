@@ -151,3 +151,36 @@ def test_a_switch_is_on_unless_it_says_off(monkeypatch, given, on):
     else:
         monkeypatch.setenv("someSwitch", given)
     assert settings.switched_on("someSwitch") is on
+
+
+@pytest.fixture
+def shipped_number(monkeypatch):
+    """A number setting whose shipped default is 5, unset in the
+    environment, and never warned about yet."""
+    monkeypatch.setattr(settings, "shipped", lambda: {"someNumber": "5"})
+    monkeypatch.setattr(settings, "_NOT_NUMBERS", set())
+    monkeypatch.delenv("someNumber", raising=False)
+
+
+@pytest.mark.parametrize("given, found", [
+    (None, 5.0), ("", 5.0), ("12", 12.0), (" 0.5 ", 0.5), ("0", 0.0),
+])
+def test_a_number_is_the_one_given_or_the_shipped_one(
+        shipped_number, monkeypatch, given, found):
+    if given is not None:
+        monkeypatch.setenv("someNumber", given)
+    assert settings.number("someNumber") == found
+
+
+@pytest.mark.parametrize("given", ["twelve", "-1", "nan", "inf"])
+def test_what_is_no_number_is_warned_about_once_and_the_default_used(
+        shipped_number, monkeypatch, capsys, given):
+    monkeypatch.setenv("someNumber", given)
+    assert settings.number("someNumber") == 5.0
+    assert settings.number("someNumber") == 5.0
+    assert capsys.readouterr().err.count("someNumber setting is no number") == 1
+
+
+def test_a_number_below_the_least_it_may_be_is_none(shipped_number, monkeypatch):
+    monkeypatch.setenv("someNumber", "0")
+    assert settings.number("someNumber", least=1.0) == 5.0

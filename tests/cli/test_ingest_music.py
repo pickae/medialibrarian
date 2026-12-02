@@ -805,7 +805,7 @@ class TestTheKeptCoversAreCopiedAsTheyAre:
         download = tmp_path / "download"
         (download / "Album").mkdir(parents=True)
         source = download / "Album" / "cover.jpg"
-        source.write_bytes(b"\0" * (im.COVER_MIN_BYTES + 1))
+        source.write_bytes(b"\0" * (im.cover_min_bytes() + 1))
         return source, str(download), str(tmp_path / "library")
 
     def _run(self, big_cover, keep_parts):

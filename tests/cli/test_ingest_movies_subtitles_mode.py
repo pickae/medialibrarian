@@ -13,6 +13,7 @@ import io
 
 import pytest
 
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
 
 pytestmark = pytest.mark.fs
@@ -49,11 +50,14 @@ def stubbed(monkeypatch, tmp_path):
     monkeypatch.setattr(run.subtitleads, "available", lambda: True)
     logs: list = []
     monkeypatch.setattr(run, "log", logs.append)
+    monkeypatch.setattr(phasemodes, "log", logs.append)
 
-    for name in ("cleanup", "mkv_mux", "movies_into_subfolders",
-                 "extras_into_subfolders", "update_tags", "rename_folders",
-                 "rename_movies", "conform_movie_names"):
-        monkeypatch.setattr(run.rules, name, _never)
+    for name in ("cleanup", "movies_into_subfolders",
+                 "extras_into_subfolders", "rename_folders", "rename_movies",
+                 "conform_movie_names"):
+        monkeypatch.setattr(run.layoutphase, name, _never)
+    for name in ("mkv_mux", "update_tags"):
+        monkeypatch.setattr(run.muxphase, name, _never)
     for name in ("move_subs", "rename_subs"):
         monkeypatch.setattr(run.subtitlefiles, name, _never)
     monkeypatch.setattr(run.tmdblookup, "tag_plex_ids", _never)
@@ -128,7 +132,7 @@ class TestThePhaseRunsAndNothingElse:
         first, second = stubbed["dones"]
         assert first is second
         assert first.path == str(tmp_path / "script" / "logs"
-                                 / run.SUBTITLES_DONE)
+                                 / phasemodes.SUBTITLES_DONE)
 
     def test_pipx_is_asked_for_only_when_there_is_a_download(self, stubbed,
                                                              tmp_path):

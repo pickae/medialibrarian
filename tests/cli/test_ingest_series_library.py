@@ -134,7 +134,7 @@ class TestTheCommentaryNames:
 
     def test_a_shows_episodes_are_named_together(self, monkeypatch):
         seen = {}
-        monkeypatch.setattr(run.movierun, "_commentary_names_in",
+        monkeypatch.setattr(run.commentarynaming, "_commentary_names_in",
                             lambda *_a, **kwargs: seen.update(kwargs))
         run._names_in(None, "/library", "Shows", False, "/script", None)
         assert seen["by_show"] is True

@@ -9,6 +9,7 @@ failed sync and answer by discarding a subtitle that was perfectly good.
 
 import pytest
 
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run_module
 from medialib.lib import tmdblookup
 from medialib.lib import whisper as whisper_lib
@@ -119,11 +120,14 @@ def ingested(monkeypatch):
     call sites were handed."""
     def run(quality="yes", subtitle_work=True):
         seen = {}
-        for name in ("cleanup", "mkv_mux", "movies_into_subfolders",
-                     "extras_into_subfolders", "update_tags"):
-            monkeypatch.setattr(run_module.rules, name, lambda *a, **k: None)
+        for name in ("cleanup", "movies_into_subfolders",
+                     "extras_into_subfolders"):
+            monkeypatch.setattr(run_module.layoutphase, name,
+                                lambda *a, **k: None)
+        for name in ("mkv_mux", "update_tags"):
+            monkeypatch.setattr(run_module.muxphase, name, lambda *a, **k: None)
         for name in ("rename_folders", "rename_movies"):
-            monkeypatch.setattr(run_module.rules, name, lambda *a, **k: 0)
+            monkeypatch.setattr(run_module.layoutphase, name, lambda *a, **k: 0)
         monkeypatch.setattr(run_module.safety, "lower_case_extensions",
                             lambda *a, **k: None)
         for name in ("move_subs", "rename_subs"):
@@ -174,7 +178,7 @@ def test_a_full_ingest_never_asks_for_the_imdb_lists(ingested, monkeypatch):
     """They are the tagging pass's: a full ingest is pointed at a download,
     and fetching most of a gigabyte to name it is not what it is for."""
     prepared = []
-    monkeypatch.setattr(run_module.imdbdata, "prepare",
+    monkeypatch.setattr(phasemodes.imdbdata, "prepare",
                         lambda *arguments: prepared.append(arguments) or "db")
     ingested()
     assert prepared == []

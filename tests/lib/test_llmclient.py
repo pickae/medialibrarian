@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from medialib.lib import llmclient
+from medialib.lib import llmclient, llmproviders, llmrequest
 
 pytestmark = pytest.mark.pure
 
@@ -131,7 +131,7 @@ class TestLocalOrHosted:
                 flying[0] -= 1
             return "x", None
 
-        monkeypatch.setattr(llmclient, "_post_openai", post)
+        monkeypatch.setattr(llmproviders, "_post_openai", post)
         llm = llmclient.Llm("openai", "http://x/v1", "m", jobs=jobs)
         with ThreadPoolExecutor(max_workers=6) as pool:
             assert list(pool.map(lambda _: llm.ask("s", "u"), range(6))) == ["x"] * 6
@@ -166,7 +166,7 @@ class TestTheRequest:
             return subprocess.CompletedProcess(argv, seen.get("rc", 0),
                                                stdout.encode(), b"refused")
 
-        monkeypatch.setattr(llmclient.subprocess, "run", answer)
+        monkeypatch.setattr(llmproviders.subprocess, "run", answer)
         monkeypatch.setattr(llmclient, "RETRY_WAIT_SECONDS", 0)
         return seen
 
@@ -205,10 +205,10 @@ class TestTheRequest:
     def test_the_limit_is_what_the_window_leaves_up_to_a_ceiling(self, curl):
         llm = llmclient.from_environment(dict(_LOCAL, llmContext="1000000"))
         llm.ask("s", "x" * 30000)
-        assert curl["body"]["max_tokens"] == llmclient.MAX_OUTPUT_TOKENS
+        assert curl["body"]["max_tokens"] == llmproviders.MAX_OUTPUT_TOKENS
         llm = llmclient.from_environment(dict(_LOCAL, llmContext="20000"))
         llm.ask("s", "x" * 60000)
-        assert curl["body"]["max_tokens"] == llmclient.MIN_OUTPUT_TOKENS
+        assert curl["body"]["max_tokens"] == llmproviders.MIN_OUTPUT_TOKENS
 
     def test_a_refused_limit_name_moves_on_to_the_next_and_stays_there(
             self, curl, monkeypatch):
@@ -218,7 +218,7 @@ class TestTheRequest:
                          json.dumps({"error": {"message":
                          "Unrecognized request argument: max_completion_tokens"}})
                          + "\n400"])
-        original = llmclient.subprocess.run
+        original = llmproviders.subprocess.run
 
         def answer(argv, input, capture_output):
             curl.pop("stdout", None)
@@ -229,7 +229,7 @@ class TestTheRequest:
             bodies.append(dict(curl["body"]))
             return done
 
-        monkeypatch.setattr(llmclient.subprocess, "run", answer)
+        monkeypatch.setattr(llmproviders.subprocess, "run", answer)
         llm = llmclient.from_environment(_LOCAL)
         assert llm.ask("s", "u") == '{"ok": true}'
         assert ["max_tokens" in b for b in bodies] == [True, False, False]
@@ -255,27 +255,27 @@ class TestTheRequest:
 
     def test_a_curl_failure_is_retried_then_reported(self, curl, monkeypatch):
         calls = []
-        original = llmclient._ask_openai
+        original = llmproviders._ask_openai
 
         def counted(*args):
             calls.append(1)
             return original(*args)
 
-        monkeypatch.setattr(llmclient, "_ask_openai", counted)
+        monkeypatch.setattr(llmproviders, "_ask_openai", counted)
         curl["rc"] = 28
         with pytest.raises(llmclient.LlmError, match="refused"):
             llmclient.from_environment(_LOCAL).ask("s", "u")
-        assert len(calls) == llmclient.RETRIES + 1
+        assert len(calls) == llmclient.retry_count() + 1
 
     def _counted(self, monkeypatch) -> list:
         calls: list = []
-        original = llmclient._ask_openai
+        original = llmproviders._ask_openai
 
         def counted(*args):
             calls.append(1)
             return original(*args)
 
-        monkeypatch.setattr(llmclient, "_ask_openai", counted)
+        monkeypatch.setattr(llmproviders, "_ask_openai", counted)
         return calls
 
     def test_a_refused_connection_is_not_sent_again(self, curl, monkeypatch):
@@ -295,7 +295,7 @@ class TestTheRequest:
 
     def _queue_full(self, monkeypatch, times: int) -> list:
         calls: list = []
-        original = llmclient._ask_openai
+        original = llmproviders._ask_openai
 
         def full_then_answered(*args, **kwargs):
             calls.append(1)
@@ -303,7 +303,7 @@ class TestTheRequest:
                 raise llmclient._QueueFullError("429: queue is full")
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(llmclient, "_ask_openai", full_then_answered)
+        monkeypatch.setattr(llmproviders, "_ask_openai", full_then_answered)
         return calls
 
     def test_a_full_queue_is_waited_out_where_the_caller_would_wait(
@@ -342,7 +342,7 @@ class TestTheRequest:
         with pytest.raises(llmclient.LlmError, match="429"):
             llmclient.Llm(api="openai", url="https://api.example.com/v1",
                           model="m", local=False).ask("s", "u")
-        assert len(calls) == llmclient.RETRIES + 1
+        assert len(calls) == llmclient.retry_count() + 1
 
     def test_a_request_is_given_what_is_left_of_the_time_limit(self, curl):
         with llmclient.time_limit(42):
@@ -350,7 +350,7 @@ class TestTheRequest:
         assert "max-time = 4" in curl["config"]
         assert "max-time = 41" in curl["config"] or "max-time = 42" in curl["config"]
         llmclient.from_environment(_LOCAL).ask("s", "u")
-        assert "max-time = %d" % llmclient.REQUEST_SECONDS in curl["config"]
+        assert "max-time = %d" % llmrequest.request_seconds() in curl["config"]
 
     def test_nothing_is_sent_once_the_time_limit_is_spent(
             self, curl, monkeypatch):
@@ -386,7 +386,7 @@ class TestTimeLimit:
     def test_zero_is_no_limit(self):
         with llmclient.time_limit(0):
             assert llmclient._deadline() is None
-            assert llmclient._request_seconds() == llmclient.REQUEST_SECONDS
+            assert llmrequest._request_seconds() == llmrequest.request_seconds()
 
 
 @pytest.mark.skipif(not llmclient._CAN_LOCK, reason="no fcntl on this platform")
@@ -447,7 +447,7 @@ class TestOptions:
             seen["options"] = llm.options
             return "x", None
 
-        monkeypatch.setattr(llmclient, "_post_openai", post)
+        monkeypatch.setattr(llmproviders, "_post_openai", post)
         llm = llmclient.from_environment(dict(
             _LOCAL, llmOptions='{"reasoning_effort": "none"}'))
         llm.ask("s", "u")
@@ -607,7 +607,7 @@ class TestSeeingPictures:
                                          stdout=reply.encode("utf-8"),
                                          stderr=b"")
 
-        monkeypatch.setattr(llmclient.subprocess, "run", fake_run)
+        monkeypatch.setattr(llmproviders.subprocess, "run", fake_run)
         llm = self._llm(llmUrl="http://localhost:8082/v1", llmModel="vision-12b",
                         llmOptions='{"top_k": 1}')
         tally = llmclient.Tally()
@@ -773,7 +773,7 @@ class TestALocalRequestIsNoted:
         seen = []
         monkeypatch.setattr(modelserver, "note_request",
                             lambda url, model: seen.append((url, model)))
-        monkeypatch.setattr(llmclient, "_ask_openai",
+        monkeypatch.setattr(llmproviders, "_ask_openai",
                             lambda *args, **kwargs: ("ok", 1))
         llm.ask("s", "p")
         return seen
