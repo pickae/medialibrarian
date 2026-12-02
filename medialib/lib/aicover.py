@@ -669,7 +669,7 @@ def series_prompt(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
     tried = onlinecover.providers_for(subject.content)
     listed = []
     for number, ((source, episode_subject, _tags), clean) in enumerate(
-            zip(episodes, cleaned), 1):
+            zip(episodes, cleaned, strict=True), 1):
         name = os.path.basename(source)
         title = (clean.get("title", "") or episode_subject.episode
                  or episode_subject.title

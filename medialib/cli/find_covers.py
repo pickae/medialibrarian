@@ -33,9 +33,10 @@ episodes are looked for together: each for its own image, which is embedded
 matching the show, or a model saying so - which is written once as the
 folder's folder.jpg (or .png), never embedded. The catalogues are asked
 episode by episode; what they find nothing for is asked of the model in one
-search for the whole series, since the same show pages serve every episode. That folder image is not the
-episode's own cover, so it neither stops an episode being looked for nor
-counts as one done; it is only not looked for again once there.
+search for the whole series, since the same show pages serve every episode.
+That folder image is not the episode's own cover, so it neither stops an
+episode being looked for nor counts as one done; it is only not looked for
+again once there.
 
 A cover smaller than -m megapixels is overlooked: the file or album is then
 looked for. What is found is never written when it is smaller than -m
@@ -773,7 +774,7 @@ class Run:
             want_series=want_series)
         if series and want_series:
             self._write_series(relatives[0], folder, series, scratch)
-        for relative, source in zip(relatives, sources):
+        for relative, source in zip(relatives, sources, strict=True):
             image = images.get(source)
             if not image:
                 if series:

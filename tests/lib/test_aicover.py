@@ -462,7 +462,8 @@ class TestSeriesCovers:
         assert len(model.asked) == 1
         system, prompt = model.asked[0]
         assert system == aicover.SERIES_SYSTEM
-        assert "1. 20240101 Part 1.opus - title: Flying in Winter; "                "date: 2024-01-01" in prompt
+        assert ("1. 20240101 Part 1.opus - title: Flying in Winter; "
+                "date: 2024-01-01") in prompt
         assert "2. 20240102 Part 2.opus" in prompt
         assert 'give it under "show"' in prompt
         # The show's image given for episode 1 is not its own; numbers that
@@ -507,7 +508,8 @@ class TestSeriesCovers:
     def test_a_rejected_look_takes_nothing(self, tmp_path):
         (tmp_path / "scratch").mkdir()
         model = _Model(_SERIES, sees=True, look='{"choice": null}')
-        assert self._covers(tmp_path, model, self._episodes(tmp_path))             == ({}, "")
+        assert self._covers(tmp_path, model, self._episodes(tmp_path)) \
+            == ({}, "")
         assert os.listdir(tmp_path / "scratch") == []
 
 

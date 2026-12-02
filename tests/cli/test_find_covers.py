@@ -389,7 +389,8 @@ class TestFound:
         assert sorted(os.listdir(tmp_path / "out/Show")) == [
             "20240105 One.mp3", "20240112 Two.mp3", "folder.png"]
         assert (tmp_path / "out/Show/folder.png").read_bytes() == b"SHOW"
-        assert (tmp_path / "out/Show/20240105 One.mp3").read_bytes()             == b"audio+cover"
+        assert (tmp_path / "out/Show/20240105 One.mp3").read_bytes() \
+            == b"audio+cover"
         assert run.tally.embedded == [first, second]
         assert run.tally.series == ["Show"]
         assert run.tally.beside == []
