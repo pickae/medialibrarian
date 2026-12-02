@@ -1,4 +1,4 @@
-"""Tier D for convert_comics.same_picture: real ImageMagick, real pixels.
+"""Tier D for convert_comics_archive.same_picture: real ImageMagick, real pixels.
 
 tests/cli/test_convert_comics.py settles which copy is kept with the tools
 stubbed. What only the real ones answer is that a lossy export of a picture
@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-from medialib.cli import convert_comics as cc
+from medialib.cli import convert_comics_archive as cca
 from medialib.lib import imagemagick
 
 pytestmark = [
@@ -29,11 +29,11 @@ def _make(path, source):
 def test_a_lossy_export_is_the_same_picture(tmp_path):
     _make(tmp_path / "015.png", "rose:")
     _make(tmp_path / "015.jpg", str(tmp_path / "015.png"))
-    assert cc.same_picture(str(tmp_path / "015.jpg"), str(tmp_path / "015.png"))
+    assert cca.same_picture(str(tmp_path / "015.jpg"), str(tmp_path / "015.png"))
 
 
 def test_a_different_picture_is_not(tmp_path):
     _make(tmp_path / "015.png", "rose:")
     _make(tmp_path / "015.jpg", "logo:")
-    assert not cc.same_picture(str(tmp_path / "015.jpg"),
+    assert not cca.same_picture(str(tmp_path / "015.jpg"),
                                str(tmp_path / "015.png"))

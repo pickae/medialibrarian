@@ -15,6 +15,7 @@ import os
 import pytest
 
 from medialib.cli import convert_audio as ca
+from medialib.cli import convert_audio_plan as plan
 from medialib.lib import clioptions, enums, xheaac
 
 pytestmark = pytest.mark.pure
@@ -392,7 +393,7 @@ class TestSplittingAndTheCodec:
         base = {"codec": "opus", "input_dir": "in", "mono": False,
                 "surround": False, "bitrate": ca.DEFAULT_BITRATE}
         base.update(settings)
-        return ca.Planner(ca.Run(**base), jobs=4)
+        return plan.Planner(ca.Run(**base), jobs=4)
 
     def test_opus_joins_wherever_it_was_cut(self, monkeypatch):
         """No frame to land on and no priming to allow for, so the planner asks
@@ -1415,12 +1416,12 @@ class TestTheQueueOrder:
                     if total < 2:
                         # What the planner writes for a candidate it settled
                         # whole after all: one job, the file itself.
-                        ca._write_jobs(
+                        plan._write_jobs(
                             ca.segments.plan_file_for(str(plans), track),
                             [track])
                         continue
                     length = sizes[track] / float(total)
-                    ca._write_jobs(
+                    plan._write_jobs(
                         ca.segments.plan_file_for(str(plans), track),
                         [ca.UNIT.join([track, str(index), str(total), "0",
                                        "%.9f" % length])
@@ -1554,7 +1555,7 @@ class TestTheChunksOfALongFile:
                 for _track, _index, _total, start, length in fields]
 
     def test_opus_pieces_tile_the_file_exactly(self):
-        tokens = ca.chunk_tokens("a.m4b", [0.0, 87.5, 162.5, 237.5, 300.0],
+        tokens = plan.chunk_tokens("a.m4b", [0.0, 87.5, 162.5, 237.5, 300.0],
                                  0, 0, 0)
         ranges = self._ranges(tokens)
         assert ranges[0][0] == 0.0
@@ -1563,7 +1564,7 @@ class TestTheChunksOfALongFile:
             assert end == pytest.approx(next_start)
 
     def test_each_piece_says_which_of_how_many_it_is(self):
-        tokens = ca.chunk_tokens("a.m4b", [0.0, 100.0, 200.0, 300.0], 0, 0, 0)
+        tokens = plan.chunk_tokens("a.m4b", [0.0, 100.0, 200.0, 300.0], 0, 0, 0)
         assert [token.split(ca.UNIT)[:3] for token in tokens] == [
             ["a.m4b", "0", "3"], ["a.m4b", "1", "3"], ["a.m4b", "2", "3"]]
 
@@ -1573,7 +1574,7 @@ class TestTheChunksOfALongFile:
         sit on whole frames, and the last piece still runs to the end."""
         rate, priming, frame = 44100, 1024, 2048
         offset = priming / rate
-        ranges = self._ranges(ca.chunk_tokens(
+        ranges = self._ranges(plan.chunk_tokens(
             "a.m4b", [0.0, 87.51, 162.49, 237.5, 300.0], rate, priming, frame))
         assert ranges[0][0] == pytest.approx(offset)
         assert ranges[-1][1] == pytest.approx(300.0)
@@ -1585,7 +1586,7 @@ class TestTheChunksOfALongFile:
     def test_cuts_closer_than_the_priming_are_not_cut_at_all(self):
         """A piece of no length cannot be encoded, so the file stays whole
         rather than being joined with a hole in it."""
-        assert ca.chunk_tokens("a.m4b", [0.0, 0.01, 300.0], 44100, 1024,
+        assert plan.chunk_tokens("a.m4b", [0.0, 0.01, 300.0], 44100, 1024,
                                2048) == []
 
 
@@ -1603,7 +1604,7 @@ class TestSeekCopies:
             base = ca.segments.plan_file_for(str(plans), track)
             with open(base + ".meta", "w") as handle:
                 handle.write(str(duration))
-        planner = ca.Planner(ca.Run(input_dir="in", plan_root=str(plans)),
+        planner = plan.Planner(ca.Run(input_dir="in", plan_root=str(plans)),
                              jobs=8)
         pools = []
 
@@ -1840,7 +1841,7 @@ class TestAChunkCandidateAlreadyConverted:
         covers = []
         monkeypatch.setattr(run, "_reapply_sidecar_cover",
                             lambda *args: covers.append(args))
-        return ca.Planner(run, jobs=4), covers
+        return plan.Planner(run, jobs=4), covers
 
     def test_it_is_skipped_and_its_cover_reapplied(self, tmp_path,
                                                    monkeypatch):

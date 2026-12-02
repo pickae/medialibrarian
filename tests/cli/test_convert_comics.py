@@ -15,6 +15,7 @@ import zipfile
 import pytest
 
 from medialib.cli import convert_comics as cc
+from medialib.cli import convert_comics_archive as cca
 
 pytestmark = pytest.mark.fs
 
@@ -65,7 +66,8 @@ exit 0
         # "book.cbz" and "book.pdf" side by side are two different books that
         # would otherwise be unpacked into one folder.
         destination = tmp_path / "work" / "book.cbz"
-        cc.extract(str(archive), str(destination), 2960)
+        cca.extract(str(archive), str(destination), 2960,
+                    threads=cc.PREPARE_THREADS)
         return destination
 
     def test_the_tree_is_fully_flattened(self, book):
@@ -129,7 +131,8 @@ exit 0
         archive = tmp_path / "omnibus.cb7"
         archive.write_text("")
         destination = tmp_path / "work" / "omnibus.cb7"
-        cc.extract(str(archive), str(destination), 2960)
+        cca.extract(str(archive), str(destination), 2960,
+                    threads=cc.PREPARE_THREADS)
         return destination, log
 
     def test_its_pages_are_flattened_into_the_book_folder(self, book):
@@ -181,7 +184,8 @@ exit 0
         archive = tmp_path / "volume.cbr"
         archive.write_bytes(b"Rar!\x1a\x07\x00 rest")
         destination = tmp_path / "work" / "volume.cbr"
-        unpacked = cc.extract(str(archive), str(destination), 2960)
+        unpacked = cca.extract(str(archive), str(destination), 2960,
+                               threads=cc.PREPARE_THREADS)
         return destination, log, unpacked
 
     def test_it_unpacks_cleanly(self, book):
@@ -280,7 +284,7 @@ class TestDropAlternateFormats:
         write("015.jpg", picture="p15")
         write("015.psd", picture="p15")
         write("016.jpg")
-        assert cc.drop_alternate_formats(str(book)) == ["015.psd"]
+        assert cca.drop_alternate_formats(str(book)) == ["015.psd"]
         assert sorted(os.listdir(str(book))) == ["014.jpg", "015.jpg",
                                                  "016.jpg"]
 
@@ -289,13 +293,13 @@ class TestDropAlternateFormats:
         write("01.png")
         write("02.png", picture="p2")
         write("02.jpg", picture="p2")
-        assert cc.drop_alternate_formats(str(book)) == ["02.jpg"]
+        assert cca.drop_alternate_formats(str(book)) == ["02.jpg"]
 
     def test_two_different_pictures_under_one_name_are_both_kept(self, pages):
         book, write = pages
         write("015.jpg", picture="p15")
         write("015.psd", picture="a different page")
-        assert cc.drop_alternate_formats(str(book)) == []
+        assert cca.drop_alternate_formats(str(book)) == []
         assert len(os.listdir(str(book))) == 2
 
     def test_a_different_size_is_a_different_page_uncompared(self, pages,
@@ -303,14 +307,14 @@ class TestDropAlternateFormats:
         book, write = pages
         write("015.jpg", picture="p15")
         write("015.psd", size="1280 1736", picture="p15")
-        assert cc.drop_alternate_formats(str(book)) == []
+        assert cca.drop_alternate_formats(str(book)) == []
         assert not (stub_bin / "compare.log").exists()
 
     def test_a_page_that_cannot_be_measured_is_kept(self, pages):
         book, write = pages
         write("015.jpg", picture="p15")
         write("015.psd", size="fail", picture="p15")
-        assert cc.drop_alternate_formats(str(book)) == []
+        assert cca.drop_alternate_formats(str(book)) == []
 
     @pytest.mark.parametrize("answer", [
         # compare's own "failed" status, with the metric it would print had
@@ -327,7 +331,7 @@ class TestDropAlternateFormats:
         write("015.jpg", picture="p15")
         write("015.psd", picture="p15")
         _stub(str(stub_bin), "compare", answer + "\n")
-        assert cc.drop_alternate_formats(str(book)) == []
+        assert cca.drop_alternate_formats(str(book)) == []
         assert sorted(os.listdir(str(book))) == ["015.jpg", "015.psd"]
 
     def test_each_page_is_read_by_the_coder_its_name_implies(self, pages,
@@ -337,7 +341,7 @@ class TestDropAlternateFormats:
         book, write = pages
         write("015.jpg", picture="p15")
         write("015.psd", picture="p15")
-        cc.drop_alternate_formats(str(book))
+        cca.drop_alternate_formats(str(book))
         [line] = (stub_bin / "compare.log").read_text().splitlines()
         assert "jpeg:%s[0]" % (book / "015.jpg") in line.split()
         assert "psd:%s[0]" % (book / "015.psd") in line.split()
@@ -347,7 +351,7 @@ class TestDropAlternateFormats:
         book, write = pages
         write("01.jpg")
         write("02.jpg")
-        assert cc.drop_alternate_formats(str(book)) == []
+        assert cca.drop_alternate_formats(str(book)) == []
         assert not (stub_bin / "compare.log").exists()
 
 
@@ -578,12 +582,13 @@ class TestTheDroppedDuplicatesAreSaidOncePerBook:
         with zipfile.ZipFile(str(archive), "w") as packed:
             packed.writestr("01.jpg", "x")
         logged = []
-        monkeypatch.setattr(cc, "log", logged.append)
+        monkeypatch.setattr(cca, "log", logged.append)
 
         def run(dropped):
-            monkeypatch.setattr(cc, "drop_alternate_formats",
+            monkeypatch.setattr(cca, "drop_alternate_formats",
                                 lambda _folder: dropped)
-            cc.extract(str(archive), str(tmp_path / "work" / "book.cbz"), 2960)
+            cca.extract(str(archive), str(tmp_path / "work" / "book.cbz"), 2960,
+                        threads=cc.PREPARE_THREADS)
             return logged
         return run
 
@@ -607,7 +612,8 @@ class TestACbzIsUnpackedInThreads:
             for n in range(20):
                 packed.writestr("Book/%02d.jpg" % n, "page %d" % n)
         destination = tmp_path / "pages"
-        assert cc.extract(str(archive), str(destination), 2960) is None
+        assert cca.extract(str(archive), str(destination), 2960,
+                           threads=cc.PREPARE_THREADS) is None
         assert sorted(os.listdir(destination)) == [
             "%02d.jpg" % n for n in range(20)]
 
@@ -628,7 +634,8 @@ class TestACbzIsUnpackedInThreads:
             for n in range(20):
                 packed.writestr("Book/%02d.jpg" % n, "page %d" % n)
         destination = tmp_path / "pages"
-        assert cc.extract(str(archive), str(destination), 2960) is None
+        assert cca.extract(str(archive), str(destination), 2960,
+                           threads=cc.PREPARE_THREADS) is None
         assert sorted(os.listdir(destination)) == [
             "%02d.jpg" % n for n in range(20)]
 
@@ -640,7 +647,8 @@ class TestACbzIsUnpackedInThreads:
             link.external_attr = (stat.S_IFLNK | 0o777) << 16
             packed.writestr(link, "/etc/passwd")
         destination = tmp_path / "pages"
-        assert cc._unzip_in_threads(str(archive), str(destination))
+        assert cca._unzip_in_threads(str(archive), str(destination),
+                                     threads=cc.PREPARE_THREADS)
         assert os.listdir(destination) == ["01.jpg"]
 
     def test_a_damaged_member_goes_to_unzip_from_an_empty_folder(
@@ -652,7 +660,8 @@ class TestACbzIsUnpackedInThreads:
         data = archive.read_bytes()
         archive.write_bytes(data.replace(b"second page", b"second PAGE"))
         destination = tmp_path / "pages"
-        assert not cc._unzip_in_threads(str(archive), str(destination))
+        assert not cca._unzip_in_threads(str(archive), str(destination),
+                                         threads=cc.PREPARE_THREADS)
         assert os.listdir(destination) == []
 
 
@@ -666,7 +675,8 @@ class TestAnArchiveThatWouldNotUnpack:
         monkeypatch.setattr(cc.toolcapture, "run", lambda *a, **k: failed)
         book = tmp_path / "book.cbz"
         book.write_bytes(b"not a zip")
-        assert cc.extract(str(book), str(tmp_path / "pages"), 2960) is failed
+        assert cca.extract(str(book), str(tmp_path / "pages"), 2960,
+                           threads=cc.PREPARE_THREADS) is failed
 
 
 class TestAnArchiveThatUnpackedOnlyInPart:
@@ -689,7 +699,8 @@ class TestAnArchiveThatUnpackedOnlyInPart:
         counters.mkdir()
 
         def run(status):
-            def extract(_source, destination, _max_res, source=""):
+            def extract(_source, destination, _max_res, source="",
+                        threads=0):
                 os.makedirs(destination)
                 with open(os.path.join(destination, "01.jpg"), "wb") as page:
                     page.write(b"x")
@@ -738,22 +749,22 @@ class TestTheContainerIsWhatItsBytesSay:
     since every reader opens either."""
 
     def test_a_zip_called_cbr_is_a_zip(self, tmp_path):
-        assert cc.comic_container(str(_zip_named(tmp_path / "b.cbr"))) == "zip"
+        assert cca.comic_container(str(_zip_named(tmp_path / "b.cbr"))) == "zip"
 
     def test_a_rar_called_cbz_is_a_rar(self, tmp_path):
         book = tmp_path / "b.cbz"
         book.write_bytes(b"Rar!\x1a\x07\x00 rest")
-        assert cc.comic_container(str(book)) == "rar"
+        assert cca.comic_container(str(book)) == "rar"
 
     def test_unrecognised_bytes_fall_back_to_the_extension(self, tmp_path):
         book = tmp_path / "b.cb7"
         book.write_bytes(b"garbage")
-        assert cc.comic_container(str(book)) == "7z"
+        assert cca.comic_container(str(book)) == "7z"
 
     def test_a_pdf_is_no_container(self, tmp_path):
         book = tmp_path / "b.pdf"
         book.write_bytes(b"PK\x03\x04")
-        assert cc.comic_container(str(book)) == ""
+        assert cca.comic_container(str(book)) == ""
 
     def test_the_extractors_needed_follow_the_contents(self, tmp_path):
         _zip_named(tmp_path / "b.cbr")
@@ -767,7 +778,8 @@ printf a > "$dest/01.jpg"
 ''')
         _stub(str(stub_bin), "unrar", "exit 9\n")
         destination = tmp_path / "work" / "b.cbr"
-        cc.extract(str(_zip_named(tmp_path / "b.cbr")), str(destination), 2960)
+        cca.extract(str(_zip_named(tmp_path / "b.cbr")), str(destination), 2960,
+                    threads=cc.PREPARE_THREADS)
         assert (destination / "01.jpg").exists()
 
 
@@ -832,7 +844,8 @@ class TestMacResourceForksAreNotPages:
         destination = tmp_path / "work" / "book.cbz"
         archive = _zip_named(tmp_path / "book.cbz", (
             "sub/01.jpg", "__MACOSX/sub/._01.jpg", "._02.jpg", "02.jpg"))
-        cc.extract(str(archive), str(destination), 2960)
+        cca.extract(str(archive), str(destination), 2960,
+                    threads=cc.PREPARE_THREADS)
         return destination
 
     def test_only_the_pages_are_left(self, book):
@@ -848,8 +861,9 @@ class TestARefusedBookStopsAtTheUnpack:
                             lambda *a: [("b.cbr", "damaged")])
         monkeypatch.setattr(cc.runlog, "error", lambda *a, **k: None)
         destination = tmp_path / "work" / "b.cbr"
-        assert cc.extract(str(_zip_named(tmp_path / "b.cbr")),
-                          str(destination), 2960) is None
+        assert cca.extract(str(_zip_named(tmp_path / "b.cbr")),
+                          str(destination), 2960,
+                          threads=cc.PREPARE_THREADS) is None
         assert not destination.exists()
 
     def test_the_book_is_not_prepared(self, tmp_path, monkeypatch):
