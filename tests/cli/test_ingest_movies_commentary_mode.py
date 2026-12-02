@@ -73,10 +73,12 @@ class TestThePhaseRunsAndNothingElse:
 
         monkeypatch.setattr(whisper_lib, "init_whisper_model", fake_init)
 
-        for name in ("cleanup", "mkv_mux", "movies_into_subfolders",
-                     "extras_into_subfolders", "update_tags",
-                     "rename_folders", "rename_movies"):
-            monkeypatch.setattr(run.rules, name, _never)
+        for name in ("cleanup", "movies_into_subfolders",
+                     "extras_into_subfolders", "rename_folders",
+                     "rename_movies"):
+            monkeypatch.setattr(run.layoutphase, name, _never)
+        for name in ("mkv_mux", "update_tags"):
+            monkeypatch.setattr(run.muxphase, name, _never)
         for name in ("move_subs", "rename_subs", "download_subs"):
             monkeypatch.setattr(run.subtitlefiles, name, _never)
         monkeypatch.setattr(run.tmdblookup, "tag_plex_ids", _never)

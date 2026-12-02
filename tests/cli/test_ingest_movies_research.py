@@ -13,8 +13,9 @@ import shutil
 
 import pytest
 
-from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import chapterdb, dvdcompare, politepacing, tmdblookup
 from medialib.lib.commentarynames import Disc, Release
 
@@ -71,10 +72,10 @@ class TestTheCommentaryNamesAreAskedAhead:
 
     def test_the_phase_asks_the_database_nothing_new(self, library, tmp_path,
                                                      monkeypatch):
-        tracks = [im.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
-                           dimensions="1920x1080"),
-                  im.Track(id="1", type="audio", codec="A_AC3",
-                           name="Commentary")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
+                                   dimensions="1920x1080"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   name="Commentary")]
         monkeypatch.setattr(run.rules, "_identify", lambda _movie: tracks)
         monkeypatch.setattr(chapterdb, "existing_chapters", lambda _m: None)
         monkeypatch.setattr(dvdcompare, "PACER", politepacing.Pacer(0))
@@ -82,7 +83,7 @@ class TestTheCommentaryNamesAreAskedAhead:
         monkeypatch.setattr(dvdcompare, "_curl",
                             lambda url, form: asked.append(url) or None)
         renamed = []
-        monkeypatch.setattr(run, "_carry_out_commentary_names",
+        monkeypatch.setattr(commentarynaming, "_carry_out_commentary_names",
                             lambda plan: renamed.append(plan) or "")
         ahead = run._start_research(_state(tmp_path), str(library))
         ahead["names"].finish(lambda _line: None)
@@ -101,17 +102,17 @@ class TestTheQueuedNamingRun:
                                                        tmp_path, monkeypatch):
         """The rename is made in a worker process, and what it says comes
         back to the run's list: here mkvpropedit refusing an empty file."""
-        tracks = [im.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
-                           dimensions="1920x1080"),
-                  im.Track(id="1", type="audio", codec="A_AC3",
-                           name="Commentary")]
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC",
+                                   dimensions="1920x1080"),
+                  trackmodel.Track(id="1", type="audio", codec="A_AC3",
+                                   name="Commentary")]
         monkeypatch.setattr(run.rules, "_identify", lambda _movie: tracks)
         releases = [Release("Region A", (Disc("bluray", (
             "Audio commentary by director Wenna Castellane",)),))]
         script = tmp_path / "script"
-        run._commentary_names_in(str(library), "Films", True,
-                                 lambda *_a: releases, "", str(script),
-                                 queued=True)
+        commentarynaming._commentary_names_in(str(library), "Films", True,
+                                              lambda *_a: releases, "", str(script),
+                                              queued=True)
         listing = script / "logs" / "ingest-movies" / \
             "ingest-movies-commentarynames-Films.txt"
         text = listing.read_text(encoding="utf-8")

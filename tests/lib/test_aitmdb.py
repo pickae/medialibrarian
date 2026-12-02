@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from medialib.cli import ingest_movies_run
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.lib import (
     aitmdb,
     durationcheck,
@@ -543,7 +543,7 @@ class TestTmdbLookupIntegration:
         )
         monkeypatch.setattr(llmroster, "optional", lambda _task: ([stub], ""))
 
-        rc = ingest_movies_run._tags_only(
+        rc = phasemodes._tags_only(
             "ingest-movies", str(script_dir), [str(library)], ["Movies"],
             write=False, id_list="",
         )
@@ -557,7 +557,7 @@ class TestTmdbLookupIntegration:
         # Feeding that TSV straight back with -i applies the pre-filled id
         # without needing the model again.
         monkeypatch.setenv(aitmdb.SWITCH_VARIABLE, "off")
-        rc2 = ingest_movies_run._tags_only(
+        rc2 = phasemodes._tags_only(
             "ingest-movies", str(script_dir), [str(library)], ["Movies"],
             write=True, id_list=str(unmatched_tsv),
         )

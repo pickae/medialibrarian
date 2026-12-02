@@ -11,6 +11,7 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import languages
 
 ENGLISH, FRENCH = (next(row for row in languages.recognised()
@@ -19,17 +20,17 @@ ENGLISH, FRENCH = (next(row for row in languages.recognised()
 
 def _sub(id_, codec, language, frames="", name="", forced="false",
          hearing="false", commentary="false"):
-    return rules.Track(id=str(id_), type="subtitles", codec=codec,
-                       language=language, name=name, forced=forced,
-                       hearing_impaired=hearing, commentary=commentary,
-                       frames=str(frames))
+    return trackmodel.Track(id=str(id_), type="subtitles", codec=codec,
+                            language=language, name=name, forced=forced,
+                            hearing_impaired=hearing, commentary=commentary,
+                            frames=str(frames))
 
 
 def _film():
     """A Blu-ray of a French film: the French dialogue, the English, and the
     French signs on a track nothing marks as forced."""
-    return [rules.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
-            rules.Track(id="1", type="audio", codec="A_OPUS", language="fre"),
+    return [trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+            trackmodel.Track(id="1", type="audio", codec="A_OPUS", language="fre"),
             _sub(3, "S_HDMV/PGS", "fre", 2684),
             _sub(4, "S_HDMV/PGS", "eng", 2164),
             _sub(5, "S_HDMV/PGS", "fre", 114)]

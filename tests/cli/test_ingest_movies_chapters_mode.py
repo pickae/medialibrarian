@@ -14,6 +14,7 @@ import subprocess
 
 import pytest
 
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
 from medialib.lib import chapterdb
 
@@ -38,11 +39,12 @@ def stubbed(monkeypatch, tmp_path):
                         lambda _program, specs: tools.append(specs) or 0)
     logs: list = []
     monkeypatch.setattr(run, "log", logs.append)
+    monkeypatch.setattr(phasemodes, "log", logs.append)
     monkeypatch.setattr(run.tmdblookup, "tag_plex_ids", _never)
     monkeypatch.setattr(run.ramscratch, "ram_scratch_dir", _never)
-    for name in ("_ingest", "_subtitles_only", "_tags_only",
-                 "_commentary_only"):
+    for name in ("_ingest", "_subtitles_only", "_commentary_only"):
         monkeypatch.setattr(run, name, _never)
+    monkeypatch.setattr(phasemodes, "_tags_only", _never)
     calls: list = []
 
     def findings(directory, log):
@@ -98,7 +100,7 @@ class TestTheQueueWritesWhatTheLookupFound:
 
         monkeypatch.setattr(run.chapterdb, "findings", findings)
         monkeypatch.setattr(run, "log", lambda _line: None)
-        outcome = run._queued_chapters(str(tmp_path))
+        outcome = phasemodes._queued_chapters(str(tmp_path))
         assert outcome["added"] == [str(movie)]
         assert outcome["unmatched"] == [str(folder / "other.mkv")]
         assert chapterdb.existing_chapters(str(movie)).names == (

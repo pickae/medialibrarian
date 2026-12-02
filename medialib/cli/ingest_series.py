@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 from medialib import commands
 from medialib.cli import ingest_movies as movies
+from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.lib import (
     clioptions,
     enums,
@@ -538,7 +539,7 @@ def extras_sorted(show: str, skips) -> int:
                 episode = _episode_for(level, found)
                 if episode and episode != path:
                     moved += _inline(path, episode, category, skips)
-    movies._remove_empty_below(show)
+    layoutphase._remove_empty_below(show)
     return moved
 
 
@@ -609,7 +610,7 @@ def subtitles_beside(show: str, skips) -> int:
                 target = target[:-len("srt")] + enums.lower_extension_of(file)
             if _move(path, target, skips):
                 moved += 1
-    movies._remove_empty_below(show)
+    layoutphase._remove_empty_below(show)
     return moved
 
 

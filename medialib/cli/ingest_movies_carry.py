@@ -34,6 +34,7 @@ from typing import NamedTuple
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_plex as plexphase
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     bitrates,
     chapterdb,
@@ -252,7 +253,7 @@ class LibraryCarry:
                 chapterdb.existing_chapters(item.old.path),
                 keep_audio="audio" in self._keep_parts,
                 keep_tracks="tracks" in self._keep_parts,
-                lossless_target=rules.lossless_audio_target())
+                lossless_target=trackmodel.lossless_audio_target())
             if best is None or len(plan.carried) > len(best.carried):
                 best = plan
         return best
@@ -327,7 +328,7 @@ class LibraryCarry:
     def _encode(self, library: str, audio: plexcompare.Audio,
                 converted: str, stretch: bool, speed: float) -> bool:
         channels = str(audio.channels)
-        target = rules.lossless_audio_target()
+        target = trackmodel.lossless_audio_target()
         filters = []
         if target == "flac":
             encoding = rules.flac_encoding(channels)

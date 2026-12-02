@@ -10,7 +10,10 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import clioptions
 
 pytestmark = pytest.mark.pure
@@ -24,19 +27,19 @@ class TestRename:
     @pytest.mark.parametrize("raw", ["Some.Movie.Title", "Some_Movie_Title",
                                      "Some.Movie_Title"])
     def test_dots_and_underscores_become_spaces(self, raw):
-        assert im.rename(raw) == "Some Movie Title"
+        assert layoutphase.rename(raw) == "Some Movie Title"
 
     def test_whitespace_runs_collapse(self):
-        assert im.rename("Some    Movie") == "Some Movie"
+        assert layoutphase.rename("Some    Movie") == "Some Movie"
 
     def test_leading_and_trailing_whitespace_is_trimmed(self):
-        assert im.rename("   Some Movie   ") == "Some Movie"
+        assert layoutphase.rename("   Some Movie   ") == "Some Movie"
 
     def test_an_apostrophe_does_not_break_the_collapse(self):
         """The apostrophe itself is dropped earlier by the shared cleaner's
         punctuation pass; what matters here is that the name comes through
         collapsed rather than the whole rename failing."""
-        assert im.rename("Dante's   Peak") == "Dantes Peak"
+        assert layoutphase.rename("Dante's   Peak") == "Dantes Peak"
 
     @pytest.mark.parametrize("tagged", [
         "Some Movie (2020) {imdb-tt0120737}",
@@ -46,43 +49,43 @@ class TestRename:
         """Every rule here would change one: the apostrophe pass renames the
         edition, and the dot pass unstacks a "Part.2". A tag is a convention
         rather than a release's noise, and the sidecars are named after it."""
-        assert im.rename(tagged) == tagged
+        assert layoutphase.rename(tagged) == tagged
 
     def test_the_title_in_front_of_a_tag_is_still_cleaned(self):
-        assert im.rename("Some.Movie_2020 {imdb-tt0120737}") \
+        assert layoutphase.rename("Some.Movie_2020 {imdb-tt0120737}") \
             == "Some Movie (2020) {imdb-tt0120737}"
 
     @pytest.mark.parametrize("raw", ["Some Movie ()", "Some Movie ( )"])
     def test_an_empty_trailing_bracket_pair_is_dropped(self, raw):
         """A film whose year was stripped by an earlier pass is otherwise left
         with a bare "()" hanging off it."""
-        assert im.rename(raw) == "Some Movie"
+        assert layoutphase.rename(raw) == "Some Movie"
 
     @pytest.mark.parametrize("raw,expected", [
         ("Some Movie 1999", "Some Movie (1999)"),
         ("Some.Movie.2018", "Some Movie (2018)"),
     ])
     def test_a_trailing_year_is_parenthesised(self, raw, expected):
-        assert im.rename(raw) == expected
+        assert layoutphase.rename(raw) == expected
 
     def test_an_already_parenthesised_year_is_left_alone(self):
         """The pattern is four digits, so the last four characters of an
         already-wrapped year are "999)" and match nothing."""
-        assert im.rename("Some Movie (1999)") == "Some Movie (1999)"
+        assert layoutphase.rename("Some Movie (1999)") == "Some Movie (1999)"
 
     def test_a_trailing_non_year_number_is_not_parenthesised(self):
-        assert im.rename("Movie 3001") == "Movie 3001"
+        assert layoutphase.rename("Movie 3001") == "Movie 3001"
 
     def test_a_leading_find_prefix_survives_the_dots_pass(self):
         """The rename phases feed paths straight from `find .`, so the leading
         "./" must survive becoming "  "."""
-        assert im.rename("./Some.Movie.1999") == "./Some Movie (1999)"
+        assert layoutphase.rename("./Some.Movie.1999") == "./Some Movie (1999)"
 
     def test_it_is_idempotent_on_its_own_output(self):
         """The rename phases repeat until the names stabilise, so a name that is
         already clean has to come back unchanged."""
-        once = im.rename("Some.Movie.1999")
-        assert im.rename(once) == once
+        once = layoutphase.rename("Some.Movie.1999")
+        assert layoutphase.rename(once) == once
 
 
 class TestAudioStreamIndex:
@@ -95,7 +98,7 @@ class TestAudioStreamIndex:
         (4, ["video", "audio", "audio", "audio"], 2),
     ])
     def test_the_ordinary_layout(self, track, types, expected):
-        assert im.audio_stream_index(track, types) == expected
+        assert trackmodel.audio_stream_index(track, types) == expected
 
     @pytest.mark.parametrize("track,types,expected", [
         (4, ["video", "audio", "subtitles", "audio"], 1),
@@ -103,15 +106,15 @@ class TestAudioStreamIndex:
     ])
     def test_subtitles_between_the_audio_tracks_do_not_count(self, track,
                                                              types, expected):
-        assert im.audio_stream_index(track, types) == expected
+        assert trackmodel.audio_stream_index(track, types) == expected
 
     @pytest.mark.parametrize("track,expected", [(1, 0), (2, 1)])
     def test_a_file_with_no_video_at_all(self, track, expected):
-        assert im.audio_stream_index(track, ["audio", "audio"]) == expected
+        assert trackmodel.audio_stream_index(track, ["audio", "audio"]) == expected
 
     def test_the_type_match_is_a_substring_match(self):
         """mkvmerge's type strings are the spelled-out plurals."""
-        assert im.audio_stream_index(3, ["video", "audio", "subtitles"]) == 1
+        assert trackmodel.audio_stream_index(3, ["video", "audio", "subtitles"]) == 1
 
 
 class TestIsImageSubCodec:
@@ -119,15 +122,15 @@ class TestIsImageSubCodec:
 
     @pytest.mark.parametrize("codec", ["S_HDMV/PGS", "S_VOBSUB", "S_DVBSUB"])
     def test_a_bitmap_codec_is_one(self, codec):
-        assert im.is_image_sub_codec(codec) is True
+        assert trackmodel.is_image_sub_codec(codec) is True
 
     def test_the_match_is_case_insensitive(self):
-        assert im.is_image_sub_codec("s_hdmv/pgs") is True
+        assert trackmodel.is_image_sub_codec("s_hdmv/pgs") is True
 
     @pytest.mark.parametrize("codec", ["S_TEXT/UTF8", "S_TEXT/ASS",
                                        "S_TEXT/SSA", "S_TEXT/WEBVTT", ""])
     def test_a_text_codec_is_not(self, codec):
-        assert im.is_image_sub_codec(codec) is False
+        assert trackmodel.is_image_sub_codec(codec) is False
 
 
 class TestIsBonusFolder:
@@ -180,15 +183,15 @@ class TestIsLosslessTrackCodec:
         "A_PCM/FLOAT/IEEE", "A_APE",
     ])
     def test_a_lossless_track_codec_is_transcoded(self, codec):
-        assert im.is_lossless_track_codec(codec) is True
+        assert trackmodel.is_lossless_track_codec(codec) is True
 
     @pytest.mark.parametrize("codec", ["A_AC3", "A_EAC3", "A_AAC", "A_OPUS",
                                        "A_VORBIS", "A_MPEG/L3", ""])
     def test_a_lossy_one_is_not(self, codec):
-        assert im.is_lossless_track_codec(codec) is False
+        assert trackmodel.is_lossless_track_codec(codec) is False
 
     def test_the_codec_id_is_matched_case_insensitively(self):
-        assert im.is_lossless_track_codec("a_flac") is True
+        assert trackmodel.is_lossless_track_codec("a_flac") is True
 
 
 class TestBonusCategoryFor:
@@ -256,40 +259,40 @@ class TestLanguageAllowed:
 
     @pytest.mark.parametrize("language", ["eng", "en", "ENG"])
     def test_english_is_kept_by_default(self, language):
-        assert im.language_allowed(language, "ger") is True
+        assert trackmodel.language_allowed(language, "ger") is True
 
     def test_and_so_is_the_first_audio_tracks_own_language(self):
-        assert im.language_allowed("ger", "ger") is True
+        assert trackmodel.language_allowed("ger", "ger") is True
 
     @pytest.mark.parametrize("language", ["", "null", "und"])
     def test_a_language_there_is_nothing_to_judge_is_kept(self, language):
-        assert im.language_allowed(language, "ger") is True
+        assert trackmodel.language_allowed(language, "ger") is True
 
     def test_no_linguistic_content_is_kept(self):
         """zxx is an isolated score or effects, not a second soundtrack."""
-        assert im.language_allowed("zxx", "ger") is True
+        assert trackmodel.language_allowed("zxx", "ger") is True
 
     @pytest.mark.parametrize("language", ["fra", "spa", "ita"])
     def test_any_other_language_is_excessive(self, language):
-        assert im.language_allowed(language, "ger") is False
+        assert trackmodel.language_allowed(language, "ger") is False
 
     @pytest.mark.parametrize("language", ["de", "deu", "ger"])
     def test_a_kept_language_is_kept_however_it_is_spelled(self, language):
         """The match goes through languages.speaks: the two-letter code, the
         639-2/T and the 639-2/B spelling are all the same German."""
-        assert im.language_allowed(language, "jpn", ("de",)) is True
+        assert trackmodel.language_allowed(language, "jpn", ("de",)) is True
 
     @pytest.mark.parametrize("language", ["ita", "spa", "fra"])
     def test_a_language_not_kept_is_excessive_with_another_setting(self, language):
-        assert im.language_allowed(language, "jpn", ("de",)) is False
+        assert trackmodel.language_allowed(language, "jpn", ("de",)) is False
 
     def test_english_is_kept_only_while_the_setting_names_it(self):
-        assert im.language_allowed("eng", "jpn", ("de",)) is False
-        assert im.language_allowed("eng", "jpn", ("de", "en")) is True
+        assert trackmodel.language_allowed("eng", "jpn", ("de",)) is False
+        assert trackmodel.language_allowed("eng", "jpn", ("de", "en")) is True
 
     def test_every_language_the_setting_names_is_kept(self):
-        assert im.language_allowed("ita", "jpn", ("de", "it")) is True
-        assert im.language_allowed("fra", "jpn", ("de", "it")) is False
+        assert trackmodel.language_allowed("ita", "jpn", ("de", "it")) is True
+        assert trackmodel.language_allowed("fra", "jpn", ("de", "it")) is False
 
 
 class TestTheKeptLanguagesSetting:
@@ -298,31 +301,31 @@ class TestTheKeptLanguagesSetting:
 
     def test_unset_is_english(self, monkeypatch):
         monkeypatch.delenv("keepLanguages", raising=False)
-        assert im.kept_languages() == ("en",)
+        assert trackmodel.kept_languages() == ("en",)
 
     def test_empty_is_the_unset_one(self, monkeypatch):
         monkeypatch.setenv("keepLanguages", "")
-        assert im.kept_languages() == ("en",)
+        assert trackmodel.kept_languages() == ("en",)
 
     def test_the_list_is_held_in_order_and_the_commas_and_spaces_are_gone(
             self, monkeypatch):
         monkeypatch.setenv("keepLanguages", " de , fr,it")
-        assert im.kept_languages() == ("de", "fr", "it")
+        assert trackmodel.kept_languages() == ("de", "fr", "it")
 
     def test_a_code_is_read_the_way_the_table_spells_it(self, monkeypatch):
         monkeypatch.setenv("keepLanguages", "DE")
-        assert im.kept_languages() == ("de",)
+        assert trackmodel.kept_languages() == ("de",)
 
     def test_a_code_iso_does_not_know_is_refused(self, monkeypatch):
         monkeypatch.setenv("keepLanguages", "en,xx")
         with pytest.raises(clioptions.UsageError) as error:
-            im.kept_languages()
+            trackmodel.kept_languages()
         assert '"xx"' in error.value.message
 
     def test_every_refusal_names_every_unknown_code(self, monkeypatch):
         monkeypatch.setenv("keepLanguages", "xx,yy")
         with pytest.raises(clioptions.UsageError) as error:
-            im.kept_languages()
+            trackmodel.kept_languages()
         assert '"xx"' in error.value.message
         assert '"yy"' in error.value.message
 
@@ -333,20 +336,20 @@ class TestTheFilmsOriginalLanguage:
 
     def _tracks(self):
         return [
-            im.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
-            im.Track(id="1", type="audio", codec="A_AC3", channels="6",
-                     language="ger", language_ietf="de", default="true"),
-            im.Track(id="2", type="audio", codec="A_AC3", channels="6",
-                     language="jpn", language_ietf="ja"),
-            im.Track(id="3", type="audio", codec="A_AC3", channels="6",
-                     language="eng", language_ietf="en"),
-            im.Track(id="4", type="audio", codec="A_AC3", channels="2",
-                     language="fre", language_ietf="fr",
-                     name="Commentary", commentary="true"),
-            im.Track(id="5", type="subtitles", codec="S_HDMV/PGS",
-                     language="ger", language_ietf="de"),
-            im.Track(id="6", type="subtitles", codec="S_HDMV/PGS",
-                     language="jpn", language_ietf="ja"),
+            trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+            trackmodel.Track(id="1", type="audio", codec="A_AC3", channels="6",
+                             language="ger", language_ietf="de", default="true"),
+            trackmodel.Track(id="2", type="audio", codec="A_AC3", channels="6",
+                             language="jpn", language_ietf="ja"),
+            trackmodel.Track(id="3", type="audio", codec="A_AC3", channels="6",
+                             language="eng", language_ietf="en"),
+            trackmodel.Track(id="4", type="audio", codec="A_AC3", channels="2",
+                             language="fre", language_ietf="fr",
+                             name="Commentary", commentary="true"),
+            trackmodel.Track(id="5", type="subtitles", codec="S_HDMV/PGS",
+                             language="ger", language_ietf="de"),
+            trackmodel.Track(id="6", type="subtitles", codec="S_HDMV/PGS",
+                             language="jpn", language_ietf="ja"),
         ]
 
     def _kept(self, tmp_path, tracks, original, spoken=("xx",)):
@@ -379,15 +382,15 @@ class TestTheFilmsOriginalLanguage:
         """Cantonese and Mandarin: "chi" alike on most discs, "yue" and
         "cmn" on precise ones, "cn" and "zh" to TMDb."""
         tracks = [
-            im.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
-            im.Track(id="1", type="audio", codec="A_AC3", channels="6",
-                     language="chi", language_ietf="yue"),
-            im.Track(id="2", type="audio", codec="A_AC3", channels="6",
-                     language="chi", language_ietf="cmn"),
-            im.Track(id="3", type="audio", codec="A_AC3", channels="6",
-                     language="chi", language_ietf="zh-Hant-HK"),
-            im.Track(id="4", type="audio", codec="A_AC3", channels="6",
-                     language="eng", language_ietf="en"),
+            trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+            trackmodel.Track(id="1", type="audio", codec="A_AC3", channels="6",
+                             language="chi", language_ietf="yue"),
+            trackmodel.Track(id="2", type="audio", codec="A_AC3", channels="6",
+                             language="chi", language_ietf="cmn"),
+            trackmodel.Track(id="3", type="audio", codec="A_AC3", channels="6",
+                             language="chi", language_ietf="zh-Hant-HK"),
+            trackmodel.Track(id="4", type="audio", codec="A_AC3", channels="6",
+                             language="eng", language_ietf="en"),
         ]
         for original in ("cn", "zh"):
             assert self._kept(tmp_path, tracks, original, (original,)) \
@@ -500,9 +503,9 @@ class TestTagArguments:
     two tags would leave whichever came last."""
 
     def _languages(self, name):
-        tracks = [im.Track(id="0", type="video"),
-                  im.Track(id="1", type="audio", name=name)]
-        sets = _sets_by_track(im._tag_arguments(tracks))["track:2"]
+        tracks = [trackmodel.Track(id="0", type="video"),
+                  trackmodel.Track(id="1", type="audio", name=name)]
+        sets = _sets_by_track(muxphase._tag_arguments(tracks))["track:2"]
         return [value for key, value in sets if key == "language"]
 
     def test_a_name_with_one_language_word_is_tagged_with_it(self):
@@ -524,9 +527,9 @@ class TestRoleFlagsFromTheName:
     sets the flag the container did not."""
 
     def _flags(self, name):
-        tracks = [im.Track(id="0", type="video"),
-                  im.Track(id="1", type="subtitles", name=name)]
-        sets = _sets_by_track(im._tag_arguments(tracks))["track:2"]
+        tracks = [trackmodel.Track(id="0", type="video"),
+                  trackmodel.Track(id="1", type="subtitles", name=name)]
+        sets = _sets_by_track(muxphase._tag_arguments(tracks))["track:2"]
         return {key for key, value in sets if value == "1"}
 
     @pytest.mark.parametrize("name", ["English SDH", "English (CC)",
@@ -553,21 +556,21 @@ class TestTheOriginalFlag:
     @staticmethod
     def _film():
         return [
-            im.Track(id="0", type="video"),
-            im.Track(id="1", type="audio", language="jpn", name="Main"),
-            im.Track(id="2", type="audio", language="eng", name="English dub"),
-            im.Track(id="3", type="audio", language="jpn",
-                     name="Commentary by the director"),
-            im.Track(id="4", type="audio", language="jpn",
-                     visual_impaired="true"),
-            im.Track(id="5", type="subtitles", language="jpn"),
-            im.Track(id="6", type="subtitles", language="jpn",
-                     forced="true"),
-            im.Track(id="7", type="subtitles", language="jpn",
-                     hearing_impaired="true"),
-            im.Track(id="8", type="subtitles", language="jpn",
-                     commentary="true"),
-            im.Track(id="9", type="subtitles", language="eng")]
+            trackmodel.Track(id="0", type="video"),
+            trackmodel.Track(id="1", type="audio", language="jpn", name="Main"),
+            trackmodel.Track(id="2", type="audio", language="eng", name="English dub"),
+            trackmodel.Track(id="3", type="audio", language="jpn",
+                             name="Commentary by the director"),
+            trackmodel.Track(id="4", type="audio", language="jpn",
+                             visual_impaired="true"),
+            trackmodel.Track(id="5", type="subtitles", language="jpn"),
+            trackmodel.Track(id="6", type="subtitles", language="jpn",
+                             forced="true"),
+            trackmodel.Track(id="7", type="subtitles", language="jpn",
+                             hearing_impaired="true"),
+            trackmodel.Track(id="8", type="subtitles", language="jpn",
+                             commentary="true"),
+            trackmodel.Track(id="9", type="subtitles", language="eng")]
 
     @staticmethod
     def _original(arguments):
@@ -577,45 +580,45 @@ class TestTheOriginalFlag:
 
     def test_set_on_the_soundtrack_and_full_subtitle_and_cleared_elsewhere(
             self):
-        assert self._original(im._tag_arguments(self._film(),
-                                                original="ja")) == {
+        assert self._original(muxphase._tag_arguments(self._film(),
+                                                      original="ja")) == {
             "track:2": "1", "track:3": "0", "track:4": "0", "track:5": "0",
             "track:6": "1", "track:7": "0", "track:8": "0", "track:9": "0",
             "track:10": "0"}
 
     def test_left_alone_when_the_original_language_is_unknown(self):
-        assert self._original(im._tag_arguments(self._film())) == {}
+        assert self._original(muxphase._tag_arguments(self._film())) == {}
 
     def test_left_alone_when_the_file_has_no_soundtrack_in_it(self):
         """A release that comes dubbed and nothing else: TMDb's language is
         not one the file can be said to carry the film in."""
-        tracks = [im.Track(id="0", type="video"),
-                  im.Track(id="1", type="audio", language="ger"),
-                  im.Track(id="2", type="subtitles", language="jpn")]
-        assert self._original(im._tag_arguments(tracks, original="ja")) == {}
+        tracks = [trackmodel.Track(id="0", type="video"),
+                  trackmodel.Track(id="1", type="audio", language="ger"),
+                  trackmodel.Track(id="2", type="subtitles", language="jpn")]
+        assert self._original(muxphase._tag_arguments(tracks, original="ja")) == {}
 
     def test_judged_on_the_language_the_name_gives_the_track(self):
-        tracks = [im.Track(id="0", type="video"),
-                  im.Track(id="1", type="audio", language="jpn"),
-                  im.Track(id="2", type="audio", language="und",
-                           name="Japanese 2.0")]
-        assert self._original(im._tag_arguments(tracks, original="ja")) \
+        tracks = [trackmodel.Track(id="0", type="video"),
+                  trackmodel.Track(id="1", type="audio", language="jpn"),
+                  trackmodel.Track(id="2", type="audio", language="und",
+                                   name="Japanese 2.0")]
+        assert self._original(muxphase._tag_arguments(tracks, original="ja")) \
             == {"track:2": "1", "track:3": "1"}
 
     def test_a_subtitle_measured_as_sdh_is_not_the_original(self):
-        tracks = [im.Track(id="0", type="video"),
-                  im.Track(id="1", type="audio", language="jpn"),
-                  im.Track(id="2", type="subtitles", language="jpn")]
-        assert self._original(im._tag_arguments(
+        tracks = [trackmodel.Track(id="0", type="video"),
+                  trackmodel.Track(id="1", type="audio", language="jpn"),
+                  trackmodel.Track(id="2", type="subtitles", language="jpn")]
+        assert self._original(muxphase._tag_arguments(
             tracks, {"2": ("full", "sdh")}, original="ja")) \
             == {"track:2": "1", "track:3": "0"}
 
     def test_any_spelling_of_the_language_counts(self):
         """TMDb writes a film's language as one code; the track may spell it
         in any of its tags."""
-        track = im.Track(type="audio", language="ger", language_ietf="de")
-        assert im.is_original_version(track, "de")
-        assert not im.is_original_version(track, "")
+        track = trackmodel.Track(type="audio", language="ger", language_ietf="de")
+        assert trackmodel.is_original_version(track, "de")
+        assert not trackmodel.is_original_version(track, "")
 
 
 class TestAudioDescriptions:
@@ -623,15 +626,15 @@ class TestAudioDescriptions:
     soundtrack of its own, and kept where it is all a kept language has."""
 
     def _dropped(self, *tracks):
-        tracks = [im.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+        tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
                   *tracks]
         return [tracks[position].id
                 for position in im.drop_audio_descriptions(tracks)]
 
     @staticmethod
     def _audio(id, language, ietf, **fields):
-        return im.Track(id=id, type="audio", codec="A_AC3", channels="6",
-                        language=language, language_ietf=ietf, **fields)
+        return trackmodel.Track(id=id, type="audio", codec="A_AC3", channels="6",
+                                language=language, language_ietf=ietf, **fields)
 
     def test_one_beside_its_language_s_soundtrack_is_dropped(self):
         assert self._dropped(
