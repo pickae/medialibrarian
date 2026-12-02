@@ -335,6 +335,91 @@ def test_the_id_in_the_name_asks_for_that_video_and_takes_it(tmp_path):
     assert said.startswith("youtube, id match")
 
 
+def _show_net():
+    return _Net({"https://it/": json.dumps({"results": [
+        {"collectionName": "Kite Talk",
+         "artworkUrl100": "https://is.test/a/100x100bb.jpg"}]})},
+        {"https://is.test/a/1400x1400bb.jpg": JPEG})
+
+
+def test_the_show_rows_are_asked_apart_from_the_episodes(tmp_path):
+    subject = Subject(["Kites"], ["Kite Talk"], [], 3000, "podcast")
+    net = _show_net()
+    search = CoverSearch(ROWS, net.fetch, net.download, pace=False)
+    image, said = search.find(subject, str(tmp_path / "show"), show=True)
+    assert net.fetched == ["https://it/search?term=Kite+Talk"]
+    assert image and said.startswith("itunes, show match")
+
+    net = _show_net()
+    search = CoverSearch(ROWS, net.fetch, net.download, pace=False)
+    assert search.find(subject, str(tmp_path / "ep"), show=False) == ("", "")
+    assert net.fetched == ["ytsearch5:Kites"]
+
+
+class TestEpisodeImages:
+    @pytest.fixture
+    def model(self, monkeypatch):
+        from medialib.lib import aicover
+        said = {"edition": "", "asked": 0}
+
+        def track_cover(source, seconds, dest_base, **kw):
+            said["asked"] += 1
+            if not said["edition"]:
+                return ""
+            kw["found_meta"]["edition"] = said["edition"]
+            image = dest_base + ".jpg"
+            with open(image, "wb") as handle:
+                handle.write(JPEG)
+            return image
+        monkeypatch.setattr(aicover, "track_cover", track_cover)
+        monkeypatch.setattr(onlinecover, "probe_tags",
+                            lambda _p: {"album": "Kite Talk"})
+        return said
+
+    def _images(self, tmp_path, net, **kw):
+        track = _touch(tmp_path / "Kite Talk" / "20240105 Kites.opus")
+        search = CoverSearch(ROWS, net.fetch, net.download, pace=False)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir(exist_ok=True)
+        return onlinecover.episode_images(track, 3000, str(scratch), search,
+                                          **kw)
+
+    def test_the_shows_artwork_beside_a_model_found_episode_image(
+            self, tmp_path, model):
+        model["edition"] = "episode"
+        episode, series = self._images(tmp_path, _show_net())
+        assert os.path.basename(episode) == "model.jpg"
+        assert os.path.basename(series) == "show.jpg"
+
+    def test_the_model_finding_the_shows_artwork_gives_it_as_the_series(
+            self, tmp_path, model):
+        model["edition"] = "show"
+        episode, series = self._images(tmp_path, _Net({}, {}))
+        assert episode == ""
+        assert os.path.basename(series) == "model.jpg"
+
+    def test_the_shows_artwork_is_not_looked_for_where_not_wanted(
+            self, tmp_path, model):
+        model["edition"] = "show"
+        net = _show_net()
+        episode, series = self._images(tmp_path, net, want_series=False)
+        assert (episode, series) == ("", "")
+        assert not any(url.startswith("https://it/") for url in net.fetched)
+        assert not os.listdir(tmp_path / "scratch")
+
+
+@pytest.mark.parametrize("meta,series", [
+    ({"edition": "Show"}, True),
+    ({"edition": "series"}, True),
+    ({"edition": "podcast"}, True),
+    ({"edition": "episode"}, False),
+    ({"edition": "audiobook"}, False),
+    ({}, False),
+])
+def test_series_art_is_a_model_saying_so(meta, series):
+    assert onlinecover.is_series_art(meta) == series
+
+
 def test_without_an_id_the_id_row_is_passed_over(tmp_path):
     rows = [Row("podcast", "youtube", "id", 0,
                 "https://www.youtube.com/watch?v={youtube_id}"), *ROWS]

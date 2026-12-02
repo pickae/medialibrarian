@@ -379,6 +379,9 @@ def track_prompt(source: str, subject: onlinecover.Subject,
         "sure enough. Look further: other spellings, the edition in the "
         "recording's own language, the episode's or the show's own site." % (
             ", ".join(tried) or "the usual catalogues"),
+        "## Episode or show\n\nGive each image's \"edition\" as \"episode\" "
+        "when it is this episode's own image, and as \"show\" when it is the "
+        "show's or the series' artwork, the same for every episode.",
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -543,12 +546,15 @@ def track_cover(source: str, seconds: float, dest_base: str, *,
                 searchers: Sequence[llmclient.Llm] | None = None,
                 lookers: Sequence[llmclient.Llm] | None = None,
                 meter_file: str = "",
+                found_meta: dict[str, str] | None = None,
                 download: Download = onlinecover.curl_download,
                 probe: Callable[[str], dict] = onlinecover.probe_tags,
                 prepare: Callable[[str, str], str] | None = None) -> str:
     """An image a model found for one track (typically a podcast episode) at
     ``source``, saved beside ``dest_base`` with its own extension; "" when
     none was asked, none found one, or no vision model accepted a candidate.
+    ``found_meta`` is told the title, language and edition the model gave
+    the image - "episode" or "show" among them.
 
     Unlike :func:`book_cover`, the vision look (:data:`llmroster.COVER_LOOK`)
     is required: a wrong cover is worse than none, so where no vision model
@@ -566,7 +572,7 @@ def track_cover(source: str, seconds: float, dest_base: str, *,
         request, stem, dest_base, subject,
         searchers=searchers, lookers=lookers, meter_file=meter_file,
         download=download, prepare=prepare or _for_looking,
-        require_look=True)
+        require_look=True, found_meta=found_meta)
 
 
 def _downloaded(items: list[dict], dest_base: str,
