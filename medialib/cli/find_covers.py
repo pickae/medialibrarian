@@ -10,9 +10,11 @@ for once, by its folder's name and its tracks' tags, and what is found is
 written as one folder.jpg (or .png) for the whole folder. It is left alone when
 it holds a cover-named image already - what its tracks carry does not count.
 Tracks too whole to be tracks make no album, however they are named: when the
-first and the last each run over 40 minutes, or each hold 3 chapters or more,
-the folder is a series of such wholes, and each file is looked for by itself.
-Under -t its tracks are looked for one by one, like any other file.
+first and the last each run longer than the findCoversEpisodeMinutes setting
+(30), or each hold 3 chapters or more, or all of them together run longer
+than findCoversSeriesHours (5) at 10 minutes or more each on average, the
+folder is a series of episodes, and each file is looked for by itself. Under
+-t an album's tracks are looked for one by one, like any other file.
 
 Any other file that is the only audio in its folder is looked for as a book,
 by its folder's name; any other as a track, by its own. Such a file is left
@@ -22,6 +24,16 @@ one sharing its own name, which the converters would embed instead; also when
 it is shorter than -l minutes or smaller than -z megabytes. What is found is
 embedded in a copy of the file, or under -s written beside it as an image
 named after it.
+
+A folder is a series of episodes also when most of its files are named the
+way podcast downloads are, opening with a date or ending in a YouTube id, or
+when its files are too whole to be tracks though not named like them. Each
+episode is looked for twice over: for its own image, which is embedded (or
+under -s written beside it), and for the series' artwork - a catalogue
+matching the show, or a model saying so - which is written once as the
+folder's folder.jpg (or .png), never embedded. That folder image is not the
+episode's own cover, so it neither stops an episode being looked for nor
+counts as one done; it is only not looked for again once there.
 
 A cover smaller than -m megapixels is overlooked: the file or album is then
 looked for. What is found is never written when it is smaller than -m
@@ -134,11 +146,23 @@ ALBUM_COVER_STEM = "folder"
 # The fewest tracks a folder holds to be an album.
 ALBUM_MIN_TRACKS = 2
 
-# A file this long, or holding this many chapters, is no album's track but a
-# whole of its own - one volume of a series ripped a CD to a file, say - even
-# when it is named like one: "01 Volume One.m4b" at 70 minutes and 12 chapters.
-TRACK_MAX_MINUTES = 40
+# The settings that hold how long a file runs at most to be an album's track,
+# in minutes, and an album's tracks together, in hours.
+EPISODE_MINUTES_VARIABLE = "findCoversEpisodeMinutes"
+SERIES_HOURS_VARIABLE = "findCoversSeriesHours"
+
+# A file longer than the findCoversEpisodeMinutes setting, or holding this many
+# chapters, is no album's track but a whole of its own - an episode, or one
+# volume of a series ripped a CD to a file - even when it is named like one:
+# "01 Volume One.m4b" at 70 minutes and 12 chapters.
 TRACK_MAX_CHAPTERS = 3
+
+# Files that run longer together than the findCoversSeriesHours setting are no
+# one album either, when they are no short tracks: a CD holds 80 minutes, and
+# a folder of many hours in files of this many minutes or more on average is a
+# series of episodes. An audiobook ripped from its CDs is as long, but in
+# tracks of a few minutes, and stays one.
+SERIES_MIN_AVERAGE_MINUTES = 10
 
 # The track number a ripped CD's track name opens with: "01 Title",
 # "1-03 Title", "CD2-04 Title", "Disc 1 - 05", "03. Title", "Track 07", "07".
@@ -146,6 +170,12 @@ TRACK_MAX_CHAPTERS = 3
 _TRACK_NAME = re.compile(
     r"^\s*(?:(?:cd|dis[ck])\s*\d{1,2}\s*[-_. ]\s*)?(?:track\s*)?"
     r"\d{1,3}(?:\s*[-_.]\s*\d{1,3})?(?=[\s._\-)\]]|$)", re.IGNORECASE)
+
+# The date a podcast download's episode name opens with: "20240105 Title",
+# "2024-01-05 Title", "2024.01.05".
+_EPISODE_DATE = re.compile(
+    r"^\s*(?:19|20)\d{2}([-_. ]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])"
+    r"(?!\d)")
 
 # The image formats a cover written beside the files keeps; any other is
 # turned into a JPEG first.
@@ -238,6 +268,16 @@ def folder_cover(source: str) -> str:
     return ""
 
 
+def own_image(source: str) -> str:
+    """The image in ``source``'s own folder sharing its name, or ""."""
+    folder = os.path.dirname(source) or "."
+    stem = shell_lower(_stem(source))
+    for name in _images(folder):
+        if shell_lower(_stem(name)) == stem:
+            return os.path.join(folder, name)
+    return ""
+
+
 def album_cover(folder: str) -> str:
     """The image in ``folder`` that is its album's cover - one named with a
     cover word - or ""."""
@@ -294,24 +334,75 @@ def length_and_chapters(path: str) -> tuple[float, int]:
         return 0.0, 0
 
 
+def _setting_number(name: str) -> float:
+    """A number the settings give, or 0 - which holds nothing to it - when
+    the one given is none."""
+    try:
+        return max(0.0, float(settings.value(name)))
+    except ValueError:
+        runlog.warn("the %s setting is no number: %r" % (
+            name, settings.value(name)))
+        return 0.0
+
+
+def episode_minutes() -> float:
+    """How long a file runs at most to be an album's track."""
+    return _setting_number(EPISODE_MINUTES_VARIABLE)
+
+
+def series_hours() -> float:
+    """How long a folder's files run together at most to be one album."""
+    return _setting_number(SERIES_HOURS_VARIABLE)
+
+
 def whole_of_its_own(folder: str, names: list[str],
                      measure: Callable[[str], tuple[float, int]]
                      | None = None) -> str:
     """Why the files ``names`` in ``folder``, though they look like an
     album's tracks, are each a whole of its own, or "": the first and the
-    last both longer than TRACK_MAX_MINUTES, or both holding
+    last both longer than :func:`episode_minutes`, or both holding
     TRACK_MAX_CHAPTERS chapters or more. Both are asked, so one long closing
     track leaves an album an album; what cannot be read holds them to
-    nothing."""
+    nothing. Failing that, all of them together running longer than
+    :func:`series_hours`, at SERIES_MIN_AVERAGE_MINUTES or more each on
+    average."""
     reader = measure or length_and_chapters
     ordered = sorted(names, key=version_key)
-    ends = [reader(os.path.join(folder, os.path.basename(name)))
-            for name in (ordered[0], ordered[-1])]
-    if all(seconds > TRACK_MAX_MINUTES * 60 for seconds, _ in ends):
-        return "its tracks run over %d minutes each" % TRACK_MAX_MINUTES
+
+    def measured(name: str) -> tuple[float, int]:
+        return reader(os.path.join(folder, os.path.basename(name)))
+
+    ends = [measured(name) for name in (ordered[0], ordered[-1])]
+    minutes = episode_minutes()
+    if minutes and all(seconds > minutes * 60 for seconds, _ in ends):
+        return "its tracks run over %s minutes each" % _figure(minutes)
     if all(chapters >= TRACK_MAX_CHAPTERS for _, chapters in ends):
         return "its tracks hold %d and %d chapters" % (ends[0][1], ends[1][1])
+    hours = series_hours()
+    if hours:
+        middle = [measured(name)[0] for name in ordered[1:-1]]
+        total = sum(seconds for seconds, _ in ends) + sum(middle)
+        if (total > hours * 3600
+                and total / len(ordered) >= SERIES_MIN_AVERAGE_MINUTES * 60):
+            return "its tracks run %s hours together" % _figure(
+                round(total / 3600, 1))
     return ""
+
+
+def is_episode_name(name: str) -> bool:
+    """Whether ``name`` is the way a podcast download names an episode: it
+    opens with a date - "20240105 Title", "2024-01-05 Title" - or ends in a
+    YouTube id."""
+    stem = _stem(name)
+    return bool(_EPISODE_DATE.match(stem) or onlinecover.youtube_id(stem))
+
+
+def are_episodes(names: list[str]) -> bool:
+    """Whether the audio files ``names`` of one folder are a series'
+    episodes by their names: at least two, most of them named as one."""
+    if len(names) < ALBUM_MIN_TRACKS:
+        return False
+    return 2 * sum(1 for name in names if is_episode_name(name)) > len(names)
 
 
 def image_size(path: str) -> tuple[int, int]:
@@ -362,6 +453,10 @@ class Tally:
     unwritten: list[str] = field(default_factory=list)
     missed: list[str] = field(default_factory=list)
     too_small: list[str] = field(default_factory=list)
+    # The folders of episodes their series' artwork was written for.
+    series: list[str] = field(default_factory=list)
+    # The episodes nothing but their series' artwork was found for.
+    series_only: list[str] = field(default_factory=list)
     cannot_carry: int = 0
     own_cover: int = 0
     folder_cover: int = 0
@@ -395,6 +490,10 @@ class Run:
     replacing: dict[str, tuple[int, int]] = field(default_factory=dict)
     # The albums looked for, by their folder, with their tracks.
     albums: dict[str, list[str]] = field(default_factory=dict)
+    # The folders whose files are episodes of one series, looked for one by
+    # one, with whether the series' artwork is still wanted as their cover
+    # image - not when the input has one that was not looked past.
+    episode_folders: dict[str, bool] = field(default_factory=dict)
 
     def copy_of(self, relative: str) -> str:
         """Where the copy of one input file or folder is written."""
@@ -412,17 +511,39 @@ class Run:
         looked: list[str] = []
         for folder, files in by_folder(relatives).items():
             path = os.path.join(self.input_dir, folder)
-            if not self.per_track and is_album(path, files):
+            album = is_album(path, files)
+            why = ""
+            if album:
                 why = whole_of_its_own(path, files)
-                if not why:
-                    if self.wanted_album(folder, files, ignore_folder_covers):
-                        looked.append(folder)
-                    continue
-                runlog.detail("    %s: no album, %s"
-                              % (self.label_of_album(folder, len(files)), why))
+                if why:
+                    album = False
+                    runlog.detail("    %s: no album, %s" % (
+                        self.label_of_album(folder, len(files)), why))
+            if album and not self.per_track:
+                if self.wanted_album(folder, files, ignore_folder_covers):
+                    looked.append(folder)
+                continue
+            if (not album and len(files) >= ALBUM_MIN_TRACKS
+                    and (why or are_episodes(files)
+                         or whole_of_its_own(path, files))):
+                self.episode_folders[folder] = self.input_lacks_series_art(
+                    folder, ignore_folder_covers)
             looked.extend(relative for relative in files
                           if self.wanted(relative, ignore_folder_covers))
         return looked
+
+    def input_lacks_series_art(self, folder: str,
+                          ignore_folder_covers: bool) -> bool:
+        """Whether the series of episodes in ``folder`` lacks a cover image
+        of its own in the input - one too small not counting - or it is
+        looked past."""
+        if ignore_folder_covers:
+            return True
+        beside = album_cover(os.path.join(self.input_dir, folder))
+        if not beside:
+            return True
+        return self.too_small(image_size(beside) if self.min_pixels
+                              else (0, 0))
 
     def wanted_album(self, folder: str, tracks: list[str],
                      ignore_folder_covers: bool) -> bool:
@@ -453,13 +574,13 @@ class Run:
         self.albums[folder] = tracks
         return True
 
-    def output_cover(self, relative: str) -> str:
+    def output_cover(self, relative: str, own_only: bool = False) -> str:
         """What in the output already gives the file ``relative`` a cover,
         whichever way it was written, or "": a cover image in its folder
-        there, an image named after it, or a copy of it - in any audio
-        format - that carries one."""
+        there - unless ``own_only`` - an image named after it, or a copy of
+        it - in any audio format - that carries one."""
         folder = self.copy_of(os.path.dirname(relative))
-        found = album_cover(folder)
+        found = "" if own_only else album_cover(folder)
         if found:
             return found
         stem = shell_lower(_stem(relative))
@@ -496,9 +617,12 @@ class Run:
         return ""
 
     def wanted(self, relative: str, ignore_folder_covers: bool) -> bool:
-        """Whether ``relative`` is looked for, counting why not where not."""
+        """Whether ``relative`` is looked for, counting why not where not.
+        An episode's folder cover image is its series' artwork, not its own
+        cover: only an image named after it counts."""
         source = os.path.join(self.input_dir, relative)
-        done = self.output_cover(relative)
+        episode = os.path.dirname(relative) in self.episode_folders
+        done = self.output_cover(relative, own_only=episode)
         if done:
             self.tally.done_before += 1
             runlog.detail("    %s: in the output already (%s)"
@@ -517,7 +641,7 @@ class Run:
             return False
         small = (0, 0)
         if not ignore_folder_covers:
-            beside = folder_cover(source)
+            beside = own_image(source) if episode else folder_cover(source)
             if beside:
                 size = image_size(beside) if self.min_pixels else (0, 0)
                 if not self.too_small(size):
@@ -594,8 +718,65 @@ class Run:
                                        meter_file=self.model_meter,
                                        root=self.input_dir)
 
+    def wants_series_art(self, folder: str) -> bool:
+        """Whether the series of episodes in ``folder`` still lacks its own
+        artwork as its cover image: in the output, or - where it was not
+        looked past - in the input."""
+        if album_cover(self.copy_of(folder)):
+            return False
+        return self.episode_folders.get(folder, True)
+
+    def _find_episode(self, relative: str, source: str, scratch: str) -> None:
+        """An episode's own image and its series' artwork looked for: the
+        first embedded or written beside it, the second written once as
+        its folder's cover image."""
+        folder = os.path.dirname(relative)
+        want_series = self.wants_series_art(folder)
+        seconds = onlinecover.media_seconds(source)
+        stereo = onlinecover.media_channels(source) >= 2
+        episode, series = onlinecover.episode_images(
+            source, seconds, scratch, stereo=stereo,
+            meter_file=self.model_meter, root=self.input_dir,
+            want_series=want_series)
+        if series and want_series:
+            self._write_series(relative, folder, series, scratch)
+        if not episode:
+            if series:
+                runlog.detail("    %s: only the series' artwork found"
+                              % self.label(relative))
+                self.tally.series_only.append(relative)
+            else:
+                self.tally.missed.append(relative)
+            return
+        found = settled_image(episode, scratch, keep_png=self.sidecar)
+        if not found:
+            self.tally.missed.append(relative)
+            return
+        self._write_found(relative, source, found, scratch, album=False)
+
+    def _write_series(self, relative: str, folder: str, image: str,
+                      scratch: str) -> None:
+        """The series' artwork ``image``, found for the episode
+        ``relative``, written as ``folder``'s cover image unless it is under
+        the minimum."""
+        found = settled_image(image, scratch, keep_png=True, stem="series")
+        if not found:
+            return
+        size = image_size(found) if self.min_pixels else (0, 0)
+        if self.too_small(size):
+            runlog.detail("    %s: the series' artwork found, %s, is under "
+                          "%s megapixels" % (folder or ".", _shown(size),
+                                             _figure(self.min_pixels / 1e6)))
+            return
+        if self._write_beside(relative, found, folder, ALBUM_COVER_STEM,
+                              counted=False):
+            self.tally.series.append(folder)
+
     def _find_in(self, relative: str, source: str, scratch: str) -> None:
         album = relative in self.albums
+        if not album and os.path.dirname(relative) in self.episode_folders:
+            self._find_episode(relative, source, scratch)
+            return
         image = self._search(relative, source, scratch)
         if not image:
             self.tally.missed.append(relative)
@@ -604,7 +785,12 @@ class Run:
         if not found:
             self.tally.missed.append(relative)
             return
+        self._write_found(relative, source, found, scratch, album)
 
+    def _write_found(self, relative: str, source: str, found: str,
+                     scratch: str, album: bool) -> None:
+        """The image ``found`` for one file or album written, where it is
+        worth it."""
         why = self.unworthy(relative, found)
         if why:
             runlog.detail("    %s: the cover found, %s"
@@ -638,8 +824,10 @@ class Run:
         return ""
 
     def _write_beside(self, relative: str, found: str, folder: str,
-                      stem: str) -> None:
-        """``found`` written as ``stem`` in the output's ``folder``."""
+                      stem: str, counted: bool = True) -> bool:
+        """``found`` written as ``stem`` in the output's ``folder``; whether
+        it was. Unless ``counted`` is False, ``relative`` is tallied as
+        written or not."""
         target_dir = self.copy_of(folder)
         name = stem + _suffix(found)
         target = os.path.join(target_dir, name)
@@ -652,10 +840,13 @@ class Run:
         except OSError as error:
             runlog.warn("%s: the cover found could not be written: %s"
                         % (self.label(relative), error))
-            self.tally.unwritten.append(relative)
-            return
+            if counted:
+                self.tally.unwritten.append(relative)
+            return False
         log("    Wrote %s" % os.path.relpath(target, self.output_dir))
-        self.tally.beside.append(relative)
+        if counted:
+            self.tally.beside.append(relative)
+        return True
 
     def _embed(self, relative: str, source: str, found: str,
                scratch: str) -> None:
@@ -682,16 +873,17 @@ class Run:
         self.tally.embedded.append(relative)
 
 
-def settled_image(image: str, scratch: str, keep_png: bool) -> str:
-    """``image`` moved to ``scratch`` as found.jpg - or, with ``keep_png``,
-    found.png for a PNG - turned into a JPEG first where it is neither; ""
-    when that fails."""
+def settled_image(image: str, scratch: str, keep_png: bool,
+                  stem: str = "found") -> str:
+    """``image`` moved to ``scratch`` as found.jpg (or ``stem``.jpg) - or,
+    with ``keep_png``, as a .png for a PNG - turned into a JPEG first where
+    it is neither; "" when that fails."""
     kept = _KEPT_IMAGE_SUFFIXES.get(_suffix(image))
     if kept and (kept == ".jpg" or keep_png):
-        found = os.path.join(scratch, "found" + kept)
+        found = os.path.join(scratch, stem + kept)
         os.replace(image, found)
         return found
-    found = os.path.join(scratch, "found.jpg")
+    found = os.path.join(scratch, stem + ".jpg")
     toolcapture.run(imagemagick.convert_argv(
         ["-quiet", imagecodecs.coder_prefixed(image), found]),
         warning="the cover found was not converted to a JPEG")
@@ -738,6 +930,12 @@ def report(run: Run, looked_for: list[str]) -> None:
     written = ["%d embedded" % len(tally.embedded)]
     if tally.beside or run.albums or run.sidecar:
         written.append("%d written as an image" % len(tally.beside))
+    if tally.series or run.episode_folders:
+        written.append("%d series' cover(s) written as an image"
+                       % len(tally.series))
+    if tally.series_only:
+        written.append("%d episode(s) with only the series' cover"
+                       % len(tally.series_only))
     written.append("%d not written" % len(tally.unwritten))
     written.append("%d not found" % len(tally.missed))
     if tally.too_small:

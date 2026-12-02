@@ -265,6 +265,16 @@ SETTINGS: tuple[Setting, ...] = (
             "(`cover-look`) must also accept the image: `on` or `off`",
             ("concat-audio", "convert-and-concat", "convert-audio",
              "find-covers"), "on"),
+    Setting("findCoversEpisodeMinutes", "How long, in minutes, a file named "
+            "like an album's track runs at most to be one: when the first and "
+            "the last file of a folder both run longer, each is an episode, "
+            "looked for by itself. `0` asks no length",
+            ("find-covers",)),
+    Setting("findCoversSeriesHours", "How long, in hours, a folder's files "
+            "named like an album's tracks run together at most to be one "
+            "album: longer, at 10 minutes or more each on average, and each "
+            "is an episode, looked for by itself. `0` asks no total",
+            ("find-covers",)),
     Setting("coverLookLlm", "Whether a book folder holding two or more image "
             "files that none of the cover-name words (`front`, `cover`, "
             "`inlay`, `folder`, `back`) matched is handed to a vision model "

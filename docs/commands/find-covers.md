@@ -10,7 +10,7 @@ is moved back.
 | At a glance | |
 | --- | --- |
 | **Takes** | one folder of audio files, read at every depth |
-| **Writes** | at the same relative path under `<outputDir>`: a `folder.jpg` for each album a cover was found for; for any other file, a copy with the cover embedded, or under `-s` an image named after the file |
+| **Writes** | at the same relative path under `<outputDir>`: a `folder.jpg` for each album, and for each series of episodes whose artwork was found; for any other file and each episode, a copy with its own cover embedded, or under `-s` an image named after the file |
 | **Input** | nothing is changed |
 | **Reruns** | an album or file whose cover is already in `<outputDir>` is skipped, whichever way it got there (see [Reruns](#reruns)), so a rerun picks up where the last one stopped |
 | **Network** | the cover catalogues (`coverSearch`), and under `-A` the language model's server |
@@ -25,11 +25,19 @@ number and the same album make it one too. A name opening with a four-digit
 year (`2019-05-01 Episode`) is no track number.
 
 Files too long or too chaptered to be tracks make no album, whatever their
-names say: when the first and the last file each run over **40 minutes**, or
-each hold **3 chapters or more**, the folder is a series whose every file is a
-whole of its own — a volume ripped a CD to a file — and each is looked for by
-itself. Both ends are asked, so one long closing track leaves an album an
-album; a length or chapter count that cannot be read counts as neither.
+names say. The folder is a series whose every file is an episode — or a
+volume ripped a CD to a file — and each is looked for by itself, when:
+
+- the first and the last file each run longer than **30 minutes**
+  (`findCoversEpisodeMinutes`), or each hold **3 chapters or more** — both
+  ends are asked, so one long closing track leaves an album an album;
+- or all of the files together run longer than **5 hours**
+  (`findCoversSeriesHours`), at 10 minutes or more each on average. A CD holds
+  80 minutes, so many hours are no one album; an audiobook ripped from its
+  CDs is as long, but in tracks of a few minutes, and stays one.
+
+Both settings go in the [settings file](../settings.md); `0` switches that
+test off. A length or chapter count that cannot be read counts as neither.
 
 An album is looked for **once**, by its folder's name and its tracks' tags,
 and what is found is written as one image for the whole folder:
@@ -65,6 +73,34 @@ see [below](#small-covers)):
 What is found is embedded in a copy of the file. With `-s` it is instead
 written beside where the file lies, as an image named after it — `track.jpg`
 (or `.png`) for `track.mp3` — and the file itself is not copied.
+
+### Series of episodes
+
+A folder is a **series of episodes** when its files are too whole to be an
+album's tracks (above, whether or not they are named like tracks), or when
+most of them are named the way podcast downloads are: opening with a date
+(`20240105 Title`, `2024-01-05 Title`) or ending in a YouTube id
+(`Title [aB3_x-9QzK1]`). Each episode is looked for **twice**, and gets both
+where both are found:
+
+- **The episode's own image** is embedded, or written beside it under `-s`,
+  as above.
+- **The series' artwork**, the same for every episode, is never embedded: it
+  is written once as the folder's `folder.jpg` (or `.png`), where media
+  players and the converters read it for every episode. Once it is there,
+  the episodes after it are no longer looked for it.
+
+The two are told apart by where they come from: the series' artwork from the
+catalogues that match the show's name rather than the episode's title (the
+`show` rows of the provider table); under `-A`, the language model is asked
+for the episode's own image where the catalogues have none, and says which
+of the two it found. A model can be wrong about this.
+
+The folder's cover image is the series', not the episode's own cover: it
+neither leaves an episode alone in the input nor counts as one done in
+`<outputDir>`. Only an image named after the episode, or a cover it carries,
+does. An episode only the series' artwork was found for is therefore looked
+for again on a rerun.
 
 ### Small covers
 
@@ -131,7 +167,9 @@ already has, whichever way an earlier run (with or without `-s` or `-t`), or
 anything else, put it there. A file is skipped when, in its folder under
 `<outputDir>`:
 
-- there is an image named as a cover (`folder.jpg`, `cover.png`, ...);
+- there is an image named as a cover (`folder.jpg`, `cover.png`, ...) —
+  except for an episode, whose folder image is its series' (see
+  [Series of episodes](#series-of-episodes));
 - there is an image named after it (`track.jpg`);
 - there is a copy of it, in any audio format (`Book.m4b` for `Book.mp3`),
   that carries a cover. A copy without one does not count, and is replaced

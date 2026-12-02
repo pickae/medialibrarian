@@ -316,6 +316,32 @@ class TestTrackCover:
         assert "Episode title: Flying in Winter" in text
         assert "Date: 2024-03-19" in text
 
+    def test_episode_prompt_asks_whether_each_image_is_the_episodes_or_the_shows(
+            self, tmp_path):
+        track = _episode(tmp_path)
+        subject = onlinecover.track_subject(str(track), 45 * 60,
+                                            tags=_episode_tags(str(track)))
+        text = aicover.track_prompt(str(track), subject, _episode_tags)
+        assert '"edition" as "episode"' in text
+        assert 'as "show"' in text
+
+    def test_the_edition_of_the_image_picked_is_told(self, tmp_path):
+        track = _episode(tmp_path)
+        searcher = _Model(
+            '{"images": [{"url": "https://a.test/1.jpg", "edition": "episode"},'
+            ' {"url": "https://b.test/2.jpg", "title": "Kite Talk",'
+            ' "edition": "show"}]}', can_search=True, sees=False)
+        looker = _Model("", can_search=False, sees=True,
+                        look='{"choice": 2, "why": "the show artwork"}')
+        meta = {}
+        image = aicover.track_cover(
+            str(track), 45 * 60, str(tmp_path / "out"),
+            searchers=[searcher], lookers=[looker], found_meta=meta,
+            download=_all(), probe=_episode_tags, prepare=_as_is)
+        assert image
+        assert meta == {"title": "Kite Talk", "edition": "show"}
+        assert onlinecover.is_series_art(meta)
+
     def test_vision_look_accepts_returns_accepted_image_and_records_meter(self, tmp_path):
         track = _episode(tmp_path)
         searcher = _Model(_THREE, can_search=True, sees=False)

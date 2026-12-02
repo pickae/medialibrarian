@@ -41,6 +41,12 @@ comicPdfFallbackDpi=300
 comicPdfMinPageShare=90
 comicPdfJpegQuality=92
 
+# --- find-covers
+# A file named like a track but longer than this, in minutes, is an episode.
+findCoversEpisodeMinutes=30
+# Tracks running longer together than this, in hours, are no one album.
+findCoversSeriesHours=5
+
 # --- scratch in RAM
 # How much of a tmpfs one intermediate may occupy, in percent.
 ramScratchMaxPercent=50

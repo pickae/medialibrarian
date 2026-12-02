@@ -223,7 +223,8 @@ class TestFound:
         """The search finds a JPEG; the embed copies it into a
         marker file beside the target and answers ``status``."""
         calls = {"status": 0, "track": [], "book": [], "seconds": [],
-                 "suffix": ".jpg"}
+                 "suffix": ".jpg", "episode": ".jpg", "series": "",
+                 "want_series": []}
 
         def track_image(source, seconds, dest_dir, search=None, **kw):
             calls["track"].append(source)
@@ -247,7 +248,24 @@ class TestFound:
                 handle.write(b"+cover")
             return calls["status"]
 
+        def episode_images(source, seconds, dest_dir, search=None, **kw):
+            calls["track"].append(source)
+            calls["want_series"].append(kw.get("want_series"))
+            found = []
+            for stem, suffix in (("online", calls["episode"]),
+                                 ("show", calls["series"])):
+                if not suffix or (stem == "show"
+                                  and not kw.get("want_series")):
+                    found.append("")
+                    continue
+                image = os.path.join(dest_dir, stem + suffix)
+                with open(image, "wb") as handle:
+                    handle.write(stem.upper().encode())
+                found.append(image)
+            return found[0], found[1]
+
         monkeypatch.setattr(onlinecover, "track_image", track_image)
+        monkeypatch.setattr(onlinecover, "episode_images", episode_images)
         monkeypatch.setattr(onlinecover, "media_seconds", lambda _p: 3600.0)
         monkeypatch.setattr(onlinecover, "media_channels", lambda _p: 1)
         monkeypatch.setattr(thumbnails, "online_book_cover", book_cover)
@@ -344,6 +362,89 @@ class TestFound:
         run = self._find(tmp_path, os.path.join("a", "01.mp3"))
         assert run.tally.missed == [os.path.join("a", "01.mp3")]
         assert os.listdir(tmp_path / "out") == []
+
+    def _find_episode(self, tmp_path, relative, **options):
+        run = _run(tmp_path, **options)
+        run.episode_folders[os.path.dirname(relative)] = True
+        scratch = tmp_path / "scratch"
+        scratch.mkdir(exist_ok=True)
+        run._find_in(relative, os.path.join(run.input_dir, relative),
+                     str(scratch))
+        return run
+
+    def test_an_episode_gets_its_own_embedded_and_the_series_as_the_folders(
+            self, tmp_path, found):
+        found["series"] = ".png"
+        _touch(tmp_path, "in/Show/20240105 One.mp3",
+               "in/Show/20240112 Two.mp3", data=b"audio")
+        first = os.path.join("Show", "20240105 One.mp3")
+        run = self._find_episode(tmp_path, first)
+        assert sorted(os.listdir(tmp_path / "out/Show")) == [
+            "20240105 One.mp3", "folder.png"]
+        assert (tmp_path / "out/Show/folder.png").read_bytes() == b"SHOW"
+        assert (tmp_path / "out/Show/20240105 One.mp3").read_bytes()             == b"audio+cover"
+        assert run.tally.embedded == [first]
+        assert run.tally.series == ["Show"]
+        assert run.tally.beside == []
+
+        # The next episode is not looked for the series' artwork again.
+        second = os.path.join("Show", "20240112 Two.mp3")
+        run = self._find_episode(tmp_path, second)
+        assert found["want_series"] == [True, False]
+        assert run.tally.embedded == [second]
+        assert run.tally.series == []
+
+    def test_only_the_series_artwork_found_is_the_folders_cover_alone(
+            self, tmp_path, found):
+        found["episode"], found["series"] = "", ".jpg"
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
+        relative = os.path.join("Show", "01.mp3")
+        run = self._find_episode(tmp_path, relative)
+        assert os.listdir(tmp_path / "out/Show") == ["folder.jpg"]
+        assert run.tally.series_only == [relative]
+        assert run.tally.missed == []
+
+    def test_nothing_found_for_an_episode_is_missed(self, tmp_path, found):
+        found["episode"] = ""
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
+        relative = os.path.join("Show", "01.mp3")
+        run = self._find_episode(tmp_path, relative)
+        assert run.tally.missed == [relative]
+        assert os.listdir(tmp_path / "out") == []
+
+    def test_an_input_cover_image_kept_leaves_the_series_unsought(
+            self, tmp_path, found):
+        found["series"] = ".jpg"
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
+        relative = os.path.join("Show", "01.mp3")
+        run = _run(tmp_path)
+        run.episode_folders["Show"] = False
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        run._find_in(relative, os.path.join(run.input_dir, relative),
+                     str(scratch))
+        assert found["want_series"] == [False]
+        assert os.listdir(tmp_path / "out/Show") == ["01.mp3"]
+
+    def test_under_s_both_are_images(self, tmp_path, found):
+        found["series"] = ".jpg"
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
+        self._find_episode(tmp_path, os.path.join("Show", "01.mp3"),
+                           sidecar=True)
+        assert sorted(os.listdir(tmp_path / "out/Show")) == ["01.jpg",
+                                                             "folder.jpg"]
+
+    def test_a_series_artwork_under_the_minimum_is_not_written(
+            self, tmp_path, found, monkeypatch):
+        monkeypatch.setattr(find_covers, "image_size",
+                            lambda p: (300, 300)
+                            if os.path.basename(p).startswith("series")
+                            else (1000, 1000))
+        found["series"] = ".jpg"
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
+        self._find_episode(tmp_path, os.path.join("Show", "01.mp3"),
+                           min_pixels=QUARTER_MP)
+        assert os.listdir(tmp_path / "out/Show") == ["01.mp3"]
 
     def _find_album(self, tmp_path, folder, tracks, **options):
         run = _run(tmp_path, **options)
@@ -486,10 +587,55 @@ class TestAlbums:
         ((240.0, 0), (300.0, 2), False),      # a chapter or two is no whole
         ((0.0, 0), (0.0, 0), False)])         # nothing could be read
     def test_tracks_too_whole_to_be_tracks(self, tmp_path, first, last, whole):
-        shape = {"01 One.m4b": first, "09 Nine.m4b": last}
+        shape = {"01 One.m4b": first, "05 Five.m4b": (300.0, 0),
+                 "09 Nine.m4b": last}
         why = find_covers.whole_of_its_own(
             str(tmp_path), ["09 Nine.m4b", "05 Five.m4b", "01 One.m4b"],
             measure=lambda path: shape[os.path.basename(path)])
+        assert bool(why) is whole
+
+    @pytest.mark.parametrize("first,last,whole", [
+        ((2000.0, 0), (2100.0, 0), True),     # over 30 minutes each
+        ((1700.0, 0), (1750.0, 0), False)])   # under
+    def test_the_episode_length_is_30_minutes(self, tmp_path, first, last,
+                                              whole):
+        shape = {"01 One.mp3": first, "02 Two.mp3": last}
+        why = find_covers.whole_of_its_own(
+            str(tmp_path), ["01 One.mp3", "02 Two.mp3"],
+            measure=lambda path: shape[os.path.basename(path)])
+        assert bool(why) is whole
+
+    @pytest.mark.parametrize("minutes,whole", [("60", False), ("20", True),
+                                               ("0", False)])
+    def test_the_episode_length_is_a_setting(self, tmp_path, monkeypatch,
+                                             minutes, whole):
+        monkeypatch.setenv("findCoversEpisodeMinutes", minutes)
+        why = find_covers.whole_of_its_own(
+            str(tmp_path), ["01 One.mp3", "02 Two.mp3"],
+            measure=lambda _path: (2000.0, 0))
+        assert bool(why) is whole
+
+    # 13 files of 25 minutes run 5.4 hours: no one album. An audiobook
+    # ripped to 100 tracks of 4 minutes runs as long, but stays one.
+    @pytest.mark.parametrize("count,seconds,whole", [
+        (13, 1500.0, True), (11, 1500.0, False), (100, 240.0, False)])
+    def test_many_hours_together_are_a_series(self, tmp_path, count, seconds,
+                                              whole):
+        names = ["%03d Part.mp3" % n for n in range(1, count + 1)]
+        why = find_covers.whole_of_its_own(
+            str(tmp_path), names, measure=lambda _path: (seconds, 0))
+        assert bool(why) is whole
+        if whole:
+            assert why == "its tracks run 5.4 hours together"
+
+    @pytest.mark.parametrize("hours,whole", [("4", True), ("6", False),
+                                             ("0", False)])
+    def test_the_series_hours_are_a_setting(self, tmp_path, monkeypatch,
+                                            hours, whole):
+        monkeypatch.setenv("findCoversSeriesHours", hours)
+        names = ["%02d Part.mp3" % n for n in range(1, 12)]
+        why = find_covers.whole_of_its_own(
+            str(tmp_path), names, measure=lambda _path: (1500.0, 0))
         assert bool(why) is whole
 
     def test_a_series_of_wholes_is_looked_for_file_by_file(
@@ -603,6 +749,81 @@ class TestAlbums:
         _touch(tmp_path, "in/Album/01.mp3", "in/Album/02.mp3")
         run = _run(tmp_path, min_seconds=600, min_bytes=10_000_000)
         assert self._plan(run) == ["Album"]
+
+
+class TestEpisodes:
+    @pytest.mark.parametrize("name,episode", [
+        ("20240105 Kites.mp3", True), ("2024-01-05 Kites.mp3", True),
+        ("2024.01.05.opus", True), ("Kites [aB3_x-9QzK1].m4a", True),
+        ("01 Kites.mp3", False), ("1984 Chapter.mp3", False),
+        ("2024-13-05 Kites.mp3", False)])
+    def test_an_episode_is_named_by_its_date_or_its_video(self, name,
+                                                          episode):
+        assert find_covers.is_episode_name(name) is episode
+
+    def _plan(self, run, ignore=False):
+        return run.plan(find_covers.audio_files(run.input_dir), ignore)
+
+    def test_dated_files_are_episodes_and_a_folder_image_no_cover_of_theirs(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/Show/20240105 One.mp3",
+               "in/Show/20240112 Two.mp3", "in/Show/folder.jpg")
+        run = _run(tmp_path)
+        assert self._plan(run) == [os.path.join("Show", "20240105 One.mp3"),
+                                   os.path.join("Show", "20240112 Two.mp3")]
+        # The folder image is the series' artwork: it is not looked for.
+        assert run.episode_folders == {"Show": False}
+        assert run.tally.folder_cover == 0
+        run = _run(tmp_path)
+        self._plan(run, ignore=True)
+        assert run.episode_folders == {"Show": True}
+
+    def test_an_image_named_after_an_episode_is_its_cover(self, tmp_path,
+                                                          no_embedded):
+        _touch(tmp_path, "in/Show/20240105 One.mp3",
+               "in/Show/20240105 One.jpg", "in/Show/20240112 Two.mp3")
+        run = _run(tmp_path)
+        assert self._plan(run) == [os.path.join("Show", "20240112 Two.mp3")]
+        assert run.tally.folder_cover == 1
+
+    def test_the_series_cover_in_the_output_leaves_episodes_to_look_for(
+            self, tmp_path, no_embedded):
+        _touch(tmp_path, "in/Show/20240105 One.mp3",
+               "in/Show/20240112 Two.mp3", "out/Show/folder.jpg",
+               "out/Show/20240112 Two.jpg")
+        run = _run(tmp_path)
+        assert self._plan(run) == [os.path.join("Show", "20240105 One.mp3")]
+        assert run.tally.done_before == 1
+
+    def test_unnamed_wholes_are_episodes_too(self, tmp_path, monkeypatch,
+                                             no_embedded):
+        monkeypatch.setattr(find_covers, "length_and_chapters",
+                            lambda _p: (3000.0, 0))
+        _touch(tmp_path, "in/Series/Volume One.m4b",
+               "in/Series/Volume Two.m4b")
+        run = _run(tmp_path)
+        self._plan(run)
+        assert run.episode_folders == {"Series": True}
+
+    def test_other_files_side_by_side_are_no_episodes(self, tmp_path,
+                                                      monkeypatch, no_embedded):
+        monkeypatch.setattr(find_covers, "length_and_chapters",
+                            lambda _p: (240.0, 0))
+        _touch(tmp_path, "in/Singles/Kites.mp3", "in/Singles/Rain.mp3",
+               "in/Singles/folder.jpg")
+        run = _run(tmp_path)
+        assert self._plan(run) == []
+        assert run.episode_folders == {}
+        assert run.tally.folder_cover == 2
+
+    def test_per_track_leaves_an_albums_tracks_no_episodes(
+            self, tmp_path, monkeypatch, no_embedded):
+        monkeypatch.setattr(find_covers, "length_and_chapters",
+                            lambda _p: (240.0, 0))
+        _touch(tmp_path, "in/Album/01 A.mp3", "in/Album/02 B.mp3")
+        run = _run(tmp_path, per_track=True)
+        assert len(self._plan(run)) == 2
+        assert run.episode_folders == {}
 
 
 class TestMinimums:

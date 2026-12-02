@@ -73,6 +73,8 @@ __all__ = [
     "book_cover",
     "book_subject",
     "enabled",
+    "episode_images",
+    "is_series_art",
     "providers_for",
     "probable_content",
     "read_table",
@@ -873,13 +875,18 @@ class CoverSearch:
     pace: bool = True
     asked: list[str] = field(default_factory=list)
 
-    def find(self, subject: Subject, dest_base: str) -> tuple[str, str]:
+    def find(self, subject: Subject, dest_base: str,
+             show: bool | None = None) -> tuple[str, str]:
         """The image found for ``subject``, saved beside ``dest_base`` with
         its own extension, and a line saying where it came from; ("", "")
-        when no row found one."""
+        when no row found one. ``show`` True asks only the rows that match
+        the show, for its artwork, and False only the others; None asks
+        every row."""
         tried = set()
         for row in self.rows:
             if row.content != subject.content:
+                continue
+            if show is not None and (row.match == "show") != show:
                 continue
             address = _address(row, subject)
             if not address or address in tried:
@@ -906,15 +913,20 @@ class CoverSearch:
 
 
 def _search(subject: Subject, dest_base: str,
-            search: CoverSearch | None) -> str:
+            search: CoverSearch | None,
+            show: bool | None = None) -> str:
     if search is None:
         search = CoverSearch(read_table(table_path()))
-    image, source = search.find(subject, dest_base)
+    image, source = search.find(subject, dest_base, show)
     # The content and the figure it was taken on, the way the table's rows
     # were chosen: a hand-built subject without one says the content alone.
     what = subject.content
     if subject.why:
         what = "%s - %s" % (subject.content, subject.why)
+    if show:
+        if image:
+            _log("    The show's artwork found online: %s" % source)
+        return image
     if image:
         _log("    Cover found online (%s): %s" % (what, source))
     else:
@@ -1316,6 +1328,61 @@ def track_image(source: str, seconds: float, dest_dir: str,
             stereo=stereo, subject=subject, meter_file=meter_file,
             probe=lambda _path: tags)
     return image
+
+
+def episode_images(source: str, seconds: float, dest_dir: str,
+                   search: CoverSearch | None = None, *,
+                   stereo: bool = False, meter_file: str = "",
+                   classifiers: Sequence[Any] | None = None,
+                   root: str = "", want_series: bool = True
+                   ) -> tuple[str, str]:
+    """The episode's own image and its series' artwork found for the track
+    at ``source``, each saved in ``dest_dir``, either "" where none was
+    found: the catalogues' episode rows for the first, their show rows -
+    under ``want_series`` - for the second, and where the episode rows find
+    nothing, :func:`medialib.lib.aicover.track_cover`, whose image goes to
+    whichever of the two it is said to be (see :func:`is_series_art`)."""
+    tags = probe_tags(source)
+    subject = track_subject(source, seconds, stereo=stereo, tags=tags,
+                            meter_file=meter_file, classifiers=classifiers,
+                            root=root)
+    if search is None:
+        search = CoverSearch(read_table(table_path()))
+    episode = _search(subject, os.path.join(dest_dir, "online"), search,
+                      show=False)
+    series = (_search(subject, os.path.join(dest_dir, "show"), search,
+                      show=True) if want_series else "")
+    if episode:
+        return episode, series
+    from medialib.lib import aicover
+    meta: dict[str, str] = {}
+    image = aicover.track_cover(
+        source, seconds, os.path.join(dest_dir, "model"),
+        stereo=stereo, subject=subject, meter_file=meter_file,
+        probe=lambda _path: tags, found_meta=meta)
+    if not image:
+        return "", series
+    if not is_series_art(meta):
+        return image, series
+    if series or not want_series:
+        try:
+            os.remove(image)
+        except OSError:
+            pass
+        return "", series
+    return "", image
+
+
+# What a model calls an image that is the show's or the series' artwork
+# rather than one episode's own.
+SERIES_EDITIONS = ("show", "series", "podcast")
+
+
+def is_series_art(found_meta: dict[str, str]) -> bool:
+    """Whether the image a model found, as ``found_meta`` tells of it, is
+    the show's or the series' artwork rather than the episode's own."""
+    edition = shell_lower(found_meta.get("edition", "").strip())
+    return edition in SERIES_EDITIONS
 
 
 def track_cover(source: str, seconds: float, tmp_dir: str,
