@@ -356,56 +356,85 @@ def test_the_show_rows_are_asked_apart_from_the_episodes(tmp_path):
     assert net.fetched == ["ytsearch5:Kites"]
 
 
-class TestEpisodeImages:
+class TestSeriesImages:
     @pytest.fixture
     def model(self, monkeypatch):
         from medialib.lib import aicover
-        said = {"edition": "", "asked": 0}
+        said = {"asked": [], "found": set(), "show": False}
 
-        def track_cover(source, seconds, dest_base, **kw):
-            said["asked"] += 1
-            if not said["edition"]:
-                return ""
-            kw["found_meta"]["edition"] = said["edition"]
-            image = dest_base + ".jpg"
-            with open(image, "wb") as handle:
-                handle.write(JPEG)
-            return image
-        monkeypatch.setattr(aicover, "track_cover", track_cover)
+        def series_covers(episodes, dest_dir, **kw):
+            said["asked"].append(([os.path.basename(source)
+                                   for source, _subject, _tags in episodes],
+                                  kw.get("want_show")))
+            images = {}
+            for source, _subject, _tags in episodes:
+                if os.path.basename(source) in said["found"]:
+                    images[source] = os.path.join(dest_dir, "model.jpg")
+            show = (os.path.join(dest_dir, "show-model.jpg")
+                    if said["show"] and kw.get("want_show") else "")
+            return images, show
+        monkeypatch.setattr(aicover, "series_covers", series_covers)
         monkeypatch.setattr(onlinecover, "probe_tags",
                             lambda _p: {"album": "Kite Talk"})
         return said
 
-    def _images(self, tmp_path, net, **kw):
-        track = _touch(tmp_path / "Kite Talk" / "20240105 Kites.opus")
+    def _images(self, tmp_path, net, names=("20240105 Kites.opus",
+                                            "20240112 Gliders.opus"), **kw):
+        tracks = [_touch(tmp_path / "Kite Talk" / name) for name in names]
         search = CoverSearch(ROWS, net.fetch, net.download, pace=False)
         scratch = tmp_path / "scratch"
         scratch.mkdir(exist_ok=True)
-        return onlinecover.episode_images(track, 3000, str(scratch), search,
-                                          **kw)
+        return tracks, onlinecover.series_images(
+            [(track, 3000, False) for track in tracks], str(scratch), search,
+            **kw)
 
-    def test_the_shows_artwork_beside_a_model_found_episode_image(
+    def test_the_episodes_the_catalogues_miss_are_asked_at_once(
             self, tmp_path, model):
-        model["edition"] = "episode"
-        episode, series = self._images(tmp_path, _show_net())
-        assert os.path.basename(episode) == "model.jpg"
+        model["found"] = {"20240112 Gliders.opus"}
+        tracks, (images, series) = self._images(tmp_path, _show_net())
+        assert model["asked"] == [(["20240105 Kites.opus",
+                                    "20240112 Gliders.opus"], False)]
+        assert images == {tracks[1]: str(tmp_path / "scratch" / "model.jpg")}
         assert os.path.basename(series) == "show.jpg"
 
-    def test_the_model_finding_the_shows_artwork_gives_it_as_the_series(
+    def test_the_model_is_asked_for_the_shows_artwork_the_catalogues_miss(
             self, tmp_path, model):
-        model["edition"] = "show"
-        episode, series = self._images(tmp_path, _Net({}, {}))
-        assert episode == ""
-        assert os.path.basename(series) == "model.jpg"
+        model["show"] = True
+        _tracks, (images, series) = self._images(tmp_path, _Net({}, {}))
+        assert [want for _names, want in model["asked"]] == [True]
+        assert images == {}
+        assert os.path.basename(series) == "show-model.jpg"
 
     def test_the_shows_artwork_is_not_looked_for_where_not_wanted(
             self, tmp_path, model):
-        model["edition"] = "show"
+        model["show"] = True
         net = _show_net()
-        episode, series = self._images(tmp_path, net, want_series=False)
-        assert (episode, series) == ("", "")
+        _tracks, found = self._images(tmp_path, net, want_series=False)
+        assert found == ({}, "")
+        assert [want for _names, want in model["asked"]] == [False]
         assert not any(url.startswith("https://it/") for url in net.fetched)
-        assert not os.listdir(tmp_path / "scratch")
+
+    def test_the_series_is_classified_once_for_every_episode(
+            self, tmp_path, model, monkeypatch):
+        asked = []
+
+        def refine(subject, name, **kw):
+            asked.append(kw["classifiers"])
+            if kw["classifiers"] is None:
+                subject.content, subject.why = "drama", "a cast"
+        monkeypatch.setattr(onlinecover, "_refine_content", refine)
+        seen = []
+        from medialib.lib import aicover
+        monkeypatch.setattr(
+            aicover, "series_covers",
+            lambda episodes, dest_dir, **kw: seen.extend(
+                (subject.content, subject.why)
+                for _source, subject, _tags in episodes) or ({}, ""))
+        self._images(tmp_path, _Net({}, {}),
+                     names=("20240105 A.opus", "20240112 B.opus",
+                            "20240119 C.opus"))
+        assert asked == [None, [], []]
+        assert seen == [("drama", "a cast")] * 3
 
 
 @pytest.mark.parametrize("meta,series", [

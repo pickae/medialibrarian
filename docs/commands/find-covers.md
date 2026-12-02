@@ -90,11 +90,23 @@ where both are found:
   players and the converters read it for every episode. Once it is there,
   the episodes after it are no longer looked for it.
 
-The two are told apart by where they come from: the series' artwork from the
-catalogues that match the show's name rather than the episode's title (the
-`show` rows of the provider table); under `-A`, the language model is asked
-for the episode's own image where the catalogues have none, and says which
-of the two it found. A model can be wrong about this.
+A series is looked for **as a whole**, not episode by episode:
+
+- What it is (a podcast, an audio drama, ...) is decided once, on its first
+  episode, and holds for all of them.
+- The catalogues are asked for each episode's own image, and for the
+  series' artwork (their `show` rows, matching the show's name rather than
+  the episode's title) until one has it.
+- Under `-A`, the episodes the catalogues found nothing for are put to the
+  language model **in one search**, up to 20 episodes at a time, together
+  with the series' artwork where that is still missing. The model visits
+  the show's pages once and answers which image belongs to which episode,
+  and which is the series'. Each episode's images are then judged on sight
+  separately, as for any other file. A model can be wrong about which
+  image is whose.
+
+A folder of unrelated files is no series, and each of its files is still
+looked for by itself.
 
 The folder's cover image is the series', not the episode's own cover: it
 neither leaves an episode alone in the input nor counts as one done in
