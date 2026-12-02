@@ -23,11 +23,14 @@ def ingested(monkeypatch):
     exportCommentary was handed."""
     def run():
         seen = {}
-        for name in ("cleanup", "mkv_mux", "movies_into_subfolders",
-                     "extras_into_subfolders", "update_tags"):
-            monkeypatch.setattr(run_module.rules, name, lambda *a, **k: None)
+        for name in ("cleanup", "movies_into_subfolders",
+                     "extras_into_subfolders"):
+            monkeypatch.setattr(run_module.layoutphase, name,
+                                lambda *a, **k: None)
+        for name in ("mkv_mux", "update_tags"):
+            monkeypatch.setattr(run_module.muxphase, name, lambda *a, **k: None)
         for name in ("rename_folders", "rename_movies"):
-            monkeypatch.setattr(run_module.rules, name, lambda *a, **k: 0)
+            monkeypatch.setattr(run_module.layoutphase, name, lambda *a, **k: 0)
         monkeypatch.setattr(run_module.safety, "lower_case_extensions",
                             lambda *a, **k: None)
         for name in ("move_subs", "rename_subs", "download_subs"):

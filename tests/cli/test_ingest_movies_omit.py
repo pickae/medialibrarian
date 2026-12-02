@@ -169,14 +169,15 @@ class TestTheOmittedPhase:
                 seen.append(name)
             return _note
 
-        for name in ("cleanup", "mkv_mux", "movies_into_subfolders",
-                     "extras_into_subfolders", "update_tags",
-                     "conform_movie_names"):
-            monkeypatch.setattr(run.rules, name, note(name))
+        for name in ("cleanup", "movies_into_subfolders",
+                     "extras_into_subfolders", "conform_movie_names"):
+            monkeypatch.setattr(run.layoutphase, name, note(name))
+        for name in ("mkv_mux", "update_tags"):
+            monkeypatch.setattr(run.muxphase, name, note(name))
         for name in ("rename_folders", "rename_movies"):
-            monkeypatch.setattr(run.rules, name, lambda *a, **k: 0)
+            monkeypatch.setattr(run.layoutphase, name, lambda *a, **k: 0)
         monkeypatch.setattr(
-            run.rules, "update_tags",
+            run.muxphase, "update_tags",
             lambda _root, roles=True, original_of=None, remux_ahead=False: seen.append(
                 "update_tags" if roles else "update_tags without roles"))
         monkeypatch.setattr(run.safety, "lower_case_extensions",

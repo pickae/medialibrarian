@@ -10,6 +10,7 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_layout as layoutphase
 
 pytestmark = pytest.mark.fs
 
@@ -38,7 +39,7 @@ class TestTheJunk:
         _sized(tmp_path / "Film (2020)" / "Film (2020).mkv", im.MIN_MOVIE_BYTES)
         _sized(tmp_path / "Film (2020)" / name, 10)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM
 
@@ -47,7 +48,7 @@ class TestTheJunk:
         _sized(tmp_path / "Film (2020)" / "Film (2020).mkv", im.MIN_MOVIE_BYTES)
         _sized(tmp_path / "Film (2020)" / name, im.MIN_MOVIE_BYTES * 2)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM
 
@@ -57,7 +58,7 @@ class TestTheJunk:
         _sized(tmp_path / "Film (2020)" / "Film (2020)-clip.mkv",
                im.MIN_MOVIE_BYTES - 1)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM
 
@@ -69,7 +70,7 @@ class TestTheJunkExtensionsSetting:
         _sized(tmp_path / "Film (2020)" / "Film.log", 10)
         _sized(tmp_path / "Film (2020)" / "Film.nfo", 10)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM + ["Film (2020)/Film.nfo"]
 
@@ -79,7 +80,7 @@ class TestTheJunkExtensionsSetting:
         _sized(tmp_path / "Film (2020)" / "Film (2020).mkv", im.MIN_MOVIE_BYTES)
         _sized(tmp_path / "Film (2020)" / "Film.NFO", 10)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM
 
@@ -91,7 +92,7 @@ class TestTheJunkExtensionsSetting:
         _sized(tmp_path / "Film (2020)" / "Film.nfo", 10)
         _sized(tmp_path / "Film (2020)" / "sample.mkv", 10)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM + ["Film (2020)/Film.nfo"]
 
@@ -101,7 +102,7 @@ class TestWhatStays:
         _sized(tmp_path / "Short (2020)" / "Short (2020).mkv",
                im.MIN_MOVIE_BYTES)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == ["Short (2020)",
                                    "Short (2020)/Short (2020).mkv"]
@@ -112,7 +113,7 @@ class TestWhatStays:
         _sized(folder / "Film (2020).en.srt", 10)
         _sized(folder / "poster.jpg", 10)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM[:1] + [
             "Film (2020)/Film (2020).en.srt", "Film (2020)/Film (2020).mkv",
@@ -125,7 +126,7 @@ class TestTheEmptyFolders:
         _sized(tmp_path / "Film (2020)" / "Sample" / "sample.mkv", 10)
         (tmp_path / "Film (2020)" / "Proof" / "empty").mkdir(parents=True)
 
-        im.cleanup(str(tmp_path))
+        layoutphase.cleanup(str(tmp_path))
 
         assert _left(tmp_path) == THE_FILM
 
@@ -134,6 +135,6 @@ class TestTheEmptyFolders:
         _sized(root / "Film (2020)" / "Film (2020).nfo", 10)
         _sized(root / "Film (2020)" / "sample.mkv", 10)
 
-        im.cleanup(str(root))
+        layoutphase.cleanup(str(root))
 
         assert root.is_dir() and _left(root) == []

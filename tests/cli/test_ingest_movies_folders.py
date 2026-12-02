@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
 from medialib.cli.ingest_movies import spec
 
@@ -217,7 +218,7 @@ class TestTheListsEachFolderLeaves:
         """Prepared under the checkout's data folder, once for the run."""
         self._tagging(monkeypatch, tmp_path)
         prepared = []
-        monkeypatch.setattr(run.imdbdata, "prepare",
+        monkeypatch.setattr(phasemodes.imdbdata, "prepare",
                             lambda where, _log: prepared.append(where)
                             or "the lists")
         _library(tmp_path, "Films")
@@ -388,7 +389,7 @@ class TestTheListsEachFolderLeaves:
         def no_ingest(*_a, **_k):
             raise AssertionError("the full ingest ran")
 
-        monkeypatch.setattr(run.rules, "mkv_mux", no_ingest)
+        monkeypatch.setattr(run.muxphase, "mkv_mux", no_ingest)
         listing = tmp_path / "by-hand.tsv"
         listing.write_text("The Movie (1999)\ttt0000001\n", encoding="utf-8")
         _library(tmp_path, "Films")

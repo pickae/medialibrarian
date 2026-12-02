@@ -14,6 +14,7 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_tracks as trackmodel
 
 pytestmark = pytest.mark.fs
 
@@ -42,9 +43,9 @@ def run(tmp_path, monkeypatch):
     movie = str(folder / "Film (2020).mkv")
     open(movie, "w").close()
 
-    tracks = [im.Track(id=str(position), type=kind, codec=codec,
-                       channels=channels, name=name, language="eng",
-                       commentary="false")
+    tracks = [trackmodel.Track(id=str(position), type=kind, codec=codec,
+                               channels=channels, name=name, language="eng",
+                               commentary="false")
               for position, (name, codec, channels, kind)
               in enumerate(TRACKS)]
     monkeypatch.setattr(im, "_identify", lambda path: tracks)
@@ -170,8 +171,8 @@ def _encode_one(tmp_path, monkeypatch, channels, layout):
     movie = str(folder / "Film (2020).mkv")
     open(movie, "w").close()
     monkeypatch.setattr(im, "_identify", lambda path: [
-        im.Track(id="0", type="video", codec="hevc", channels="null"),
-        im.Track(id="1", type="audio", codec="A_TRUEHD", channels=channels)])
+        trackmodel.Track(id="0", type="video", codec="hevc", channels="null"),
+        trackmodel.Track(id="1", type="audio", codec="A_TRUEHD", channels=channels)])
     probed = []
 
     def probe(argv):
@@ -277,8 +278,8 @@ class TestWhatIsNotMuxedIn:
         movie = str(folder / "Film (2020).mkv")
         open(movie, "w").close()
         monkeypatch.setattr(im, "_identify", lambda path: [
-            im.Track(id="0", type="video", codec="hevc", channels="null"),
-            im.Track(id="1", type="audio", codec="A_DTS", channels="6")])
+            trackmodel.Track(id="0", type="video", codec="hevc", channels="null"),
+            trackmodel.Track(id="1", type="audio", codec="A_DTS", channels="6")])
         monkeypatch.setattr(im, "_probe", lambda argv:
                             "5.1\n" if "stream=channel_layout" in argv
                             else "7200\n")
@@ -315,8 +316,8 @@ class TestTheMonoFlac:
         movie = str(folder / "Film (2020).mkv")
         open(movie, "w").close()
         monkeypatch.setattr(im, "_identify", lambda path: [
-            im.Track(id="0", type="video", codec="hevc", channels="null"),
-            im.Track(id="1", type="audio", codec="A_FLAC", channels="1")])
+            trackmodel.Track(id="0", type="video", codec="hevc", channels="null"),
+            trackmodel.Track(id="1", type="audio", codec="A_FLAC", channels="1")])
         calls = []
         monkeypatch.setattr(im, "_run", lambda argv: calls.append(argv) or 0)
         im.check_audio_tracks(movie, str(tmp_path), str(tmp_path / "ram"))

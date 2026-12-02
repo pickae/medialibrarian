@@ -14,7 +14,9 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import chapterdb, pendingedits, subtitleocr
 
 MP4 = b"\x00\x00\x00\x20ftypisom the rest of a film"
@@ -64,7 +66,7 @@ class TestItsTracks:
         ("Something New", "Something New"), ("", "null")])
     def test_a_codec_is_matched_on_the_start_of_its_name(self, name,
                                                           codec_id):
-        assert rules.codec_id_for(name) == codec_id
+        assert trackmodel.codec_id_for(name) == codec_id
 
 
 @pytest.mark.fs
@@ -193,5 +195,5 @@ def test_a_kept_original_is_never_muxed(tmp_path, monkeypatch):
     (folder / "Film (2020) - old.mp4").write_bytes(MP4)
     monkeypatch.setattr(rules, "_run",
                         lambda argv: pytest.fail("mkvmerge ran"))
-    rules.mkv_mux(str(tmp_path))
+    muxphase.mkv_mux(str(tmp_path))
     assert os.listdir(folder) == ["Film (2020) - old.mp4"]

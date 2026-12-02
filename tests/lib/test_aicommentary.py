@@ -18,6 +18,7 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     aicommentary,
     llmclient,
@@ -70,9 +71,9 @@ class _Model:
 
 def _track(id_, type_, codec="", channels="", language="eng", name="",
            commentary="false", visual="false"):
-    return rules.Track(id=id_, type=type_, codec=codec, channels=channels,
-                       language=language, name=name, commentary=commentary,
-                       visual_impaired=visual)
+    return trackmodel.Track(id=id_, type=type_, codec=codec, channels=channels,
+                            language=language, name=name, commentary=commentary,
+                            visual_impaired=visual)
 
 
 @pytest.fixture(autouse=True)

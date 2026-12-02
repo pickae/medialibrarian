@@ -15,6 +15,7 @@ from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_carry as carryphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import chapterdb, plexcarry, plexcompare, plexserver
 from medialib.lib.filmmatch import Film
 
@@ -37,14 +38,14 @@ SOUNDTRACK = plexcarry.Carried(_audio("ger", 6, track=3, lossless=True),
 
 
 def _tracks():
-    return [rules.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
-            rules.Track(id="1", type="audio", codec="A_OPUS", channels="6",
-                        language="fre", default="true"),
-            rules.Track(id="2", type="audio", codec="A_AC3", channels="2",
-                        language="fre", name="Commentary 1",
-                        commentary="true"),
-            rules.Track(id="3", type="subtitles", codec="S_HDMV/PGS",
-                        language="eng")]
+    return [trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+            trackmodel.Track(id="1", type="audio", codec="A_OPUS", channels="6",
+                             language="fre", default="true"),
+            trackmodel.Track(id="2", type="audio", codec="A_AC3", channels="2",
+                             language="fre", name="Commentary 1",
+                             commentary="true"),
+            trackmodel.Track(id="3", type="subtitles", codec="S_HDMV/PGS",
+                             language="eng")]
 
 
 def _command(carried):

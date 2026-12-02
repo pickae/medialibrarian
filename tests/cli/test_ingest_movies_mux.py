@@ -11,6 +11,7 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_mux as muxphase
 
 pytestmark = pytest.mark.stubbed
 
@@ -35,10 +36,10 @@ def muxer(monkeypatch, tmp_path):
     calls = []
     released = []
 
-    monkeypatch.setattr(im.ramscratch, "ram_scratch_dir_for",
+    monkeypatch.setattr(muxphase.ramscratch, "ram_scratch_dir_for",
                         lambda size, label, parent="": (str(scratch), 0, 0))
-    monkeypatch.setattr(im.ramscratch, "add_exit_cleanup", lambda paths: 0)
-    monkeypatch.setattr(im.ramscratch, "release_exit_cleanup",
+    monkeypatch.setattr(muxphase.ramscratch, "add_exit_cleanup", lambda paths: 0)
+    monkeypatch.setattr(muxphase.ramscratch, "release_exit_cleanup",
                         lambda paths: released.extend(paths))
 
     class Muxer:
@@ -59,7 +60,7 @@ def muxer(monkeypatch, tmp_path):
             return sorted(os.listdir(os.path.join(self.root, "A Film (2020)")))
 
         def run(self):
-            im.mkv_mux(self.root)
+            muxphase.mkv_mux(self.root)
 
     state = Muxer()
 
@@ -222,7 +223,7 @@ class TestTheScratch:
         """A remux writes the whole film out again, so the scratch is asked for
         that many bytes rather than taken on trust."""
         asked = []
-        monkeypatch.setattr(im.ramscratch, "ram_scratch_dir_for",
+        monkeypatch.setattr(muxphase.ramscratch, "ram_scratch_dir_for",
                             lambda size, label, parent="":
                             (asked.append((size, parent)) or
                              (str(muxer.root), 0, 0)))
@@ -232,7 +233,7 @@ class TestTheScratch:
 
     def test_a_scratch_that_cannot_be_made_leaves_the_film_alone(self, muxer,
                                                                  monkeypatch):
-        monkeypatch.setattr(im.ramscratch, "ram_scratch_dir_for",
+        monkeypatch.setattr(muxphase.ramscratch, "ram_scratch_dir_for",
                             lambda size, label, parent="": ("", 0, 1))
         muxer.film("A Film (2020).mp4", MP4)
         muxer.run()
@@ -254,7 +255,7 @@ class TestTaggingWhatIsNotMatroska:
         def run(content):
             _write(str(tmp_path / "A Film (2020)" / "A Film (2020).mkv"),
                    content)
-            im.update_tags(str(tmp_path))
+            muxphase.update_tags(str(tmp_path))
             return calls
 
         return run
@@ -278,7 +279,7 @@ class TestTaggingTheKeptOriginal:
         folder = tmp_path / "A Film (2020)"
         _write(str(folder / "A Film (2020).mkv"), MATROSKA)
         _write(str(folder / "A Film (2020) (old).mkv"), MATROSKA)
-        im.update_tags(str(tmp_path))
+        muxphase.update_tags(str(tmp_path))
         assert [os.path.basename(argv[1]) for argv in calls] == [
             "A Film (2020).mkv"]
 
@@ -289,7 +290,7 @@ class TestWhatIsLeftForTheImproveRemux:
 
     def test_a_film_left_to_the_remux_is_not_muxed(self, muxer):
         path = muxer.film("A Film (2020).mp4", MP4)
-        im.mkv_mux(muxer.root, leave=[path])
+        muxphase.mkv_mux(muxer.root, leave=[path])
         assert muxer.calls == []
         assert muxer.names() == ["A Film (2020).mp4"]
 
@@ -298,7 +299,7 @@ class TestWhatIsLeftForTheImproveRemux:
         extra = os.path.join(muxer.root, "A Film (2020)", "Featurettes",
                              "Making Of.mp4")
         _write(extra, MP4)
-        im.mkv_mux(muxer.root, leave=[path])
+        muxphase.mkv_mux(muxer.root, leave=[path])
         assert [argv[-1] for argv in muxer.calls] == [extra]
 
 
@@ -311,6 +312,6 @@ class TestTaggingAheadOfTheRemux:
         calls = []
         monkeypatch.setattr(im, "_run", lambda argv: calls.append(argv) or 0)
         _write(str(tmp_path / "A Film (2020)" / "A Film (2020).mkv"), MP4)
-        im.update_tags(str(tmp_path), remux_ahead=True)
+        muxphase.update_tags(str(tmp_path), remux_ahead=True)
         assert calls == []
         assert "WARNING" not in capsys.readouterr().err

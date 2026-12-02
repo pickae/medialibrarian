@@ -12,6 +12,8 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_mux as muxphase
+from medialib.cli import ingest_movies_tracks as trackmodel
 
 MOVIE = "/library/Film (2006)/Film (2006).mkv"
 
@@ -23,17 +25,17 @@ PLAIN_SRT = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
 
 def _sub(id_, codec, language, frames="", name="", forced="false",
          hearing="false", commentary="false"):
-    return rules.Track(id=str(id_), type="subtitles", codec=codec,
-                       language=language, name=name, forced=forced,
-                       hearing_impaired=hearing, commentary=commentary,
-                       frames=str(frames))
+    return trackmodel.Track(id=str(id_), type="subtitles", codec=codec,
+                            language=language, name=name, forced=forced,
+                            hearing_impaired=hearing, commentary=commentary,
+                            frames=str(frames))
 
 
 def _film():
     """A Blu-ray of a French film: the French dialogue, the English, and the
     French signs on a track nothing marks as forced."""
-    return [rules.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
-            rules.Track(id="1", type="audio", codec="A_OPUS", language="fre"),
+    return [trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+            trackmodel.Track(id="1", type="audio", codec="A_OPUS", language="fre"),
             _sub(2, "S_HDMV/PGS", "fre", 2684),
             _sub(3, "S_HDMV/PGS", "eng", 2164),
             _sub(4, "S_HDMV/PGS", "fre", 114)]
@@ -124,7 +126,7 @@ def _scope(arguments, position):
 class TestTheTagRefreshPutsItRight:
     def test_the_measured_role_goes_in_the_track_s_one_scope(self):
         tracks = _film()
-        arguments = rules._tag_arguments(tracks, {"4": ("full", "forced")})
+        arguments = muxphase._tag_arguments(tracks, {"4": ("full", "forced")})
         assert arguments.count("track:5") == 1
         assert _scope(arguments, 5) == ["--set", "flag-default=0",
                                         "--set", "flag-forced=1"]
@@ -133,14 +135,14 @@ class TestTheTagRefreshPutsItRight:
         tracks = [_sub(3, "S_HDMV/PGS", "eng", 2000, forced="true",
                        name="English Forced"),
                   _sub(4, "S_HDMV/PGS", "fre", 2200)]
-        arguments = rules._tag_arguments(tracks, {"3": ("forced", "full")})
+        arguments = muxphase._tag_arguments(tracks, {"3": ("forced", "full")})
         assert _scope(arguments, 1) == [
             "--set", "flag-default=0", "--set", "flag-forced=0",
             "--set", "name=English", "--set", "language=eng"]
 
     def test_without_edits_the_name_still_flags(self):
         tracks = [_sub(3, "S_HDMV/PGS", "eng", name="English Forced")]
-        assert "flag-forced=1" in rules._tag_arguments(tracks)
+        assert "flag-forced=1" in muxphase._tag_arguments(tracks)
 
 
 @pytest.mark.pure
@@ -221,7 +223,7 @@ class TestTheTagPhase:
         monkeypatch.setattr(rules, "_measured_role_edits",
                             lambda path, tracks: measured.append(path)
                             or {"4": ("full", "forced")})
-        rules.update_tags(str(tmp_path), roles=roles, original_of=original_of)
+        muxphase.update_tags(str(tmp_path), roles=roles, original_of=original_of)
         return movie, argv, measured
 
     def test_the_original_flags_go_by_the_film_s_original_language(

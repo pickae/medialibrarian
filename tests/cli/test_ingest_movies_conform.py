@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.lib import safety
 
 pytestmark = pytest.mark.fs
@@ -50,14 +50,14 @@ class TestTheConform:
         folder = _folder(tmp_path)
         mangled = folder / (FOLDER + " 1981mkv")
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 1
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 1
         assert not mangled.exists()
         assert (folder / (FOLDER + ".mkv")).is_file()
 
     def test_the_repaired_name_is_the_folder_s_spelling(self, tmp_path, skips):
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + " 1981mkv"))
-        im.conform_movie_names(str(tmp_path), skips)
+        layoutphase.conform_movie_names(str(tmp_path), skips)
         # the year said a second time is dropped, the film and its tag kept, and
         # the dot the name never had is what the repair puts back
         assert sorted(p.name for p in folder.iterdir()) == [FOLDER + ".mkv"]
@@ -65,20 +65,20 @@ class TestTheConform:
     def test_a_stacking_token_is_kept_last(self, tmp_path, skips):
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + " 1981 cd2mkv"))
-        im.conform_movie_names(str(tmp_path), skips)
+        layoutphase.conform_movie_names(str(tmp_path), skips)
         assert (folder / (FOLDER + " cd2.mkv")).is_file()
 
     def test_a_name_that_is_already_conformed_is_left_alone(self, tmp_path,
                                                              skips):
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + ".mkv"))
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert (folder / (FOLDER + ".mkv")).is_file()
 
     def test_the_content_survives_the_rename(self, tmp_path, skips):
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + " 1981mkv"), "the film")
-        im.conform_movie_names(str(tmp_path), skips)
+        layoutphase.conform_movie_names(str(tmp_path), skips)
         assert (folder / (FOLDER + ".mkv")).read_text() == "the film"
 
 
@@ -88,7 +88,7 @@ class TestTheSidecarsThatFollow:
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + " 1981mkv"))
         _write(folder / (FOLDER + " 1981.en.srt"), "sub")
-        im.conform_movie_names(str(tmp_path), skips)
+        layoutphase.conform_movie_names(str(tmp_path), skips)
         assert (folder / (FOLDER + ".en.srt")).is_file()
         assert not (folder / (FOLDER + " 1981.en.srt")).exists()
 
@@ -98,7 +98,7 @@ class TestTheSidecarsThatFollow:
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + " 1981mkv"))
         _write(folder / (FOLDER + " 1981 1 Commentary.en.srt"), "t")
-        im.conform_movie_names(str(tmp_path), skips)
+        layoutphase.conform_movie_names(str(tmp_path), skips)
         assert (folder / (FOLDER + " 1 Commentary.en.srt")).is_file()
 
 
@@ -110,7 +110,7 @@ class TestWhatIsRefused:
         _write(folder / (FOLDER + ".mkv"))
         mangled = folder / (FOLDER + " 1981mkv")
         _write(mangled, "the other")
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
         assert (folder / (FOLDER + ".mkv")).is_file()
         assert len(skips.skips) == 1
@@ -121,21 +121,21 @@ class TestWhatIsRefused:
         folder = _folder(tmp_path)
         mangled = folder / (FOLDER + " Remasteredmkv")
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
 
     def test_a_name_that_carries_no_tag_is_left_alone(self, tmp_path, skips):
         folder = _folder(tmp_path)
         mangled = folder / (BASE + " 1981mkv")
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
 
     def test_a_name_with_another_tag_is_left_alone(self, tmp_path, skips):
         folder = _folder(tmp_path)
         mangled = folder / (BASE + " {tmdb-9} 1981mkv")
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
 
 
@@ -145,7 +145,7 @@ class TestTheFoldersItPassesOver:
         folder.mkdir()
         mangled = folder / (FOLDER + " 1981mkv")
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
 
     def test_a_kept_copy_is_not_conformed(self, tmp_path, skips):
@@ -153,7 +153,7 @@ class TestTheFoldersItPassesOver:
         # the original an improved remux kept, named the way that keeping goes
         kept = folder / (FOLDER + " (old).mkv")
         _write(kept)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert kept.is_file()
 
     def test_a_folder_with_no_tag_is_not_an_anchor(self, tmp_path, skips):
@@ -161,7 +161,7 @@ class TestTheFoldersItPassesOver:
         folder.mkdir()
         mangled = folder / (BASE + " 1981mkv")
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
 
     def test_a_folder_with_no_year_is_not_an_anchor(self, tmp_path, skips):
@@ -169,7 +169,7 @@ class TestTheFoldersItPassesOver:
         folder.mkdir()
         mangled = folder / ("Hollow Ridge %s 1981mkv" % TAG)
         _write(mangled)
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert mangled.is_file()
 
 
@@ -177,6 +177,6 @@ class TestIdempotent:
     def test_a_second_run_finds_no_work(self, tmp_path, skips):
         folder = _folder(tmp_path)
         _write(folder / (FOLDER + " 1981mkv"))
-        assert im.conform_movie_names(str(tmp_path), skips) == 1
-        assert im.conform_movie_names(str(tmp_path), skips) == 0
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 1
+        assert layoutphase.conform_movie_names(str(tmp_path), skips) == 0
         assert (folder / (FOLDER + ".mkv")).is_file()

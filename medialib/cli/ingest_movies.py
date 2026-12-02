@@ -26,7 +26,6 @@ the video turns out to carry no Dolby Vision behind the container's claim, that
 claim is dropped.
 """
 
-import fnmatch
 import os
 import re
 import shutil
@@ -36,25 +35,19 @@ import tempfile
 from typing import NamedTuple
 
 from medialib import commands
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
-    aibonuscategory,
-    audiotracks,
     bitrates,
-    cleannamesindividually,
     clioptions,
     commentarytranscription,
     diskturn,
     durationcheck,
-    dvdcompare,
     enums,
     filmrecord,
     languages,
-    llmroster,
     objectaudio,
     pendingedits,
     plexnames,
-    ramscratch,
-    runlog,
     safety,
     subtitleocr,
     subtitletracks,
@@ -261,7 +254,6 @@ SAMPLE_NAMES = ("sample.mkv", "Sample.mkv", "SAMPLE.mkv")
 # name.
 UNIT = "\x1f"
 
-_YEAR = re.compile(r"[1-2][0-9][0-9][0-9]")
 _TWO_LETTER = re.compile(r"^[a-z][a-z]$")
 
 # What an append puts on the end of a title when one commentary has transcripts
@@ -307,83 +299,6 @@ def is_bonus_folder(path: str) -> bool:
     return any(name.endswith(candidate) for candidate in BONUS_FOLDER_NAMES)
 
 
-def rename(name: str, fragments_file: str = "") -> str:
-    """``rename``: the naming rules, for folders, movies and commentary tracks.
-
-    The generic first pass is the shared cleaner; everything after it is this
-    script's own - dots and underscores to spaces, an empty bracket pair dropped,
-    whitespace collapsed, and a trailing year put in parentheses.
-    """
-    # Separate any directory part so the cleaner only sees the actual name, then
-    # recombine, so the movie-specific rules below act on a full path.
-    directory, _slash, base = name.rpartition("/")
-    directory = directory + "/" if _slash else ""
-    # The Plex tags are held back from every rule below: they are a convention
-    # rather than a release's noise, and cleaning one changes what it means.
-    base, tags = plexnames.split_tags(base)
-
-    prefix, cleaned = cleannamesindividually.clean_names_individually(
-        base, fragments_file or None)
-    name = directory + (prefix + " " + cleaned if prefix else cleaned)
-
-    if name[:2] == "./":
-        name = "./" + name[2:].replace(".", " ")
-    else:
-        name = name.replace(".", " ")
-    name = name.replace("_", " ")
-
-    # Drop an empty trailing bracket pair, in either spelling: a film whose year
-    # was removed by an earlier pass is otherwise left with a bare "()" hanging
-    # off it. Each spelling is compared against a slice of its OWN length, since
-    # one shared four-character slice can never equal the shorter of the two.
-    # The removal leaves the separating space for the trim below.
-    if name[-4:] == " ( )":
-        name = name[:-3]
-    elif name[-3:] == " ()":
-        name = name[:-2]
-
-    # Collapse whitespace runs and trim, which is what word-splitting on the
-    # default IFS does.
-    name = " ".join(name.split())
-
-    trailing = name[-4:]
-    if _YEAR.search(trailing):
-        name = name[:-4] + "(" + trailing + ")"
-    return name + " " + tags if tags else name
-
-
-def is_image_sub_codec(codec: str) -> bool:
-    """``isImageSubCodec``: PGS (Blu-ray), VobSub (DVD) or DVBSub
-    (broadcast)."""
-    return subtitletracks.subtitle_form(codec) == "image"
-
-
-def is_lossless_track_codec(codec: str) -> bool:
-    """``isLosslessTrackCodec``: is this Matroska codec_id one of the lossless
-    ones transcoded to the run's target?
-
-    Matched as a SUBSTRING, because mkvmerge wraps the codec in a prefix and
-    sometimes a suffix - "A_TRUEHD", "A_PCM/INT/LIT" - so the enum lists the
-    codec itself and this decides how it is found in the id.
-    """
-    folded = enums.shell_lower(codec)
-    return any(candidate in folded
-               for candidate in enums.LOSSLESS_TRACK_CODECS)
-
-
-def audio_stream_index(track: int, types: list) -> int:
-    """``audioStreamIndex``: an mkvmerge track number as the 0-based audio-stream
-    index ffmpeg's ``-map 0:a:N`` expects.
-
-    mkvmerge uses a single index running across every track while ffmpeg numbers
-    each type separately, so the audio index of a track is the number of audio
-    tracks before it - however the types are interleaved.
-    """
-    return sum(1 for position in range(1, track)
-               if "audio" in (types[position - 1] if position - 1 < len(types)
-                              else ""))
-
-
 def _keyword_matches(keyword: str, folded: str) -> bool:
     """Whether ``keyword`` matches ``folded``, after blanking false-positive
     superstrings for short keywords and anchoring ``short`` as a whole word."""
@@ -425,347 +340,7 @@ def _film_title_year(folder: str) -> tuple[str, str]:
     return cleaned, ""
 
 
-def kept_languages() -> tuple:
-    """The languages the improved copy keeps beside a film's own, read from the
-    ``keepLanguages`` setting once, as :func:`language_allowed` takes them.
-
-    A comma list of ISO 639-1 codes - one ISO does not know is refused, naming
-    it, because a language this collection does not recognise would otherwise
-    be dropped with no one to have been told.
-    """
-    return tuple(row.code2 for row in languages.setting_languages("keepLanguages"))
-
-
-def lossless_audio_target() -> str:
-    """The codec the improved copy converts the lossless audio to, read from
-    the ``losslessAudioTarget`` setting.
-
-    ``opus`` - the default, at the per-channel target bitrate - or ``flac``,
-    which takes the channels as they are, up to eight of them. A value the
-    run does not know is refused at the run's start, like a bad option.
-    """
-    target = enums.shell_lower(
-        os.environ.get("losslessAudioTarget", "opus").strip())
-    if target not in ("opus", "flac"):
-        raise clioptions.UsageError(
-            'The losslessAudioTarget setting names "%s". The lossless audio '
-            "is converted to opus or flac." % target)
-    return target
-
-
-def language_allowed(language: str, primary: str,
-                     kept: tuple = ("en",)) -> bool:
-    """Is this track's language one the improved copy keeps?
-
-    The first audio track's language and the languages in ``kept`` - the
-    ``keepLanguages`` setting, English by default - plus the ones there is
-    nothing to judge - empty, "null", undetermined - and no-linguistic-content
-    (zxx), which is an isolated score or effects rather than a second
-    soundtrack.
-
-    A kept language is matched through ``languages.speaks``, so every spelling
-    of it is kept: ``ger`` and ``deu`` as well as ``de``.
-    """
-    folded = enums.shell_lower(language)
-    if folded in ("", "null", "und", "zxx"):
-        return True
-    if primary and folded == primary:
-        return True
-    return any(languages.speaks(folded, "", code) for code in kept)
-
-
-def original_on_disc(tracks: list, original: str) -> bool:
-    """Does the file carry the film in its original language - a soundtrack,
-    not only a commentary, spoken in what the catalogue says it was made in?
-
-    Only then is that the language to keep: a release that comes dubbed and
-    nothing else still keeps the dub it has rather than the kept languages
-    alone.
-    """
-    return bool(original) and any(
-        track.is_audio and not track.is_commentary
-        and languages.speaks(track.language, track.language_ietf, original)
-        for track in tracks)
-
-
-def is_original_version(track, original: str, language: str = "",
-                        role: str = "") -> bool:
-    """Is the track the film in its original language - the one Matroska's
-    original flag marks?
-
-    A soundtrack spoken in ``original``, or a full subtitle in it: never a
-    commentary, an audio description, a score, or a forced or SDH subtitle,
-    and never a dub, which is in another language by being one. Nothing is
-    when ``original`` is "" - the film's own language unknown.
-
-    ``language`` is the tag the track is about to be given, when that is not
-    the one it carries, and ``role`` a subtitle's measured role, when that is
-    not the one its flags and name say.
-    """
-    if not original:
-        return False
-    if language:
-        if not languages.speaks(language, "", original):
-            return False
-    elif not languages.speaks(track.language, track.language_ietf, original):
-        return False
-    if track.is_audio:
-        return track.audio_role == "main"
-    if track.is_subtitle:
-        return (role or track.subtitle_role) == "full"
-    return False
-
-
-class LanguageChoice(NamedTuple):
-    """The film's own language the improved copy keeps beside the kept ones.
-
-    ``original`` is the film's original language when the file has a
-    soundtrack in it, and "" when the first audio track's language decides.
-    ``first`` is that
-    first audio track's language, and ``keep_first`` whether it is kept beside
-    the original: when TMDb lists it as spoken in the film, or lists nothing.
-    An original language TMDb has wrong - an English one for a film shot in
-    Japanese - is then not the only one left, and a film made in several
-    languages keeps the release mix of one of them.
-    """
-
-    original: str = ""
-    first: str = ""
-    keep_first: bool = True
-
-
-def choose_languages(tracks: list, original: str = "",
-                     spoken: tuple = ()) -> LanguageChoice:
-    """The :class:`LanguageChoice` for a file's tracks, given what TMDb says
-    the film is spoken in."""
-    first_track = next((track for track in tracks if track.is_audio), None)
-    if first_track is None:
-        return LanguageChoice()
-    first = languages.track_language(first_track.language,
-                                     first_track.language_ietf)
-    if not original_on_disc(tracks, original):
-        return LanguageChoice("", first, True)
-    keep_first = not spoken or any(
-        languages.speaks(first_track.language, first_track.language_ietf, code)
-        for code in spoken)
-    return LanguageChoice(original, first, keep_first)
-
-
-def _language_kept(track, primary: str, choice: LanguageChoice,
-                   kept: tuple = ("en",)) -> bool:
-    """:func:`language_allowed`, with the film's original language - and the
-    first audio track's when in doubt - in place of the first audio track's
-    alone when there is a catalogue to go by."""
-    if not choice.original:
-        return language_allowed(track.language, primary, kept)
-    if language_allowed(track.language, "", kept):
-        return True
-    if languages.speaks(track.language, track.language_ietf, choice.original):
-        return True
-    return (choice.keep_first and bool(choice.first)
-            and languages.track_language(track.language, track.language_ietf)
-            == choice.first)
-
-
-def language_drop_reason(primary: str, choice: LanguageChoice,
-                         kept: tuple = ("en",)) -> str:
-    """Why a track's language is not one the improved copy keeps, as the
-    language rule states it - the film's own language when the catalogue
-    gives one, the first audio track's when the rule keeps it, and the kept
-    languages, which are always among the figures - for the line that says a
-    drop was taken on them, or a commentary kept despite the rule.
-
-    ``primary`` is the first audio track's language as stored, the figure the
-    rule matches on when the catalogue gives no original of its own."""
-    kept_said = "a kept one (%s)" % ", ".join(kept)
-    if not choice.original:
-        if not primary:
-            return "its language is not " + kept_said
-        return ("its language is not the first audio track's (%s) or %s"
-                % (primary, kept_said))
-    reason = "its language is not the film's own (%s, per TMDb)" \
-        % choice.original
-    if choice.keep_first and choice.first:
-        reason += ", the first audio track's (%s)" % choice.first
-    return reason + " or " + kept_said
-
-
-def language_keep_reason(track, primary: str, choice: LanguageChoice,
-                         kept: tuple = ("en",)) -> str:
-    """Why the language rule keeps a track, the converse of
-    :func:`language_drop_reason` on the same figures - for the line that says
-    a keep was taken on them.
-
-    The figure is the most specific the rule gives: the film's own language
-    when the catalogue says it, the first audio track's when the rule keeps
-    it, the kept language it matches, and no figure at all for a language
-    there is nothing to judge - an isolated score or effects, or no language
-    in the tags."""
-    if choice.original and languages.speaks(
-            track.language, track.language_ietf, choice.original):
-        return "the film's own language (%s, per TMDb)" % choice.original
-    if choice.original and choice.keep_first and choice.first \
-            and languages.track_language(track.language,
-                                         track.language_ietf) \
-                == choice.first:
-        return "the first audio track's language (%s)" % choice.first
-    folded = enums.shell_lower(track.language)
-    if not choice.original and primary and folded == primary:
-        return "the first audio track's language (%s)" % primary
-    code = next((code for code in kept
-                 if languages.speaks(folded, "", code)), "")
-    if code:
-        return "a kept language (%s)" % code
-    return "no language to judge"
-
-
 # --- reading a file's tracks --------------------------------------------------
-
-class Track:
-    """One track of a Matroska file, as mkvmerge reports it."""
-
-    FIELDS = ("id", "type", "codec", "channels", "language", "language_ietf",
-              "name", "commentary", "default", "forced", "dimensions",
-              "visual_impaired", "hearing_impaired", "frames")
-
-    # FIELDS is what __init__ sets; these declare what it sets them TO. Every
-    # one is text, and an absent field is the empty string rather than a
-    # missing attribute.
-    id: str
-    type: str
-    codec: str
-    channels: str
-    language: str
-    # The BCP 47 tag beside it ("ja", "de-CH"), which names every language in
-    # two letters where the legacy tag has three in two spellings.
-    language_ietf: str
-    name: str
-    commentary: str
-    default: str
-    forced: str
-    # A video track's "<width>x<height>", which is what says whether the file
-    # came off a DVD, a Blu-ray or a 4K disc.
-    dimensions: str
-    # An audio description's flag, which says the track is not a commentary
-    # however much more of it is speech than the film.
-    visual_impaired: str
-    # A subtitle's SDH flag: the captions for the deaf, which a plain subtitle
-    # of the same language is something else than.
-    hearing_impaired: str
-    # How many packets the track holds, from mkvmerge's statistics tags: ""
-    # where the file was written without them.
-    frames: str
-
-    def __init__(self, **fields) -> None:
-        for field in self.FIELDS:
-            setattr(self, field, fields.get(field, ""))
-        self.objects = ""
-        self.ex = ""
-        self.action = "keep"
-        self.lossless = ""
-
-    @property
-    def is_audio(self) -> bool:
-        return "audio" in self.type
-
-    @property
-    def is_video(self) -> bool:
-        return "video" in self.type
-
-    @property
-    def is_subtitle(self) -> bool:
-        return "subtitle" in self.type
-
-    @property
-    def is_commentary(self) -> bool:
-        return (self.commentary == "true"
-                or languages.is_commentary_name(self.name))
-
-    @property
-    def subtitle_form(self) -> str:
-        """A subtitle's form, "text" or "image": see
-        :func:`subtitletracks.subtitle_form`."""
-        return subtitletracks.subtitle_form(self.codec)
-
-    @property
-    def subtitle_role(self) -> str:
-        """A subtitle's role, from its flags and its name: see
-        :func:`subtitletracks.subtitle_role`."""
-        return subtitletracks.subtitle_role(
-            self.name if self.name != "null" else "",
-            forced=self.forced == "true",
-            hearing_impaired=self.hearing_impaired == "true",
-            commentary=self.commentary == "true")
-
-    @property
-    def cues(self) -> int:
-        """About how many lines a subtitle holds, 0 unknown: see
-        :data:`enums.IMAGE_PACKETS_PER_CUE`. A text subtitle's packets are its
-        lines."""
-        try:
-            packets = int(self.frames)
-        except ValueError:
-            return 0
-        return packets // enums.IMAGE_PACKETS_PER_CUE.get(
-            enums.shell_lower(self.codec), 1)
-
-    @property
-    def audio_role(self) -> str:
-        """An audio track's role, from its flags and its name: see
-        :func:`audiotracks.audio_role`."""
-        return audiotracks.audio_role(
-            self.name if self.name != "null" else "",
-            commentary=self.commentary == "true",
-            visual_impaired=self.visual_impaired == "true")
-
-    @property
-    def is_audio_description(self) -> bool:
-        """A narration of the picture for the blind over the film's own mix:
-        flagged for the visually impaired, or named as one."""
-        return self.audio_role == "description"
-
-
-# mkvmerge's name for a codec, as the Matroska codec id it writes it under:
-# what a file that is not Matroska yet reports in place of the id. Matched on
-# the start of the name, the longest first, so "E-AC-3" is not taken for
-# "AC-3" and "TrueHD Atmos" is still TrueHD.
-CODEC_IDS = {
-    "AVC/H.264": "V_MPEG4/ISO/AVC",
-    "HEVC/H.265": "V_MPEGH/ISO/HEVC",
-    "AV1": "V_AV1",
-    "VP8": "V_VP8",
-    "VP9": "V_VP9",
-    "MPEG-1/2": "V_MPEG2",
-    "MPEG-4p2": "V_MPEG4/ISO/ASP",
-    "AAC": "A_AAC",
-    "AC-3": "A_AC3",
-    "E-AC-3": "A_EAC3",
-    "DTS": "A_DTS",
-    "TrueHD": "A_TRUEHD",
-    "MLP": "A_MLP",
-    "FLAC": "A_FLAC",
-    "ALAC": "A_ALAC",
-    "PCM": "A_PCM/INT/LIT",
-    "MP3": "A_MPEG/L3",
-    "MP2": "A_MPEG/L2",
-    "Opus": "A_OPUS",
-    "Vorbis": "A_VORBIS",
-    "SubRip/SRT": "S_TEXT/UTF8",
-    "Timed Text": "S_TEXT/UTF8",
-    "WebVTT": "S_TEXT/WEBVTT",
-    "SubStationAlpha": "S_TEXT/ASS",
-    "VobSub": "S_VOBSUB",
-    "HDMV PGS": "S_HDMV/PGS",
-}
-
-
-def codec_id_for(name: str) -> str:
-    """The Matroska codec id mkvmerge writes a codec it names ``name`` under,
-    or ``name`` itself where it is none it is known to."""
-    for known in sorted(CODEC_IDS, key=len, reverse=True):
-        if name.startswith(known):
-            return CODEC_IDS[known]
-    return name or "null"
 
 
 def _identify(movie: str) -> list:
@@ -800,11 +375,11 @@ def _identify(movie: str) -> list:
         properties = entry.get("properties") or {}
         if not matroska:
             properties = dict(properties)
-            properties.setdefault("codec_id",
-                                  codec_id_for(_as_text(entry.get("codec"))))
+            properties.setdefault("codec_id", trackmodel.codec_id_for(
+                _as_text(entry.get("codec"))))
             properties.setdefault("default_track", True)
             properties.setdefault("forced_track", False)
-        tracks.append(Track(
+        tracks.append(trackmodel.Track(
             id=_as_text(entry.get("id")),
             type=_as_text(entry.get("type")),
             codec=_as_text(properties.get("codec_id")),
@@ -912,393 +487,6 @@ def _object_flags(movie: str, tracks: list) -> None:
 
 # --- the phases ---------------------------------------------------------------
 
-def cleanup(root: str) -> None:
-    """The junk a release ships with, and the folders left empty by removing
-    it."""
-    junk = tuple(enums.shell_lower(part) for part in os.environ.get(
-        "movieJunkExtensions", " ".join(JUNK_EXTENSIONS)).split())
-    for parent, dirs, names in os.walk(root):
-        _prune_held_out(parent, dirs)
-        for name in names:
-            path = os.path.join(parent, name)
-            extension = enums.lower_extension_of(name) if "." in name else ""
-            if extension in junk or name in SAMPLE_NAMES:
-                safety.remove_quietly(path)
-                continue
-            # The sample clips are not always NAMED sample: a video this small
-            # holds seconds of it, so it is one of those rather than a movie,
-            # whatever it is called.
-            if plexnames.is_video_name(name) \
-                    and _size_of(path) < MIN_MOVIE_BYTES:
-                safety.remove_quietly(path)
-
-    for parent, dirs, _names in os.walk(root):
-        if UNWANTED_FOLDER in dirs:
-            dirs.remove(UNWANTED_FOLDER)
-            shutil.rmtree(os.path.join(parent, UNWANTED_FOLDER),
-                          ignore_errors=True)
-
-    _remove_empty_below(root)
-
-
-def _remove_empty_below(root: str) -> None:
-    """``find -mindepth 1 -type d -empty -delete``: never the folder we were
-    pointed at, only empties inside it."""
-    for parent, dirs, _names in os.walk(root, topdown=False):
-        for name in dirs:
-            path = os.path.join(parent, name)
-            try:
-                if not os.listdir(path):
-                    os.rmdir(path)
-            except OSError:
-                continue
-
-
-def movies_into_subfolders(root: str) -> None:
-    """``moviesIntoSubfolders``: a movie that arrived as a loose file gets a
-    folder of its own, which is the layout Plex wants.
-
-    Named for the FILM and not for the file: a file says which cut it is and
-    which of a split film's halves it is, and a folder holds every cut and both
-    halves. So a "<film> (1999) Extended Edition.mkv" is given a "<film>
-    (1999)" - it keeps its own words, where Plex reads the edition off - and
-    the theatrical copy beside it is given that same folder rather than a
-    second one naming the same film.
-
-    Which is why the folder is only MADE when it is missing: two files of one
-    film want one folder, and the second of them is joining a folder rather
-    than failing to create it. A film already there under the name this one
-    would take is left loose - that is a collision
-    to look at, not one to resolve by overwriting.
-    """
-    for name in sorted(_names_in(root)):
-        path = os.path.join(root, name)
-        if not (os.path.isfile(path) and plexnames.is_video_name(name)):
-            continue
-        folder = os.path.join(root, plexnames.folder_for(
-            plexnames.video_stem(name)))
-        target = os.path.join(folder, name)
-        if os.path.exists(target):
-            continue
-        try:
-            os.makedirs(folder, exist_ok=True)
-            os.rename(path, target)
-        except OSError:
-            continue
-
-
-def rename_folders(root: str, fragments_file: str, skips) -> int:
-    """``renameFolders``: each top-level folder renamed once, answering how many
-    actually moved so the caller can repeat until the names stabilise."""
-    renamed = 0
-    for name in sorted(_names_in(root)):
-        path = os.path.join(root, name)
-        if not os.path.isdir(path):
-            continue
-        new_name = rename(name, fragments_file)
-        if new_name == name:
-            continue
-        target = os.path.join(root, new_name)
-        if safety.would_hide(target):
-            skips.record(path, target)
-            continue
-        if os.path.exists(target):
-            skips.record(path, target)
-            continue
-        try:
-            os.rename(path, target)
-            renamed += 1
-        except OSError:
-            continue
-    return renamed
-
-
-def rename_movies(root: str, fragments_file: str, skips) -> int:
-    """``renameMovies``: each movie renamed once, carrying its subtitles and
-    its commentary transcripts along.
-
-    A bare ".srt" belongs to the English track - the assumption the whole
-    subtitle convention rests on.
-    """
-    renamed = 0
-    for movie in _movies_one_level_down(root):
-        directory = os.path.dirname(movie)
-        base, extension = os.path.splitext(os.path.basename(movie))
-        new_base = rename(base, fragments_file)
-        new_movie = os.path.join(directory, new_base + extension)
-
-        if new_movie != movie:
-            if safety.would_hide(new_movie) or os.path.exists(new_movie):
-                skips.record(movie, new_movie)
-                new_movie = movie
-            else:
-                try:
-                    os.rename(movie, new_movie)
-                    renamed += 1
-                except OSError:
-                    new_movie = movie
-
-        old_stem = os.path.join(directory, base)
-        plain = old_stem + ".srt"
-        if os.path.isfile(plain):
-            english = old_stem + ".en.srt"
-            if os.path.exists(english):
-                skips.record(plain, english)
-            else:
-                _rename_quiet(plain, english)
-
-        new_stem = os.path.splitext(new_movie)[0]
-        for row in languages.recognised():
-            source = "%s.%s.srt" % (old_stem, row.code2)
-            target = "%s.%s.srt" % (new_stem, row.code2)
-            if not os.path.isfile(source) or source == target:
-                continue
-            if os.path.exists(target):
-                skips.record(source, target)
-            else:
-                _rename_quiet(source, target)
-        # Everything else that goes by the film's stem goes with it - the
-        # commentary transcripts above all ("<film> 2 <commentary>.en.srt"),
-        # which the transcription would otherwise not know for this film's
-        # and make again.
-        if new_movie != movie:
-            _follow_sidecars(directory, base, new_base, skips)
-    return renamed
-
-
-def conform_movie_names(root: str, skips) -> int:
-    """``conformMovieNames``: a movie whose name never got the dot before its
-    mkv is renamed to the spelling its folder spells it, so the name is a proper
-    ``.mkv`` again and the transcription can read the film's stem off it.
-
-    The folder is the anchor, and a file is only ever the folder's own film when
-    it carries the folder's own id tag. It is conformed only when nothing is left
-    of it once the folder's words, a year said a second time, and a stacking token
-    are accounted for - which is to say only when the mangle can be undone without
-    a guess. A name that says more than that (a word of its own, a year the folder
-    does not carry) is left where it is, for the phase that reads the tracks to
-    report as left untranscribed rather than renamed to a guess. A sidecar that
-    goes by the film's old stem is moved along with the film.
-    """
-    conformed = 0
-    for folder in _folders_below(root):
-        if is_bonus_folder(folder):
-            continue
-        base, tag = plexnames.untagged_base(os.path.basename(folder))
-        if not tag or not plexnames.year_of(base):
-            continue
-        for name in sorted(_names_in(folder)):
-            if not (fnmatch.fnmatchcase(name, "*mkv")
-                    or plexnames.is_video_name(name)):
-                continue
-            path = os.path.join(folder, name)
-            if not os.path.isfile(path) or plexnames.is_kept_copy(name):
-                continue
-            if plexnames.is_video_name(name):
-                stem, extension = os.path.splitext(name)
-            else:
-                stem, extension = name[:-3], ".mkv"
-            target, _unfixable = plexnames.conform_to_folder(base, tag, stem)
-            if not target or target + extension == name:
-                continue
-            if not safety.safe_rename(
-                    path, os.path.join(folder, target + extension), skips):
-                continue
-            conformed += 1
-            log("Conformed the movie's name to its folder's: ./"
-                + os.path.relpath(os.path.join(folder, target + extension),
-                                  root))
-            _follow_sidecars(folder, stem, target, skips)
-    return conformed
-
-
-def _follow_sidecars(folder: str, old_stem: str, new_stem: str, skips) -> None:
-    """A renamed film's sidecars, moved with it.
-
-    A transcript and a subtitle are named by the film's stem, so every sibling
-    that goes by the film's old stem is renamed to go by its new one, the tail
-    unchanged. Movies are not sidecars and are left to the phases that rename
-    them.
-    """
-    for entry in sorted(_names_in(folder)):
-        if fnmatch.fnmatchcase(entry, "*mkv") or plexnames.is_video_name(entry):
-            continue
-        if not (entry.startswith(old_stem + " ")
-                or entry.startswith(old_stem + ".")
-                or entry.startswith(old_stem + "_")):
-            continue
-        path = os.path.join(folder, entry)
-        if not os.path.isfile(path):
-            continue
-        safety.safe_rename(path,
-                           os.path.join(folder, new_stem + entry[len(old_stem):]),
-                           skips)
-
-
-def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
-                           meter_file: str = "", models=None) -> None:
-    """``extrasIntoSubfolders``: bonus material sorted into the folders Plex
-    recognises.
-
-    Only a sub-folder INSIDE a movie folder holds bonus material, and what tells
-    one apart from a FILM called "Bonus" is its parent: an extras folder's parent
-    is the movie folder and holds the film itself, while a movie folder's parent
-    is a library or box-set folder and holds no film directly. That also keeps a
-    box set working, which a fixed depth would not.
-
-    Each file is classified first by :func:`bonus_category_for`. Only when no
-    keyword matches is a light model asked, as an optional fallback, about a
-    folder's unmatched extras together (:func:`aibonuscategory.classify_many`),
-    using cached dvdcompare listings when already on disk under
-    ``script_dir``.
-    """
-    root = root.rstrip("/")
-    categories = tuple(name for name, _keywords in BONUS_CATEGORIES)
-    dvd_dir = dvdcompare.directory(script_dir) if script_dir else ""
-    resolved_models = models
-    models_checked = models is not None
-    for folder in _folders_below(root, min_depth=2):
-        parent = os.path.dirname(folder)
-        if not any(plexnames.is_video_name(name)
-                   and os.path.isfile(os.path.join(parent, name))
-                   for name in _names_in(parent)):
-            continue
-
-        folded = enums.shell_lower(folder)
-        if folded.endswith(("extras", "specials", "bonus")):
-            target = os.path.join(parent, "Featurettes")
-            if folder != target:
-                if os.path.exists(target):
-                    skips.record(folder, target)
-                    continue
-                try:
-                    os.rename(folder, target)
-                except OSError:
-                    continue
-                folder = target
-
-        if not folder.endswith("Featurettes"):
-            continue
-
-        # Nested folders are flattened into Featurettes first, so the
-        # classification below sees one level of files.
-        for nested in _files_below(folder, min_depth=2):
-            destination = safety.unique_suffix_path(
-                os.path.join(folder, os.path.basename(nested)))
-            _rename_quiet(nested, destination)
-        _remove_empty_below(folder)
-
-        names = sorted(_names_in(folder))
-        subfolders = {name: bonus_category_for(name) for name in names}
-        unmatched = [name for name in names if not subfolders[name]]
-        if unmatched and aibonuscategory.enabled():
-            if not models_checked:
-                resolved_models, why_none = llmroster.optional(
-                    llmroster.BONUS_CATEGORY)
-                models_checked = True
-                if not resolved_models:
-                    runlog.detail(
-                        "  No model asked for unmatched extras: %s" % why_none)
-            if resolved_models:
-                # The film and its disc listing are the same for every
-                # extra of the folder, so they are asked about together.
-                film_title, film_year = _film_title_year(parent)
-                disc_extras = (
-                    dvdcompare.cached_extras(dvd_dir, film_title, film_year)
-                    if dvd_dir and film_title and film_year else [])
-                answered = aibonuscategory.classify_many(
-                    unmatched,
-                    film_title=film_title,
-                    film_year=film_year,
-                    disc_extras=disc_extras,
-                    categories=categories,
-                    models=resolved_models,
-                    meter_file=meter_file,
-                )
-                subfolders.update(zip(unmatched, answered, strict=True))
-        for name in names:
-            subfolder = subfolders[name]
-            if not subfolder:
-                continue
-            category_dir = os.path.join(parent, subfolder)
-            os.makedirs(category_dir, exist_ok=True)
-            destination = safety.unique_suffix_path(
-                os.path.join(category_dir, name))
-            _rename_quiet(os.path.join(folder, name), destination)
-
-
-def mkv_mux(root: str, leave=()) -> None:
-    """``mkvMux``: every non-Matroska video remuxed into one.
-
-    What makes a video non-Matroska is its first bytes, not its extension, so a
-    file already named ".mkv" is read too: an MP4 shipped under that name would
-    otherwise skip this pass and fail every mkvtoolnix call after it.
-
-    ``leave`` are the videos the improve remux is going to write into Matroska
-    anyway, as part of the one copy it makes: muxing them here as well would
-    write each of them out twice.
-    """
-    left = {os.path.normpath(path) for path in leave}
-    for path in _files_below(root, matches=_could_need_mux):
-        # A kept original is the film as it arrived, whatever it arrived as.
-        if os.path.normpath(path) in left or plexnames.is_kept_copy(path):
-            continue
-        matroska = _is_matroska(path)
-        if matroska:
-            continue
-        relative = os.path.relpath(path, root)
-        if matroska is None:
-            log("WARNING: could not be read at all, left as it is: ./"
-                + relative)
-            continue
-        log("Muxing into Matroska: ./" + relative)
-
-        # A remux writes the whole film out again, and a 4K release is tens of
-        # gigabytes, which is more than a tmpfs can be asked for.
-        size = _size_of(path)
-        scratch, on_disk, status = ramscratch.ram_scratch_dir_for(
-            str(size) if size else "", "mkvMux", os.path.dirname(path))
-        if status != 0:
-            log("WARNING: no scratch directory could be made, left as it is: "
-                "./" + relative)
-            continue
-        ramscratch.add_exit_cleanup([scratch])
-        if on_disk:
-            log("  Too large for the RAM scratch, working on disk instead")
-
-        try:
-            target = os.path.join(scratch, "muxed.mkv")
-            # The source keeps its own name until a Matroska actually exists,
-            # so that a failed mux leaves no MP4 called ".mkv" behind, and is
-            # removed only once the Matroska is in place under the new one.
-            status = _run(["mkvmerge", "-q", "-o", target, path])
-            if toolcapture.warnings_at_most(status) \
-                    and _is_matroska(target) is True:
-                as_mkv = os.path.splitext(path)[0] + ".mkv"
-                if as_mkv != path and os.path.lexists(as_mkv):
-                    log("WARNING: %s is already there, left as it is: ./%s"
-                        % (os.path.basename(as_mkv), relative))
-                    continue
-                failure = safety.replace_file(target, as_mkv)
-                filmrecord.forget(as_mkv)
-                if failure:
-                    log("WARNING: the remux could not be put in place (%s), "
-                        "left as it is: ./%s" % (failure, relative))
-                elif as_mkv != path:
-                    safety.remove_quietly(path)
-            else:
-                log("WARNING: could not remux into Matroska, left as it is: "
-                    "./" + relative)
-        finally:
-            ramscratch.release_exit_cleanup([scratch])
-
-
-def _could_need_mux(name: str) -> bool:
-    """The cheap half of the test, on the name alone, so that only the handful
-    of files that could be video are opened."""
-    extension = enums.lower_extension_of(name)
-    return extension in enums.SOURCE_VIDEO_EXTENSIONS or extension == "mkv"
-
 
 def _is_matroska(path: str) -> bool | None:
     """Whether the file starts with EBML's magic, or None when it could not be
@@ -1313,218 +501,6 @@ def _is_matroska(path: str) -> bool | None:
             return handle.read(len(MATROSKA_MAGIC)) == MATROSKA_MAGIC
     except OSError:
         return None
-
-
-def update_tags(root: str, roles: bool = True, original_of=None,
-                remux_ahead: bool = False) -> None:
-    """``updateTags``: the mkv title and every track's flags, refreshed from the
-    track layout in ONE mkvpropedit call per file.
-
-    Each mkvpropedit call rewrites the file header, so batching turns dozens of
-    rewrites into one. With ``roles`` the subtitles are measured as well, and
-    the forced and SDH flags of each the file says wrong are put right in the
-    same call (:func:`_measured_role_edits`). ``original_of`` answers a film's
-    original language for its path, "" when unknown, and the original flags
-    are put right from it too; without it they are left alone.
-
-    ``remux_ahead`` is a run whose improve remux is still to come: a film that
-    is not Matroska yet is then one it will write into Matroska, and tag
-    there (:func:`refresh_tags`), rather than one to warn about.
-    """
-    for movie in _files_below(root, matches=lambda name:
-                              name.endswith("mkv")):
-        directory = os.path.dirname(movie)
-        # A kept original is finished; retitling it would hand it the living
-        # film's title, " (old)" and all.
-        if is_bonus_folder(directory) or plexnames.is_kept_copy(movie):
-            continue
-
-        # Said plainly, because mkvpropedit's own answer for one of these is
-        # "not a Matroska file or it could not be found".
-        if not _is_matroska(movie):
-            if remux_ahead:
-                runlog.detail("Not Matroska yet, tagged once the improve "
-                              "remux has written it: ./"
-                              + os.path.relpath(movie, root))
-            else:
-                log("WARNING: not a Matroska file despite its name, tags "
-                    "left alone: ./" + os.path.relpath(movie, root))
-            continue
-
-        log("Tagging tracks: ./" + os.path.relpath(movie, root))
-        refresh_tags(movie, roles, original_of)
-
-
-def refresh_tags(movie: str, roles: bool = True, original_of=None) -> None:
-    """:func:`update_tags` for ONE Matroska film: its title, its video track's
-    name and its tracks' flags, in place. A film that was not yet Matroska when
-    the tags were refreshed is given this once the improve remux has written
-    it into Matroska."""
-    # Remembered so that adjusting the tags does not count as editing the
-    # file.
-    try:
-        original = os.stat(movie).st_mtime
-    except OSError:
-        original = None
-
-    title = os.path.splitext(os.path.basename(movie))[0]
-    # Done before reading the track info, so the names read back reflect the
-    # freshly written video-track name.
-    if _run(["mkvpropedit", movie, "--edit", "info", "--set",
-             "title=" + title, "--edit", "track:v1", "--set",
-             "name=" + title]) >= 2:
-        log("WARNING: mkvpropedit could not set title/video-track name: "
-            + movie)
-    filmrecord.forget(movie)
-
-    tracks = _identify(movie)
-    edits = _measured_role_edits(movie, tracks) if roles else {}
-    arguments = _tag_arguments(
-        tracks, edits, original_of(movie) if original_of else "")
-    if arguments:
-        failure = _run_capture(["mkvpropedit", movie] + arguments)
-        if failure:
-            log("WARNING: mkvpropedit could not apply all track flags: %s "
-                ":: %s" % (movie, failure.replace("\n", " | ")))
-
-    filmrecord.forget(movie)
-    if original is not None:
-        try:
-            os.utime(movie, (original, original))
-        except OSError:
-            pass
-
-
-def update_roles(root: str) -> int:
-    """The subtitle roles of every film under ``root``, measured and the
-    forced and SDH flags of each the file says wrong put right - and nothing
-    else of what :func:`update_tags` does: no title, no track name, no other
-    flag. One mkvpropedit call per film that needs one. Answers how many
-    films were changed."""
-    changed = 0
-    for movie in _files_below(root, matches=lambda name:
-                              name.endswith("mkv")):
-        if is_bonus_folder(os.path.dirname(movie)) \
-                or plexnames.is_kept_copy(movie):
-            continue
-        if not _is_matroska(movie):
-            log("WARNING: not a Matroska file despite its name, roles left "
-                "alone: ./" + os.path.relpath(movie, root))
-            continue
-        tracks = _identify(movie)
-        if not any(track.is_subtitle for track in tracks):
-            continue
-        log("Measuring subtitle roles: ./" + os.path.relpath(movie, root))
-        edits = _measured_role_edits(movie, tracks)
-        arguments: list = []
-        for position, track in enumerate(tracks, start=1):
-            if track.id in edits:
-                arguments += (["--edit", "track:%d" % position]
-                              + role_edit_arguments(track, *edits[track.id]))
-        if not arguments:
-            continue
-        try:
-            original = os.stat(movie).st_mtime
-        except OSError:
-            original = None
-        failure = _run_capture(["mkvpropedit", movie] + arguments)
-        filmrecord.forget(movie)
-        if failure:
-            log("WARNING: mkvpropedit could not apply the subtitle flags: "
-                "%s :: %s" % (movie, failure.replace("\n", " | ")))
-            continue
-        changed += 1
-        if original is not None:
-            try:
-                os.utime(movie, (original, original))
-            except OSError:
-                pass
-    return changed
-
-
-def _tag_arguments(tracks: list, role_edits=None, original: str = "") -> list:
-    """One ``--edit`` scope per track, bundling every ``--set`` for it together.
-
-    ``role_edits`` is :func:`subtitle_role_edits`' answer: a subtitle in it is
-    given the flags of the role it was measured to have, and one measured not
-    to be forced is not flagged forced again for its name.
-
-    ``original`` is the film's original language as TMDb says it, "" when
-    unknown. When the file has a soundtrack in it, every audio and subtitle
-    track has its original flag set or cleared by
-    :func:`is_original_version`, as the remux sets it; otherwise the flag is
-    left as the file has it.
-
-    Always the same numeric selector: addressing a track as ``track:$i`` here and
-    as ``track:v1`` there makes mkvpropedit warn that the two resolve to the same
-    track and exit non-zero, so every movie logged a spurious failure even though
-    the tags were written.
-    """
-    # The default audio track is the first soundtrack - the first audio track
-    # that is not a commentary, an audio description, a score or other bonus
-    # audio - falling back to the first audio track when there is none.
-    first_video = first_audio = default_audio = None
-    for position, track in enumerate(tracks, start=1):
-        if first_video is None and track.is_video:
-            first_video = position
-        if first_audio is None and track.is_audio:
-            first_audio = position
-        if (default_audio is None and track.is_audio
-                and track.audio_role == "main"):
-            default_audio = position
-    if default_audio is None:
-        default_audio = first_audio
-    if not original_on_disc(tracks, original):
-        original = ""
-
-    arguments = []
-    for position, track in enumerate(tracks, start=1):
-        sets = ["--set", "flag-default=%d"
-                % (1 if position in (first_video, default_audio) else 0)]
-
-        folded = enums.shell_lower(track.name)
-        edit = (role_edits or {}).get(track.id)
-        if languages.is_commentary_name(track.name):
-            sets += ["--set", "flag-commentary=1"]
-        if languages.is_forced_name(track.name) and not (
-                edit and edit[0] == "forced"):
-            sets += ["--set", "flag-forced=1"]
-        if languages.is_sdh_name(track.name):
-            sets += ["--set", "flag-hearing-impaired=1"]
-        if edit:
-            sets += role_edit_arguments(track, *edit)
-
-        # One language tag, the highest-priority one the name names:
-        # mkvpropedit would keep the last of several.
-        spoken = next((row for row in languages.recognised()
-                       if any(keyword in folded for keyword in row.keywords)),
-                      None)
-        if spoken is not None:
-            sets += ["--set", "language=" + spoken.code3]
-
-        # A commentary track whose name names no language is defaulted to
-        # English, which most commentaries are - but ONLY when the file says
-        # nothing itself. Overwriting a real tag here both mislabels the track
-        # and destroys the only cheap hint the transcription has about which
-        # language to work in.
-        if (spoken is None and not languages.is_real_language_tag(track.language)
-                and track.is_commentary):
-            sets += ["--set", "language=eng"]
-
-        # Music with no words in it has no language to be in.
-        if track.is_audio and track.audio_role in ("score", "effects"):
-            sets += ["--set", "language=zxx"]
-
-        # Judged on the language tag just set and the role just measured, so
-        # the flag says what the track is once this call is done.
-        if original and (track.is_audio or track.is_subtitle):
-            sets += ["--set", "flag-original=%d" % is_original_version(
-                track, original,
-                language=spoken.code3 if spoken is not None else "",
-                role=edit[1] if edit else "")]
-
-        arguments += ["--edit", "track:%d" % position] + sets
-    return arguments
 
 
 # ffmpeg's libopus wrapper takes one layout per channel count - mono, stereo,
@@ -1580,7 +556,7 @@ def lossless_path(ram_root: str, movie: str, track_id) -> str:
     lossless audio target: .opus or .flac."""
     base = os.path.splitext(os.path.realpath(movie))[0]
     return "%s/lossless%s_%s.%s" % (ram_root, base, track_id,
-                                    lossless_audio_target())
+                                    trackmodel.lossless_audio_target())
 
 
 def forget_lossless(ram_root: str, movie: str) -> None:
@@ -1589,7 +565,8 @@ def forget_lossless(ram_root: str, movie: str) -> None:
     target differing between the two cannot leave the other behind in RAM."""
     first = lossless_path(ram_root, movie, 0)
     directory = os.path.dirname(first)
-    start = os.path.basename(first)[:-len("0." + lossless_audio_target())]
+    start = os.path.basename(first)[
+        :-len("0." + trackmodel.lossless_audio_target())]
     for name in _names_in(directory):
         if name.startswith(start) and name.endswith((".opus", ".flac")):
             safety.remove_quietly(os.path.join(directory, name))
@@ -1642,8 +619,8 @@ def flac_encoding(channels: str) -> tuple | str:
 
 def check_audio_tracks(movie: str, root: str, ram_root: str) -> None:
     """``checkAudioTracks``: every lossless track transcoded to the run's
-    lossless audio target (see :func:`lossless_audio_target`), into the RAM
-    scratch (see :func:`lossless_path`): opus, the default, at the per-channel
+    lossless audio target (see :func:`trackmodel.lossless_audio_target`),
+    into the RAM scratch (see :func:`lossless_path`): opus, the default, at the per-channel
     target bitrate, or flac, which takes the channels as they are, up to eight
     of them.
 
@@ -1655,17 +632,17 @@ def check_audio_tracks(movie: str, root: str, ram_root: str) -> None:
     if is_bonus_folder(os.path.dirname(movie)):
         return
 
-    target = lossless_audio_target()
+    target = trackmodel.lossless_audio_target()
     tracks = _identify(movie)
     types = [track.type for track in tracks]
     file_duration = None
 
     for position, track in enumerate(tracks, start=1):
-        if not is_lossless_track_codec(track.codec):
+        if not trackmodel.is_lossless_track_codec(track.codec):
             continue
         # mkvtools index the whole matroska while ffmpeg indexes each track type
         # separately and from zero.
-        index = audio_stream_index(position, types)
+        index = trackmodel.audio_stream_index(position, types)
         channels = track.channels
         if target == "flac":
             # Already the target, mono included: nothing to convert. The
@@ -2061,7 +1038,7 @@ class OcrJob(NamedTuple):
     """A picture subtitle to read into text, and the sidecar it is written
     to: its language is ``row``, one of :func:`languages.recognised`."""
 
-    track: Track
+    track: trackmodel.Track
     row: languages.Language
     srt: str
 
@@ -2262,8 +1239,8 @@ def decide_actions(tracks: list, movie: str, ram_root: str,
 
     The languages kept are ``kept`` - the ``keepLanguages`` setting, read
     once at the run's start - and the film's own, as
-    :func:`choose_languages` settles it from ``original`` and ``spoken``,
-    the ISO 639-1 codes TMDb gives for the language the film was made in and
+    :func:`trackmodel.choose_languages` settles it from ``original`` and
+    ``spoken``, the ISO 639-1 codes TMDb gives for the language the film was made in and
     the ones spoken in it.
 
     A track "was converted to the target" is decided by the presence of its
@@ -2286,7 +1263,7 @@ def decide_actions(tracks: list, movie: str, ram_root: str,
         if track.is_audio:
             primary = enums.shell_lower(track.language)
             break
-    choice = choose_languages(tracks, original, spoken)
+    choice = trackmodel.choose_languages(tracks, original, spoken)
 
     changed = False
     for track in tracks:
@@ -2295,7 +1272,7 @@ def decide_actions(tracks: list, movie: str, ram_root: str,
             # Commentary tracks are exempt - a commentary is bonus material
             # rather than a second soundtrack, its language is often the only one
             # it comes in, and its transcript is being kept either way.
-            if (not keep_tracks and not _language_kept(
+            if (not keep_tracks and not trackmodel._language_kept(
                     track, primary, choice, kept)
                     and not track.is_commentary):
                 track.action = "drop"
@@ -2309,8 +1286,9 @@ def decide_actions(tracks: list, movie: str, ram_root: str,
                 else:
                     track.action = "keep"
         elif track.is_subtitle:
-            if (not keep_tracks and is_image_sub_codec(track.codec)
-                    and not _language_kept(track, primary, choice, kept)):
+            if (not keep_tracks and trackmodel.is_image_sub_codec(track.codec)
+                    and not trackmodel._language_kept(track, primary, choice,
+                                                      kept)):
                 track.action = "drop"
         if track.action != "keep":
             changed = True

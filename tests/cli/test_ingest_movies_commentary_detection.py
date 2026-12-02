@@ -13,6 +13,7 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import commentarydetection as cd
 
 pytestmark = pytest.mark.pure
@@ -28,9 +29,9 @@ SAME_SPEECH_OTHER_WORDS = TALKED_OVER._replace(speech=0.80)
 
 def _track(id_, type_, codec="", channels="", name="", commentary="false",
            visual="false"):
-    return rules.Track(id=id_, type=type_, codec=codec, channels=channels,
-                       language="eng", name=name, commentary=commentary,
-                       visual_impaired=visual)
+    return trackmodel.Track(id=id_, type=type_, codec=codec, channels=channels,
+                            language="eng", name=name, commentary=commentary,
+                            visual_impaired=visual)
 
 
 @pytest.fixture

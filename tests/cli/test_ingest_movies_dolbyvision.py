@@ -16,6 +16,7 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_tracks as trackmodel
 
 pytestmark = pytest.mark.pure
 
@@ -30,10 +31,10 @@ def _info(**fields):
 
 
 def _tracks(video=1, audio=1):
-    found = [rules.Track(id=str(n), type="video", codec="V_MPEGH/ISO/HEVC")
+    found = [trackmodel.Track(id=str(n), type="video", codec="V_MPEGH/ISO/HEVC")
              for n in range(video)]
-    found += [rules.Track(id=str(video + n), type="audio", codec="A_AC3",
-                          channels="6", language="eng")
+    found += [trackmodel.Track(id=str(video + n), type="audio", codec="A_AC3",
+                               channels="6", language="eng")
               for n in range(audio)]
     return found
 

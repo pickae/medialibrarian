@@ -18,6 +18,7 @@ from medialib.cli import ingest_movies as im
 from medialib.cli import ingest_movies_carry as carry
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import clioptions
 
 pytestmark = pytest.mark.fs
@@ -38,21 +39,21 @@ class TestTheSetting:
 
     def test_unset_is_opus(self, monkeypatch):
         monkeypatch.delenv("losslessAudioTarget", raising=False)
-        assert im.lossless_audio_target() == "opus"
+        assert trackmodel.lossless_audio_target() == "opus"
 
     @pytest.mark.parametrize("value, target", [("opus", "opus"),
                                                ("FLAC", "flac"),
                                                (" flac ", "flac")])
     def test_either_target_is_accepted(self, monkeypatch, value, target):
         monkeypatch.setenv("losslessAudioTarget", value)
-        assert im.lossless_audio_target() == target
+        assert trackmodel.lossless_audio_target() == target
 
     @pytest.mark.parametrize("value", ("aac", "mp3", ""))
     def test_a_value_the_run_does_not_know_is_refused(self, monkeypatch,
                                                       value):
         monkeypatch.setenv("losslessAudioTarget", value)
         with pytest.raises(clioptions.UsageError) as error:
-            im.lossless_audio_target()
+            trackmodel.lossless_audio_target()
         assert "losslessAudioTarget" in error.value.message
         assert '"%s"' % value in error.value.message
         assert "opus or flac" in error.value.message
@@ -83,8 +84,8 @@ def _encode_one(tmp_path, monkeypatch, channels, codec="A_TRUEHD"):
     open(movie, "w").close()
     monkeypatch.setenv("losslessAudioTarget", "flac")
     monkeypatch.setattr(im, "_identify", lambda path: [
-        im.Track(id="0", type="video", codec="hevc", channels="null"),
-        im.Track(id="1", type="audio", codec=codec, channels=channels)])
+        trackmodel.Track(id="0", type="video", codec="hevc", channels="null"),
+        trackmodel.Track(id="1", type="audio", codec=codec, channels=channels)])
     probed = []
 
     def probe(argv):
@@ -178,8 +179,8 @@ class TestWhatIsNotMuxedIn:
         open(movie, "w").close()
         monkeypatch.setenv("losslessAudioTarget", "flac")
         monkeypatch.setattr(im, "_identify", lambda path: [
-            im.Track(id="0", type="video", codec="hevc", channels="null"),
-            im.Track(id="1", type="audio", codec="A_DTS", channels="6")])
+            trackmodel.Track(id="0", type="video", codec="hevc", channels="null"),
+            trackmodel.Track(id="1", type="audio", codec="A_DTS", channels="6")])
         monkeypatch.setattr(im, "_probe", lambda argv:
                             "7200\n" if "format=duration" in argv
                             else "")
@@ -252,9 +253,9 @@ class TestTheSwap:
     def test_the_flac_in_ram_is_swapped(self, tmp_path, monkeypatch):
         monkeypatch.setenv("losslessAudioTarget", "flac")
         tracks = [
-            im.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
-            im.Track(id="1", type="audio", codec="A_TRUEHD", channels="6",
-                     language="eng", language_ietf="en", default="true")]
+            trackmodel.Track(id="0", type="video", codec="V_MPEGH/ISO/HEVC"),
+            trackmodel.Track(id="1", type="audio", codec="A_TRUEHD", channels="6",
+                             language="eng", language_ietf="en", default="true")]
         movie = str(tmp_path / "film.mkv")
         converted = im.lossless_path(str(tmp_path / "ram"), movie, "1")
         real = os.path.isfile

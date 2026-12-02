@@ -17,10 +17,15 @@ from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import ingest_movies as movierules
 from medialib.cli import ingest_movies_carry as carryphase
+from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_convert as convertphase
 from medialib.cli import ingest_movies_lanes as lanes
+from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_mux as muxphase
+from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_run as movierun
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_series as rules
 from medialib.lib import (
     aicommentarynames,
@@ -169,7 +174,7 @@ def main(argv: list, program: str = "ingest-series",
 def _main_one(declaration, result, program: str, script_dir: str,
               phase: str = "") -> int:
     try:
-        kept = movierules.kept_languages()
+        kept = trackmodel.kept_languages()
         wanted = languages.spoken_languages()
         keep_parts = (keepparts.parse(result.values["keepParts"],
                                       ("audio", "tracks", "dv"))
@@ -179,7 +184,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
                                        word="phase")
                        if "o" in result.given else frozenset())
         plexnames.naming_style()
-        movierules.lossless_audio_target()
+        trackmodel.lossless_audio_target()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -250,14 +255,14 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     if phase == "layout":
         return _layout_only(program, script_dir, roots)
     if phase == "roles":
-        return movierun._roles_only(program, roots)
+        return phasemodes._roles_only(program, roots)
     if phase == "ocr":
         return movierun._ocr_only(program, script_dir, roots, wanted,
                                   items=rules.episode_files)
     if phase == "commentary":
         return _commentary_only(program, script_dir, roots)
     if phase == "tagging":
-        if not movierun._may_overwrite(
+        if not phasemodes._may_overwrite(
                 script_dir, names, (UNMATCHED_LIST, AMBIGUOUS_LIST,
                                     RENAMES_LIST, NEAR_MISS_LIST,
                                     CONFLICTS_LIST), (DUPLICATES_LIST,)):
@@ -265,7 +270,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         return _tags_only(program, script_dir, roots, names, write,
                           result.values.get("idList") or "")
     if phase == "subtitles":
-        if not movierun._may_overwrite(script_dir, names, (SUBTITLES_LIST,)):
+        if not phasemodes._may_overwrite(script_dir, names, (SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names, write,
                                wanted)
@@ -273,8 +278,8 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         if tooldeps.require_tools(program, ["mkvmerge", "mkvextract"]
                                   + (["mkvpropedit"] if write else [])):
             return 1
-        if not movierun._may_overwrite(script_dir, names,
-                                       (COMMENTARY_NAMES_LIST,)):
+        if not phasemodes._may_overwrite(script_dir, names,
+                                         (COMMENTARY_NAMES_LIST,)):
             return 1
         return _names_only(roots, names, write, script_dir)
     if phase == "chapters":
@@ -296,12 +301,12 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
             return 1
         return compare_roots(roots, log)
     if phase == "backups":
-        if not movierun._may_overwrite(script_dir, names, (BACKUPS_LIST,)):
+        if not phasemodes._may_overwrite(script_dir, names, (BACKUPS_LIST,)):
             return 1
-        return movierun._drop_backups(program, script_dir, roots, names,
-                                      write, kept,
-                                      items=rules.all_episode_files,
-                                      backups_list=BACKUPS_LIST)
+        return phasemodes._drop_backups(program, script_dir, roots, names,
+                                        write, kept,
+                                        items=rules.all_episode_files,
+                                        backups_list=BACKUPS_LIST)
     return _full_ingest(result, program, script_dir, roots, names, kept,
                         wanted, keep_parts, omit_phases)
 
@@ -323,10 +328,10 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
         log("Phase: cleaning up junk files - OMITTED (-o junk)")
     else:
         log("Phase: cleaning up junk files")
-        movierules.cleanup(root)
+        layoutphase.cleanup(root)
     if not remux_ahead:
         log("Phase: muxing non-Matroska videos into Matroska")
-        movierules.mkv_mux(root)
+        muxphase.mkv_mux(root)
     named = (convertphase.named_remuxes(root)
              if getattr(state, "convert_remuxes", False) else set())
     log("Phase: normalising file extensions to lower case")
@@ -366,7 +371,7 @@ def _layout_only(program: str, script_dir: str, roots: list) -> int:
     for root in roots:
         log("Laying out: " + root)
         _lay_out(state, root)
-        movierules.cleanup(root)
+        layoutphase.cleanup(root)
         safety.exit_if_aborted()
     safety.print_run_footer()
     return 0
@@ -404,7 +409,7 @@ def _commentary_only(program: str, script_dir: str, roots: list) -> int:
         root_orphans: list = []
         commentarytranscription.export_commentary(
             root, movierules.read_track_info, movierules.is_bonus_folder,
-            lambda name: name, movierules.audio_stream_index, ram_root,
+            lambda name: name, trackmodel.audio_stream_index, ram_root,
             whisper, log,
             lambda producer: movierun._drain_commentary(state, producer,
                                                         whisper["jobs"]),
@@ -500,7 +505,7 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
                write: bool, id_list: str) -> int:
     """The tagging on its own: each show identified and named. A dry run
     unless -w, writing the lists a person works through."""
-    say = movierun._preview_log(write)
+    say = phasemodes._preview_log(write)
     blank: list = []
     ids = rules.read_id_list(id_list, blank) if id_list else {}
     if ids is None:
@@ -596,7 +601,7 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
     """The subtitles beside every episode tested, and with -w synced or
     thrown out and the missing ones downloaded - searched for by the show's
     IMDb id with the season and episode. A dry run unless -w."""
-    say = movierun._preview_log(write)
+    say = phasemodes._preview_log(write)
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "ffsubsync"]
@@ -815,7 +820,7 @@ def _names_in(state_whisper, root: str, name: str, write: bool,
     """``root``'s episodes' commentaries named. A show's episodes often have
     the same commentators, so those named from their speakers'
     introductions are asked about together, show by show."""
-    movierun._commentary_names_in(
+    commentarynaming._commentary_names_in(
         root, name, write, _no_releases, "", script_dir, queued=False,
         usage=usage, whisper=state_whisper,
         whisper_provider=whisper_provider, films=commentary_episodes,
@@ -827,7 +832,7 @@ def _names_only(roots: list, names: list, write: bool,
     """The commentary naming on its own: each episode's numbered
     commentaries named after the speakers who introduce themselves in their
     first minutes (a language model, under -A). A dry run unless -w."""
-    say = movierun._preview_log(write)
+    say = phasemodes._preview_log(write)
     if not aicommentarynames.available():
         say("No model is set up to read who introduces themselves (run with "
             "-A, docs/models.md): every episode's commentaries stay numbered")
@@ -850,7 +855,7 @@ def _names_only(roots: list, names: list, write: bool,
         _names_in(None, root, name, write, script_dir, usage, whisper)
         safety.exit_if_aborted()
     if usage.requests:
-        movierun._report_commentary_names_usage(usage)
+        commentarynaming._report_commentary_names_usage(usage)
     if not write:
         say("Dry run: nothing was renamed. Pass -w to carry these out.")
     return 0
@@ -904,8 +909,8 @@ def _chapter_phase(root: str, meter_file: str = "") -> None:
         root, log, meter_file=meter_file,
         movies=rules.all_episode_files(root), title_of=show_title,
         row_fits_for=row_fits_for)
-    movierun._report_chapters({verdict: len(found)
-                               for verdict, found in outcome.items()})
+    phasemodes._report_chapters({verdict: len(found)
+                                 for verdict, found in outcome.items()})
 
 
 # --- the carry-over from the media server's copy ----------------------------------
@@ -1134,7 +1139,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
             movierun._report_ocr_usage(ocr_usage)
         movierun._report_subtitle_ads_usage(ads_meter)
         if names_usage.requests:
-            movierun._report_commentary_names_usage(names_usage)
+            commentarynaming._report_commentary_names_usage(names_usage)
 
     safety.set_run_footer(recap)
     whisper: dict = {}
@@ -1195,11 +1200,11 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
             "OMITTED (-o roles)")
     else:
         log("Phase: refreshing mkv tags and track flags")
-    movierules.update_tags(root, roles="roles" not in omit,
-                           original_of=state.known_original_language,
-                           remux_ahead=True)
+    muxphase.update_tags(root, roles="roles" not in omit,
+                         original_of=state.known_original_language,
+                         remux_ahead=True)
     if "junk" not in omit:
-        movierules.cleanup(root)
+        layoutphase.cleanup(root)
 
     if subtitle_work and "commentary" not in omit:
         log("Phase: listening for commentaries the files do not flag")
@@ -1215,7 +1220,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
             "server's copy - OMITTED (-o plex)")
 
     locks = lanes.FilmLocks()
-    row = console.LaneRow((movierules.lossless_audio_target(), "whisper",
+    row = console.LaneRow((trackmodel.lossless_audio_target(), "whisper",
                            "remux", "subs", "chapters"))
     run_console = console.current()
     run_console.show(row.render, travels=False)
@@ -1288,7 +1293,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         safety.exit_if_aborted()
 
     if "junk" not in omit:
-        movierules.cleanup(root)
+        layoutphase.cleanup(root)
     safety.print_run_footer()
     log("Ingest complete: " + root)
 

@@ -16,6 +16,7 @@ import re
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.lib import safety
 
 pytestmark = pytest.mark.fs
@@ -63,31 +64,31 @@ class TestMoviesIntoSubfolders:
 
     def test_a_loose_film_is_given_its_folder(self, tmp_path):
         _write(str(tmp_path / "A Film (2020).mkv"), "m")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020)" / "A Film (2020).mkv").is_file()
 
     def test_the_content_survives_the_move(self, tmp_path):
         _write(str(tmp_path / "A Film (2020).mkv"), "content")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020)"
                 / "A Film (2020).mkv").read_text() == "content"
 
     def test_a_film_already_in_a_folder_is_left_alone(self, tmp_path):
         _film(str(tmp_path))
         before = _tree(str(tmp_path))
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert _tree(str(tmp_path)) == before
 
     def test_only_the_top_level_is_considered(self, tmp_path):
         """A film one level down is already in a folder of its own."""
         _write(str(tmp_path / "Folder" / "Film.mkv"), "m")
         before = _tree(str(tmp_path))
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert _tree(str(tmp_path)) == before
 
     def test_a_non_mkv_is_not_given_a_folder(self, tmp_path):
         _write(str(tmp_path / "notes.txt"))
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "notes.txt").is_file()
         assert not (tmp_path / "notes").exists()
 
@@ -99,7 +100,7 @@ class TestTheFolderALooseFilmIsGiven:
     def test_the_release_is_kept_on_the_file_and_left_off_the_folder(
             self, tmp_path):
         _write(str(tmp_path / "A Film (2020) Extended Edition.mkv"), "m")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020)"
                 / "A Film (2020) Extended Edition.mkv").is_file()
 
@@ -109,7 +110,7 @@ class TestTheFolderALooseFilmIsGiven:
         where there is one."""
         _write(str(tmp_path / "A Film (2020).mkv"), "theatrical")
         _write(str(tmp_path / "A Film (2020) Extended Edition.mkv"), "longer")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert _tree(str(tmp_path)) == [
             "A Film (2020)",
             os.path.join("A Film (2020)", "A Film (2020) Extended Edition.mkv"),
@@ -118,7 +119,7 @@ class TestTheFolderALooseFilmIsGiven:
     def test_both_halves_of_a_split_film_land_in_one_folder(self, tmp_path):
         _write(str(tmp_path / "A Film (2020) Part1.mkv"), "first")
         _write(str(tmp_path / "A Film (2020) Part2.mkv"), "second")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020)" / "A Film (2020) Part1.mkv").is_file()
         assert (tmp_path / "A Film (2020)" / "A Film (2020) Part2.mkv").is_file()
 
@@ -127,7 +128,7 @@ class TestTheFolderALooseFilmIsGiven:
         same move as the second of two cuts, arrived at a run apart."""
         _film(str(tmp_path), "A Film (2020)")
         _write(str(tmp_path / "A Film (2020) Extended Edition.mkv"), "longer")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020)"
                 / "A Film (2020) Extended Edition.mkv").read_text() == "longer"
 
@@ -136,7 +137,7 @@ class TestTheFolderALooseFilmIsGiven:
         """A collision to look at, not one to resolve by overwriting."""
         _film(str(tmp_path), "A Film (2020)")
         _write(str(tmp_path / "A Film (2020).mkv"), "the loose one")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020).mkv").read_text() == "the loose one"
         assert (tmp_path / "A Film (2020)"
                 / "A Film (2020).mkv").read_text() == "m"
@@ -145,7 +146,7 @@ class TestTheFolderALooseFilmIsGiven:
         """Nothing in the name says where the film stops, so none of it is cut
         off - which is what the phase has always done."""
         _write(str(tmp_path / "A Film.mkv"), "m")
-        im.movies_into_subfolders(str(tmp_path))
+        layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film" / "A Film.mkv").is_file()
 
 
@@ -157,7 +158,7 @@ class TestTheFeaturettesRename:
                                                           skips):
         folder = _film(str(tmp_path))
         _write(os.path.join(folder, word, "A trailer.mkv"))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         assert not os.path.exists(os.path.join(folder, word))
         want = im.bonus_category_for("A trailer.mkv")
         assert os.path.isfile(os.path.join(folder, want, "A trailer.mkv"))
@@ -168,7 +169,7 @@ class TestTheFeaturettesRename:
         folder = _film(str(tmp_path))
         _write(os.path.join(folder, "Extras", "keepme.mkv"), "e")
         _write(os.path.join(folder, "Featurettes", "other.mkv"), "f")
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         assert os.path.isdir(os.path.join(folder, "Extras"))
         with open(os.path.join(folder, "Extras", "keepme.mkv")) as kept:
             assert kept.read() == "e"
@@ -187,7 +188,7 @@ class TestFlattening:
                "2")
         _write(os.path.join(featurettes, "top level trailer.mkv"), "3")
 
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
 
         assert not os.path.exists(os.path.join(featurettes, "Disc 1"))
         for name, content in (("An interview.mkv", "1"),
@@ -206,7 +207,7 @@ class TestFlattening:
         _write(os.path.join(featurettes, "Disc 1", "An interview.mkv"), "one")
         _write(os.path.join(featurettes, "Disc 2", "An interview.mkv"), "two")
 
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
 
         want = os.path.join(folder, im.bonus_category_for("An interview.mkv"))
         landed = [name for name in os.listdir(want)
@@ -223,7 +224,7 @@ class TestClassification:
                                                              skips):
         folder = _film(str(tmp_path))
         _write(os.path.join(folder, "Featurettes", FILLER + ".mkv"))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         assert os.path.isfile(os.path.join(folder, "Featurettes",
                                            FILLER + ".mkv"))
 
@@ -235,7 +236,7 @@ class TestClassification:
         folder = _film(str(tmp_path))
         name = "%s %s.mkv" % (FILLER, keyword)
         _write(os.path.join(folder, "Featurettes", name))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         want = im.bonus_category_for(name)
         assert os.path.isfile(os.path.join(folder, want, name))
 
@@ -246,7 +247,7 @@ class TestClassification:
         folder = _film(str(tmp_path))
         name = "%s %s %s %s.mkv" % (FILLER, keyword, keyword, keyword)
         _write(os.path.join(folder, "Featurettes", name))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         want = im.bonus_category_for("%s %s.mkv" % (FILLER, keyword))
         assert os.path.isfile(os.path.join(folder, want, name))
 
@@ -265,7 +266,7 @@ class TestClassification:
         _write(os.path.join(folder, "Featurettes", forward))
         _write(os.path.join(folder, "Featurettes", reverse))
 
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
 
         want = im.bonus_category_for(forward)
         assert os.path.isfile(os.path.join(folder, want, forward))
@@ -279,7 +280,7 @@ class TestClassification:
         name = "%s %s then %s.mkv" % (FILLER, FIRST_KEYWORDS[0],
                                       FIRST_KEYWORDS[-1])
         _write(os.path.join(folder, "Featurettes", name))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         landed = [os.path.join(parent, found)
                   for parent, _dirs, names in os.walk(folder)
                   for found in names if found == name]
@@ -292,7 +293,7 @@ class TestClassification:
         _write(os.path.join(folder, "Featurettes", FILLER + ".mkv"))
         _write(os.path.join(folder, "Featurettes",
                             "%s %s.mkv" % (FILLER, FIRST_KEYWORDS[0])))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         empty = [os.path.join(parent, name)
                  for parent, dirs, _names in os.walk(folder)
                  for name in dirs
@@ -302,7 +303,7 @@ class TestClassification:
     def test_the_classification_is_case_insensitive(self, tmp_path, skips):
         folder = _film(str(tmp_path))
         _write(os.path.join(folder, "Featurettes", "THEATRICAL TRAILER.mkv"))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         want = im.bonus_category_for("THEATRICAL TRAILER.mkv")
         assert os.path.isfile(os.path.join(folder, want,
                                            "THEATRICAL TRAILER.mkv"))
@@ -313,15 +314,15 @@ class TestClassification:
         folder = _film(str(tmp_path))
         _write(os.path.join(folder, "Extras", "Theatrical trailer.mkv"))
         _write(os.path.join(folder, "Extras", "Untagged.mkv"))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         before = _tree(str(tmp_path))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         assert _tree(str(tmp_path)) == before
 
     def test_a_tree_with_no_extras_at_all_is_untouched(self, tmp_path, skips):
         _film(str(tmp_path))
         before = _tree(str(tmp_path))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         assert _tree(str(tmp_path)) == before
 
 
@@ -346,7 +347,7 @@ class TestOnlyInsideAMovieFolder:
         _write(os.path.join(folder, "A trailer.mkv"))
 
         before = _tree(root)
-        im.extras_into_subfolders(root, skips)
+        layoutphase.extras_into_subfolders(root, skips)
 
         assert os.path.isdir(root)
         assert not (outside / "Featurettes").exists()
@@ -360,7 +361,7 @@ class TestOnlyInsideAMovieFolder:
         library = str(tmp_path / ("My " + word))
         _film(library)
         before = _tree(library)
-        im.extras_into_subfolders(library, skips)
+        layoutphase.extras_into_subfolders(library, skips)
         assert os.path.isdir(library)
         assert _tree(library) == before
 
@@ -372,7 +373,7 @@ class TestOnlyInsideAMovieFolder:
         _write(str(tmp_path / "Bonus" / "Bonus.mkv"), "m")
         _write(str(tmp_path / "Bonus" / "Bonus.en.srt"), "s")
         before = _tree(str(tmp_path))
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
         assert (tmp_path / "Bonus" / "Bonus.mkv").is_file()
         assert not (tmp_path / "Featurettes").exists()
         assert _tree(str(tmp_path)) == before
@@ -385,7 +386,7 @@ class TestOnlyInsideAMovieFolder:
         film = _film(str(box), "Film (2018)")
         _write(os.path.join(film, "Extras", "A trailer.mkv"))
 
-        im.extras_into_subfolders(str(tmp_path), skips)
+        layoutphase.extras_into_subfolders(str(tmp_path), skips)
 
         assert (box / "Bonus" / "Bonus.mkv").is_file()
         assert not (box / "Featurettes").exists()
@@ -444,8 +445,8 @@ class TestLlmFallback:
 
         model = _StandIn()
         meter = tmp_path / "bonus.jsonl"
-        im.extras_into_subfolders(str(tmp_path), skips,
-                                  meter_file=str(meter), models=[model])
+        layoutphase.extras_into_subfolders(str(tmp_path), skips,
+                                           meter_file=str(meter), models=[model])
 
         # Keyword match moved without asking the model; the four unmatched
         # extras of the one film were asked about in one request.
@@ -489,7 +490,7 @@ class TestLlmFallback:
             def ask(self, system, prompt, tally=None, images=()):
                 return '{"category": "Other", "confidence": "high", "why": "gallery"}'
 
-        im.extras_into_subfolders(str(tmp_path), skips, models=[_StandIn()])
+        layoutphase.extras_into_subfolders(str(tmp_path), skips, models=[_StandIn()])
 
         # Existing destination is never overwritten.
         assert (tmp_path / "Nightfall Harbour (1987)" / "Other"
@@ -512,5 +513,5 @@ class TestLlmFallback:
             def serving(self, log):
                 raise AssertionError("model must not be called when switch is off")
 
-        im.extras_into_subfolders(str(tmp_path), skips, models=[_NeverAsked()])
+        layoutphase.extras_into_subfolders(str(tmp_path), skips, models=[_NeverAsked()])
         assert os.path.isfile(os.path.join(folder, "Featurettes", "Photo Gallery.mkv"))
