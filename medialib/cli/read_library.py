@@ -45,6 +45,7 @@ from medialib.lib import (
     statusline,
     toolcapture,
     tooldeps,
+    voicesamples,
     workerpool,
 )
 from medialib.lib.runlog import log
@@ -547,7 +548,7 @@ class Run:
                     % (self.narration_engine, language, base))
                 language = ""
 
-        voice = booknarration.voice_sample_for(language)
+        voice = voicesamples.voice_sample_for(language)
 
         try:
             work = tempfile.mkdtemp(prefix="book.", dir=self.temp_path)
@@ -985,8 +986,8 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
         # The log is passed, not defaulted: preparing the samples is where a
         # file that names no language is reported, and that report goes through
         # the run's own log rather than being swallowed.
-        voice_map = booknarration.prepare_voice_samples(voice_sample, temp_path,
-                                                        log)
+        voice_map = voicesamples.prepare_voice_samples(voice_sample, temp_path,
+                                                       log)
         if not voice_map:
             sys.stderr.write('\nNo usable voice sample was found in "%s".\n'
                              % voice_sample)

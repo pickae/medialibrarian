@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from medialib.cli import ytdlp
+from medialib.cli import ytdlp_library
 from medialib.lib import aichapters, aipodcastads, llmclient, llmroster, modelmeter
 
 pytestmark = pytest.mark.pure
@@ -480,7 +480,7 @@ def test_ytdlp_library_queue_checks_ads_only_for_eligible_profile(monkeypatch, t
         return SimpleNamespace(returncode=0)
 
     seen: list[tuple[str, str]] = []
-    monkeypatch.setattr(ytdlp.commands, "run_command", fake_run_command)
+    monkeypatch.setattr(ytdlp_library.commands, "run_command", fake_run_command)
     monkeypatch.setattr(
         aipodcastads,
         "process_episode",
@@ -496,7 +496,7 @@ def test_ytdlp_library_queue_checks_ads_only_for_eligible_profile(monkeypatch, t
             "args": {"Speech": "-c -m -A", "Music": "-c -b 65 -A"},
         },
     )
-    queue = ytdlp.LibraryQueue(state)  # type: ignore[arg-type]
+    queue = ytdlp_library.LibraryQueue(state)  # type: ignore[arg-type]
     queue.waiting = {"Speech": [("ShowA", 1)], "Music": [("ChanB", 1)]}
     queue._convert("Speech")
     queue._convert("Music")

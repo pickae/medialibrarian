@@ -41,10 +41,10 @@ EFFORT_THINKING = {"none": 1.0, "minimal": 1.0, "low": 1.5, "medium": 2.0,
                    "high": 3.0, "xhigh": 4.0, "max": 4.0}
 
 # The effort a Claude request goes at where none is set
-# (llmclient.DEFAULT_ANTHROPIC_EFFORT).
+# (llmproviders.DEFAULT_ANTHROPIC_EFFORT).
 ANTHROPIC_EFFORT = "medium"
 
-# What the answer of a request may run to (llmclient.MAX_OUTPUT_TOKENS): the
+# What the answer of a request may run to (llmproviders.MAX_OUTPUT_TOKENS): the
 # batch's answers and their thinking must fit in it.
 OUTPUT_TOKENS = 32768
 
