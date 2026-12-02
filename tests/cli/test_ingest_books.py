@@ -138,7 +138,7 @@ class TestResizeImage:
 
     def test_a_large_image_is_handed_to_the_converter(self, tmp_path):
         image = tmp_path / "page.jpg"
-        image.write_bytes(b"x" * (ib.FILE_SIZE_LIMIT + 1))
+        image.write_bytes(b"x" * (ib.file_size_limit() + 1))
         calls = []
 
         class _Done:
@@ -160,7 +160,7 @@ class TestResizeImage:
         """ImageMagick would otherwise go by the content, and draw a page.jpg
         that holds SVG; named "jpeg:", it is read as a JPEG or not at all."""
         image = tmp_path / "page.jpg"
-        image.write_bytes(b"<svg" + b" " * ib.FILE_SIZE_LIMIT + b"/>")
+        image.write_bytes(b"<svg" + b" " * ib.file_size_limit() + b"/>")
         calls = []
 
         class _Failed:
@@ -173,7 +173,7 @@ class TestResizeImage:
 
     def test_a_converter_that_fails_leaves_the_original(self, tmp_path):
         image = tmp_path / "page.jpg"
-        image.write_bytes(b"x" * (ib.FILE_SIZE_LIMIT + 1))
+        image.write_bytes(b"x" * (ib.file_size_limit() + 1))
 
         class _Failed:
             returncode = 1
@@ -187,20 +187,20 @@ class TestResizeImage:
         a second helping out of a picture that had none to give - so it passes
         through the way an image under the size limit does."""
         image = tmp_path / "page.jpg"
-        image.write_bytes(b"x" * (ib.FILE_SIZE_LIMIT + 1))
+        image.write_bytes(b"x" * (ib.file_size_limit() + 1))
         calls = []
         ib.resize_image(str(image), "1600x1200",
                         run=lambda argv, **kw: calls.append(argv),
                         verdict_of=lambda path: "starved")
         assert calls == []
-        assert image.read_bytes() == b"x" * (ib.FILE_SIZE_LIMIT + 1)
+        assert image.read_bytes() == b"x" * (ib.file_size_limit() + 1)
 
     @pytest.mark.parametrize("verdict", ["adequate", "generous", "unknown"])
     def test_but_every_other_verdict_is_resized(self, tmp_path, verdict):
         """Unknown among them: an image nothing could measure is resized, the way
         an unmeasurable file is converted everywhere else here."""
         image = tmp_path / "page.jpg"
-        image.write_bytes(b"x" * (ib.FILE_SIZE_LIMIT + 1))
+        image.write_bytes(b"x" * (ib.file_size_limit() + 1))
         calls = []
 
         class _Done:

@@ -1400,8 +1400,8 @@ class Run:
             cover_target = copied
 
         if cover_target:
-            thumbnails.apply_cover(relative, cover_target, thumbnails.COVER_THRESHOLD,
-                                   thumbnails.COVER_QUALITY, self.cover_resolution,
+            thumbnails.apply_cover(relative, cover_target, thumbnails.cover_threshold(),
+                                   thumbnails.cover_quality(), self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
                                    out, self.script_dir,
                                    origin=cover_origin,
@@ -1496,8 +1496,8 @@ class Run:
         if status != 0 or not tmp_dir:
             return
         try:
-            thumbnails.apply_cover(relative, None, thumbnails.COVER_THRESHOLD,
-                                   thumbnails.COVER_QUALITY, self.cover_resolution,
+            thumbnails.apply_cover(relative, None, thumbnails.cover_threshold(),
+                                   thumbnails.cover_quality(), self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
                                    existing, self.script_dir,
                                    out_track=self.out_relative(relative))
@@ -1576,8 +1576,8 @@ class Run:
                 # A split file is never adaptive, so the run's own -m is
                 # what decides its channels: no mono passed.
                 self._online_cover(relative, source, tmp_dir)
-            thumbnails.apply_cover(relative, stage, thumbnails.COVER_THRESHOLD,
-                                   thumbnails.COVER_QUALITY, self.cover_resolution,
+            thumbnails.apply_cover(relative, stage, thumbnails.cover_threshold(),
+                                   thumbnails.cover_quality(), self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
                                    stage, self.script_dir,
                                    origin=cover_origin,

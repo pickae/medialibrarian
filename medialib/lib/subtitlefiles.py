@@ -36,6 +36,7 @@ from medialib.lib import (
     plexnames,
     runlog,
     safety,
+    settings,
     subtitleads,
     subtitletracks,
     tmdbidentify,
@@ -638,9 +639,15 @@ PROVIDERS = (
 # How many of one provider's subtitles are tried for one language before the
 # next provider is asked - a catalogue tends to hold the same cut several times
 # over, so its third best is rarely in step where its first two were not - and
-# how many are tried in all, each costing a sync against the whole film.
+# how many are tried in all, each costing a sync against the whole film - the
+# latter a setting.
 TRIES_PER_PROVIDER = 2
-TRIES_PER_LANGUAGE = 5
+TRIES_PER_LANGUAGE_VARIABLE = "subtitleTriesPerLanguage"
+
+
+def tries_per_language() -> int:
+    """How many subtitles are tried for one language, over every provider."""
+    return int(settings.number(TRIES_PER_LANGUAGE_VARIABLE))
 
 # The helper's exit status for a film that already has the language, beside it
 # or inside it: no provider need be asked.
@@ -767,7 +774,7 @@ def download_srt(file: str, language_code: str, providers: tuple,
     the next run re-downloads what this one threw out. The ``providers`` are
     asked in turn (see :func:`providers_to_ask`), and each one's subtitles are
     tried best first until one is kept - up to :data:`TRIES_PER_PROVIDER` of a
-    provider's and :data:`TRIES_PER_LANGUAGE` in all.
+    provider's and :func:`tries_per_language` in all.
 
     A film whose name carries its id is searched for BY that id, and only a
     subtitle filed under that film is taken; one without is searched for by
@@ -800,12 +807,13 @@ def download_srt(file: str, language_code: str, providers: tuple,
     if imdb is None:
         imdb = film_imdb_id(file)
     tries = 0
+    most = tries_per_language()
     already_there = False
     for provider in providers:
-        if already_there or tries >= TRIES_PER_LANGUAGE:
+        if already_there or tries >= most:
             break
         thrown: list = []
-        while len(thrown) < TRIES_PER_PROVIDER and tries < TRIES_PER_LANGUAGE:
+        while len(thrown) < TRIES_PER_PROVIDER and tries < most:
             prepared = False
             if first is not None:
                 status, subtitle_id = first

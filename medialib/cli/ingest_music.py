@@ -111,11 +111,17 @@ Dependencies:
     second source, with the discogsToken setting)."""
 
 # Cover-image conversion: only images of at least this size are re-encoded to
-# AVIF (smaller ones are copied unchanged), and the AVIF encode settings.
-COVER_MIN_BYTES = 1000000
+# AVIF (smaller ones are copied unchanged), and the AVIF encode settings. The
+# size and the quality are settings.
+COVER_MIN_BYTES_VARIABLE = "musicCoverAvifBytes"
 COVER_AVIF_DEPTH = "10"
-COVER_AVIF_QUALITY = "35"
+COVER_AVIF_QUALITY_VARIABLE = "musicCoverAvifQuality"
 COVER_AVIF_SPEED = "2"
+
+def cover_min_bytes() -> int:
+    """The size, in bytes, from which an album's cover becomes AVIF."""
+    return int(settings.number(COVER_MIN_BYTES_VARIABLE))
+
 
 # Flac parameters.
 HEARING_THRESHOLD = 48000
@@ -835,7 +841,7 @@ class Run:
 
         # Copied as it is whatever its size when the run keeps the covers: the
         # AVIF encode is the measure the part keeps out.
-        if (size < COVER_MIN_BYTES
+        if (size < cover_min_bytes()
                 or "covers" in getattr(self, "keep_parts", frozenset())):
             # Unless the library already holds these very bytes. It usually holds
             # them under another name: a cover copied by an earlier run is
@@ -862,7 +868,8 @@ class Run:
         # AVIF keeps the source's own depth: 8-bit from an 8-bit JPEG, and
         # 12-bit (profile 2, which many decoders cannot play) from a 16-bit PNG.
         argv = imagemagick.convert_argv(
-            ["-format", "avif", "-quality", COVER_AVIF_QUALITY,
+            ["-format", "avif", "-quality",
+             "%d" % settings.number(COVER_AVIF_QUALITY_VARIABLE, least=1.0),
              "-define", "heic:speed=" + COVER_AVIF_SPEED,
              imagecodecs.coder_prefixed(source),
              "-depth", COVER_AVIF_DEPTH, output])

@@ -4,7 +4,7 @@ errors it can end in, and the time it is given.
 An error says whether asking again could help - a refusal that would only be
 refused again, a server that is not there or whose queue is full, a run that
 was interrupted - and that decides what :meth:`medialib.lib.llmclient.Llm.ask`
-does next. The time is :data:`REQUEST_SECONDS` for one request, or less inside
+does next. The time is :func:`request_seconds` for one request, or less inside
 a :func:`time_limit`, which a step that must not hold up its item puts around
 its requests: each request is given what is left of it, and none is sent once
 it is spent.
@@ -21,9 +21,12 @@ import threading
 import time
 from collections.abc import Iterator
 
-# How long one request may take. Long, because a local model reading a whole
-# podcast transcript spends minutes on the prompt before the first word.
-REQUEST_SECONDS = 900
+from medialib.lib import settings
+
+# The setting for how long one request may take. Long by default, because a
+# local model reading a whole podcast transcript spends minutes on the prompt
+# before the first word.
+REQUEST_SECONDS_VARIABLE = "llmRequestSeconds"
 
 # When the requests of the step now running on this thread must be done by,
 # as a time.monotonic() reading (``until``); unset while no :func:`time_limit`
@@ -92,13 +95,19 @@ def _seconds_left() -> float | None:
     return None if until is None else until - time.monotonic()
 
 
+def request_seconds() -> int:
+    """How long one request may take at most: :data:`REQUEST_SECONDS_VARIABLE`."""
+    return int(settings.number(REQUEST_SECONDS_VARIABLE, least=1.0))
+
+
 def _request_seconds() -> int:
-    """How long the next request may take: :data:`REQUEST_SECONDS`, or what
+    """How long the next request may take: :func:`request_seconds`, or what
     is left of the :func:`time_limit` where that is less."""
+    most = request_seconds()
     left = _seconds_left()
     if left is None:
-        return REQUEST_SECONDS
-    return max(1, min(REQUEST_SECONDS, int(left)))
+        return most
+    return max(1, min(most, int(left)))
 
 
 def _out_of_time(what: str = "") -> OutOfTimeError:

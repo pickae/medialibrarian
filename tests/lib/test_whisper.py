@@ -241,7 +241,7 @@ class TestSettlement:
         assert answer == {"device": "cpu", "computeType": "int8",
                           "model": "base.en", "modelMulti": "base",
                           "threads": "4", "jobs": 2,
-                          "batchSlots": whisper.WHISPER_CPU_BATCH_SLOTS}
+                          "batchSlots": whisper.cpu_batch_slots()}
         assert logs == [
             "No GPU found: the model settles on the CPU",
             "Transcribing on the CPU (int8, 4 threads) with base.en, 2 at a time, "
@@ -276,7 +276,7 @@ class TestSettlement:
         assert answer == {"device": "cuda", "computeType": "float16",
                           "model": "large-v3", "modelMulti": "large-v3",
                           "threads": "4", "jobs": 2,
-                          "batchSlots": whisper.WHISPER_BATCH_SLOTS}
+                          "batchSlots": whisper.batch_slots()}
         assert logs == [
             "GPU found with 30800 MiB free, looking for the best whisper model "
             "it can run ...",
@@ -478,4 +478,4 @@ class TestCpuJobs:
     def test_one_run_per_four_threads(self, w, cores, expected):
         answer = whisper.init_whisper_model(cores, w.ram, lambda _: None)
         assert answer["jobs"] == expected
-        assert answer["batchSlots"] == whisper.WHISPER_CPU_BATCH_SLOTS
+        assert answer["batchSlots"] == whisper.cpu_batch_slots()

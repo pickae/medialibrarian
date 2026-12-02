@@ -20,7 +20,7 @@ import tempfile
 import typing
 from collections.abc import Callable, Sequence
 
-from medialib.lib import tmdbclient
+from medialib.lib import settings, tmdbclient
 from medialib.lib.llmrequest import (
     LlmError,
     _PermanentLlmError,
@@ -40,8 +40,9 @@ PICTURE_TOKENS = 1500
 # medialib.lib.llmclient.THOROUGH_EFFORT, the one it is given to do more).
 DEFAULT_ANTHROPIC_EFFORT = "medium"
 
-# How many web searches one Claude request may make, when it may search.
-MAX_SEARCHES = 5
+# The setting for how many web searches one Claude request may make, when it
+# may search.
+MAX_SEARCHES_VARIABLE = "llmMaxSearches"
 
 # How many times a Claude request whose searching ran past the API's own turn
 # limit is resumed before what it has is taken.
@@ -260,7 +261,8 @@ def _ask_anthropic(
     request: dict = {}
     if llm.search:
         request["tools"] = [{"type": "web_search_20260209", "name": "web_search",
-                             "max_uses": MAX_SEARCHES}]
+                             "max_uses": int(settings.number(
+                                 MAX_SEARCHES_VARIABLE, least=1.0))}]
     content: str | list = prompt
     if pictures:
         content = _image_parts(

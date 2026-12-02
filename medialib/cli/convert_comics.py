@@ -237,7 +237,8 @@ PREPARE_BOOKS = 3
 # one thread reads every archive whole, back to back, in the order they will be
 # prepared: two books read at once would make the heads seek between them, and
 # a read that waited for the unpacking would leave the drive idle meanwhile.
-READ_AHEAD_BYTES = 8 * 1024 ** 3
+# The budget is this setting, read when the reader starts.
+READ_AHEAD_VARIABLE = "comicsReadAheadBytes"
 
 # The record separator between a book and the output path it is destined for: a
 # comic's name may contain anything else.
@@ -882,17 +883,19 @@ def _number_pages(book_dir: str) -> None:
 
 class _Reader:
     """The input's one reader: every archive of the run read whole into
-    <read_path>, in the order given, back to back, up to READ_AHEAD_BYTES
-    ahead of what :meth:`release` has given back. :meth:`take` hands over
-    one archive's copy - ``(path, size)`` - once it is read; the input itself
-    and 0 when there was nowhere to read it to, the copy failed, or the run is
-    stopping, which leaves the unpacker to read it and say what is wrong."""
+    <read_path>, in the order given, back to back, up to
+    :data:`READ_AHEAD_VARIABLE`'s bytes ahead of what :meth:`release` has
+    given back. :meth:`take` hands over one archive's copy - ``(path,
+    size)`` - once it is read; the input itself and 0 when there was nowhere
+    to read it to, the copy failed, or the run is stopping, which leaves the
+    unpacker to read it and say what is wrong."""
 
     def __init__(self, sources: list, read_path: str) -> None:
         self.read_path = read_path
         self.room = threading.Condition()
         self.held = 0
         self.stopping = False
+        self.budget = settings.number(READ_AHEAD_VARIABLE)
         self.copies: list[Future] = [Future() for _ in sources]
         self.thread = threading.Thread(target=self._read, args=(sources,),
                                        name="input-reader", daemon=True)
@@ -917,7 +920,7 @@ class _Reader:
             with self.room:
                 # One archive is always let through, however large: the
                 # budget only keeps the reader from running further ahead.
-                while (self.held > 0 and self.held >= READ_AHEAD_BYTES
+                while (self.held > 0 and self.held >= self.budget
                        and not self.stopping
                        and not safety.abort_requested()):
                     self.room.wait(0.5)

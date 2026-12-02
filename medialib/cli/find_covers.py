@@ -879,8 +879,8 @@ class Run:
         shutil.copy2(source, partial)
         cover = os.path.join(scratch, "cover.jpg")
         if thumbnails.embed_cover_file(
-                relative, partial, found, cover, thumbnails.COVER_THRESHOLD,
-                thumbnails.COVER_QUALITY, self.resolution,
+                relative, partial, found, cover, thumbnails.cover_threshold(),
+                thumbnails.cover_quality(), self.resolution,
                 origin="an online search") != 0:
             os.remove(partial)
             runlog.warn("%s: the cover found could not be embedded" % relative)

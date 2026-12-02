@@ -82,6 +82,7 @@ from medialib.lib import (
     llmtraits,
     modelserver,
     runcontext,
+    settings,
     tooldeps,
 )
 from medialib.lib.llmrequest import (
@@ -171,9 +172,9 @@ _SHARED_SPACE = ipaddress.ip_network("100.64.0.0/10")
 # there, and as the effort over the anthropic one.
 THOROUGH_EFFORT = "medium"
 
-# How many times a request that got no usable answer is sent again, and how
-# long to wait before each, doubling.
-RETRIES = 2
+# The setting for how many times a request that got no usable answer is sent
+# again, and how long to wait before each, doubling.
+RETRIES_VARIABLE = "llmRetries"
 RETRY_WAIT_SECONDS = 5
 # The longest one wait for a local server's full queue to drain.
 QUEUE_WAIT_SECONDS = 60
@@ -207,6 +208,12 @@ def guarded(what: str, log: Callable[[str], None]) -> Iterator[None]:
     except Exception as error:
         log("    WARNING: %s failed and was left out: %s"
             % (what, str(error) or type(error).__name__))
+
+
+def retry_count() -> int:
+    """How many times a request that got no usable answer is sent again:
+    :data:`RETRIES_VARIABLE`."""
+    return int(settings.number(RETRIES_VARIABLE))
 
 
 class _RunSlot:
@@ -502,7 +509,7 @@ class Llm:
         if images and self.harness:
             raise LlmError("pictures are not sent through %s" % self.harness.program)
         pictures = [_picture(path) for path in images]
-        tries = RETRIES if retries is None else retries
+        tries = retry_count() if retries is None else retries
         last = ""
         attempt = waited = 0
         waited_now = False

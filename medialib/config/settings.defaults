@@ -53,6 +53,17 @@ ramScratchMaxPercent=50
 # With this little free in RAM, new scratch goes to disk instead.
 ramScratchMinFreeBytes=1073741824
 
+# --- this machine
+# How far convert-comics reads archives into RAM ahead of unpacking them (8 GiB).
+comicsReadAheadBytes=8589934592
+# How fast the disk convert-audio reads from is taken to be, in bytes a second.
+audioChunkDiskBytesPerSecond=120000000
+# The av1gpu tiling, tuned for a 170-SM card.
+imageGpuTiles=2,2,2
+# The whisper batch slots of one run, on the GPU at most and on the CPU.
+whisperBatchSlots=16
+whisperCpuBatchSlots=4
+
 # --- language models
 # How long one item's model steps may take together, in seconds.
 llmItemSeconds=300
@@ -67,3 +78,27 @@ comicEmptyPageBatch=8
 commentaryNamesBatch=4
 bonusCategoryBatch=30
 subtitleAdsBatch=8
+# How long one request may take, in seconds, and how often it is sent again.
+llmRequestSeconds=900
+llmRetries=2
+# How many web searches one Claude request may make.
+llmMaxSearches=5
+# How long a model server a run starts has to answer, in seconds.
+llmServerStartSeconds=300
+
+# --- covers and images
+# Embedded track covers over this many bytes are recompressed, to this quality.
+coverRecompressBytes=500000
+coverJpegQuality=75
+# E-book images over this many bytes are scaled down, to this quality.
+bookImageRecompressBytes=500000
+bookImageQuality=75
+# Album covers of at least this many bytes become AVIF, at this quality.
+musicCoverAvifBytes=1000000
+musicCoverAvifQuality=35
+
+# --- online sources
+# How old IMDb's title lists may get, in days, before they are fetched again.
+imdbListsMaxAgeDays=30
+# How many subtitles are tried for one language of a film.
+subtitleTriesPerLanguage=5

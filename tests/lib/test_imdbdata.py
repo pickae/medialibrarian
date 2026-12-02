@@ -204,7 +204,7 @@ class TestTheFetch:
                                                    monkeypatch):
         stale = tmp_path / imdbdata.BASICS
         stale.write_bytes(b"old")
-        old = time.time() - (imdbdata.MAX_AGE_DAYS + 1) * 86400
+        old = time.time() - (imdbdata.max_age_days() + 1) * 86400
         os.utime(stale, (old, old))
         calls = self._curl(monkeypatch)
         imdbdata._fetch(str(tmp_path), imdbdata.BASICS, [].append)
@@ -214,7 +214,7 @@ class TestTheFetch:
                                                      monkeypatch):
         stale = tmp_path / imdbdata.BASICS
         stale.write_bytes(b"old")
-        old = time.time() - (imdbdata.MAX_AGE_DAYS + 1) * 86400
+        old = time.time() - (imdbdata.max_age_days() + 1) * 86400
         os.utime(stale, (old, old))
         self._curl(monkeypatch, returncode=22, writes=False)
         logs = []
@@ -228,7 +228,7 @@ class TestTheFetch:
         not moved over the good copy."""
         stale = tmp_path / imdbdata.BASICS
         stale.write_bytes(b"old")
-        old = time.time() - (imdbdata.MAX_AGE_DAYS + 1) * 86400
+        old = time.time() - (imdbdata.max_age_days() + 1) * 86400
         os.utime(stale, (old, old))
         self._curl(monkeypatch, returncode=18, writes=True)
         imdbdata._fetch(str(tmp_path), imdbdata.BASICS, [].append)

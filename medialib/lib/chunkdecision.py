@@ -53,7 +53,7 @@ import heapq
 import random
 from dataclasses import dataclass
 
-from medialib.lib import enums, fixedpoint, segments
+from medialib.lib import enums, fixedpoint, segments, settings
 
 __all__ = ["Decision", "decide", "census_for", "START_CUTOFF"]
 
@@ -198,11 +198,13 @@ SKIP_COST = 0.10
 # The planning, per second of a candidate's audio. The stream copy is one
 # process per file, a few files at once (segments.SEEK_COPY_JOBS), at the pace
 # of its own demuxing - several times slower while every thread is also
-# encoding - or of the disk they share, whichever is slower. A format that
-# seeks cheaply as it is (enums.SEEK_CHEAP_EXTENSIONS) is not copied at all.
+# encoding - or of the disk they share, whichever is slower: its pace, in bytes
+# a second, is this setting, the one figure here that is the machine's rather
+# than the CPU's. A format that seeks cheaply as it is
+# (enums.SEEK_CHEAP_EXTENSIONS) is not copied at all.
 SEEK_IDLE = 1.3e-4
 SEEK_LOADED = 6.0e-4
-DISK_BYTES_PER_SECOND = 120e6
+DISK_SPEED_VARIABLE = "audioChunkDiskBytesPerSecond"
 # The silence search: seconds one worker spends decoding one second of audio,
 # on an idle machine; and how much longer it takes beside a full queue. FLAC
 # is from a half-hour file only, and E-AC-3 was not measured at all - it is
@@ -402,6 +404,7 @@ class _Run:
         self.workers, self.threads = workers, threads
         self.background = background
         self.sizes, self.kinds = sizes, kinds
+        self.disk_speed = settings.number(DISK_SPEED_VARIABLE, least=1.0)
         count = len(sizes)
         order = sorted(range(count), key=lambda i: -sizes[i])
         self.seconds = [sizes[i] * kinds[i].seconds for i in range(count)]
@@ -478,7 +481,7 @@ class _Run:
                       in candidates if copied]
             copied_bytes = sum(size for size, _seconds, _search, copied
                                in candidates if copied)
-            seek = max(copied_bytes / DISK_BYTES_PER_SECOND,
+            seek = max(copied_bytes / self.disk_speed,
                        max(copies, default=0.0),
                        sum(copies) / max(1, min(segments.SEEK_COPY_JOBS,
                                                 workers)))

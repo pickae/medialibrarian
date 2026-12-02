@@ -154,7 +154,7 @@ class TestAServerNotRunning:
 
     def test_one_that_never_answers_is_given_up_and_stopped(
             self, gpu, serve, monkeypatch):
-        monkeypatch.setattr(modelserver, "START_TIMEOUT", 0.5)
+        monkeypatch.setenv("llmServerStartSeconds", "0.5")
         port = _port()
         server = _server("http://127.0.0.1:%d" % port, serve(port, "never"))
         lines = []
@@ -217,7 +217,7 @@ class TestARunHoldingItsServers:
         parent = subprocess_sleeper()
         try:
             runcontext.settle(modelserver.OWNER_VARIABLE, str(parent.pid))
-            monkeypatch.setattr(modelserver, "START_TIMEOUT", 0.5)
+            monkeypatch.setenv("llmServerStartSeconds", "0.5")
             port = _port()
             worker = _server("http://127.0.0.1:%d" % port, serve(port))
             assert not worker.acquire(print)
