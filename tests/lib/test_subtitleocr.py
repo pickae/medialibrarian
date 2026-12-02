@@ -19,6 +19,7 @@ import pytest
 from medialib.lib import (
     languages,
     llmclient,
+    llmproviders,
     llmroster,
     llmtraits,
     runcontext,
@@ -726,7 +727,7 @@ class TestVisionRosterAndFallback:
                 return json.dumps(["Bonjour.", "- Oui ?\n- Non.", "Line one."]), 10, 300
             return "Line one.\nLine two.", 6, 100
 
-        monkeypatch.setattr(llmclient, "_post_openai", fake_post)
+        monkeypatch.setattr(llmproviders, "_post_openai", fake_post)
         monkeypatch.setattr(subtitleocr.toolcapture, "watched",
                             lambda *a, **k: None)
         usage = subtitleocr.Usage()
@@ -743,10 +744,10 @@ class TestVisionRosterAndFallback:
         assert "400 read, 416 in all" in usage.line()
 
     def test_responses_api_token_names_are_reported(self):
-        assert llmclient._reported_tokens(
+        assert llmproviders._reported_tokens(
             {"input_tokens": 9, "output_tokens": 3}) == (3, 9)
-        assert llmclient._reported_tokens(None) == (None, None)
-        assert llmclient._reported_tokens({}) == (None, None)
+        assert llmproviders._reported_tokens(None) == (None, None)
+        assert llmproviders._reported_tokens({}) == (None, None)
 
     def test_ladder_falls_back_to_next_vision_model_and_skips_non_vision(
             self, monkeypatch, tmp_path):
@@ -846,7 +847,7 @@ class TestTheVisionSettings:
             calls.append((llm.model, kwargs.get("options")))
             return "Oui", 2, 10
 
-        monkeypatch.setattr(llmclient, "_post_openai", fake_post)
+        monkeypatch.setattr(llmproviders, "_post_openai", fake_post)
         monkeypatch.setattr(subtitleocr.toolcapture, "watched",
                             lambda *a, **k: None)
         return calls

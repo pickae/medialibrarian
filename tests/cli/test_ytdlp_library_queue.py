@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-from medialib.cli import ytdlp
+from medialib.cli import ytdlp, ytdlp_library
 
 pytestmark = pytest.mark.fs
 
@@ -32,7 +32,7 @@ def library(tmp_path, monkeypatch):
         calls.append([command, *argv])
         return types.SimpleNamespace(returncode=1 if command in failing else 0)
 
-    monkeypatch.setattr(ytdlp.commands, "run_command", run_command)
+    monkeypatch.setattr(ytdlp_library.commands, "run_command", run_command)
     state = types.SimpleNamespace(
         status_dir=str(status), manifest_dir=str(manifests), script_dir="",
         options={"cleanUp": False, "aiChapters": False},
@@ -54,14 +54,14 @@ def library(tmp_path, monkeypatch):
             paths.append(str(path))
         (manifests / ("feed%d" % index[0])).write_text(
             "".join(path + "\n" for path in paths), encoding="utf-8")
-        queue = status / ytdlp.LIBRARY_QUEUE
+        queue = status / ytdlp_library.LIBRARY_QUEUE
         queue.mkdir(exist_ok=True)
         (queue / ("%06d" % index[0])).write_text("%s\n%s\n" % (profile, subdir))
         return paths
 
     def drain():
-        (status / ytdlp.DOWNLOADS_DONE).write_text("")
-        ytdlp.LibraryQueue(state).run()
+        (status / ytdlp_library.DOWNLOADS_DONE).write_text("")
+        ytdlp_library.LibraryQueue(state).run()
 
     return types.SimpleNamespace(state=state, calls=calls, failing=failing,
                                  feed=feed, drain=drain, staging=staging,
@@ -123,7 +123,7 @@ class TestBatches:
         library.feed("A", 1)
         library.drain()
         failed = [name for name in os.listdir(library.status)
-                  if name.startswith(ytdlp.LIBRARY_FAILED)]
+                  if name.startswith(ytdlp_library.LIBRARY_FAILED)]
         assert len(failed) == 1
         assert "Music audio (A)" in (library.status / failed[0]).read_text()
 
@@ -142,7 +142,7 @@ class TestBeforeTheNamesChange:
         (library.staging / "A" / "20260101 Episode.jpg").write_bytes(b"x")
         library.drain()
         assert not os.path.exists(paths[0][:-len(".opus")] + ".jpg")
-        assert (library.status / (ytdlp.TIDIED + "feed1")).read_text() == "1 0 1\n"
+        assert (library.status / (ytdlp_library.TIDIED + "feed1")).read_text() == "1 0 1\n"
 
     def test_a_youtube_feeds_transcript_is_chosen_and_kept(self, library):
         library.state.options["cleanUp"] = True

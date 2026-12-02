@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from medialib.lib import booknarration as bn
+from medialib.lib import voicesamples
 
 pytestmark = [
     pytest.mark.media,
@@ -104,7 +104,7 @@ def spliced(tmp_path):
 class TestASampleThatIsAlreadyWhatCloningWants:
     def test_a_short_pcm_wav_is_handed_over_untouched(self, tone, tmp_path):
         short = tone("short.wav")
-        assert bn.prepare_voice_sample(str(short), str(tmp_path)) == str(short)
+        assert voicesamples.prepare_voice_sample(str(short), str(tmp_path)) == str(short)
         assert not (tmp_path / "voiceSample.wav").exists()
 
 
@@ -114,7 +114,7 @@ class TestASampleInTheWrongFormat:
 
     def test_it_is_rewritten_to_the_models_own_shape(self, tone, tmp_path):
         wrong = tone("short.mp3", channels=2, rate="44100", codec=None)
-        made = bn.prepare_voice_sample(str(wrong), str(tmp_path))
+        made = voicesamples.prepare_voice_sample(str(wrong), str(tmp_path))
         assert made == str(tmp_path / "voiceSample.wav")
         assert _property(made, "channels") == "1"
         assert _property(made, "codec_name") == CODEC
@@ -130,17 +130,17 @@ class TestAnOverLongSampleWithTheSilenceInTheMiddle:
         return path
 
     def test_the_window_is_the_wanted_length(self, long_sample):
-        start, length = bn.voice_sample_window(str(long_sample), 240).split()
+        start, length = voicesamples.voice_sample_window(str(long_sample), 240).split()
         assert round(float(length)) == WANTED
 
     def test_and_it_avoids_the_silence(self, long_sample):
         start, length = (float(x) for x in
-                         bn.voice_sample_window(str(long_sample), 240).split())
+                         voicesamples.voice_sample_window(str(long_sample), 240).split())
         assert start + length <= 115 or start >= 125
 
     def test_the_slice_holds_speech_and_not_room_tone(self, long_sample,
                                                       tmp_path):
-        cut = bn.prepare_voice_sample(str(long_sample), str(tmp_path))
+        cut = voicesamples.prepare_voice_sample(str(long_sample), str(tmp_path))
         assert cut == str(tmp_path / "voiceSample.wav")
         assert _seconds(cut) == WANTED
         assert _mean_volume(cut) > -60
@@ -155,7 +155,7 @@ class TestASampleOfUpToAMinuteIsHandedOverWhole:
         whole = spliced("whole.wav", 24, 6, 25)
         assert _seconds(whole) == 55
         assert _seconds(whole) < MAX_WHOLE
-        assert bn.prepare_voice_sample(str(whole), str(tmp_path)) == str(whole)
+        assert voicesamples.prepare_voice_sample(str(whole), str(tmp_path)) == str(whole)
         assert not (tmp_path / "voiceSample.wav").exists()
 
 
@@ -174,12 +174,12 @@ class TestThePausesOfOrdinarySpeechStayInsideTheSlice:
         return path
 
     def test_the_window_is_still_a_full_one(self, spoken):
-        _start, length = bn.voice_sample_window(str(spoken), 180).split()
+        _start, length = voicesamples.voice_sample_window(str(spoken), 180).split()
         assert round(float(length)) == WANTED
 
     def test_and_it_really_comes_out_that_long_with_the_talking_in_it(
             self, spoken, tmp_path):
-        made = bn.prepare_voice_sample(str(spoken), str(tmp_path))
+        made = voicesamples.prepare_voice_sample(str(spoken), str(tmp_path))
         assert _seconds(made) == WANTED
         assert _mean_volume(made) > -60
 
@@ -187,12 +187,12 @@ class TestThePausesOfOrdinarySpeechStayInsideTheSlice:
 class TestNothingReadable:
     def test_a_file_with_no_audio_in_it_is_refused(self, tmp_path):
         (tmp_path / "notaudio.wav").write_text("not audio at all")
-        assert bn.prepare_voice_sample(str(tmp_path / "notaudio.wav"),
-                                       str(tmp_path)) is None
+        assert voicesamples.prepare_voice_sample(str(tmp_path / "notaudio.wav"),
+                                                 str(tmp_path)) is None
 
     def test_and_so_is_one_that_is_not_there(self, tmp_path):
-        assert bn.prepare_voice_sample(str(tmp_path / "missing.wav"),
-                                       str(tmp_path)) is None
+        assert voicesamples.prepare_voice_sample(str(tmp_path / "missing.wav"),
+                                                 str(tmp_path)) is None
 
 
 class TestOneVoicePerLanguage:
@@ -211,7 +211,7 @@ class TestOneVoicePerLanguage:
         (voices / "broken.eng.wav").write_text("not audio")
         samples = tmp_path / "samples"
         samples.mkdir()
-        made = bn.prepare_voice_samples(str(voices), str(samples))
+        made = voicesamples.prepare_voice_samples(str(voices), str(samples))
         monkeypatch.setenv("narrationVoiceMap", made or "")
         return samples, made
 
@@ -221,20 +221,20 @@ class TestOneVoicePerLanguage:
 
     def test_the_german_book_gets_the_german_sample(self, prepared):
         samples, _made = prepared
-        german = bn.voice_sample_for("deu")
+        german = voicesamples.voice_sample_for("deu")
         assert german == str(samples / "voices" / "deu" / "voiceSample.wav")
         assert _property(german, "codec_name") == CODEC
 
     def test_the_french_one_was_transcoded_on_its_way_in(self, prepared):
         samples, _made = prepared
-        french = bn.voice_sample_for("fra")
+        french = voicesamples.voice_sample_for("fra")
         assert french == str(samples / "voices" / "fra" / "voiceSample.wav")
         assert _property(french, "channels") == "1"
         assert _property(french, "sample_rate") == RATE
 
     def test_a_language_with_no_sample_falls_back(self, prepared):
         samples, _made = prepared
-        assert bn.voice_sample_for("ita") == \
+        assert voicesamples.voice_sample_for("ita") == \
             str(samples / "voices" / "-" / "voiceSample.wav")
 
     def test_a_sample_with_no_audio_in_it_is_left_out(self, prepared):
