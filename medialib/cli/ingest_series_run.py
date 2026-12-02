@@ -8,7 +8,6 @@ this command's walker (the episodes) and its language rule (the show's).
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import shutil
 import sys
@@ -161,66 +160,10 @@ def main(argv: list, program: str = "ingest-series",
         sys.stderr.write(clioptions.no_args_text(declaration))
         return 1
     if "O" in result.given:
-        return _only_phases(declaration, result, program, script_dir)
+        return movierun.only_phases(declaration, result, program, script_dir,
+                                    rules, _main_one)
     result.values["extrasChapters"] = "1" if "A" in result.given else ""
     return _main_one(declaration, result, program, script_dir)
-
-
-def _only_phases(declaration, result, program: str, script_dir: str) -> int:
-    """-O: the single-phase sweeps it names, one after the other, stopping
-    at the first that fails."""
-    try:
-        keepparts.parse(result.values["onlyPhases"], rules.ONLY_PHASES,
-                        flag="-O", word="phase")
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
-    phases = result.values["onlyPhases"].split(",")
-    for letter, key in (("r", "convertRemuxes"), ("k", None), ("o", None)):
-        if (letter in result.given if key is None
-                else result.values.get(key)):
-            clioptions.refuse_usage(
-                declaration,
-                "-O names the phases to run on their own, and -%s belongs to "
-                "a full ingest.\nDrop one." % letter)
-            return 1
-    for phase in phases:
-        if phase in rules.ONLY_NEEDS_AI and "A" not in result.given:
-            clioptions.refuse_usage(
-                declaration, "-O %s asks a language model, and one is asked "
-                "only under -A." % phase)
-            return 1
-    if "P" in result.given and "extras-chapters" not in phases:
-        clioptions.refuse_usage(
-            declaration,
-            "-P is for the chapter model of the extras-chapters phase, and "
-            "extras-chapters is\nnot among the phases named in -O.")
-        return 1
-    if result.values.get("idList") and "tagging" not in phases:
-        clioptions.refuse_usage(
-            declaration,
-            "-i is the id list the tagging phase reads back, and tagging is "
-            "not among the\nphases named in -O.")
-        return 1
-    if result.values.get("writeTags") and not any(
-            phase in rules.ONLY_WRITES for phase in phases):
-        clioptions.refuse_usage(
-            declaration,
-            "-w carries out the dry run of tagging, subtitles or backups, "
-            "and none of the\nphases named in -O is one. Drop the -w.")
-        return 1
-    for number, phase in enumerate(phases, 1):
-        if len(phases) > 1:
-            log("-O phase %d/%d: %s" % (number, len(phases), phase))
-        values = dict(result.values)
-        if phase not in rules.ONLY_WRITES:
-            values["writeTags"] = False
-        status = _main_one(declaration,
-                           dataclasses.replace(result, values=values),
-                           program, script_dir, phase)
-        if status:
-            return status
-    return 0
 
 
 def _main_one(declaration, result, program: str, script_dir: str,

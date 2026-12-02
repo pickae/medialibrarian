@@ -1019,3 +1019,16 @@ class TestAssertWithin:
         assert "output is outside the tree this run was given" in text
         assert str(tmp_path / "root") in text
         assert str(tmp_path / "elsewhere" / "x") in text
+
+
+class TestRemoveQuietly:
+
+    def test_a_file_is_removed(self, tmp_path):
+        path = tmp_path / "f"
+        path.write_text("x")
+        safety.remove_quietly(str(path))
+        assert not path.exists()
+
+    def test_a_file_never_there_is_no_error(self, tmp_path):
+        safety.remove_quietly(str(tmp_path / "missing"))
+        safety.remove_quietly("")

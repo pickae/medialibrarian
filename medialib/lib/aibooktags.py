@@ -36,8 +36,8 @@ from medialib.lib import (
     modelmeter,
     mutagentags,
     onlinecover,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 from medialib.lib.runlog import detail as _detail
 from medialib.lib.runlog import log as _log
 
@@ -218,8 +218,7 @@ class BookTags:
 
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def _listing(input_path: str) -> str:

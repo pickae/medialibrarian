@@ -20,7 +20,7 @@ import os
 import re
 import subprocess
 
-from medialib.lib import aichapters, chapters, mutagentags, toolcapture
+from medialib.lib import aichapters, chapters, cuetimes, mutagentags, safety, toolcapture
 
 __all__ = ["LYRICS_TAG", "SIDECAR_SUFFIXES", "find_sidecar", "sidecar_stems", "lrc_text",
            "embed_transcript", "has_transcript"]
@@ -98,15 +98,15 @@ def embed_transcript(target: str, transcript: str, tmp_dir: str,
         with open(subtitles, "w", encoding="utf-8") as handle:
             for number, cue in enumerate(cues, 1):
                 handle.write("%d\n%s --> %s\n%s\n\n" % (
-                    number, _srt_time(cue.start), _srt_time(cue.end), cue.text))
+                    number, cuetimes.srt_stamp(cue.start), cuetimes.srt_stamp(cue.end), cue.text))
         staged = os.path.join(tmp_dir, "transcript" + os.path.splitext(target)[1])
-        chapters._remove_quiet(staged)
+        safety.remove_quietly(staged)
         run(["ffmpeg", "-nostdin", "-hide_banner", *toolcapture.ffmpeg_loglevel(),
              "-y", "-i", target, "-i", subtitles, "-map", "0:a", "-map", "1",
              "-map_metadata", "0", "-map_chapters", "0", "-c:a", "copy",
              "-c:s", "mov_text", staged])
         if not os.path.isfile(staged) or os.path.getsize(staged) <= 0:
-            chapters._remove_quiet(staged)
+            safety.remove_quietly(staged)
             return 1
         return chapters._move_over(staged, target)
     if not target.lower().endswith((".opus", ".flac")):
@@ -129,8 +129,3 @@ def has_transcript(target: str) -> bool:
         return True
     return mutagentags.has_tag(target, LYRICS_TAG)
 
-
-def _srt_time(ms: int) -> str:
-    ms = max(ms, 0)
-    return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60,
-                                    ms // 1000 % 60, ms % 1000)

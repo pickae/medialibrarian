@@ -32,7 +32,7 @@ import signal as _signal
 import subprocess
 import sys
 
-from medialib.lib import console, runcontext
+from medialib.lib import console, runcontext, safety
 
 __all__ = [
     "init",
@@ -118,7 +118,7 @@ def init(pause_dir: str) -> None:
     _set_state("PAUSE_FLAG", os.path.join(pause_dir, "paused"))
     _set_state("PAUSE_ACCUM", os.path.join(pause_dir, "pausedSeconds"))
     os.makedirs(_jobs_dir(), exist_ok=True)
-    _remove(_flag_path())
+    safety.remove_quietly(_flag_path())
     with open(_accum_path(), "w", encoding="ascii") as handle:
         handle.write("0\n")
     # The console's line settings as they were before anything read a keypress off
@@ -141,15 +141,6 @@ def _stty_save() -> str:
     except (OSError, ValueError):
         return ""
     return out.stdout.decode("utf-8", "replace").strip()
-
-
-def _remove(path: str) -> None:
-    if not path:
-        return
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 # --- the pause question -------------------------------------------------------
@@ -189,10 +180,10 @@ def pausable_job_pids() -> list[int]:
             except OSError:
                 owned = False
             if not owned:
-                _remove(entry)
+                safety.remove_quietly(entry)
                 continue
         elif not _kill_zero(pid):
-            _remove(entry)
+            safety.remove_quietly(entry)
             continue
         live.append(pid)
     return live
@@ -319,7 +310,7 @@ def unregister_pausable_job(pid: int) -> None:
     jobs = _jobs_dir()
     if not jobs:
         return
-    _remove(os.path.join(jobs, str(pid)))
+    safety.remove_quietly(os.path.join(jobs, str(pid)))
 
 
 def run_pausable(command, output=None) -> int:
@@ -384,7 +375,7 @@ def resume_jobs(now: int) -> None:
         accum = 0
     with open(_accum_path(), "w", encoding="ascii") as handle:
         handle.write("{}\n".format(accum + now - started))
-    _remove(flag)
+    safety.remove_quietly(flag)
     for pid in pausable_job_pids():
         signal_job_tree("CONT", pid)
 

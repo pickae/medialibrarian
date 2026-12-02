@@ -53,6 +53,7 @@ from medialib.lib import (
     settings,
     toolcapture,
     tooldeps,
+    treewalk,
     workerpool,
 )
 from medialib.lib.runlog import log
@@ -1239,14 +1240,6 @@ def _prune(directory: str) -> None:
                 pass
 
 
-def _mirror_folders(input_dir: str, output_dir: str) -> None:
-    for parent, _dirs, _files in os.walk(input_dir):
-        relative = os.path.relpath(parent, input_dir)
-        target = output_dir if relative == "." else os.path.join(output_dir,
-                                                                 relative)
-        os.makedirs(target, exist_ok=True)
-
-
 def _gpu_road_note(relative: str, job: tuple) -> str:
     """What the card is asked for with this image, for -v: the size it encodes
     - the -m shrink already applied - and the -m cap, when there is one."""
@@ -1552,7 +1545,7 @@ def _prepare_folders(input_dir: str, output_dir: str) -> None:
     _drop_partials(output_dir)
     _prune(output_dir)
     safety.lower_case_extensions(os.path.realpath(input_dir))
-    _mirror_folders(input_dir, output_dir)
+    treewalk.mirror_folders(input_dir, output_dir)
 
 
 # --- --calibrate ---------------------------------------------------------------

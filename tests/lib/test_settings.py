@@ -139,3 +139,15 @@ def test_the_file_is_under_the_config_home(monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_CONFIG_HOME")
     assert settings.settings_file() == os.path.join(_HOME, ".config", "medialib",
                                                     "settings")
+
+
+@pytest.mark.parametrize("given, on", [
+    (None, True), ("", True), ("on", True), ("yes", True), ("suggest", True),
+    ("off", False), ("OFF", False), (" no ", False), ("0", False), ("false", False),
+])
+def test_a_switch_is_on_unless_it_says_off(monkeypatch, given, on):
+    if given is None:
+        monkeypatch.delenv("someSwitch", raising=False)
+    else:
+        monkeypatch.setenv("someSwitch", given)
+    assert settings.switched_on("someSwitch") is on

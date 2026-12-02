@@ -41,7 +41,6 @@ file, and accumulated for the run's total.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
@@ -53,6 +52,7 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    settings,
 )
 from medialib.lib.enums import shell_lower
 
@@ -234,8 +234,7 @@ class Usage:
 
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def available(models: Sequence[llmclient.Llm] | None = None) -> bool:

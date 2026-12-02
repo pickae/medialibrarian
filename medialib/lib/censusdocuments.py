@@ -15,7 +15,7 @@ as what its suffix claims.
 import os
 import subprocess
 
-from medialib.lib import census, imagemagick
+from medialib.lib import census, imagemagick, safety
 from medialib.lib.booktext import book_text_counts, book_to_text
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.formatting import awk_number
@@ -102,13 +102,6 @@ def _capture_or_empty(argv):
     return proc.stdout
 
 
-def _remove(path):
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
 # --- books ---------------------------------------------------------------------
 
 
@@ -151,13 +144,13 @@ def census_book_row(file, log=None):
     elif can_convert:
         scratch = _config("CENSUS_SCRATCH", "") or _config("TMPDIR", "") or "/tmp"
         text_file = os.path.join(scratch, _TEXT_SCRATCH)
-        _remove(text_file)
+        safety.remove_quietly(text_file)
         if book_to_text(file, text_file) != 0:
-            _remove(text_file)
+            safety.remove_quietly(text_file)
             return None, ("its text could not be read (it may be encrypted or "
                           "truncated)")
         words, chars = book_text_counts(text_file)
-        _remove(text_file)
+        safety.remove_quietly(text_file)
 
     words = census.to_int(words)
     chars = census.to_int(chars)

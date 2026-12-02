@@ -33,6 +33,7 @@ from medialib.lib import (
     toolcapture,
     tooldeps,
     transcripttags,
+    treewalk,
     whisper,
     workerpool,
 )
@@ -486,16 +487,6 @@ def _groups(prepared, size: int):
         yield handed()
 
 
-def _mirror_folders(input_dir: str, output_dir: str) -> None:
-    """The input's sub-folder structure, mirrored into the output, so the two
-    trees line up folder for folder."""
-    for parent, _dirs, _files in os.walk(input_dir):
-        relative = os.path.relpath(parent, input_dir)
-        target = output_dir if relative == "." else os.path.join(output_dir,
-                                                                 relative)
-        os.makedirs(target, exist_ok=True)
-
-
 def main(argv: list, program: str = "transcribe-audio") -> int:
     declaration = spec(program)
     try:
@@ -589,7 +580,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     durationcheck.init_log()
     safety.set_run_footer(footer)
 
-    _mirror_folders(input_dir, output_dir)
+    treewalk.mirror_folders(input_dir, output_dir)
 
     counter_dir, status = ramscratch.ram_scratch_dir(
         "transcribeAudio.progress")

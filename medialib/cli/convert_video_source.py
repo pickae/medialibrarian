@@ -10,7 +10,7 @@ takes the conservative branch.
 import re
 import subprocess
 
-from medialib.lib import formatting
+from medialib.lib import formatting, toolcapture
 
 # How far the interlace measurement looks. Interlacing is a property of the SOURCE
 # rather than of a scene, so the head of the file settles it, and the decode costs
@@ -23,13 +23,8 @@ INTERLACE_PROBE_FRAMES = "500"
 UPSCALE_INTERLACE_TOLERANCE = 0.05
 
 
-def _probe(argv: list) -> str:
-    try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    return done.stdout.decode("utf-8", "surrogateescape")
+# The one place this module asks a probe, so a test can answer in its stead.
+_probe = toolcapture.stdout_of
 
 
 def video_dimensions(path: str) -> tuple:

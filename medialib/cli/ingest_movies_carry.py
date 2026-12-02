@@ -376,7 +376,7 @@ class LibraryCarry:
                 announce=False, skipped="the track was not carried",
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         if done.returncode != 0:
-            rules._remove(partial)
+            safety.remove_quietly(partial)
             return False
         os.replace(partial, converted)
         return True
@@ -417,7 +417,7 @@ class LibraryCarry:
                 announce=False, skipped="the commentary was not transcribed",
                 stdin=subprocess.DEVNULL)
         if made.returncode != 0:
-            rules._remove(mka)
+            safety.remove_quietly(mka)
             return
         spec, code = commentarytranscription.commentary_language(
             audio.name, audio.language, mka, ram_root, whisper,

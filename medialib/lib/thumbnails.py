@@ -24,6 +24,7 @@ from medialib.lib import (
     mutagentags,
     onlinecover,
     runlog,
+    safety,
     toolcapture,
     treewalk,
 )
@@ -38,6 +39,8 @@ from medialib.lib.versionsort import version_key
 _AUDIO_EXTENSIONS = frozenset((*AUDIO_EXTENSIONS, *LOSSLESS_AUDIO_EXTENSIONS))
 
 __all__ = [
+    "COVER_THRESHOLD",
+    "COVER_QUALITY",
     "choose_thumbnail",
     "extract_thumbnail",
     "embed_thumbnail",
@@ -66,6 +69,11 @@ _LADDER: tuple[tuple[tuple[str, bool], ...], ...] = (
 )
 
 Runner = Callable[..., "toolcapture.ToolRun"]
+
+# A cover embedded in a track is recompressed when it is larger than this, in
+# bytes, and to this JPEG quality: one figure for every command that embeds one.
+COVER_THRESHOLD = 500000
+COVER_QUALITY = 75
 
 
 def _run(argv: Sequence[str], may_fail: bool = False) -> toolcapture.ToolRun:
@@ -123,14 +131,6 @@ def _first_file(top: str, predicate) -> str | None:
         if predicate(os.path.basename(path)):
             return path
     return None
-
-
-def _remove_quiet(path: str) -> None:
-    """rm -rf on a file: gone or never there, and both are a success."""
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _move_over(src: str, dst: str) -> int:
@@ -248,7 +248,7 @@ def extract_thumbnail(input_path: str, file_name: str, dpi: int,
                  "--no-chapters", source_opus])
             run(["mkvextract", "--quiet", temp_file, "attachments",
                  f"1:{file_name}.jpg"], may_fail=True)
-            _remove_quiet(temp_file)
+            safety.remove_quietly(temp_file)
         else:
             # mkvtoolnix absent: an opus cover stored as a Vorbis-comment PICTURE
             # block is a stream ffmpeg can copy out, the same way the mp3 and
@@ -360,7 +360,7 @@ def _keep_in_input(image: str, input_path: str) -> str:
             continue
         except OSError as error:
             if created:
-                _remove_quiet(target)
+                safety.remove_quietly(target)
             _log("    WARNING: the cover found online was not kept in the "
                  "input folder: %s" % error)
             return ""
@@ -432,11 +432,11 @@ def embed_thumbnail(input_path: str, file_name: str, image_size_limit: int,
     if os.path.isfile(output_thumb):
         if os.path.isfile(opus_file):
             mutagentags.embed_cover(opus_file, output_thumb)
-            _remove_quiet(output_thumb)
+            safety.remove_quietly(output_thumb)
             return 0
         if os.path.isfile(flac_file):
             mutagentags.embed_cover(flac_file, output_thumb)
-            _remove_quiet(output_thumb)
+            safety.remove_quietly(output_thumb)
             return 0
         if os.path.isfile(mp3_file):
             mp3_temp_file = f"{ram_base}.temp.mp3"
@@ -444,8 +444,8 @@ def embed_thumbnail(input_path: str, file_name: str, image_size_limit: int,
                  *toolcapture.ffmpeg_loglevel(),
                  "-i", mp3_file, "-i", output_thumb,
                  "-c", "copy", "-map", "0", "-map", "1", mp3_temp_file])
-            _remove_quiet(mp3_file)
-            _remove_quiet(output_thumb)
+            safety.remove_quietly(mp3_file)
+            safety.remove_quietly(output_thumb)
             return _move_over(mp3_temp_file, mp3_file)
         if os.path.isfile(m4b_file):
             run(["ffmpeg", "-nostdin", "-hide_banner",
@@ -453,8 +453,8 @@ def embed_thumbnail(input_path: str, file_name: str, image_size_limit: int,
                  "-i", m4b_file, "-i", output_thumb,
                  "-c", "copy", "-disposition:v:0", "attached_pic",
                  m4b_temp_file])
-            _remove_quiet(m4b_file)
-            _remove_quiet(output_thumb)
+            safety.remove_quietly(m4b_file)
+            safety.remove_quietly(output_thumb)
             return _move_over(m4b_temp_file, m4b_file)
     return 0
 
@@ -500,8 +500,8 @@ def apply_cover(track: str, target: str | None, cover_threshold: int,
     if embed_cover_file(track, target, temp_cover, cover, cover_threshold,
                         cover_quality, cover_resolution, run,
                         origin=origin) == 0:
-        _remove_quiet(disk_cover)
-        _remove_quiet(disk_cover_webp)
+        safety.remove_quietly(disk_cover)
+        safety.remove_quietly(disk_cover_webp)
     return 0
 
 

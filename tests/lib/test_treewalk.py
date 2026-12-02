@@ -89,3 +89,15 @@ def test_a_tree_deeper_than_the_recursion_limit(tmp_path, monkeypatch):
     finally:
         sys.setrecursionlimit(limit)
     assert count == depth
+
+
+def test_mirror_folders_lays_the_output_out_like_the_input(tmp_path):
+    source = tmp_path / "in"
+    (source / "a" / "b").mkdir(parents=True)
+    (source / "c").mkdir()
+    (source / "a" / "file.txt").write_text("x")
+    treewalk.mirror_folders(str(source), str(tmp_path / "out"))
+    made = sorted(os.path.relpath(parent, tmp_path / "out")
+                  for parent, _dirs, _files in os.walk(tmp_path / "out"))
+    assert made == [".", "a", os.path.join("a", "b"), "c"]
+    assert not (tmp_path / "out" / "a" / "file.txt").exists()

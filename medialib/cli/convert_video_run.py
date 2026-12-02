@@ -820,12 +820,12 @@ class Run:
         if muxed != 0 and chaptered is not None:
             log("WARNING: the mux with the generated chapters failed, muxing "
                 "without them: " + relative)
-            probes._remove(output)
+            safety.remove_quietly(output)
             muxed = encode.mux_final(relative, directory, settings, output)
         if muxed != 0:
             # A half-written output would only confuse the next run's resume
             # check.
-            probes._remove(output)
+            safety.remove_quietly(output)
             encode.write_video_only(relative, directory,
                                     "the final mux failed (audio, subtitles, "
                                     "attachments, chapters or metadata)",
@@ -849,7 +849,7 @@ class Run:
 
         # This run produced the complete file, so a failsafe left by an earlier
         # run for the same source is now just a duplicate of its video stream.
-        probes._remove(rules.video_only_path_for(relative, settings.output_dir,
+        safety.remove_quietly(rules.video_only_path_for(relative, settings.output_dir,
                                                  settings.input_dir))
 
         # The encoder embedded the RPU and ffmpeg derives the container's record

@@ -16,14 +16,9 @@ __all__ = ["subtitle_form", "subtitle_role", "sidecar_name", "refine_role",
            "is_sdh_text", "cue_texts", "MIN_REFERENCE_CUES",
            "MAX_REFERENCE_CUES"]
 
-# The fewest cues a subtitle needs to stand for a film's whole dialogue: one
-# with fewer says too little to measure another track against.
-MIN_REFERENCE_CUES = 100
-
-# The most: the longest dialogue of a long film is some 3500 lines, and a
-# picture subtitle counted at several times that redraws its lines packet by
-# packet, which says nothing of how many lines it has.
-MAX_REFERENCE_CUES = 5000
+# The bounds on a subtitle that stands for a film's whole dialogue.
+MIN_REFERENCE_CUES = enums.MIN_REFERENCE_CUES
+MAX_REFERENCE_CUES = enums.MAX_REFERENCE_CUES
 
 _SDH_CUE = re.compile("|".join(enums.SDH_CUE_MARKERS), re.M)
 

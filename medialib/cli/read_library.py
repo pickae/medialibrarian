@@ -219,7 +219,7 @@ def emit_output(source: str, target: str) -> bool:
             import shutil
             shutil.move(source, staged)
         except (OSError, Exception):
-            _remove(staged)
+            safety.remove_quietly(staged)
             return False
 
     # Several books are published at once, so another worker can take the same
@@ -238,17 +238,10 @@ def emit_output(source: str, target: str) -> bool:
             continue
         # Published once the link exists. A staging name that will not go is
         # dotted litter, not a reason to link the book under another name.
-        _remove(staged)
+        safety.remove_quietly(staged)
         return True
-    _remove(staged)
+    safety.remove_quietly(staged)
     return False
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 class Counters:
@@ -333,7 +326,7 @@ class Counters:
             pass
 
     def mark_book_done(self, number: int) -> None:
-        _remove(os.path.join(self.dir, "active", str(number)))
+        safety.remove_quietly(os.path.join(self.dir, "active", str(number)))
 
     def tally_duration(self, add: str) -> None:
         """Accumulate the audiobook-seconds actually produced, serialised across
@@ -427,7 +420,7 @@ class Run:
                 handle.write(text)
             os.replace(staged, cache)
         except OSError:
-            _remove(staged)
+            safety.remove_quietly(staged)
         return text
 
     def reading_status_text(self) -> str:
@@ -504,7 +497,7 @@ class Run:
                     os.path.join(self.in_path, relative), text) == 0:
                 words = booktext.book_text_counts(text)[0]
         finally:
-            _remove(text)
+            safety.remove_quietly(text)
         # The count is left EMPTY rather than 0 for a file that could not be read,
         # and is not reached at all when the conversion itself failed, so both
         # arrive here as "not a number" and mean the same thing: unplaced.

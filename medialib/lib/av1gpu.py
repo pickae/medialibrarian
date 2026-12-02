@@ -58,6 +58,7 @@ import subprocess
 from medialib.lib import errorlog, runlog, safety, toolcapture, tooldeps
 
 __all__ = [
+    "PRESETS",
     "ENCODER_VARIABLE",
     "DEFAULT_BINARY",
     "EXTENSIONS",
@@ -180,12 +181,12 @@ SMALL_PRESET = "base"
 # The value is tuned for a 170-SM card (the RTX 5090); a smaller one has fewer
 # chains to fill. Should av1gpu come to pick its tiles by GPU itself, this goes.
 TILES = "2,2,2"
-_PRESET_ORDER = ("slow", "base", "fast", "faster", "turbo", "turbo2", "turbo3")
+PRESETS = ("slow", "base", "fast", "faster", "turbo", "turbo2", "turbo3")
 
 
 def small_preset(preset: str) -> str:
     """The preset for images below 1 MP in a call asking for <preset>."""
-    if _PRESET_ORDER.index(preset) < _PRESET_ORDER.index(SMALL_PRESET):
+    if PRESETS.index(preset) < PRESETS.index(SMALL_PRESET):
         return preset
     return SMALL_PRESET
 

@@ -126,6 +126,9 @@ ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
 # Of those, the ones whose dry run -w carries out.
 ONLY_WRITES = ("tagging", "subtitles", "names", "backups")
 
+# Of those, the ones that ask a language model, and so need -A.
+ONLY_NEEDS_AI = ("extras-chapters",)
+
 # The phases a full ingest can be told to omit with -o, in the order the page
 # lists them: the page and the parser's arm must name the same ones.
 OMIT_PHASES = ("junk", "subtitles", "ocr", "roles", "commentary",
@@ -920,14 +923,14 @@ def cleanup(root: str) -> None:
             path = os.path.join(parent, name)
             extension = enums.lower_extension_of(name) if "." in name else ""
             if extension in junk or name in SAMPLE_NAMES:
-                _remove(path)
+                safety.remove_quietly(path)
                 continue
             # The sample clips are not always NAMED sample: a video this small
             # holds seconds of it, so it is one of those rather than a movie,
             # whatever it is called.
             if plexnames.is_video_name(name) \
                     and _size_of(path) < MIN_MOVIE_BYTES:
-                _remove(path)
+                safety.remove_quietly(path)
 
     for parent, dirs, _names in os.walk(root):
         if UNWANTED_FOLDER in dirs:
@@ -1282,7 +1285,7 @@ def mkv_mux(root: str, leave=()) -> None:
                     log("WARNING: the remux could not be put in place (%s), "
                         "left as it is: ./%s" % (failure, relative))
                 elif as_mkv != path:
-                    _remove(path)
+                    safety.remove_quietly(path)
             else:
                 log("WARNING: could not remux into Matroska, left as it is: "
                     "./" + relative)
@@ -1589,7 +1592,7 @@ def forget_lossless(ram_root: str, movie: str) -> None:
     start = os.path.basename(first)[:-len("0." + lossless_audio_target())]
     for name in _names_in(directory):
         if name.startswith(start) and name.endswith((".opus", ".flac")):
-            _remove(os.path.join(directory, name))
+            safety.remove_quietly(os.path.join(directory, name))
 
 
 def opus_encoding(movie: str, index: int, channels: str,
@@ -1724,7 +1727,7 @@ def check_audio_tracks(movie: str, root: str, ram_root: str) -> None:
         if status != 0:
             # Half a conversion - a full tmpfs, most likely - would otherwise
             # be muxed in as the track.
-            _remove(converted)
+            safety.remove_quietly(converted)
             log("WARNING: %s (track %d): %s"
                 % (failed, position - 1, movie))
         else:
@@ -2350,14 +2353,8 @@ def _run_capture(argv: list) -> str:
     return ""
 
 
-def _probe(argv: list) -> str:
-    try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    return done.stdout.decode("utf-8", "surrogateescape")
+# The one place this module asks a probe, so a test can answer in its stead.
+_probe = toolcapture.stdout_of
 
 
 def _size_of(path: str) -> int:
@@ -2365,13 +2362,6 @@ def _size_of(path: str) -> int:
         return os.stat(path).st_size
     except OSError:
         return 0
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _rename_quiet(source: str, target: str) -> None:

@@ -40,9 +40,9 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from medialib import commands
-from medialib.lib import cuechapters, llmclient, modelmeter, safety
+from medialib.lib import cuechapters, cuetimes, llmclient, modelmeter, safety
 
-__all__ = ["TRANSCRIPT_SUFFIXES", "Cue", "read_transcript", "find_transcript",
+__all__ = ["TRANSCRIPT_SUFFIXES", "Cue", "read_transcript", "cues_of", "find_transcript",
            "Passage", "passages", "generate", "PHASES", "Meter", "chapter_rows", "time_label",
            "DEFAULT_MIN_MINUTES", "DEFAULT_TYPICAL_MINUTES", "span_label", "transcribe", "as_ready"]
 
@@ -103,33 +103,22 @@ class Cue:
 
 # --- reading a transcript ---------------------------------------------------
 
-_SUBTITLE_TIME = re.compile(
-    r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*"
-    r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})")
-_MARKUP = re.compile(r"<[^>]*>|\{\\[^}]*\}")
-
-
-def _subtitle_ms(hours, minutes, seconds, fraction) -> int:
-    return ((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 \
-        + int(fraction.ljust(3, "0")[:3])
-
-
 def _read_subtitles(text: str) -> list[Cue]:
     """SRT and WebVTT alike: a timing line, then the text up to a blank line."""
     cues: list[Cue] = []
     lines = text.replace("\r", "").split("\n")
     at = 0
     while at < len(lines):
-        timing = _SUBTITLE_TIME.search(lines[at])
+        timing = cuetimes.CUE_TIMING.search(lines[at])
         at += 1
         if not timing:
             continue
         parts = timing.groups()
         words = []
         while at < len(lines) and lines[at].strip():
-            words.append(_MARKUP.sub("", lines[at]).strip())
+            words.append(cuetimes.MARKUP.sub("", lines[at]).strip())
             at += 1
-        cues.append(Cue(_subtitle_ms(*parts[:4]), _subtitle_ms(*parts[4:]),
+        cues.append(Cue(cuetimes.ms(*parts[:4]), cuetimes.ms(*parts[4:]),
                         " ".join(word for word in words if word)))
     return cues
 
@@ -163,14 +152,11 @@ def _read_json(text: str) -> list[Cue]:
     return cues
 
 
-_LRC_LINE = re.compile(r"^\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\](.*)$")
-
-
 def _read_lrc(text: str) -> list[Cue]:
     """An LRC file as cues, each ending where the next one starts."""
     timed = []
     for line in text.replace("\r", "").split("\n"):
-        match = _LRC_LINE.match(line.strip())
+        match = cuetimes.LRC_LINE.match(line.strip())
         if match and match.group(4).strip():
             fraction = (match.group(3) or "0").ljust(3, "0")[:3]
             start = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 \
@@ -191,7 +177,12 @@ def read_transcript(path: str) -> list[Cue]:
             text = handle.read().lstrip("﻿")
     except OSError:
         return []
-    suffix = os.path.splitext(path)[1].lower()
+    return cues_of(text, os.path.splitext(path)[1].lower())
+
+
+def cues_of(text: str, suffix: str) -> list[Cue]:
+    """The cues of a transcript's ``text`` in the format ``suffix`` names - SRT
+    or WebVTT for any it does not - in time order and without the empty ones."""
     reader = {".tsv": _read_tsv, ".json": _read_json,
               ".lrc": _read_lrc}.get(suffix, _read_subtitles)
     cues = [cue for cue in reader(text) if cue.text]

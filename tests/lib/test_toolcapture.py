@@ -320,3 +320,13 @@ class TestFromLog:
     def test_a_missing_log_replays_as_nothing(self, tmp_path, logs_home):
         result = toolcapture.from_log(str(tmp_path / "none.log"), "x")
         assert result.output.lines() == []
+
+
+class TestStdoutOf:
+
+    def test_it_is_what_the_tool_printed(self):
+        argv = [sys.executable, "-c", "import sys; print('said'); sys.stderr.write('noise')"]
+        assert toolcapture.stdout_of(argv).strip() == "said"
+
+    def test_a_tool_that_cannot_run_answers_nothing(self, tmp_path):
+        assert toolcapture.stdout_of([str(tmp_path / "no-such-tool")]) == ""

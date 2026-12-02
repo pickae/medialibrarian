@@ -41,7 +41,9 @@ __all__ = [
     "is_empty_folder",
     "interrupt_signals",
     "lower_case_ending",
+    "record_interrupts",
     "lower_case_extensions",
+    "remove_quietly",
     "safe_rename",
     "unique_suffix_path",
 ]
@@ -651,6 +653,19 @@ def trap_worker_abort() -> None:
         raise SystemExit(XARGS_STOP_EXIT_STATUS)
 
 
+def record_interrupts() -> None:
+    """Have an interrupt only recorded for the whole run, which carries on to
+    its summary and stops taking new work, rather than ending it at once."""
+    def handler(_number, _frame):
+        request_abort()
+
+    for number in interrupt_signals():
+        try:
+            signal.signal(number, handler)
+        except (OSError, ValueError):
+            pass
+
+
 def interrupt_signals() -> tuple[int, ...]:
     """The signals that mean "stop the run" on this platform: INT and TERM
     everywhere, HUP where the platform has it. A platform without HUP has no
@@ -835,6 +850,11 @@ def _remove_if_owner(path: str, owner: int) -> None:
     # hooks too, and the file is still the parent's to read.
     if os.getpid() != owner:
         return
+    remove_quietly(path)
+
+
+def remove_quietly(path: str) -> None:
+    """Remove the file ``path``: gone or never there, and both are a success."""
     try:
         os.remove(path)
     except OSError:

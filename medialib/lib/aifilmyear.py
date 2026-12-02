@@ -27,13 +27,11 @@ for the run's total.
 from __future__ import annotations
 
 import datetime
-import os
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import formatting, llmclient, llmroster, modelmeter, runlog
-from medialib.lib.enums import shell_lower
+from medialib.lib import formatting, llmclient, llmroster, modelmeter, runlog, settings
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "MIN_YEAR", "YearLookup", "enabled",
            "prompt", "parse_answer", "lookup_year", "remember_answers"]
@@ -105,8 +103,7 @@ class YearLookup:
 
 def enabled() -> bool:
     """Whether a run asks the model for undated folder years: unless off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def remember_answers(on: bool = True) -> None:

@@ -8,7 +8,7 @@ import contextlib
 import os
 from collections.abc import Iterable, Iterator
 
-__all__ = ["entries_below", "holding_out", "is_held_out"]
+__all__ = ["entries_below", "holding_out", "is_held_out", "mirror_folders"]
 
 # The folders a run has said no walk of it is to go into - ingest-movies'
 # shows, which are ingest-series' to ingest - as normalised absolute paths.
@@ -75,3 +75,12 @@ def entries_below(top: str) -> Iterator[os.DirEntry]:
         yield entry
         if entry.is_dir(follow_symlinks=False):
             pending.append(listing(entry.path))
+
+
+def mirror_folders(input_dir: str, output_dir: str) -> None:
+    """The input's sub-folder structure, made again under the output, so the two
+    trees line up folder for folder."""
+    for parent, _dirs, _files in os.walk(input_dir):
+        relative = os.path.relpath(parent, input_dir)
+        target = output_dir if relative == "." else os.path.join(output_dir, relative)
+        os.makedirs(target, exist_ok=True)

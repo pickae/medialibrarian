@@ -32,8 +32,7 @@ import tempfile
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import languages, llmclient, llmroster, modelmeter, runlog
-from medialib.lib.enums import shell_lower
+from medialib.lib import languages, llmclient, llmroster, modelmeter, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -174,8 +173,7 @@ class Result:
 def enabled() -> bool:
     """Whether a run asks the model when subcleaner cannot clean a language:
     on unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 @contextlib.contextmanager

@@ -844,11 +844,11 @@ class Run:
         # Free the converted stream the moment mkvmerge is done with it, so a run
         # over many films never holds two of them at once.
         if hevc:
-            rules._remove(hevc)
+            safety.remove_quietly(hevc)
 
         reject = self._dolby_vision_reject(out, job, status)
         if reject:
-            rules._remove(out)
+            safety.remove_quietly(out)
             # Say what the remux claimed and what mkvmerge had to say: without
             # those the only way to find out why the result was rejected is to
             # redo the whole extract-convert-mux by hand.
@@ -861,7 +861,7 @@ class Run:
             old = plexnames.old_name_for(movie)
             failure = _swap_in(out, movie, old, target)
             if failure:
-                rules._remove(out)
+                safety.remove_quietly(out)
                 log("  WARNING: the improved copy could not be put in place "
                     "(%s), left original untouched: %s" % (failure, movie))
                 return ""
@@ -871,7 +871,7 @@ class Run:
                 log("    mkvmerge warnings (ignored): " + output)
             return target
         else:
-            rules._remove(out)
+            safety.remove_quietly(out)
             log("  WARNING: mkvmerge failed, left original untouched: " + movie)
             log("    reason: " + (output or "<no output>"))
         return ""
@@ -904,7 +904,7 @@ class Run:
                     "beside the film: " + failure.replace("\n", " | "))
         for item in carried:
             if item.path.endswith((".opus", ".flac")) and not item.is_transcript:
-                rules._remove(item.path)
+                safety.remove_quietly(item.path)
 
     def _dolby_vision_reject(self, out: str, job: dict, status: int) -> str:
         """The Dolby Vision work, verified BEFORE the original is touched: a
@@ -1136,7 +1136,7 @@ def _swap_in(new: str, movie: str, old: str, target: str = "") -> str:
     try:
         os.rename(movie, old)
     except OSError as error:
-        rules._remove(staged)
+        safety.remove_quietly(staged)
         return error.strerror or str(error)
     try:
         os.rename(staged, target)
@@ -1145,7 +1145,7 @@ def _swap_in(new: str, movie: str, old: str, target: str = "") -> str:
             os.rename(old, movie)
         except OSError:
             pass
-        rules._remove(staged)
+        safety.remove_quietly(staged)
         return error.strerror or str(error)
     return ""
 
@@ -1187,18 +1187,23 @@ def main(argv: list, program: str = "ingest-movies",
         return 1
 
     if "O" in result.given:
-        return _only_phases(declaration, result, program, script_dir)
+        return only_phases(declaration, result, program, script_dir)
     # -A chapters the extras beside a full ingest.
     result.values["extrasChapters"] = "1" if "A" in result.given else ""
     return _main_one(declaration, result, program, script_dir)
 
 
-def _only_phases(declaration, result, program: str, script_dir: str) -> int:
+def only_phases(declaration, result, program: str, script_dir: str,
+                phase_rules=rules, main_one=None) -> int:
     """-O: the single-phase sweeps it names, run one after the other exactly as
     the flag of each would have been typed in turn, stopping at the first that
-    fails: a later phase leans on what an earlier one settled."""
+    fails: a later phase leans on what an earlier one settled.
+
+    ingest-series runs its own -O through here too, with its own phase lists
+    (``phase_rules``) and its own runner of one phase (``main_one``)."""
+    main_one = main_one or _main_one
     try:
-        keepparts.parse(result.values["onlyPhases"], rules.ONLY_PHASES,
+        keepparts.parse(result.values["onlyPhases"], phase_rules.ONLY_PHASES,
                         flag="-O", word="phase")
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
@@ -1212,12 +1217,12 @@ def _only_phases(declaration, result, program: str, script_dir: str) -> int:
                 "-O names the phases to run on their own, and -%s belongs to "
                 "a full ingest.\nDrop one." % letter)
             return 1
-    if "extras-chapters" in phases and "A" not in result.given:
-        clioptions.refuse_usage(
-            declaration,
-            "-O extras-chapters asks a language model, and one is asked only "
-            "under -A.")
-        return 1
+    for phase in phases:
+        if phase in phase_rules.ONLY_NEEDS_AI and "A" not in result.given:
+            clioptions.refuse_usage(
+                declaration, "-O %s asks a language model, and one is asked "
+                "only under -A." % phase)
+            return 1
     if "P" in result.given and "extras-chapters" not in phases:
         clioptions.refuse_usage(
             declaration,
@@ -1231,19 +1236,21 @@ def _only_phases(declaration, result, program: str, script_dir: str) -> int:
             "not among the\nphases named in -O.")
         return 1
     if result.values.get("writeTags") and not any(
-            phase in rules.ONLY_WRITES for phase in phases):
+            phase in phase_rules.ONLY_WRITES for phase in phases):
+        writes = phase_rules.ONLY_WRITES
         clioptions.refuse_usage(
             declaration,
-            "-w carries out the dry run of tagging, subtitles, names or "
-            "backups, and none of\nthe phases named in -O is one. Drop the -w.")
+            "-w carries out the dry run of %s or %s, and none of\nthe phases "
+            "named in -O is one. Drop the -w."
+            % (", ".join(writes[:-1]), writes[-1]))
         return 1
     for number, phase in enumerate(phases, 1):
         if len(phases) > 1:
             log("-O phase %d/%d: %s" % (number, len(phases), phase))
         values = dict(result.values)
-        if phase not in rules.ONLY_WRITES:
+        if phase not in phase_rules.ONLY_WRITES:
             values["writeTags"] = False
-        status = _main_one(declaration,
+        status = main_one(declaration,
                            dataclasses.replace(result, values=values),
                            program, script_dir, phase)
         if status:
@@ -2099,7 +2106,7 @@ def _drop_backups(program: str, script_dir: str, roots: list, names: list,
                 held_back += 1
             else:
                 if write:
-                    rules._remove(old)
+                    safety.remove_quietly(old)
                 log("  %s - %s" % (place, "dropped" if write
                                    else "would be dropped"))
                 dropped += 1

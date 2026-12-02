@@ -56,13 +56,6 @@ def svt_chatter(line: str) -> bool:
     return line.startswith(("Svt[info]:", "Svt[warn]:"))
 
 
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
 # --- what this build and this machine can do ----------------------------------
 
 def _first_stderr_line(stderr: bytes) -> str:

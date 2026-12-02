@@ -41,9 +41,11 @@ import stat
 import sys
 from typing import NamedTuple
 
+from medialib.lib.enums import shell_lower
+
 __all__ = ["Setting", "SETTINGS", "INTERNAL", "SettingsError", "config_home",
            "cache_home", "settings_file", "shipped", "value", "load",
-           "read_file", "shell_value", "page"]
+           "read_file", "shell_value", "page", "OFF_VALUES", "switched_on"]
 
 # Where a run is told to look instead, for the suite - which must never read
 # the settings of the machine it runs on - and for anyone keeping two.
@@ -752,6 +754,15 @@ def shipped_file() -> str:
 def shipped() -> dict[str, str]:
     """The shipped defaults, name to value."""
     return read_file(shipped_file())
+
+
+# The words that turn an on/off setting off; anything else, or nothing, is on.
+OFF_VALUES = frozenset(("off", "0", "no", "false"))
+
+
+def switched_on(name: str) -> bool:
+    """Whether the on/off setting ``name`` is on: unless it says off."""
+    return shell_lower(os.environ.get(name, "on").strip()) not in OFF_VALUES
 
 
 def value(name: str) -> str:

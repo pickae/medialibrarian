@@ -35,8 +35,8 @@ from medialib.lib import (
     modelmeter,
     onlinecover,
     runlog,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -112,8 +112,7 @@ class Verdict:
 
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def _norm_slash(path: str) -> str:

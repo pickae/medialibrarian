@@ -16,9 +16,10 @@ much.
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Sequence
 from typing import NamedTuple
+
+from medialib.lib import cuetimes
 
 __all__ = ["ytdlp_args", "choose", "Choice"]
 
@@ -29,12 +30,6 @@ _READABLE = (".vtt", ".srt")
 
 _ORIGINAL = "-orig"
 _ENGLISH = "en"
-
-_TIME = re.compile(
-    r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*"
-    r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})")
-_MARKUP = re.compile(r"<[^>]*>|\{\\[^}]*\}")
-
 
 def ytdlp_args(spoken: Sequence[str]) -> list:
     """The yt-dlp arguments that fetch the tracks :func:`choose` picks from,
@@ -128,11 +123,6 @@ def _read(path: str) -> str:
         return ""
 
 
-def _ms(hours, minutes, seconds, fraction) -> int:
-    return ((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 \
-        + int(fraction.ljust(3, "0")[:3])
-
-
 def _blocks(text: str) -> list:
     """``(start, end, lines)`` for each cue of an SRT or WebVTT text, the lines
     without their markup.
@@ -144,16 +134,16 @@ def _blocks(text: str) -> list:
     lines = text.split("\n")
     at = 0
     while at < len(lines):
-        timing = _TIME.search(lines[at])
+        timing = cuetimes.CUE_TIMING.search(lines[at])
         at += 1
         if not timing:
             continue
         parts = timing.groups()
         said = []
-        while at < len(lines) and lines[at] != "" and not _TIME.search(lines[at]):
-            said.append(" ".join(_MARKUP.sub("", lines[at]).split()))
+        while at < len(lines) and lines[at] != "" and not cuetimes.CUE_TIMING.search(lines[at]):
+            said.append(" ".join(cuetimes.MARKUP.sub("", lines[at]).split()))
             at += 1
-        blocks.append((_ms(*parts[:4]), _ms(*parts[4:]), said))
+        blocks.append((cuetimes.ms(*parts[:4]), cuetimes.ms(*parts[4:]), said))
     return blocks
 
 
@@ -176,12 +166,7 @@ def _plain_cues(blocks) -> list:
     return cues
 
 
-def _time(ms: int) -> str:
-    ms = max(ms, 0)
-    return "%02d:%02d:%02d,%03d" % (ms // 3600000, ms // 60000 % 60,
-                                    ms // 1000 % 60, ms % 1000)
-
-
 def _srt(cues) -> str:
-    return "".join("%d\n%s --> %s\n%s\n\n" % (number, _time(start), _time(end), text)
+    return "".join("%d\n%s --> %s\n%s\n\n" % (number, cuetimes.srt_stamp(start),
+                                              cuetimes.srt_stamp(end), text)
                    for number, (start, end, text) in enumerate(cues, 1))

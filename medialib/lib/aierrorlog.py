@@ -28,8 +28,7 @@ import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
-from medialib.lib import errorlog, llmclient, llmroster, modelmeter, runcontext, runlog
-from medialib.lib.enums import shell_lower
+from medialib.lib import errorlog, llmclient, llmroster, modelmeter, runcontext, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -156,8 +155,7 @@ class Advice:
 
 def enabled() -> bool:
     """Whether a run asks a model for error-log triage: unless set to off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def parse_records(text: str) -> list[ErrorRecord]:

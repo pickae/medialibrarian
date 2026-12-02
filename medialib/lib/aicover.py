@@ -53,6 +53,8 @@ from medialib.lib import (
     modelmeter,
     onlinecover,
     runlog,
+    safety,
+    settings,
 )
 from medialib.lib.enums import shell_lower
 
@@ -155,15 +157,13 @@ of.""" % MAX_IMAGES
 
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def look_enabled() -> bool:
     """Whether a run asks a vision model to pick among a folder's unnamed
     images: unless the setting says off."""
-    value = shell_lower(os.environ.get(LOOK_SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(LOOK_SWITCH_VARIABLE)
 
 
 def _listing(input_path: str) -> list[str]:
@@ -490,7 +490,7 @@ def _pick(items: list[dict], output_name: str, dest_base: str,
     finally:
         for at, (path, _item) in enumerate(found):
             if at != choice:
-                _remove(path)
+                safety.remove_quietly(path)
     if choice is None:
         _log("    No cover from the model either: looking at the %d it found, "
              "none is this recording's%s" % (len(found), ": " + why if why else ""))
@@ -807,13 +807,6 @@ def _downloaded(items: list[dict], dest_base: str,
         if download(item["url"], raw):
             found.append((raw, item))
     return found
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
