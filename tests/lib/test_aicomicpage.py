@@ -15,6 +15,7 @@ The model is a stand-in that records what it was shown and answers with JSON
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import pathlib
 import subprocess
@@ -50,17 +51,23 @@ class _VisionModel:
             raise self.serve_error
         yield self
 
+    harness = None
+    context_tokens = None
+
+    # The real grouping and its fallback, over this stand-in's ask.
+    ask_pictures = llmclient.Llm.ask_pictures
+
     def sees_images(self) -> bool:
         return self.sees
 
-    def ask(self, system, prompt, tally=None, images=()):
+    def ask(self, system, prompt, tally=None, images=(), **_kwargs):
         self.shown.append((system, prompt,
                            [pathlib.Path(p).read_bytes() for p in images]))
         if isinstance(self.answer, Exception):
             raise self.answer
         if tally is not None:
             tally.add(0.5, 25, 400)
-        return self.answer
+        return self.answer(prompt, images) if callable(self.answer) else self.answer
 
 
 def _as_is(path: str, dest: str) -> str:
@@ -262,6 +269,174 @@ class TestIsBlank:
         assert model.shown == []
 
 
+def _verdict_json(path: str) -> str:
+    """The stand-in's verdict on one page: blank when its name says so."""
+    if "blank" in os.path.basename(path):
+        return '{"verdict": "blank", "confidence": "high", "why": "plain white"}'
+    return '{"verdict": "content", "confidence": "high", "why": "panels"}'
+
+
+def _by_name(prompt, images):
+    """A group answered as an array of one verdict object per page; one page
+    answered with its verdict alone."""
+    if len(images) == 1:
+        return _verdict_json(images[0])
+    return "[%s]" % ", ".join(_verdict_json(path) for path in images)
+
+
+def _pages(tmp_path, names):
+    paths = []
+    for name in names:
+        page = tmp_path / name
+        page.write_bytes(_AVIF)
+        paths.append(str(page))
+    return paths
+
+
+class TestAreBlank:
+    def test_pages_are_asked_in_groups_of_the_setting(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("comicEmptyPageBatch", "2")
+        paths = _pages(tmp_path, ["01.avif", "02_blank.avif", "03.avif",
+                                  "04_blank.avif", "05_blank.avif"])
+        meter = tmp_path / "meter"
+        model = _VisionModel(_by_name)
+
+        verdicts = aicomicpage.are_blank(
+            paths, book_name="The Paper Moth.cbz", models=[model],
+            meter_file=str(meter), prepare=_as_is)
+
+        assert verdicts == [False, True, False, True, True]
+        assert [len(images) for _s, _p, images in model.shown] == [2, 2, 1]
+        assert all(system == aicomicpage.GROUP_SYSTEM
+                   for system, _p, _i in model.shown)
+        assert "Image 1 to Image 2" in model.shown[0][1]
+        # A group of one page is asked with that page's own prompt.
+        assert "05_blank.avif" in model.shown[2][1]
+        assert modelmeter.gathered(str(meter))[1].requests == 3
+
+    def test_default_setting_asks_a_book_in_one_request(self, tmp_path):
+        paths = _pages(tmp_path, ["01.avif", "02_blank.avif", "03.avif"])
+        model = _VisionModel(_by_name)
+
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [False, True, False]
+        assert len(model.shown) == 1
+
+    def test_bad_group_answer_falls_back_to_one_page_at_a_time(self, tmp_path,
+                                                                monkeypatch):
+        monkeypatch.setenv("comicEmptyPageBatch", "3")
+        paths = _pages(tmp_path, ["01_blank.avif", "02.avif", "03_blank.avif"])
+
+        def short_array(prompt, images):
+            if len(images) > 1:
+                return '[{"verdict": "blank", "confidence": "high"}]'
+            return _verdict_json(images[0])
+
+        model = _VisionModel(short_array)
+
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [True, False, True]
+        assert [len(images) for _s, _p, images in model.shown] == [3, 1, 1, 1]
+
+    def test_an_array_holding_anything_but_objects_is_asked_page_by_page(
+            self, tmp_path):
+        paths = _pages(tmp_path, ["01.avif", "02_blank.avif"])
+
+        def one_garbled(prompt, images):
+            if len(images) > 1:
+                return json.dumps([json.loads(_verdict_json(images[0])),
+                                   "blank, sure"])
+            return _verdict_json(images[0])
+
+        model = _VisionModel(one_garbled)
+
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [False, True]
+        assert [len(images) for _s, _p, images in model.shown] == [2, 1, 1]
+
+    def test_an_array_of_verdict_strings_is_asked_page_by_page(self, tmp_path):
+        paths = _pages(tmp_path, ["01.avif", "02_blank.avif"])
+
+        def strings(prompt, images):
+            if len(images) > 1:
+                return json.dumps([_verdict_json(path) for path in images])
+            return _verdict_json(images[0])
+
+        model = _VisionModel(strings)
+
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [False, True]
+        assert [len(images) for _s, _p, images in model.shown] == [2, 1, 1]
+
+    def test_group_prompt_asks_for_an_array_of_verdict_objects(self):
+        text = aicomicpage.group_prompt(3, "The Paper Moth.cbz")
+        assert "Image 1 to Image 3" in text
+        assert "JSON array only, of 3 objects" in text
+        assert '{"verdict": "blank" | "content"' in text
+        assert "\\\"" not in text and "\\\"" not in aicomicpage.GROUP_SYSTEM
+
+    def test_doubtful_verdicts_in_a_group_keep_their_pages(self, tmp_path):
+        paths = _pages(tmp_path, ["01.avif", "02.avif"])
+        model = _VisionModel(
+            '[{"verdict": "blank", "confidence": "low", "why": "faint pencil"},'
+            ' {"verdict": "blank", "confidence": "high", "why": "white"}]')
+
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [False, True]
+
+    def test_pages_no_model_answered_go_to_the_next_model(self, tmp_path):
+        paths = _pages(tmp_path, ["01_blank.avif", "02.avif"])
+        broken = _VisionModel(llmclient.LlmError("500"), name="first")
+        working = _VisionModel(_by_name, name="second")
+
+        assert aicomicpage.are_blank(
+            paths, models=[broken, working], prepare=_as_is) == [True, False]
+        assert len(working.shown) == 1
+
+    def test_no_model_answering_keeps_every_page(self, tmp_path):
+        paths = _pages(tmp_path, ["01_blank.avif", "02_blank.avif"])
+        model = _VisionModel(llmclient.LlmError("server timed out"))
+
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [False, False]
+
+    def test_unpreparable_page_is_kept_and_the_rest_asked(self, tmp_path):
+        paths = _pages(tmp_path, ["01_blank.avif", "02_blank.avif"])
+        model = _VisionModel(_by_name)
+
+        verdicts = aicomicpage.are_blank(
+            paths, models=[model],
+            prepare=lambda p, d: "" if p.endswith("01_blank.avif") else p)
+
+        assert verdicts == [False, True]
+        assert [len(images) for _s, _p, images in model.shown] == [1]
+
+    def test_switch_off_or_no_seeing_model_returns_none_for_each(
+            self, tmp_path, monkeypatch):
+        paths = _pages(tmp_path, ["01.avif", "02.avif"])
+        blind = _VisionModel(_by_name, sees=False)
+        assert aicomicpage.are_blank(
+            paths, models=[blind], prepare=_as_is) == [None, None]
+
+        monkeypatch.setenv(aicomicpage.SWITCH_VARIABLE, "off")
+        model = _VisionModel(_by_name)
+        assert aicomicpage.are_blank(
+            paths, models=[model], prepare=_as_is) == [None, None]
+        assert model.shown == [] and blind.shown == []
+
+    def test_look_copies_are_removed(self, tmp_path):
+        paths = _pages(tmp_path, ["01.avif", "02_blank.avif"])
+        model = _VisionModel(_by_name)
+
+        def to_dest(path, dest):
+            pathlib.Path(dest).write_bytes(_JPEG)
+            return dest
+
+        aicomicpage.are_blank(paths, models=[model], prepare=to_dest)
+
+        assert sorted(os.listdir(tmp_path)) == ["01.avif", "02_blank.avif"]
+
+
 class TestImagePreparation:
     def test_for_looking_converts_avif_to_small_jpeg(self, tmp_path, monkeypatch):
         page = tmp_path / "01.avif"
@@ -413,17 +588,12 @@ class TestConvertComicsIntegration:
         (book / "02_blank.avif").write_bytes(_JPEG)
         meter = tmp_path / "emptyPageModel.meter"
 
+        monkeypatch.setenv(llmroster.COMIC_PAGE_CHECK_BATCH_VARIABLE, "1")
         replies = iter([
             '{"verdict": "content", "confidence": "high", "why": "title page"}',
             '{"verdict": "blank", "confidence": "high", "why": "blank white"}',
         ])
-
-        class _SeqModel(_VisionModel):
-            def ask(self, system, prompt, tally=None, images=()):
-                self.answer = next(replies)
-                return super().ask(system, prompt, tally=tally, images=images)
-
-        model = _SeqModel("")
+        model = _VisionModel(lambda prompt, images: next(replies))
         monkeypatch.setattr(
             aicomicpage.llmroster, "optional",
             lambda task: ([model], "") if task is llmroster.COMIC_PAGE_CHECK else ([], "no"))
@@ -440,6 +610,42 @@ class TestConvertComicsIntegration:
         capsys.readouterr()
         cc.report_empty_page_model(str(meter))
         assert "Empty-page model:" in capsys.readouterr().err
+
+    def test_a_book_s_candidates_are_asked_together(self, tmp_path, monkeypatch):
+        book = tmp_path / "book"
+        book.mkdir()
+        (book / "01_full.avif").write_bytes(b"a" * cc.AI_CANDIDATE_PAGE_SIZE)
+        (book / "02_blank.avif").write_bytes(b"b" * 100)
+        (book / "03_title.avif").write_bytes(b"c" * 100)
+        (book / "04_blank_mid.avif").write_bytes(b"d" * (cc.MIN_PAGE_SIZE + 500))
+        model = _VisionModel(_by_name)
+        monkeypatch.setattr(
+            aicomicpage.llmroster, "optional",
+            lambda task: ([model], "") if task is llmroster.COMIC_PAGE_CHECK else ([], "no"))
+        monkeypatch.setattr(aicomicpage, "_for_looking", _as_is)
+
+        dropped, kept = cc.drop_empty_pages(str(book), "Night Ferry.cbz")
+
+        assert (dropped, kept) == (2, 1)
+        assert sorted(os.listdir(book)) == ["01_full.avif", "03_title.avif"]
+        assert [len(images) for _s, _p, images in model.shown] == [3]
+
+    def test_a_batch_check_that_breaks_leaves_the_size_rule(self, tmp_path,
+                                                            monkeypatch):
+        book = tmp_path / "book"
+        book.mkdir()
+        (book / "01_small.avif").write_bytes(b"b" * 100)
+        (book / "02_mid.avif").write_bytes(b"d" * (cc.MIN_PAGE_SIZE + 500))
+        monkeypatch.setattr(aicomicpage, "resolve_models",
+                            lambda: [_VisionModel(_by_name)])
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(aicomicpage, "are_blank", boom)
+
+        assert cc.drop_empty_pages(str(book), "Night Ferry.cbz") == (1, 0)
+        assert os.listdir(book) == ["02_mid.avif"]
 
     def test_report_empty_page_model_silent_when_no_requests(self, tmp_path, capsys):
         cc.report_empty_page_model(str(tmp_path / "nonexistent.meter"))

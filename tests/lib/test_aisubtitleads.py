@@ -5,8 +5,10 @@ What is pinned: head/tail sampling without duplicating overlapping cues,
 prompt construction, strict JSON parsing and cue-number validation (rejecting
 out-of-window numbers, non-int/bool values, and removing too many or all
 cues), clean atomic rewriting of SRT and WebVTT files, skipping the model when
-subcleaner supports a language, switch-off / no-model / LlmError behavior, and
-modelmeter recording.
+subcleaner supports a language, switch-off / no-model / LlmError behavior,
+modelmeter recording, and several subtitles asked about in batches of the
+setting - each one's removals guarded alone, a failed batch asked again one
+subtitle at a time.
 """
 
 from __future__ import annotations
@@ -399,3 +401,153 @@ class TestSubcleanerIntegration:
             assert subtitleads.clean(str(srt), "de", logs.append) == 0
         assert len(logs) == 1
         assert "not cleaned of adverts" in logs[0]
+
+
+class _Scripted(_Model):
+    """Stand-in model answering a batch request with ``batch`` (raised when
+    it is an Exception) and a one-subtitle request with ``single``."""
+
+    def __init__(self, batch, single='{"ads": [], "why": ""}', **kwargs):
+        super().__init__(single, **kwargs)
+        self.batch = batch
+
+    def ask(self, system: str, prompt: str, tally: modelmeter.Tally | None = None):
+        if system != aisubtitleads.BATCH_SYSTEM:
+            return super().ask(system, prompt, tally)
+        self.asked.append((system, prompt))
+        if isinstance(self.batch, Exception):
+            raise self.batch
+        if tally is not None:
+            tally.add(1.5, 25, 400)
+        return self.batch
+
+
+def _subtitles(tmp_path, count: int) -> list[tuple]:
+    """``count`` subtitles of eight cues each, the first an advert, as jobs
+    with their own logs."""
+    made = []
+    for number in range(1, count + 1):
+        srt = tmp_path / ("Quiet Harbour Part %d.de.srt" % number)
+        srt.write_text(_make_srt(["Synced by Example%d" % number]
+                                 + ["Zeile %d" % i for i in range(7)]),
+                       encoding="utf-8")
+        logs: list[str] = []
+        made.append((srt, logs, aisubtitleads.Job(str(srt), "de", logs.append)))
+    return made
+
+
+class TestBatching:
+    def test_subtitles_are_asked_in_groups_of_the_setting(self, tmp_path,
+                                                          monkeypatch):
+        monkeypatch.setenv("subtitleAdsBatch", "2")
+        made = _subtitles(tmp_path, 3)
+        model = _Scripted('{"subtitles": [{"n": 1, "ads": [1], "why": "a"}, '
+                          '{"n": 2, "ads": [1], "why": "b"}]}',
+                          single='{"ads": [1], "why": "c"}')
+        results = aisubtitleads.clean_files([job for *_, job in made],
+                                            models=[model])
+        assert [result.removed for result in results] == [1, 1, 1]
+        systems = [system for system, _prompt in model.asked]
+        assert systems == [aisubtitleads.BATCH_SYSTEM, aisubtitleads.SYSTEM]
+        batch_prompt = model.asked[0][1]
+        assert "## Subtitle 1" in batch_prompt and "## Subtitle 2" in batch_prompt
+        assert "## Subtitle 3" not in batch_prompt
+        assert "Synced by Example1" in batch_prompt
+        assert "Synced by Example3" not in batch_prompt
+
+    def test_removals_go_to_the_subtitle_they_are_numbered_for(self, tmp_path):
+        made = _subtitles(tmp_path, 2)
+        model = _Scripted('{"subtitles": [{"n": 2, "ads": [1, 8], "why": "x"}, '
+                          '{"n": 1, "ads": [], "why": ""}]}')
+        results = aisubtitleads.clean_files([job for *_, job in made],
+                                            models=[model])
+        assert [result.removed for result in results] == [0, 2]
+        assert len(model.asked) == 1
+        (first, first_logs, _), (second, second_logs, _) = made
+        assert "Synced by Example1" in first.read_text(encoding="utf-8")
+        text = second.read_text(encoding="utf-8")
+        assert "Synced by Example2" not in text and "Zeile 6" not in text
+        assert any("found no advert cues" in line for line in first_logs)
+        assert any("removed 2 advert cues" in line for line in second_logs)
+
+    def test_bad_entries_are_dropped_and_each_subtitle_guarded(self, tmp_path):
+        made = _subtitles(tmp_path, 3)
+        answer = ('{"subtitles": ['
+                  '{"n": 0, "ads": [1]}, {"n": 9, "ads": [1]}, '
+                  '{"n": true, "ads": [1]}, "junk", '
+                  '{"n": 1, "ads": [1, 99, "2", true], "why": "ok"}, '
+                  '{"n": 1, "ads": [2, 3]}, '
+                  '{"n": 2, "ads": [1, 2, 3, 4, 5, 6, 7, 8]}]}')
+        model = _Scripted(answer, single='{"ads": [], "why": "dialogue"}')
+        results = aisubtitleads.clean_files([job for *_, job in made],
+                                            models=[model])
+        # 1: only its shown cue kept, the repeat of its number dropped;
+        # 2: removing every cue refused; 3: left out, so asked alone
+        assert [result.removed for result in results] == [1, 0, 0]
+        assert [result.asked for result in results] == [True, True, True]
+        (first, _, _), (second, second_logs, _), _third = made
+        assert "Zeile 0" in first.read_text(encoding="utf-8")
+        assert "Synced by Example2" in second.read_text(encoding="utf-8")
+        assert any("WARNING:" in line and "refused" in line
+                   for line in second_logs)
+        systems = [system for system, _prompt in model.asked]
+        assert systems == [aisubtitleads.BATCH_SYSTEM, aisubtitleads.SYSTEM]
+        assert "Synced by Example3" in model.asked[1][1]
+
+    @pytest.mark.parametrize("batch", [
+        "not json at all", '{"ads": [1]}', llmclient.LlmError("timeout")])
+    def test_a_failed_batch_is_asked_one_subtitle_at_a_time(self, tmp_path,
+                                                            batch):
+        made = _subtitles(tmp_path, 2)
+        model = _Scripted(batch, single='{"ads": [1], "why": "syncer"}')
+        meter = tmp_path / "meter"
+        results = aisubtitleads.clean_files([job for *_, job in made],
+                                            models=[model], meter_file=str(meter))
+        assert [result.removed for result in results] == [1, 1]
+        systems = [system for system, _prompt in model.asked]
+        assert systems == [aisubtitleads.BATCH_SYSTEM] + [aisubtitleads.SYSTEM] * 2
+        asked = 2 if isinstance(batch, Exception) else 3
+        assert modelmeter.gathered(str(meter))[1].requests == asked
+
+    def test_a_batch_is_one_metered_request(self, tmp_path):
+        made = _subtitles(tmp_path, 3)
+        model = _Scripted('{"subtitles": [{"n": 1, "ads": []}, '
+                          '{"n": 2, "ads": []}, {"n": 3, "ads": []}]}')
+        meter = tmp_path / "meter"
+        with aisubtitleads.metering(str(meter)):
+            aisubtitleads.clean_files([job for *_, job in made], models=[model])
+        assert modelmeter.gathered(str(meter))[1].requests == 1
+
+    def test_switch_off_asks_nothing(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(aisubtitleads.SWITCH_VARIABLE, "off")
+        made = _subtitles(tmp_path, 2)
+        model = _Scripted('{"subtitles": []}')
+        results = aisubtitleads.clean_files([job for *_, job in made],
+                                            models=[model])
+        assert results == [aisubtitleads.Result(0, False)] * 2
+        assert model.asked == []
+
+    def test_clean_many_batches_what_subcleaner_leaves(self, tmp_path,
+                                                       monkeypatch):
+        made = _subtitles(tmp_path, 2)
+        model = _Scripted('{"subtitles": [{"n": 1, "ads": [1]}, '
+                          '{"n": 2, "ads": [1]}]}')
+        monkeypatch.setattr(subtitleads, "available", lambda: False)
+        monkeypatch.setattr(
+            aisubtitleads.llmroster, "optional", lambda _task: ([model], ""))
+        assert subtitleads.clean_many([job for *_, job in made]) == [1, 1]
+        assert len(model.asked) == 1
+
+    def test_clean_many_warns_of_an_unprofiled_language_once(self, tmp_path,
+                                                            monkeypatch):
+        monkeypatch.setenv(aisubtitleads.SWITCH_VARIABLE, "off")
+        made = _subtitles(tmp_path, 2)
+        monkeypatch.setattr(subtitleads, "available", lambda: True)
+        monkeypatch.setattr(
+            subtitleads.toolcapture, "watched",
+            lambda *_a, **_k: subprocess.CompletedProcess(
+                [], 0, stdout="WARNING: language 'de' have no regex profile"))
+        assert subtitleads.clean_many([job for *_, job in made]) == [0, 0]
+        (_, first_logs, _), (_, second_logs, _) = made
+        assert len(first_logs) == 1 and "not cleaned of adverts" in first_logs[0]
+        assert second_logs == []

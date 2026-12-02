@@ -19,6 +19,17 @@ e-book copy are shown to it:
   model is configured or able to see images, the run falls back cleanly to the
   existing junk-name substring check.
 
+A book's candidate images are shown in groups of up to the
+``bookJunkImagesBatch`` setting (lowered for a small context window,
+:func:`llmroster.batch_size`), each picture after its number in one request
+whose answer is a JSON array of one verdict object per picture
+(:meth:`llmclient.Llm.ask_pictures`). Each verdict is held to the same strict
+rules as a single answer. A group whose request fails, or whose answer is not
+an array of one object per picture, is asked again one picture at a time,
+each with its own single-image prompt; so is a picture whose own verdict in
+the array is unreadable. A picture that is not one every vision API takes,
+even after preparing it for looking, is always asked alone.
+
 What the model was asked is counted (:mod:`medialib.lib.modelmeter`), logged,
 and recorded for the run's total.
 """
@@ -38,6 +49,7 @@ from medialib.lib import (
     formatting,
     imagecodecs,
     imagemagick,
+    llmbatch,
     llmclient,
     llmroster,
     modelmeter,
@@ -57,9 +69,11 @@ __all__ = [
     "enabled",
     "matches_junk_name",
     "prompt",
+    "batch_prompt",
     "parse_verdict",
     "should_drop",
     "classify_image",
+    "classify_images",
     "junk_images",
 ]
 
@@ -165,10 +179,46 @@ def prompt(relative_path: str, book_name: str = "", *, title: str = "",
     return "\n\n".join(lines) + "\n"
 
 
-def parse_verdict(answer: str) -> Verdict | None:
-    """Strict JSON parse of the model's answer. Returns None on anything
-    malformed, missing required fields, or outside the allowed values."""
-    found = llmclient.first_json(answer)
+def batch_prompt(pictures: Sequence[tuple[str, bool, int | None]],
+                 book_name: str = "", *, title: str = "",
+                 author: str = "") -> str:
+    """What the vision model is told alongside several e-book images, each
+    shown after its ``Image N:`` label. ``pictures`` are each image's
+    ``(relative_path, matched_substring, size_bytes)``, in the order shown."""
+    count = len(pictures)
+    lines = ["Classify each of the %d e-book images shown below, each after "
+             "its number, as part of the book or advertising. Judge each "
+             "picture on its own." % count]
+    context: list[str] = []
+    if book_name:
+        context.append("E-book file: %s" % book_name)
+    if title:
+        context.append("Book title: %s" % title)
+    if author:
+        context.append("Author: %s" % author)
+    if context:
+        lines.append("\n".join(context))
+    described: list[str] = []
+    for number, (relative_path, matched, size_bytes) in enumerate(pictures, 1):
+        size_part = (" (%s)" % formatting.fmt_bytes(size_bytes)
+                     if size_bytes is not None else "")
+        note = (" - its filename matched a junk-name heuristic, which can be "
+                "a false positive: judge from the picture itself"
+                if matched else "")
+        described.append("Image %d: %s%s%s" % (number, relative_path,
+                                               size_part, note))
+    lines.append("\n".join(described))
+    lines.append(
+        "Answer with a JSON array only, of exactly %d objects, one per image "
+        'in order: [{"verdict": "book" | "ad" | "unsure", '
+        '"confidence": "high" | "medium" | "low", '
+        '"why": "<one short sentence>"}, ...]' % count)
+    return "\n\n".join(lines) + "\n"
+
+
+def _verdict_of(found) -> Verdict | None:
+    """``found``, one decoded JSON value, as a :class:`Verdict`; None unless
+    it is an object with an allowed verdict and confidence."""
     if not isinstance(found, dict):
         return None
     raw_verdict = found.get("verdict")
@@ -181,6 +231,12 @@ def parse_verdict(answer: str) -> Verdict | None:
         return None
     why = " ".join(str(found.get("why") or "").split())
     return Verdict(verdict=verdict, confidence=confidence, why=why)
+
+
+def parse_verdict(answer: str) -> Verdict | None:
+    """Strict JSON parse of the model's answer. Returns None on anything
+    malformed, missing required fields, or outside the allowed values."""
+    return _verdict_of(llmclient.first_json(answer))
 
 
 def should_drop(verdict: Verdict | None) -> bool:
@@ -304,31 +360,145 @@ def classify_image(path: str, relative_path: str, bound: llmclient.Llm, *,
     advertising. Logs every decision and returns ``None`` on any error or
     unreadable verdict (which keeps the image)."""
     prepare = prepare or _for_looking
-    try:
-        size_bytes: int | None = os.path.getsize(path)
-    except OSError:
-        size_bytes = None
-    request = prompt(relative_path, book_name, title=title, author=author,
-                     matched_substring=matched_substring, size_bytes=size_bytes)
     temp_ctx = (contextlib.nullcontext(scratch_dir) if scratch_dir
                 else tempfile.TemporaryDirectory(prefix="aibookimg."))
     with temp_ctx as work:
         dest = os.path.join(work, "look.jpg")
         picture = prepare(path, dest)
         try:
-            timing = spans.timing() if spans is not None else contextlib.nullcontext()
-            with timing:
-                answer = bound.ask(SYSTEM, request, tally, images=[picture])
-        except llmclient.LlmError as error:
-            _log("    Book image %s: model error (%s) -> keep" % (relative_path, error))
-            return None
+            return _ask_alone(picture, relative_path, matched_substring,
+                              _size(path), bound, book_name=book_name,
+                              title=title, author=author, tally=tally,
+                              spans=spans)
         finally:
             if picture != path:
                 _remove(picture)
+
+
+def classify_images(images: Sequence[tuple[str, str, bool]],
+                    bound: llmclient.Llm, *, book_name: str = "",
+                    title: str = "", author: str = "",
+                    tally: modelmeter.Tally | None = None,
+                    spans: modelmeter.Spans | None = None,
+                    prepare: Prepare | None = None,
+                    scratch_dir: str = "") -> list[Verdict | None]:
+    """Ask ``bound`` about a group of e-book images in one numbered request
+    (:meth:`llmclient.Llm.ask_pictures`):
+    one verdict per ``(path, relative_path, matched_substring)`` of
+    ``images``, in order. Logs every decision; ``None`` (which keeps the
+    image) on any error or unreadable verdict.
+
+    A group the model does not answer with an array of one verdict per
+    picture is asked again one picture at a time, as is a picture whose own
+    verdict is unreadable, or that is not one every vision API takes."""
+    if not images:
+        return []
+    prepare = prepare or _for_looking
+    temp_ctx = (contextlib.nullcontext(scratch_dir) if scratch_dir
+                else tempfile.TemporaryDirectory(prefix="aibookimg."))
+    with temp_ctx as work:
+        pictures: list[str] = []
+        try:
+            for number, (path, _relative, _matched) in enumerate(images):
+                pictures.append(prepare(
+                    path, os.path.join(work, "look-%d.jpg" % number)))
+            return _classify_prepared(
+                images, pictures, bound, book_name=book_name, title=title,
+                author=author, tally=tally, spans=spans)
+        finally:
+            for (path, _relative, _matched), picture in zip(
+                    images[:len(pictures)], pictures, strict=True):
+                if picture != path:
+                    _remove(picture)
+
+
+def _size(path: str) -> int | None:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def _timing(spans: modelmeter.Spans | None):
+    return spans.timing() if spans is not None else contextlib.nullcontext()
+
+
+def _classify_prepared(images: Sequence[tuple[str, str, bool]],
+                       pictures: Sequence[str], bound: llmclient.Llm, *,
+                       book_name: str, title: str, author: str,
+                       tally: modelmeter.Tally | None,
+                       spans: modelmeter.Spans | None) -> list[Verdict | None]:
+    """:func:`classify_images` once each image is prepared as ``pictures``."""
+    sizes = [_size(path) for path, _relative, _matched in images]
+    verdicts: list[Verdict | None] = [None] * len(images)
+    # A picture the model's API would refuse fails the whole request it is in,
+    # so it is asked alone, where only its own request fails.
+    together = [at for at, picture in enumerate(pictures)
+                if _is_direct_picture(picture)]
+    alone = [at for at in range(len(images)) if at not in together]
+    if together:
+        request = batch_prompt(
+            [(images[at][1], images[at][2], sizes[at]) for at in together],
+            book_name, title=title, author=author)
+        alone_requests = [
+            prompt(images[at][1], book_name, title=title, author=author,
+                   matched_substring=images[at][2], size_bytes=sizes[at])
+            for at in together]
+        answers: list[str | None]
+        try:
+            with _timing(spans):
+                answers = bound.ask_pictures(
+                    SYSTEM, request, alone_requests,
+                    [pictures[at] for at in together], tally, objects=True,
+                    reask=lambda _index, text: parse_verdict(text) is None)
+        except llmclient.LlmError as error:
+            _log("    Book images: model error (%s) -> keep" % error)
+            answers = [None] * len(together)
+        for at, answer in zip(together, answers, strict=True):
+            relative_path = images[at][1]
+            if answer is None:
+                _log("    Book image %s: no answer from the model -> keep"
+                     % relative_path)
+                continue
+            verdict = parse_verdict(answer)
+            if verdict is None:
+                _log("    Book image %s: unreadable verdict -> keep" % relative_path)
+                continue
+            verdicts[at] = _logged(verdict, relative_path, images[at][2])
+    for at in alone:
+        _path, relative_path, matched = images[at]
+        verdicts[at] = _ask_alone(pictures[at], relative_path, matched,
+                                  sizes[at], bound, book_name=book_name,
+                                  title=title, author=author, tally=tally,
+                                  spans=spans)
+    return verdicts
+
+
+def _ask_alone(picture: str, relative_path: str, matched_substring: bool,
+               size_bytes: int | None, bound: llmclient.Llm, *,
+               book_name: str, title: str, author: str,
+               tally: modelmeter.Tally | None,
+               spans: modelmeter.Spans | None) -> Verdict | None:
+    """The logged verdict of one prepared picture, asked in a request of its
+    own; None on any error or unreadable verdict."""
+    request = prompt(relative_path, book_name, title=title, author=author,
+                     matched_substring=matched_substring, size_bytes=size_bytes)
+    try:
+        with _timing(spans):
+            answer = bound.ask(SYSTEM, request, tally, images=[picture])
+    except llmclient.LlmError as error:
+        _log("    Book image %s: model error (%s) -> keep" % (relative_path, error))
+        return None
     verdict = parse_verdict(answer)
     if verdict is None:
         _log("    Book image %s: unreadable verdict -> keep" % relative_path)
         return None
+    return _logged(verdict, relative_path, matched_substring)
+
+
+def _logged(verdict: Verdict, relative_path: str,
+            matched_substring: bool) -> Verdict:
+    """``verdict`` on the image at ``relative_path``, its decision logged."""
     reason = " - " + verdict.why if verdict.why else ""
     if should_drop(verdict):
         _log("    Book image %s: ad (high confidence) -> drop%s"
@@ -354,7 +524,8 @@ def junk_images(directory: str, image_paths: Sequence[str],
     When :func:`enabled` is False, or no vision model is configured or able to
     see images, falls back cleanly to ``junk_substrings``. Otherwise shows each
     non-cover candidate image (substring matches first, up to
-    :data:`MAX_IMAGES_PER_BOOK`) to the first available vision model and
+    :data:`MAX_IMAGES_PER_BOOK`) to the first available vision model, in
+    groups of :func:`llmroster.batch_size` (:func:`classify_images`), and
     returns only those classified as high-confidence ``"ad"``. Any ``LlmError``
     keeps the affected image(s).
     """
@@ -401,22 +572,26 @@ def junk_images(directory: str, image_paths: Sequence[str],
                                     % (bound.model or llm.name))
                             continue
                         checked = True
-                        for path in candidates:
-                            rel = os.path.relpath(path, directory).replace(os.sep, "/")
-                            verdict = classify_image(
-                                path, rel, bound,
+                        groups = llmbatch.split(candidates, llmroster.batch_size(
+                            llmroster.BOOK_IMAGE_CHECK, bound))
+                        for group in groups:
+                            verdicts = classify_images(
+                                [(path,
+                                  os.path.relpath(path, directory).replace(os.sep, "/"),
+                                  matches_junk_name(path, junk_substrings))
+                                 for path in group],
+                                bound,
                                 book_name=book_name,
                                 title=title,
                                 author=author,
-                                matched_substring=matches_junk_name(
-                                    path, junk_substrings),
                                 tally=tally,
                                 spans=spans,
                                 prepare=prepare,
                                 scratch_dir=scratch_dir,
                             )
-                            if should_drop(verdict):
-                                dropped.append(path)
+                            dropped.extend(
+                                path for path, verdict in zip(group, verdicts, strict=True)
+                                if should_drop(verdict))
                         break
                 except llmclient.LlmError as error:
                     had_error = True

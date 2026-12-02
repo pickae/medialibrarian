@@ -13,7 +13,9 @@ preparation and cleanup; logging and ``modelmeter`` recording.
 from __future__ import annotations
 
 import contextlib
+import json
 import pathlib
+import re
 
 import pytest
 
@@ -37,7 +39,11 @@ class _VisionModel:
         self.serve_error = serve_error
         self.name = name
         self.model = name
+        self.harness = None
         self.shown: list[tuple[str, str, list[bytes]]] = []
+
+    # The client's own grouping and one-at-a-time fallback, over this ask.
+    ask_pictures = llmclient.Llm.ask_pictures
 
     @contextlib.contextmanager
     def serving(self, log):
@@ -48,25 +54,39 @@ class _VisionModel:
     def sees_images(self) -> bool:
         return self.sees
 
-    def ask(self, system: str, prompt: str, tally=None, images=()) -> str:
+    def ask(self, system: str, prompt: str, tally=None, images=(), *,
+            numbered: bool = False, **_request) -> str:
         raw_images = [pathlib.Path(p).read_bytes() for p in images]
         self.shown.append((system, prompt, raw_images))
         if isinstance(self.answers, Exception):
             raise self.answers
-        if callable(self.answers):
-            reply = self.answers(prompt)
-        elif isinstance(self.answers, dict):
-            reply = next(
-                (val for key, val in self.answers.items() if key in prompt),
-                '{"verdict": "unsure", "confidence": "low", "why": "default"}',
-            )
+        if numbered and len(images) > 1 and isinstance(self.answers, dict):
+            # A group: each "Image N: <path>" line answered as it would be
+            # alone, the answers gathered into one array.
+            described = re.findall(r"^Image \d+: (.*)$", prompt, re.MULTILINE)
+            reply = "[%s]" % ", ".join(self._reply(line) for line in described)
         else:
-            reply = self.answers
+            reply = self._reply(prompt)
         if isinstance(reply, Exception):
             raise reply
         if tally is not None:
             tally.add(0.5, 25, 400)
         return reply
+
+    def _reply(self, prompt: str):
+        if callable(self.answers):
+            return self.answers(prompt)
+        if isinstance(self.answers, dict):
+            return next(
+                (val for key, val in self.answers.items() if key in prompt),
+                '{"verdict": "unsure", "confidence": "low", "why": "default"}',
+            )
+        return self.answers
+
+    @property
+    def groups(self) -> list[int]:
+        """How many pictures each request showed, in order."""
+        return [len(raw) for _system, _prompt, raw in self.shown]
 
 
 def _as_is(path: str, _dest: str) -> str:
@@ -170,15 +190,15 @@ class TestClassificationDecisions:
             book_name="Novel.epub", lookers=[model], prepare=_as_is,
         )
         assert dropped == []
-        assert len(model.shown) == 2
+        assert model.groups == [2]
 
     def test_high_confidence_ads_dropped_both_named_and_unnamed(self, tmp_path):
         images = _make_book(tmp_path, {
             "OEBPS/content.opf": (
                 '<?xml version="1.0"?>'
                 '<package xmlns:dc="http://purl.org/dc/elements/1.1/">'
-                '<metadata><dc:title>Dune</dc:title>'
-                '<dc:creator>Frank Herbert</dc:creator></metadata>'
+                '<metadata><dc:title>The Salt Lantern</dc:title>'
+                '<dc:creator>Orla Vennick</dc:creator></metadata>'
                 '<manifest><item id="c" href="images/title_art.jpg" '
                 'properties="cover-image"/></manifest></package>'
             ),
@@ -190,7 +210,7 @@ class TestClassificationDecisions:
         })
         model = _VisionModel({
             "page1.jpg":
-                '{"verdict": "book", "confidence": "high", "why": "map of Arrakis"}',
+                '{"verdict": "book", "confidence": "high", "why": "map of the salt flats"}',
             "img_042.jpg":
                 '{"verdict": "ad", "confidence": "high", "why": "newsletter promo"}',
             "teaser_promo.jpg":
@@ -198,7 +218,7 @@ class TestClassificationDecisions:
         })
         dropped = aibookimages.junk_images(
             str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
-            book_name="Dune.epub", lookers=[model], prepare=_as_is,
+            book_name="The Salt Lantern.epub", lookers=[model], prepare=_as_is,
         )
         assert sorted(pathlib.Path(p).name for p in dropped) == [
             "img_042.jpg", "teaser_promo.jpg"]
@@ -206,8 +226,8 @@ class TestClassificationDecisions:
         asked_prompts = "\n".join(p for _s, p, _i in model.shown)
         assert "title_art.jpg" not in asked_prompts
         assert "cover.png" not in asked_prompts
-        assert "Book title: Dune" in asked_prompts
-        assert "Author: Frank Herbert" in asked_prompts
+        assert "Book title: The Salt Lantern" in asked_prompts
+        assert "Author: Orla Vennick" in asked_prompts
 
     @pytest.mark.parametrize("reply", [
         '{"verdict": "ad", "confidence": "low", "why": "maybe an ad"}',
@@ -300,9 +320,121 @@ class TestClassificationDecisions:
             str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
             lookers=[model], prepare=_as_is,
         )
-        assert len(model.shown) == 2
-        assert "teaser_hero.jpg" in model.shown[0][1]
+        assert model.groups == [2]
+        asked = model.shown[0][1]
+        assert asked.index("teaser_hero.jpg") < asked.index("a.jpg")
+        assert "b.jpg" not in asked and "c.jpg" not in asked
         assert [pathlib.Path(p).name for p in dropped] == ["a.jpg"]
+
+
+_AD = {"verdict": "ad", "confidence": "high", "why": "promo"}
+_BOOK = {"verdict": "book", "confidence": "high", "why": "illustration"}
+
+
+class TestBatching:
+    def test_images_are_grouped_by_the_setting(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("bookJunkImagesBatch", "2")
+        images = _make_book(tmp_path, {
+            "OEBPS/images/p1.jpg": _JPEG,
+            "OEBPS/images/p2.jpg": _JPEG,
+            "OEBPS/images/p3.jpg": _JPEG,
+            "OEBPS/images/p4.jpg": _JPEG,
+            "OEBPS/images/p5.jpg": _JPEG,
+        })
+        model = _VisionModel({"p4.jpg": json.dumps(_AD), "p5.jpg": json.dumps(_AD)})
+        dropped = aibookimages.junk_images(
+            str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
+            book_name="Paper Kites.epub", lookers=[model], prepare=_as_is,
+        )
+        assert model.groups == [2, 2, 1]
+        assert sorted(pathlib.Path(p).name for p in dropped) == ["p4.jpg", "p5.jpg"]
+        first = model.shown[0][1]
+        assert "Image 1: OEBPS/images/p1.jpg" in first
+        assert "Image 2: OEBPS/images/p2.jpg" in first
+        assert "exactly 2 objects" in first
+        assert "E-book file: Paper Kites.epub" in first
+        # A group of one is asked as a single image is.
+        assert "shown above" in model.shown[2][1]
+
+    def test_batch_verdicts_map_to_their_images_in_order(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("bookJunkImagesBatch", "3")
+        images = _make_book(tmp_path, {
+            "OEBPS/images/a1.jpg": _JPEG,
+            "OEBPS/images/a2.png": _PNG,
+            "OEBPS/images/a3.jpg": _JPEG,
+        })
+        model = _VisionModel(lambda _prompt: json.dumps([_BOOK, _AD, _BOOK]))
+        dropped = aibookimages.junk_images(
+            str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
+            lookers=[model], prepare=_as_is,
+        )
+        assert model.groups == [3]
+        assert model.shown[0][2] == [_JPEG, _PNG, _JPEG]
+        assert [pathlib.Path(p).name for p in dropped] == ["a2.png"]
+
+    @pytest.mark.parametrize("batch_reply", [
+        "I cannot tell which is which.",
+        json.dumps(_AD),
+        json.dumps([_AD]),
+        llmclient.LlmError("the batch timed out"),
+    ])
+    def test_bad_batch_answer_falls_back_to_one_at_a_time(
+            self, tmp_path, monkeypatch, batch_reply):
+        monkeypatch.setenv("bookJunkImagesBatch", "2")
+        images = _make_book(tmp_path, {
+            "OEBPS/images/b1.jpg": _JPEG,
+            "OEBPS/images/b2.jpg": _JPEG,
+        })
+
+        def answer(prompt: str):
+            if "JSON array" in prompt:
+                return batch_reply
+            return json.dumps(_AD if "b2.jpg" in prompt else _BOOK)
+
+        model = _VisionModel(answer)
+        dropped = aibookimages.junk_images(
+            str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
+            lookers=[model], prepare=_as_is,
+        )
+        assert model.groups == [2, 1, 1]
+        assert [pathlib.Path(p).name for p in dropped] == ["b2.jpg"]
+
+    def test_unreadable_entry_alone_is_asked_again(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("bookJunkImagesBatch", "3")
+        images = _make_book(tmp_path, {
+            "OEBPS/images/c1.jpg": _JPEG,
+            "OEBPS/images/c2.jpg": _JPEG,
+            "OEBPS/images/c3.jpg": _JPEG,
+        })
+
+        def answer(prompt: str):
+            if "JSON array" in prompt:
+                return json.dumps([_AD, {"verdict": "ad", "confidence": "sure"}, _BOOK])
+            return json.dumps(_AD)
+
+        model = _VisionModel(answer)
+        dropped = aibookimages.junk_images(
+            str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
+            lookers=[model], prepare=_as_is,
+        )
+        assert model.groups == [3, 1]
+        assert "c2.jpg" in model.shown[1][1]
+        assert sorted(pathlib.Path(p).name for p in dropped) == ["c1.jpg", "c2.jpg"]
+
+    def test_picture_not_prepared_for_looking_is_asked_alone(self, tmp_path):
+        images = _make_book(tmp_path, {
+            "OEBPS/images/d1.jpg": _JPEG,
+            "OEBPS/images/d2.svg": "<svg/>",
+            "OEBPS/images/d3.jpg": _JPEG,
+        })
+        model = _VisionModel({"d2.svg": llmclient.LlmError("not a picture")})
+        dropped = aibookimages.junk_images(
+            str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
+            lookers=[model], prepare=_as_is,
+        )
+        assert model.groups == [2, 1]
+        assert "d2.svg" in model.shown[1][1]
+        assert dropped == []
 
 
 class TestMeterLoggingAndIntegration:
@@ -325,7 +457,7 @@ class TestMeterLoggingAndIntegration:
         )
         assert [pathlib.Path(p).name for p in dropped] == ["promo_banner.jpg"]
         spans, tally = modelmeter.gathered(str(meter))
-        assert (tally.requests, tally.tokens, tally.read) == (2, 50, 800)
+        assert (tally.requests, tally.tokens, tally.read) == (1, 25, 400)
         assert spans.all()
         output = capsys.readouterr().err
         assert "rescued from junk name match" in output

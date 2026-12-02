@@ -1122,23 +1122,19 @@ def drop_empty_pages(book_avif: str, file_name: str, *,
     content worth keeping. ``True`` drops the page, ``False`` keeps it (counting
     sub-10 KiB saves in ``kept``), and ``None`` falls back to the 10 KiB
     size-only rule.
+
+    The model is asked about the book's candidates together, in batches
+    (:func:`aicomicpage.are_blank`); a custom ``check_blank`` is asked a
+    page at a time.
     """
+    models: list[llmclient.Llm] = []
     if check_blank is None:
         models = aicomicpage.resolve_models()
         ai_active = bool(models)
-        check = (
-            (lambda path, *, book_name="", page_name="", meter_file="":
-                aicomicpage.is_blank(
-                    path, book_name=book_name, page_name=page_name,
-                    models=models, meter_file=meter_file))
-            if ai_active else None
-        )
     else:
         ai_active = True
-        check = check_blank
     threshold = AI_CANDIDATE_PAGE_SIZE if ai_active else MIN_PAGE_SIZE
-    dropped = 0
-    kept = 0
+    candidates: list[tuple[str, str, int]] = []
     for parent, _dirs, names in os.walk(book_avif):
         for name in sorted(names):
             if not name.endswith(".avif"):
@@ -1146,37 +1142,51 @@ def drop_empty_pages(book_avif: str, file_name: str, *,
             path = os.path.join(parent, name)
             try:
                 size = os.path.getsize(path)
-                if size >= threshold:
-                    continue
-                # A check that breaks is no verdict: the size rule decides,
-                # and the book is still packaged.
-                verdict = None
-                if check is not None:
-                    with llmclient.guarded("the blank-page check of %s: %s"
-                                           % (file_name, name), log):
-                        verdict = check(path, book_name=file_name,
-                                        page_name=name, meter_file=meter_file)
-                if verdict is False:
-                    if size < MIN_PAGE_SIZE:
-                        kept += 1
-                    runlog.detail("%s: %s - kept small page - its encode is "
-                                  "%s, under %s"
-                                  % (file_name, name,
-                                     formatting.fmt_bytes(size),
-                                     formatting.fmt_bytes(threshold)))
-                    continue
-                if verdict is None and size >= MIN_PAGE_SIZE:
-                    continue
-                os.remove(path)
-                dropped += 1
-                reason = ("dropped empty (confirmed blank)"
-                          if verdict is True else "dropped empty")
-                runlog.detail("%s: %s - %s - its encode is %s, under %s"
-                              % (file_name, name, reason,
-                                 formatting.fmt_bytes(size),
-                                 formatting.fmt_bytes(threshold)))
             except OSError:
-                pass
+                continue
+            if size < threshold:
+                candidates.append((path, name, size))
+
+    # A check that breaks is no verdict: the size rule decides, and the book
+    # is still packaged.
+    verdicts: list[bool | None] = [None] * len(candidates)
+    if check_blank is not None:
+        for at, (path, name, _size) in enumerate(candidates):
+            with llmclient.guarded("the blank-page check of %s: %s"
+                                   % (file_name, name), log):
+                verdicts[at] = check_blank(path, book_name=file_name,
+                                           page_name=name,
+                                           meter_file=meter_file)
+    elif ai_active and candidates:
+        with llmclient.guarded("the blank-page check of %s" % file_name, log):
+            verdicts = aicomicpage.are_blank(
+                [path for path, _name, _size in candidates],
+                book_name=file_name,
+                page_names=[name for _path, name, _size in candidates],
+                models=models, meter_file=meter_file)
+
+    dropped = 0
+    kept = 0
+    for (path, name, size), verdict in zip(candidates, verdicts, strict=True):
+        if verdict is False:
+            if size < MIN_PAGE_SIZE:
+                kept += 1
+            runlog.detail("%s: %s - kept small page - its encode is %s, under %s"
+                          % (file_name, name, formatting.fmt_bytes(size),
+                             formatting.fmt_bytes(threshold)))
+            continue
+        if verdict is None and size >= MIN_PAGE_SIZE:
+            continue
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        dropped += 1
+        reason = ("dropped empty (confirmed blank)"
+                  if verdict is True else "dropped empty")
+        runlog.detail("%s: %s - %s - its encode is %s, under %s"
+                      % (file_name, name, reason, formatting.fmt_bytes(size),
+                         formatting.fmt_bytes(threshold)))
     return dropped, kept
 
 

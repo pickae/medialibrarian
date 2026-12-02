@@ -22,6 +22,16 @@ candidate listings and track permutations offered, or among the fitting page
 ids offered. It never invents names or pages. Any unsure, malformed or
 out-of-range answer leaves the existing fallback in place.
 
+A generically labelled track left numbered by both is named from the speakers
+who introduce themselves in its first 5 minutes (:func:`name_from_intro`).
+Several such tracks - a film's, or the episodes of one show, whose
+commentators and the pages a search reads about them are often the same - are
+asked about in batches (:func:`names_from_intros`): as many tracks a request
+as :func:`llmroster.batch_size` gives for the model asked, the film or show
+said once, the answer naming each track by its number. Each track's name is
+held to the same guard as a single track's; a batch whose answer cannot be
+read is asked again one track at a time.
+
 The task in the roster (:mod:`medialib.lib.llmroster`) is
 :data:`llmroster.COMMENTARY_NAMES`, which prefers reasoning and web search.
 The :data:`SWITCH_VARIABLE` setting turns it off. What the model was asked is
@@ -33,10 +43,12 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 from medialib.lib import (
     commentarynames,
     dvdcompare,
+    llmbatch,
     llmclient,
     llmroster,
     modelmeter,
@@ -52,6 +64,8 @@ __all__ = [
     "TRACKS_SYSTEM",
     "PAGE_SYSTEM",
     "INTRO_SYSTEM",
+    "INTROS_SYSTEM",
+    "Intro",
     "Usage",
     "enabled",
     "available",
@@ -64,6 +78,9 @@ __all__ = [
     "intro_prompt",
     "parse_intro_answer",
     "name_from_intro",
+    "intros_prompt",
+    "parse_intros_answer",
+    "names_from_intros",
 ]
 
 # Whether the model is asked at all: on unless set to off.
@@ -151,6 +168,34 @@ Answer with JSON only:
 {"name": "<concise commentary title or null>", \
 "confidence": "high|medium|low", \
 "why": "<one sentence citing the speaker introduction>"}"""
+
+INTROS_SYSTEM = """You name generically labelled commentary tracks (such \
+as "Commentary" or "Commentary 1") of one film, or of the episodes of one \
+show, from the speaker introductions heard in each track's first 5 minutes.
+
+You are given the film's or show's title and, for each numbered track, the \
+first ~5 minutes of its text (taken directly from its subtitles or \
+transcribed from its audio, in any language). Look for typical speaker \
+introductions ("Hi, I'm director ...", "Welcome to the commentary with ...", \
+"This is ... joined by ...", "Hallo, ich bin ...", etc.).
+
+Rules:
+- Judge every track on its own. Name a track strictly after who introduces \
+themselves in that track's own opening text. Never carry a name over from \
+another track, and never guess people who are not introduced or named there.
+- Keep each name concise and clean, in the standard form "Commentary by ..." \
+or "Commentary with ..." (for example "Commentary with director John \
+Carpenter and Kurt Russell" or "Commentary by film historian Jane Doe").
+- Set "confidence" to "high" ONLY when one or more speakers clearly \
+introduce themselves by name (or explicit role such as director, writer, \
+producer, cast, historian, moderated by ...) in that track. If nobody \
+clearly introduces themselves, set "name" to null and "confidence" to "low".
+- Never return a generic label like "Commentary" or "Commentary 1".
+
+Answer with JSON only, one entry for every track, "n" being its number:
+{"tracks": [{"n": 1, "name": "<concise commentary title or null>", \
+"confidence": "high|medium|low", \
+"why": "<one sentence citing the speaker introduction>"}]}"""
 
 _log = runlog.log
 _detail = runlog.detail
@@ -525,6 +570,12 @@ def parse_intro_answer(answer: str) -> tuple[str, str, bool]:
     verdict = llmclient.first_json(answer)
     if not isinstance(verdict, dict):
         return "", "answer contained no JSON object", False
+    return _intro_verdict(verdict)
+
+
+def _intro_verdict(verdict: dict) -> tuple[str, str, bool]:
+    """One track's naming answer, already read as JSON, held to the guard
+    :func:`parse_intro_answer` describes: ``(title, why, unsure)``."""
     why = " ".join(str(verdict.get("why") or "").split())
     if verdict.get("unsure"):
         return "", why, True
@@ -569,7 +620,13 @@ def name_from_intro(
                                usage=usage, meter_file=meter_file, log=log)
     if not answer:
         return "", ""
-    titled, why, unsure = parse_intro_answer(answer)
+    return _intro_result(parse_intro_answer(answer), answered_by)
+
+
+def _intro_result(parsed: tuple[str, str, bool],
+                  answered_by: str) -> tuple[str, str]:
+    """``(resolved_name, note)`` for one track from its guarded answer."""
+    titled, why, unsure = parsed
     if not titled:
         if unsure:
             note = "opening intro: model %s found no clear introduction%s" % (
@@ -581,3 +638,142 @@ def name_from_intro(
     note = "named from opening 5 min by model %s%s" % (
         answered_by, ": " + why if why else "")
     return titled, note
+
+
+# --- naming several generic commentaries together ----------------------------
+
+class Intro(NamedTuple):
+    """One generically named commentary track to be named: its subtitles or
+    speech transcript (:func:`name_from_intro` reads its first 5 minutes),
+    its current label, and where it is from when that tells tracks apart
+    (an episode's file name), or ""."""
+
+    text: str
+    track_name: str = ""
+    source: str = ""
+
+
+def intros_prompt(intros: Sequence[Intro], openings: Sequence[str], *,
+                  title: str = "", year: str = "") -> str:
+    """What the model is told about several generically named commentary
+    tracks of one film or show - the title said once - and each track's
+    first 5 minutes, numbered from 1 as the answer names them."""
+    film = title or "(unknown title)"
+    if year:
+        film += " (%s)" % year
+    blocks: list[str] = []
+    for number, (intro, opening) in enumerate(
+            zip(intros, openings, strict=True), start=1):
+        snippet = opening.strip()
+        if len(snippet) > MAX_TRANSCRIPT_CHARS:
+            snippet = snippet[:MAX_TRANSCRIPT_CHARS].rstrip() + "\n[...]"
+        label = "current label: %s" % (intro.track_name or "Commentary")
+        if intro.source:
+            label += "; from %s" % intro.source
+        blocks.append("Track %d (%s):\n%s" % (number, label, snippet))
+    sections = [
+        "Name each of these %d commentary tracks of %s from any speaker "
+        "introductions in its own first 5 minutes." % (len(intros), film),
+        "## Commentary tracks (first ~5 minutes of each)\n\n"
+        + "\n\n".join(blocks),
+        "For every track 1..%d: if speakers clearly introduce themselves in "
+        'it, give a concise commentary title with confidence "high"; '
+        "otherwise null." % len(intros),
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def parse_intros_answer(answer: str, count: int
+                        ) -> dict[int, tuple[str, str, bool]] | None:
+    """Read the model's answer about ``count`` numbered tracks: each track's
+    ``(title, why, unsure)`` by its number from 1, held to the same guard as
+    :func:`parse_intro_answer`. A number outside 1..``count``, or given
+    twice, is dropped (the first stands). None when the answer holds no
+    list of tracks at all."""
+    found = llmclient.first_json(answer)
+    if not isinstance(found, dict):
+        return None
+    listed = found.get("tracks")
+    if not isinstance(listed, list):
+        return None
+    by_number: dict[int, tuple[str, str, bool]] = {}
+    for entry in listed:
+        if not isinstance(entry, dict):
+            continue
+        number = entry.get("n")
+        if (not isinstance(number, int) or isinstance(number, bool)
+                or not 1 <= number <= count or number in by_number):
+            continue
+        by_number[number] = _intro_verdict(entry)
+    return by_number
+
+
+def names_from_intros(
+        intros: Sequence[Intro], *, title: str = "", year: str = "",
+        models: Sequence[llmclient.Llm] | None = None,
+        usage: Usage | None = None, meter_file: str = "",
+        log: Callable[[str], None] = _log) -> list[tuple[str, str]]:
+    """Ask a model to name several generically named commentary tracks of
+    one film or show (``title`` and ``year``) from their speakers'
+    introductions, in batches of :func:`llmroster.batch_size` for the model
+    asked.
+
+    Returns each track's ``(resolved_name, note)`` in order, as
+    :func:`name_from_intro` would. A track with no opening text is not
+    asked about. A batch with no readable answer is asked again one track
+    at a time, and so is a track the answer leaves out."""
+    results: list[tuple[str, str]] = [("", "")] * len(intros)
+    openings = [commentarynames.opening_subtitle_text(
+        intro.text, limit=commentarynames.INTRO_SAMPLE_SECONDS)
+        for intro in intros]
+    asked = [index for index, opening in enumerate(openings) if opening]
+    if not asked:
+        return results
+    if not enabled():
+        _detail("  No model asked for commentary naming: the %s setting is off"
+                % SWITCH_VARIABLE)
+        return results
+    if models is None:
+        models, why = llmroster.optional(llmroster.COMMENTARY_NAMES)
+        if not models:
+            _detail("  No model asked for commentary naming: %s" % why)
+            return results
+    if not models:
+        return results
+
+    def one(index: int) -> tuple[str, str]:
+        intro = intros[index]
+        return name_from_intro(intro.text, title=title, year=year,
+                               track_name=intro.track_name, models=models,
+                               usage=usage, meter_file=meter_file, log=log)
+
+    # As many tracks a request as the model asked first takes: the first
+    # that can search, which is asked first, or else the first.
+    first = next(filter(None, (llm.searching(PURPOSE) for llm in models)),
+                 None) or models[0]
+    count = llmroster.batch_size(llmroster.COMMENTARY_NAMES, first)
+    for batch in llmbatch.split(asked, count):
+        if len(batch) == 1:
+            results[batch[0]] = one(batch[0])
+            continue
+        log("  Asking a model about %d commentary openings at once"
+            % len(batch))
+        request = intros_prompt([intros[index] for index in batch],
+                                [openings[index] for index in batch],
+                                title=title, year=year)
+        answer, answered_by = _ask(models, INTROS_SYSTEM, request,
+                                   usage=usage, meter_file=meter_file,
+                                   log=log)
+        by_number = parse_intros_answer(answer, len(batch)) if answer else None
+        if by_number is None:
+            if answer:
+                log("  The answer about %d commentary openings could not be "
+                    "read: asking about each on its own" % len(batch))
+            else:
+                log("  No answer about %d commentary openings: asking about "
+                    "each on its own" % len(batch))
+        for number, index in enumerate(batch, start=1):
+            parsed = by_number.get(number) if by_number is not None else None
+            results[index] = (_intro_result(parsed, answered_by)
+                              if parsed is not None else one(index))
+    return results

@@ -1488,3 +1488,96 @@ class TestCheckSubsDoneLog:
         subtitlefiles.check_subs(str(tree), "600", "60", "yes", True,
                                  [].append, _ORG, self._done(w))
         assert not (w.tmp_path / "done.txt").exists()
+
+
+class TestAdvertsTogether:
+    """A film's subtitles are cleaned of adverts together - one call, so a
+    language model asks about them in one request - before each is synced."""
+
+    class _Timing:
+        def __init__(self, _film):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def path(self):
+            return None
+
+    @pytest.fixture()
+    def film(self, tmp_path, monkeypatch):
+        tree = tmp_path / "tree"
+        (tree / "Lantern Bay").mkdir(parents=True)
+        (tree / "Lantern Bay" / "Lantern Bay.mkv").touch()
+        for code in ("en", "de"):
+            (tree / "Lantern Bay" / ("Lantern Bay.%s.srt" % code)).write_text(
+                "1\n00:00:01,000 --> 00:00:02,000\nSynced by someone\n")
+        monkeypatch.setenv("TMPDIR", str(tmp_path))
+        monkeypatch.setattr(subtitlefiles, "TimingReference", self._Timing)
+        monkeypatch.setattr(subtitlefiles, "_to_subrip", lambda *_a: None)
+        synced: list = []
+        monkeypatch.setattr(
+            subtitlefiles, "_sync_to_film",
+            lambda _file, srt, *_a: synced.append(srt) or 0)
+        cleaned: list = []
+
+        def clean_many(jobs, **_kwargs):
+            cleaned.append([(job.srt, job.language_code) for job in jobs])
+            for job in jobs:
+                job.log("model said something")
+            return [1] * len(jobs)
+
+        monkeypatch.setattr(subtitlefiles.subtitleads, "clean_many", clean_many)
+        return SimpleNamespace(tree=tree, synced=synced, cleaned=cleaned)
+
+    _WANTED = (languages.language("en"), languages.language("de"))
+
+    @pytest.mark.parametrize("write", [True, False])
+    def test_a_film_s_sidecars_are_cleaned_in_one_call(self, film, write):
+        logs: list = []
+        verdicts = subtitlefiles.check_subs(str(film.tree), "600", "60", "yes",
+                                            write, logs.append,
+                                            wanted=self._WANTED)
+        assert len(verdicts["kept"]) == 2
+        ((first, first_code), (second, second_code)), = film.cleaned
+        assert (first_code, second_code) == ("en", "de")
+        sidecars = [str(film.tree / "Lantern Bay" / ("Lantern Bay.%s.srt" % code))
+                    for code in ("en", "de")]
+        if write:
+            assert [os.path.normpath(first), os.path.normpath(second)] == sidecars
+            assert [os.path.normpath(path) for path in film.synced] == sidecars
+        else:
+            assert [first, second] == film.synced
+            assert not any(os.path.normpath(path) in sidecars
+                           for path in film.synced)
+        done = "removed" if write else "would be removed"
+        assert "  English: model said something" in logs
+        assert "  English: 1 advert cue " + done in logs
+        assert "  German: 1 advert cue " + done in logs
+
+    def test_the_first_tries_saved_are_cleaned_in_one_call(self, film,
+                                                           monkeypatch):
+        folder = film.tree / "Lantern Bay"
+        for srt in folder.glob("*.srt"):
+            srt.unlink()
+
+        def first_tries(movie, codes, _imdb, _provider):
+            for code in codes:
+                Path(subtitlefiles._sidecar(movie, code)).write_text("1\n")
+            return {code: (0, "id-" + code) for code in codes}
+
+        monkeypatch.setattr(subtitlefiles, "_first_tries", first_tries)
+        logs: list = []
+        movie = str(folder / "Lantern Bay.mkv")
+        subtitlefiles._download_missing(movie, _ORG, "600", "60", "yes",
+                                        logs.append, self._Timing(movie),
+                                        "tt0000001", wanted=self._WANTED)
+        assert [[code for _srt, code in batch] for batch in film.cleaned] == [
+            ["en", "de"]]
+        assert sorted(film.synced) == sorted(
+            str(folder / ("Lantern Bay.%s.srt" % code)) for code in ("en", "de"))
+        assert logs.count("  English: 1 advert cue removed") == 1
+        assert logs.count("  German: 1 advert cue removed") == 1

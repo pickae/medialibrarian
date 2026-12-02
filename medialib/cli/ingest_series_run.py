@@ -869,11 +869,14 @@ def _no_releases(_title: str, _year: str, _kind: str):
 
 def _names_in(state_whisper, root: str, name: str, write: bool,
               script_dir: str, usage, whisper_provider=None) -> None:
+    """``root``'s episodes' commentaries named. A show's episodes often have
+    the same commentators, so those named from their speakers'
+    introductions are asked about together, show by show."""
     movierun._commentary_names_in(
         root, name, write, _no_releases, "", script_dir, queued=False,
         usage=usage, whisper=state_whisper,
         whisper_provider=whisper_provider, films=commentary_episodes,
-        names_list=COMMENTARY_NAMES_LIST)
+        names_list=COMMENTARY_NAMES_LIST, by_show=True)
 
 
 def _names_only(roots: list, names: list, write: bool,

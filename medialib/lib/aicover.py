@@ -609,10 +609,6 @@ def track_cover(source: str, seconds: float, dest_base: str, *,
 
 # --- a whole series of episodes at once ----------------------------------------
 
-# The episodes one search is asked for together: the model visits the same
-# show pages for each of them, so it is asked once for many - but not for so
-# many that its answer is cut short.
-MAX_SERIES_EPISODES = 20
 # The images given for each episode, and for the show.
 MAX_EPISODE_IMAGES = 3
 
@@ -750,8 +746,11 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
     under ``want_show`` the show's artwork, or "": all saved in
     ``dest_dir``.
 
-    The model searches once for up to :data:`MAX_SERIES_EPISODES` of them
-    together, since the same show pages serve them all, and answers which
+    The model searches once for a batch of them together, since the same
+    show pages serve them all - as many as the cover-search task batches for
+    the first model that can search (:func:`llmroster.batch_size`: up to the
+    ``coverSearchBatch`` setting, fewer for a small window or a high
+    reasoning effort) - and answers which
     image is whose. A model that sees then judges each episode's
     candidates, and the show's, apart - as :func:`track_cover` does, the
     look is required: where none can be had, nothing is taken."""
@@ -762,8 +761,10 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
     prepare = prepare or _for_looking
     images: dict[str, str] = {}
     show = ""
-    for start in range(0, len(episodes), MAX_SERIES_EPISODES):
-        batch = episodes[start:start + MAX_SERIES_EPISODES]
+    first = next(filter(None, (llm.searching(PURPOSE) for llm in searchers)), None)
+    count = llmroster.batch_size(llmroster.COVER_SEARCH, first)
+    for start in range(0, len(episodes), count):
+        batch = episodes[start:start + count]
         asking_show = want_show and not show
         _log("    Asking a model for %d episode(s)%s at once"
              % (len(batch), " and the show's artwork" if asking_show else ""))

@@ -20,8 +20,9 @@ tried, each where it is ready and the next one where it fails:
    is tried through :meth:`medialib.lib.llmclient.Llm.serving`, which handles
    fallback servers, starting a server on demand where the GPU has room, and
    stopping it again once idle. seconv only takes the lines' pictures out and
-   their times; the pictures are batched up to :data:`VISION_GROUP` per
-   request (scaled to the model's context window, :func:`group_size`) and
+   their times; the pictures are batched up to the ``subtitleOcrBatch``
+   setting per request (scaled to the model's context window,
+   :func:`group_size`) and
    held to the model's ``jobs`` concurrency;
 2. ``paddle`` (PP-OCR, a hundred-odd languages) on the GPU, where its install
    has CUDA and the card has :data:`PADDLE_GPU_MIB` free - asked afresh for
@@ -56,6 +57,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from medialib.lib import (
     enums,
+    llmbatch,
     llmclient,
     llmroster,
     modelmeter,
@@ -66,7 +68,7 @@ from medialib.lib import (
     tooldeps,
 )
 
-__all__ = ["TOOL", "ENGINES", "VISION_GROUP", "Usage", "available", "engines",
+__all__ = ["TOOL", "ENGINES", "Usage", "available", "engines",
            "extract", "group_size", "recognise"]
 
 TOOL = "seconv"
@@ -74,15 +76,17 @@ TOOL = "seconv"
 # Every engine this step knows: ``vision`` is asked here, the rest by seconv.
 ENGINES = ("vision", "paddle", "tesseract")
 
-# How many of a subtitle's pictures go in one vision request at a 4,096-token
-# context window. A server admits a request at a time, so a track goes as fast
-# as it can be put in few requests rather than many small concurrent ones: on a
-# French Blu-ray's 1,342 lines with a 35B-A3B model, one picture a request took
-# 210 s whatever the concurrency, 4 a request 64 s, 8 a request 40 s and 16 a
+# How a subtitle's pictures are batched into vision requests: the
+# subtitle-ocr task's batching (:data:`medialib.lib.llmroster.SUBTITLE_OCR`),
+# up to the ``subtitleOcrBatch`` setting (16) at a 4,096-token context window.
+# A server admits a request at a time, so a track goes as fast as it can be
+# put in few requests rather than many small concurrent ones: on a French
+# Blu-ray's 1,342 lines with a 35B-A3B model, one picture a request took 210 s
+# whatever the concurrency, 4 a request 64 s, 8 a request 40 s and 16 a
 # request 20 s. Sixteen pictures and their answers fit a 4,096-token context;
 # 32 overflowed it.
-VISION_GROUP = 16
-_VISION_CONTEXT = 4096
+_BATCHING = llmroster.SUBTITLE_OCR.batching or llmbatch.Batching(
+    llmroster.SUBTITLE_OCR_BATCH_VARIABLE)
 # The most a line's answer may run to, in tokens: a subtitle is two lines.
 _VISION_MAX_TOKENS = 200
 # Retries for a vision request that failed.
@@ -169,13 +173,10 @@ class Usage:
 
 def group_size(context_tokens: int) -> int:
     """How many subtitle pictures fit in one request for a model with a
-    ``context_tokens``-token window: :data:`VISION_GROUP` (16) at 4,096
-    tokens or above, scaled down below that so a smaller window never
-    overflows."""
-    if context_tokens <= 0:
-        return 1
-    return max(1, min(VISION_GROUP,
-                      context_tokens * VISION_GROUP // _VISION_CONTEXT))
+    ``context_tokens``-token window: the ``subtitleOcrBatch`` setting (16)
+    at 4,096 tokens or above, scaled down below that so a smaller window
+    never overflows."""
+    return min(llmbatch.most(_BATCHING), llmbatch.fit(_BATCHING, context_tokens))
 
 
 def _workers(llm: llmclient.Llm, groups: int) -> int:
@@ -512,9 +513,7 @@ def _read_with(llm: llmclient.Llm, lines: list, row, out: str,
     if not lines:
         return ""
     line_height = _line_height(lines)
-    per_request = group_size(llm.context_tokens)
-    groups = [lines[at:at + per_request]
-              for at in range(0, len(lines), per_request)]
+    groups = llmbatch.split(lines, llmroster.batch_size(llmroster.SUBTITLE_OCR, llm))
     options = _vision_options(llm)
     usage = Usage() if usage is None else usage
     with usage.spans.timing(), \

@@ -35,7 +35,7 @@ import urllib.parse
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import llmclient, llmroster, modelmeter, runlog
+from medialib.lib import llmbatch, llmclient, llmroster, modelmeter, runlog
 from medialib.lib.enums import shell_lower
 
 __all__ = [
@@ -63,7 +63,6 @@ PURPOSE = "gaps"
 
 # Bounds on how much is sent to the model and how much is accepted back.
 MAX_RUNS = 50
-BATCH_SIZE = 25
 MAX_SAMPLE_NAMES = 6
 MAX_NAME_CHARS = 160
 MAX_FINDINGS = 100
@@ -346,8 +345,10 @@ def check_gaps(root_name: str, runs: Sequence[RunSummary], *,
             return []
 
     selected = select_runs(runs, MAX_RUNS)
-    batches = [selected[i:i + BATCH_SIZE]
-               for i in range(0, len(selected), BATCH_SIZE)]
+    # As many runs a request as the first model that can search takes.
+    first = next(filter(None, (llm.searching(PURPOSE) for llm in searchers)), None)
+    batches = llmbatch.split(
+        selected, llmroster.batch_size(llmroster.GAPS_CHECK, first))
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     findings: list[Finding] = []
     seen: set[tuple[str, str, str, str]] = set()

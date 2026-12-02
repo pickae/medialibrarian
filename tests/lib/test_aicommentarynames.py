@@ -437,4 +437,173 @@ class TestIntroNaming:
             srt, title="Nightfall Harbour", models=[model]) == ("", "")
 
 
+def _intro_srt(text: str) -> str:
+    return _srt(("00:00:15,000", "00:00:20,000", text))
+
+
+def _batch_answer(*entries) -> str:
+    return json.dumps({"tracks": list(entries)})
+
+
+class TestIntroBatching:
+    INTROS = [
+        aicommentarynames.Intro(_intro_srt("Hi, I'm director Wenna Castellane."),
+                                "Commentary 1", "Quillfeather Lane S01E01"),
+        aicommentarynames.Intro(_intro_srt("This is actor Oriel Pask."),
+                                "Commentary 1", "Quillfeather Lane S01E02"),
+        aicommentarynames.Intro(_intro_srt("Hello, Maren Halvorsen here."),
+                                "Commentary 1", "Quillfeather Lane S01E03"),
+    ]
+
+    def _asks(self, stub):
+        return [call for call in stub.calls if call.get("mode") == "ask"]
+
+    def test_tracks_are_grouped_by_the_setting_and_named_by_number(
+            self, monkeypatch):
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
+        monkeypatch.setenv("commentaryNamesBatch", "2")
+        model = _fake_model("batch-model")
+        stub = _StubServer([
+            # Answered out of order: each name still goes to its own number.
+            _batch_answer(
+                {"n": 2, "name": "Commentary with actor Oriel Pask",
+                 "confidence": "high", "why": "Oriel introduces himself"},
+                {"n": 1, "name": "Commentary by director Wenna Castellane",
+                 "confidence": "high", "why": "Wenna introduces herself"}),
+            '{"name": "Commentary by film historian Maren Halvorsen", '
+            '"confidence": "high", "why": "Maren introduces herself"}',
+        ])
+        stub.install(monkeypatch, model)
+
+        results = aicommentarynames.names_from_intros(
+            self.INTROS, title="Quillfeather Lane", year="2004",
+            models=[model])
+
+        assert [name for name, _note in results] == [
+            "Commentary by director Wenna Castellane",
+            "Commentary with actor Oriel Pask",
+            "Commentary by film historian Maren Halvorsen"]
+        assert all("batch-model" in note for _name, note in results)
+        asks = self._asks(stub)
+        assert len(asks) == 2
+        # Two tracks in one request, the show said once; the third alone.
+        assert asks[0]["system"] == aicommentarynames.INTROS_SYSTEM
+        assert asks[0]["prompt"].count("Quillfeather Lane (2004)") == 1
+        assert "Track 1" in asks[0]["prompt"] and "Track 2" in asks[0]["prompt"]
+        assert "S01E02" in asks[0]["prompt"]
+        assert "Maren" not in asks[0]["prompt"]
+        assert asks[1]["system"] == aicommentarynames.INTRO_SYSTEM
+
+    def test_bad_entries_are_dropped_and_left_out_tracks_asked_alone(
+            self, monkeypatch):
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
+        monkeypatch.setenv("commentaryNamesBatch", "3")
+        model = llmclient.Llm(url="http://localhost:9/v1", model="batch-model",
+                              name="batch-model", api="openai",
+                              context_tokens=200000)
+        overlong = ("Commentary by " + "Maren Halvorsen " * 12).strip()
+        stub = _StubServer([
+            _batch_answer(
+                {"n": 1, "name": "Commentary 1", "confidence": "high",
+                 "why": "generic"},
+                {"n": 1, "name": "Commentary by director Wenna Castellane",
+                 "confidence": "high", "why": "second answer for 1"},
+                {"n": 2, "name": "Commentary with actor Oriel Pask",
+                 "confidence": "medium", "why": "maybe"},
+                {"n": 4, "name": "Commentary by Nobody Invented",
+                 "confidence": "high", "why": "no such track"},
+                {"n": True, "name": "Commentary by Nobody Invented",
+                 "confidence": "high", "why": "not a number"}),
+            # Track 3 was left out of the answer: asked on its own.
+            json.dumps({"name": overlong, "confidence": "high",
+                        "why": "too long"}),
+        ])
+        stub.install(monkeypatch, model)
+
+        results = aicommentarynames.names_from_intros(
+            self.INTROS, title="Quillfeather Lane", models=[model])
+
+        assert [name for name, _note in results] == ["", "", ""]
+        assert "unusable name" in results[0][1]
+        assert "no clear introduction" in results[1][1]
+        assert "unusable name" in results[2][1]
+        asks = self._asks(stub)
+        assert [ask["system"] for ask in asks] == [
+            aicommentarynames.INTROS_SYSTEM, aicommentarynames.INTRO_SYSTEM]
+        assert "Maren Halvorsen" in asks[1]["prompt"]
+        assert "Oriel Pask" not in asks[1]["prompt"]
+
+    def test_an_unreadable_batch_is_asked_one_track_at_a_time(
+            self, monkeypatch):
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
+        monkeypatch.setenv("commentaryNamesBatch", "2")
+        model = _fake_model("batch-model")
+        stub = _StubServer([
+            "I could not decide.",
+            '{"name": "Commentary by director Wenna Castellane", '
+            '"confidence": "high", "why": "she says so"}',
+            '{"name": null, "confidence": "low", "why": "nobody named"}',
+        ])
+        stub.install(monkeypatch, model)
+        usage = aicommentarynames.Usage()
+
+        results = aicommentarynames.names_from_intros(
+            self.INTROS[:2], title="Quillfeather Lane", models=[model],
+            usage=usage)
+
+        assert results[0][0] == "Commentary by director Wenna Castellane"
+        assert results[1][0] == "" and "no clear introduction" in results[1][1]
+        assert [ask["system"] for ask in self._asks(stub)] == [
+            aicommentarynames.INTROS_SYSTEM, aicommentarynames.INTRO_SYSTEM,
+            aicommentarynames.INTRO_SYSTEM]
+        # Every request is counted, the unreadable batch's too.
+        assert usage.requests == 3
+
+    def test_a_failed_batch_is_asked_one_track_at_a_time(self, monkeypatch):
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
+        monkeypatch.setenv("commentaryNamesBatch", "2")
+        model = _fake_model("batch-model")
+        stub = _StubServer([
+            llmclient.LlmError("server went away"),
+            '{"name": "Commentary by director Wenna Castellane", '
+            '"confidence": "high", "why": "she says so"}',
+            '{"name": "Commentary with actor Oriel Pask", '
+            '"confidence": "high", "why": "he says so"}',
+        ])
+        stub.install(monkeypatch, model)
+
+        results = aicommentarynames.names_from_intros(
+            self.INTROS[:2], title="Quillfeather Lane", models=[model],
+            log=lambda _line: None)
+
+        assert [name for name, _note in results] == [
+            "Commentary by director Wenna Castellane",
+            "Commentary with actor Oriel Pask"]
+
+    def test_tracks_without_openings_and_the_switch_ask_nothing(
+            self, monkeypatch):
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
+        model = _fake_model("batch-model")
+        stub = _StubServer([])
+        stub.install(monkeypatch, model)
+        late = _srt(("00:07:00,000", "00:07:05,000", "Too late to count."))
+        assert aicommentarynames.names_from_intros(
+            [aicommentarynames.Intro(late), aicommentarynames.Intro("")],
+            models=[model]) == [("", ""), ("", "")]
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "off")
+        assert aicommentarynames.names_from_intros(
+            self.INTROS, models=[model]) == [("", "")] * 3
+        assert self._asks(stub) == []
+
+    def test_parse_intros_answer_needs_a_list_of_tracks(self):
+        assert aicommentarynames.parse_intros_answer("no json", 2) is None
+        assert aicommentarynames.parse_intros_answer('{"name": "x"}', 2) is None
+        parsed = aicommentarynames.parse_intros_answer(_batch_answer(
+            {"n": 2, "name": "Commentary by director Wenna Castellane",
+             "confidence": "high", "why": "intro"},
+            "not an entry", {"n": "1", "name": "x", "confidence": "high"}), 2)
+        assert parsed == {2: ("Commentary by director Wenna Castellane",
+                              "intro", False)}
+
+
 

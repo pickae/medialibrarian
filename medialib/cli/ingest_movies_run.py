@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -2570,11 +2571,13 @@ def _commentary_names_in(root: str, name: str, write: bool, lookup,
                          film_tags: dict[tuple[str, str], str] | None = None,
                          whisper: dict | None = None,
                          whisper_provider=None, films=None,
-                         names_list: str = "") -> None:
+                         names_list: str = "", by_show: bool = False) -> None:
     """One folder's commentary tracks named, or what would be, and its list
     written. ``films`` and ``names_list`` are another command's files - as
     ``(file, the title and year it is named for)`` - and list
-    (ingest-series': its episodes, named for their show).
+    (ingest-series': its episodes, named for their show). Under ``by_show``,
+    the files named for one title and year are named from their speakers'
+    introductions together, in batches across them, once the last is read.
 
     Queued, the naming is a queue of prepared items: working out each film's
     names - the database asked at its polite pace - is the producer, and each
@@ -2590,6 +2593,38 @@ def _commentary_names_in(root: str, name: str, write: bool, lookup,
     refusal_contexts: dict[str, list[str]] = {}
     planned: list = []
 
+    def outcome(relative: str, plan, why: str, context: list[str],
+                later: bool = False):
+        if plan is None:
+            if why:
+                log("  %sleft alone: %s"
+                    % (relative + " " if later else "", why))
+                if why not in _QUIET_REFUSALS:
+                    refused.append((relative, why))
+                    if context:
+                        refusal_contexts[relative] = context
+            return
+        yield relative, plan
+
+    # Under by_show, the episodes of one show left to be named from their
+    # speakers' introductions wait for the show's last, and are asked about
+    # together (aicommentarynames.names_from_intros).
+    waiting: list[tuple[str, _IntroAsk, list[str]]] = []
+
+    def asked():
+        intros = [intro for _relative, ask, _context in waiting
+                  for intro in ask.intros]
+        answers = aicommentarynames.names_from_intros(
+            intros, title=waiting[0][1].title, year=waiting[0][1].year,
+            usage=usage, log=log)
+        start = 0
+        for relative, ask, context in waiting:
+            part = answers[start:start + len(ask.intros)]
+            start += len(ask.intros)
+            plan, why = ask.finish(part)
+            yield from outcome(relative, plan, why, context, later=True)
+        waiting.clear()
+
     def plans():
         found = list(films(root) if films is not None
                      else _commentary_films(root))
@@ -2600,17 +2635,20 @@ def _commentary_names_in(root: str, name: str, write: bool, lookup,
                 movie, base, lookup, fragments_file,
                 context_out=context if proposal_reasons is not None else None,
                 site=site, usage=usage, film_tags=film_tags,
-                whisper=whisper, whisper_provider=whisper_provider)
+                whisper=whisper, whisper_provider=whisper_provider,
+                defer=by_show)
             relative = "./" + os.path.relpath(movie, root)
-            if plan is None:
-                if why:
-                    log("  left alone: " + why)
-                    if why not in _QUIET_REFUSALS:
-                        refused.append((relative, why))
-                        if context:
-                            refusal_contexts[relative] = context
+            if isinstance(plan, _IntroAsk):
+                if waiting and (waiting[0][1].title, waiting[0][1].year) != (
+                        plan.title, plan.year):
+                    yield from asked()
+                log("  its commentary openings wait to be asked about with "
+                    "the rest of the show's")
+                waiting.append((relative, plan, context))
                 continue
-            yield relative, plan
+            yield from outcome(relative, plan, why, context)
+        if waiting:
+            yield from asked()
 
     if not write:
         named = [(relative, plan["lines"]) for relative, plan in plans()]
@@ -2756,10 +2794,13 @@ def _plan_commentary_names(movie: str, base: str, lookup,
                            transcribe_opening=None,
                            extract_subtitle=None,
                            whisper: dict | None = None,
-                           whisper_provider=None) -> tuple:
+                           whisper_provider=None,
+                           defer: bool = False) -> tuple:
     """How one film's commentary tracks are to be named, said and not yet
     done: (the plan, "") - the renames as lines, and what carries them out -
-    or (None, why not)."""
+    or (None, why not). Under ``defer``, a film left to be named from its
+    speakers' introductions is not asked about yet: its :class:`_IntroAsk`
+    stands in the plan's place."""
     tracks = rules._identify(movie)
     commentaries = [track for track in tracks
                     if track.is_audio and track.is_commentary]
@@ -2789,7 +2830,7 @@ def _plan_commentary_names(movie: str, base: str, lookup,
             usage=usage, intro_namer=intro_namer,
             transcribe_opening=transcribe_opening,
             extract_subtitle=extract_subtitle,
-            whisper=whisper, whisper_provider=whisper_provider)
+            whisper=whisper, whisper_provider=whisper_provider, defer=defer)
 
     if film_tags is not None:
         tag = _film_id_tag(movie)
@@ -2821,19 +2862,26 @@ def _plan_commentary_names(movie: str, base: str, lookup,
         reason = "%s; %s" % (reason, "; ".join(notes))
     groups = commentarynames.generic_groups(tracks, entries, movie_stem)
     if groups and (intro_namer is not None or aicommentarynames.available()):
+        def settled(intro_plan, intro_why) -> tuple:
+            if intro_plan is not None:
+                return intro_plan, ""
+            if context_out is not None and intro_why not in _QUIET_REFUSALS:
+                context_out.extend(_commentary_refusal_context(
+                    releases, kind, transcripts))
+            return None, intro_why
+
         intro_plan, intro_why = _plan_commentary_names_from_intro(
             movie, tracks, groups, entries, movie_stem, fragments_file,
             title=title, year=year, fallback_reason=reason,
             prior_notes=notes, usage=usage, intro_namer=intro_namer,
             transcribe_opening=transcribe_opening,
             extract_subtitle=extract_subtitle,
-            whisper=whisper, whisper_provider=whisper_provider)
-        if intro_plan is not None:
+            whisper=whisper, whisper_provider=whisper_provider, defer=defer)
+        if isinstance(intro_plan, _IntroAsk):
+            finish = intro_plan.finish
+            intro_plan.finish = lambda answers: settled(*finish(answers))
             return intro_plan, ""
-        if context_out is not None and intro_why not in _QUIET_REFUSALS:
-            context_out.extend(_commentary_refusal_context(
-                releases, kind, transcripts))
-        return None, intro_why
+        return settled(intro_plan, intro_why)
     if context_out is not None and decision.reason not in _QUIET_REFUSALS:
         context_out.extend(_commentary_refusal_context(
             releases, kind, transcripts))
@@ -2884,7 +2932,8 @@ def _plan_commentary_names_from_intro(
         prior_notes: tuple[str, ...] = (),
         usage: aicommentarynames.Usage | None = None,
         intro_namer=None, transcribe_opening=None, extract_subtitle=None,
-        whisper: dict | None = None, whisper_provider=None) -> tuple:
+        whisper: dict | None = None, whisper_provider=None,
+        defer: bool = False) -> tuple:
     """Name generically labelled commentary groups (``Commentary`` /
     ``Commentary N``) from speaker introductions in their first 5 minutes.
 
@@ -2892,6 +2941,11 @@ def _plan_commentary_names_from_intro(
     embedded subtitle (all languages) and sidecar subtitle (all languages)
     surfaces so the opening 5 minutes are obtained and analysed **once** per
     group and the resolved name is applied to every surface in the group.
+
+    The film's groups are asked about together
+    (:func:`aicommentarynames.names_from_intros`), or, given ``intro_namer``,
+    one at a time through it. Under ``defer``, they are not asked yet: an
+    :class:`_IntroAsk` is returned in the plan's place.
     """
     directory = os.path.dirname(movie) or "."
     by_id = {track.id: track for track in tracks}
@@ -2974,37 +3028,55 @@ def _plan_commentary_names_from_intro(
                 openings[group.key] = commentarynames.opening_subtitle_text(
                     heard.text, limit=commentarynames.INTRO_SAMPLE_SECONDS)
 
-    if intro_namer is None:
-        def _intro_namer(text: str, *, title: str, year: str,
-                         track_name: str) -> tuple[str, str]:
-            return aicommentarynames.name_from_intro(
-                text, title=title, year=year, track_name=track_name,
-                usage=usage, log=log)
-        intro_namer = _intro_namer
+    asked = [(group, openings[group.key]) for group in groups
+             if openings.get(group.key)]
 
-    resolved: list[tuple[commentarynames.CommentaryGroup, str]] = []
-    notes = list(prior_notes)
-    for group in groups:
-        opening = openings.get(group.key, "")
-        if not opening:
-            continue
-        new_name, note = intro_namer(
-            opening, title=title, year=year, track_name=group.label)
-        if note:
-            notes.append(note)
-        if new_name:
-            resolved.append((group, new_name))
+    def finish(answers: list[tuple[str, str]]) -> tuple:
+        resolved: list[tuple[commentarynames.CommentaryGroup, str]] = []
+        notes = list(prior_notes)
+        for (group, _opening), (new_name, note) in zip(asked, answers,
+                                                        strict=True):
+            if note:
+                notes.append(note)
+            if new_name:
+                resolved.append((group, new_name))
 
-    if not resolved:
-        new_notes = notes[len(prior_notes):]
-        reason = fallback_reason
-        if new_notes:
-            reason = "%s; %s" % (reason, "; ".join(new_notes))
-        return None, reason
+        if not resolved:
+            new_notes = notes[len(prior_notes):]
+            reason = fallback_reason
+            if new_notes:
+                reason = "%s; %s" % (reason, "; ".join(new_notes))
+            return None, reason
 
-    return _commentary_group_rename_plan(
-        movie, tracks, resolved, movie_stem, fragments_file,
-        source="opening introduction", model_notes=tuple(notes))
+        return _commentary_group_rename_plan(
+            movie, tracks, resolved, movie_stem, fragments_file,
+            source="opening introduction", model_notes=tuple(notes))
+
+    if intro_namer is not None:
+        return finish([intro_namer(opening, title=title, year=year,
+                                   track_name=group.label)
+                       for group, opening in asked])
+    intros = [aicommentarynames.Intro(
+        opening, group.label, movie_stem if defer else "")
+        for group, opening in asked]
+    if defer and intros:
+        return _IntroAsk(title, year, intros, finish), ""
+    return finish(aicommentarynames.names_from_intros(
+        intros, title=title, year=year, usage=usage, log=log))
+
+
+@dataclasses.dataclass
+class _IntroAsk:
+    """A film's generically named commentary groups whose openings are read
+    and whose names are not yet asked for: asked about together with the
+    other episodes of its show (``title`` and ``year``), then ``finish``
+    turns each intro's ``(name, note)`` into ``(the plan, "")`` or
+    ``(None, why not)``, as :func:`_plan_commentary_names` answers."""
+
+    title: str
+    year: str
+    intros: list[aicommentarynames.Intro]
+    finish: Callable[[list[tuple[str, str]]], tuple]
 
 
 def _commentary_group_rename_plan(

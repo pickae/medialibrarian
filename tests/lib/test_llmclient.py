@@ -710,6 +710,28 @@ class TestSeeingPictures:
         assert out == ["text:a.png", "text:b.png", "text:c.png"]
         assert len(calls) == 4
 
+    def test_json_objects_come_back_as_their_own_json(self):
+        out = llmclient.json_objects(
+            '```json\n[{"verdict": "ad"}, {"verdict": "keep", "n": 2}]\n```', 2)
+        assert out is not None
+        assert [json.loads(item) for item in out] == [
+            {"verdict": "ad"}, {"verdict": "keep", "n": 2}]
+        assert llmclient.json_objects('[{"a": 1}]', 2) is None
+        assert llmclient.json_objects('["a", "b"]', 2) is None
+        assert llmclient.json_strings('[{"a": 1}]', 1) is None
+
+    def test_ask_pictures_takes_objects_and_falls_back(self, monkeypatch):
+        llm = llmclient.build({"url": "http://localhost:1/v1", "model": "m"}, "m")
+        pics = ["a.png", "b.png"]
+        answers = iter(['[{"v": "a"}, {"v": "b"}]', '["a", "b"]',
+                        '{"v": "alone a"}', '{"v": "alone b"}'])
+        monkeypatch.setattr(llm, "ask", lambda *a, **k: next(answers))
+        out = llm.ask_pictures("", "BATCH", "ALONE", pics, objects=True)
+        assert [json.loads(item) for item in out] == [{"v": "a"}, {"v": "b"}]
+        # An array of strings is no answer in objects: each asked alone.
+        out = llm.ask_pictures("", "BATCH", "ALONE", pics, objects=True)
+        assert out == ['{"v": "alone a"}', '{"v": "alone b"}']
+
     def test_json_strings_and_stray_thinking_tag(self):
         assert llmclient.json_strings(
             '```json\n["Bon\\ jour.", "Two\\\\nlines"]\n```', 2) \

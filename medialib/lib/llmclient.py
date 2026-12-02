@@ -92,7 +92,8 @@ __all__ = ["API_VARIABLE", "URL_VARIABLE", "MODEL_VARIABLE", "KEY_VARIABLE",
            "THOROUGH_EFFORT", "LlmError", "OutOfTimeError", "RunInterruptedError",
            "Tally", "Llm",
            "from_environment", "build", "preflight", "usable", "is_local",
-           "first_json", "json_strings", "time_limit", "guarded", "held_for_run",
+           "first_json", "json_strings", "json_objects", "time_limit", "guarded",
+           "held_for_run",
            "SLOTS_VARIABLE"]
 
 # The settings, by the names a user gives them.
@@ -649,19 +650,24 @@ class Llm:
         raise LlmError(last)
 
     def ask_pictures(
-        self, system: str, batch_prompt: str, alone_prompt: str,
+        self, system: str, batch_prompt: str, alone_prompt: str | Sequence[str],
         images: Sequence[str], tally: Tally | None = None, *,
         options: dict | None = None, max_tokens_each: int | None = None,
         allow_empty: bool = False, retries: int | None = None,
         reask: Callable[[int, str], bool] | None = None, queue_waits: int = 0,
+        objects: bool = False,
     ) -> list[str | None]:
         """Ask the model about a group of ``images`` in one numbered request
-        whose answer is a JSON array of one string per picture.
+        whose answer is a JSON array of one string per picture - or, with
+        ``objects``, of one JSON object per picture, each handed back as its
+        own JSON text, so that a caller reads a picture's answer the same way
+        whether it came in the group's or alone.
 
         When there is only one picture, when the batched request fails, or when
-        its answer is not a JSON array of ``len(images)`` strings, each picture
-        is asked again one at a time with ``alone_prompt`` (None for a picture
-        that still fails). When the batch succeeds and ``reask(index, text)``
+        its answer is not a JSON array of ``len(images)`` of them, each picture
+        is asked again one at a time with ``alone_prompt`` - one for every
+        picture, or a list of one each (None for a picture that still
+        fails). When the batch succeeds and ``reask(index, text)``
         returns True for a picture, that picture alone is re-asked and its new
         answer replaces the batch's when it comes back. ``queue_waits`` is
         :meth:`ask`'s, for every request of the group."""
@@ -669,6 +675,10 @@ class Llm:
             raise LlmError("pictures are not sent through %s" % self.harness.program)
         if not images:
             return []
+        alone = ([alone_prompt] * len(images) if isinstance(alone_prompt, str)
+                 else list(alone_prompt))
+        if len(alone) != len(images):
+            raise ValueError("one prompt alone for each picture")
         found: list[str] | None = None
         if len(images) > 1:
             batch_limit = (max_tokens_each * len(images)
@@ -679,15 +689,16 @@ class Llm:
                     options=options, max_tokens=batch_limit,
                     allow_empty=False, retries=retries,
                     queue_waits=queue_waits)
-                found = json_strings(reply, len(images))
+                found = (json_objects if objects else json_strings)(
+                    reply, len(images))
             except LlmError:
                 found = None
         if found is None:
             results: list[str | None] = []
-            for path in images:
+            for path, prompt in zip(images, alone, strict=True):
                 try:
                     results.append(self.ask(
-                        system, alone_prompt, tally, images=(path,),
+                        system, prompt, tally, images=(path,),
                         numbered=True, options=options,
                         max_tokens=max_tokens_each, allow_empty=allow_empty,
                         retries=retries, queue_waits=queue_waits))
@@ -700,7 +711,7 @@ class Llm:
                 if reask(index, text):
                     try:
                         checked[index] = self.ask(
-                            system, alone_prompt, tally,
+                            system, alone[index], tally,
                             images=(images[index],), numbered=True,
                             options=options, max_tokens=max_tokens_each,
                             allow_empty=allow_empty, retries=retries,
@@ -1293,6 +1304,26 @@ def first_json(text: str):
 def json_strings(text: str, count: int) -> list[str] | None:
     """``count`` strings out of a JSON array the model answered with - fence
     and stray backslashes stripped - or None when the answer is not one."""
+    items = _json_array(text)
+    if items is None or len(items) != count \
+            or not all(isinstance(item, str) for item in items):
+        return None
+    return items
+
+
+def json_objects(text: str, count: int) -> list[str] | None:
+    """``count`` JSON objects out of a JSON array the model answered with,
+    each as its own JSON text - or None when the answer is not one."""
+    items = _json_array(text)
+    if items is None or len(items) != count \
+            or not all(isinstance(item, dict) for item in items):
+        return None
+    return [json.dumps(item, ensure_ascii=False) for item in items]
+
+
+def _json_array(text: str) -> list | None:
+    """The JSON array the model answered with - fence and stray backslashes
+    stripped - or None."""
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
@@ -1308,7 +1339,4 @@ def json_strings(text: str, count: int) -> list[str] | None:
             items = json.loads(_STRAY_ESCAPE.sub(r"\1", snippet))
         except ValueError:
             return None
-    if not isinstance(items, list) or len(items) != count \
-            or not all(isinstance(item, str) for item in items):
-        return None
-    return items
+    return items if isinstance(items, list) else None
