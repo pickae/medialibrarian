@@ -44,8 +44,9 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    safety,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -112,8 +113,7 @@ _detail = runlog.detail
 def enabled() -> bool:
     """Whether a run asks a vision model to check small pages: on unless the
     setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def resolve_models() -> list[llmclient.Llm]:
@@ -264,9 +264,9 @@ def is_blank(
                      % (label, llm.name, error))
     finally:
         if dest != path:
-            _remove(dest)
+            safety.remove_quietly(dest)
         if picture and picture not in (path, dest):
-            _remove(picture)
+            safety.remove_quietly(picture)
         if tally.requests:
             _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
         if meter_file and tally.requests:
@@ -387,9 +387,9 @@ def are_blank(
     finally:
         for path, dest, picture in zip(paths, dests, pictures, strict=True):
             if dest != path:
-                _remove(dest)
+                safety.remove_quietly(dest)
             if picture and picture not in (path, dest):
-                _remove(picture)
+                safety.remove_quietly(picture)
         if tally.requests:
             _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
         if meter_file and tally.requests:
@@ -411,13 +411,6 @@ def are_blank(
             _log("%s: kept small page (%s)" % (labels[at], why))
         verdicts[at] = blank
     return verdicts
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _is_jpeg(path: str) -> bool:

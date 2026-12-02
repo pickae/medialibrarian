@@ -876,7 +876,7 @@ class Run:
             # byte this one: keep theirs, drop ours. The encode itself cannot be
             # skipped that way - what it will produce is only known once it has.
             if has_twin_in(output, cover_dir):
-                _remove(output)
+                safety.remove_quietly(output)
                 self.counters.bump("coverAlreadyThere")
             else:
                 self.counters.bump("coverAvif")
@@ -964,7 +964,7 @@ class Run:
                 self.counters.note(
                     "WARNING: the chapter marks could not be written into "
                     + _relative_to(flac, self.ingest_dir))
-            _remove(chapter_file)
+            safety.remove_quietly(chapter_file)
 
     def rename_alac(self, root: str) -> None:
         """``renameAlac``: Apple Music files carry .m4a whether their codec is
@@ -1000,7 +1000,7 @@ class Run:
 
         for path in _find_files(root, lambda name: name.endswith(".ape.cue")
                                 or name.endswith(".wav.cue")):
-            _remove(path)
+            safety.remove_quietly(path)
 
         # Silenced, like every other fdupes call in this repo: it prints a
         # paragraph per duplicate set it deletes, before the run has said what it
@@ -1054,14 +1054,8 @@ def _tool(argv: list, label: str):
     return toolcapture.run(argv, label, report=False)
 
 
-def _probe(argv: list) -> str:
-    try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    return done.stdout.decode("utf-8", "surrogateescape")
+# The one place this module asks a probe, so a test can answer in its stead.
+_probe = toolcapture.stdout_of
 
 
 def _duration_seconds(path: str) -> int:
@@ -1133,13 +1127,6 @@ def _copy(source: str, target: str) -> None:
     try:
         os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
         shutil.copy(source, target)
-    except OSError:
-        pass
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
     except OSError:
         pass
 
@@ -1987,7 +1974,7 @@ def _copy_the_rest(state, download_dir: str, ingest_dir: str,
             if not os.path.isfile(copied):
                 continue
             if has_twin_in(copied, copy_to):
-                _remove(copied)
+                safety.remove_quietly(copied)
                 counters.bump("copiesAlreadyThere")
 
 

@@ -292,19 +292,6 @@ class Staging:
                          "concatenated from it" % base)
 
 
-def _trap_record_only() -> None:
-    import signal
-
-    def handler(_number, _frame):
-        safety.request_abort()
-
-    for number in safety.interrupt_signals():
-        try:
-            signal.signal(number, handler)
-        except (OSError, ValueError):
-            pass
-
-
 def _stop_if_interrupted() -> None:
     """The boundary between phases: if the run was interrupted while the last
     one ran, stop here - after that phase has finished tidying up."""
@@ -425,7 +412,7 @@ def main(argv: list, program: str = "convert-and-concat",
         # own closing report and hand its scratch back. A handler that left
         # immediately would strand the child mid-write and leak its scratch,
         # which is exactly what the interrupt contract asserts against.
-        _trap_record_only()
+        safety.record_interrupts()
         runlog.settle_flock()
 
         archive_depth = 2 if sub_folders else 1

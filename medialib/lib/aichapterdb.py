@@ -31,7 +31,6 @@ under the film, and optionally recorded for the run.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
@@ -43,8 +42,8 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -116,8 +115,7 @@ class Decision(NamedTuple):
 
 def enabled() -> bool:
     """Whether a run asks the model at all: on unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def target_languages() -> tuple[languages.Language, ...]:

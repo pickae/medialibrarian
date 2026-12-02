@@ -35,7 +35,7 @@ import unicodedata
 from typing import NamedTuple
 
 from medialib import helpers
-from medialib.lib import audiotracks
+from medialib.lib import audiotracks, enums
 
 __all__ = [
     "PROBE_COMMAND",
@@ -67,14 +67,11 @@ PROBE_COMMAND = ("pipx", "run", helpers.path_of("commentary_probe.py"))
 PROBE_WINDOWS = (0.25, 0.5, 0.75)
 PROBE_SECONDS = 60
 
-# The two signals, and the floor under the first. Measured on real discs: a
-# commentary was speech 0.87-0.97 of the time where its film was 0.17-0.81, the
-# closest pair 0.94 against 0.81; every downmix, original mono and dub came
-# within 0.01 of its film. Of a commentary's words 0.62-1.00 were missing from
-# the film's transcript, of theirs 0.02-0.11.
-MIN_SPEECH = 0.6
-MIN_SPEECH_GAIN = 0.10
-MIN_NEW_WORDS = 0.5
+# The two signals, and the floor under the first: measured, and kept in enums
+# because the model's track-role check judges by them too.
+MIN_SPEECH = enums.COMMENTARY_MIN_SPEECH
+MIN_SPEECH_GAIN = enums.COMMENTARY_MIN_SPEECH_GAIN
+MIN_NEW_WORDS = enums.COMMENTARY_MIN_NEW_WORDS
 
 COMMENTARY = "commentary"
 NOT_COMMENTARY = "not"

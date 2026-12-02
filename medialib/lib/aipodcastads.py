@@ -36,9 +36,11 @@ from medialib.lib import (
     llmclient,
     llmroster,
     modelmeter,
+    mutagentags,
     podcastfeeds,
     runlog,
     safety,
+    settings,
     toolcapture,
     transcripttags,
 )
@@ -169,8 +171,7 @@ class AdSpan:
 
 def enabled() -> bool:
     """Whether podcast ad-read detection is enabled (on unless set off)."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def cut_enabled() -> bool:
@@ -392,63 +393,9 @@ def _windows(
     return [window for window in windows if window]
 
 
-_LRC_LINE = re.compile(r"^\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\](.*)$")
-_SRT_TIME = re.compile(
-    r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*"
-    r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"
-)
-_MARKUP = re.compile(r"<[^>]*>|\{\\[^}]*\}")
-
-
-def _parse_lrc(text: str) -> list[aichapters.Cue]:
-    timed: list[tuple[int, str]] = []
-    for line in text.replace("\r", "").split("\n"):
-        match = _LRC_LINE.match(line.strip())
-        if match and match.group(4).strip():
-            frac = (match.group(3) or "0").ljust(3, "0")[:3]
-            start = (int(match.group(1)) * 60 + int(match.group(2))) * 1000 + int(frac)
-            timed.append((start, match.group(4).strip()))
-    timed.sort()
-    return [
-        aichapters.Cue(
-            start,
-            timed[index + 1][0] if index + 1 < len(timed) else start + 5000,
-            words,
-        )
-        for index, (start, words) in enumerate(timed)
-    ]
-
-
-def _parse_srt(text: str) -> list[aichapters.Cue]:
-    cues: list[aichapters.Cue] = []
-    lines = text.replace("\r", "").split("\n")
-    at = 0
-    while at < len(lines):
-        match = _SRT_TIME.search(lines[at])
-        at += 1
-        if not match:
-            continue
-        g = match.groups()
-        start = ((int(g[0] or 0) * 60 + int(g[1])) * 60 + int(g[2])) * 1000 + int(
-            g[3].ljust(3, "0")[:3]
-        )
-        end = ((int(g[4] or 0) * 60 + int(g[5])) * 60 + int(g[6])) * 1000 + int(
-            g[7].ljust(3, "0")[:3]
-        )
-        words = []
-        while at < len(lines) and lines[at].strip():
-            cleaned = _MARKUP.sub("", lines[at]).strip()
-            if cleaned:
-                words.append(cleaned)
-            at += 1
-        if words:
-            cues.append(aichapters.Cue(start, end, " ".join(words)))
-    return sorted(cues, key=lambda cue: cue.start)
-
-
 def _read_embedded_lyrics(media_path: str) -> list[aichapters.Cue]:
     lower = media_path.lower()
-    if not lower.endswith((".opus", ".flac", ".ogg", ".oga")):
+    if not lower.endswith(mutagentags.VORBIS_SUFFIXES):
         return []
     try:
         import mutagen
@@ -464,7 +411,7 @@ def _read_embedded_lyrics(media_path: str) -> list[aichapters.Cue]:
     if not values:
         return []
     text = values[0] if isinstance(values, list) else str(values)
-    return _parse_lrc(str(text))
+    return aichapters.cues_of(str(text), ".lrc")
 
 
 def _read_embedded_subtitles(media_path: str) -> list[aichapters.Cue]:
@@ -483,7 +430,7 @@ def _read_embedded_subtitles(media_path: str) -> list[aichapters.Cue]:
         return []
     if proc.returncode != 0 or not proc.stdout:
         return []
-    return _parse_srt(proc.stdout.decode("utf-8", "replace"))
+    return aichapters.cues_of(proc.stdout.decode("utf-8", "replace"), ".srt")
 
 
 def read_episode_transcript(media_path: str, source_path: str = "") -> list[aichapters.Cue]:

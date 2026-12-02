@@ -24,7 +24,6 @@ Every model decision is logged, and every request is counted with
 from __future__ import annotations
 
 import functools
-import os
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
@@ -37,6 +36,7 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    settings,
 )
 from medialib.lib.enums import shell_lower
 
@@ -85,10 +85,8 @@ UNSURE = "unsure"
 CONFIDENCES = ("low", "medium", "high")
 HIGH_CONFIDENCE = "high"
 
-# Mirrors subtitletracks.MIN_REFERENCE_CUES / MAX_REFERENCE_CUES without a
-# circular import.
-MIN_REFERENCE_CUES = 100
-MAX_REFERENCE_CUES = 5000
+MIN_REFERENCE_CUES = enums.MIN_REFERENCE_CUES
+MAX_REFERENCE_CUES = enums.MAX_REFERENCE_CUES
 
 # Margins around the deterministic thresholds where the heuristic is uncertain:
 # - subtitle cue ratio near FORCED_CUE_SHARE (0.25) or FULL_CUE_SHARE (0.60)
@@ -98,9 +96,9 @@ COUNT_MARGIN = 0.10
 SDH_BORDERLINE_LOW = 0.05
 SDH_BORDERLINE_HIGH = 0.16
 
-AUDIO_MIN_SPEECH = 0.60
-AUDIO_MIN_SPEECH_GAIN = 0.10
-AUDIO_MIN_NEW_WORDS = 0.50
+AUDIO_MIN_SPEECH = enums.COMMENTARY_MIN_SPEECH
+AUDIO_MIN_SPEECH_GAIN = enums.COMMENTARY_MIN_SPEECH_GAIN
+AUDIO_MIN_NEW_WORDS = enums.COMMENTARY_MIN_NEW_WORDS
 AUDIO_SPEECH_MARGIN = 0.05
 AUDIO_WORDS_MARGIN = 0.15
 
@@ -176,8 +174,7 @@ class Verdict:
 def enabled() -> bool:
     """Whether borderline track roles may be sent to a language model: on
     unless :data:`SWITCH_VARIABLE` says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def _clean_name(name: str) -> str:

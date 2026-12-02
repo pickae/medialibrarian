@@ -133,11 +133,6 @@ OPT_LONG = ("h:help i:ignore-folder-covers l:min-length m:min-megapixels "
 # found with fewer is not written: 500x500 and up is kept.
 DEFAULT_MIN_MEGAPIXELS = 0.25
 
-# What the found image is recompressed to before it is embedded: the figures
-# convert-audio embeds a track's cover with.
-COVER_THRESHOLD = 500000
-COVER_QUALITY = 75
-
 # The words an image's name holds when it is a folder's cover - the converters'
 # own cover-name words, the back cover and the inlay left out.
 COVER_WORDS = ("cover", "folder", "front", "albumart")
@@ -184,13 +179,6 @@ _EPISODE_DATE = re.compile(
 # turned into a JPEG first.
 _KEPT_IMAGE_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png"}
 
-_AUDIO_SUFFIXES = frozenset(
-    "." + shell_lower(e)
-    for e in (*enums.AUDIO_EXTENSIONS, *enums.LOSSLESS_AUDIO_EXTENSIONS))
-_IMAGE_SUFFIXES = frozenset(
-    "." + shell_lower(e)
-    for e in (*enums.IMAGE_EXTENSIONS, *enums.COVER_IMAGE_EXTENSIONS))
-
 # The prefix of a file written before it takes the output name, so an
 # interrupted run never leaves a half-written file under it.
 PARTIAL_PREFIX = ".find-covers."
@@ -229,7 +217,7 @@ def audio_files(root: str) -> list[str]:
         for name in sorted(names, key=version_key):
             path = os.path.join(parent, name)
             if (name.startswith(".") or os.path.islink(path)
-                    or _suffix(name) not in _AUDIO_SUFFIXES):
+                    or _suffix(name) not in onlinecover.AUDIO_SUFFIXES):
                 continue
             found.append(os.path.relpath(path, root))
     return found
@@ -251,7 +239,7 @@ def _images(folder: str) -> list[str]:
         names = sorted(os.listdir(folder), key=version_key)
     except OSError:
         return []
-    return [name for name in names if _suffix(name) in _IMAGE_SUFFIXES]
+    return [name for name in names if _suffix(name) in onlinecover.IMAGE_SUFFIXES]
 
 
 def _cover_named(stem: str) -> bool:
@@ -443,7 +431,7 @@ def is_book(source: str) -> bool:
         names = os.listdir(folder)
     except OSError:
         return False
-    return sum(1 for n in names if _suffix(n) in _AUDIO_SUFFIXES
+    return sum(1 for n in names if _suffix(n) in onlinecover.AUDIO_SUFFIXES
                and os.path.isfile(os.path.join(folder, n))) == 1
 
 
@@ -614,8 +602,8 @@ class Run:
                 continue
             path = os.path.join(folder, name)
             suffix = _suffix(name)
-            if suffix in _IMAGE_SUFFIXES or (
-                    suffix in _AUDIO_SUFFIXES and os.path.isfile(path)
+            if suffix in onlinecover.IMAGE_SUFFIXES or (
+                    suffix in onlinecover.AUDIO_SUFFIXES and os.path.isfile(path)
                     and onlinecover.has_embedded_cover(path)):
                 return path
         return ""
@@ -891,8 +879,8 @@ class Run:
         shutil.copy2(source, partial)
         cover = os.path.join(scratch, "cover.jpg")
         if thumbnails.embed_cover_file(
-                relative, partial, found, cover, COVER_THRESHOLD,
-                COVER_QUALITY, self.resolution,
+                relative, partial, found, cover, thumbnails.COVER_THRESHOLD,
+                thumbnails.COVER_QUALITY, self.resolution,
                 origin="an online search") != 0:
             os.remove(partial)
             runlog.warn("%s: the cover found could not be embedded" % relative)

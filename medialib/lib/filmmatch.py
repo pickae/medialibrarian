@@ -56,7 +56,7 @@ from typing import NamedTuple
 from medialib.lib import titlematch
 from medialib.lib.tmdbidentify import NEAR_YEARS
 
-__all__ = ["Film", "FilmIndex", "Found"]
+__all__ = ["Film", "FilmIndex", "Found", "different_ids", "year_gap"]
 
 
 class Film(NamedTuple):
@@ -98,14 +98,14 @@ class Found(NamedTuple):
         return self.film is not None
 
 
-def _year_gap(one: str, other: str) -> int | None:
+def year_gap(one: str, other: str) -> int | None:
     """How many years apart two films are, or None when either has no year."""
     if not (one.isdigit() and other.isdigit()):
         return None
     return abs(int(one) - int(other))
 
 
-def _different_ids(one: Film, other: Film) -> bool:
+def different_ids(one: Film, other: Film) -> bool:
     """Whether both films carry an id of one scheme and it is not the same -
     which makes them two films however alike their titles are."""
     return any(mine and theirs and mine != theirs
@@ -208,8 +208,8 @@ class FilmIndex:
         mine = _titles(film)
         meeting = {index for key in _keys(mine)
                    for index in self._by_key.get(key, ())
-                   if not _different_ids(film, self.films[index])}
-        gaps = {index: _year_gap(film.year, self.films[index].year)
+                   if not different_ids(film, self.films[index])}
+        gaps = {index: year_gap(film.year, self.films[index].year)
                 for index in meeting}
         folds = _folds(mine)
         for how, wanted in (
@@ -266,7 +266,7 @@ class FilmIndex:
                 found.update(self._by_fold.get((script, edge), ()))
         return {index for index in found
                 if self.films[index].year == film.year
-                and not _different_ids(film, self.films[index])}
+                and not different_ids(film, self.films[index])}
 
     def _misspelt(self, film: Film) -> set:
         """The films from ``film``'s own year a slip of the hand away.
@@ -285,7 +285,7 @@ class FilmIndex:
             near = {index for length in range(len(one.fold) - 1, len(one.fold) + 2)
                     for index in self._by_length.get((film.year, length), ())}
             for index in near:
-                if index not in found and not _different_ids(film, self.films[index]) \
+                if index not in found and not different_ids(film, self.films[index]) \
                         and any(one.latin == theirs.latin
                                 and titlematch.one_slip_apart(one.fold, theirs.fold)
                                 for theirs in self._titles[index]):

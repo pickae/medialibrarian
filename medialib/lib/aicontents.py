@@ -23,7 +23,6 @@ for the run's total.
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Callable, Sequence
 
@@ -36,8 +35,8 @@ from medialib.lib import (
     modelmeter,
     onlinecover,
     runlog,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "says_nothing", "numbered",
            "prompt", "titles", "renamed", "book_titles"]
@@ -106,8 +105,7 @@ _detail = runlog.detail
 
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def says_nothing(name: str) -> bool:

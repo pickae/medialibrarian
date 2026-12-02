@@ -17,7 +17,7 @@ import sys
 import tempfile
 import zlib
 
-from medialib.lib import filmrecord, runlog, toolcapture
+from medialib.lib import filmrecord, runlog, safety, toolcapture
 
 _INT = re.compile(r"^[0-9]+$")
 _FPS = re.compile(r"^[0-9]+([.][0-9]+)?$")
@@ -320,13 +320,6 @@ def _nonempty(path):
         return False
 
 
-def _unlink(path):
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
 def _reason(*streams):
     """The captured bytes with their trailing newlines stripped, "<no
     output>" when there was none to capture."""
@@ -352,7 +345,7 @@ def convert_to_profile81(movie, out, log=runlog.log, pipe=_subprocess_pipe):
         second_stdout=subprocess.DEVNULL, capture_stderr=True)
     if _pipeline_status(first, second) == 0 and _nonempty(out):
         return 0
-    _unlink(out)
+    safety.remove_quietly(out)
     log("  WARNING: Dolby Vision conversion failed, keeping profile 7: " + movie)
     log("    reason: " + _reason(first_err, second_err))
     return 1
@@ -374,7 +367,7 @@ def extract_video_stream(movie, out, log=runlog.log, run=_subprocess_run):
                stderr=subprocess.STDOUT)
     if proc.returncode == 0 and _nonempty(out):
         return 0
-    _unlink(out)
+    safety.remove_quietly(out)
     log("  WARNING: could not copy the video stream out, leaving the false "
         "Dolby Vision claim: " + movie)
     toolcapture.keep(getattr(proc, "args", ["ffmpeg"]), proc.returncode,

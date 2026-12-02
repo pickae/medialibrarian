@@ -29,8 +29,8 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -99,10 +99,8 @@ _detail = runlog.detail
 def enabled() -> bool:
     """Whether a run asks the model when deterministic language detection
     disagrees or cannot answer: on unless :data:`SWITCH_VARIABLE` says off."""
-    import os
 
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def cap_sample(text: str, max_chars: int = MAX_SAMPLE_CHARS,

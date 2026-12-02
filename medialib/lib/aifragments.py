@@ -35,8 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from medialib import commands
-from medialib.lib import llmclient, llmroster, modelmeter, runlog
-from medialib.lib.enums import shell_lower
+from medialib.lib import llmclient, llmroster, modelmeter, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -182,8 +181,7 @@ class ProposalResult:
 
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def _heading_text(line: str) -> str:

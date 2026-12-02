@@ -54,8 +54,9 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    safety,
+    settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -144,8 +145,7 @@ class Verdict:
 
 def enabled() -> bool:
     """Whether a run asks a vision model about e-book images: on unless off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def matches_junk_name(path: str, junk_substrings: Sequence[str]) -> bool:
@@ -327,13 +327,6 @@ def _is_direct_picture(path: str) -> bool:
             or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"))
 
 
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
 def _for_looking(path: str, dest: str) -> str:
     """``path`` as a JPEG no larger than :data:`LOOK_GEOMETRY`, which every
     vision API accepts (including rasterising SVG or shrinking huge scans),
@@ -372,7 +365,7 @@ def classify_image(path: str, relative_path: str, bound: llmclient.Llm, *,
                               spans=spans)
         finally:
             if picture != path:
-                _remove(picture)
+                safety.remove_quietly(picture)
 
 
 def classify_images(images: Sequence[tuple[str, str, bool]],
@@ -409,7 +402,7 @@ def classify_images(images: Sequence[tuple[str, str, bool]],
             for (path, _relative, _matched), picture in zip(
                     images[:len(pictures)], pictures, strict=True):
                 if picture != path:
-                    _remove(picture)
+                    safety.remove_quietly(picture)
 
 
 def _size(path: str) -> int | None:

@@ -26,7 +26,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 
-from medialib.lib import mutagentags, runlog, toolcapture
+from medialib.lib import mutagentags, runlog, safety, toolcapture
 from medialib.lib.census import three_decimals
 from medialib.lib.cleannamescollectively import clean_names_collectively
 from medialib.lib.cleannamesindividually import clean_names_individually
@@ -90,14 +90,6 @@ def _run(argv: Sequence[str], may_fail: bool = False) -> toolcapture.ToolRun:
 
 
 _log = runlog.log
-
-
-def _remove_quiet(path: str) -> None:
-    """A quiet removal: gone or never there, and both are a success."""
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _stem_of(name: str) -> str:
@@ -545,17 +537,17 @@ def attach_mp4_chapters(src: str, target: str, tmp_dir: str,
     only metadata.
     """
     staged = os.path.join(tmp_dir, "chapters" + os.path.splitext(target)[1])
-    _remove_quiet(staged)
+    safety.remove_quietly(staged)
     try:
         run(["ffmpeg", "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-y",
              "-i", target, "-i", src, "-map", "0:a:0", "-map_chapters", "1",
              "-c", "copy", staged])
     except OSError:
-        _remove_quiet(staged)
+        safety.remove_quietly(staged)
         return 1
     if not os.path.isfile(staged) or os.path.getsize(staged) <= 0:
-        _remove_quiet(staged)
+        safety.remove_quietly(staged)
         return 1
     return _move_over(staged, target)
 
@@ -567,7 +559,7 @@ def _move_over(src: str, dst: str) -> int:
         shutil.move(src, dst)
         return 0
     except OSError:
-        _remove_quiet(src)
+        safety.remove_quietly(src)
         return 1
 
 def duration_ms(path: str) -> int:
@@ -588,7 +580,6 @@ def chapter_count(path: str,
 # The containers that keep their chapters where a tool can rewrite them without
 # copying the file: Vorbis comments, written by mutagen, and Matroska's chapter
 # element, written by mkvpropedit.
-_VORBIS_SUFFIXES = (".opus", ".flac", ".ogg", ".oga")
 MATROSKA_SUFFIXES = (".mkv", ".mka", ".mk3d", ".webm")
 
 # How far a chapter start read back may sit from the row it was written from:
@@ -664,42 +655,42 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
     with open(rows, "w", encoding="utf-8") as handle:
         handle.write("\n".join(chapter_lines) + "\n")
     lower = target.lower()
-    if lower.endswith(_VORBIS_SUFFIXES):
+    if lower.endswith(mutagentags.VORBIS_SUFFIXES):
         status = mutagentags.embed_chapters(target, rows, book_title or "",
                                             force=True)
-        _remove_quiet(rows)
+        safety.remove_quietly(rows)
         return status
     if lower.endswith(MATROSKA_SUFFIXES):
         title = ["--edit", "info", "--set", f"title={book_title}"] \
             if book_title is not None else []
         run(["mkvpropedit", "--quiet", target, "--chapters", rows, *title])
-        _remove_quiet(rows)
+        safety.remove_quietly(rows)
         return 0 if carries_chapters(target, chapter_lines, probe) else 1
-    _remove_quiet(rows)
+    safety.remove_quietly(rows)
     duration = duration_ms(target)
     metadata_file = os.path.join(tmp_dir, "generated.ffmetadata")
     with open(metadata_file, "w", encoding="utf-8") as handle:
         handle.write(ffmetadata_chapters(chapter_lines, book_title or "",
                                          duration))
     staged = os.path.join(tmp_dir, "generated" + os.path.splitext(target)[1])
-    _remove_quiet(staged)
+    safety.remove_quietly(staged)
     book = book_title is not None
     result = run(["ffmpeg", "-nostdin", "-hide_banner",
                   *toolcapture.ffmpeg_loglevel(), "-y", "-i", target,
                   "-i", metadata_file, "-map", "0:a" if book else "0",
                   "-map_metadata", "1" if book else "0", "-map_chapters", "1",
                   "-c", "copy", staged])
-    _remove_quiet(metadata_file)
+    safety.remove_quietly(metadata_file)
     if getattr(result, "returncode", 0) != 0 or not os.path.isfile(staged) \
             or os.path.getsize(staged) <= 0 \
             or abs(duration_ms(staged) - duration) > _COPY_DURATION_TOLERANCE_MS:
-        _remove_quiet(staged)
+        safety.remove_quietly(staged)
         return 1
     if not carries_chapters(staged, chapter_lines, probe):
         # A whole copy holding no chapters at all is a container without a
         # place for them, as against one that kept some of them wrong.
         cannot = chapter_lines and not _flat_entries(probe(staged))
-        _remove_quiet(staged)
+        safety.remove_quietly(staged)
         return CANNOT_HOLD if cannot else 1
     return _move_over(staged, target)
 

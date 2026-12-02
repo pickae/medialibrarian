@@ -1491,7 +1491,7 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
         # run's summary is written by the code below, and a handler that exited
         # would take "Downloaded N file(s)" and the blocked-provider warnings
         # with it.
-        _trap_record_only()
+        safety.record_interrupts()
         runlog.settle_flock()
 
         counters = Counters(status_dir)
@@ -1534,20 +1534,6 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
         return _report(state, ingest, started, feed_count)
     finally:
         ramscratch.run_exit_cleanup()
-
-
-def _trap_record_only() -> None:
-    """Record an interrupt for the whole run and carry on to the summary."""
-    import signal
-
-    def handler(_number, _frame):
-        safety.request_abort()
-
-    for number in safety.interrupt_signals():
-        try:
-            signal.signal(number, handler)
-        except (OSError, ValueError):
-            pass
 
 
 def _lane_worker(state, lane_tables, tables, profiles, jobs_of) -> None:

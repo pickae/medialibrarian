@@ -18,7 +18,7 @@ import os
 import re
 import subprocess
 
-from medialib.lib import dolbyvision, runlog, toolcapture
+from medialib.lib import dolbyvision, runlog, safety, toolcapture
 
 # What ffprobe calls the side data an HDR10+ frame carries.
 SIDE_DATA_TYPE = "SMPTE2094-40"
@@ -64,7 +64,7 @@ def extract_metadata(movie, out, log=runlog.log, pipe=dolbyvision._subprocess_pi
     if dolbyvision._pipeline_status(first, second) == 0 \
             and metadata_frames(out) > 0:
         return 0
-    dolbyvision._unlink(out)
+    safety.remove_quietly(out)
     log("    reason: " + dolbyvision._reason(first_err, second_err))
     return 1
 
@@ -114,7 +114,7 @@ def inject_metadata(video, metadata, out, fps, scratch, log=runlog.log,
 
     def failed(reason):
         for path in (raw, injected, out):
-            dolbyvision._unlink(path)
+            safety.remove_quietly(path)
         log("    reason: " + reason)
         return 1
 
@@ -137,7 +137,7 @@ def inject_metadata(video, metadata, out, fps, scratch, log=runlog.log,
     # hdr10plus_tool reads its input by name: it refuses a pipe.
     done = ran(["hdr10plus_tool", "inject", "-i", raw, "-j", metadata,
                 "-o", injected])
-    dolbyvision._unlink(raw)
+    safety.remove_quietly(raw)
     said = (done.stdout or b"") + (done.stderr or b"")
     mismatch = _MISMATCH.search(said)
     if mismatch:
@@ -149,7 +149,7 @@ def inject_metadata(video, metadata, out, fps, scratch, log=runlog.log,
 
     done = ran(["mkvmerge", "--quiet", "-o", out, "--default-duration",
                 "0:%sfps" % fps, injected])
-    dolbyvision._unlink(injected)
+    safety.remove_quietly(injected)
     # mkvmerge exits 1 for warnings, with the file written.
     if not toolcapture.warnings_at_most(done.returncode) \
             or not dolbyvision._nonempty(out):

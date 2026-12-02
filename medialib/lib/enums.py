@@ -22,6 +22,11 @@ __all__ = [
     "FORCED_CUE_SHARE",
     "FULL_CUE_SHARE",
     "IMAGE_PACKETS_PER_CUE",
+    "MIN_REFERENCE_CUES",
+    "MAX_REFERENCE_CUES",
+    "COMMENTARY_MIN_SPEECH",
+    "COMMENTARY_MIN_SPEECH_GAIN",
+    "COMMENTARY_MIN_NEW_WORDS",
     "AUDIO_ROLES",
     "BRACKET_OPEN",
     "BRACKET_CLOSE",
@@ -214,6 +219,24 @@ FULL_CUE_SHARE = 0.60
 # count of lines: a Blu-ray's takes each line off the screen with an empty
 # packet of its own, a DVD's says how long it stays in the one packet.
 IMAGE_PACKETS_PER_CUE = {"s_hdmv/pgs": 2, "s_vobsub": 1, "s_dvbsub": 1}
+
+# The fewest cues a subtitle needs to stand for a film's whole dialogue: one
+# with fewer says too little to measure another track against. And the most:
+# the longest dialogue of a long film is some 3500 lines, and a picture subtitle
+# counted at several times that redraws its lines packet by packet, which says
+# nothing of how many lines it has.
+MIN_REFERENCE_CUES = 100
+MAX_REFERENCE_CUES = 5000
+
+# What makes an audio track a commentary when it is listened to beside its
+# film: the two signals, and the floor under the first. Measured on real discs:
+# a commentary was speech 0.87-0.97 of the time where its film was 0.17-0.81,
+# the closest pair 0.94 against 0.81; every downmix, original mono and dub came
+# within 0.01 of its film. Of a commentary's words 0.62-1.00 were missing from
+# the film's transcript, of theirs 0.02-0.11.
+COMMENTARY_MIN_SPEECH = 0.6
+COMMENTARY_MIN_SPEECH_GAIN = 0.10
+COMMENTARY_MIN_NEW_WORDS = 0.5
 
 # --- the roles an audio track plays -------------------------------------------
 # What an audio track is FOR, the way SUBTITLE_ROLES above says it of a

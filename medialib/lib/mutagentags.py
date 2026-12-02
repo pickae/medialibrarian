@@ -34,7 +34,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 
-__all__ = ["BOOK_TAG_FIELDS", "CLASSICAL_TAG_FIELDS", "COVER_SUFFIXES",
+__all__ = ["BOOK_TAG_FIELDS", "CLASSICAL_TAG_FIELDS", "COVER_SUFFIXES", "VORBIS_SUFFIXES",
            "MP4_SUFFIXES", "MUSIC_TAG_FIELDS", "embed_chapters", "embed_cover",
            "fill_book_tags", "has_tag", "read_book_tags", "set_tag"]
 
@@ -45,10 +45,10 @@ __all__ = ["BOOK_TAG_FIELDS", "CLASSICAL_TAG_FIELDS", "COVER_SUFFIXES",
 # other half.
 MP4_SUFFIXES = (".m4a", ".m4b", ".mp4")
 
-_VORBIS_SUFFIXES = (".opus", ".flac", ".ogg", ".oga")
+VORBIS_SUFFIXES = (".opus", ".flac", ".ogg", ".oga")
 MP3_SUFFIXES = (".mp3", ".mpga")
 # What :func:`embed_cover` can put a cover in.
-COVER_SUFFIXES = (*MP4_SUFFIXES, *_VORBIS_SUFFIXES, *MP3_SUFFIXES)
+COVER_SUFFIXES = (*MP4_SUFFIXES, *VORBIS_SUFFIXES, *MP3_SUFFIXES)
 
 # The canonical audiobook tag fields :func:`read_book_tags` and
 # :func:`fill_book_tags` know how to read and write across Vorbis, MP4 and MP3.
@@ -321,7 +321,7 @@ def read_book_tags(audio: str,
     an unreadable or unsupported file."""
     lower = audio.lower()
     try:
-        if lower.endswith(_VORBIS_SUFFIXES):
+        if lower.endswith(VORBIS_SUFFIXES):
             handle = _open(audio)
             return {field: value for field in fields
                     if (value := _vorbis_read_field(
@@ -358,7 +358,7 @@ def fill_book_tags(audio: str, tags: Mapping[str, str],
     lower = audio.lower()
     added: list[str] = []
     try:
-        if lower.endswith(_VORBIS_SUFFIXES):
+        if lower.endswith(VORBIS_SUFFIXES):
             handle = _open(audio)
             for field in fields:
                 value = str(tags.get(field) or "").strip()

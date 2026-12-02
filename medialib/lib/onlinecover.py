@@ -58,11 +58,14 @@ from medialib.lib import (
     politepacing,
     runcontext,
     runlog,
+    settings,
     titlematch,
 )
 from medialib.lib.enums import lower_extension_of, shell_lower
 
 __all__ = [
+    "AUDIO_SUFFIXES",
+    "IMAGE_SUFFIXES",
     "CONTENTS",
     "MATCHES",
     "PROVIDERS",
@@ -221,8 +224,7 @@ def read_table(path: str) -> list[Row]:
 
 def enabled() -> bool:
     """Whether a run looks online at all: unless the setting says off."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 # --- what the audio is ------------------------------------------------------------
@@ -1201,10 +1203,10 @@ def providers_for(content: str) -> list[str]:
 
 # --- convert-audio -----------------------------------------------------------------------
 
-_IMAGE_SUFFIXES = frozenset(
+IMAGE_SUFFIXES = frozenset(
     "." + shell_lower(e)
     for e in (*enums.IMAGE_EXTENSIONS, *enums.COVER_IMAGE_EXTENSIONS))
-_AUDIO_SUFFIXES = frozenset(
+AUDIO_SUFFIXES = frozenset(
     "." + shell_lower(e)
     for e in (*enums.AUDIO_EXTENSIONS, *enums.LOSSLESS_AUDIO_EXTENSIONS))
 
@@ -1228,7 +1230,7 @@ def _siblings_mostly_covered(folder: str, track: str,
         names = []
     others = [os.path.join(folder, n) for n in names
               if n != os.path.basename(track)
-              and "." + lower_extension_of(n) in _AUDIO_SUFFIXES
+              and "." + lower_extension_of(n) in AUDIO_SUFFIXES
               and os.path.isfile(os.path.join(folder, n))][:MAX_SIBLINGS_PROBED]
     answer = not others or 2 * sum(1 for o in others if has_cover(o)) > len(others)
     with _FOLDERS_LOCK:
@@ -1258,7 +1260,7 @@ def track_wants_search(source: str, seconds: float,
         names = os.listdir(folder)
     except OSError:
         return False
-    if any("." + lower_extension_of(n) in _IMAGE_SUFFIXES for n in names):
+    if any("." + lower_extension_of(n) in IMAGE_SUFFIXES for n in names):
         return False
     return _siblings_mostly_covered(folder, source, has_cover)
 

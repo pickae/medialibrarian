@@ -14,7 +14,6 @@ import shutil
 
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_chapters as chapterwork
-from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
     formatting,
@@ -105,7 +104,7 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
         settings.upscale_stack, settings.upscale_script, values, encode),
         label, tool="vspipe | ffmpeg")
     if status != 0:
-        probes._remove(out)
+        safety.remove_quietly(out)
     return status
 
 

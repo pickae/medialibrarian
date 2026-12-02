@@ -45,7 +45,6 @@ time, as a batch of one always is.
 from __future__ import annotations
 
 import difflib
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -56,10 +55,10 @@ from medialib.lib import (
     modelmeter,
     plexserver,
     runlog,
+    settings,
     titlematch,
 )
-from medialib.lib.enums import shell_lower
-from medialib.lib.filmmatch import Film, FilmIndex, Found
+from medialib.lib.filmmatch import Film, FilmIndex, Found, different_ids, year_gap
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -169,20 +168,7 @@ class Suggestion:
 
 def enabled() -> bool:
     """Whether a run asks a model for Letterboxd match suggestions at all."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
-
-
-def _year_gap(one: str, other: str) -> int | None:
-    if not (one.isdigit() and other.isdigit()):
-        return None
-    return abs(int(one) - int(other))
-
-
-def _different_ids(one: Film, other: Film) -> bool:
-    return any(mine and theirs and mine != theirs
-               for mine, theirs in ((one.tmdb, other.tmdb),
-                                    (one.imdb, other.imdb)))
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def _film_identity(film: Film) -> tuple[str, str, str, str]:
@@ -239,9 +225,9 @@ def _title_similarity(one: Film, other: Film) -> float:
 def _candidate_rank(film: Film, candidate: Film) -> tuple[int, float, int, int, str, str] | None:
     """Sort key for how plausible ``candidate`` is for ``film``, or None when
     too distant to offer."""
-    if _different_ids(film, candidate):
+    if different_ids(film, candidate):
         return None
-    gap = _year_gap(film.year, candidate.year)
+    gap = year_gap(film.year, candidate.year)
     sim = _title_similarity(film, candidate)
     plausible = (
         gap == 0

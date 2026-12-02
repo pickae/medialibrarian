@@ -354,7 +354,7 @@ def mark_ingested(movie: str) -> str:
                 pass
         return failure
     finally:
-        rules._remove(tag)
+        safety.remove_quietly(tag)
 
 
 def is_ingested(movie: str) -> bool:

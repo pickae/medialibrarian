@@ -34,6 +34,7 @@ from medialib.lib import (
     modelmeter,
     plexnames,
     runlog,
+    settings,
     tmdbidentify,
 )
 
@@ -58,7 +59,6 @@ MAX_OFFERS = 40
 MAX_NOTES = 80
 MAX_REASON_CHARS = 240
 
-_OFF_VALUES = frozenset(("off", "0", "no", "false"))
 _CONFIDENCES = frozenset(("high", "medium", "low"))
 _IMDB_TOKEN = re.compile(r"^(?:imdb[-:])?(tt\d+)$", re.IGNORECASE)
 _TMDB_TOKEN = re.compile(r"^(?:tmdb[-:])?(\d+)$", re.IGNORECASE)
@@ -105,7 +105,7 @@ class Verdict(NamedTuple):
 def mode() -> str:
     """``on``, ``suggest`` or ``off`` from :data:`SWITCH_VARIABLE`."""
     value = os.environ.get(SWITCH_VARIABLE, "on").strip().lower()
-    if value in _OFF_VALUES:
+    if value in settings.OFF_VALUES:
         return "off"
     if value == "suggest":
         return "suggest"

@@ -40,7 +40,6 @@ from medialib.lib import (
     runlog,
     settings,
 )
-from medialib.lib.enums import shell_lower
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -128,8 +127,7 @@ class Verdict:
 
 def enabled() -> bool:
     """Whether a run asks a vision model about borderline PDFs."""
-    value = shell_lower(os.environ.get(SWITCH_VARIABLE, "on").strip())
-    return value not in ("off", "0", "no", "false")
+    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def cache_path() -> str:

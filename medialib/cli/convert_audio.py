@@ -201,8 +201,6 @@ MONO_BITRATE = MONO_BITRATES[DEFAULT_CODEC]
 # gives a value it stands for both, so the run has one cut-off, not a pair.
 THRESHOLD = 90000
 MONO_THRESHOLD = 50000
-COVER_THRESHOLD = 500000
-COVER_QUALITY = 75
 
 # The encode queue's buffer, in multiples of the worker pool. It is also the
 # size of the naive seed the queue starts on, because the seed exists to carry
@@ -248,12 +246,7 @@ def _walk(input_dir: str, only=()):
 
 
 def _probe(argv: list) -> str:
-    try:
-        done = subprocess.run(argv, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    return done.stdout.decode("utf-8", "surrogateescape").strip()
+    return toolcapture.stdout_of(argv).strip()
 
 
 def resolve_bitrate(bitrate: int, mono: bool, codec: str = "opus") -> int:
@@ -1403,8 +1396,8 @@ class Run:
             cover_target = copied
 
         if cover_target:
-            thumbnails.apply_cover(relative, cover_target, COVER_THRESHOLD,
-                                   COVER_QUALITY, self.cover_resolution,
+            thumbnails.apply_cover(relative, cover_target, thumbnails.COVER_THRESHOLD,
+                                   thumbnails.COVER_QUALITY, self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
                                    out, self.script_dir,
                                    origin=cover_origin,
@@ -1499,8 +1492,8 @@ class Run:
         if status != 0 or not tmp_dir:
             return
         try:
-            thumbnails.apply_cover(relative, None, COVER_THRESHOLD,
-                                   COVER_QUALITY, self.cover_resolution,
+            thumbnails.apply_cover(relative, None, thumbnails.COVER_THRESHOLD,
+                                   thumbnails.COVER_QUALITY, self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
                                    existing, self.script_dir,
                                    out_track=self.out_relative(relative))
@@ -1579,8 +1572,8 @@ class Run:
                 # A split file is never adaptive, so the run's own -m is
                 # what decides its channels: no mono passed.
                 self._online_cover(relative, source, tmp_dir)
-            thumbnails.apply_cover(relative, stage, COVER_THRESHOLD,
-                                   COVER_QUALITY, self.cover_resolution,
+            thumbnails.apply_cover(relative, stage, thumbnails.COVER_THRESHOLD,
+                                   thumbnails.COVER_QUALITY, self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
                                    stage, self.script_dir,
                                    origin=cover_origin,
@@ -1638,7 +1631,7 @@ def _flatten_edit_list(path: str) -> None:
             return
         except OSError:
             pass
-    _remove(staged)
+    safety.remove_quietly(staged)
 
 
 def _non_empty(path: str) -> bool:
@@ -1727,7 +1720,7 @@ class Planner:
         # The shared seek copies have served every window probe; that RAM goes
         # back before the chunk jobs, which need only the gathered midpoints.
         for track in candidates:
-            _remove(segments.plan_file_for(state.plan_root, track)
+            safety.remove_quietly(segments.plan_file_for(state.plan_root, track)
                     + ".seek.mka")
         for track in candidates:
             self.write_chunk_jobs_for(track)
@@ -1804,7 +1797,7 @@ class Planner:
                 # A candidate is longer than the threshold so this should not
                 # happen, but a file that would not split stays whole.
                 _write_jobs(base, [track])
-                _remove(base + ".meta")
+                safety.remove_quietly(base + ".meta")
                 continue
             planned.append((track, base, duration, count, float(fields[1]),
                             float(fields[2])))
@@ -1893,7 +1886,7 @@ class Planner:
         runlog.detail("    No seekable copy of %s (%s), so its silence is "
                       "found in the source itself"
                       % (track, done.failure or "it came out empty"))
-        _remove(copy)
+        safety.remove_quietly(copy)
 
     def write_chunk_jobs_for(self, track: str) -> None:
         """One candidate's gathered midpoints turned into its chunk jobs.
@@ -1989,13 +1982,6 @@ def _write_jobs(base: str, tokens: list) -> None:
               errors="surrogateescape") as handle:
         for token in tokens:
             handle.write(token + "\0")
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
 
 
 def _records(path: str) -> list:

@@ -45,7 +45,7 @@ from medialib.lib.errorlog import redact
 
 __all__ = ["ToolOutput", "ToolRun", "causes", "ffmpeg_loglevel", "finished",
            "from_log", "pick", "redact", "replay_text", "report_failure",
-           "report_notable", "run", "watched"]
+           "report_notable", "run", "stdout_of", "watched"]
 
 # What is kept of one run: its first lines, then the last ones.
 HEAD_LINES = 200
@@ -611,3 +611,14 @@ def _write_block(out, text: str, lock_file: str = "") -> None:
     else:
         out.write(text)
         out.flush()
+
+
+def stdout_of(argv: list) -> str:
+    """What a probe printed, nothing kept of what it said on stderr: the answer
+    to a question such as ffprobe's, and "" when the tool cannot be run."""
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return ""
+    return done.stdout.decode("utf-8", "surrogateescape")

@@ -35,7 +35,7 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from medialib.lib import settings
+from medialib.lib import av1gpu, settings
 
 __all__ = [
     "GPU_PRESETS",
@@ -55,7 +55,7 @@ __all__ = [
 ]
 
 # av1gpu's presets, slowest first.
-GPU_PRESETS = ("slow", "base", "fast", "faster", "turbo", "turbo2", "turbo3")
+GPU_PRESETS = av1gpu.PRESETS
 
 # What every size is reported against: convert-images' default -s.
 REFERENCE_SPEED = 5

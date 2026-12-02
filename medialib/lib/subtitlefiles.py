@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from medialib import helpers
 from medialib.lib import (
     aisubtitleads,
+    cuetimes,
     diskturn,
     donelog,
     episodes,
@@ -393,9 +394,7 @@ def _reference_cues(film: str, stream: dict) -> list:
 
 
 def _srt_time(seconds: float) -> str:
-    millis = int(round(seconds * 1000))
-    return "%02d:%02d:%02d,%03d" % (millis // 3600000, millis // 60000 % 60,
-                                    millis // 1000 % 60, millis % 1000)
+    return cuetimes.srt_stamp(int(round(seconds * 1000)))
 
 
 class TimingReference:
@@ -725,13 +724,6 @@ def _first_tries(file: str, codes: list, imdb: str,
     return answers
 
 
-def _discard(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass
-
-
 def _clean(srt: str, language_code: str, log: Callable[[str], None]) -> int:
     """:func:`subtitleads.clean` with what it says put under the language."""
     return subtitleads.clean(srt, language_code,
@@ -972,7 +964,7 @@ def _download_missing(movie: str, providers: tuple,
         # save, say - is one nobody tested: it goes, and the language is tried
         # on its own as if the call had never been made.
         if code not in firsts:
-            _discard(_sidecar(movie, code))
+            safety.remove_quietly(_sidecar(movie, code))
     # The first tries saved are converted and cleaned of adverts together,
     # so a language model asks about them in one request.
     saved = [(_sidecar(movie, code), code) for code in missing

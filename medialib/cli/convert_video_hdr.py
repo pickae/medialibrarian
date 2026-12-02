@@ -16,7 +16,7 @@ import subprocess
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_source as videosource
-from medialib.lib import codecs, ramscratch, toolcapture
+from medialib.lib import codecs, ramscratch, safety, toolcapture
 from medialib.lib.runlog import log
 
 # --- the Dolby Vision preparation ---------------------------------------------
@@ -108,7 +108,7 @@ def normalise_dolby_vision(relative: str, settings, output_dir: str) -> tuple:
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     # The converted stream has served its purpose the moment it is inside the
     # Matroska; free it before the encode starts rather than holding both.
-    probes._remove(hevc)
+    safety.remove_quietly(hevc)
     if not toolcapture.warnings_at_most(done.returncode):
         log("Dolby Vision: the profile 8.1 stream could not be muxed (%s), "
             "encoding the source as plain HDR10 instead: %s"
@@ -259,7 +259,7 @@ def prepare_hdr10plus(relative: str, source: str, directory: str, settings,
             "HDR10 only: %s" % relative)
         return ""
     if reframed and hdr10plus.metadata_windows(metadata) > 1:
-        probes._remove(metadata)
+        safety.remove_quietly(metadata)
         log("HDR10+: the metadata places processing windows in the frame it "
             "was graded in, and this encode is cropped or scaled - keeping "
             "HDR10 only: %s" % relative)
@@ -318,7 +318,7 @@ def restore_hdr10plus(relative: str, directory: str, metadata: str,
             shutil.move(injected, staged)
             os.replace(staged, video)
         except OSError as error:
-            probes._remove(staged)
+            safety.remove_quietly(staged)
             reason = "the rewritten video could not replace the encode (%s)" \
                 % error
     ramscratch.release_exit_cleanup([scratch])
