@@ -78,6 +78,7 @@ from medialib.lib import (
     llmtraits,
     modelserver,
     runcontext,
+    settings,
     tmdbclient,
     tooldeps,
 )
@@ -159,20 +160,22 @@ _SHARED_SPACE = ipaddress.ip_network("100.64.0.0/10")
 THOROUGH_EFFORT = "medium"
 DEFAULT_ANTHROPIC_EFFORT = "medium"
 
-# How many web searches one Claude request may make, when it may search.
-MAX_SEARCHES = 5
+# The setting for how many web searches one Claude request may make, when it
+# may search.
+MAX_SEARCHES_VARIABLE = "llmMaxSearches"
 
 # How many times a Claude request whose searching ran past the API's own turn
 # limit is resumed before what it has is taken.
 MAX_CONTINUATIONS = 3
 
-# How long one request may take. Long, because a local model reading a whole
-# podcast transcript spends minutes on the prompt before the first word.
-REQUEST_SECONDS = 900
+# The setting for how long one request may take. Long by default, because a
+# local model reading a whole podcast transcript spends minutes on the prompt
+# before the first word.
+REQUEST_SECONDS_VARIABLE = "llmRequestSeconds"
 
-# How many times a request that got no usable answer is sent again, and how
-# long to wait before each, doubling.
-RETRIES = 2
+# The setting for how many times a request that got no usable answer is sent
+# again, and how long to wait before each, doubling.
+RETRIES_VARIABLE = "llmRetries"
 RETRY_WAIT_SECONDS = 5
 # The longest one wait for a local server's full queue to drain.
 QUEUE_WAIT_SECONDS = 60
@@ -287,13 +290,25 @@ def _seconds_left() -> float | None:
     return None if until is None else until - time.monotonic()
 
 
+def request_seconds() -> int:
+    """How long one request may take at most: :data:`REQUEST_SECONDS_VARIABLE`."""
+    return int(settings.number(REQUEST_SECONDS_VARIABLE, least=1.0))
+
+
+def retry_count() -> int:
+    """How many times a request that got no usable answer is sent again:
+    :data:`RETRIES_VARIABLE`."""
+    return int(settings.number(RETRIES_VARIABLE))
+
+
 def _request_seconds() -> int:
-    """How long the next request may take: :data:`REQUEST_SECONDS`, or what
+    """How long the next request may take: :func:`request_seconds`, or what
     is left of the :func:`time_limit` where that is less."""
+    most = request_seconds()
     left = _seconds_left()
     if left is None:
-        return REQUEST_SECONDS
-    return max(1, min(REQUEST_SECONDS, int(left)))
+        return most
+    return max(1, min(most, int(left)))
 
 
 def _out_of_time(what: str = "") -> OutOfTimeError:
@@ -594,7 +609,7 @@ class Llm:
         if images and self.harness:
             raise LlmError("pictures are not sent through %s" % self.harness.program)
         pictures = [_picture(path) for path in images]
-        tries = RETRIES if retries is None else retries
+        tries = retry_count() if retries is None else retries
         last = ""
         attempt = waited = 0
         waited_now = False
@@ -1241,7 +1256,8 @@ def _ask_anthropic(
     request: dict = {}
     if llm.search:
         request["tools"] = [{"type": "web_search_20260209", "name": "web_search",
-                             "max_uses": MAX_SEARCHES}]
+                             "max_uses": int(settings.number(
+                                 MAX_SEARCHES_VARIABLE, least=1.0))}]
     content: str | list = prompt
     if pictures:
         content = _image_parts(

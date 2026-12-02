@@ -265,7 +265,7 @@ class TestTheRequest:
         curl["rc"] = 28
         with pytest.raises(llmclient.LlmError, match="refused"):
             llmclient.from_environment(_LOCAL).ask("s", "u")
-        assert len(calls) == llmclient.RETRIES + 1
+        assert len(calls) == llmclient.retry_count() + 1
 
     def _counted(self, monkeypatch) -> list:
         calls: list = []
@@ -342,7 +342,7 @@ class TestTheRequest:
         with pytest.raises(llmclient.LlmError, match="429"):
             llmclient.Llm(api="openai", url="https://api.example.com/v1",
                           model="m", local=False).ask("s", "u")
-        assert len(calls) == llmclient.RETRIES + 1
+        assert len(calls) == llmclient.retry_count() + 1
 
     def test_a_request_is_given_what_is_left_of_the_time_limit(self, curl):
         with llmclient.time_limit(42):
@@ -350,7 +350,7 @@ class TestTheRequest:
         assert "max-time = 4" in curl["config"]
         assert "max-time = 41" in curl["config"] or "max-time = 42" in curl["config"]
         llmclient.from_environment(_LOCAL).ask("s", "u")
-        assert "max-time = %d" % llmclient.REQUEST_SECONDS in curl["config"]
+        assert "max-time = %d" % llmclient.request_seconds() in curl["config"]
 
     def test_nothing_is_sent_once_the_time_limit_is_spent(
             self, curl, monkeypatch):
@@ -386,7 +386,7 @@ class TestTimeLimit:
     def test_zero_is_no_limit(self):
         with llmclient.time_limit(0):
             assert llmclient._deadline() is None
-            assert llmclient._request_seconds() == llmclient.REQUEST_SECONDS
+            assert llmclient._request_seconds() == llmclient.request_seconds()
 
 
 @pytest.mark.skipif(not llmclient._CAN_LOCK, reason="no fcntl on this platform")

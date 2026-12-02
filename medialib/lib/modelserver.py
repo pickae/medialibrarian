@@ -61,7 +61,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 
-from medialib.lib import runcontext
+from medialib.lib import runcontext, settings
 
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
            "held_for_run", "OWNER_VARIABLE", "loaded_models", "unload",
@@ -71,8 +71,9 @@ __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
 # handed to the workers and the commands it starts.
 OWNER_VARIABLE = "MODEL_SERVER_OWNER"
 
-# How long a server started here has to answer, and how often it is asked.
-START_TIMEOUT = 300
+# The setting for how long a server started here has to answer, in seconds,
+# and how often it is asked.
+START_SECONDS_VARIABLE = "llmServerStartSeconds"
 _POLL = 2.0
 # How long a stopped server has to exit before it is killed.
 _STOP_GRACE = 30
@@ -210,7 +211,7 @@ class Server:
             self._timer.start()
 
     def _await(self, owner: int, until: float | None) -> bool:
-        deadline = time.monotonic() + START_TIMEOUT
+        deadline = time.monotonic() + settings.number(START_SECONDS_VARIABLE)
         if until is not None:
             deadline = min(deadline, until)
         while True:
@@ -269,7 +270,7 @@ class Server:
         return self._wait(log)
 
     def _wait(self, log: Callable[[str], None]) -> bool:
-        deadline = time.monotonic() + START_TIMEOUT
+        deadline = time.monotonic() + settings.number(START_SECONDS_VARIABLE)
         while time.monotonic() < deadline:
             if self._process is None or self._process.poll() is not None:
                 break

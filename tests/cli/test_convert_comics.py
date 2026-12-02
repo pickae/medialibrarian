@@ -873,7 +873,7 @@ class TestARefusedBookStopsAtTheUnpack:
 
 class TestTheInputReader:
     """One thread reads the archives whole into RAM, in order, and runs no
-    further ahead of the unpacking than READ_AHEAD_BYTES."""
+    further ahead of the unpacking than comicsReadAheadBytes."""
 
     def _archives(self, tmp_path, count):
         sources = []
@@ -899,7 +899,7 @@ class TestTheInputReader:
         reader.stop()
 
     def test_it_waits_for_room_past_the_budget(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(cc, "READ_AHEAD_BYTES", 250)
+        monkeypatch.setenv("comicsReadAheadBytes", "250")
         sources, read = self._archives(tmp_path, 5)
         reader = cc._Reader(sources, str(read))
         reader.take(2)

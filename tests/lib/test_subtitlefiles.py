@@ -703,7 +703,7 @@ class TestDownloadSrt:
         have_calls, tree = self._setup(
             w, tree, pipx_write=" ".join(["Movie.en.srt"] * 8),
             ffprobe="subrip",
-            ffsubsync_rc=" ".join(["1"] * 2 * subtitlefiles.TRIES_PER_LANGUAGE))
+            ffsubsync_rc=" ".join(["1"] * 2 * subtitlefiles.tries_per_language()))
         w.say("pipx", "1\n")
         logs = []
         subtitlefiles.download_srt("Movie.mkv", "en", subtitlefiles.PROVIDERS,
@@ -711,7 +711,7 @@ class TestDownloadSrt:
         assert [asked[0] for asked in self._providers_asked(have_calls)] == [
             "opensubtitles", "opensubtitles", "opensubtitlescom",
             "opensubtitlescom", "subdl"]
-        assert len(logs) == subtitlefiles.TRIES_PER_LANGUAGE
+        assert len(logs) == subtitlefiles.tries_per_language()
         assert not (tree / "Movie.en.srt").exists()
 
     def test_a_language_the_film_already_has_asks_no_one_else(self, w,

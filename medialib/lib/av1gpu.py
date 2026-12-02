@@ -55,7 +55,7 @@ import re
 import shutil
 import subprocess
 
-from medialib.lib import errorlog, runlog, safety, toolcapture, tooldeps
+from medialib.lib import errorlog, runlog, safety, settings, toolcapture, tooldeps
 
 __all__ = [
     "PRESETS",
@@ -178,9 +178,10 @@ SMALL_PRESET = "base"
 # Bigger GPU batches (GP_ENCODE_MP=96) add 16 % on 2x2 tiles, nothing on 4x4.
 # av1gpu's --preset resets the tiling, so this has to come after it.
 #
-# The value is tuned for a 170-SM card (the RTX 5090); a smaller one has fewer
-# chains to fill. Should av1gpu come to pick its tiles by GPU itself, this goes.
-TILES = "2,2,2"
+# The default is tuned for a 170-SM card (the RTX 5090); a smaller one has
+# fewer chains to fill, so it is a setting. Should av1gpu come to pick its
+# tiles by GPU itself, this goes.
+TILES_VARIABLE = "imageGpuTiles"
 PRESETS = ("slow", "base", "fast", "faster", "turbo", "turbo2", "turbo3")
 
 
@@ -385,7 +386,8 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
     environment.setdefault(DECODE_THREADS_VARIABLE, str(DECODE_THREADS))
     argv = [encoder, "--batch", listing, "--outdir", outputs,
             "--quality", str(quality), "--preset", preset,
-            "--small-preset", small_preset(preset), "--tiles", TILES,
+            "--small-preset", small_preset(preset),
+            "--tiles", settings.value(TILES_VARIABLE),
             "--yuv", chroma, "--depth", str(depth),
             "--max-mp", MAX_MEGAPIXELS, "--max-input-mp", MAX_MEGAPIXELS,
             *extra]

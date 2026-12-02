@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import difflib
 import functools
+import math
 import os
 import shlex
 import stat
@@ -45,7 +46,8 @@ from medialib.lib.enums import shell_lower
 
 __all__ = ["Setting", "SETTINGS", "INTERNAL", "SettingsError", "config_home",
            "cache_home", "settings_file", "shipped", "value", "load",
-           "read_file", "shell_value", "page", "OFF_VALUES", "switched_on"]
+           "read_file", "shell_value", "page", "OFF_VALUES", "switched_on",
+           "number"]
 
 # Where a run is told to look instead, for the suite - which must never read
 # the settings of the machine it runs on - and for anyone keeping two.
@@ -80,6 +82,15 @@ _SCRATCH = ("concat-audio", "content-census", "content-census-bi", "convert-and-
             "convert-audio", "convert-comics", "convert-images", "convert-video",
             "find-covers", "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
             "ingest-series", "read-library", "transcribe-audio", "ytdlp")
+
+# Every command that transcribes speech with whisper, itself or through a
+# transcribe-audio it starts.
+_WHISPER = ("convert-and-concat", "convert-audio", "convert-video",
+            "generate-chapters", "ingest-movies", "ingest-series",
+            "transcribe-audio", "ytdlp")
+# Every command that runs convert-audio, itself or as a step of its own.
+_CONVERT_AUDIO = ("convert-and-concat", "convert-audio", "ingest-music",
+                  "read-library", "ytdlp")
 
 # Every command that asks a language model.
 _AI_CHAPTERS = ("concat-audio", "content-census", "convert-and-concat",
@@ -202,6 +213,14 @@ SETTINGS: tuple[Setting, ...] = (
             ("content-census", "content-census-bi"), "`ramScratchBase`"),
     Setting("comicsRamBase", "convert-comics' scratch, ahead of `ramScratchBase`",
             ("convert-comics",), "`ramScratchBase`"),
+    Setting("comicsReadAheadBytes", "How far, in bytes, convert-comics reads "
+            "its archives into RAM ahead of the unpacking - one archive is "
+            "always read, however large; less on a machine with little RAM",
+            ("convert-comics",)),
+    Setting("audioChunkDiskBytesPerSecond", "How fast, in bytes a second, "
+            "convert-audio takes the disk its input is on to read, in "
+            "weighing whether cutting its long files into chunks pays",
+            _CONVERT_AUDIO, tuning=True),
     Setting("musicRamBase", "ingest-music's scratch, ahead of `ramScratchBase`",
             ("ingest-music",), "`ramScratchBase`"),
     Setting("readLibraryRamBase", "read-library's scratch, ahead of `ramScratchBase`",
@@ -234,6 +253,16 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("imageGpuEncoder", "The GPU AVIF encoder (av1gpu) tried before "
             "ImageMagick, by name or path; empty to encode every image on the CPU",
             ("convert-comics", "convert-images"), "`av1gpu`"),
+    Setting("imageGpuTiles", "The tiling that GPU encoder is given, as its "
+            "`--tiles MIN_MP,COLS_LOG2,ROWS_LOG2`: the default fills a "
+            "170-SM card; a smaller card may encode faster with fewer tiles",
+            ("convert-comics", "convert-images")),
+    Setting("whisperBatchSlots", "The most thirty-second windows one whisper "
+            "run decodes at once on the GPU; past the default a large card "
+            "answers no faster while its memory goes on rising. A card with "
+            "less free memory is given fewer", _WHISPER),
+    Setting("whisperCpuBatchSlots", "The thirty-second windows one whisper "
+            "run decodes at once on the CPU", _WHISPER),
     Setting("upscaleHome", "The VapourSynth environment `convert-video -u` upscales "
             "with", ("convert-video",), "`~/vapoursynth`"),
     Setting("upscaleModel", "The upscaling model: a path, or a file name under "
@@ -433,6 +462,13 @@ SETTINGS: tuple[Setting, ...] = (
             "`https://chapterdb.plex.tv`", tuning=True),
     Setting("dvdCompareSite", "The disc database's address", ("ingest-movies",),
             "`http://www.dvdcompare.net/comparisons/`", tuning=True),
+    Setting("imdbListsMaxAgeDays", "How old, in days, ingest-movies' copy "
+            "of IMDb's title lists may get before it is fetched again, and "
+            "then only where IMDb's is newer", ("ingest-movies",)),
+    Setting("subtitleTriesPerLanguage", "How many downloaded subtitles are "
+            "tried for one language of a film, over every provider, before "
+            "it is given up on - each costs a sync against the whole film",
+            ("ingest-movies", "ingest-series")),
     Setting("viewerCdnBase", "Where the census page loads its pivot-table engine "
             "from; a local copy makes the page fetch nothing", ("content-census-bi",),
             "`https://cdn.jsdelivr.net/npm`"),
@@ -593,6 +629,34 @@ SETTINGS: tuple[Setting, ...] = (
             "`llmUrl`: localhost, a private or Tailscale address, or a "
             "name on the LAN", _AI_CHAPTERS,
             "2 for a local model; no limit for a hosted one"),
+    Setting("llmRequestSeconds", "How long, in seconds, one request to a "
+            "language model may take - a local model reading a long transcript "
+            "spends minutes before its first word; `llmItemSeconds` can cut it "
+            "shorter", _AI_CHAPTERS),
+    Setting("llmRetries", "How many times a request that got no usable answer "
+            "is sent again, waiting longer before each", _AI_CHAPTERS),
+    Setting("llmMaxSearches", "How many web searches one request to Claude "
+            "may make, where its task may search; each is paid for",
+            _AI_CHAPTERS),
+    Setting("llmServerStartSeconds", "How long, in seconds, a model server a "
+            "run starts itself (the roster's `serve`, docs/models.md) has to "
+            "answer before the run goes on without it", _AI_CHAPTERS),
+    # --- covers and images
+    Setting("coverRecompressBytes", "A cover embedded in a track larger than "
+            "this, in bytes, is recompressed to `coverJpegQuality`",
+            _CONVERT_AUDIO + ("find-covers",)),
+    Setting("coverJpegQuality", "The JPEG quality such a cover is "
+            "recompressed to", _CONVERT_AUDIO + ("find-covers",)),
+    Setting("bookImageRecompressBytes", "An e-book's image larger than this, "
+            "in bytes, is scaled down and recompressed to `bookImageQuality`; "
+            "a smaller one is left alone", ("ingest-books",)),
+    Setting("bookImageQuality", "The quality such an e-book image is "
+            "recompressed to", ("ingest-books",)),
+    Setting("musicCoverAvifBytes", "A cover image of an album at least this "
+            "large, in bytes, is converted to AVIF at `musicCoverAvifQuality`; "
+            "a smaller one is copied as it is", ("ingest-music",)),
+    Setting("musicCoverAvifQuality", "The AVIF quality such an album cover is "
+            "converted at", ("ingest-music",)),
     # --- comic PDFs
     Setting("comicPdfExtensions", "The file suffixes that may be comic PDFs, "
             "space-separated", ("content-census",), "pdf"),
@@ -770,6 +834,31 @@ def value(name: str) -> str:
     loaded into it - or else the shipped default, "" for one with neither.
     A blank value is no value, so the shipped default stands in for it."""
     return os.environ.get(name, "").strip() or shipped().get(name, "")
+
+
+# The settings already warned about for holding no number, each warned about
+# once a run rather than at every read.
+_NOT_NUMBERS: set[str] = set()
+
+
+def number(name: str, least: float = 0.0) -> float:
+    """A setting that is a number: its value, or the shipped default where
+    the one given is no finite number of at least ``least`` - which is said
+    once, so a typo is not run with in silence."""
+    text = value(name)
+    try:
+        found = float(text)
+    except ValueError:
+        found = math.nan
+    if math.isfinite(found) and found >= least:
+        return found
+    default = shipped()[name]
+    if name not in _NOT_NUMBERS:
+        _NOT_NUMBERS.add(name)
+        sys.stderr.write("==> WARNING: the %s setting is no number of %g or "
+                         "more: %r - %s is used instead\n"
+                         % (name, least, text, default))
+    return float(default)
 
 
 def read_file(path: str) -> dict[str, str]:

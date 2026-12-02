@@ -21,11 +21,15 @@ import re
 import subprocess
 
 from medialib import helpers
+from medialib.lib import settings
 
 __all__ = [
     "WHISPER_COMMAND",
     "WHISPER_JOBS",
-    "WHISPER_BATCH_SLOTS",
+    "BATCH_SLOTS_VARIABLE",
+    "CPU_BATCH_SLOTS_VARIABLE",
+    "batch_slots",
+    "cpu_batch_slots",
     "WHISPER_BATCH_MIN_SLOTS",
     "WHISPER_VRAM_SHARE",
     "WHISPER_GROUP_FILES",
@@ -56,16 +60,16 @@ WHISPER_JOBS = 2
 # is kept busy with more PROCESSES of this width, not with wider ones.
 WHISPER_CPU_THREADS = 4
 
-# The batch slots of a CPU run. Batching the thirty-second windows through one
-# pass beats the unbatched path on the CPU too (about 1.8x with a full set of
-# processes, 3x for one), and a few slots get all of it: 4 measured at least
-# as fast as 8 or 16.
-WHISPER_CPU_BATCH_SLOTS = 4
+# The setting for the batch slots of a CPU run. Batching the thirty-second
+# windows through one pass beats the unbatched path on the CPU too (about 1.8x
+# with a full set of processes, 3x for one), and a few slots get all of it: 4
+# measured at least as fast as 8 or 16.
+CPU_BATCH_SLOTS_VARIABLE = "whisperCpuBatchSlots"
 
-# The most batch slots one GPU run is given. Sixteen: past it the card stops
-# answering faster while the memory goes on rising, so the slots above it are
-# spent and not earned.
-WHISPER_BATCH_SLOTS = 16
+# The setting for the most batch slots one GPU run is given. Sixteen by
+# default: past it the card measured stops answering faster while the memory
+# goes on rising, so the slots above it are spent and not earned.
+BATCH_SLOTS_VARIABLE = "whisperBatchSlots"
 
 # The fewest slots worth batching for. A run this narrow still transcribes
 # several times faster than an unbatched one, so the floor is low; below it the
@@ -202,6 +206,18 @@ def _nvidia_smi(args) -> str:
     return proc.stdout.decode("utf-8", "replace")
 
 
+def batch_slots() -> int:
+    """The most batch slots one GPU run is given
+    (:data:`BATCH_SLOTS_VARIABLE`), never under the narrowest batched run."""
+    return max(WHISPER_BATCH_MIN_SLOTS,
+               int(settings.number(BATCH_SLOTS_VARIABLE, least=1.0)))
+
+
+def cpu_batch_slots() -> int:
+    """The batch slots of a CPU run (:data:`CPU_BATCH_SLOTS_VARIABLE`)."""
+    return int(settings.number(CPU_BATCH_SLOTS_VARIABLE, least=1.0))
+
+
 def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int) -> tuple:
     """How many runs at once, and how many batch slots each, this card affords.
 
@@ -229,16 +245,17 @@ def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int) -> tuple:
     if per_slot <= 0:
         return (0, 0)
     usable = free * WHISPER_VRAM_SHARE // 100
-    worthwhile = max(WHISPER_BATCH_SLOTS // 2, WHISPER_BATCH_MIN_SLOTS)
+    most = batch_slots()
+    worthwhile = max(most // 2, WHISPER_BATCH_MIN_SLOTS)
     for jobs in range(WHISPER_JOBS, 1, -1):
         slots = (usable // jobs - fixed) // per_slot
-        if slots >= WHISPER_BATCH_SLOTS:
-            return (jobs, WHISPER_BATCH_SLOTS)
+        if slots >= most:
+            return (jobs, most)
         if slots >= worthwhile:
             return (jobs, slots)
     slots = (usable - fixed) // per_slot
-    if slots >= WHISPER_BATCH_SLOTS:
-        return (1, WHISPER_BATCH_SLOTS)
+    if slots >= most:
+        return (1, most)
     if slots >= WHISPER_BATCH_MIN_SLOTS:
         return (1, slots)
     return (0, 0)
@@ -269,7 +286,7 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
     # The CPU is filled with whole runs of that width: as many as the logical
     # cores hold, so a 32-thread host runs 8 and a 4-thread one runs 1.
     jobs = max(count // WHISPER_CPU_THREADS, 1)
-    slots = WHISPER_CPU_BATCH_SLOTS
+    slots = cpu_batch_slots()
 
     listing = _nvidia_smi(["-L"])
     gpu_present = any(line.startswith("GPU") for line in listing.splitlines())

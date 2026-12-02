@@ -91,9 +91,15 @@ OPT_LONG = "h:help d:discard-extras c:clean-structure k:keep t:text z:zpaq"
 
 # Images larger than this are downscaled to at most the tier's geometry; smaller
 # ones are left alone. An illustration inside an epub is read on a reader, not on
-# a monitor, which is what the table's default tier is for.
-FILE_SIZE_LIMIT = 500000
-IMAGE_QUALITY = 75
+# a monitor, which is what the table's default tier is for. The size, in bytes,
+# and the quality they are recompressed to are settings.
+FILE_SIZE_LIMIT_VARIABLE = "bookImageRecompressBytes"
+IMAGE_QUALITY_VARIABLE = "bookImageQuality"
+
+
+def file_size_limit() -> int:
+    """The size, in bytes, from which an e-book's image is downscaled."""
+    return int(settings.number(FILE_SIZE_LIMIT_VARIABLE))
 
 # Case-insensitive name substrings that mark a throwaway image (teasers, "back
 # matter" adverts) to delete during cleaning.
@@ -203,11 +209,12 @@ def resize_image(path: str, geometry: str,
         return
     if verdict_of is None:
         verdict_of = imagebitrate.image_adequacy
-    if size >= FILE_SIZE_LIMIT and not adequacy.is_starved(verdict_of(path)):
+    if size >= file_size_limit() and not adequacy.is_starved(verdict_of(path)):
         done = run(
             imagemagick.convert_argv(
                 [imagecodecs.coder_prefixed(path),
-                 "-quality", str(IMAGE_QUALITY),
+                 "-quality", "%d" % settings.number(IMAGE_QUALITY_VARIABLE,
+                                                    least=1.0),
                  "-resize", geometry + ">", temporary]),
             stderr=subprocess.DEVNULL)
         if getattr(done, "returncode", 1) != 0:
