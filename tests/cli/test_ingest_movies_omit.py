@@ -159,7 +159,8 @@ class TestTheOmittedPhase:
     """What an omitted phase costs: it is not done, and it is said so at
     its place, the way a phase skipped for want of its tool is."""
 
-    def _ingested(self, monkeypatch, omit=frozenset(), subtitle_work=True):
+    def _ingested(self, monkeypatch, omit=frozenset(), subtitle_work=True,
+                  before=None):
         """One ingest with every phase stubbed out, reporting which phases
         ran and what the run said of the ones it did not."""
         seen = []
@@ -206,6 +207,8 @@ class TestTheOmittedPhase:
         monkeypatch.setattr(
             run, "log",
             lambda *a, **k: lines.append(" ".join(str(x) for x in a)))
+        if before is not None:
+            before(monkeypatch)
         state = run.Run(script_dir="", ram_root="", skips=None,
                         fragments_file="",
                         whisper={"jobs": 1},
@@ -213,6 +216,8 @@ class TestTheOmittedPhase:
                         long_names=tmdblookup.LongNames(),
                         unfixed_movies=[], omit_phases=omit)
         run._ingest(state, "/x", subtitle_work, "x")
+        if before is not None:
+            state.film_tags.tags()
         return seen, lines, lane_calls, research_calls
 
     def test_without_the_flag_every_phase_is_done(self, monkeypatch):
@@ -296,6 +301,32 @@ class TestTheOmittedPhase:
         assert "tag" not in seen
         assert "tagging movies with IMDb ids (Plex/Jellyfin naming) - " \
             "OMITTED (-o tagging)" in " ".join(lines)
+
+    def test_the_tagging_is_handed_the_imdb_lists(self, monkeypatch):
+        """The full ingest asks the local IMDb lists too, as -t does: they
+        are what matches a folder with a letter wrong in its title, which
+        TMDb's search answers nothing for."""
+        prepared = []
+        handed = []
+        monkeypatch.setattr(
+            run.imdbdata, "prepare",
+            lambda where, _log: prepared.append(where) or "/i/imdb.duckdb")
+        def tag(*_a, imdb="", dry_run=False, **_k):
+            handed.append((dry_run, imdb))
+            return 0
+
+        def with_imdb(monkeypatch_):
+            monkeypatch_.setenv("tmdbApiKey", "k")
+            monkeypatch_.setattr(run, "_has_tool",
+                                 lambda name: name == "curl")
+            monkeypatch_.setattr(run.tmdblookup, "tag_plex_ids", tag)
+            monkeypatch_.setattr(lanes.tmdblookup, "tag_plex_ids", tag)
+
+        self._ingested(monkeypatch, omit=frozenset({"plex"}),
+                       before=with_imdb)
+        assert prepared == ["data/imdb"]
+        assert (False, "/i/imdb.duckdb") in handed
+        assert (True, "/i/imdb.duckdb") in handed
 
     def test_a_bare_flag_leaves_out_every_phase(self, monkeypatch):
         seen, lines, lane_calls, _research = self._ingested(

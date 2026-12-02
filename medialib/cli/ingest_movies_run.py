@@ -57,6 +57,7 @@ from medialib.lib import (
     filmrecord,
     fixedpoint,
     gputurn,
+    imdbdata,
     keepparts,
     languages,
     modelmeter,
@@ -130,6 +131,10 @@ class Run:
     # names them: what the remux reads a film's original language off. Read
     # with a default too: a Run made for one phase has none.
     film_tags: lanes.FilmTags | None
+    # The local IMDb lists' database (imdbdata.prepare), or "": what both the
+    # dry run behind film_tags and the tagging ask for a title TMDb's search
+    # cannot reach, a misspelt one above all. Read with a default too.
+    imdb: str
     # What each film takes from its copy in the Plex library, looked up while
     # the run does its first phases. Read with a default too.
     carry: carryphase.LibraryCarry | None
@@ -2698,7 +2703,11 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # Which film each folder is, asked once for the subtitle lane, the remux
     # and the carry-over from the Plex library: the remux keeps the language
     # TMDb says the film was made in. Asked as soon as the names have settled.
-    state.film_tags = lanes.FilmTags(root, getattr(state, "film_year_meter", ""))
+    state.imdb = (imdbdata.prepare(imdbdata.directory(state.script_dir), log)
+                  if os.environ.get("tmdbApiKey") and _has_tool("curl")
+                  else "")
+    state.film_tags = lanes.FilmTags(root, getattr(state, "film_year_meter", ""),
+                                     state.imdb)
     if os.environ.get("tmdbApiKey"):
         state.film_tags.start()
     # The library's copies looked up and measured against from now on, while
@@ -2818,6 +2827,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                                 near_misses=tag_near_misses,
                                 long_names=state.long_names,
                                 model_meter=id_meter,
+                                imdb=getattr(state, "imdb", ""),
                                 meter_file=getattr(state, "film_year_meter", ""))
         proposal_reasons.extend(ailistproposals.reasons_from_tagging(
             unmatched=tag_unmatched,

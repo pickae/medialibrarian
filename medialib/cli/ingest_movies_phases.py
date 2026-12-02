@@ -193,10 +193,6 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
             + (", and %d row(s) still blank" % len(blank) if blank else ""))
 
     long_names = tmdblookup.LongNames()
-    # This pass and not the full ingest: it is the one run over a library
-    # someone is sitting in front of, where the films TMDb cannot name are
-    # the whole point of running it - and the copy is most of a gigabyte to
-    # fetch the first time.
     imdb = imdbdata.prepare(imdbdata.directory(script_dir), log)
     log("Phase: tagging movies with IMDb ids (Plex/Jellyfin naming)"
         + ("" if write else " - DRY RUN, nothing will be renamed"))
