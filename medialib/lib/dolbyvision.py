@@ -301,7 +301,8 @@ def stream_has_rpu(path, pipe=_subprocess_pipe, tmpdir=None):
             ["ffmpeg", "-loglevel", "error", "-nostats", "-i", path,
              "-map", "0:v:0", "-c", "copy", "-frames:v", "48",
              "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", "-"],
-            ["dovi_tool", "extract-rpu", "-", "-o", probe])
+            ["dovi_tool", "extract-rpu", "-", "-o", probe],
+            second_stdout=subprocess.DEVNULL, capture_stderr=True)
         return _pipeline_status(first, second) == 0
     finally:
         try:
