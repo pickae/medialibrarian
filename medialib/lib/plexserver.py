@@ -183,6 +183,18 @@ class Server:
                 for directory in self._ask("/library/sections").iter("Directory")
                 if directory.get("type") == "show"]
 
+    def rescan(self, folder: str) -> None:
+        """The library holding ``folder`` asked to scan that folder again."""
+        for directory in self._ask("/library/sections").iter("Directory"):
+            locations = [location.get("path", "")
+                         for location in directory.iter("Location")]
+            if any(folder == place or folder.startswith(place.rstrip("/") + "/")
+                   for place in locations if place):
+                self._ask("/library/sections/%s/refresh"
+                          % directory.get("key", ""), [("path", folder)])
+                return
+        raise PlexError("no library holds %s" % folder)
+
     def episode_copies(self) -> list[mediaserver.EpisodeCopy]:
         """Every version of every episode in the show libraries: the shows
         read once for their ids, then the episodes (type 4) with the season
