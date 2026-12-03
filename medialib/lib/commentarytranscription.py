@@ -549,6 +549,177 @@ def _mkv_entries(top: str) -> list[str]:
                 and not entry.name.lower().endswith("mkv"))]
 
 
+def _collect_orphans(file: str, names, comments, types, orphans: list) -> None:
+    """Append stale numbered commentary transcripts for ``file`` to ``orphans``."""
+    dir_name = os.path.dirname(file)
+    movie_base = os.path.basename(_strip_last_ext(file))
+    start = movie_base + " "
+    commentary_numbers = {
+        i - 1 for i in range(1, len(comments) + 1)
+        if "audio" in types[i - 1] and (
+            comments[i - 1] == "true"
+            or languages.is_commentary_name(names[i - 1]))}
+    try:
+        entries = os.listdir(dir_name)
+    except OSError:
+        return
+    for entry in entries:
+        if not (entry.startswith(start)
+                and entry.endswith((".srt", ".opus"))):
+            continue
+        tail = _STALE_TAIL.match(entry[len(start):])
+        if not tail or int(tail.group(1)) in commentary_numbers:
+            continue
+        orphans.append(os.path.join(dir_name, entry))
+
+
+def _extract_commentary_audio(file: str, stream_index: int, mka: str,
+                              track_log) -> bool:
+    """Copy audio stream ``stream_index`` of ``file`` into ``mka`` under
+    :func:`diskturn.turn`. Cleans up partial output on failure."""
+    os.makedirs(os.path.dirname(mka), exist_ok=True)
+    try:
+        with diskturn.turn(file):
+            made = toolcapture.watched(
+                ["ffmpeg", "-y", "-loglevel", "error", "-nostats",
+                 "-i", file, "-vn",
+                 "-map", "0:a:{}".format(stream_index),
+                 "-acodec", "copy", mka],
+                label=os.path.basename(file),
+                skipped="the commentary track could not be extracted",
+                stdin=subprocess.DEVNULL)
+        made_ok = made.returncode == 0
+    except OSError:
+        made_ok = False
+    if not made_ok:
+        track_log("WARNING: the extract failed - skipped")
+        if os.path.exists(mka):
+            os.remove(mka)
+    return made_ok
+
+
+def _plan_commentary_jobs(base: str, mka: str, spec: str, code: str,
+                          track_log) -> list[tuple[str, int]]:
+    """Build ``(record, size)`` queue items for one extracted commentary."""
+    job_task: list[str] = []
+    job_lang: list[str] = []
+    job_srt: list[str] = []
+    if code == "en":
+        job_task.append("transcribe")
+        job_lang.append(spec)
+        job_srt.append(base + ".en.srt")
+    else:
+        if code:
+            job_task.append("transcribe")
+            job_lang.append(spec)
+            job_srt.append("{}.{}.srt".format(base, code))
+        job_task.append("translate")
+        job_lang.append(spec)
+        job_srt.append(base + ".en.srt")
+
+    size = _size_of(mka)
+    siblings = "\x1e".join(job_srt)
+    track_log("queued to " + " and ".join(
+        "transcribe ({})".format(job_lang[j])
+        if job_task[j] == "transcribe"
+        else "translate into English"
+        for j in range(len(job_srt))))
+    return [
+        ("\x1f".join([mka, job_srt[j], job_task[j], job_lang[j], siblings]),
+         size)
+        for j in range(len(job_srt))
+    ]
+
+
+def _prepare_film_commentaries(
+    index: int,
+    count: int,
+    file: str,
+    *,
+    directory: str,
+    read_track_info,
+    rename,
+    audio_stream_index,
+    ram_root: str,
+    whisper: dict,
+    log,
+    discard_existing,
+    same_commentary_name,
+    orphans,
+    unfixed,
+):
+    """Extract and yield transcription queue items for every commentary track
+    in a single film ``file``."""
+    log(runlog.film_header(index, count, ".", file))
+    if not (os.path.basename(file).endswith(".mkv")
+            or plexnames.is_video_name(os.path.basename(file))):
+        log("  WARNING: no dot before the extension in its name - "
+            "left untranscribed")
+        if unfixed is not None:
+            unfixed.append(file)
+        return
+
+    any_commentary = False
+    (names, _codecs, _channels, comments, types, langs) = read_track_info(file)
+    commentary_names = [
+        rename(_display_name(n).replace("/", "").replace("&", "and"))
+        for n, c, t in zip(names, comments, types, strict=True)
+        if "audio" in t and (c == "true" or languages.is_commentary_name(n))]
+
+    if orphans is not None:
+        _collect_orphans(file, names, comments, types, orphans)
+
+    real_dir = os.path.realpath(directory)
+    file_stem = _strip_last_ext(file)
+    for i in range(1, len(comments) + 1):
+        comment = comments[i - 1]
+        type_ = types[i - 1]
+        if "audio" not in type_:
+            continue
+        if comment != "true" and not languages.is_commentary_name(names[i - 1]):
+            continue
+        any_commentary = True
+
+        def track_log(line, track=i - 1):
+            log("  track {}: {}".format(track, line))
+
+        name = rename(_display_name(names[i - 1]).replace("/", "").replace("&", "and"))
+        prefix = commentary_prefix(file_stem, i - 1)
+        base = commentary_stem(file_stem, i - 1, name)
+        # Keep both halves - os.path.join would drop ram_root at an absolute path.
+        mka = "{}/{}/{}.mka".format(
+            ram_root, real_dir, base[2:] if base.startswith("./") else base)
+
+        existing = _has_existing_output(prefix)
+        if not existing and same_commentary_name is not None:
+            existing = _renumber_stale_transcripts(
+                file_stem, i - 1, name, commentary_names,
+                same_commentary_name, log)
+        if existing:
+            if discard_existing is None or not discard_existing(prefix, file):
+                track_log("already transcribed")
+                continue
+            track_log("transcript too small to be the real one - "
+                      "discarded, transcribing again")
+            _remove_sidecars(prefix)
+
+        track_log('extracting "{}"'.format(name))
+        if not _extract_commentary_audio(file, audio_stream_index(i, types),
+                                         mka, track_log):
+            continue
+
+        spec, code = commentary_language(name, langs[i - 1], mka,
+                                         ram_root, whisper, track_log)
+        if not spec:
+            track_log("WARNING: could not tell its language - taken as English")
+            spec, code = "en", "en"
+
+        yield from _plan_commentary_jobs(base, mka, spec, code, track_log)
+
+    if not any_commentary:
+        log("  no commentary track")
+
+
 def export_commentary(directory: str, read_track_info, is_bonus_folder,
                       rename, audio_stream_index, ram_root: str,
                       whisper: dict, log, drain_queue,
@@ -591,6 +762,7 @@ def export_commentary(directory: str, read_track_info, is_bonus_folder,
     Everything else is this run's own: the queue spans every movie and every
     language wanted, so the workers stay busy to the last record.
     """
+    prev_cwd = os.getcwd()
     try:
         os.chdir(directory)
     except OSError:
@@ -615,200 +787,27 @@ def export_commentary(directory: str, read_track_info, is_bonus_folder,
         found = sorted(films(), key=lambda file: file.split("/"))
         for index, file in enumerate(found, start=1):
             with console.about(os.path.abspath(file), lane):
-                yield from one_film(index, len(found), file)
+                yield from _prepare_film_commentaries(
+                    index, len(found), file,
+                    directory=directory, read_track_info=read_track_info,
+                    rename=rename, audio_stream_index=audio_stream_index,
+                    ram_root=ram_root, whisper=whisper, log=log,
+                    discard_existing=discard_existing,
+                    same_commentary_name=same_commentary_name,
+                    orphans=orphans, unfixed=unfixed)
             if film_queued is not None:
                 film_queued(os.path.abspath(file))
 
-    def one_film(index, count, file):
-            log(runlog.film_header(index, count, ".", file))
-            dir_name = os.path.dirname(file)
-            # A name that carries no dot before its extension has no stem to
-            # read the transcript's name from: built from the empty stem it
-            # would be written without a directory, in the library's root
-            # rather than the film's folder. The film is left untranscribed and
-            # handed over to be reported.
-            if not (os.path.basename(file).endswith(".mkv")
-                    or plexnames.is_video_name(os.path.basename(file))):
-                log("  WARNING: no dot before the extension in its name - "
-                    "left untranscribed")
-                if unfixed is not None:
-                    unfixed.append(file)
-                return
-            any_commentary = False
-            (names, _codecs, _channels, comments, types, langs) = \
-                read_track_info(file)
-            # What every commentary of the film is called, which is what says
-            # whether a name that lost its number still points at one of them
-            # and at no other.
-            commentary_names = [
-                rename(_display_name(n).replace("/", "").replace("&", "and"))
-                for n, c, t in zip(names, comments, types, strict=True)
-                if "audio" in t and (c == "true"
-                                     or languages.is_commentary_name(n))]
-            # A transcript that names a track number the film no longer numbers
-            # a commentary for is one the film has outlived: reported, not
-            # transcribed and not silently kept. The walk only asks when the
-            # run wants the list.
-            if orphans is not None:
-                movie_base = os.path.basename(_strip_last_ext(file))
-                start = movie_base + " "
-                commentary_numbers = {
-                    i - 1 for i in range(1, len(comments) + 1)
-                    if "audio" in types[i - 1] and (
-                        comments[i - 1] == "true"
-                        or languages.is_commentary_name(names[i - 1]))}
-                try:
-                    entries = os.listdir(dir_name)
-                except OSError:
-                    entries = []
-                for entry in entries:
-                    if not (entry.startswith(start)
-                            and entry.endswith((".srt", ".opus"))):
-                        continue
-                    tail = _STALE_TAIL.match(entry[len(start):])
-                    if not tail or int(tail.group(1)) in commentary_numbers:
-                        continue
-                    orphans.append(os.path.join(dir_name, entry))
-            for i in range(1, len(comments) + 1):
-                comment = comments[i - 1]
-                type_ = types[i - 1]
-
-                # only audio tracks that are identified as commentaries - by
-                # their flag or, for a file that only says it there, by their
-                # name.
-                if "audio" not in type_:
-                    continue
-                if comment != "true" and \
-                        not languages.is_commentary_name(names[i - 1]):
-                    continue
-                any_commentary = True
-
-                def track_log(line, track=i - 1):
-                    log("  track {}: {}".format(track, line))
-
-                # determine name of file to export; a nameless track is the
-                # rare one, and the "null" it carries would be spelled into
-                # the name as-is
-                name = _display_name(names[i - 1])
-                name = name.replace("/", "").replace("&", "and")
-                name = rename(name)
-                file_stem = _strip_last_ext(file)
-                prefix = commentary_prefix(file_stem, i - 1)
-                base = commentary_stem(file_stem, i - 1, name)
-                # the large temp audio extract goes to RAM, mirroring the
-                # absolute disk path so the outputs end up next to the movie.
-                # Both halves are kept - os.path.join would drop the first at
-                # an absolute part.
-                mka = "{}/{}/{}.mka".format(ram_root,
-                                            os.path.realpath(directory),
-                                            base[2:]
-                                            if base.startswith("./")
-                                            else base)
-
-                # Script resume: a track that already has ANY output is
-                # skipped before the extract. A transcript an older run
-                # numbered for a track that no longer stands there is
-                # renumbered to the track's own number first, so the check
-                # finds it rather than spending a second transcription on the
-                # same commentary.
-                existing = _has_existing_output(prefix)
-                if not existing and same_commentary_name is not None:
-                    existing = _renumber_stale_transcripts(
-                        file_stem, i - 1, name, commentary_names,
-                        same_commentary_name, log)
-                if existing:
-                    if (discard_existing is None
-                            or not discard_existing(prefix, file)):
-                        track_log("already transcribed")
-                        continue
-                    # The sidecar is too small to be this film's real
-                    # transcript - the one a run wrote before it could tell a
-                    # commentary's language, which forced a non-English
-                    # commentary through the English model. Discard it and
-                    # transcribe for real.
-                    track_log("transcript too small to be the real one - "
-                              "discarded, transcribing again")
-                    _remove_sidecars(prefix)
-
-                # mkvtools index the whole matroska while ffmpeg indexes each
-                # track type separately and from zero
-                track_log('extracting "{}"'.format(name))
-                os.makedirs(os.path.dirname(mka), exist_ok=True)
-                index = audio_stream_index(i, types)
-                # this ffmpeg's stderr is replayed under the warning, and
-                # kept in the error log
-                # a stream copy reads the film as fast as the disk gives it,
-                # so it waits for the disk's turn
-                try:
-                    with diskturn.turn(file):
-                        made = toolcapture.watched(
-                            ["ffmpeg", "-y", "-loglevel", "error", "-nostats",
-                             "-i", file, "-vn",
-                             "-map", "0:a:{}".format(index),
-                             "-acodec", "copy", mka],
-                            label=os.path.basename(file),
-                            skipped="the commentary track could not be "
-                                    "extracted",
-                            stdin=subprocess.DEVNULL)
-                    made_ok = made.returncode == 0
-                except OSError:
-                    # a missing ffmpeg is a failed extract
-                    made_ok = False
-                if not made_ok:
-                    track_log("WARNING: the extract failed - skipped")
-                    if os.path.exists(mka):
-                        os.remove(mka)
-                    continue
-
-                # what language it is in decides which subtitles are wanted
-                spec, code = commentary_language(name, langs[i - 1], mka,
-                                                 ram_root, whisper, track_log)
-                if not spec:
-                    # neither the file nor whisper could tell: English is both
-                    # the likeliest answer and what this script assumed before
-                    track_log("WARNING: could not tell its language - taken "
-                              "as English")
-                    spec, code = "en", "en"
-
-                # the three cases of the table at the top of this section
-                job_task = []
-                job_lang = []
-                job_srt = []
-                if code == "en":
-                    job_task.append("transcribe")
-                    job_lang.append(spec)
-                    job_srt.append(base + ".en.srt")
-                else:
-                    if code:
-                        job_task.append("transcribe")
-                        job_lang.append(spec)
-                        job_srt.append("{}.{}.srt".format(base, code))
-                    job_task.append("translate")
-                    job_lang.append(spec)
-                    job_srt.append(base + ".en.srt")
-
-                # the size the queue sorts on: the extract's bytes, and the
-                # transcription's length runs with them
-                size = _size_of(mka)
-                # the sibling list all runs of this extract share
-                siblings = "\x1e".join(job_srt)
-                track_log("queued to " + " and ".join(
-                    "transcribe ({})".format(job_lang[j])
-                    if job_task[j] == "transcribe"
-                    else "translate into English"
-                    for j in range(len(job_srt))))
-                for j in range(len(job_srt)):
-                    record = "\x1f".join([mka, job_srt[j], job_task[j],
-                                          job_lang[j], siblings])
-                    yield (record, size)
-            if not any_commentary:
-                log("  no commentary track")
-
-    drain_queue(prepare())
-
-    # Extracts whose transcription never finished are left behind by the
-    # workers, so sweep tmpfs clean here.
-    for dirpath, _dirnames, filenames in os.walk(ram_root):
-        for fn in filenames:
-            if fn.endswith(".mka"):
-                os.remove(os.path.join(dirpath, fn))
+    try:
+        drain_queue(prepare())
+    finally:
+        # Extracts whose transcription never finished are left behind by the
+        # workers, so sweep tmpfs clean here and restore the caller's cwd.
+        for dirpath, _dirnames, filenames in os.walk(ram_root):
+            for fn in filenames:
+                if fn.endswith(".mka"):
+                    os.remove(os.path.join(dirpath, fn))
+        try:
+            os.chdir(prev_cwd)
+        except OSError:
+            pass
