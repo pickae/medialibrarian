@@ -32,6 +32,7 @@ from medialib.lib import (
     plexcarry,
     plexcompare,
     plexnames,
+    subtiming,
 )
 
 __all__ = ["compare_roots", "folder_key", "timing_of", "transcripts_beside"]
@@ -323,7 +324,8 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             keeps_for(movie) if keeps_for is not None else lambda _audio: True,
             transcripts_beside(old.path), chapterdb.existing_chapters(old.path),
             keep_audio="audio" in keep_parts,
-            keep_tracks="tracks" in keep_parts)
+            keep_tracks="tracks" in keep_parts,
+            subtitle_timing=lambda: subtiming.timing_between(new, old))
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:

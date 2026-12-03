@@ -12,7 +12,7 @@ Concluded EARLY, so that each film is still written once:
 - Once the commentaries are flagged, it is SETTLED: each film's carry-over is
   worked out (:mod:`medialib.lib.plexcarry`), and what is a header edit is
   made then and there - the commentaries' names, so the transcription names
-  its transcripts after them, and the named chapters.
+  its transcripts after them, and the chapters.
 - What needs PREPARING is prepared on a thread while the lanes run: a carried
   lossless track is encoded to the run's lossless audio target in the RAM
   scratch (put to its speed where
@@ -25,6 +25,7 @@ Concluded EARLY, so that each film is still written once:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import subprocess
@@ -45,6 +46,7 @@ from medialib.lib import (
     plexcompare,
     plexnames,
     safety,
+    subtiming,
     toolcapture,
 )
 
@@ -253,7 +255,9 @@ class LibraryCarry:
                 chapterdb.existing_chapters(item.old.path),
                 keep_audio="audio" in self._keep_parts,
                 keep_tracks="tracks" in self._keep_parts,
-                lossless_target=trackmodel.lossless_audio_target())
+                lossless_target=trackmodel.lossless_audio_target(),
+                subtitle_timing=functools.partial(
+                    subtiming.timing_between, new, item.old))
             if best is None or len(plan.carried) > len(best.carried):
                 best = plan
         return best

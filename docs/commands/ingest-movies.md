@@ -958,8 +958,9 @@ count.
 
 **What the library's copy has and the film lacks is carried over** by the full
 ingest, into its one remux, before the film is written: the names of
-commentaries the film only numbers (as many, in the same languages), named
-chapters where it has numbered ones or none (moved to its timing), and the
+commentaries the film only numbers (as many, in the same languages), the
+chapters — named ones where it has numbered ones or none, numbered ones where
+it has none — moved to its timing, and the
 audio it lacks — a soundtrack in a language it keeps, the commentaries with
 their transcripts, an isolated score or an audio description — at the
 measured offset. A lossless track goes to the target codec, put to the film's
@@ -1000,6 +1001,14 @@ cuts differ inside the film, and are printed as a warning. The offset is measure
 the existing file has something worth carrying over, or the lengths differ by
 half a second or more. Needs `curl`, `mkvmerge`, `mediainfo`, `ffprobe`,
 `ffmpeg`, and numpy for the offset.
+
+**Chapters fall back on the subtitles.** Where the soundtracks cannot be put
+in sync — one of them has none, or no stretch of them matched — the chapters
+are timed by a subtitle both copies have in one language instead: the full
+one beside each file, else one inside it, English first. At each of the five
+points the cue starts of the two are matched, and the offsets most cues agree
+on must lie on one line to within 300 ms: loose for audio, close enough for a
+chapter. The audio is never carried on that timing.
 
 `-O plex` changes nothing, on disk or on the server.
 

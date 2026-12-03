@@ -137,11 +137,12 @@ class Offset(NamedTuple):
         found = sorted(self.measured)
         return found[len(found) // 2]
 
-    def timing(self) -> Timing | None:
+    def timing(self, tolerance_ms: int = CONSISTENT_MS) -> Timing | None:
         """Where the old file's moments fall in the new one, when the offsets
         measured lie on one straight line - None when fewer than three points
-        matched, or one of them strays from the line: then the film was cut
-        differently somewhere inside it."""
+        matched, or one of them strays from the line by more than
+        ``tolerance_ms``: then the film was cut differently somewhere inside
+        it."""
         points = [(at, ms) for at, ms in zip(self.at, self.ms, strict=True)
                   if ms is not None]
         if len(points) < 3:
@@ -155,7 +156,7 @@ class Offset(NamedTuple):
         slope = sum((at - mean_at) * (ms - mean_ms)
                     for at, ms in points) / spread
         start = mean_ms - slope * mean_at
-        if any(abs(ms - (start + slope * at)) > CONSISTENT_MS
+        if any(abs(ms - (start + slope * at)) > tolerance_ms
                for at, ms in points):
             return None
         # The offset at a moment of the new file is new - old there, so
