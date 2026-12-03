@@ -16,6 +16,11 @@ episodes on disk standing in for the film's runtime:
    library numbered by a DVD set fits only that one. The order that fit is
    reported: the server has to be told to read the show in it.
 
+A TMDb show whose seasons do not hold the episodes on disk is tried in each
+of its episode groups too - a show released in "parts" that TMDb folds into
+fewer seasons fits its "Parts" group. The disk's numbering is kept, and the
+group is what an episode's title and runtime are looked up through.
+
 A show TMDb names keeps TMDb's aired numbering, and its TheTVDB id comes from
 TMDb's own external ids without asking TheTVDB. Episode numbers on disk are
 never changed to fit a catalogue.
@@ -25,10 +30,11 @@ from __future__ import annotations
 
 import functools
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import NamedTuple
 
+from medialib.lib import episodes as episodenames
 from medialib.lib import languages, titlematch, tmdbclient, tvdbclient
 
 __all__ = ["Episode", "Show", "OnDisk", "Result", "identify", "by_tag",
@@ -69,7 +75,12 @@ class Show(NamedTuple):
     ``source`` is "tmdb" or "tvdb", ``order`` the episode order its seasons
     are in ("aired", or one of TheTVDB's), ``seasons`` {season: episode
     count}, and ``episodes`` {season: [Episode]} for the seasons read in
-    full - the ones a run needs the titles of."""
+    full - the ones a run needs the titles of.
+
+    ``group`` names the TMDb episode group the show was matched in, where
+    its seasons did not fit; ``seasons`` are then the group's, and
+    ``numbering`` maps each (season, episode) of the group to TMDb's own,
+    which ``episodes`` stays keyed by."""
 
     source: str
     id: str
@@ -84,6 +95,13 @@ class Show(NamedTuple):
     order: str = "aired"
     seasons: Mapping = MappingProxyType({})
     episodes: Mapping = MappingProxyType({})
+    group: str = ""
+    numbering: Mapping = MappingProxyType({})
+
+    def catalogue_numbers(self, season: int, number: int) -> tuple[int, int]:
+        """The catalogue's own (season, episode) for one numbered as the show
+        is kept."""
+        return self.numbering.get((season, number), (season, number))
 
     def tag_provider(self) -> tuple[str, str]:
         """(provider, number) the series folder is tagged with: TMDb's own
@@ -93,6 +111,7 @@ class Show(NamedTuple):
         return "tvdb", self.tvdb or self.id
 
     def episode(self, season: int, number: int) -> Episode | None:
+        season, number = self.catalogue_numbers(season, number)
         for episode in self.episodes.get(season, ()):
             if episode.number == number:
                 return episode
@@ -104,15 +123,26 @@ class Show(NamedTuple):
         found = [(season, episode.number)
                  for season, rows in self.episodes.items()
                  for episode in rows if episode.aired == day]
-        return found[0] if len(found) == 1 else None
+        if len(found) != 1:
+            return None
+        kept = {numbers: key for key, numbers in self.numbering.items()}
+        return kept.get(found[0], found[0])
 
 
 class OnDisk(NamedTuple):
     """What a series folder holds: {season: {episode numbers}}, and the
-    measured length of episodes, {(season, episode): seconds}, where known."""
+    measured length of episodes, {(season, episode): seconds}, where known.
+    ``measure``, where given, answers the same with the lengths measured -
+    asked only when a question needs them."""
 
     episodes: dict
     durations: Mapping = MappingProxyType({})
+    measure: Callable[[], OnDisk] | None = None
+
+    def measured(self) -> OnDisk:
+        if self.durations or self.measure is None:
+            return self
+        return self.measure()
 
 
 class Result(NamedTuple):
@@ -155,6 +185,17 @@ def _runtime_fits(show: Show, on_disk: OnDisk) -> bool | None:
             return False
         compared += 1
     return True if compared else None
+
+
+def _deviation(show: Show, on_disk: OnDisk) -> float | None:
+    """How far, in minutes on average, the measured episodes run from the
+    catalogue's runtimes - None when there is nothing to compare."""
+    gaps = []
+    for (season, number), seconds in on_disk.durations.items():
+        episode = show.episode(season, number)
+        if episode is not None and episode.runtime and seconds:
+            gaps.append(abs(seconds / 60.0 - episode.runtime))
+    return sum(gaps) / len(gaps) if gaps else None
 
 
 # --- TMDb ---------------------------------------------------------------------
@@ -234,10 +275,100 @@ def with_episodes(show: Show, seasons_wanted) -> Show:
     if show.source != "tmdb":
         return show
     episodes = dict(show.episodes)
+    if show.numbering:
+        wanted = set(seasons_wanted)
+        seasons_wanted = sorted({catalogue[0] for (season, _number), catalogue
+                                 in show.numbering.items() if season in wanted})
     for season in seasons_wanted:
-        if season not in episodes and season in show.seasons:
+        if season not in episodes and (show.numbering
+                                       or season in show.seasons):
             episodes[season] = _tmdb_season(show.tmdb, season)
     return show._replace(episodes=episodes)
+
+
+def _tmdb_groups(tmdb_id: str) -> list[tuple[str, dict, dict]]:
+    """A TMDb show's episode groups, each as (name, {season: episode
+    count}, {(season, episode): TMDb's (season, episode)}). A group's
+    "Specials" is season 0; the others are numbered 1, 2, ... in the group's
+    order, and their episodes 1, 2, ... in theirs."""
+    found = []
+    for row in _tmdb("/tv/%s/episode_groups" % tmdb_id).get("results") or ():
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        detail = _tmdb("/tv/episode_group/%s" % row["id"])
+        groups = sorted((group for group in detail.get("groups") or ()
+                         if isinstance(group, dict)),
+                        key=lambda group: group.get("order") or 0)
+        seasons: dict = {}
+        numbering: dict = {}
+        next_season = 1
+        for group in groups:
+            if episodenames.season_of_folder(str(group.get("name") or "")) == 0:
+                season = 0
+            else:
+                season, next_season = next_season, next_season + 1
+            rows = sorted((episode for episode in group.get("episodes") or ()
+                           if isinstance(episode, dict)
+                           and isinstance(episode.get("season_number"), int)
+                           and isinstance(episode.get("episode_number"), int)),
+                          key=lambda episode: episode.get("order") or 0)
+            for number, episode in enumerate(rows, 1):
+                numbering[(season, number)] = (episode["season_number"],
+                                               episode["episode_number"])
+            seasons[season] = len(rows)
+        if numbering:
+            found.append((str(row.get("name") or detail.get("name") or ""),
+                          seasons, numbering))
+    return found
+
+
+def in_a_group(show: Show, on_disk: OnDisk) -> Show | None:
+    """``show`` as one of its TMDb episode groups numbers it, where that
+    group holds the episodes on disk and their measured lengths do not say
+    otherwise - the one they agree with first. None where none fits."""
+    if show.source != "tmdb":
+        return None
+    unmeasured = None
+    for name, seasons, numbering in _tmdb_groups(show.tmdb or show.id):
+        if not fits(seasons, on_disk):
+            continue
+        grouped = with_episodes(show._replace(
+            group=name, seasons=MappingProxyType(seasons),
+            numbering=MappingProxyType(numbering),
+            episodes=MappingProxyType({})), on_disk.episodes)
+        verdict = _runtime_fits(grouped, on_disk)
+        if verdict:
+            return grouped
+        if verdict is None and unmeasured is None:
+            unmeasured = grouped
+    return unmeasured
+
+
+def numbered(show: Show, on_disk: OnDisk, notes: list | None = None) -> Show:
+    """A TMDb show whose seasons hold the episodes on disk, or the show as
+    one of its episode groups numbers it where that fits too and the
+    measured episodes run clearly closer to it: a show released in parts
+    whose parts happen to fit inside TMDb's longer seasons is still numbered
+    by parts."""
+    if show.source != "tmdb":
+        return show
+    if not any(fits(seasons, on_disk)
+               for _name, seasons, _numbering in _tmdb_groups(
+                   show.tmdb or show.id)):
+        return show
+    measured = on_disk.measured()
+    grouped = in_a_group(show, measured)
+    if grouped is None:
+        return show
+    theirs = _deviation(grouped, measured)
+    ours = _deviation(with_episodes(show, measured.episodes), measured)
+    if theirs is None or ours is None or theirs * 2 >= ours:
+        return show
+    if notes is not None:
+        notes.append('    %s - its episodes run as its "%s" episode group '
+                     "has them (%.1f minutes off, against %.1f by its "
+                     "seasons)" % (_says(show), grouped.group, theirs, ours))
+    return grouped
 
 
 def _tmdb_search(title: str, year: str) -> list[dict]:
@@ -347,7 +478,13 @@ def _settle(shows: list[Show], on_disk: OnDisk, notes: list) -> Result:
     fitting = []
     for show in shows:
         if fits(show.seasons, on_disk):
-            fitting.append(show)
+            fitting.append(numbered(show, on_disk, notes))
+            continue
+        grouped = in_a_group(show, on_disk)
+        if grouped is not None:
+            notes.append('    %s - fits its "%s" episode group'
+                         % (_says(show), grouped.group))
+            fitting.append(grouped)
         else:
             notes.append("    %s - its seasons do not hold the episodes on "
                          "disk" % _says(show))
@@ -409,14 +546,23 @@ def by_tag(provider: str, number: str, on_disk: OnDisk | None = None) -> Show | 
     one fits what is on disk), or an IMDb id found through TMDb."""
     number = number.strip()
     seasons = sorted(on_disk.episodes) if on_disk else ()
+    tmdb_id = ""
     if provider == "tmdb" and number.isdigit():
-        return tmdb_show(number, seasons)
-    if provider == "imdb":
+        tmdb_id = number
+    elif provider == "imdb":
         found = _tmdb("/find/" + number.lower(),
                       [("external_source", "imdb_id")]).get("tv_results")
-        if isinstance(found, list) and found and isinstance(found[0], dict):
-            return tmdb_show(str(found[0].get("id")), seasons)
-        return None
+        if not (isinstance(found, list) and found
+                and isinstance(found[0], dict)):
+            return None
+        tmdb_id = str(found[0].get("id"))
+    if tmdb_id:
+        show = tmdb_show(tmdb_id, seasons)
+        if show is not None and on_disk is not None:
+            if not fits(show.seasons, on_disk):
+                return in_a_group(show, on_disk.measured()) or show
+            return numbered(show, on_disk)
+        return show
     if provider == "tvdb" and number.isdigit():
         first = None
         for order in tvdbclient.SEASON_TYPES:

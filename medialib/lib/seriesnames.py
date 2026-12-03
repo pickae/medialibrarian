@@ -21,7 +21,7 @@ import os
 import re
 from typing import NamedTuple
 
-from medialib.lib import episodes, mediaserver, plexnames
+from medialib.lib import episodes, mediaserver, plexnames, seriesfolders
 
 __all__ = ["EpisodeName", "style", "safe_title", "series_folder_name",
            "season_folder_name", "episode_stem", "episode_name",
@@ -185,7 +185,7 @@ def series_folder_of(episode: str) -> str:
     """The series folder an episode sits in: its folder's parent when its
     folder is a season, else its own folder."""
     folder = os.path.dirname(os.path.abspath(episode))
-    if episodes.season_of_folder(os.path.basename(folder)) is not None:
+    if seriesfolders.season_of(folder) is not None:
         return os.path.dirname(folder)
     return folder
 

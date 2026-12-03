@@ -36,6 +36,7 @@ from medialib.lib import (
     plexnames,
     runlog,
     safety,
+    seriesfolders,
     settings,
     subtitleads,
     subtitletracks,
@@ -537,7 +538,7 @@ def episode_imdb_id(file: str) -> str:
     id: the series' IMDb id (a TMDb or TheTVDB tag looked up for it), the
     season and the first episode. "" for anything else."""
     folder = os.path.dirname(os.path.abspath(file))
-    if episodes.season_of_folder(os.path.basename(folder)) is None:
+    if seriesfolders.season_of(folder) is None:
         return ""
     found = episodes.episodes_of(os.path.basename(file))
     if not found:

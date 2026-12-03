@@ -60,6 +60,16 @@ class TestShowsAndSeasons:
                                 "Season 01/b S01E02.mkv",
                                 "Season 02/c S02E01.mkv"]
 
+    def test_bare_number_season_folders_are_named(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour/1/Moss.Harbour.1x01.mkv",
+               "Moss Harbour/4/Moss.Harbour.4x01.mkv")
+        assert [os.path.basename(path) for path in rules.shows_in(str(tmp_path))] \
+            == ["Moss Harbour"]
+        rules.season_folders_named(str(tmp_path / "Moss Harbour"), SkipLog())
+        assert _files(tmp_path) == [
+            "Moss Harbour/Season 01/Moss.Harbour.1x01.mkv",
+            "Moss Harbour/Season 04/Moss.Harbour.4x01.mkv"]
+
     def test_loose_episodes_go_into_their_season_with_their_sidecars(
             self, tmp_path):
         show = tmp_path / "Moss Harbour"
@@ -135,3 +145,10 @@ class TestTheWalk:
             == ["Copper Lantern (1999)"]
         assert [os.path.basename(path) for path in rules.shows_in(str(tmp_path))] \
             == ["Moss Harbour"]
+
+    def test_a_folder_neither_show_nor_film_is_named(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour/Season 01/a S01E01.mkv",
+               "Odd Lot/Disc A/clip.mkv", "Odd Lot/Disc A/other.mkv",
+               "Empty/readme.txt")
+        assert [os.path.basename(path) for path in
+                rules.not_shows_in(str(tmp_path))] == ["Odd Lot"]

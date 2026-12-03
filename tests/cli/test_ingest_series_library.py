@@ -64,6 +64,21 @@ class TestTheCarryOver:
         assert len(run.found_episode(None, episode,
                                      run._episode_index([copy]))) == 1
 
+    def test_a_copy_the_server_matched_to_another_show_is_found_by_its_path(
+            self, tmp_path):
+        (episode,) = _touch(tmp_path, SHOW + "/Season 01/x - s01e02.mkv")
+        misfiled = mediaserver.EpisodeCopy(
+            "k1", {"tmdb": "999"}, "Moss Harbour Kids", 1, 2, "TV",
+            ("/library/Moss Harbour/1/Moss.Harbour.S01E02.mkv",))
+        other_year = misfiled._replace(
+            key="k2", files=("/library/Moss Harbour (1990)/Season 01/"
+                             "Moss Harbour - s01e02.mkv",))
+        index = run._episode_index([misfiled, other_year])
+        found = run._copies_of(episode, index, None, ["{tmdb-123}"])
+        assert [(copy.key, matched) for copy, matched in found] \
+            == [("k1", False)]
+        assert "Moss Harbour Kids" in run._misfiled(found[0][0])
+
     def test_episodes_have_no_edition_but_keep_their_part(self):
         assert run.episode_edition("Moss Harbour (2005) - s01e02 - T - pt2.mkv") \
             == ("", "2")

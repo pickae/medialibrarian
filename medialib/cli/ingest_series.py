@@ -35,6 +35,7 @@ from medialib.lib import (
     seriesnames,
     subtitletracks,
     titlematch,
+    treewalk,
 )
 from medialib.lib.runlog import log
 
@@ -232,6 +233,26 @@ def shows_in(root: str) -> list[str]:
     return seriesfolders.series_folders(root)
 
 
+def not_shows_in(root: str) -> list[str]:
+    """The folders directly under ``root`` that hold a video somewhere but
+    that the run does not take for a show - no season folder it can read,
+    no episode tokens - and that no film guard is holding out: what every
+    show phase passes over without a word unless it is said."""
+    if is_one_show(root):
+        return []
+    found = []
+    for name in movies._names_in(root):
+        path = os.path.join(root, name)
+        if os.path.isdir(path) and not name.startswith(".") \
+                and not plexnames.is_bonus_folder_name(name) \
+                and not treewalk.is_held_out(path) \
+                and not seriesfolders.looks_like_series(path) \
+                and any(seriesfolders.is_video(file) for _parent, _dirs, files
+                        in os.walk(path) for file in files):
+            found.append(path)
+    return found
+
+
 def films_in(root: str, duration=None) -> list[str]:
     """The folders under ``root`` that hold a film rather than a show - the
     reverse guard, ingest-series' skipping of what ingest-movies is for."""
@@ -301,7 +322,11 @@ def episodes_on_disk(show: str, durations=None) -> seriesidentify.OnDisk:
         held.setdefault(season, set()).update(numbers)
         if durations is not None and len(numbers) == 1:
             lengths[(season, numbers[0])] = durations(path)
-    return seriesidentify.OnDisk(held, lengths)
+    measure = None
+    if durations is None:
+        def measure():
+            return episodes_on_disk(show, movies._duration_of)
+    return seriesidentify.OnDisk(held, lengths, measure=measure)
 
 
 def _episodes_with_numbers(show: str):
@@ -431,7 +456,7 @@ def season_folders_named(show: str, skips) -> int:
         path = os.path.join(show, name)
         if not os.path.isdir(path):
             continue
-        season = episodes.season_of_folder(name)
+        season = seriesfolders.season_of(path)
         if season is None:
             match = episodes.NAMES_SEASON.search(name)
             if match is None or plexnames.is_bonus_folder_name(name) \
@@ -761,6 +786,10 @@ def duplicate_targets(renames: list[Rename]) -> list[tuple[str, list]]:
 def order_hint(show: seriesidentify.Show) -> str:
     """What someone has to set on the server for a show the catalogue numbers
     in an order other than TMDb's aired one - "" where nothing."""
+    if show.group:
+        return ('numbered as TMDb\'s "%s" episode group, not its seasons - a '
+                "server reading TMDb's seasons shows other episodes' titles"
+                % show.group)
     if show.source == "tmdb" or show.order in ("aired", "default", "official"):
         return ""
     order = seriesidentify.ORDER_NAMES.get(show.order, show.order)

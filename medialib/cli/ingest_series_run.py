@@ -339,6 +339,10 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     log("Phase: sorting loose episodes and season packs into their shows")
     rules.loose_episodes_into_shows(root, state.skips)
     rules.season_packs_into_shows(root, state.skips)
+    for path in rules.not_shows_in(root):
+        log("WARNING: %s is not taken for a show - no season folder or "
+            "episode token it can read - and every show phase passes it "
+            "over" % os.path.basename(path))
     log("Phase: sorting episodes into season folders")
     for show in rules.shows_in(root):
         rules.season_folders_named(show, state.skips)
@@ -949,24 +953,98 @@ def _show_tags(folder: str, shows: Shows | None) -> list:
     return tags
 
 
+def _kept_as(file: str) -> tuple | None:
+    """What a library file says it is, read off its own path and not off the
+    server's match: (folded title, year) of its show's folder, and the season
+    and episode its name carries - None for a name that carries none. A
+    folder named with the bare season number ("Show/1") is a season when
+    the file's own token is of that season."""
+    found = episodes.episodes_of(os.path.basename(file))
+    if not found:
+        return None
+    season, number = found[0]
+    folder = os.path.dirname(file)
+    name = os.path.basename(folder)
+    if episodes.season_of_folder(name) is not None \
+            or (name.isdigit() and int(name) == season):
+        folder = os.path.dirname(folder)
+    read = seriesfolders.read_series_folder(os.path.basename(folder))
+    title = _folded(read.title)
+    return (title, read.year, season, number) if title else None
+
+
+def _show_folder_keys(episode: str, shows: Shows | None) -> list:
+    """The folder keys an episode's show may be kept under in the library:
+    its folder's title and the catalogue's, with the year where known."""
+    folder = seriesnames.series_folder_of(episode)
+    read = seriesfolders.read_series_folder(os.path.basename(folder))
+    titles = [read.title]
+    year = read.year
+    show = shows.of(folder) if shows is not None else None
+    if show is not None:
+        titles += [show.title] + list(show.titles)
+        year = year or show.year
+    keys = []
+    for title in titles:
+        key = "folder:" + _folded(title)
+        if title and key not in keys:
+            keys.append(key)
+    return [(key, year) for key in keys]
+
+
+def _copies_of(episode: str, index: dict, shows: Shows | None,
+               tags: list | None = None) -> list[tuple]:
+    """The media server's copies of one episode kept anywhere but beside it,
+    each as (copy, whether the server files it under this show): found by
+    the show's ids as the server matched them, and by what the library's own
+    files say they are - which finds a copy the server matched to another
+    show."""
+    found = episodes.episodes_of(os.path.basename(episode))
+    if not found:
+        return []
+    season, number = found[0]
+    directory = os.path.dirname(os.path.abspath(episode))
+    if tags is None:
+        tags = _show_tags(seriesnames.series_folder_of(episode), shows)
+    copies: list = []
+
+    def add(copy, matched: bool) -> None:
+        if any(copy is seen for seen, _matched in copies) or any(
+                os.path.dirname(os.path.abspath(file)) == directory
+                for file in copy.files):
+            return
+        copies.append((copy, matched))
+
+    for tag in tags:
+        for copy in index.get((tag, season, number), ()):
+            add(copy, True)
+    for key, year in _show_folder_keys(episode, shows):
+        for copy in index.get((key, season, number), ()):
+            kept = _kept_as(copy.files[0]) if copy.files else None
+            if kept is None or (year and kept[1] and kept[1] != year):
+                continue
+            add(copy, not tags or any(
+                ("{%s-%s}" % (provider, value)) in tags
+                for provider, value in copy.show_ids.items()))
+    return copies
+
+
+def _misfiled(copy) -> str:
+    """The line saying the server files a copy under another show than its
+    own folder says."""
+    return ('  WARNING: the server files %s under "%s" S%02dE%02d - its folder '
+            "says this show; fix the match on the server"
+            % (copy.files[0] if copy.files else copy.key, copy.show_title,
+               copy.season, copy.episode))
+
+
 def found_episode(shows: Shows | None, episode: str, index: dict,
                   _tag: str = "") -> list:
     """The media server's copies of one episode, kept anywhere but beside
     it, as the carry-over reads a copy."""
-    found = episodes.episodes_of(os.path.basename(episode))
-    if not found:
-        return []
-    directory = os.path.dirname(os.path.abspath(episode))
-    copies: list = []
-    for tag in _show_tags(seriesnames.series_folder_of(episode), shows):
-        for copy in index.get((tag, found[0][0], found[0][1]), ()):
-            if copy in copies or any(
-                    os.path.dirname(os.path.abspath(file)) == directory
-                    for file in copy.files):
-                continue
-            copies.append(copy)
     return [mediaserver.Copy(copy.key, Film(copy.show_title), copy.section,
-                             "", copy.files) for copy in copies]
+                             "", copy.files)
+            for copy, _matched in _copies_of(episode, index, shows)]
 
 
 def start_carry(state, root: str):
@@ -985,6 +1063,9 @@ def start_carry(state, root: str):
 # --- the media server ------------------------------------------------------------
 
 def _episode_index(copies: list) -> dict:
+    """The library's copies by (show id, season, episode) as the server
+    matched them, and by ("folder:<title>", season, episode) as their own
+    files are named - the second finding what the server matched wrongly."""
     index: dict = {}
     for copy in copies:
         for provider in ("tmdb", "tvdb", "imdb"):
@@ -992,6 +1073,10 @@ def _episode_index(copies: list) -> dict:
             if number:
                 index.setdefault(("{%s-%s}" % (provider, number), copy.season,
                                   copy.episode), []).append(copy)
+        kept = _kept_as(copy.files[0]) if copy.files else None
+        if kept is not None:
+            index.setdefault(("folder:" + kept[0], kept[2], kept[3]),
+                             []).append(copy)
     return index
 
 
@@ -1028,11 +1113,12 @@ def _compare_episode(path: str, index: dict, say) -> tuple:
     if not match or not found:
         say("  not compared: the show carries no id yet (run the tagging)")
         return "unread", []
-    key = (plexnames.canonical_id(match.group(0)), found[0][0], found[0][1])
-    directory = os.path.dirname(os.path.abspath(path))
-    elsewhere = [copy for copy in index.get(key, ())
-                 if not any(os.path.dirname(os.path.abspath(file)) == directory
-                            for file in copy.files)]
+    found_copies = _copies_of(path, index, None,
+                              [plexnames.canonical_id(match.group(0))])
+    elsewhere = [copy for copy, _matched in found_copies]
+    for copy, matched in found_copies:
+        if not matched:
+            say(_misfiled(copy))
     if not elsewhere:
         say("  not in the library")
         return "absent", []

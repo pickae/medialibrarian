@@ -44,6 +44,23 @@ class TestTheGuard:
         assert not seriesfolders.looks_like_series(
             str(tmp_path / "Copper Lantern (1999)"))
 
+    def test_a_bare_number_holding_its_seasons_episodes_is_a_season(
+            self, tmp_path):
+        _touch(tmp_path, "Moss Harbour/1/Moss.Harbour.1x01.mkv",
+               "Moss Harbour/1/Moss.Harbour.1x02.mkv",
+               "Moss Harbour/3/Moss.Harbour.S03E01.mkv")
+        show = str(tmp_path / "Moss Harbour")
+        assert seriesfolders.looks_like_series(show)
+        assert [season for season, _path in seriesfolders.season_folders(show)] \
+            == [1, 3]
+
+    @pytest.mark.parametrize("video", ["Moss.Harbour.2x01.mkv", "Pilot.mkv"])
+    def test_a_bare_number_alone_names_no_season(self, tmp_path, video):
+        _touch(tmp_path, "Moss Harbour/1/" + video)
+        assert seriesfolders.season_of(str(tmp_path / "Moss Harbour" / "1")) \
+            is None
+        assert not seriesfolders.looks_like_series(str(tmp_path / "Moss Harbour"))
+
     def test_an_empty_season_folder_is_not(self, tmp_path):
         (tmp_path / "Moss Harbour" / "Season 01").mkdir(parents=True)
         assert not seriesfolders.looks_like_series(str(tmp_path / "Moss Harbour"))
