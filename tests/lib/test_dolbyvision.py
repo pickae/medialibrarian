@@ -480,6 +480,14 @@ class TestStreamHasRpu:
         assert dovi_argv[:3] == ["dovi_tool", "extract-rpu", "-"]
         assert dovi_argv[4].startswith(os.path.join(str(tmp_path), "dvRpuProbe."))
 
+    def test_neither_tool_writes_to_the_terminal(self, tmp_path):
+        """dovi_tool says "Reordering metadata... Done." on stdout, which
+        would land in the middle of a run's progress row."""
+        _, pipe = self._rpu(0, 0, str(tmp_path))
+        _ffmpeg_argv, _dovi_argv, kw = pipe.calls[0]
+        assert kw["second_stdout"] == subprocess.DEVNULL
+        assert kw["capture_stderr"] is True
+
     def test_the_probe_is_removed_either_way(self, tmp_path):
         for first, second in ((0, 0), (1, 0)):
             _, pipe = self._rpu(first, second, str(tmp_path))
