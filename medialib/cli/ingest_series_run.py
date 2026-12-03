@@ -680,7 +680,7 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
         return (scenecuts.window_frames(path, start, span),
                 seriessplit.silences(path, start, span))
 
-    transcript = _transcript_reader(path, ram_root)
+    transcript = _transcript_reader(path)
     pick = choose or (lambda expected, candidates: seriessplit.ask_model(
         expected, candidates, transcript, say, meter_file=meter_file))
     plan = seriessplit.plan_split(length, runtimes, chapters, read_window,
@@ -721,7 +721,7 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     return ""
 
 
-def _transcript_reader(path: str, ram_root: str):
+def _transcript_reader(path: str):
     """What is said between two moments of ``path``, from a text subtitle
     beside it or inside it: the model's view of either side of a seam."""
     cues: list = []

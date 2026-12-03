@@ -94,8 +94,6 @@ SOURCE_VIDEO_EXTENSIONS = (
 )
 BOOK_INPUT_EXTENSIONS = ("pdf", "epub", "mobi", "chm", "azw3", "azw", "lit",
                          "txt", "fb2", "docx", "rtf", "djvu",)
-BOOK_CONVERT_EXTENSIONS = ("mobi", "chm", "azw3", "azw", "lit", "txt",
-                           "fb2", "docx", "rtf", "djvu",)
 BOOK_IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "svg",)
 NARRATABLE_BOOK_EXTENSIONS = (
     "epub", "mobi", "azw3", "fb2", "pdf", "txt", "rtf", "odt", "doc", "docx", "html",

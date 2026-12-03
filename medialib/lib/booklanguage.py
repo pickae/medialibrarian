@@ -19,7 +19,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -104,41 +103,6 @@ for _entry in STOP_WORDS.split(";"):
     for _word in _words.split(","):
         _STOP_LANGS.setdefault(_word, []).append(_lang)
 del _entry, _lang, _sep, _words, _word
-
-# A letter: the letter CATEGORIES of Unicode, as code-point ranges the scorer
-# can walk without asking the classifier for every character of a 300 KB sample.
-def _letter_class():
-    code_points = [c for c in range(0x110000)
-                   if unicodedata.category(chr(c))[0] == "L"]
-    ranges = []
-    lo = hi = code_points[0]
-    for c in code_points[1:]:
-        if c == hi + 1:
-            hi = c
-        else:
-            ranges.append((lo, hi))
-            lo = hi = c
-    ranges.append((lo, hi))
-    body = "".join(chr(lo) if lo == hi else f"{chr(lo)}-{chr(hi)}"
-                   for lo, hi in ranges)
-    return body
-
-_LETTER_BODY = _letter_class()
-_A_WORD = re.compile(f"[{_LETTER_BODY}]+")
-
-# The scripts of their own, as literal character ranges: a range spans the code
-# points between its ends, which is exactly "everything in this block" - except
-# the kana ends are ぁ-ヿ, so the block's own first two characters (、 and 。)
-# do NOT count, and are kept out here. The blocks are disjoint, so one walk
-# counts them all.
-_SCRIPT_BLOCKS = (
-    (0x3042, 0x30FF, "jpn"),     # kana: Japanese always carries it, so it is
-    (0xAC00, 0xD7A3, "kor"),     #   checked before the han block it shares with
-    (0x4E00, 0x9FFF, "zho"),
-    (0x0400, 0x04FF, "rus"),
-    (0x0600, 0x06FF, "ara"),
-    (0x0900, 0x09FF, "hin"),
-)
 
 
 def book_language_code(raw: str) -> str:

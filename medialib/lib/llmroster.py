@@ -88,10 +88,6 @@ _PICTURE_TOKENS = 1000
 # room for them.
 _SEARCH_TOKENS = 12000
 
-# The traits a task may need or prefer: llmtraits' yes-or-no ones, and web.
-TRAITS = ("tools", "web", "vision", "reasoning", "images_out", "local", "cloud",
-          "moe", "small", "medium", "large", "fast", "slow", "cheap")
-
 
 class RosterError(llmclient.LlmError):
     """The roster cannot be read, or holds what is not a model."""

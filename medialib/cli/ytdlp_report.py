@@ -83,7 +83,7 @@ def _announce(state, tables, feed_count, ingest, native_output) -> None:
     log("%d table(s), %d feed(s) in all" % (len(tables), feed_count))
 
 
-def _report(state, ingest, started, feed_count) -> int:
+def _report(state, ingest, started) -> int:
     """What happened, read back from the scratch rather than from variables: a
     lane and a parallel table's feeds are separate processes, and one file per
     counted thing is what makes the count the same whether the run forked."""

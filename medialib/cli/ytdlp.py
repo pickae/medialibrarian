@@ -1042,7 +1042,7 @@ def _native_path(path: str, platform: str) -> str:
     return podcastfeeds.native_path(path, platform, _cygpath(path, platform))
 
 
-def _plan_ingest(output_path: str, profiles, ingests, tables, script_dir: str):
+def _plan_ingest(output_path: str, profiles, ingests, tables):
     """The two trees -i makes.
 
     What comes off the network and what the phone plays are not the same file,
@@ -1140,8 +1140,7 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
          ffmpeg_location) -> int:
     ingest = None
     if options["ingest"]:
-        ingest = _plan_ingest(output_path, profiles, ingest_of, tables,
-                              script_dir)
+        ingest = _plan_ingest(output_path, profiles, ingest_of, tables)
         if ingest["faults"]:
             # The staging folder is shared, so what converts it is decided
             # once for the run, before anything is downloaded.
@@ -1250,7 +1249,7 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
                 log("Downloads over - finishing the library copy of the last feeds")
             workerpool.join_all([library])
 
-        return report._report(state, ingest, started, feed_count)
+        return report._report(state, ingest, started)
     finally:
         ramscratch.run_exit_cleanup()
 

@@ -471,15 +471,6 @@ def episodes_into_seasons(show: str, skips) -> int:
     return moved
 
 
-class EpisodeExtra(NamedTuple):
-    """An extra that is one episode's own: where it is, the episode it is
-    of, and its category."""
-
-    path: str
-    episode: str
-    category: str
-
-
 def _episode_for(season_folder: str, found: list) -> str:
     """The episode video in ``season_folder`` holding the first of
     ``found``'s (season, episode)."""
