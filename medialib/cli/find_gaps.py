@@ -347,7 +347,7 @@ def _sample_names(names: list[str], limit: int = aigaps.MAX_SAMPLE_NAMES) -> tup
         return tuple(names)
     head = limit // 2
     tail = limit - head
-    return tuple([*names[:head], *names[-tail:]])
+    return (*names[:head], *names[-tail:])
 
 
 def _numbers_present(values: set[int], width: int, prefix: str = "") -> str:
