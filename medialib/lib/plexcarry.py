@@ -8,8 +8,10 @@ can take from it:
 - its commentaries' NAMES, where the new copy's are only numbered and the two
   have as many commentaries in the same languages - a header edit, which needs
   the two in sync no more than a track name does;
-- its named CHAPTERS, where the new copy's are numbered or missing - their
-  times carried over the measured timing, so the two must be one cut;
+- its CHAPTERS: named ones where the new copy's are numbered or missing,
+  numbered ones where it has none - their times carried over the measured
+  timing, so the two must be one cut. Where the soundtracks cannot measure
+  it, their subtitles may (:mod:`medialib.lib.subtiming`);
 - the audio the new copy LACKS: a soundtrack in a language the improved copy
   keeps, the commentaries (with their transcripts), an isolated score or an
   audio description in a language neither copy has a soundtrack in. Muxed
@@ -99,7 +101,8 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
          keeps: Keeps, transcripts: Transcripts,
          old_chapters: chapterdb.Existing | None = None,
          keep_audio: bool = False, keep_tracks: bool = False,
-         lossless_target: str = "opus") -> Plan:
+         lossless_target: str = "opus",
+         subtitle_timing: Callable[[], tuple] | None = None) -> Plan:
     """What the new copy takes from ``old``. ``timing`` is the measured line
     between the two, None with ``untimed`` saying why there is none; ``keeps``
     says whether the improved copy keeps a soundtrack's language;
@@ -109,7 +112,9 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
     are encoded to on the way. With ``keep_audio`` nothing is encoded: a
     lossless track goes across as it is, and one at another speed, which only
     encoding could bridge, is left. With ``keep_tracks`` an audio description
-    is taken whatever the soundtracks."""
+    is taken whatever the soundtracks. ``subtitle_timing`` measures the two
+    by their subtitles, ``(Timing, "")`` or ``(None, why)``: asked only for
+    the chapters, and only where ``timing`` is None."""
     edition = editions_differ(new, old)
     if edition:
         return NOTHING._replace(library=old.path, left=(
@@ -191,13 +196,21 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
         take(track, "other", what)
 
     chapters = None
-    if (old_chapters is not None and old_chapters.kind == "named"
-            and not (new.chapters and new.named_chapters)
-            and needs_sync("the %d named chapters" % len(old_chapters.names))
-            and timing is not None):
-        chapters = _chapters_in_new_time(old_chapters, timing, new.seconds)
-        carried.append("the %d named chapters, to the new file's time"
-                       % len(chapters.chapters))
+    wanted = _chapters_wanted(new, old_chapters)
+    if wanted and old_chapters is not None:
+        chapter_timing, by_subtitles, why = timing, False, untimed
+        if chapter_timing is None and subtitle_timing is not None:
+            chapter_timing, also = subtitle_timing()
+            by_subtitles = chapter_timing is not None
+            why = "%s; %s" % (untimed, also) if also else untimed
+        if chapter_timing is None:
+            left.append("%s: the two cannot be put in sync (%s)"
+                        % (wanted, why))
+        else:
+            chapters = _chapters_in_new_time(old_chapters, chapter_timing,
+                                             new.seconds)
+            carried.append("%s, to the new file's time%s" % (
+                wanted, " (timed by their subtitles)" if by_subtitles else ""))
 
     return Plan(old.path, timing, tuple(audio), tuple(names), chapters,
                 tuple(carried), tuple(left))
@@ -242,6 +255,20 @@ def _commentaries_to_carry(new: Profile, old: Profile, left: list) -> list:
     have = {track.name.casefold().strip() for track in new.commentaries}
     return [track for track in old.commentaries
             if track.name.casefold().strip() not in have]
+
+
+def _chapters_wanted(new: Profile,
+                     old_chapters: chapterdb.Existing | None) -> str:
+    """The library's chapters the new copy takes, in words, or "": named ones
+    over numbered or none, numbered ones over none."""
+    if old_chapters is None:
+        return ""
+    count = len(old_chapters.names)
+    if old_chapters.kind == "named" and not (new.chapters and new.named_chapters):
+        return "the %d named chapters" % count
+    if old_chapters.kind == "numbered" and not new.chapters:
+        return "the %d numbered chapters" % count
+    return ""
 
 
 def _chapters_in_new_time(existing: chapterdb.Existing, timing: Timing,

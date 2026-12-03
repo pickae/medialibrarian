@@ -170,7 +170,8 @@ In a full ingest the same look-up starts as soon as the layout is done, and
 what the server's copy has that the new one lacks is carried into the improved
 copy, exactly as `ingest-movies` carries a film's: a soundtrack in a language
 the remux keeps, a commentary (with its transcript, or transcribed), the
-commentary names and named chapters. `-o plex` leaves both out.
+commentary names and the chapters (named over numbered over none, timed by
+the subtitles where the soundtracks cannot be). `-o plex` leaves both out.
 
 ## Commentary names (`names`)
 

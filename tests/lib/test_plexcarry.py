@@ -32,13 +32,15 @@ def _profile(audio=None, commentaries=(), others=(), chapters=0, named=False,
 
 def _plan(new, old, timing=STEADY, untimed="", keeps=lambda _a: True,
           transcripts=lambda _a: (), chapters=None, keep_audio=False,
-          keep_tracks=False):
+          keep_tracks=False, subtitle_timing=None):
     return pcy.plan(new, old, timing, untimed, keeps, transcripts, chapters,
-                    keep_audio, keep_tracks)
+                    keep_audio, keep_tracks, subtitle_timing=subtitle_timing)
 
 
 NAMED = chapterdb.Existing(5942.0, ("Prologue", "Opening credits", "Harbour"),
                            (0.0, 199.2, 288.6))
+NUMBERED = chapterdb.Existing(5942.0, ("Chapter 01", "Chapter 02", "Chapter 03"),
+                              (0.0, 433.7, 1056.8))
 
 
 class TestCommentaryNames:
@@ -246,6 +248,57 @@ class TestChapters:
         assert found.left == ("the 3 named chapters: the two cannot be put in "
                               "sync (no stretch of the two soundtracks "
                               "matched)",)
+
+
+    def test_numbered_chapters_are_carried_where_it_has_none(self):
+        """The case that started it: a new copy with no chapters at all, the
+        library's numbered, and more logos in front of the new one."""
+        found = _plan(_profile(), _profile(path="old.mkv"),
+                      timing=pc.Timing(21.6, 1.0), chapters=NUMBERED)
+        assert found.chapters is not None
+        assert [start for start, _name in found.chapters.chapters] == [
+            0.0, pytest.approx(455.3), pytest.approx(1078.4)]
+        assert found.carried == ("the 3 numbered chapters, to the new file's "
+                                 "time",)
+
+    def test_numbered_chapters_of_its_own_are_kept(self):
+        found = _plan(_profile(chapters=12), _profile(path="old.mkv"),
+                      chapters=NUMBERED)
+        assert found.chapters is None
+        assert found.carried == found.left == ()
+
+    def test_the_subtitles_time_them_where_the_soundtracks_cannot(self):
+        asked = []
+
+        def by_subtitles():
+            asked.append(True)
+            return pc.Timing(21.6, 1.0), ""
+
+        found = _plan(_profile(), _profile(path="old.mkv"), timing=None,
+                      untimed="one of them has no soundtrack",
+                      chapters=NUMBERED, subtitle_timing=by_subtitles)
+        assert asked == [True]
+        assert found.chapters.chapters[1][0] == pytest.approx(455.3)
+        assert found.carried == ("the 3 numbered chapters, to the new file's "
+                                 "time (timed by their subtitles)",)
+
+    def test_the_subtitles_are_not_asked_when_the_soundtracks_answered(self):
+        def by_subtitles():
+            raise AssertionError("asked")
+
+        found = _plan(_profile(), _profile(path="old.mkv"), chapters=NAMED,
+                      subtitle_timing=by_subtitles)
+        assert found.chapters is not None
+
+    def test_neither_in_sync_says_both_why(self):
+        found = _plan(_profile(), _profile(path="old.mkv"), timing=None,
+                      untimed="one of them has no soundtrack", chapters=NAMED,
+                      subtitle_timing=lambda: (
+                          None, "nor do their subtitles line up"))
+        assert found.chapters is None
+        assert found.left == ("the 3 named chapters: the two cannot be put in "
+                              "sync (one of them has no soundtrack; nor do "
+                              "their subtitles line up)",)
 
 
 def test_a_different_edition_carries_nothing():
