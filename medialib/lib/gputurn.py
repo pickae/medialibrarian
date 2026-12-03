@@ -118,6 +118,12 @@ class Gate:
             with self._locked(), contextlib.suppress(OSError):
                 os.remove(os.path.join(self._directory, name))
 
+    def others_active(self, kind: str) -> bool:
+        """Whether a claim of another kind than ``kind`` is running now."""
+        with self._locked():
+            return any(entry["kind"] != kind and entry["state"] == "active"
+                       for entry in self._entries().values())
+
     @contextlib.contextmanager
     def _locked(self):
         with _THREADS, open(os.path.join(self._directory, ".lock"),

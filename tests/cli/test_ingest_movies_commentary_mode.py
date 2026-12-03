@@ -139,7 +139,7 @@ class TestThePhaseRunsAndNothingElse:
         seen = []
         monkeypatch.setattr(run.commentarytranscription,
                             "transcribe_commentary",
-                            lambda record, *a: seen.append((record, a)))
+                            lambda record, *a, **_k: seen.append((record, a)))
         # The width is whisper's, so the queue is what runs the records: run
         # them in this process, one at a time, to see what a worker would get.
         def fake_queue(producer, jobs, work, on_done=None, prepared=False,

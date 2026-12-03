@@ -65,7 +65,7 @@ from medialib.lib import runcontext, settings
 
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
            "held_for_run", "OWNER_VARIABLE", "loaded_models", "unload",
-           "note_request", "eject_loaded"]
+           "note_request", "eject_loaded", "unload_noted"]
 
 # The process that holds the run's servers (:func:`held_for_run`), by its pid,
 # handed to the workers and the commands it starts.
@@ -512,6 +512,19 @@ def note_request(url: str, model: str) -> None:
             pass
 
 
+def _read_pairs(path: str) -> set[tuple[str, str]]:
+    pairs = set()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                base, _tab, model = line.rstrip("\n").partition("\t")
+                if base and model:
+                    pairs.add((base, model))
+    except OSError:
+        pass
+    return pairs
+
+
 def _claim_shared() -> set[tuple[str, str]]:
     """The pairs the run's processes noted, taken out of the shared file so
     only one process unloads them."""
@@ -523,18 +536,37 @@ def _claim_shared() -> set[tuple[str, str]]:
         os.rename(shared, claimed)
     except OSError:
         return set()
-    pairs = set()
-    try:
-        with open(claimed, encoding="utf-8") as handle:
-            for line in handle:
-                base, _tab, model = line.rstrip("\n").partition("\t")
-                if base and model:
-                    pairs.add((base, model))
-    except OSError:
-        pass
+    pairs = _read_pairs(claimed)
     with contextlib.suppress(OSError):
         os.remove(claimed)
     return pairs
+
+
+def unload_noted(log: Callable[[str], None] | None = None,
+                 why: str = "") -> list[tuple[str, str]]:
+    """Every model this run made a server load, unloaded now where the server
+    still holds it - for work that needs the GPU the model sits on. The notes
+    are kept: a model asked for again later is loaded again, and the run's end
+    still unloads it. ``why`` is said after each line. The pairs whose unload
+    the server took come back."""
+    with _loaded_lock:
+        pairs = set(_loaded_here)
+    shared = _shared_file()
+    if shared:
+        pairs |= _read_pairs(shared)
+    done = []
+    for base, model in sorted(pairs):
+        held = loaded_models(base)
+        if held is None or not _holds(held, model):
+            continue
+        took = unload(base, model)
+        if took:
+            done.append((base, model))
+        if log is not None:
+            log("Unloading %s from %s%s%s"
+                % (model, base, why and ", " + why,
+                   "" if took else ": the server refused"))
+    return done
 
 
 def eject_loaded(log: Callable[[str], None] | None = None,

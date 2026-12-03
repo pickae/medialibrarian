@@ -405,6 +405,37 @@ class TestWhatARunLoaded:
         _note_request("http://127.0.0.1:%d/v1" % _port(), "big")
         assert modelserver._loaded_here == set()
 
+    def test_unloading_mid_run_keeps_the_notes_for_the_end(self, holder):
+        """Whisper unloads the run's model to have the GPU; a later request
+        loads it again, and the run's end still unloads it."""
+        _note_request(holder.url, "big")
+        holder.held.add("big")
+        said = []
+        done = modelserver.unload_noted(said.append, "so whisper has the GPU")
+        assert done == [(modelserver.root(holder.url), "big")]
+        assert holder.unloaded == ["big"]
+        assert said and said[0].endswith(", so whisper has the GPU")
+        holder.held.add("big")
+        modelserver.eject_loaded()
+        assert holder.unloaded == ["big", "big"]
+
+    def test_unloading_mid_run_leaves_a_model_the_server_held_already(
+            self, holder):
+        holder.held.add("big")
+        _note_request(holder.url, "big")
+        assert modelserver.unload_noted() == []
+        assert holder.unloaded == []
+
+    def test_unloading_mid_run_reads_the_workers_notes_and_leaves_them(
+            self, holder, tmp_path):
+        from medialib.lib import safety
+        safety.init_abort_flag(str(tmp_path / "abortRequested"))
+        _note_request(holder.url, "big")
+        holder.held.add("big")
+        modelserver._loaded_here.clear()
+        assert modelserver.unload_noted() != []
+        assert os.path.exists(modelserver._shared_file())
+
     def test_the_workers_notes_reach_the_process_that_ends_the_run(
             self, holder, tmp_path):
         from medialib.lib import runcontext, safety
