@@ -310,40 +310,25 @@ class TestKeepingBothFiles:
         assert safety.unique_suffix_path(str(tmp_path / "x.mp3")) == str(
             tmp_path / "x (2).mp3")
 
-    @pytest.mark.skipif(sys.platform == "win32",
-                        reason="unique_suffix_path's bare-name branch keys on "
-                               "'/', so a Windows path lands in it")
     def test_the_suffix_goes_before_the_extension(self, tmp_path):
         (tmp_path / "x.mp3").touch()
         assert safety.unique_suffix_path(str(tmp_path / "x.mp3")) == str(tmp_path / "x (2).mp3")
 
-    @pytest.mark.skipif(sys.platform == "win32",
-                        reason="unique_suffix_path's bare-name branch keys on "
-                               "'/', so a Windows path lands in it")
     def test_it_counts_past_the_variants_that_exist(self, tmp_path):
         for name in ("x.mp3", "x (2).mp3", "x (3).mp3"):
             (tmp_path / name).touch()
         assert safety.unique_suffix_path(str(tmp_path / "x.mp3")) == str(tmp_path / "x (4).mp3")
 
-    @pytest.mark.skipif(sys.platform == "win32",
-                        reason="unique_suffix_path's bare-name branch keys on "
-                               "'/', so a Windows path lands in it")
     def test_no_extension_puts_the_suffix_at_the_end(self, tmp_path):
         (tmp_path / "album").touch()
         assert safety.unique_suffix_path(str(tmp_path / "album")) == str(tmp_path / "album (2)")
 
-    @pytest.mark.skipif(sys.platform == "win32",
-                        reason="unique_suffix_path's bare-name branch keys on "
-                               "'/', so a Windows path lands in it")
     def test_a_dotfile_is_all_stem(self, tmp_path):
         (tmp_path / ".hidden").touch()
         assert safety.unique_suffix_path(str(tmp_path / ".hidden")) == str(
             tmp_path / ".hidden (2)"
         )
 
-    @pytest.mark.skipif(sys.platform == "win32",
-                        reason="unique_suffix_path's bare-name branch keys on "
-                               "'/', so a Windows path lands in it")
     def test_a_folder_counts_as_taken(self, tmp_path):
         (tmp_path / "disc 1").mkdir()
         assert safety.unique_suffix_path(str(tmp_path / "disc 1")) == str(tmp_path / "disc 1 (2)")

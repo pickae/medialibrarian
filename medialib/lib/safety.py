@@ -378,15 +378,18 @@ def unique_suffix_path(destination: str) -> str:
     if not os.path.lexists(destination):
         return destination
 
-    if "/" in destination:
-        directory, _, base = destination.rpartition("/")
+    # The last separator either way, rejoined with the one found: on POSIX
+    # os.sep is "/", and on Windows a native path keeps its backslashes.
+    cut = max(destination.rfind("/"), destination.rfind(os.sep))
+    if cut >= 0:
+        directory, sep, base = destination[:cut], destination[cut], destination[cut + 1:]
     else:
-        directory, base = ".", destination
+        directory, sep, base = ".", "/", destination
     stem, extension = _split_extension(base)
 
     number = 2
     while True:
-        candidate = f"{directory}/{stem} ({number}){extension}"
+        candidate = f"{directory}{sep}{stem} ({number}){extension}"
         if not os.path.lexists(candidate):
             return candidate
         number += 1

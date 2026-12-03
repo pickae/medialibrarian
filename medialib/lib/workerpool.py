@@ -456,6 +456,12 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
             running = reap_one(running, wake_read, _POLL_SECONDS, ended)
             _drain(wake_read)
         raise_failure()
+    except BaseException:
+        # Whatever broke the dispatch - a worker that could not be started, a
+        # failing reap - the workers already running are waited for, as an
+        # interrupt's are, before the error goes on.
+        join_all(running)
+        raise
     finally:
         with room:
             room.notify_all()

@@ -285,6 +285,33 @@ class TestWhatTheRunEndsWith:
         assert capsys.readouterr().err == ""
 
 
+def _late_mark(directory: str, name: str) -> None:
+    time.sleep(0.5)
+    _mark(directory, name)
+
+
+def test_a_worker_that_cannot_start_leaves_the_started_ones_waited_for(
+        tmp_path, monkeypatch):
+    """A failed start ends the dispatch, but run() does not return before the
+    workers it had already started have finished."""
+    directory = str(tmp_path)
+    real_start = workerpool.start_worker
+    started = []
+
+    def start_then_fail(target, args, name):
+        if started:
+            raise OSError("no more processes")
+        started.append(name)
+        return real_start(target, args, name)
+
+    monkeypatch.setattr(workerpool, "start_worker", start_then_fail)
+    with pytest.raises(OSError, match="no more processes"):
+        workerpool.run(["first", "second"], 2, _late_mark,
+                       lambda item: (directory, item))
+
+    assert (tmp_path / started[0]).exists()
+
+
 class TestJoiningTheStragglers:
     def test_their_exits_are_classified_too(self, tmp_path):
         """A command that keeps its own queue hands the ones it is still holding
