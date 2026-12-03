@@ -644,7 +644,12 @@ def podcast_call(output_root: str, archive_file: str, subdir: str,
         call += ["--dateafter", date_after]
     if date_before:
         call += ["--datebefore", date_before]
+    # The printed path is read back as UTF-8 and stat'ed for its size. Without
+    # --encoding, yt-dlp on Windows writes a pipe in the ANSI code page, which
+    # turns a title's curly quote into a byte UTF-8 cannot read and drops a
+    # fullwidth "?" altogether - the path then names no file, and it counts 0 B.
     call += ["--download-archive", archive_file,
+             "--encoding", "utf-8",
              "--print", f"after_move:{PODCAST_EPISODE_MARKER}%(filepath)s"]
     # Its warnings are kept with the rest of what it says, and are shown only
     # if the feed fails; -v has it say a great deal more for the same purpose.

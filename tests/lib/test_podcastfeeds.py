@@ -405,6 +405,14 @@ def test_the_call_starts_with_the_resolved_tool_and_the_output_path():
     assert f"after_move:{pf.PODCAST_EPISODE_MARKER}%(filepath)s" in call
 
 
+def test_the_printed_path_is_asked_for_in_utf8():
+    # Read back as UTF-8 and stat'ed; in the ANSI code page a title with a
+    # curly quote or a fullwidth character names no file and counts 0 B.
+    call = _call()
+    index = call.index("--encoding")
+    assert call[index + 1] == "utf-8"
+
+
 def test_a_trailing_slash_is_settled_before_the_path_is_built():
     call = pf.podcast_call("/library/", "/library/archive.log", "Misc/", "",
                            "", "", "https://u", ytdlp_command=["yt-dlp"])
