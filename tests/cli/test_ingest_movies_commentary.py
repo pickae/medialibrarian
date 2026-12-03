@@ -150,8 +150,10 @@ class TestWhisperTurn:
             script_dir="", ram_root=str(tmp_path), skips=None,
             fragments_file="", whisper=whisper, whisper_said=[],
             ffsubsync_quality="yes",
+            # alive stubbed: on Windows os.kill(pid, 0) sends a Ctrl-C
             gpu_gate=run_module.gputurn.Gate(str(tmp_path / "turns"),
-                                             free=lambda: 30000))
+                                             free=lambda: 30000,
+                                             alive=lambda pid: True))
 
     def _unloads(self, monkeypatch):
         asked = []
