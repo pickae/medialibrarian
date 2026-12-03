@@ -27,15 +27,19 @@ from medialib.lib import errorlog, hostos, imagemagick, runcontext, runlog
 
 __all__ = [
     "DECLARED_PACKAGES",
+    "MKVTOOLNIX_TOOLS",
     "tool_present",
     "tool_note",
     "require_tools",
     "require_python_module",
     "require_declared_packages",
     "preflight_skipped",
+    "settle_mkvtoolnix",
     "COMMAND_TOOLS",
     "command_tools",
 ]
+
+MKVTOOLNIX_TOOLS = ("mkvmerge", "mkvpropedit", "mkvextract")
 
 # What each command another one starts refuses without, whatever its flags.
 # The command asks for its own row, and a command that starts it asks for the
@@ -458,6 +462,20 @@ def require_declared_packages(what: str, *, skip_preflight: bool | None = None,
                     "importable by %s" % (what, ", ".join(missing), sys.executable),
                     stack=False)
     return 1
+
+
+def settle_mkvtoolnix() -> tuple[bool, bool]:
+    """Settle ``HAVE_MKVTOOLNIX`` once per run and return ``(present, newly_settled)``.
+
+    If an enclosing command already settled ``HAVE_MKVTOOLNIX``, its verdict is
+    inherited with ``newly_settled=False`` so only the first command warns.
+    """
+    inherited = runcontext.get("HAVE_MKVTOOLNIX", None)
+    if inherited is not None:
+        return bool(inherited), False
+    present = all(tool_present(tool) for tool in MKVTOOLNIX_TOOLS)
+    runcontext.settle("HAVE_MKVTOOLNIX", "1" if present else "")
+    return present, True
 
 
 def command_tools(*commands: str) -> list[str]:

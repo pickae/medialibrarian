@@ -515,13 +515,9 @@ def _settle_mkvtoolnix() -> None:
     pull cover art out of a Matroska source, and the concatenating half has
     ffmpeg to fall back on.
     """
-    if runcontext.get("HAVE_MKVTOOLNIX", None) is not None:
+    present, newly_settled = tooldeps.settle_mkvtoolnix()
+    if not newly_settled or present:
         return
-    if all(tooldeps.tool_present(tool)
-           for tool in ("mkvmerge", "mkvpropedit", "mkvextract")):
-        runcontext.settle("HAVE_MKVTOOLNIX", "1")
-        return
-    runcontext.settle("HAVE_MKVTOOLNIX", "")
     log("WARNING: mkvtoolnix not found (apt install mkvtoolnix) - in the "
         "transcoding phase, cover art")
     log("         embedded in Matroska sources will not be extracted (sidecar "

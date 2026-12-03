@@ -1151,13 +1151,11 @@ def _settle_mkvtoolnix(opus_wanted: bool) -> None:
     the cover attached to a Matroska file, and the only file this run hands the
     Opus encoder is the engine's own audiobook - an m4b unless the engine was
     told otherwise, and nothing at all without an Opus copy."""
-    if runcontext.get("HAVE_MKVTOOLNIX", None) is not None:
+    present, newly_settled = tooldeps.settle_mkvtoolnix()
+    if not newly_settled or present:
         return
-    present = all(tooldeps.tool_present(tool) for tool in
-                  ("mkvmerge", "mkvpropedit", "mkvextract"))
-    runcontext.settle("HAVE_MKVTOOLNIX", "1" if present else "")
     narrated_as = settings.value("narrationFormat").lower()
-    if not present and opus_wanted and narrated_as in ("mka", "mkv"):
+    if opus_wanted and narrated_as in ("mka", "mkv"):
         log("WARNING: mkvtoolnix not found (apt install mkvtoolnix) - cover art "
             "embedded in Matroska sources")
         log("         will not be extracted for the Opus listening copies; "

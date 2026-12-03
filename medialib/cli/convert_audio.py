@@ -69,7 +69,6 @@ from medialib.lib import (
     modelmeter,
     onlinecover,
     ramscratch,
-    runcontext,
     runlog,
     safety,
     segments,
@@ -2618,12 +2617,8 @@ def _settle_mkvtoolnix() -> bool:
     True when this run settled it as ABSENT, which leaves the warning owed -
     said by `_warn_mkvtoolnix` once the scan has shown whether it applies.
     """
-    if runcontext.get("HAVE_MKVTOOLNIX", None) is not None:
-        return False
-    present = all(tooldeps.tool_present(tool) for tool in
-                  ("mkvmerge", "mkvpropedit", "mkvextract"))
-    runcontext.settle("HAVE_MKVTOOLNIX", "1" if present else "")
-    return not present
+    present, newly_settled = tooldeps.settle_mkvtoolnix()
+    return newly_settled and not present
 
 
 def _warn_mkvtoolnix(tracks: list) -> None:
