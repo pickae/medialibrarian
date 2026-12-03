@@ -289,7 +289,7 @@ def _book_text_sample(src: str, ram_base: str | None = None,
     present, else from the top) so an LLM fallback sees the same prose.
     """
     if ram_base is None:
-        ram_base = os.environ.get("TMPDIR", "/tmp")
+        ram_base = os.environ.get("TMPDIR") or tempfile.gettempdir()
     if src.lower().endswith(".pdf"):
         if not (shutil.which("pdftotext") or shutil.which("ebook-convert")):
             return "", "", False
@@ -298,7 +298,7 @@ def _book_text_sample(src: str, ram_base: str | None = None,
 
     scratch = tempfile.mkdtemp(prefix="bookLanguage.", dir=ram_base)
     try:
-        text_path = f"{scratch}/book.txt"
+        text_path = os.path.join(scratch, "book.txt")
         code = ""
         sample = ""
         ambiguous = False

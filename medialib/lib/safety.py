@@ -521,7 +521,7 @@ def init_abort_flag(path: str | None = None) -> str:
     if inherited:
         return inherited
     if not path:
-        directory = os.environ.get("TMPDIR", "/tmp")
+        directory = os.environ.get("TMPDIR") or tempfile.gettempdir()
         path = os.path.join(
             directory, "abortRequested." + "".join(
                 random.choice(_MKTEMP_ALPHABET) for _ in range(8)))
@@ -828,7 +828,7 @@ def init_safety_log(path: str = "") -> str:
         if inherited and os.path.isfile(inherited) and not os.path.islink(
                 inherited):
             return inherited
-    directory = os.environ.get("TMPDIR", "/tmp")
+    directory = os.environ.get("TMPDIR") or tempfile.gettempdir()
     descriptor, path = tempfile.mkstemp(prefix="safetySkips.", dir=directory)
     os.close(descriptor)
     runcontext.settle("SAFETY_LOG", path)

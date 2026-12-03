@@ -143,7 +143,7 @@ def read_letterboxd(source: str, state: letterboxd.State) -> tuple:
 _SETTLED = ("id", "title")
 
 
-def name_films(films: list, movies: list, unnamed: list,
+def name_films(films: list, movies: list, unnamed: Sequence,
                identify=tmdbidentify.identify) -> tuple:
     """``films`` with TMDb's ids for the ones Plex's titles do not settle, as
     (films, the films TMDb could not name either).
@@ -326,7 +326,7 @@ class Wishes(NamedTuple):
     to_plex: list           # Letterboxd's films to add to Plex's watchlist
 
 
-def settle_wanted(wanted: list, watchlist: list, films: list, made: str) -> tuple:
+def settle_wanted(wanted: Sequence, watchlist: Sequence, films: Sequence, made: str) -> tuple:
     """The films sent to the watchlist earlier, as (still waiting, offered
     again) - :func:`settle_pending`'s rule, where a film is done with once it
     is on the watchlist or has been watched, which takes it off one."""
@@ -350,8 +350,8 @@ def _known(index: FilmIndex, film: Film, origin: FilmIndex) -> bool:
     return found.matched or bool(found.ambiguous)
 
 
-def plan_watchlist(plex_wanted: list, watchlist: list, films: list, movies: list,
-                   waiting: list, to_plex_only=False) -> Wishes:
+def plan_watchlist(plex_wanted: Sequence, watchlist: Sequence, films: Sequence, movies: Sequence,
+                   waiting: Sequence, to_plex_only=False) -> Wishes:
     """What each watchlist lacks of the other's.
 
     A film already watched is not wanted on either: one Letterboxd has logged

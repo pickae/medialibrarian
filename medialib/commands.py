@@ -5,7 +5,7 @@ disagree about it - the console scripts ``pyproject.toml`` installs, the program
 name each help page prints, and :func:`run_command`, which is how one command
 starts another.
 
-The names are kebab-case. Two of them run a module whose name is not the
+The names are kebab-case. Three of them run a module whose name is not the
 obvious one: ``convert-video``, ``ingest-movies`` and ``ingest-series`` are
 large enough that their tables and their run halves are separate modules, and
 it is the run half that owns ``main``.

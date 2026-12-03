@@ -8,7 +8,7 @@ name = "medialibrarian"
 # build time, so a release is a tag on main and nothing in this file changes.
 # Between tags it is the next patch as a dev release, e.g. 0.1.1.dev3+g689b328.
 dynamic = ["version"]
-description = "Twenty-two commands for building and keeping a media library: transcoding video, audio, images and comics, ingesting films, music and books, cleaning names, a census of what is in it, and syncing what was watched"
+description = "Twenty-three commands for building and keeping a media library: transcoding video, audio, images and comics, ingesting films, music and books, cleaning names, a census of what is in it, and syncing what was watched"
 readme = "README.md"
 # 3.11.4 and not 3.11: the archive extraction asks tarfile.extractall for the
 # "tar" filter, which is what keeps a member spelled through ".." from being

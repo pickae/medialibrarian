@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import functools
 import os
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import NamedTuple
 
 from medialib.lib import languages, titlematch, tmdbclient, tvdbclient
@@ -80,8 +82,8 @@ class Show(NamedTuple):
     tmdb: str = ""
     tvdb: str = ""
     order: str = "aired"
-    seasons: dict = {}
-    episodes: dict = {}
+    seasons: Mapping = MappingProxyType({})
+    episodes: Mapping = MappingProxyType({})
 
     def tag_provider(self) -> tuple[str, str]:
         """(provider, number) the series folder is tagged with: TMDb's own
@@ -110,7 +112,7 @@ class OnDisk(NamedTuple):
     measured length of episodes, {(season, episode): seconds}, where known."""
 
     episodes: dict
-    durations: dict = {}
+    durations: Mapping = MappingProxyType({})
 
 
 class Result(NamedTuple):
@@ -124,7 +126,7 @@ class Result(NamedTuple):
 
 # --- the structure check ------------------------------------------------------
 
-def fits(seasons: dict, on_disk: OnDisk) -> bool:
+def fits(seasons: Mapping, on_disk: OnDisk) -> bool:
     """Whether a catalogue's seasons ({season: episode count}) cover every
     season and episode on disk. A disk's specials (season 0) are asked only
     of a catalogue that keeps specials."""

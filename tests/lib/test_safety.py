@@ -271,6 +271,33 @@ class TestTheSkipReport:
         ]
 
 
+@pytest.mark.pure
+class TestTempDirFallback:
+    def test_abort_flag_and_safety_log_use_gettempdir_when_tmpdir_unset(
+            self, tmp_path, monkeypatch):
+        import tempfile
+
+        from medialib.lib import runcontext
+
+        monkeypatch.delenv("TMPDIR", raising=False)
+        monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+        monkeypatch.delenv("ABORT_FLAG", raising=False)
+        monkeypatch.delenv("ABORT_FLAG_OWNER", raising=False)
+        monkeypatch.delenv("SAFETY_LOG", raising=False)
+        saved = runcontext.snapshot()
+        try:
+            runcontext.reset()
+            flag = safety.init_abort_flag()
+            log_path = safety.init_safety_log()
+            assert os.path.dirname(flag) == str(tmp_path)
+            assert os.path.dirname(log_path) == str(tmp_path)
+            assert os.path.isfile(log_path)
+            safety.release_abort_flag()
+            safety.remove_quietly(log_path)
+        finally:
+            runcontext.adopt(saved)
+
+
 @pytest.mark.fs
 class TestKeepingBothFiles:
     def test_a_free_name_is_returned_unchanged(self, tmp_path):

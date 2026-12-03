@@ -33,6 +33,7 @@ import os
 import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from medialib.lib.filmmatch import Film, FilmIndex
@@ -47,7 +48,7 @@ class Export(NamedTuple):
 
     films: list
     made: str
-    watchlist: list = []
+    watchlist: Sequence = ()
 
 
 class Row(NamedTuple):
@@ -66,11 +67,11 @@ class State(NamedTuple):
     pending: list           # Rows sent and not seen on Letterboxd yet
     # The films TMDb was asked about and could not name, as str(film), so a
     # run does not ask about them again.
-    unnamed: list = []
+    unnamed: Sequence = ()
     # The watchlist, as the last export had it; and the films sent to it in a
     # watchlist CSV and not seen on it yet, as Rows that carry no date.
-    watchlist: list = []
-    wanted: list = []
+    watchlist: Sequence = ()
+    wanted: Sequence = ()
 
 
 def _rating(stars: str) -> int:
@@ -201,7 +202,7 @@ def merge(known: list, new: list) -> list:
     return films
 
 
-def with_ids_of(films: list, known: list) -> list:
+def with_ids_of(films: Sequence, known: Sequence) -> list:
     """``films`` - an export's, which carry no ids - with the ids ``known``
     has for the same title and year."""
     ids = {(film.title, film.year): (film.tmdb, film.imdb)

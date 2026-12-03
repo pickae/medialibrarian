@@ -17,11 +17,14 @@ from __future__ import annotations
 import datetime
 import importlib
 import os
-from typing import NamedTuple, Protocol
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from medialib.lib import clioptions
 from medialib.lib.enums import shell_lower
-from medialib.lib.filmmatch import Film
+
+if TYPE_CHECKING:
+    from medialib.lib.filmmatch import Film
 
 __all__ = ["MediaServerError", "Movie", "Copy", "EpisodeCopy", "Wanted", "Library",
            "Capabilities", "Naming", "SeriesNaming", "Provider", "MediaServer", "PROVIDERS",
@@ -84,7 +87,7 @@ class Library(NamedTuple):
     movies: list
     cache: dict
     whole: bool
-    watchlist: list = []
+    watchlist: Sequence = ()
 
 
 class Capabilities(NamedTuple):
@@ -271,6 +274,8 @@ def packed_film(film: Film) -> dict:
 
 
 def unpacked_film(entry: dict) -> Film:
+    from medialib.lib.filmmatch import Film
+
     return Film(entry["title"], entry["year"], entry["tmdb"], entry["imdb"],
                 tuple(entry["aliases"]), rating=entry["rating"],
                 dates=tuple(entry["dates"]))
