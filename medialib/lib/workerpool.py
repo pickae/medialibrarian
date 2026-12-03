@@ -456,10 +456,11 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
             running = reap_one(running, wake_read, _POLL_SECONDS, ended)
             _drain(wake_read)
         raise_failure()
-    except BaseException:
-        # Whatever broke the dispatch - a worker that could not be started, a
-        # failing reap - the workers already running are waited for, as an
-        # interrupt's are, before the error goes on.
+    except Exception:
+        # An error that broke the dispatch - a worker that could not be
+        # started, a failing reap - leaves the workers already running waited
+        # for before it goes on. Not an interrupt: its handler is what releases
+        # workers a pause has stopped, and joining them first would wait forever.
         join_all(running)
         raise
     finally:
