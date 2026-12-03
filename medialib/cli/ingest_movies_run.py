@@ -641,6 +641,86 @@ class Run:
             done = dolbyvision.extract_video_stream(movie, hevc, log=log) == 0
         return hevc if done else ""
 
+    def _mkvmerge_carried_inputs(
+        self, carried: tuple | list, next_fid: int, original_flag
+    ) -> tuple[list, int, list, list]:
+        """Build mkvmerge input arguments for carried-over audio and
+        transcripts from the library's existing copy."""
+        extra: list = []
+        carried_audio: list = []
+        carried_text: list = []
+        for item in carried:
+            fid = next_fid
+            next_fid += 1
+            audio = item.carried.audio
+            within = item.track
+            extra += ["--sync", "%d:%s" % (within, item.sync)]
+            if item.is_transcript:
+                title = audio.name or "Commentary"
+                if sum(1 for other in carried if other.is_transcript
+                       and other.carried == item.carried) > 1:
+                    title = "%s (%s)" % (title, item.language.upper())
+                extra += ["--language", "0:" + item.language, "--track-name",
+                          "0:" + title, "--commentary-flag", "0:1",
+                          "--default-track-flag", "0:0"]
+                extra += original_flag("0", trackmodel.Track(
+                    type="subtitles", language=item.language,
+                    commentary="true"))
+                extra += [item.path]
+                carried_text.append(("%d:0" % fid, item))
+                continue
+            extra += ["--language", "%d:%s" % (within, audio.language or "und"),
+                      "--track-name", "%d:%s" % (within, audio.name),
+                      "--default-track-flag", "%d:0" % within]
+            if item.carried.kind == "commentary":
+                extra += ["--commentary-flag", "%d:1" % within]
+            extra += original_flag(str(within), trackmodel.Track(
+                type="audio", language=audio.language, language_ietf=audio.ietf,
+                name=audio.name, commentary="true"
+                if item.carried.kind == "commentary" else "false"))
+            if not item.path.lower().endswith((".opus", ".flac")):
+                # Straight out of the library's copy: that one track of it,
+                # and nothing else it holds.
+                extra += ["-a", str(within), "-D", "-S", "-B", "-M", "-T",
+                          "--no-global-tags"]
+            extra += ["--no-chapters", item.path]
+            carried_audio.append(("%d:%d" % (fid, within), item))
+        return extra, next_fid, carried_audio, carried_text
+
+    def _mkvmerge_track_order(
+        self, tracks: list, job: dict, video_fid: str, lossless_fid: dict,
+        carried_audio: list, sub_fids: list, comm_fids: list,
+        carried_text: list
+    ) -> list[str]:
+        """Compute ``--track-order`` slots keeping original order, with
+        commentary audio last among audio, downloaded subtitles before
+        commentary subtitles, and commentary transcripts at the end."""
+        placed = []
+        for position, track in enumerate(tracks):
+            if video_fid and position == job["video_index"]:
+                placed.append((track, "%s:0" % video_fid))
+            elif track.action == "keep":
+                placed.append((track, "0:" + track.id))
+            elif track.action == "swap":
+                placed.append((track, "%s:0" % lossless_fid[track.id]))
+        if carried_audio:
+            last_audio = max((index for index, (track, _slot)
+                              in enumerate(placed) if track.is_audio),
+                             default=len(placed) - 1)
+            placed = (placed[:last_audio + 1]
+                      + [(trackmodel.Track(type="audio", commentary="true"
+                                           if item.carried.kind == "commentary"
+                                           else "false"), slot)
+                         for slot, item in carried_audio]
+                      + placed[last_audio + 1:])
+        placed = _commentary_audio_last(placed)
+        placed = _insert_before_commentary_subtitles(
+            placed, [(None, "%s:0" % fid) for fid in sub_fids])
+        order = [slot for _track, slot in placed]
+        order += ["%s:0" % fid for fid in comm_fids]
+        order += [slot for slot, _item in carried_text]
+        return order
+
     def _mkvmerge_command(self, movie: str, tracks: list, transcripts: list,
                           job: dict, hevc: str,
                           subtitles: tuple | list = (),
@@ -737,43 +817,9 @@ class Run:
                 role)
             extra += ["--no-chapters", srt]
 
-        carried_audio, carried_text = [], []
-        for item in carried:
-            fid = next_fid
-            next_fid += 1
-            audio = item.carried.audio
-            within = item.track
-            extra += ["--sync", "%d:%s" % (within, item.sync)]
-            if item.is_transcript:
-                title = audio.name or "Commentary"
-                if sum(1 for other in carried if other.is_transcript
-                       and other.carried == item.carried) > 1:
-                    title = "%s (%s)" % (title, item.language.upper())
-                extra += ["--language", "0:" + item.language, "--track-name",
-                          "0:" + title, "--commentary-flag", "0:1",
-                          "--default-track-flag", "0:0"]
-                extra += original_flag("0", trackmodel.Track(
-                    type="subtitles", language=item.language,
-                    commentary="true"))
-                extra += [item.path]
-                carried_text.append(("%d:0" % fid, item))
-                continue
-            extra += ["--language", "%d:%s" % (within, audio.language or "und"),
-                      "--track-name", "%d:%s" % (within, audio.name),
-                      "--default-track-flag", "%d:0" % within]
-            if item.carried.kind == "commentary":
-                extra += ["--commentary-flag", "%d:1" % within]
-            extra += original_flag(str(within), trackmodel.Track(
-                type="audio", language=audio.language, language_ietf=audio.ietf,
-                name=audio.name, commentary="true"
-                if item.carried.kind == "commentary" else "false"))
-            if not item.path.lower().endswith((".opus", ".flac")):
-                # Straight out of the library's copy: that one track of it,
-                # and nothing else it holds.
-                extra += ["-a", str(within), "-D", "-S", "-B", "-M", "-T",
-                          "--no-global-tags"]
-            extra += ["--no-chapters", item.path]
-            carried_audio.append(("%d:%d" % (fid, within), item))
+        carried_extra, next_fid, carried_audio, carried_text = (
+            self._mkvmerge_carried_inputs(carried, next_fid, original_flag))
+        extra += carried_extra
 
         comm_fids = []
         for srt, language, title in transcripts:
@@ -790,48 +836,23 @@ class Run:
 
         selection = []
         audio = [t for t in tracks if t.is_audio]
-        subtitles = [t for t in tracks if t.is_subtitle]
+        subtitle_tracks = [t for t in tracks if t.is_subtitle]
         if audio:
             kept = [t.id for t in audio if t.action == "keep"]
             selection += ["-a", ",".join(kept)] if kept else ["-A"]
-        if subtitles:
-            kept = [t.id for t in subtitles if t.action != "drop"]
+        if subtitle_tracks:
+            kept = [t.id for t in subtitle_tracks if t.action != "drop"]
             selection += ["-s", ",".join(kept)] if kept else ["-S"]
         if job["wanted"] and hevc:
-            # The video now comes from the prepared stream, so file 0
-            # contributes every track except its video one.
             selection += ["-D"]
-        # File 0's own audio and subtitles, as the selection above takes them.
         for track in tracks:
             if (track.is_audio and track.action == "keep") or (
                     track.is_subtitle and track.action != "drop"):
                 selection += original_flag(track.id, track)
 
-        placed = []
-        for position, track in enumerate(tracks):
-            if video_fid and position == job["video_index"]:
-                placed.append((track, "%s:0" % video_fid))
-            elif track.action == "keep":
-                placed.append((track, "0:" + track.id))
-            elif track.action == "swap":
-                placed.append((track, "%s:0" % lossless_fid[track.id]))
-        if carried_audio:
-            last_audio = max((index for index, (track, _slot)
-                              in enumerate(placed) if track.is_audio),
-                             default=len(placed) - 1)
-            placed = (placed[:last_audio + 1]
-                      + [(trackmodel.Track(type="audio", commentary="true"
-                                           if item.carried.kind == "commentary"
-                                           else "false"), slot)
-                         for slot, item in carried_audio]
-                      + placed[last_audio + 1:])
-        placed = _commentary_audio_last(placed)
-        placed = _insert_before_commentary_subtitles(
-            placed, [(None, "%s:0" % fid) for fid in sub_fids])
-        order = [slot for _track, slot in placed]
-        order += ["%s:0" % fid for fid in comm_fids]
-        order += [slot for slot, _item in carried_text]
-
+        order = self._mkvmerge_track_order(
+            tracks, job, video_fid, lossless_fid, carried_audio, sub_fids,
+            comm_fids, carried_text)
         return (selection + [movie] + extra, order,
                 dict(carried_audio + carried_text))
 
@@ -1403,76 +1424,83 @@ def _main_one(declaration, result, program: str, script_dir: str,
         ramscratch.run_exit_cleanup()
 
 
-def _run_phases(result, program: str, script_dir: str, roots: list,
-                names: list, fragments_file: str,
-                kept: tuple = ("en",),
-                wanted: tuple | None = None,
-                keep_parts: frozenset = frozenset(),
-                omit_phases: frozenset = frozenset(),
-                phase: str = "") -> int:
-    # Commentary only is the one phase of the full ingest it names, run on the
-    # folders given: the walk and the transcription, and not the rest of the
-    # run around them.
+def _names_only(result, program: str, script_dir: str, roots: list,
+                names: list, fragments_file: str) -> int:
+    write = bool(result.values.get("writeTags"))
+    if tooldeps.require_tools(program, ["curl", "mkvmerge"]
+                              + (["mkvpropedit"] if write else [])):
+        return 1
+    if not phasemodes._may_overwrite(script_dir, names,
+                                     (phasemodes.COMMENTARY_NAMES_LIST,)):
+        return 1
+    usage = aicommentarynames.Usage()
+    film_tags: dict[tuple[str, str], str] = {}
+    site = commentarynaming._make_dvdcompare_site(script_dir, log, usage,
+                                                  film_tags)
+    lazy_whisper: list[dict | None] = [None]
+    scratch_dirs: list[str] = []
+
+    def _names_whisper() -> dict:
+        settled = lazy_whisper[0]
+        if settled is None:
+            from medialib.lib import whisper as whisper_lib
+            ramscratch.init_ram_base()
+            scratch, status = ramscratch.ram_scratch_dir("ingestMovies")
+            if status == 0 and scratch:
+                scratch_dirs.append(scratch)
+                probe_dir = scratch
+            else:
+                probe_dir = tempfile.mkdtemp(prefix="ingestMoviesNames.")
+                scratch_dirs.append(probe_dir)
+            settled = whisper_lib.init_whisper_model(
+                str(runlog.cpu_count()), probe_dir, log)
+            lazy_whisper[0] = settled
+        return settled
+
+    try:
+        return commentarynaming._commentary_names(
+            roots, names, write, site.releases, fragments_file, script_dir,
+            queued=True, site=site, usage=usage, film_tags=film_tags,
+            whisper_provider=_names_whisper)
+    finally:
+        for directory in scratch_dirs:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+def _run_single_phase(phase: str, result, program: str, script_dir: str,
+                      roots: list, names: list, fragments_file: str,
+                      kept: tuple, wanted: tuple | None) -> int | None:
+    """Run one standalone ``-O <phase>`` mode, or return None when ``phase``
+    is empty (full ingest)."""
+    if not phase:
+        return None
     if phase == "commentary":
         if not phasemodes._may_overwrite(
                 script_dir, names, (), (phasemodes.COMMENTARY_ORPHANS_LIST,
                                         phasemodes.UNFIXED_MOVIES_LIST)):
             return 1
         return _commentary_only(program, script_dir, roots, fragments_file)
-
     if phase == "layout":
         return _layout_only(program, script_dir, roots, fragments_file)
-
     if phase == "roles":
         return phasemodes._roles_only(program, roots)
-
     if phase == "ocr":
         return _ocr_only(program, script_dir, roots, wanted)
-
     if phase == "extras-chapters":
         return _extras_chapters_only(
             program, script_dir, roots,
             (result.values.get("chapterInstructions") or "").strip())
-
     if phase == "names":
-        write = bool(result.values.get("writeTags"))
-        if tooldeps.require_tools(program, ["curl", "mkvmerge"]
-                                  + (["mkvpropedit"] if write else [])):
-            return 1
-        if not phasemodes._may_overwrite(script_dir, names,
-                                         (phasemodes.COMMENTARY_NAMES_LIST,)):
-            return 1
-        usage = aicommentarynames.Usage()
-        film_tags: dict[tuple[str, str], str] = {}
-        site = commentarynaming._make_dvdcompare_site(script_dir, log, usage,
-                                                      film_tags)
-        lazy_whisper: list[dict | None] = [None]
-
-        def _names_whisper() -> dict:
-            settled = lazy_whisper[0]
-            if settled is None:
-                from medialib.lib import whisper as whisper_lib
-                settled = whisper_lib.init_whisper_model(
-                    str(runlog.cpu_count()), ram_root, log)
-                lazy_whisper[0] = settled
-            return settled
-
-        return commentarynaming._commentary_names(
-            roots, names, write, site.releases, fragments_file, script_dir,
-            queued=True, site=site, usage=usage, film_tags=film_tags,
-            whisper_provider=_names_whisper)
-
+        return _names_only(result, program, script_dir, roots, names,
+                           fragments_file)
     if phase == "subtitles":
         if not phasemodes._may_overwrite(script_dir, names,
                                          (phasemodes.SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names,
-                               bool(result.values.get("writeTags")),
-                               wanted)
-
+                               bool(result.values.get("writeTags")), wanted)
     if phase == "chapters":
         return phasemodes._chapters_only(program, roots)
-
     if phase == "plex":
         if tooldeps.require_tools(program, ["curl", "mkvmerge", "mediainfo",
                                             "ffprobe", "ffmpeg"]):
@@ -1480,14 +1508,13 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         return plexphase.compare_roots(roots, log,
                                        keeps_for=Run(
                                            keep_languages=kept).carry_keeps)
-
     if phase == "backups":
         if not phasemodes._may_overwrite(script_dir, names,
                                          (phasemodes.BACKUPS_LIST,)):
             return 1
         return phasemodes._drop_backups(program, script_dir, roots, names,
-                                        bool(result.values.get("writeTags")), kept)
-
+                                        bool(result.values.get("writeTags")),
+                                        kept)
     if phase == "tagging":
         if not phasemodes._may_overwrite(
                 script_dir, names,
@@ -1497,6 +1524,21 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         return phasemodes._tags_only(program, script_dir, roots, names,
                                      bool(result.values.get("writeTags")),
                                      result.values.get("idList") or "")
+    return None
+
+
+def _run_phases(result, program: str, script_dir: str, roots: list,
+                names: list, fragments_file: str,
+                kept: tuple = ("en",),
+                wanted: tuple | None = None,
+                keep_parts: frozenset = frozenset(),
+                omit_phases: frozenset = frozenset(),
+                phase: str = "") -> int:
+    standalone = _run_single_phase(
+        phase, result, program, script_dir, roots, names, fragments_file,
+        kept, wanted)
+    if standalone is not None:
+        return standalone
 
     # Which ffmpeg of the ones installed, before the preflight asks whether PATH
     # can reach one.

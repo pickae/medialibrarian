@@ -114,3 +114,39 @@ def test_roles_touches_only_the_films_with_a_wrong_subtitle_flag(
     # Only the subtitle's own scope and flag: nothing else is rewritten.
     assert calls[0][2:] == ["--edit", "track:2", "--set", "flag-forced=1"]
     assert os.path.basename(calls[0][1]) == "a.mkv"
+
+
+@pytest.mark.pure
+def test_names_only_whisper_provider_initializes_without_name_error(
+        monkeypatch, tmp_path):
+    """-O names previously crashed with NameError on ram_root when invoking
+    its lazy whisper_provider because ram_root was only bound in the full-run
+    branch of _run_phases."""
+    from medialib.cli import ingest_movies_commentary as commentarynaming
+    from medialib.lib import whisper as whisper_lib
+
+    monkeypatch.setattr(tooldeps, "require_tools", lambda *_a: 0)
+    monkeypatch.setattr(phasemodes, "_may_overwrite", lambda *_a, **_kw: True)
+    probed = []
+
+    def fake_init(cores, ram_root, log_fn):
+        probed.append(ram_root)
+        assert os.path.isdir(ram_root)
+        return {"device": "cpu"}
+
+    monkeypatch.setattr(whisper_lib, "init_whisper_model", fake_init)
+
+    def fake_names(*_a, whisper_provider=None, **_kw):
+        assert whisper_provider is not None
+        assert whisper_provider() == {"device": "cpu"}
+        # Second call reuses the memoized result.
+        assert whisper_provider() == {"device": "cpu"}
+        return 0
+
+    monkeypatch.setattr(commentarynaming, "_commentary_names", fake_names)
+    library = tmp_path / "library"
+    library.mkdir()
+    assert run.main(["-O", "names", str(library)]) == 0
+    assert len(probed) == 1
+    assert not os.path.exists(probed[0])
+
