@@ -107,26 +107,6 @@ def report_type(path: str) -> str:
     return ""
 
 
-def report_library(path: str) -> str:
-    """The library a report describes - "Films" out of "videoFilms.csv"."""
-    content = report_type(path)
-    if not content:
-        return ""
-    base = _base_name(path)
-    # The extension goes, then the type prefix, by LENGTH: the prefix was matched
-    # case-insensitively, so it may not be spelled the way the table spells it.
-    stem = base.rsplit(".", 1)[0] if "." in base else base
-    return stem[len(content):]
-
-
-def column_spec(content: str) -> list | None:
-    """That report's columns, one "name TYPE" per line, in report order."""
-    spec = COLUMN_SPECS.get(content)
-    if spec is None:
-        return None
-    return [f"{name} {sql_type}" for name, sql_type in spec]
-
-
 def column_names(content: str) -> str | None:
     """Just the names, space separated, in order."""
     spec = COLUMN_SPECS.get(content)

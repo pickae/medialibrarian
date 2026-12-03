@@ -556,7 +556,7 @@ class TestTheDownloadedSubtitles:
         {"language": "ger"},
     ])
     def test_these_do_not_stop_a_sidecar(self, fields):
-        assert not rules._is_plain_text_subtitle(self._track(**fields), "en")
+        assert not rules._is_text_subtitle_of(self._track(**fields), "en", "full")
 
     @pytest.mark.parametrize("fields", [
         {},
@@ -564,12 +564,12 @@ class TestTheDownloadedSubtitles:
         {"codec": "S_TEXT/ASS", "name": "English"},
     ])
     def test_a_plain_text_subtitle_does(self, fields):
-        assert rules._is_plain_text_subtitle(self._track(**fields), "en")
+        assert rules._is_text_subtitle_of(self._track(**fields), "en", "full")
 
     def test_one_the_improvement_drops_does_not(self):
         track = self._track()
         track.action = "drop"
-        assert not rules._is_plain_text_subtitle(track, "en")
+        assert not rules._is_text_subtitle_of(track, "en", "full")
 
     def test_an_empty_sidecar_is_not_muxed(self, tmp_path):
         base = str(tmp_path / "Film (2020)")

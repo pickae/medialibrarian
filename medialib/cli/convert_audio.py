@@ -195,10 +195,9 @@ g | posInt | group depth
 # AAC's are the figures speech needs of the codec: 64 kbps stereo, 48 mono.
 DEFAULT_BITRATES = {"opus": 46, "aac": 64, "xheaac": 46}
 MONO_BITRATES = {"opus": 32, "aac": 48, "xheaac": 32}
-# The default codec's pair, kept as the single figures the page and the
-# surround scaling name: a run of another codec reads the table.
+# The default codec's figure, kept single for the surround scaling: a run of
+# another codec reads the table.
 DEFAULT_BITRATE = DEFAULT_BITRATES[DEFAULT_CODEC]
-MONO_BITRATE = MONO_BITRATES[DEFAULT_CODEC]
 
 # The re-encode cut-off, in bps, and the one a mono run judges by. Where -T
 # gives a value it stands for both, so the run has one cut-off, not a pair.

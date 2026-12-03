@@ -1133,13 +1133,6 @@ def gather_downloaded_subtitles(base: str, tracks: list, say=None) -> list:
     return found
 
 
-def _is_plain_text_subtitle(track, language: str) -> bool:
-    """Whether a track is a text subtitle of this language that is none of
-    forced, SDH or commentary - the one a downloaded sidecar would duplicate.
-    A subtitle the improvement drops does not count."""
-    return _is_text_subtitle_of(track, language, "full")
-
-
 def _is_text_subtitle_of(track, language: str, role: str) -> bool:
     """Whether a track is a text subtitle of this language and role, which a
     sidecar of the same would duplicate. A subtitle the improvement drops does

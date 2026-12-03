@@ -435,7 +435,7 @@ class TestSplittingAndTheCodec:
         preset, rate, channels = asked[0]
         assert rate == 48000
         assert channels == 1
-        assert preset == xheaac.exhale_preset(ca.MONO_BITRATE, 1)
+        assert preset == xheaac.exhale_preset(ca.MONO_BITRATES["xheaac"], 1)
 
 
 class TestTheChunkingDecision:
