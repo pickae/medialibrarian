@@ -19,8 +19,10 @@ written) and the cases that need a file written call the worker directly with
 a plain extract name.
 """
 
+import contextlib
 import os
 import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -1493,3 +1495,113 @@ class TestOutputsUnderEitherSpelling:
         assert ct._has_existing_output(prefixes)
         assert not ct._has_existing_output(ct.commentary_prefixes(
             str(tmp_path / "Film"), 4))
+
+
+class TestCpuFallback:
+    """A GPU run that fails is run again on the CPU, outside the GPU's turn."""
+
+    def _record(self, w):
+        root = w.tmp_path / "root"
+        root.mkdir()
+        ram = w.tmp_path / "ram"
+        ram.mkdir()
+        mka = os.path.join(ram, "extract.mka")
+        open(mka, "w").close()
+        srt = str(root / "out.en.srt")
+        w.install("pipx")
+        w.install("ffsubsync")
+        w.rc("ffsubsync", "0")
+        w.say("ffsubsync", "synced fine\n")
+        w.writes("ffsubsync", ["${--log-dir-path}/ffsubsync.log"])
+        return ram, mka, srt, "\x1f".join([mka, srt, "transcribe", "en", srt])
+
+    def _turns(self):
+        held = []
+
+        @contextlib.contextmanager
+        def gpu():
+            held.append("in")
+            yield
+            held.append("out")
+        return held, gpu
+
+    @pytest.mark.parametrize("rc, writes", [
+        ("100 0", ["-", "${--output_dir}/extract.srt"]),
+        # an out-of-memory run exits 0 and writes nothing
+        ("0 0", ["-", "${--output_dir}/extract.srt"]),
+    ])
+    def test_a_failed_gpu_run_is_run_again_on_the_cpu(self, w, rc, writes):
+        ram, mka, srt, record = self._record(w)
+        w.rc("pipx", rc)
+        w.writes("pipx", writes)
+        held, gpu = self._turns()
+        logs = []
+        ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
+                                 str(ram), logs.append, gpu=gpu)
+        gpu_call, cpu_call = _srt_calls(w.calls(), mka)
+        assert _flag(gpu_call, "--device") == "cuda"
+        assert _flag(cpu_call, "--device") == "cpu"
+        assert _flag(cpu_call, "--compute_type") == "int8"
+        assert _flag(cpu_call, "--model") == whisper_lib.CPU_MODEL
+        assert _flag(cpu_call, "--batch_size") == str(
+            whisper_lib.cpu_batch_slots())
+        # the GPU's turn is held for the GPU run alone
+        assert held == ["in", "out"]
+        assert any("transcribing on the CPU instead" in line for line in logs)
+        assert os.path.isfile(srt)
+
+    def test_a_translation_falls_back_to_the_multilingual_cpu_model(self, w):
+        ram, mka, srt, _record = self._record(w)
+        record = "\x1f".join([mka, srt, "translate", "de", srt])
+        w.rc("pipx", "100 0")
+        w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
+        ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
+                                 str(ram), lambda line: None)
+        cpu_call = _srt_calls(w.calls(), mka)[1]
+        assert _flag(cpu_call, "--model") == whisper_lib.CPU_MODEL_MULTI
+
+    def test_a_gpu_run_that_works_is_not_repeated(self, w):
+        ram, mka, srt, record = self._record(w)
+        w.rc("pipx", "0")
+        w.writes("pipx", ["${--output_dir}/extract.srt"])
+        ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
+                                 str(ram), lambda line: None)
+        assert len(_srt_calls(w.calls(), mka)) == 1
+        assert os.path.isfile(srt)
+
+    def test_a_cpu_run_that_fails_is_not_repeated(self, w):
+        ram, mka, srt, record = self._record(w)
+        w.rc("pipx", "1")
+        held, gpu = self._turns()
+        logs = []
+        ct.transcribe_commentary(record, WHISPER, "10", "yes", str(ram),
+                                 logs.append, gpu=gpu)
+        assert len(_srt_calls(w.calls(), mka)) == 1
+        # a CPU plan never takes the GPU's turn
+        assert held == []
+        assert any("transcription failed" in line for line in logs)
+        assert not os.path.exists(srt)
+
+    def test_whisper_is_asked_to_keep_the_transcript_out_of_its_output(
+            self, w):
+        ram, mka, _srt, record = self._record(w)
+        w.rc("pipx", "1")
+        ct.transcribe_commentary(record, WHISPER, "10", "yes", str(ram),
+                                 lambda line: None)
+        assert _flag(_srt_calls(w.calls(), mka)[0], "--verbose") == "False"
+
+    def test_what_whisper_prints_reaches_the_failure_record(self, monkeypatch,
+                                                            tmp_path):
+        """whisper-ctranslate2 says why it failed on its standard output, so
+        that is merged into what the error log keeps."""
+        seen = []
+
+        def watched(argv, **kwargs):
+            seen.append(kwargs)
+            return subprocess.CompletedProcess(argv, 100, b"error: oom\n")
+        monkeypatch.setattr(ct.toolcapture, "watched", watched)
+        made = ct._run_whisper("in.mka", str(tmp_path), "nope.srt",
+                               WHISPER, MODEL, "transcribe", "en")
+        assert made is False
+        assert seen[0]["stdout"] == subprocess.PIPE
+        assert seen[0]["stderr"] == subprocess.STDOUT

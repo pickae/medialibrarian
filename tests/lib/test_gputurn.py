@@ -151,3 +151,13 @@ class TestJobNeed:
 
     def test_the_cpu_costs_the_card_nothing(self):
         assert whisper.job_vram_mib({"device": "cpu"}) == 0
+
+
+class TestOthersActive:
+    def test_only_a_running_claim_of_another_kind_counts(self, tmp_path):
+        gate = _gate(tmp_path)
+        assert not gate.others_active("whisper")
+        with gate.claim("whisper", 100):
+            assert not gate.others_active("whisper")
+            assert gate.others_active("llm")
+        assert not gate.others_active("llm")

@@ -30,6 +30,9 @@ __all__ = [
     "CPU_BATCH_SLOTS_VARIABLE",
     "batch_slots",
     "cpu_batch_slots",
+    "CPU_MODEL",
+    "CPU_MODEL_MULTI",
+    "on_the_cpu",
     "WHISPER_BATCH_MIN_SLOTS",
     "WHISPER_VRAM_SHARE",
     "WHISPER_GROUP_FILES",
@@ -59,6 +62,10 @@ WHISPER_JOBS = 2
 # and 16x and 4x at 16 and 32, the threads spinning instead of working. A CPU
 # is kept busy with more PROCESSES of this width, not with wider ones.
 WHISPER_CPU_THREADS = 4
+
+# The models a CPU run uses: the English one and the multilingual one.
+CPU_MODEL = "base.en"
+CPU_MODEL_MULTI = "base"
 
 # The setting for the batch slots of a CPU run. Batching the thirty-second
 # windows through one pass beats the unbatched path on the CPU too (about 1.8x
@@ -218,6 +225,15 @@ def cpu_batch_slots() -> int:
     return int(settings.number(CPU_BATCH_SLOTS_VARIABLE, least=1.0))
 
 
+def on_the_cpu(settled: dict) -> dict:
+    """The settled plan moved to the CPU, for a GPU run that failed: the CPU's
+    compute type, models and batch slots, the thread count unchanged (it is
+    already capped for the CPU)."""
+    return {**settled, "device": "cpu", "computeType": "int8",
+            "model": CPU_MODEL, "modelMulti": CPU_MODEL_MULTI,
+            "batchSlots": cpu_batch_slots()}
+
+
 def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int) -> tuple:
     """How many runs at once, and how many batch slots each, this card affords.
 
@@ -281,8 +297,8 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
     threads = str(min(count, WHISPER_CPU_THREADS))
     device = "cpu"
     compute_type = "int8"
-    model = "base.en"
-    model_multi = "base"
+    model = CPU_MODEL
+    model_multi = CPU_MODEL_MULTI
     # The CPU is filled with whole runs of that width: as many as the logical
     # cores hold, so a 32-thread host runs 8 and a 4-thread one runs 1.
     jobs = max(count // WHISPER_CPU_THREADS, 1)

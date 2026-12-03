@@ -77,7 +77,7 @@ def test_every_queued_record_reaches_the_transcription(monkeypatch):
     seen = []
     monkeypatch.setattr(run_module.commentarytranscription,
                         "transcribe_commentary",
-                        lambda record, *a: seen.append((record, a)))
+                        lambda record, *a, **_k: seen.append((record, a)))
     state = run_module.Run(script_dir="", ram_root="/ram", skips=None,
                            fragments_file="", whisper={"model": "m"},
                            whisper_said=[], ffsubsync_quality="yes")
@@ -94,7 +94,7 @@ def test_the_transcription_is_handed_this_run_s_settings(monkeypatch):
     seen = []
     monkeypatch.setattr(run_module.commentarytranscription,
                         "transcribe_commentary",
-                        lambda *a: seen.append(real.bind(*a).arguments))
+                        lambda *a, **k: seen.append(real.bind(*a, **k).arguments))
     state = run_module.Run(script_dir="", ram_root="/ram", skips=None,
                            fragments_file="", whisper={"model": "m"},
                            whisper_said=[], ffsubsync_quality="no")
@@ -126,7 +126,7 @@ def test_the_whisper_plan_is_said_with_the_first_commentary(monkeypatch):
     monkeypatch.setattr(run_module, "log", said.append)
     monkeypatch.setattr(run_module.commentarytranscription,
                         "transcribe_commentary",
-                        lambda record, *a: said.append("ran " + record))
+                        lambda record, *a, **_k: said.append("ran " + record))
     state = run_module.Run(script_dir="", ram_root="/ram", skips=None,
                            fragments_file="", whisper={"model": "m"},
                            whisper_said=["Transcribing on the GPU"],
@@ -135,3 +135,65 @@ def test_the_whisper_plan_is_said_with_the_first_commentary(monkeypatch):
     assert said == []
     run_module._drain_commentary(state, iter([("one", 0), ("two", 0)]), 1)
     assert said == ["Transcribing on the GPU", "ran one", "ran two"]
+
+
+class TestWhisperTurn:
+    """Whisper's turn on the GPU unloads the model this run left loaded, but
+    not from under a language-model claim running beside it."""
+
+    GPU_PLAN = {"device": "cuda", "computeType": "float16",
+                "model": "large-v3-turbo", "modelMulti": "large-v3-turbo",
+                "threads": "4", "jobs": 1, "batchSlots": 16}
+
+    def _state(self, tmp_path, whisper):
+        return run_module.Run(
+            script_dir="", ram_root=str(tmp_path), skips=None,
+            fragments_file="", whisper=whisper, whisper_said=[],
+            ffsubsync_quality="yes",
+            # alive stubbed: on Windows os.kill(pid, 0) sends a Ctrl-C
+            gpu_gate=run_module.gputurn.Gate(str(tmp_path / "turns"),
+                                             free=lambda: 30000,
+                                             alive=lambda pid: True))
+
+    def _unloads(self, monkeypatch):
+        asked = []
+        monkeypatch.setattr(run_module.modelserver, "unload_noted",
+                            lambda log, why: asked.append(why) or [])
+        return asked
+
+    def test_alone_on_the_card_it_unloads_the_run_s_model(self, monkeypatch,
+                                                          tmp_path):
+        asked = self._unloads(monkeypatch)
+        state = self._state(tmp_path, self.GPU_PLAN)
+        with run_module._whisper_turn(state):
+            pass
+        assert asked == ["so whisper has the GPU"]
+
+    def test_beside_a_language_model_claim_it_leaves_the_model(
+            self, monkeypatch, tmp_path):
+        asked = self._unloads(monkeypatch)
+        state = self._state(tmp_path, self.GPU_PLAN)
+        with state.gpu_gate.claim("llm", 1000), \
+                run_module._whisper_turn(state):
+            pass
+        assert asked == []
+
+    def test_on_the_cpu_it_leaves_the_model(self, monkeypatch, tmp_path):
+        asked = self._unloads(monkeypatch)
+        state = self._state(tmp_path, dict(self.GPU_PLAN, device="cpu"))
+        with run_module._whisper_turn(state):
+            pass
+        assert asked == []
+
+    def test_after_an_unload_it_waits_for_the_memory(self, monkeypatch,
+                                                     tmp_path):
+        monkeypatch.setattr(run_module.modelserver, "unload_noted",
+                            lambda log, why: [("http://x", "big")])
+        frees = iter([100, 200, 999999])
+        monkeypatch.setattr(run_module.gputurn, "free_vram_mib",
+                            lambda: next(frees))
+        monkeypatch.setattr(run_module.gputurn, "POLL_SECONDS", 0)
+        state = self._state(tmp_path, self.GPU_PLAN)
+        with run_module._whisper_turn(state):
+            pass
+        assert next(frees, None) is None

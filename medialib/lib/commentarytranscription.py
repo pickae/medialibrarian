@@ -7,6 +7,7 @@ transcription runs.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import os
 import re
@@ -425,8 +426,60 @@ def _renumber_stale_transcripts(file_stem: str, track_id, name: str,
     return kept > 0
 
 
+def _run_whisper(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
+                 model: str, task: str, lang: str) -> bool:
+    """One whisper run of ``mka`` into ``out_dir`` on the plan ``whisper``
+    settles: whether it left its transcript at ``whisper_srt``.
+
+    What whisper prints is kept for the error log: its reason for a failure -
+    a model the device could not load, say - goes to its standard output, not
+    its standard error. ``--verbose False`` keeps the transcript itself out of
+    that output."""
+    # "Hello." is only handed to runs whose OUTPUT is English, where it
+    # nudges whisper into punctuated output.
+    prompt_args = (["--initial_prompt", "Hello."]
+                   if task == "translate" or lang == "en" else [])
+    lang_args = ["--language", lang] if lang else []
+    # Nought slots is the unbatched path. The line flags ride with the
+    # batch because batching segments on the voice detection alone, which
+    # writes one cue per speech run.
+    slots = whisper.get("batchSlots", 0)
+    batch_args = (["--batched", "True", "--batch_size", str(slots),
+                   "--word_timestamps", "True",
+                   "--max_line_width", str(whisper_lib.WHISPER_LINE_WIDTH),
+                   "--max_line_count", str(whisper_lib.WHISPER_LINE_COUNT)]
+                  if slots else [])
+    argv = [*whisper_lib.WHISPER_COMMAND, mka,
+            "--output_dir", out_dir, "--model", model,
+            "--task", task, *lang_args,
+            "--compute_type", whisper["computeType"],
+            "--vad_filter", "True", *prompt_args, *batch_args,
+            "--output_format", "srt", "--device", whisper["device"],
+            "--threads", whisper["threads"], "--verbose", "False"]
+    skipped = "the commentary was not transcribed on the {}".format(
+        "GPU" if whisper["device"] == "cuda" else "CPU")
+    try:
+        ran = toolcapture.watched(argv, tool="whisper", announce=False,
+                                  skipped=skipped,
+                                  stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT)
+    except OSError:
+        # a missing pipx is a failed run, logged as such
+        return False
+    if ran.returncode != 0:
+        return False
+    if os.path.isfile(whisper_srt):
+        return True
+    # An out-of-memory run exits 0 without a transcript.
+    toolcapture.keep(argv, ran.returncode, getattr(ran, "stdout", None),
+                     skipped=skipped, tool="whisper")
+    return False
+
+
 def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
-                          quality: str, ram_root: str, log) -> None:
+                          quality: str, ram_root: str, log,
+                          gpu=contextlib.nullcontext) -> None:
     """One queued transcription - a worker entry point.
 
     ``record`` is a whole queue record whose five ``\\x1f`` separated fields are
@@ -435,6 +488,10 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     (``\\x1e`` separated). Runs the whisper run when the srt is not already
     there, aligns it, and frees the extract from RAM once every sibling is on
     disk.
+
+    ``gpu`` gives the context a GPU run is held in - the run's turn on the
+    card. A GPU run that fails, or ends without a transcript (an out-of-memory
+    one exits 0), is run again on the CPU, outside that turn.
     """
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
@@ -444,9 +501,8 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     if not os.path.isfile(srt):
         # Anything whose SOURCE is not English runs on the multilingual model,
         # which also covers the translations.
-        model = whisper["modelMulti"]
-        if task == "transcribe" and lang == "en":
-            model = whisper["model"]
+        english = task == "transcribe" and lang == "en"
+        model = whisper["model"] if english else whisper["modelMulti"]
         if task == "translate":
             log("Translating commentary into English (from {}, {}): {}".format(
                 lang, model, os.path.basename(srt)))
@@ -460,63 +516,49 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
         out_dir = tempfile.mkdtemp(prefix="whisper.", dir=ram_root)
         mka_name = os.path.basename(mka)
         whisper_srt = os.path.join(out_dir, _strip_last_ext(mka_name) + ".srt")
-
-        # "Hello." is only handed to runs whose OUTPUT is English, where it
-        # nudges whisper into punctuated output.
-        prompt_args = (["--initial_prompt", "Hello."]
-                       if task == "translate" or lang == "en" else [])
-        lang_args = ["--language", lang] if lang else []
-        # Nought slots is the unbatched path. The line flags ride with the
-        # batch because batching segments on the voice detection alone, which
-        # writes one cue per speech run.
-        slots = whisper.get("batchSlots", 0)
-        batch_args = (["--batched", "True", "--batch_size", str(slots),
-                       "--word_timestamps", "True",
-                       "--max_line_width", str(whisper_lib.WHISPER_LINE_WIDTH),
-                       "--max_line_count", str(whisper_lib.WHISPER_LINE_COUNT)]
-                      if slots else [])
-
-        srt_dir = os.path.dirname(srt)
-        if srt_dir:
-            os.makedirs(srt_dir, exist_ok=True)
         try:
-            ran = toolcapture.watched([*whisper_lib.WHISPER_COMMAND, mka,
-                        "--output_dir", out_dir, "--model", model,
-                        "--task", task, *lang_args,
-                        "--compute_type", whisper["computeType"],
-                        "--vad_filter", "True", *prompt_args, *batch_args,
-                        "--output_format", "srt", "--device", whisper["device"],
-                        "--threads", whisper["threads"]],
-                       tool="whisper", announce=False,
-                       skipped="the commentary was not transcribed",
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-            ran_ok = ran.returncode == 0
-        except OSError:
-            # a missing pipx is a failed run, logged as such
-            ran_ok = False
-        if ran_ok and os.path.isfile(whisper_srt):
-            shutil.move(whisper_srt, srt)
-            time.sleep(SYNC_SETTLE_SECONDS)
-            # A transcript that could not be synced is thrown out rather than
-            # kept out of step: both ways of failing are the discard. Not by
-            # confidence, though, which needs a search wide enough to have
-            # somewhere else to look: in a window of a few seconds every offset
-            # is near the right one, and a transcript made from this very audio
-            # scores no differently from another commentary's.
-            status = sync_subtitle(mka, srt, max_sync_offset, max_sync_offset,
-                                   "yes" if quality == "confidence" else quality)
-            if status == 1:
-                log("WARNING: transcript sync failed, discarding: {}".format(
+            on_gpu = whisper.get("device") == "cuda"
+            with gpu() if on_gpu else contextlib.nullcontext():
+                made = _run_whisper(mka, out_dir, whisper_srt, whisper, model,
+                                    task, lang)
+            if not made and on_gpu:
+                cpu = whisper_lib.on_the_cpu(whisper)
+                cpu_model = cpu["model"] if english else cpu["modelMulti"]
+                log("WARNING: whisper failed on the GPU, transcribing on the "
+                    "CPU instead ({}): {}".format(cpu_model,
+                                                  os.path.basename(srt)))
+                made = _run_whisper(mka, out_dir, whisper_srt, cpu, cpu_model,
+                                    task, lang)
+            srt_dir = os.path.dirname(srt)
+            if made and srt_dir:
+                os.makedirs(srt_dir, exist_ok=True)
+            if made:
+                shutil.move(whisper_srt, srt)
+                time.sleep(SYNC_SETTLE_SECONDS)
+                # A transcript that could not be synced is thrown out rather
+                # than kept out of step: both ways of failing are the discard.
+                # Not by confidence, though, which needs a search wide enough
+                # to have somewhere else to look: in a window of a few seconds
+                # every offset is near the right one, and a transcript made
+                # from this very audio scores no differently from another
+                # commentary's.
+                status = sync_subtitle(mka, srt, max_sync_offset,
+                                       max_sync_offset,
+                                       "yes" if quality == "confidence"
+                                       else quality)
+                if status == 1:
+                    log("WARNING: transcript sync failed, discarding: {}"
+                        .format(os.path.basename(srt)))
+                    os.remove(srt)
+                elif status == 2:
+                    log("WARNING: transcript sync rejected as low-quality, "
+                        "discarding: {}".format(os.path.basename(srt)))
+                    os.remove(srt)
+            else:
+                log("WARNING: transcription failed: {}".format(
                     os.path.basename(srt)))
-                os.remove(srt)
-            elif status == 2:
-                log("WARNING: transcript sync rejected as low-quality, "
-                    "discarding: {}".format(os.path.basename(srt)))
-                os.remove(srt)
-        else:
-            log("WARNING: transcription failed: {}".format(
-                os.path.basename(srt)))
-        shutil.rmtree(out_dir, ignore_errors=True)
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
 
     # Free the extract from RAM as soon as no other queued run still needs it.
     # Whoever finishes last sees every sibling on disk; a run that failed leaves

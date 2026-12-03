@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -61,6 +62,7 @@ from medialib.lib import (
     keepparts,
     languages,
     modelmeter,
+    modelserver,
     pendingedits,
     plexnames,
     ramscratch,
@@ -3287,17 +3289,47 @@ def _transcribe_one(state, record: str, lane: str = "") -> None:
 
     On the GPU it holds a claim on it for as long as it runs, so that a model
     the chapter lane asks beside it is only started where both fit."""
-    from medialib.lib import whisper as whisper_lib
-
     with console.about(record, lane):
         try:
-            with _gpu_claim(state, "whisper",
-                            whisper_lib.job_vram_mib(state.whisper)):
-                commentarytranscription.transcribe_commentary(
-                    record, state.whisper, rules.MAX_WHISPER_SYNC_OFFSET,
-                    state.ffsubsync_quality, state.ram_root, log)
+            commentarytranscription.transcribe_commentary(
+                record, state.whisper, rules.MAX_WHISPER_SYNC_OFFSET,
+                state.ffsubsync_quality, state.ram_root, log,
+                gpu=lambda: _whisper_turn(state))
         except gputurn.GateAborted:
             return
+
+
+# How long whisper waits for the card to show the memory a model it had
+# unloaded gave back.
+_UNLOAD_SETTLE_SECONDS = 30
+
+
+@contextlib.contextmanager
+def _whisper_turn(state):
+    """Whisper's turn on the GPU. A model this run made a local server load
+    still sits on the card when nothing else of the run is using it - the
+    track tagging and chapter work leave it loaded - so it is unloaded first,
+    and whisper waits for its memory to come back."""
+    from medialib.lib import whisper as whisper_lib
+
+    need = whisper_lib.job_vram_mib(state.whisper)
+    with _gpu_claim(state, "whisper", need):
+        gate = getattr(state, "gpu_gate", None)
+        if need and gate is not None and not gate.others_active("whisper"):
+            if modelserver.unload_noted(log, "so whisper has the GPU"):
+                _wait_for_vram(need)
+        yield
+
+
+def _wait_for_vram(need_mib: int) -> None:
+    """Wait, up to :data:`_UNLOAD_SETTLE_SECONDS`, until the card has
+    ``need_mib`` MiB free."""
+    deadline = time.monotonic() + _UNLOAD_SETTLE_SECONDS
+    while time.monotonic() < deadline:
+        free = gputurn.free_vram_mib()
+        if free is None or free >= need_mib:
+            return
+        time.sleep(gputurn.POLL_SECONDS)
 
 
 def _gpu_claim(state, kind: str, need_mib: int | None):
