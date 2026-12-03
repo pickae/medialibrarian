@@ -128,6 +128,49 @@ class TestBatches:
         assert "Music audio (A)" in (library.status / failed[0]).read_text()
 
 
+class TestQuietBesideTheDownloads:
+    """A batch's commands keep their per-chunk lines out of the download
+    progress, and the batch is said in one line once it is done."""
+
+    @pytest.fixture
+    def envs(self, library, monkeypatch):
+        seen: list = []
+
+        def run_command(command, argv, script_dir="", env=None, **_kwargs):
+            seen.append((command, env))
+            failing = command in library.failing
+            return types.SimpleNamespace(returncode=1 if failing else 0)
+
+        monkeypatch.setattr(ytdlp_library.commands, "run_command", run_command)
+        return seen
+
+    def test_at_normal_verbosity_the_commands_run_quiet(self, library, envs, capsys):
+        library.feed("A", 1)
+        library.drain()
+        assert [command for command, _env in envs] == ["clean-folder-structure",
+                                                       "convert-audio"]
+        assert all(env["LOG_VERBOSITY"] == "quiet" for _command, env in envs)
+        lines = [line for line in capsys.readouterr().err.splitlines()
+                 if "Library copy" in line]
+        assert len(lines) == 1
+        assert "batch 1: 1 episode(s) of A - converted in" in lines[0]
+
+    def test_a_failed_batch_says_so_in_its_line(self, library, envs, capsys):
+        library.failing.add("convert-audio")
+        library.feed("A", 1)
+        library.drain()
+        assert "failed: Music audio (A)" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("level", [ytdlp_library.runlog.QUIET,
+                                       ytdlp_library.runlog.VERBOSE])
+    def test_otherwise_the_commands_keep_the_runs_verbosity(
+            self, library, envs, monkeypatch, level):
+        monkeypatch.setattr(ytdlp_library.runlog, "verbosity", lambda: level)
+        library.feed("A", 1)
+        library.drain()
+        assert all(env is None for _command, env in envs)
+
+
 class TestBeforeTheNamesChange:
     def test_the_download_is_measured_while_its_names_are_its_own(self, library):
         library.feed("A", 2)

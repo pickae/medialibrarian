@@ -800,11 +800,14 @@ def _emit_line(counter_file: str, status: str, podcast: str, episode: str,
     n = _read_counter(counter_file) + 1
     with open(counter_file, "w", encoding="utf-8") as handle:
         handle.write(f"{n}\n")
+    line = f"[{n:4d}] {status:<4} {podcast} | {episode} | {size}"
     # Counted either way, so the closing figures stay true under -q; only the
     # line for an episode that simply arrived is not printed there.
-    if status == "ok" and runlog.verbosity() < runlog.NORMAL:
+    needs = runlog.NORMAL if status == "ok" else runlog.QUIET
+    runlog.keep(line, needs)
+    if runlog.verbosity() < needs:
         return
-    sys.stderr.write(f"[{n:4d}] {status:<4} {podcast} | {episode} | {size}\n")
+    sys.stderr.write(line + "\n")
 
 
 def _take_dir_lock(directory: str) -> None:

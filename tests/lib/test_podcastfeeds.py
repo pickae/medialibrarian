@@ -517,6 +517,18 @@ def test_one_line_per_episode_and_the_counter_behind_it(tmp_path, capsys):
     assert (tmp_path / "manifest").read_text() == f"{tmp_path / 'ep1.opus'}\n"
 
 
+def test_the_episode_lines_are_kept_in_the_info_log(tmp_path, capsys):
+    from medialib.lib import runlog
+    stream = f"{_episode_line(tmp_path, 'ep1.opus', 10)}\nERROR: Video unavailable\n"
+    pf.report_episodes(stream, str(tmp_path / "counter"),
+                       str(tmp_path / "manifest"), "AI/x")
+    capsys.readouterr()
+    with open(runlog.info_file(), encoding="utf-8") as handle:
+        kept = handle.read()
+    assert "[   1] ok   AI/x | ep1.opus | 10 B\n" in kept
+    assert "[   2] FAIL AI/x | Video unavailable | -\n" in kept
+
+
 def test_the_numbering_carries_on_across_feeds(tmp_path, capsys):
     (tmp_path / "counter").write_text("5\n")
     pf.report_episodes(

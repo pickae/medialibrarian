@@ -22,6 +22,7 @@ from medialib.lib import (
     downloadcleanup,
     feedtranscripts,
     podcastfeeds,
+    runlog,
     safety,
 )
 from medialib.lib.runlog import log
@@ -144,17 +145,21 @@ class LibraryQueue:
             return
         state, staging = self.state, self.ingest["staging"][kind]
         self.batch += 1
+        started = time.monotonic()
+        env = _quiet_child_environment()
         failures = []
         for subdir in subdirs:
             folder = os.path.join(staging, subdir)
             if os.path.isdir(folder) and commands.run_command(
                     "clean-folder-structure", [folder],
-                    script_dir=state.script_dir).returncode != 0:
+                    script_dir=state.script_dir, env=env).returncode != 0:
                 failures.append(subdir + " names")
         present = [subdir for subdir in subdirs
                    if os.path.isdir(os.path.join(staging, subdir))]
-        log("Library copy, batch %d: %d episode(s) of %s"
-            % (self.batch, sum(count for _subdir, count in feeds), ", ".join(present)))
+        heading = "Library copy, batch %d: %d episode(s) of %s" % (
+            self.batch, sum(count for _subdir, count in feeds), ", ".join(present))
+        if env is None:
+            log(heading)
         profile = _kind_profile(self.ingest, kind)
         check_ads = (aipodcastads.enabled() and aipodcastads.eligible_profile(profile)
                      and bool(present))
@@ -167,10 +172,14 @@ class LibraryQueue:
                     "convert-audio",
                     self.ingest["args"][kind].split() + self.ingest.get("prompt", [])
                     + only + [staging, self.ingest["root"]],
-                    script_dir=state.script_dir).returncode != 0:
+                    script_dir=state.script_dir, env=env).returncode != 0:
                 failures.append(kind + " audio (%s)" % ", ".join(present))
             else:
                 converted_ok = True
+        if env is not None and (failures or converted_ok):
+            log("%s - %s in %d s" % (
+                heading, "failed: " + ", ".join(failures) if failures
+                else "converted", round(time.monotonic() - started)))
         if check_ads and converted_ok and not safety.abort_requested():
             _process_ad_reads_for_files(
                 state, _new_or_changed(before_ads, out_dirs), profile)
@@ -292,6 +301,20 @@ def _process_non_ingested_ad_reads(state) -> None:
                     if os.path.isfile(path)]
         if episodes:
             _process_ad_reads_for_files(state, episodes, profile)
+
+
+def _quiet_child_environment() -> dict | None:
+    """The environment a batch's two commands run in while the downloads go
+    on: quiet, so their per-file and per-chunk lines stay out of the download
+    progress, and the batch is said in one line once it is done. Their errors
+    still print, and the info log keeps their lines at its own level.
+
+    None - the run's own verbosity - under -v, which asks for every line, and
+    under -q, which is quiet already.
+    """
+    if runlog.verbosity() != runlog.NORMAL:
+        return None
+    return dict(os.environ, **{runlog.VERBOSITY_VARIABLE: "quiet"})
 
 
 def _write(path: str, text: str) -> None:
