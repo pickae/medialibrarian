@@ -161,7 +161,7 @@ def init_log(path: str = "") -> str:
         if inherited and os.path.isfile(inherited) and not os.path.islink(
                 inherited):
             return inherited
-    directory = os.environ.get("TMPDIR", "/tmp")
+    directory = os.environ.get("TMPDIR") or tempfile.gettempdir()
     descriptor, path = tempfile.mkstemp(prefix="lengthMismatch.",
                                         dir=directory)
     os.close(descriptor)

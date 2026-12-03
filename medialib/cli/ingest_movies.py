@@ -243,12 +243,10 @@ BONUS_FOLDER_NAMES = ("Featurettes",) + tuple(
 # reads as the film being missing when it is right there.
 MATROSKA_MAGIC = b"\x1a\x45\xdf\xa3"
 
-# The junk a release ships with, deleted before anything else runs - the
-# default the movieJunkExtensions setting takes. Matched case-insensitively:
-# a release folder is as likely to ship Film.NFO as Film.nfo, and a film's
-# .DOC is junk whatever case it wears.
-JUNK_EXTENSIONS = ("txt", "nfo", "exe", "doc", "sfv")
-SAMPLE_NAMES = ("sample.mkv", "Sample.mkv", "SAMPLE.mkv")
+# Canonical definitions live in :mod:`medialib.lib.enums` so library modules
+# (such as :mod:`medialib.lib.ailistproposals`) never import from ``cli``.
+JUNK_EXTENSIONS = enums.JUNK_EXTENSIONS
+SAMPLE_NAMES = enums.SAMPLE_NAMES
 
 # The field separator the track reads join on, which cannot appear in a track
 # name.
@@ -1133,13 +1131,6 @@ def gather_downloaded_subtitles(base: str, tracks: list, say=None) -> list:
                        os.path.basename(srt)))
             found.append((srt, row.code2, role))
     return found
-
-
-def _is_plain_text_subtitle(track, language: str) -> bool:
-    """Whether a track is a text subtitle of this language that is none of
-    forced, SDH or commentary - the one a downloaded sidecar would duplicate.
-    A subtitle the improvement drops does not count."""
-    return _is_text_subtitle_of(track, language, "full")
 
 
 def _is_text_subtitle_of(track, language: str, role: str) -> bool:

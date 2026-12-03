@@ -346,9 +346,11 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
                     order += 1
                 _nudge(wake_write)
         except BaseException as raised:  # noqa: BLE001 - re-raised by run()
-            failure = raised
+            with room:
+                failure = raised
         finally:
-            done = True
+            with room:
+                done = True
             _nudge(wake_write)
             # Closed by this thread, never by the dispatch: a thread still
             # inside the producer when an interrupt ends the run would write
@@ -357,8 +359,10 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
             os.close(wake_write)
 
     def raise_failure() -> None:
-        if failure is not None:
-            raise failure
+        with room:
+            raised = failure
+        if raised is not None:
+            raise raised
 
     feeder = threading.Thread(target=feed, name="workerpool-producer",
                               daemon=True)
@@ -373,10 +377,11 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
         while True:
             with room:
                 have = len(heap)
+                producer_done = done
             if have and not prefilled and not start_after:
                 prefilled = True
                 log("Queue: pre-filling the buffer of %d item(s) ..." % buffer)
-            if (have >= (start_after or buffer) or done
+            if (have >= (start_after or buffer) or producer_done
                     or safety.abort_requested()):
                 break
             reap_one([], wake_read, _POLL_SECONDS)
@@ -451,6 +456,13 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
             running = reap_one(running, wake_read, _POLL_SECONDS, ended)
             _drain(wake_read)
         raise_failure()
+    except Exception:
+        # An error that broke the dispatch - a worker that could not be
+        # started, a failing reap - leaves the workers already running waited
+        # for before it goes on. Not an interrupt: its handler is what releases
+        # workers a pause has stopped, and joining them first would wait forever.
+        join_all(running)
+        raise
     finally:
         with room:
             room.notify_all()

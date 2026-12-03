@@ -234,6 +234,9 @@ class _VersionKey:
     def __eq__(self, other):
         return self._cmp(other) == 0
 
+    # A sort key only: equal keys can hold different text, so no hash.
+    __hash__ = None  # type: ignore[assignment]
+
 
 version_key = _VersionKey
 

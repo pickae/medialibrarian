@@ -378,15 +378,18 @@ def unique_suffix_path(destination: str) -> str:
     if not os.path.lexists(destination):
         return destination
 
-    if "/" in destination:
-        directory, _, base = destination.rpartition("/")
+    # The last separator either way, rejoined with the one found: on POSIX
+    # os.sep is "/", and on Windows a native path keeps its backslashes.
+    cut = max(destination.rfind("/"), destination.rfind(os.sep))
+    if cut >= 0:
+        directory, sep, base = destination[:cut], destination[cut], destination[cut + 1:]
     else:
-        directory, base = ".", destination
+        directory, sep, base = ".", "/", destination
     stem, extension = _split_extension(base)
 
     number = 2
     while True:
-        candidate = f"{directory}/{stem} ({number}){extension}"
+        candidate = f"{directory}{sep}{stem} ({number}){extension}"
         if not os.path.lexists(candidate):
             return candidate
         number += 1
@@ -521,7 +524,7 @@ def init_abort_flag(path: str | None = None) -> str:
     if inherited:
         return inherited
     if not path:
-        directory = os.environ.get("TMPDIR", "/tmp")
+        directory = os.environ.get("TMPDIR") or tempfile.gettempdir()
         path = os.path.join(
             directory, "abortRequested." + "".join(
                 random.choice(_MKTEMP_ALPHABET) for _ in range(8)))
@@ -828,7 +831,7 @@ def init_safety_log(path: str = "") -> str:
         if inherited and os.path.isfile(inherited) and not os.path.islink(
                 inherited):
             return inherited
-    directory = os.environ.get("TMPDIR", "/tmp")
+    directory = os.environ.get("TMPDIR") or tempfile.gettempdir()
     descriptor, path = tempfile.mkstemp(prefix="safetySkips.", dir=directory)
     os.close(descriptor)
     runcontext.settle("SAFETY_LOG", path)

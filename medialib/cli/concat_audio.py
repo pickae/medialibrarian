@@ -49,7 +49,6 @@ from medialib.lib import (
     modelmeter,
     onlinecover,
     ramscratch,
-    runcontext,
     runlog,
     safety,
     settings,
@@ -1057,7 +1056,7 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
         return 1
     runlog.warn_uncounted_progress()
 
-    have_mkvtoolnix = _settle_mkvtoolnix(input_dir)
+    have_mkvtoolnix, _ = tooldeps.settle_mkvtoolnix()
 
     # Checked before the output folder is made and before pretreatment, which
     # would otherwise rename an input this run is about to refuse - and before
@@ -1083,12 +1082,12 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
         return 1
     ramscratch.add_exit_cleanup([ram_dir])
     return _run_with_scratch(ram_dir, input_dir, output_dir, pretreat,
-                             program, script_dir, have_mkvtoolnix,
+                             script_dir, have_mkvtoolnix,
                              keep_names=keep_names)
 
 
 def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
-                      pretreat: bool, program: str,
+                      pretreat: bool,
                       script_dir: str, have_mkvtoolnix: bool,
                       keep_names: bool = False) -> int:
     safety.init_safety_log(os.path.join(ram_dir, "safetySkips.log"))
@@ -1241,23 +1240,6 @@ def books_at_once(input_dir: str) -> int:
     if ramscratch.filesystem_type(input_dir) in ("tmpfs", "ramfs"):
         return runlog.cpu_count()
     return JOBS_FROM_DISK
-
-
-def _settle_mkvtoolnix(input_dir: str) -> bool:
-    """Settled once and shared with the workers through the environment; a
-    wrapper's own settlement, which its run reached first, is inherited.
-
-    Not warned about: with mkvtoolnix an opus source's embedded cover is copied
-    out by mkvextract, and without it by ffmpeg, so a run loses nothing.
-    """
-    inherited = runcontext.get("HAVE_MKVTOOLNIX", None)
-    if inherited is not None:
-        return bool(inherited)
-
-    present = all(tooldeps.tool_present(tool) for tool in
-                  ("mkvmerge", "mkvpropedit", "mkvextract"))
-    runcontext.settle("HAVE_MKVTOOLNIX", "1" if present else "")
-    return present
 
 
 def cli(argv: list | None = None) -> int:

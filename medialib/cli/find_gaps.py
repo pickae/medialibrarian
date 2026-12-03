@@ -76,8 +76,6 @@ REPORT = os.path.join(LOGS, "find-gaps-%s.tree")
 # The episode and season readings are the shared ones (medialib/lib/episodes.py),
 # which ingest-series reads names by too.
 _EPISODE = episodes.EPISODE
-_MORE_EPISODES = episodes.MORE_EPISODES
-_CROSS_EPISODE = episodes.CROSS_EPISODE
 _SEASON_FOLDER = episodes.SEASON_FOLDER
 _NAMES_SEASON = episodes.NAMES_SEASON
 
@@ -349,7 +347,7 @@ def _sample_names(names: list[str], limit: int = aigaps.MAX_SAMPLE_NAMES) -> tup
         return tuple(names)
     head = limit // 2
     tail = limit - head
-    return tuple([*names[:head], *names[-tail:]])
+    return (*names[:head], *names[-tail:])
 
 
 def _numbers_present(values: set[int], width: int, prefix: str = "") -> str:

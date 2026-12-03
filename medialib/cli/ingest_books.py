@@ -653,8 +653,7 @@ def _summary_name(out_path: str, book_outputs) -> str:
         number += 1
 
 
-def _text_mode_report(state, books, out_path, temp_path, all_txt,
-                      in_path) -> str:
+def _text_mode_report(books, out_path, all_txt, in_path) -> str:
     """Word-count every measured .txt, write the summary the run is named after,
     and say what the whole corpus came to."""
     if all_txt:
@@ -830,8 +829,7 @@ def main(argv: list, program: str = "ingest-books",
                 workerpool.map(books, jobs, state.process_book)
                 safety.exit_if_aborted()
                 archive_root = out_path
-            _text_mode_report(state, books, out_path, temp_path, all_txt,
-                              in_path)
+            _text_mode_report(books, out_path, all_txt, in_path)
             if zpaq_archive:
                 _archive(out_path, archive_root)
         else:

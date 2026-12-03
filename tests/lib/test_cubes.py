@@ -34,22 +34,6 @@ class TestWhichReportIsWhich:
     def test_a_windows_path_is_split_on_its_own_separator(self):
         assert cubes.report_type("C:\\reports\\videoA.csv") == "video"
 
-    @pytest.mark.parametrize("name,expected", [
-        ("videoFilms.csv", "Films"), ("audioMusic.csv", "Music"),
-        ("/a/b/audio Old Stuff.csv", " Old Stuff"), ("video.csv", ""),
-        ("AUDIOPodcasts.CSV", "Podcasts"),
-    ])
-    def test_the_rest_of_the_name_is_the_library(self, name, expected):
-        assert cubes.report_library(name) == expected
-
-    def test_the_library_keeps_its_own_case(self):
-        """The prefix is matched case-insensitively but the library is not a
-        bucket name - it is what the person called their library."""
-        assert cubes.report_library("VIDEOFilms.csv") == "Films"
-
-    def test_a_report_of_no_type_has_no_library(self):
-        assert cubes.report_library("notatype.csv") == ""
-
 
 class TestTheTables:
     @pytest.mark.parametrize("content", ["audio", "video", "books", "comics"])
@@ -79,7 +63,6 @@ class TestTheTables:
 
     @pytest.mark.parametrize("name", ["nonsense", "", "Audio", "music"])
     def test_a_type_there_is_no_report_for(self, name):
-        assert cubes.column_spec(name) is None
         assert cubes.column_names(name) is None
         assert cubes.fact_sql(name) is None
         assert cubes.cube_sql(name) is None

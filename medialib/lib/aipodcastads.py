@@ -508,7 +508,7 @@ def merge_chapters(
     elif existing[0][0] > _MIN_CHAPTER_SLIVER_MS:
         existing = [(0, "Episode"), *existing]
 
-    end_bound = max(duration_ms, existing[-1][0], max(span.end_ms for span in ad_spans))
+    end_bound = max(duration_ms, existing[-1][0], *(span.end_ms for span in ad_spans))
 
     # Build content intervals from the existing chapters.
     content_intervals: list[tuple[int, int, str, int]] = []

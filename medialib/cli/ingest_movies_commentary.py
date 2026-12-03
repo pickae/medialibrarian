@@ -384,7 +384,7 @@ def _plan_commentary_names(movie: str, base: str, lookup,
                           and not aicommentarynames.available()):
             return None, order_why
         return _plan_commentary_names_from_intro(
-            movie, tracks, groups, entries, movie_stem, fragments_file,
+            movie, tracks, groups, movie_stem, fragments_file,
             title=title, year=year, fallback_reason=order_why,
             usage=usage, intro_namer=intro_namer,
             transcribe_opening=transcribe_opening,
@@ -430,7 +430,7 @@ def _plan_commentary_names(movie: str, base: str, lookup,
             return None, intro_why
 
         intro_plan, intro_why = _plan_commentary_names_from_intro(
-            movie, tracks, groups, entries, movie_stem, fragments_file,
+            movie, tracks, groups, movie_stem, fragments_file,
             title=title, year=year, fallback_reason=reason,
             prior_notes=notes, usage=usage, intro_namer=intro_namer,
             transcribe_opening=transcribe_opening,
@@ -486,7 +486,7 @@ def _extract_embedded_subtitle(movie: str, track_id: str) -> str:
 def _plan_commentary_names_from_intro(
         movie: str, tracks: list,
         groups: list[commentarynames.CommentaryGroup],
-        entries: list[str], movie_stem: str, fragments_file: str, *,
+        movie_stem: str, fragments_file: str, *,
         title: str, year: str, fallback_reason: str,
         prior_notes: tuple[str, ...] = (),
         usage: aicommentarynames.Usage | None = None,

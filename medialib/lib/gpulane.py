@@ -150,7 +150,7 @@ class Lane:
         self.encoder = encoder
         self.trim = list(trim)
         self.resolve = resolve
-        self.name_of = name_of or (lambda item: str(item))
+        self.name_of = name_of or str
         self.root = root
         self.quality = quality
         self.preset = preset

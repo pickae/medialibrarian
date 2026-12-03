@@ -141,7 +141,7 @@ def write_episode_token(season: int, episodes, style: str = "plex") -> str:
     range from the first to the last: both servers read a range, and neither
     reads a list with holes in it.
     """
-    numbers = sorted(set(int(number) for number in episodes))
+    numbers = sorted({int(number) for number in episodes})
     if not numbers:
         raise ValueError("no episode to write")
     width = max(2, len(str(numbers[-1])))

@@ -292,7 +292,8 @@ def stream_has_rpu(path, pipe=_subprocess_pipe, tmpdir=None):
     it can get cheaply, a fraction of a second even on a 4.5 GB film.
     ``tmpdir`` is the directory the probe name is made under ($TMPDIR or /tmp
     when unset)."""
-    probe_dir = tmpdir if tmpdir is not None else (os.environ.get("TMPDIR") or "/tmp")
+    probe_dir = (tmpdir if tmpdir is not None
+                 else (os.environ.get("TMPDIR") or tempfile.gettempdir()))
     fd, probe = tempfile.mkstemp(prefix="dvRpuProbe.", dir=probe_dir)
     os.close(fd)
     try:

@@ -642,7 +642,7 @@ class TestTheRunHoldsTheModelServers:
         monkeypatch.setattr(ca.safety, "trap_run_abort", lambda: None)
         monkeypatch.chdir(tmp_path)
         ca._run_with_scratch(str(ram), str(source), str(output), False,
-                             "concat-audio", str(tmp_path), False)
+                             str(tmp_path), False)
         return events
 
     def test_around_the_whole_queue(self, monkeypatch, tmp_path):

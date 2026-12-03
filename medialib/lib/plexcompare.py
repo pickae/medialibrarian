@@ -35,14 +35,6 @@ VERSION_GAP = 60.0
 # about 4% shorter, whose audio cannot be muxed across without restretching.
 PAL_SPEEDUP = 25 / (24000 / 1001)
 
-# Below this the lengths are the same, and no offset is worth looking for
-# unless the measurement finds one anyway.
-SAME_LENGTH = 0.5
-
-# An offset the measurement finds smaller than this is no offset at all: the
-# codecs' own priming delay is in this range.
-NEGLIGIBLE_MS = 40
-
 # How far apart the offsets measured at different points may be and still be
 # one offset - beyond it, something was cut or added inside the film. The same
 # bound holds for how far any of them may stray from the straight line the

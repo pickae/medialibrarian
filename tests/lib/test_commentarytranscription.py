@@ -845,6 +845,28 @@ class TestState:
         assert not os.path.exists(mka)
 
 
+@pytest.mark.pure
+def test_export_commentary_restores_cwd_and_cleans_mka(tmp_path):
+    """export_commentary changes into its target directory while walking, so
+    once the queue is drained it restores the caller's working directory and
+    sweeps the scratch .mka files the workers left behind."""
+    start = os.getcwd()
+    library = tmp_path / "library"
+    ram = tmp_path / "ram"
+    library.mkdir()
+    ram.mkdir()
+    stray = ram / "leftover.mka"
+    stray.write_bytes(b"audio")
+
+    ct.export_commentary(
+        str(library), lambda _f: ([], [], [], [], [], []),
+        lambda _d: False, lambda n: n, lambda _i, _t: 0,
+        str(ram), {}, lambda _m: None, list, "10", "no")
+
+    assert os.getcwd() == start
+    assert not stray.exists()
+
+
 class TestExportEdges:
     def _one_track(self, w, track, detected, pipx_rc, ffmpeg_rc="0",
                    quality="yes"):

@@ -573,7 +573,7 @@ def _sidecar(file: str, language_code: str) -> str:
     return subtitletracks.sidecar_name(stem, language_code)
 
 
-def _to_subrip(srt: str, language_code: str, file: str,
+def _to_subrip(srt: str, language_code: str,
                log: Callable[[str], None]) -> None:
     """A sidecar some provider labelled ``.srt`` but that ffprobe names as
     another format, converted to real SubRip in place. One that cannot be
@@ -846,7 +846,7 @@ def _keep_download(file: str, srt: str, language_code: str, provider: Provider,
     and kept or deleted: whether it was kept. ``cleaned`` says it is already
     SubRip and cleaned of adverts."""
     if not cleaned:
-        _to_subrip(srt, language_code, file, log)
+        _to_subrip(srt, language_code, log)
         removed = _clean(srt, language_code, log)
         if removed:
             log(_said(language_code, _adverts(removed) + " removed"))
@@ -979,7 +979,7 @@ def _download_missing(movie: str, providers: tuple,
              if code in firsts and firsts[code][0] == 0
              and os.path.isfile(_sidecar(movie, code))]
     for srt, code in saved:
-        _to_subrip(srt, code, movie, log)
+        _to_subrip(srt, code, log)
     _clean_together(saved, log, "removed")
     ready = {code for _srt, code in saved}
     for code in missing:
@@ -1045,7 +1045,7 @@ def check_srt(file: str, srt: str, language_code: str, max_sync_offset: str,
                                max_sync_quality_offset, ffsubsync_quality,
                                measured)
     elif write:
-        _to_subrip(srt, language_code, file, log)
+        _to_subrip(srt, language_code, log)
         removed = _clean(srt, language_code, log)
         if removed:
             log(_said(language_code, _adverts(removed) + " removed"))
@@ -1094,7 +1094,7 @@ def _test_copy(file: str, srt: str, language_code: str, max_sync_offset: str,
             shutil.copyfile(srt, copy)
         except OSError:
             return 1
-        _to_subrip(copy, language_code, file, lambda _line: None)
+        _to_subrip(copy, language_code, lambda _line: None)
         removed = _clean(copy, language_code, log)
         if removed:
             log(_said(language_code, _adverts(removed) + " would be removed"))
@@ -1106,7 +1106,7 @@ def _test_copy(file: str, srt: str, language_code: str, max_sync_offset: str,
 
 
 @contextmanager
-def _prepared(file: str, sidecars: list[tuple[str, str]], write: bool,
+def _prepared(sidecars: list[tuple[str, str]], write: bool,
               log: Callable[[str], None]) -> Iterator[dict]:
     """The ``sidecars`` of one film - each its file and language code -
     converted to SubRip and cleaned of adverts together, so a language model
@@ -1116,7 +1116,7 @@ def _prepared(file: str, sidecars: list[tuple[str, str]], write: bool,
     could not be copied is left out, and :func:`check_srt` tests it alone."""
     if write:
         for srt, code in sidecars:
-            _to_subrip(srt, code, file, log)
+            _to_subrip(srt, code, log)
         _clean_together(sidecars, log, "removed")
         yield {srt: srt for srt, _code in sidecars}
         return
@@ -1137,7 +1137,7 @@ def _prepared(file: str, sidecars: list[tuple[str, str]], write: bool,
                 shutil.copyfile(srt, copy)
             except OSError:
                 continue
-            _to_subrip(copy, code, file, lambda _line: None)
+            _to_subrip(copy, code, lambda _line: None)
             copies.append((copy, code))
             ready[srt] = copy
         _clean_together(copies, log, "would be removed")
@@ -1195,7 +1195,7 @@ def check_subs(directory: str, max_sync_offset: str,
                         for row in wanted]
             sidecars = [(srt, code) for srt, code in sidecars
                         if not os.path.islink(srt) and os.path.isfile(srt)]
-            with _prepared(movie, sidecars, write, log) as ready:
+            with _prepared(sidecars, write, log) as ready:
                 for srt, code in sidecars:
                     verdict = check_srt(movie, srt, code, max_sync_offset,
                                         max_sync_quality_offset,

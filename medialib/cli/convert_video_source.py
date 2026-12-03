@@ -275,12 +275,6 @@ def interlace_verdict_of(counts: tuple | None) -> str:
     return "unknown"
 
 
-def interlace_verdict(path: str, decode_accel: str = "") -> str:
-    """``interlaceVerdict``: whether this source is interlaced, measured from its
-    own frames - :func:`interlace_counts` read by :func:`interlace_verdict_of`."""
-    return interlace_verdict_of(interlace_counts(path, decode_accel))
-
-
 def upscale_blocked_by_fields(counts: tuple | None) -> str:
     """Why the fields of this source rule an upscale out, or "" when they do not.
 

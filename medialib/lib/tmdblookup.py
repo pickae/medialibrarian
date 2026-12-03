@@ -13,6 +13,7 @@ import functools
 import os
 import re
 from collections.abc import Callable
+from typing import NamedTuple
 
 from medialib.lib import (
     aifilmyear,
@@ -97,6 +98,222 @@ class LongNames:
                     lines.append("    %s%s" % (name, " (%s)" % why if why
                                                else ""))
         return lines
+
+
+class _CatalogueLookup(NamedTuple):
+    """Outcome of querying TMDb/IMDb (and optional AI year fallback) for one
+    untagged film folder."""
+
+    found: tmdbidentify.Match
+    tag: str
+    base: str
+    title: str
+    year: str
+    also: tuple
+    redated: bool
+    glued: re.Match | None
+    runtime_fn: Callable[[], int] | None
+    written_fn: Callable[[], str] | None
+
+
+def _apply_alias_renames(
+    base: str,
+    names: list[str],
+    corrected: dict[str, str],
+    aliases: tuple,
+) -> tuple[dict[str, str], list[str], dict[str, str]]:
+    """Overlay catalogue alias renames onto ``corrected`` (never overriding a
+    name-based correction) and return ``(corrected, respelled, on_disk)``."""
+    for name, wanted in plexnames.alias_renames(base, names, aliases).items():
+        corrected.setdefault(name, wanted)
+    respelled = [corrected.get(name, name) for name in names]
+    on_disk = {new: old for old, new in corrected.items()}
+    return corrected, respelled, on_disk
+
+
+def _lookup_folder_catalogue(
+    directory: str,
+    folder: os.DirEntry,
+    base: str,
+    title: str,
+    year: str,
+    names: list[str],
+    respelled: list[str],
+    on_disk: dict[str, str],
+    edition: str,
+    notes: list,
+    offered: list,
+    imdb: str,
+    log: Callable[[str], None],
+    meter_file: str,
+) -> _CatalogueLookup:
+    """Ask TMDb/IMDb (with optional AI year recovery) to identify ``folder``."""
+    # "The Movie(1999)" is asked about as "The Movie" of 1999. What the folder
+    # said is put back if nothing answers, so a title that really does end that
+    # way is left exactly as it was.
+    glued = None if year else filmfolders._GLUED_YEAR.match(title)
+    if glued:
+        title, year = glued.group(1), glued.group(2)
+    runtime_fn = tmdbidentify._measured_once(
+        functools.partial(_folder_runtime, folder.path, base,
+                          respelled, on_disk, edition))
+    written_fn = tmdbidentify._measured_once(
+        functools.partial(tmdbidentify._written_year, [
+            os.path.join(folder.path, name) for name in names
+            if plexnames.is_movie_file(name)]))
+
+    llm_year = ""
+    if not year:
+        parent = os.path.dirname(folder.path)
+        parent_name = (
+            os.path.basename(parent)
+            if os.path.normpath(parent) != os.path.normpath(directory)
+            else "")
+        year_verdict = aifilmyear.lookup_year(
+            folder.name, title, names,
+            runtime_seconds=runtime_fn,
+            written_year=written_fn,
+            parent_name=parent_name,
+            log=log,
+            meter_file=meter_file)
+        if year_verdict.year:
+            llm_year = year_verdict.year
+            year = llm_year
+            notes.append(
+                "model suggested release year %s (%s)%s" % (
+                    year_verdict.year, year_verdict.confidence,
+                    ": " + year_verdict.reason
+                    if year_verdict.reason else ""))
+
+    disagreeing = plexnames.years_disagreeing(base, respelled)
+    alt_titles = (
+        _with_the_folder_above(directory, folder, title),
+        _without_the_folder_above(directory, folder, title))
+    found, year, also = tmdbidentify._settle_the_year(
+        title, year, disagreeing, runtime_fn, notes,
+        alt_titles, imdb, written_fn, offered,
+        verify_runtime=bool(llm_year))
+    tag = found.tag
+    if llm_year and not tag:
+        # Never rename or leak an unverified model year; fall back to
+        # deterministic undated lookup so existing behavior is preserved.
+        found, year, also = tmdbidentify._settle_the_year(
+            title, "", disagreeing, runtime_fn, notes,
+            alt_titles, imdb, written_fn, offered)
+        tag = found.tag
+    if glued and not tag:
+        title, year, glued = glued.group(0), "", None
+    # A folder that said no year, or one the catalogue has the film nowhere
+    # near, takes the year the catalogue dates it to: it is the one the match
+    # was made in.
+    redated = bool(tag and found.year and year and found.year != year)
+    year = found.year or year
+    # The catalogue's own spelling of whichever title matched is what the whole
+    # folder is written under from here: worked out now and SAID later, because
+    # a folder that turns out to be a muddle is renamed to nothing.
+    if tag:
+        spelled = "%s (%s)" % (
+            without_its_own_year(found.title or title, year), year)
+        if spelled != base:
+            also += (base,)
+            base = spelled
+    return _CatalogueLookup(
+        found=found, tag=tag, base=base, title=title, year=year, also=also,
+        redated=redated, glued=glued, runtime_fn=runtime_fn,
+        written_fn=written_fn)
+
+
+def _record_unmatched_model_verdict(
+    verdict: aitmdb.Verdict,
+    base: str,
+    folder_path: str,
+    by_hand: bool,
+    notes: list,
+    unmatched: list | None,
+    suggestions: dict | None,
+    near_misses: list | None,
+    log: Callable[[str], None],
+) -> None:
+    """Log and record an unmatched folder after deterministic + model lookup."""
+    if unmatched is not None:
+        unmatched.append(base)
+    if verdict.asked:
+        if verdict.offer is not None:
+            if suggestions is not None:
+                suggestions[base] = (
+                    verdict.offer.id_text,
+                    verdict.confidence,
+                    verdict.reason,
+                )
+            detail = ": " + verdict.reason if verdict.reason else ""
+            notes.append(
+                "model suggested %s (%s), left for review (%s)%s"
+                % (verdict.offer.id_text, verdict.confidence,
+                   verdict.hold_reason, detail))
+            log('  no confident TMDb match: "%s" - left as it is '
+                "(model suggested %s, %s, %s%s)"
+                % (base, verdict.offer.id_text, verdict.confidence,
+                   verdict.hold_reason, detail))
+        elif verdict.rejected_id:
+            notes.append(
+                'model answered "%s", which was not among the '
+                "offered candidates - ignored"
+                % verdict.rejected_id)
+            log('  no confident TMDb match: "%s" - left as it is '
+                '(model answered "%s", not offered - ignored)'
+                % (base, verdict.rejected_id))
+        else:
+            detail = ": " + verdict.reason if verdict.reason else ""
+            notes.append(
+                "model found no match among the offered candidates%s" % detail)
+            log('  no confident TMDb match: "%s" - left as it is '
+                "(model found no match%s)" % (base, detail))
+    else:
+        _report(log, base, "", [], False)
+    if not by_hand:
+        _flag(near_misses, folder_path, "no confident TMDb match",
+              notes or ["nothing was asked"])
+
+
+def _announce_folder_match(
+    log: Callable[[str], None],
+    folder_name: str,
+    base: str,
+    year: str,
+    tag: str,
+    respelled: list[str],
+    edition: str,
+    *,
+    asked: bool,
+    by_hand: bool,
+    glued: re.Match | None,
+    redated: bool,
+    model_match: aitmdb.Verdict | None,
+) -> None:
+    """Announce why an asked folder is being renamed before touching disk."""
+    if model_match is not None:
+        editions = plexnames.editions_in(base, respelled, edition)
+        ed_note = (" - editions: " + ", ".join(editions)) if editions else ""
+        reason = (" - " + model_match.reason) if model_match.reason else ""
+        log('  model matched (%s, runtime fits): "%s" -> %s%s%s'
+            % (model_match.confidence, base, tag, ed_note, reason))
+        return
+    if not asked:
+        return
+    if glued:
+        log('  "{}" has its year glued onto its title, and TMDb knows it '
+            'as that - renaming it "{}"'.format(folder_name, base))
+    elif not filmfolders.read_folder(folder_name)[0]:
+        log('  "{}" says no year, and TMDb dates it {} - renaming it "{}"'
+            .format(folder_name, year, base))
+    elif redated:
+        log('  "{}" is dated {} by TMDb, and its length agrees - renaming '
+            'it "{}"'.format(folder_name, year, base))
+    elif base != filmfolders.read_folder(folder_name)[0]:
+        log('  TMDb spells it "{}" - renaming "{}" onto it'.format(
+            base.rsplit(" (", 1)[0], folder_name))
+    _report(log, base, tag,
+            plexnames.editions_in(base, respelled, edition), by_hand)
 
 
 def tag_plex_ids(directory: str, log: Callable[[str], None],
@@ -209,39 +426,17 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
 
         names = [entry.name for entry in os.scandir(folder.path)
                  if entry.is_file(follow_symlinks=False)]
-        # Read against the names the folder WOULD hold once every spelling of
-        # its own film has been brought onto its own: a file that differs from
-        # the folder by an accent, a roman numeral or a copy's "(1)" is that
-        # film written by another hand, and asking whether the folder is a
-        # muddle before correcting those would report half the library.
         corrected = plexnames.spelling_renames(base, names)
         respelled = [corrected.get(name, name) for name in names]
-        # And a way back, because nothing has been renamed yet: a report naming
-        # a file by the name it would have had names no file at all, and the
-        # runtime probe would go looking for one that is not there.
         on_disk = {new: old for old, new in corrected.items()}
 
-        # Usually the folder is saying the film's own words back: a loose film
-        # is given a folder named after the file, so the release it names is on
-        # the folder BECAUSE it is on the film. An echo carries nothing, and
-        # handing it to a film that named no release is how a theatrical cut
-        # sitting beside an extended one ends up under the other one's name.
         if edition in plexnames.editions_in(base, respelled):
             edition = ""
 
-        # What the folder ALREADY said its film was, before anything was asked.
-        # The only id that may be put on a file whose name this run cannot
-        # account for: a freshly looked-up one says what the FOLDER is, and
-        # stamping it on a stray is how a sequel gets filed under the film
-        # before it.
         had_tag = tag
         asked = not tag
         by_hand = False
         found = tmdbidentify.Match()
-        # The spellings of its own name this folder turns out to answer to
-        # besides the one it is written under: the year a catalogue vouched is
-        # the same film, and the name it was written under before the catalogue
-        # respelled it. Both are collected here and read in one place below.
         also: tuple = ()
         redated = False
         glued = None
@@ -251,110 +446,21 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
         written_fn = None
         model_match: aitmdb.Verdict | None = None
         if asked:
-            # The hand-written id first: a film someone has already looked up is
-            # not worth asking an API that has already failed to name it.
             tag = (ids or {}).get(base, "")
             by_hand = bool(tag)
             if not tag and base in (skip or ()):
-                # Listed by hand and left blank: nothing is asked, and the row
-                # is kept so it is still there to fill in.
                 if unmatched is not None:
                     unmatched.append(base)
                 continue
             if not tag:
-                # "The Movie(1999)" is asked about as "The Movie" of 1999. What
-                # the folder said is put back if nothing answers, so a title
-                # that really does end that way is left exactly as it was.
-                glued = None if year else filmfolders._GLUED_YEAR.match(title)
-                if glued:
-                    title, year = glued.group(1), glued.group(2)
-                runtime_fn = tmdbidentify._measured_once(
-                    functools.partial(_folder_runtime, folder.path, base,
-                                      respelled, on_disk, edition))
-                written_fn = tmdbidentify._measured_once(
-                    functools.partial(tmdbidentify._written_year, [
-                        os.path.join(folder.path, name) for name in names
-                        if plexnames.is_movie_file(name)]))
-
-                llm_year = ""
-                if not year:
-                    parent = os.path.dirname(folder.path)
-                    parent_name = (
-                        os.path.basename(parent)
-                        if os.path.normpath(parent) != os.path.normpath(directory)
-                        else "")
-                    year_verdict = aifilmyear.lookup_year(
-                        folder.name, title, names,
-                        runtime_seconds=runtime_fn,
-                        written_year=written_fn,
-                        parent_name=parent_name,
-                        log=log,
-                        meter_file=meter_file)
-                    if year_verdict.year:
-                        llm_year = year_verdict.year
-                        year = llm_year
-                        notes.append(
-                            "model suggested release year %s (%s)%s" % (
-                                year_verdict.year, year_verdict.confidence,
-                                ": " + year_verdict.reason
-                                if year_verdict.reason else ""))
-
-                disagreeing = plexnames.years_disagreeing(base, respelled)
-                alt_titles = (
-                    _with_the_folder_above(directory, folder, title),
-                    _without_the_folder_above(directory, folder, title))
-                found, year, also = tmdbidentify._settle_the_year(
-                    title, year, disagreeing, runtime_fn, notes,
-                    alt_titles, imdb, written_fn, offered,
-                    verify_runtime=bool(llm_year))
-                tag = found.tag
-                if llm_year and not tag:
-                    # Never rename or leak an unverified model year; fall back
-                    # to deterministic undated lookup so existing behavior is
-                    # preserved.
-                    found, year, also = tmdbidentify._settle_the_year(
-                        title, "", disagreeing, runtime_fn, notes,
-                        alt_titles, imdb, written_fn, offered)
-                    tag = found.tag
-                if glued and not tag:
-                    title, year, glued = glued.group(0), "", None
-                # A folder that said no year, or one the catalogue has the film
-                # nowhere near, takes the year the catalogue dates it to: it
-                # is the one the match was made in.
-                redated = bool(tag and found.year and year
-                               and found.year != year)
-                year = found.year or year
-                # The catalogue's own spelling of whichever title matched is
-                # what the whole folder is written under from here: it is the
-                # one spelling of the several that is known to be right, and
-                # the folder and its files disagreeing about which to use is
-                # what made this hard to begin with. Worked out now and SAID
-                # later, because a folder that turns out to be a muddle is
-                # renamed to nothing and a line about renaming it would be a
-                # line about something that did not happen.
-                if tag:
-                    spelled = "%s (%s)" % (
-                        without_its_own_year(found.title or title, year), year)
-                    if spelled != base:
-                        # The name it had goes on the list of names it answers
-                        # to, rather than the files being re-based onto the new
-                        # one: the files matched the name the FOLDER had, and a
-                        # catalogue's fuller title need not fold to anything
-                        # they say - "Episode IV - Der Sturm" is not "Nordwind:
-                        # Episode IV - Der Sturm". Reading them against the new
-                        # name alone would leave this film's own files behind
-                        # as strays.
-                        also += (base,)
-                        base = spelled
+                lookup = _lookup_folder_catalogue(
+                    directory, folder, base, title, year, names, respelled,
+                    on_disk, edition, notes, offered, imdb, log, meter_file)
+                found, tag, base = lookup.found, lookup.tag, lookup.base
+                title, year, also = lookup.title, lookup.year, lookup.also
+                redated, glued = lookup.redated, lookup.glued
+                runtime_fn, written_fn = lookup.runtime_fn, lookup.written_fn
             if not tag:
-                # Nothing answered to the FOLDER's name. Its files have names
-                # of their own, and a library that holds a film under two
-                # languages usually names the folder in a third - so the files
-                # are asked in their own right, and a folder whose every film
-                # comes back as one film IS that film. Asked here, before
-                # anything judges the folder, because a folder judged first is
-                # reported for holding films that are not its own and never
-                # gets this far.
                 settled, byfile = _named_by_its_files(base, year, folder.path,
                                                       names, notes, imdb,
                                                       offered)
@@ -367,14 +473,6 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                               long_names=long_names)
                     continue
 
-        # A folder whose films all spell the title one slip differently from
-        # the folder itself. The slip is the folder's: the films are what
-        # somebody was handed and the folder is what was written around them,
-        # and more names say theirs than say its. Taken BEFORE the readings
-        # below, so the folder is renamed onto its films rather than every
-        # file that had it right being renamed onto the folder's mistake.
-        # A folder tagged by an earlier run that wrote the year twice, because
-        # the catalogue's title already ended in it: brought back to one.
         if had_tag and without_its_own_year(title, year) != title:
             also += (base,)
             base = "%s (%s)" % (without_its_own_year(title, year), year)
@@ -387,45 +485,18 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                 also += (base,)
                 base = theirs
 
-        # The names read once more, now that something has vouched for the one
-        # they are being read against. Two readings are only safe against a
-        # vouched-for name and so were held back from the first pass: the other
-        # spellings this folder answers to, and the single letter somebody got
-        # wrong. A name the first pass explained is explained the same way -
-        # these only reach what it left over.
         if also or tag:
             corrected = plexnames.spelling_renames(base, names, also,
                                                    bool(tag))
+        corrected, respelled, on_disk = _apply_alias_renames(
+            base, names, corrected, found.aliases)
 
-        # A file that is this film under another of its titles AND says
-        # something else besides - a language written after the year, for a
-        # library that cannot mux them into one file. That something else is an
-        # edition, and once it is written as one Plex collapses the files into
-        # one film with a picker, so the title in front of it may take the
-        # folder's spelling: nothing is lost that the edition does not keep.
-        #
-        # Never over a correction the NAMES themselves account for: what the
-        # two readings disagree about is always the catalogue reaching further
-        # than it should.
-        for name, wanted in plexnames.alias_renames(
-                base, names, found.aliases).items():
-            corrected.setdefault(name, wanted)
-        respelled = [corrected.get(name, name) for name in names]
-        on_disk = {new: old for old, new in corrected.items()}
-
-        # A folder holding one film under several of its titles. Only the
-        # catalogue can say so, and what it buys is recognition and not a
-        # rename: each file keeps the language its owner named it in, and gains
-        # the id that says which film they all are.
         strays = plexnames.strays_in(base, respelled)
         known = plexnames.named_by_catalogue(strays, found.aliases, base) \
             if tag and strays else {}
         if strays and len(known) == len(strays):
             _claim(tagged, tag, folder.path)
             _flag_alias(aliases, folder.path, base, tag, known)
-            # The FOLDER still takes the catalogue's spelling, the way every
-            # other match here does - it was matched on its own name. Only the
-            # files the catalogue vouched for keep theirs.
             _tag_only(
                 folder, names, tag, skip_log, dry_run, log, None,
                 functools.partial(_say_the_titles_met, log, base, len(known)),
@@ -435,17 +506,12 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
         trouble = _what_is_wrong(base, respelled, also, bool(tag))
         if trouble:
             left = [on_disk.get(name, name) for name in trouble[1]]
-            # Reported either way. A folder whose id was settled is still a
-            # folder nothing could rename, and whether it REALLY could not is
-            # the thing a person has to look at - an id going on quietly is
-            # what would keep it off the list it belongs on.
             anyway = _tag_and_leave(folder, names, had_tag, skip_log, dry_run,
                                     log, None, long_names)
             reason = trouble[0] + (tmdbworklists.TAGGED_ANYWAY if anyway
                                    else "")
             _flag(ambiguous, folder.path, reason, left)
             if anyway:
-                # _tag_and_leave only tags a folder whose ids are all one.
                 _claim(tagged, (plexnames.ids_in(names)
                                 | ({had_tag} if had_tag else set())).pop(),
                        folder.path)
@@ -476,63 +542,17 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                     if spelled != base:
                         also += (base,)
                         base = spelled
-                corrected = plexnames.spelling_renames(base, names, also, True)
-                for name, wanted in plexnames.alias_renames(
-                        base, names, found.aliases).items():
-                    corrected.setdefault(name, wanted)
-                respelled = [corrected.get(name, name) for name in names]
-                on_disk = {new: old for old, new in corrected.items()}
+                corrected, respelled, on_disk = _apply_alias_renames(
+                    base, names,
+                    plexnames.spelling_renames(base, names, also, True),
+                    found.aliases)
                 model_match = verdict
             else:
-                if unmatched is not None:
-                    unmatched.append(base)
-                if verdict.asked:
-                    if verdict.offer is not None:
-                        if suggestions is not None:
-                            suggestions[base] = (
-                                verdict.offer.id_text,
-                                verdict.confidence,
-                                verdict.reason,
-                            )
-                        detail = (": " + verdict.reason
-                                  if verdict.reason else "")
-                        notes.append(
-                            "model suggested %s (%s), left for review (%s)%s"
-                            % (verdict.offer.id_text, verdict.confidence,
-                               verdict.hold_reason, detail))
-                        log('  no confident TMDb match: "%s" - left as it is '
-                            "(model suggested %s, %s, %s%s)"
-                            % (base, verdict.offer.id_text, verdict.confidence,
-                               verdict.hold_reason, detail))
-                    elif verdict.rejected_id:
-                        notes.append(
-                            'model answered "%s", which was not among the '
-                            "offered candidates - ignored"
-                            % verdict.rejected_id)
-                        log('  no confident TMDb match: "%s" - left as it is '
-                            '(model answered "%s", not offered - ignored)'
-                            % (base, verdict.rejected_id))
-                    else:
-                        detail = (": " + verdict.reason
-                                  if verdict.reason else "")
-                        notes.append(
-                            "model found no match among the offered "
-                            "candidates%s" % detail)
-                        log('  no confident TMDb match: "%s" - left as it is '
-                            "(model found no match%s)" % (base, detail))
-                else:
-                    _report(log, base, "", [], False)
-                if not by_hand:
-                    _flag(near_misses, folder.path, "no confident TMDb match",
-                          notes or ["nothing was asked"])
+                _record_unmatched_model_verdict(
+                    verdict, base, folder.path, by_hand, notes,
+                    unmatched, suggestions, near_misses, log)
                 continue
 
-        # The folder's own name is settled BEFORE a single file is touched:
-        # renaming the files under a folder that cannot take its name leaves
-        # them spelled for a folder they are not in, beside the folder they are
-        # spelled for.
-        # Which film this folder is, whatever becomes of its name below: a
-        # rename refused for landing on its tagged twin is that very duplicate.
         _claim(tagged, tag, folder.path)
         wanted = plexnames.folder_name(base, tag)
         target = filmfolders._folder_spelling(
@@ -543,37 +563,10 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                 .format(wanted, folder.name))
             continue
 
-        # Said before the renames it explains, so a dry run reads as a film and
-        # then what would happen to it. Only a folder this run ASKED about says
-        # anything: one already tagged would repeat its line for the rest of
-        # the library's life.
-        if model_match is not None:
-            editions = plexnames.editions_in(base, respelled, edition)
-            ed_note = (" - editions: " + ", ".join(editions)) if editions else ""
-            reason = (" - " + model_match.reason) if model_match.reason else ""
-            log('  model matched (%s, runtime fits): "%s" -> %s%s%s'
-                % (model_match.confidence, base, tag, ed_note, reason))
-        else:
-            if asked and glued:
-                log('  "{}" has its year glued onto its title, and TMDb knows it '
-                    'as that - renaming it "{}"'.format(folder.name, base))
-            elif asked and not filmfolders.read_folder(folder.name)[0]:
-                log('  "{}" says no year, and TMDb dates it {} - renaming it "{}"'
-                    .format(folder.name, year, base))
-            elif asked and redated:
-                log('  "{}" is dated {} by TMDb, and its length agrees - renaming '
-                    'it "{}"'.format(folder.name, year, base))
-            elif asked and base != filmfolders.read_folder(folder.name)[0]:
-                log('  TMDb spells it "{}" - renaming "{}" onto it'.format(
-                    base.rsplit(" (", 1)[0], folder.name))
-            if asked:
-                _report(log, base, tag,
-                        plexnames.editions_in(base, respelled, edition), by_hand)
-        # A folder already carrying its id says nothing when it has nothing to
-        # do - it would repeat its line for the rest of the library's life -
-        # but the renames it DOES make are its files being brought into line
-        # with an id it has had all along, and unexplained they read as renames
-        # nobody asked for.
+        _announce_folder_match(
+            log, folder.name, base, year, tag, respelled, edition,
+            asked=asked, by_hand=by_hand, glued=glued, redated=redated,
+            model_match=model_match)
         announce = None if asked else functools.partial(
             _say_already_tagged, log, base, tag)
         _rename_in_place(folder, names, base, tag, target, skip_log, dry_run,

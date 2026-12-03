@@ -1530,14 +1530,14 @@ def _settle_and_ingest(program: str, script_dir: str, download_dir: str,
     safety.trap_run_abort()
 
     try:
-        return _ingest(program, script_dir, download_dir, ingest_dir,
+        return _ingest(script_dir, download_dir, ingest_dir,
                        opus_copy_dir, counter_dir, skips, jobs, keep_parts,
                        beets_config, offline, layout)
     finally:
         console.hide_active()
 
 
-def _ingest(program: str, script_dir: str, download_dir: str, ingest_dir: str,
+def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
             opus_copy_dir: str, counter_dir: str, skips, jobs: int,
             keep_parts: frozenset, beets_config: str, offline: bool,
             layout: musiclayout.Layout) -> int:

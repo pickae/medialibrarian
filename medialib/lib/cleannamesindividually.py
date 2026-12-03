@@ -131,9 +131,9 @@ def _brackets_correspond(open_ch: str, close_ch: str) -> bool:
 
 
 _RANGE_SPECS = (
-    ("pair", rf"{_OBRK_CLASS}([0-9]+)\s+([0-9]+){_CBRK_CLASS}"),
-    ("bare", r"([0-9]+)\s+-([0-9]+)"),
-    ("bare", r"([0-9]+)-\s+([0-9]+)"),
+    ("pair", re.compile(rf"{_OBRK_CLASS}([0-9]+)\s+([0-9]+){_CBRK_CLASS}")),
+    ("bare", re.compile(r"([0-9]+)\s+-([0-9]+)")),
+    ("bare", re.compile(r"([0-9]+)-\s+([0-9]+)")),
 )
 
 
@@ -146,8 +146,7 @@ def _tighten_number_range(s: str) -> str:
     shapes are the two lopsided spellings of an already dashed range ("1 -2",
     "1- 2"); a dash flanked by spaces on both sides is left to the " - " rule.
     """
-    for mode, pattern in _RANGE_SPECS:
-        rx = re.compile(pattern)
+    for mode, rx in _RANGE_SPECS:
         head = ""
         tail = s
         while True:

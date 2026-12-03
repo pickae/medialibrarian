@@ -14,6 +14,7 @@ as what its suffix claims.
 
 import os
 import subprocess
+import tempfile
 
 from medialib.lib import census, imagemagick, safety
 from medialib.lib.booktext import book_text_counts, book_to_text
@@ -142,7 +143,8 @@ def census_book_row(file, log=None):
     if extension == "txt":
         words, chars = book_text_counts(file)
     elif can_convert:
-        scratch = _config("CENSUS_SCRATCH", "") or _config("TMPDIR", "") or "/tmp"
+        scratch = (_config("CENSUS_SCRATCH", "") or _config("TMPDIR", "")
+                   or tempfile.gettempdir())
         text_file = os.path.join(scratch, _TEXT_SCRATCH)
         safety.remove_quietly(text_file)
         if book_to_text(file, text_file) != 0:
