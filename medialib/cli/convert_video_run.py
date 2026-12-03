@@ -305,7 +305,8 @@ class Run:
             log=log,
         )
         settings.video_profile = pick.profile
-        picked_args = rules.profile_args(rules.video_profiles(), pick.profile)
+        # Raises UnknownProfile for a pick the profile table does not have.
+        rules.profile_args(rules.video_profiles(), pick.profile)
         settings.grain_tune = (
             (settings.svt_av1_hdr or settings.svt_av1_essential)
             and not settings.grain_option
@@ -313,7 +314,7 @@ class Run:
         )
         (settings.grain_level, settings.grain_probe_wanted,
          settings.grain_auto) = startup._settle_grain(
-            settings, settings.grain_option, picked_args)
+            settings, settings.grain_option)
 
     def _settle_picture(self, plan: Plan, geometry: tuple, fields) -> None:
         """The crop, the upscale, the HDR10+ and the chunk boundaries, once the
@@ -1172,8 +1173,8 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
         and settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
     )
     (settings.grain_level, settings.grain_probe_wanted,
-     settings.grain_auto) = startup._settle_grain(settings, grain, video_args)
-    startup._detect_hardware(settings, video_args, engines_override)
+     settings.grain_auto) = startup._settle_grain(settings, grain)
+    startup._detect_hardware(settings, engines_override)
     startup._summarise(settings, video_args, grain)
 
     return _run_all(settings, llm, profile_llm=profile_llm)

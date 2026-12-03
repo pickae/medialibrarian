@@ -1106,7 +1106,7 @@ def _test_copy(file: str, srt: str, language_code: str, max_sync_offset: str,
 
 
 @contextmanager
-def _prepared(file: str, sidecars: list[tuple[str, str]], write: bool,
+def _prepared(sidecars: list[tuple[str, str]], write: bool,
               log: Callable[[str], None]) -> Iterator[dict]:
     """The ``sidecars`` of one film - each its file and language code -
     converted to SubRip and cleaned of adverts together, so a language model
@@ -1195,7 +1195,7 @@ def check_subs(directory: str, max_sync_offset: str,
                         for row in wanted]
             sidecars = [(srt, code) for srt, code in sidecars
                         if not os.path.islink(srt) and os.path.isfile(srt)]
-            with _prepared(movie, sidecars, write, log) as ready:
+            with _prepared(sidecars, write, log) as ready:
                 for srt, code in sidecars:
                     verdict = check_srt(movie, srt, code, max_sync_offset,
                                         max_sync_quality_offset,

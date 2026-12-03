@@ -111,7 +111,7 @@ def _positive(value: str) -> bool:
     return value.isdigit() and int(value) > 0
 
 
-def _settle_grain(settings, grain: str, video_args: str) -> tuple:
+def _settle_grain(settings, grain: str) -> tuple:
     """The grain decision for the whole run, as
     ``(grain_level, grain_probe_wanted, grain_auto)``.
 
@@ -147,7 +147,7 @@ def _settle_grain(settings, grain: str, video_args: str) -> tuple:
     return grain, False, False
 
 
-def _detect_hardware(settings, video_args: str, engines_override: str) -> None:
+def _detect_hardware(settings, engines_override: str) -> None:
     """Whether hardware is used, decided ONCE by actually exercising ffmpeg rather
     than trusting a capability list: only a functional test reflects what this box
     can really do right now - drivers loaded, device reachable, engine present.

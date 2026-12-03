@@ -795,7 +795,7 @@ class TestTheFooter:
             for name, count in counts.items():
                 (tmp_path / name).write_text(str(count))
             state = ci.Run("/in", OUT, str(tmp_path), {}, total)
-            ci._print_footer(state, time.time(), {}, False)
+            ci._print_footer(state, time.time(), False)
             return capsys.readouterr().err
         return run
 

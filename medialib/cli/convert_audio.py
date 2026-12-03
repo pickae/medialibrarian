@@ -1061,7 +1061,7 @@ class Run:
         lift_out = video and source_audio_is_finished(source, source_bitrate,
                                                       threshold, self.codec)
         self.counters.report_progress(
-            relative, self._what_happens(relative, video, lift_out,
+            relative, self._what_happens(relative, lift_out,
                                          source_bitrate, threshold))
 
         tmp_dir, status = ramscratch.ram_scratch_dir("convertAudio")
@@ -1075,7 +1075,7 @@ class Run:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def _what_happens(self, relative: str, video: bool, lift_out: bool,
+    def _what_happens(self, relative: str, lift_out: bool,
                       source_bitrate: int, threshold: int) -> str:
         """The verb of a whole file's counted line: what this job is about to do
         to it, decided by the same tests `_produce` then acts on.

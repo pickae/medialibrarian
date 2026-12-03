@@ -1242,15 +1242,15 @@ class TestSvtBuildRank:
         from medialib.cli import convert_video_startup as startup
         settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay",
                                svt_av1_auto_grain=True)
-        assert startup._settle_grain(settings, "", "") == ("0", False, True)
-        assert startup._settle_grain(settings, "0", "") == ("0", False, True)
-        assert startup._settle_grain(settings, "off", "") == ("0", False, False)
-        assert startup._settle_grain(settings, "15", "") == ("15", False, False)
+        assert startup._settle_grain(settings, "") == ("0", False, True)
+        assert startup._settle_grain(settings, "0") == ("0", False, True)
+        assert startup._settle_grain(settings, "off") == ("0", False, False)
+        assert startup._settle_grain(settings, "15") == ("15", False, False)
 
     def test_settle_grain_falls_back_to_probe_without_auto_grain(self):
         from medialib.cli import convert_video_startup as startup
         settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay",
                                svt_av1_auto_grain=False)
-        assert startup._settle_grain(settings, "", "") == ("0", True, False)
-        assert startup._settle_grain(settings, "0", "") == ("0", True, False)
+        assert startup._settle_grain(settings, "") == ("0", True, False)
+        assert startup._settle_grain(settings, "0") == ("0", True, False)
 

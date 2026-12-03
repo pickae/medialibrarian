@@ -1082,12 +1082,12 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
         return 1
     ramscratch.add_exit_cleanup([ram_dir])
     return _run_with_scratch(ram_dir, input_dir, output_dir, pretreat,
-                             program, script_dir, have_mkvtoolnix,
+                             script_dir, have_mkvtoolnix,
                              keep_names=keep_names)
 
 
 def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
-                      pretreat: bool, program: str,
+                      pretreat: bool,
                       script_dir: str, have_mkvtoolnix: bool,
                       keep_names: bool = False) -> int:
     safety.init_safety_log(os.path.join(ram_dir, "safetySkips.log"))

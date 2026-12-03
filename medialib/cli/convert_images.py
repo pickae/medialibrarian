@@ -1409,7 +1409,7 @@ def main(argv: list, program: str = "convert-images") -> int:
             # A run stopped before the conversion began has only the safety
             # recap to give, and gives that rather than a page of zeroes.
             if started is not None and state is not None:
-                _print_footer(state, started, result.values, own_safety_log)
+                _print_footer(state, started, own_safety_log)
             elif own_safety_log:
                 safety.report_safety_skips()
 
@@ -1552,7 +1552,7 @@ def _prepare_folders(input_dir: str, output_dir: str) -> None:
     treewalk.mirror_folders(input_dir, output_dir)
 
 
-def _print_footer(state, started, values, own_safety_log) -> None:
+def _print_footer(state, started, own_safety_log) -> None:
     runtime = time.time() - started
     total = state.total
     # What was actually encoded - a trimmed image is converted too - which is
