@@ -798,16 +798,17 @@ def export_commentary(directory: str, read_track_info, is_bonus_folder,
             if film_queued is not None:
                 film_queued(os.path.abspath(file))
 
+    # Not in a finally: when the drain raises, the producer thread and the
+    # workers may still be running under this cwd and on these extracts.
+    drain_queue(prepare())
+
+    # Extracts whose transcription never finished are left behind by the
+    # workers, so sweep tmpfs clean here and restore the caller's cwd.
+    for dirpath, _dirnames, filenames in os.walk(ram_root):
+        for fn in filenames:
+            if fn.endswith(".mka"):
+                os.remove(os.path.join(dirpath, fn))
     try:
-        drain_queue(prepare())
-    finally:
-        # Extracts whose transcription never finished are left behind by the
-        # workers, so sweep tmpfs clean here and restore the caller's cwd.
-        for dirpath, _dirnames, filenames in os.walk(ram_root):
-            for fn in filenames:
-                if fn.endswith(".mka"):
-                    os.remove(os.path.join(dirpath, fn))
-        try:
-            os.chdir(prev_cwd)
-        except OSError:
-            pass
+        os.chdir(prev_cwd)
+    except OSError:
+        pass

@@ -759,34 +759,6 @@ class TestState:
         assert "--quality-max-offset-seconds" not in sync_call
         assert os.path.isfile(srt)
 
-
-@pytest.mark.pure
-def test_export_commentary_restores_cwd_and_cleans_mka(tmp_path):
-    """export_commentary changes into its target directory while walking,
-    so it must restore the caller's working directory and sweep scratch .mka
-    files even when drain_queue raises."""
-    start = os.getcwd()
-    library = tmp_path / "library"
-    ram = tmp_path / "ram"
-    library.mkdir()
-    ram.mkdir()
-    stray = ram / "leftover.mka"
-    stray.write_bytes(b"audio")
-
-    def boom(queue):
-        list(queue)
-        raise RuntimeError("drain failed")
-
-    with pytest.raises(RuntimeError, match="drain failed"):
-        ct.export_commentary(
-            str(library), lambda _f: ([], [], [], [], [], []),
-            lambda _d: False, lambda n: n, lambda _i, _t: 0,
-            str(ram), {}, lambda _m: None, boom, "10", "no")
-
-    assert os.getcwd() == start
-    assert not stray.exists()
-
-
     def test_a_transcription_that_writes_nothing_is_a_failure(self, w):
         root = w.tmp_path / "root"
         root.mkdir()
@@ -871,6 +843,28 @@ def test_export_commentary_restores_cwd_and_cleans_mka(tmp_path):
             WHISPER, "10", "no", str(ram), logs.append)
         assert os.path.isfile(english)
         assert not os.path.exists(mka)
+
+
+@pytest.mark.pure
+def test_export_commentary_restores_cwd_and_cleans_mka(tmp_path):
+    """export_commentary changes into its target directory while walking, so
+    once the queue is drained it restores the caller's working directory and
+    sweeps the scratch .mka files the workers left behind."""
+    start = os.getcwd()
+    library = tmp_path / "library"
+    ram = tmp_path / "ram"
+    library.mkdir()
+    ram.mkdir()
+    stray = ram / "leftover.mka"
+    stray.write_bytes(b"audio")
+
+    ct.export_commentary(
+        str(library), lambda _f: ([], [], [], [], [], []),
+        lambda _d: False, lambda n: n, lambda _i, _t: 0,
+        str(ram), {}, lambda _m: None, list, "10", "no")
+
+    assert os.getcwd() == start
+    assert not stray.exists()
 
 
 class TestExportEdges:
