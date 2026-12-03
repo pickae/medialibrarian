@@ -31,6 +31,8 @@ __all__ = [
     "BRACKET_OPEN",
     "BRACKET_CLOSE",
     "PART_WORDS",
+    "JUNK_EXTENSIONS",
+    "SAMPLE_NAMES",
     "DUPLICATE_MARKER_PATTERNS",
     "DATE_PREFIX_PATTERN",
 ]
@@ -284,6 +286,13 @@ PART_WORDS = ("cd", "dvd", "part", "pt", "disk", "disc")
 # is how a generation of films was split in two, so a bare "cd" is far likelier
 # to be a lost number than a source.
 SOURCE_PART_WORDS = ("dvd",)
+
+# The junk a movie release ships with, deleted before anything else runs - the
+# default the movieJunkExtensions setting takes. Matched case-insensitively:
+# a release folder is as likely to ship Film.NFO as Film.nfo, and a film's
+# .DOC is junk whatever case it wears.
+JUNK_EXTENSIONS = ("txt", "nfo", "exe", "doc", "sfv")
+SAMPLE_NAMES = ("sample.mkv", "Sample.mkv", "SAMPLE.mkv")
 
 # --- the markers a copy gets --------------------------------------------------
 # What a file manager appends when a second file of one name lands in a folder.

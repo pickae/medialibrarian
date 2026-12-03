@@ -272,14 +272,12 @@ def _clean_line(text: str, limit: int) -> str:
 def current_lists() -> dict[str, tuple[str, ...]]:
     """The live contents of each hand-kept list, read from the modules that
     define them."""
-    from medialib.cli import ingest_movies
-
     return {
         NOT_NAMES_WORDS: tuple(sorted(set(commentarynames._NOT_NAMES_WORDS.split()))),
         INTRO_PHRASES: tuple(" ".join(phrase)
                              for phrase in commentarynames._INTRO_PHRASES),
-        JUNK_EXTENSIONS: tuple(ingest_movies.JUNK_EXTENSIONS),
-        SAMPLE_NAMES: tuple(ingest_movies.SAMPLE_NAMES),
+        JUNK_EXTENSIONS: tuple(enums.JUNK_EXTENSIONS),
+        SAMPLE_NAMES: tuple(enums.SAMPLE_NAMES),
         ARTICLES: tuple(imdbdata.ARTICLES),
         PART_WORDS: tuple(enums.PART_WORDS),
     }

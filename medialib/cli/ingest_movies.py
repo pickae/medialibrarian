@@ -243,12 +243,10 @@ BONUS_FOLDER_NAMES = ("Featurettes",) + tuple(
 # reads as the film being missing when it is right there.
 MATROSKA_MAGIC = b"\x1a\x45\xdf\xa3"
 
-# The junk a release ships with, deleted before anything else runs - the
-# default the movieJunkExtensions setting takes. Matched case-insensitively:
-# a release folder is as likely to ship Film.NFO as Film.nfo, and a film's
-# .DOC is junk whatever case it wears.
-JUNK_EXTENSIONS = ("txt", "nfo", "exe", "doc", "sfv")
-SAMPLE_NAMES = ("sample.mkv", "Sample.mkv", "SAMPLE.mkv")
+# Canonical definitions live in :mod:`medialib.lib.enums` so library modules
+# (such as :mod:`medialib.lib.ailistproposals`) never import from ``cli``.
+JUNK_EXTENSIONS = enums.JUNK_EXTENSIONS
+SAMPLE_NAMES = enums.SAMPLE_NAMES
 
 # The field separator the track reads join on, which cannot appear in a track
 # name.
