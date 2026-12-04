@@ -19,6 +19,7 @@ import time
 from medialib.lib import (
     console,
     diskturn,
+    errorlog,
     languages,
     plexnames,
     runlog,
@@ -429,7 +430,16 @@ def _renumber_stale_transcripts(file_stem: str, track_id, name: str,
 def _run_whisper(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
                  model: str, task: str, lang: str) -> bool:
     """One whisper run of ``mka`` into ``out_dir`` on the plan ``whisper``
-    settles: whether it left its transcript at ``whisper_srt``.
+    settles: whether it left its transcript at ``whisper_srt``."""
+    return _whisper_attempt(mka, out_dir, whisper_srt, whisper, model, task,
+                            lang) == "made"
+
+
+def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
+                     model: str, task: str, lang: str) -> str:
+    """One whisper run, as :func:`_run_whisper`: "made" when it left its
+    transcript, "out-of-memory" when it failed for want of memory, "failed"
+    otherwise.
 
     What whisper prints is kept for the error log: its reason for a failure -
     a model the device could not load, say - goes to its standard output, not
@@ -466,20 +476,26 @@ def _run_whisper(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
                                   stderr=subprocess.STDOUT)
     except OSError:
         # a missing pipx is a failed run, logged as such
-        return False
+        return "failed"
     if ran.returncode != 0:
-        return False
+        output = getattr(ran, "stdout", None) or b""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", "replace")
+        return ("out-of-memory" if any(
+            errorlog.notable_key(line) == "out-of-memory"
+            for line in output.splitlines()) else "failed")
     if os.path.isfile(whisper_srt):
-        return True
+        return "made"
     # An out-of-memory run exits 0 without a transcript.
     toolcapture.keep(argv, ran.returncode, getattr(ran, "stdout", None),
                      skipped=skipped, tool="whisper")
-    return False
+    return "out-of-memory"
 
 
 def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
                           quality: str, ram_root: str, log,
-                          gpu=contextlib.nullcontext) -> None:
+                          gpu=contextlib.nullcontext,
+                          make_room=None) -> None:
     """One queued transcription - a worker entry point.
 
     ``record`` is a whole queue record whose five ``\\x1f`` separated fields are
@@ -490,8 +506,10 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     disk.
 
     ``gpu`` gives the context a GPU run is held in - the run's turn on the
-    card. A GPU run that fails, or ends without a transcript (an out-of-memory
-    one exits 0), is run again on the CPU, outside that turn.
+    card. A GPU run that runs out of memory is tried on the GPU once more,
+    still in that turn, where ``make_room`` - a callable, given - frees the
+    card and says it now has the room. A GPU run that still fails, or fails
+    otherwise, is run again on the CPU, outside that turn.
     """
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
@@ -519,8 +537,16 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
         try:
             on_gpu = whisper.get("device") == "cuda"
             with gpu() if on_gpu else contextlib.nullcontext():
-                made = _run_whisper(mka, out_dir, whisper_srt, whisper, model,
-                                    task, lang)
+                attempt = _whisper_attempt(mka, out_dir, whisper_srt, whisper,
+                                           model, task, lang)
+                if (attempt == "out-of-memory" and on_gpu
+                        and make_room is not None and make_room()):
+                    log("whisper ran out of GPU memory, trying the GPU again "
+                        "now it has the room: {}".format(
+                            os.path.basename(srt)))
+                    attempt = _whisper_attempt(mka, out_dir, whisper_srt,
+                                               whisper, model, task, lang)
+            made = attempt == "made"
             if not made and on_gpu:
                 cpu = whisper_lib.on_the_cpu(whisper)
                 cpu_model = cpu["model"] if english else cpu["modelMulti"]

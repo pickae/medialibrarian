@@ -65,7 +65,7 @@ from medialib.lib import runcontext, settings
 
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
            "held_for_run", "OWNER_VARIABLE", "loaded_models", "unload",
-           "note_request", "eject_loaded", "unload_noted"]
+           "note_request", "share_noted", "eject_loaded", "unload_noted"]
 
 # The process that holds the run's servers (:func:`held_for_run`), by its pid,
 # handed to the workers and the commands it starts.
@@ -375,6 +375,8 @@ _UNLOAD_TIMEOUT = 90
 # its requests made a server load.
 _looked: set[tuple[str, str]] = set()
 _loaded_here: set[tuple[str, str]] = set()
+# Noted before the run settled the file the workers share (:func:`share_noted`).
+_unshared: set[tuple[str, str]] = set()
 _loaded_lock = threading.Lock()
 
 # What kind of server each address is, once found: "switcher" (ninfer-swap's
@@ -503,13 +505,32 @@ def note_request(url: str, model: str) -> None:
         if held is None or _holds(held, model):
             return
         _loaded_here.add(key)
-        shared = _shared_file()
-    if shared:
-        try:
-            with open(shared, "a", encoding="utf-8") as handle:
-                handle.write("%s\t%s\n" % key)
-        except OSError:
-            pass
+        if not _shared_file():
+            _unshared.add(key)
+            return
+    _share({key})
+
+
+def share_noted() -> None:
+    """Call once the run's abort flag is settled: the models noted before it
+    was - by the probes that settle the run's models - are written to the file
+    named after it, so the workers' unloads and the run's end see them too."""
+    with _loaded_lock:
+        pairs = set(_unshared)
+        _unshared.clear()
+    _share(pairs)
+
+
+def _share(pairs: set[tuple[str, str]]) -> None:
+    shared = _shared_file()
+    if not shared or not pairs:
+        return
+    try:
+        with open(shared, "a", encoding="utf-8") as handle:
+            for base, model in sorted(pairs):
+                handle.write("%s\t%s\n" % (base, model))
+    except OSError:
+        pass
 
 
 def _read_pairs(path: str) -> set[tuple[str, str]]:

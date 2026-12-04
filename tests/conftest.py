@@ -308,6 +308,7 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(modelserver, "note_request", lambda url, model: None)
     monkeypatch.setattr(modelserver, "_looked", set())
     monkeypatch.setattr(modelserver, "_loaded_here", set())
+    monkeypatch.setattr(modelserver, "_unshared", set())
     monkeypatch.setattr(modelserver, "_kinds", {})
     # And what the probes said about the films of the case before, which
     # stubs that answer differently would otherwise be answered from.

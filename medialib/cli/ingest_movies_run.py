@@ -3042,7 +3042,8 @@ def _transcribe_one(state, record: str, lane: str = "") -> None:
             commentarytranscription.transcribe_commentary(
                 record, state.whisper, rules.MAX_WHISPER_SYNC_OFFSET,
                 state.ffsubsync_quality, state.ram_root, log,
-                gpu=lambda: _whisper_turn(state))
+                gpu=lambda: _whisper_turn(state),
+                make_room=lambda: _room_for_whisper(state))
         except gputurn.GateAborted:
             return
 
@@ -3069,14 +3070,36 @@ def _whisper_turn(state):
         yield
 
 
-def _wait_for_vram(need_mib: int) -> None:
-    """Wait, up to :data:`_UNLOAD_SETTLE_SECONDS`, until the card has
-    ``need_mib`` MiB free."""
-    deadline = time.monotonic() + _UNLOAD_SETTLE_SECONDS
-    while time.monotonic() < deadline:
+# How long a whisper run that ran out of GPU memory waits for the card to
+# have the room before it goes to the CPU instead.
+_OUT_OF_MEMORY_WAIT_SECONDS = 180
+
+
+def _room_for_whisper(state) -> bool:
+    """After a whisper run ran out of GPU memory, inside its turn: unload what
+    this run made a server load, unless a model is answering beside it, and
+    wait for the room - whether the card has it. Memory held by work outside
+    the run may come back in that time, or not."""
+    from medialib.lib import whisper as whisper_lib
+
+    need = whisper_lib.job_vram_mib(state.whisper)
+    gate = getattr(state, "gpu_gate", None)
+    if gate is None or not gate.others_active("whisper"):
+        modelserver.unload_noted(log, "so whisper has the GPU")
+    return _wait_for_vram(need, _OUT_OF_MEMORY_WAIT_SECONDS)
+
+
+def _wait_for_vram(need_mib: int,
+                   seconds: float = _UNLOAD_SETTLE_SECONDS) -> bool:
+    """Wait, up to ``seconds``, until the card has ``need_mib`` MiB free:
+    whether it does, or cannot say."""
+    deadline = time.monotonic() + seconds
+    while True:
         free = gputurn.free_vram_mib()
         if free is None or free >= need_mib:
-            return
+            return True
+        if time.monotonic() >= deadline or safety.abort_requested():
+            return False
         time.sleep(gputurn.POLL_SECONDS)
 
 
