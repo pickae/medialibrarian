@@ -249,3 +249,33 @@ class TestWhisperTurn:
         with run_module._whisper_turn(state):
             pass
         assert next(frees, None) is None
+
+    def test_out_of_memory_unloads_and_waits_for_the_room(self, monkeypatch,
+                                                          tmp_path):
+        asked = self._unloads(monkeypatch)
+        frees = iter([100, 999999])
+        monkeypatch.setattr(run_module.gputurn, "free_vram_mib",
+                            lambda: next(frees))
+        monkeypatch.setattr(run_module.gputurn, "POLL_SECONDS", 0)
+        state = self._state(tmp_path, self.GPU_PLAN)
+        assert run_module._room_for_whisper(state) is True
+        assert asked == ["so whisper has the GPU"]
+
+    def test_out_of_memory_with_no_room_in_time_says_so(self, monkeypatch,
+                                                        tmp_path):
+        self._unloads(monkeypatch)
+        monkeypatch.setattr(run_module.gputurn, "free_vram_mib", lambda: 100)
+        monkeypatch.setattr(run_module.gputurn, "POLL_SECONDS", 0)
+        monkeypatch.setattr(run_module, "_OUT_OF_MEMORY_WAIT_SECONDS", 0)
+        state = self._state(tmp_path, self.GPU_PLAN)
+        assert run_module._room_for_whisper(state) is False
+
+    def test_out_of_memory_beside_a_language_model_leaves_it_loaded(
+            self, monkeypatch, tmp_path):
+        asked = self._unloads(monkeypatch)
+        monkeypatch.setattr(run_module.gputurn, "free_vram_mib",
+                            lambda: 999999)
+        state = self._state(tmp_path, self.GPU_PLAN)
+        with state.gpu_gate.claim("llm", 1000):
+            assert run_module._room_for_whisper(state) is True
+        assert asked == []

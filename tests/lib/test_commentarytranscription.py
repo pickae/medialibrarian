@@ -1550,6 +1550,56 @@ class TestCpuFallback:
         assert any("transcribing on the CPU instead" in line for line in logs)
         assert os.path.isfile(srt)
 
+    @pytest.mark.parametrize("rc, said", [
+        ("100 0", "error: CUDA failed with error out of memory\n"),
+        # an out-of-memory run exits 0 and writes nothing
+        ("0 0", ""),
+    ])
+    def test_out_of_memory_is_tried_on_the_gpu_again_once_there_is_room(
+            self, w, rc, said):
+        ram, mka, srt, record = self._record(w)
+        w.rc("pipx", rc)
+        w.say("pipx", said)
+        w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
+        held, gpu = self._turns()
+        asked = []
+        logs = []
+        ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
+                                 str(ram), logs.append, gpu=gpu,
+                                 make_room=lambda: asked.append(1) or True)
+        calls = _srt_calls(w.calls(), mka)
+        assert [_flag(call, "--device") for call in calls] == ["cuda", "cuda"]
+        assert asked == [1]
+        # both GPU runs in the one turn
+        assert held == ["in", "out"]
+        assert any("trying the GPU again" in line for line in logs)
+        assert os.path.isfile(srt)
+
+    def test_out_of_memory_without_room_goes_to_the_cpu(self, w):
+        ram, mka, srt, record = self._record(w)
+        w.rc("pipx", "100 0")
+        w.say("pipx", "error: CUDA failed with error out of memory\n")
+        w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
+        ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
+                                 str(ram), lambda line: None,
+                                 make_room=lambda: False)
+        calls = _srt_calls(w.calls(), mka)
+        assert [_flag(call, "--device") for call in calls] == ["cuda", "cpu"]
+        assert os.path.isfile(srt)
+
+    def test_another_gpu_failure_is_not_tried_on_the_gpu_again(self, w):
+        ram, mka, srt, record = self._record(w)
+        w.rc("pipx", "100 0")
+        w.say("pipx", "error: no such model\n")
+        w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
+        asked = []
+        ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
+                                 str(ram), lambda line: None,
+                                 make_room=lambda: asked.append(1) or True)
+        calls = _srt_calls(w.calls(), mka)
+        assert [_flag(call, "--device") for call in calls] == ["cuda", "cpu"]
+        assert asked == []
+
     def test_a_translation_falls_back_to_the_multilingual_cpu_model(self, w):
         ram, mka, srt, _record = self._record(w)
         record = "\x1f".join([mka, srt, "translate", "de", srt])

@@ -436,6 +436,20 @@ class TestWhatARunLoaded:
         assert modelserver.unload_noted() != []
         assert os.path.exists(modelserver._shared_file())
 
+    def test_a_model_noted_before_the_flag_reaches_the_workers(
+            self, holder, tmp_path, monkeypatch):
+        """The run's setup probes its model before it settles the abort flag:
+        a worker's whisper turn must still find it to unload."""
+        from medialib.lib import safety
+        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
+            monkeypatch.delenv(name, raising=False)
+        _note_request(holder.url, "big")
+        holder.held.add("big")
+        safety.init_abort_flag(str(tmp_path / "abortRequested"))
+        modelserver._loaded_here.clear()     # a worker knows only the file
+        assert modelserver.unload_noted() == [
+            (modelserver.root(holder.url), "big")]
+
     def test_the_workers_notes_reach_the_process_that_ends_the_run(
             self, holder, tmp_path):
         from medialib.lib import runcontext, safety
