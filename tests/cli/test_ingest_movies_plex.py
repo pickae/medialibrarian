@@ -163,6 +163,104 @@ class TestTheVerdicts:
         assert said[-1] == ("Plex: SKIPPED, the server could not be asked "
                             "(connection refused) - set plexUrl and plexToken")
 
+    def test_a_wrong_server_match_is_left_out_and_warned_at_the_end(
+            self, library, tmp_path):
+        new = _film(tmp_path / "in", "Lantern (2007) {imdb-tt0101000}")
+        wrong = _film(tmp_path / "lib", "Copper Gate (1971)")
+        right = _film(tmp_path / "lib", "Lantern (2007)")
+        library["copies"] = [
+            plexserver.Copy("1", Film("Lantern", "2007", imdb="tt0101000"),
+                            "Films", "", (str(wrong),)),
+            plexserver.Copy("2", Film("Lantern", "2007", imdb="tt0101000"),
+                            "Films", "", (str(right),))]
+        library["profiles"] = {str(new): _profile(new, width=3840),
+                               str(right): _profile(right)}
+        _status, said = _compare(tmp_path, tmp_path / "in")
+        assert any("left out; fix the match on the server" in line
+                   for line in said)
+        assert any(str(right) in line for line in said)
+        assert not any("    " + str(wrong) == line for line in said)
+        assert any("1 library match(es) to fix on the server:" in line
+                   for line in said)
+
+    def test_a_misfiled_movie_is_found_by_its_path_and_warned(
+            self, library, tmp_path):
+        new = _film(tmp_path / "in", "Lantern (2007) {imdb-tt0101000}")
+        misfiled = _film(tmp_path / "lib", "The Lantern (2007)")
+        library["copies"] = [plexserver.Copy(
+            "1", Film("Lanterns", "2019", imdb="tt0999999"),
+            "Films", "", (str(misfiled),))]
+        library["profiles"] = {str(new): _profile(new, width=3840),
+                               str(misfiled): _profile(misfiled)}
+        _status, said = _compare(tmp_path, tmp_path / "in")
+        assert any('under "Lanterns (2019)"' in line for line in said)
+        assert any("NEW file is better" in line for line in said)
+        assert any("1 library match(es) to fix on the server:" in line
+                   for line in said)
+
+    def test_a_film_folder_with_its_original_title_is_kept(
+            self, library, tmp_path):
+        new = _film(tmp_path / "in", "Spirited Away (2001) {tmdb-129}")
+        old = _film(tmp_path / "lib", "Sen to Chihiro no Kamikakushi (2001)")
+        library["copies"] = [plexserver.Copy(
+            "1", Film("Spirited Away", "2001", tmdb="129",
+                      aliases=("Sen to Chihiro no Kamikakushi",)),
+            "Films", "", (str(old),))]
+        library["profiles"] = {str(new): _profile(new, width=3840),
+                               str(old): _profile(old)}
+        _status, said = _compare(tmp_path, tmp_path / "in")
+        assert not any("left out; fix the match" in line for line in said)
+        assert any("NEW file is better" in line for line in said)
+
+    def test_a_moved_movie_file_is_located_and_rescanned(
+            self, library, tmp_path, monkeypatch):
+        new = _film(tmp_path / "in", "Lantern (2007) {imdb-tt0101000}")
+        now = _film(tmp_path / "lib", "Lantern (2007) {imdb-tt0101000}")
+        stale = str(tmp_path / "lib" / "Lantern (2007)" / "Lantern.mkv")
+        library["copies"] = [plexserver.Copy(
+            "1", Film("Lantern", "2007", imdb="tt0101000"),
+            "Films", "", (stale,))]
+        library["profiles"] = {str(new): _profile(new, width=3840),
+                               str(now): _profile(now)}
+        asked: list = []
+
+        class Server:
+            url = "http://plex:32400"
+            token = "t"
+
+            def copies(self):
+                return library["copies"]
+
+            def rescan(self, folder):
+                asked.append(folder)
+
+        monkeypatch.setattr(plexserver, "local", Server)
+        said: list = []
+        assert phase.compare_roots([str(tmp_path / "in")], said.append) == 0
+        assert any("has not scanned" in line for line in said)
+        assert asked == [str(now.parent)]
+
+    def test_a_split_film_folder_is_detected_and_reported(
+            self, library, tmp_path):
+        new = _film(tmp_path / "in", "Lantern (2007) {imdb-tt0101000}")
+        folder = tmp_path / "lib" / "LTN (2007)"
+        folder.mkdir(parents=True)
+        a = folder / "a.mkv"
+        b = folder / "b.mkv"
+        a.write_bytes(b"")
+        b.write_bytes(b"")
+        library["copies"] = [
+            plexserver.Copy("1", Film("Lantern", "2007", imdb="tt0101000"),
+                            "Films", "", (str(a),)),
+            plexserver.Copy("2", Film("Lanterns", "2019", imdb="tt0999999"),
+                            "Films", "Director's Cut", (str(b),))]
+        library["profiles"] = {str(new): _profile(new, width=3840),
+                               str(a): _profile(a),
+                               str(b): _profile(b)}
+        _status, said = _compare(tmp_path, tmp_path / "in")
+        assert any("splits this folder" in line for line in said)
+        assert any('under "Lanterns (2019)"' in line for line in said)
+
 
 class TestTheMode:
 

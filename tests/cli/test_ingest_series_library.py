@@ -118,9 +118,9 @@ class TestTheCarryOver:
             "k1", {"tmdb": "123"}, "Moss Harbour", 1, 2, "TV",
             (str(tmp_path / "library/Moss Harbour/1/Moss.Harbour.S01E02.mkv"),))
         notes: list = []
-        run._RESCANS.clear()
+        mismatches = run.librarymatch.MismatchLog()
         found = run._copies_of(episode, run._episode_index([stale]), None,
-                               None, notes)
+                               None, notes, mismatches)
         assert [copy.files for copy, _matched in found] == [(now,)]
         assert any("has not scanned" in note for note in notes)
 
@@ -130,8 +130,69 @@ class TestTheCarryOver:
             def rescan(self, folder):
                 asked.append(folder)
 
-        run._ask_rescans(Server(), "Plex", lambda line: None)
+        run.librarymatch.ask_rescans(
+            Server(), "Plex", mismatches.rescans, lambda line: None,
+            folder_for=run._rescan_folder)
         assert asked == [str(tmp_path / "library" / SHOW)]
+
+    def test_a_misfiled_show_is_found_across_titlematch_variations_without_duplicate_notes(
+            self, tmp_path):
+        (episode,) = _touch(tmp_path, SHOW + "/Season 01/x - s01e02.mkv")
+        misfiled = mediaserver.EpisodeCopy(
+            "k1", {"tmdb": "999"}, "Moss Harbour Kids", 1, 2, "TV",
+            ("/library/The Moss Harbour/Season 01/The Moss Harbour - s01e02.mkv",))
+
+        class Shows:
+            def of(self, _folder):
+                return seriesidentify.Show("tmdb", "123", "Moss Harbour",
+                                           titles=("Moss Harbour",), tmdb="123")
+
+        notes: list = []
+        mismatches = run.librarymatch.MismatchLog()
+        found = run._copies_of(episode, run._episode_index([misfiled]),
+                               Shows(), ["{tmdb-123}"], notes, mismatches)
+        assert [(copy.key, matched) for copy, matched in found] == [("k1", False)]
+        assert len(notes) == 1
+        assert len(mismatches.mismatches) == 1
+        assert mismatches.mismatches[0].kind == "misfiled"
+
+    def test_a_series_folder_split_across_different_shows_is_detected(
+            self, tmp_path):
+        (episode,) = _touch(tmp_path, SHOW + "/Season 02/x - s02e01.mkv")
+        s1 = mediaserver.EpisodeCopy(
+            "k1", {"tmdb": "123"}, "Moss Harbour", 1, 1, "TV",
+            ("/library/MH/Season 01/MH - s01e01.mkv",))
+        s2_wrong = mediaserver.EpisodeCopy(
+            "k2", {"tmdb": "999"}, "Moss Harbour Kids", 2, 1, "TV",
+            ("/library/MH/Season 02/MH - s02e01.mkv",))
+        notes: list = []
+        mismatches = run.librarymatch.MismatchLog()
+        found = run._copies_of(episode, run._episode_index([s1, s2_wrong]),
+                               None, ["{tmdb-123}"], notes, mismatches)
+        assert [(copy.key, matched) for copy, matched in found] == [("k2", False)]
+        assert any("Moss Harbour Kids" in note for note in notes)
+        kinds = {m.kind for m in mismatches.mismatches}
+        assert kinds == {"misfiled", "split_folder"}
+
+    def test_a_different_provider_tag_on_library_folder_is_not_falsely_rejected(
+            self, tmp_path):
+        (episode,) = _touch(tmp_path, SHOW + "/Season 01/x - s01e02.mkv")
+        copy = mediaserver.EpisodeCopy(
+            "k1", {"tmdb": "123"}, "Moss Harbour", 1, 2, "TV",
+            ("/library/Moss Harbour (2005) {tvdb-77}/Season 01/x - s01e02.mkv",))
+        found = run._copies_of(episode, run._episode_index([copy]),
+                               None, ["{tmdb-123}"])
+        assert [copy.key for copy, _matched in found] == ["k1"]
+
+    def test_a_loose_episode_in_a_flat_library_root_is_matched_by_filename(
+            self, tmp_path):
+        (episode,) = _touch(tmp_path, SHOW + "/Season 01/x - s01e02.mkv")
+        copy = mediaserver.EpisodeCopy(
+            "k1", {"tmdb": "123"}, "Moss Harbour", 1, 2, "TV",
+            ("/tv/Moss.Harbour.S01E02.mkv",))
+        found = run._copies_of(episode, run._episode_index([copy]),
+                               None, ["{tmdb-123}"])
+        assert [copy.key for copy, _matched in found] == ["k1"]
 
     def test_episodes_have_no_edition_but_keep_their_part(self):
         assert run.episode_edition("Moss Harbour (2005) - s01e02 - T - pt2.mkv") \
