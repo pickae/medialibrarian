@@ -313,6 +313,36 @@ def all_episode_files(root: str, say=None) -> list[str]:
     return found
 
 
+def extras_files(root: str) -> list[str]:
+    """Every extra under ``root`` that can be given chapters: bonus-folder
+    videos (at show or season level) and inline episode extras
+    (``<episode>-deleted.mkv``, ``<episode>-featurette.mkv``, ...)."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for directory in [root] + movies._folders_below(root):
+        if movies.is_bonus_folder(directory):
+            for path in movies._files_below(
+                    directory,
+                    matches=lambda name: (name.endswith(".mkv")
+                                          and not plexnames.is_kept_copy(name))):
+                if path not in seen:
+                    seen.add(path)
+                    found.append(path)
+    for show in shows_in(root):
+        folders = [show] + [path for _season, path
+                            in seriesfolders.season_folders(show)]
+        for folder in folders:
+            for name in sorted(movies._names_in(folder)):
+                path = os.path.join(folder, name)
+                if (os.path.isfile(path) and name.endswith(".mkv")
+                        and not plexnames.is_kept_copy(name)
+                        and seriesnames.is_inline_extra(name)
+                        and path not in seen):
+                    seen.add(path)
+                    found.append(path)
+    return found
+
+
 def episodes_on_disk(show: str, durations=None) -> seriesidentify.OnDisk:
     """What a show folder holds, as the identification asks it: {season:
     {episode numbers}}, and with ``durations`` each episode's length."""
