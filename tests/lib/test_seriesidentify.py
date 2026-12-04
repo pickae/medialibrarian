@@ -135,6 +135,80 @@ class TestTheLadder:
         assert result.show.tag_provider() == ("tvdb", "77")
         assert result.show.order == "dvd"
 
+    def test_a_show_released_in_parts_fits_its_episode_group(
+            self, monkeypatch):
+        # TMDb folds parts 1 and 2 into one season; the disk keeps the parts
+        # as seasons 1, 3 and 4 - part 2 not there.
+        answers = {"/search/tv?Moss Harbour": {"results": [
+            {"id": 11, "name": "Moss Harbour"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour", 2021, {1: 4, 2: 3, 3: 2}, {
+            1: [(1, "A1", 40, ""), (2, "A2", 40, ""), (3, "B1", 40, ""),
+                (4, "B2", 40, "")],
+            2: [(1, "C1", 50, ""), (2, "C2", 50, ""), (3, "C3", 50, "")],
+            3: [(1, "D1", 30, ""), (2, "D2", 30, "")]}))
+        part = {"A": [(1, 1), (1, 2)], "B": [(1, 3), (1, 4)],
+                "C": [(2, 1), (2, 2), (2, 3)], "D": [(3, 1), (3, 2)]}
+        answers["/tv/11/episode_groups"] = {"results": [{"id": "g"}]}
+        answers["/tv/episode_group/g"] = {"name": "Parts", "groups": [
+            {"order": order, "name": "Part " + name, "episodes": [
+                {"season_number": season, "episode_number": number,
+                 "order": index} for index, (season, number) in enumerate(rows)]}
+            for order, (name, rows) in enumerate(sorted(part.items()), 1)]}
+        Catalogue(monkeypatch, tmdb=answers)
+        disk = _disk({1: {1, 2}, 3: {1, 2, 3}, 4: {1, 2}},
+                     {(3, 1): 50 * 60, (4, 2): 30 * 60})
+        show = seriesidentify.identify("Moss Harbour", "", disk).show
+        assert show.group == "Parts"
+        assert show.episode(1, 2).title == "A2"
+        assert show.episode(3, 1).title == "C1"
+        assert show.episode(4, 2).title == "D2"
+        assert seriesidentify.by_tag("tmdb", "11", disk).group == "Parts"
+
+    def test_parts_that_fit_inside_the_seasons_go_by_the_runtimes(
+            self, monkeypatch):
+        # Seasons 1 and 2 on disk are parts A and B: they fit TMDb's season
+        # 1 and 2 by count too, but run as the parts do.
+        answers = {"/search/tv?Moss Harbour": {"results": [
+            {"id": 11, "name": "Moss Harbour"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour", 2021, {1: 4, 2: 2}, {
+            1: [(1, "A1", 30, ""), (2, "A2", 30, ""), (3, "B1", 60, ""),
+                (4, "B2", 60, "")],
+            2: [(1, "C1", 45, ""), (2, "C2", 45, "")]}))
+        answers["/tv/11/episode_groups"] = {"results": [{"id": "g"}]}
+        answers["/tv/episode_group/g"] = {"name": "Parts", "groups": [
+            {"order": order, "name": "Part", "episodes": [
+                {"season_number": season, "episode_number": number,
+                 "order": index} for index, (season, number) in enumerate(rows)]}
+            for order, rows in ((1, ((1, 1), (1, 2))), (2, ((1, 3), (1, 4))),
+                                (3, ((2, 1), (2, 2))))]}
+        Catalogue(monkeypatch, tmdb=answers)
+        lengths = {(1, 1): 30 * 60, (2, 1): 60 * 60, (2, 2): 60 * 60}
+        disk = _disk({1: {1}, 2: {1, 2}})._replace(
+            measure=lambda: _disk({1: {1}, 2: {1, 2}}, lengths))
+        show = seriesidentify.identify("Moss Harbour", "", disk).show
+        assert show.group == "Parts"
+        assert show.episode(2, 1).title == "B1"
+        unmeasured = _disk({1: {1}, 2: {1, 2}})
+        assert seriesidentify.identify("Moss Harbour", "",
+                                       unmeasured).show.group == ""
+
+    def test_a_group_the_runtimes_disagree_with_is_not_taken(
+            self, monkeypatch):
+        answers = {"/search/tv?Moss Harbour": {"results": [
+            {"id": 11, "name": "Moss Harbour"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour", 2021, {1: 4},
+                                  {1: [(n, "E", 40, "") for n in range(1, 5)]}))
+        answers["/tv/11/episode_groups"] = {"results": [{"id": "g"}]}
+        answers["/tv/episode_group/g"] = {"name": "Parts", "groups": [
+            {"order": order, "name": "Part", "episodes": [
+                {"season_number": 1, "episode_number": number, "order": index}
+                for index, number in enumerate(numbers)]}
+            for order, numbers in ((1, (1, 2)), (2, (3, 4)))]}
+        Catalogue(monkeypatch, tmdb=answers)
+        result = seriesidentify.identify(
+            "Moss Harbour", "", _disk({2: {1}}, {(2, 1): 90 * 60}))
+        assert result.show is None
+
     def test_without_a_tvdb_key_tvdb_is_not_asked(self, monkeypatch):
         monkeypatch.delenv("tvdbApiKey", raising=False)
         Catalogue(monkeypatch)

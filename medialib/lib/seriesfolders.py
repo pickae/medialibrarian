@@ -22,7 +22,7 @@ from typing import NamedTuple
 from medialib.lib import enums, episodes, plexnames
 
 __all__ = ["SeriesFolder", "read_series_folder", "is_video", "videos_in",
-           "season_folders", "loose_episodes", "bonus_folders",
+           "season_of", "season_folders", "loose_episodes", "bonus_folders",
            "looks_like_series", "looks_like_film", "series_folders",
            "FEATURE_SECONDS"]
 
@@ -32,6 +32,9 @@ _VIDEO_EXTENSIONS = frozenset(("mkv",) + tuple(enums.SOURCE_VIDEO_EXTENSIONS))
 # "Title (2005)" and what may follow it; and a year written bare at the end.
 _PAREN_YEAR = re.compile(r"^(.*?)\s*\(([12][0-9]{3})\)\s*(.*)$")
 _BARE_YEAR = re.compile(r"^(.*\S)[\s._-]+([12][0-9]{3})$")
+
+# A folder named with nothing but a number: "1", "02".
+_BARE_NUMBER = re.compile(r"^[0-9]{1,3}$")
 
 # How long a single video has to run to be a feature film rather than an
 # episode: longer than any hour-long drama's episode with its credits.
@@ -102,12 +105,30 @@ def videos_in(path: str) -> list[str]:
     return [name for name in _entries(path)[0] if is_video(name)]
 
 
+def season_of(path: str) -> int | None:
+    """The season a folder holds: what its name says ("Season 1", "S01",
+    "Specials"), or, for a folder named with a bare number ("1"), that
+    number when most of the videos in it carry an episode token of that
+    season ("1x01", "S01E02"). A bare number alone names no season - a
+    folder "2" may hold anything."""
+    name = os.path.basename(path.rstrip("/\\"))
+    season = episodes.season_of_folder(name)
+    if season is not None or not _BARE_NUMBER.match(name.strip()):
+        return season
+    number = int(name)
+    videos = videos_in(path)
+    matching = sum(1 for video in videos
+                   if any(found == number
+                          for found, _episode in episodes.episodes_of(video)))
+    return number if videos and matching * 2 > len(videos) else None
+
+
 def season_folders(path: str) -> list[tuple[int, str]]:
     """The season folders of a series folder, as (season, path), by season;
     "Specials" is season 0."""
     found = []
     for name in _entries(path)[1]:
-        season = episodes.season_of_folder(name)
+        season = season_of(os.path.join(path, name))
         if season is not None:
             found.append((season, os.path.join(path, name)))
     return sorted(found)
@@ -138,9 +159,9 @@ def looks_like_series(path: str) -> bool:
             not in (None, 0) and any(is_video(name) for name in files):
         return True
     for name in folders:
-        if episodes.season_of_folder(name) is None:
-            continue
         season_path = os.path.join(path, name)
+        if season_of(season_path) is None:
+            continue
         if videos_in(season_path) or _holds_video_below(season_path):
             return True
     videos = [name for name in files if is_video(name)]

@@ -201,3 +201,22 @@ def test_the_local_server_without_a_url(monkeypatch, curl):
     assert server.url == plexserver.LOCAL
     server.movie_sections()
     assert "X-Plex-Token" not in curl[0]
+
+
+def test_a_moved_folder_is_scanned_in_the_library_that_holds_it(monkeypatch):
+    server = plexserver.Server("http://plex:32400", "t")
+    asked = []
+
+    def ask(path, params=(), method="GET"):
+        asked.append((path, tuple(params)))
+        return plexserver.ET.fromstring(
+            '<MediaContainer><Directory key="3" type="show">'
+            '<Location path="/tv/a"/></Directory><Directory key="4" '
+            'type="show"><Location path="/tv/b"/></Directory></MediaContainer>')
+
+    monkeypatch.setattr(server, "_ask", ask)
+    server.rescan("/tv/b/Moss Harbour (2005)")
+    assert asked[-1] == ("/library/sections/4/refresh",
+                         (("path", "/tv/b/Moss Harbour (2005)"),))
+    with pytest.raises(plexserver.PlexError):
+        server.rescan("/elsewhere/Moss Harbour")
