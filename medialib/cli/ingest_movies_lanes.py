@@ -431,7 +431,8 @@ class SubtitleLane:
     """
 
     def __init__(self, root: str, films: list, download, locks: FilmLocks,
-                 log, row=None, film_tags: FilmTags | None = None) -> None:
+                 log, row=None, film_tags: FilmTags | None = None,
+                 check_existing: bool = False) -> None:
         self._root = root
         self._film_tags = film_tags or FilmTags(root)
         self._films = films
@@ -441,6 +442,7 @@ class SubtitleLane:
         self._download = download
         self._locks = locks
         self._log = log
+        self._check_existing = check_existing
         self._thread = threading.Thread(target=self._run,
                                         name="ingest-subtitle-lane",
                                         daemon=True)
@@ -476,7 +478,7 @@ class SubtitleLane:
                 imdb = ids.get(key(os.path.dirname(movie)), "")
                 if not imdb:
                     imdb = subtitlefiles.film_imdb_id(movie)
-                if imdb:
+                if imdb or self._check_existing:
                     with console.about(movie, "subs"), \
                             self._locks.held(movie):
                         self._download([(movie, imdb)])

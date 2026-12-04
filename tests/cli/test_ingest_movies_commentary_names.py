@@ -466,6 +466,26 @@ def test_intro_naming_extracts_one_embedded_subtitle_and_renames_all_translation
                       "name=Commentary by film historian Maren Halvorsen (DE)"]]
 
 
+def test_names_only_initialises_abort_trap(monkeypatch, tmp_path):
+    aborts: list = []
+    traps: list = []
+    monkeypatch.setattr(run_module.tooldeps, "require_tools",
+                        lambda *_a, **_k: 0)
+    monkeypatch.setattr(phasemodes, "_may_overwrite", lambda *_a, **_k: True)
+    monkeypatch.setattr(run_module.safety, "init_abort_flag",
+                        lambda path: aborts.append(path) or path)
+    monkeypatch.setattr(run_module.safety, "trap_run_abort",
+                        lambda: traps.append(True))
+    monkeypatch.setattr(commentarynaming, "_commentary_names",
+                        lambda *_a, **_k: 0)
+    result = type("R", (), {"values": {"writeTags": False}})()
+    assert run_module._names_only(
+        result, "ingest-movies", str(tmp_path), [str(tmp_path)], ["Films"],
+        "") == 0
+    assert len(aborts) == 1
+    assert traps == [True]
+
+
 def test_intro_naming_handles_mixed_named_and_generic_tracks(film):
     movie, lookup, calls = film(
         _tracks("Director's Commentary", "Commentary 2",

@@ -29,6 +29,7 @@ from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli.ingest_movies import log
 from medialib.lib import (
     aieditions,
+    aifilmyear,
     ailistproposals,
     aitmdb,
     chapterdb,
@@ -213,84 +214,93 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
     editions_tally = modelmeter.Tally()
     editions_spans = modelmeter.Spans()
     model_meter = (modelmeter.Spans(), modelmeter.Tally())
-    for root, name in zip(roots, names, strict=True):
-        if len(roots) > 1:
-            log('Tagging "%s"' % root)
-        unmatched: list = []
-        suggestions: dict = {}
-        ambiguous: list | None = None if id_list else []
-        planned: list | None = None if id_list else []
-        alias_titles: list | None = None if id_list else []
-        near_misses: list | None = None if id_list or write else []
-        skips = safety.RunSkipLog()
-        # Recursive here and only here: this mode is pointed at a library, where
-        # a full ingest is pointed at the folder that holds the films.
-        tmdblookup.tag_plex_ids(root, log, skips, dry_run=not write, ids=ids,
-                                unmatched=unmatched, recursive=True,
-                                ambiguous=ambiguous, planned=planned,
-                                near_misses=near_misses,
-                                aliases=alias_titles, seen=seen,
-                                skip=set(blank), long_names=long_names,
-                                imdb=imdb, tagged=tagged,
-                                suggestions=suggestions,
-                                model_meter=model_meter)
-        # Under -i as well: this is not one of -t's worklists but a record of
-        # what the run did, and a -iw run refuses renames like any other.
-        if skips.skips:
-            listing = commands.logs_file(script_dir, CONFLICTS_LIST % name)
-            if tmdbworklists.write_conflict_list(listing, skips.skips, root, log):
-                log('%d rename(s) in "%s" were held back, the name already '
-                    'taken - listed in "%s"' % (len(skips.skips), root, listing))
-        if id_list:
-            shared += unmatched
-            shared_suggestions.update(suggestions)
-            continue
-        if unmatched:
-            listing = commands.logs_file(script_dir, UNMATCHED_LIST % name)
-            if tmdbworklists.write_id_list(listing, unmatched, None, log,
-                                           suggestions=suggestions):
-                suggested = sum(1 for one in unmatched if one in suggestions)
-                if suggested:
-                    log('%d film(s) in "%s" could not be identified (%d with '
-                        'model suggestions) - listed in "%s" to review and '
-                        'fill in' % (len(unmatched), root, suggested, listing))
-                else:
-                    log('%d film(s) in "%s" could not be identified - listed '
-                        'in "%s" to fill in by hand'
-                        % (len(unmatched), root, listing))
-        if ambiguous:
-            suggestions = aieditions.suggest_for_ambiguous(
-                ambiguous, log=log, tally=editions_tally,
-                spans=editions_spans)
-            listing = commands.logs_file(script_dir, AMBIGUOUS_LIST % name)
-            if tmdbworklists.write_ambiguous_list(
-                    listing, ambiguous, root, log, suggestions=suggestions):
-                log('%d folder(s) in "%s" hold more than one film - listed in '
-                    '"%s"' % (len(ambiguous), root, listing))
-        if planned:
-            listing = commands.logs_file(script_dir, RENAMES_LIST % name)
-            if tmdbworklists.write_rename_list(listing, planned, root, log):
-                log('%d rename(s) in "%s" would be made - listed in "%s"'
-                    % (len(planned), root, listing))
-        if alias_titles:
-            listing = commands.logs_file(script_dir, ALIAS_LIST % name)
-            if tmdbworklists.write_alias_list(listing, alias_titles, root, log):
-                log('%d folder(s) in "%s" hold one film under several of its '
-                    'titles - listed in "%s"'
-                    % (len(alias_titles), root, listing))
-        if near_misses:
-            listing = commands.logs_file(script_dir, NEAR_MISS_LIST % name)
-            if tmdbworklists.write_near_miss_list(listing, near_misses, root, log):
-                log('%d folder(s) in "%s" were left alone - what was asked and '
-                    'what came back is in "%s"'
-                    % (len(near_misses), root, listing))
-        proposal_reasons.extend(ailistproposals.reasons_from_tagging(
-            unmatched=unmatched,
-            ambiguous=ambiguous or (),
-            near_misses=near_misses or (),
-            skips=skips.skips,
-            root=root,
-        ))
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as meter_dir:
+        film_year_meter = os.path.join(meter_dir, "filmYearMeter")
+        for root, name in zip(roots, names, strict=True):
+            if len(roots) > 1:
+                log('Tagging "%s"' % root)
+            unmatched: list = []
+            suggestions: dict = {}
+            ambiguous: list | None = None if id_list else []
+            planned: list | None = None if id_list else []
+            alias_titles: list | None = None if id_list else []
+            near_misses: list | None = None if id_list or write else []
+            skips = safety.RunSkipLog()
+            # Recursive here and only here: this mode is pointed at a library, where
+            # a full ingest is pointed at the folder that holds the films.
+            tmdblookup.tag_plex_ids(root, log, skips, dry_run=not write, ids=ids,
+                                    unmatched=unmatched, recursive=True,
+                                    ambiguous=ambiguous, planned=planned,
+                                    near_misses=near_misses,
+                                    aliases=alias_titles, seen=seen,
+                                    skip=set(blank), long_names=long_names,
+                                    imdb=imdb, tagged=tagged,
+                                    suggestions=suggestions,
+                                    model_meter=model_meter,
+                                    meter_file=film_year_meter)
+            # Under -i as well: this is not one of -t's worklists but a record of
+            # what the run did, and a -iw run refuses renames like any other.
+            if skips.skips:
+                listing = commands.logs_file(script_dir, CONFLICTS_LIST % name)
+                if tmdbworklists.write_conflict_list(listing, skips.skips, root, log):
+                    log('%d rename(s) in "%s" were held back, the name already '
+                        'taken - listed in "%s"' % (len(skips.skips), root, listing))
+            if id_list:
+                shared += unmatched
+                shared_suggestions.update(suggestions)
+                continue
+            if unmatched:
+                listing = commands.logs_file(script_dir, UNMATCHED_LIST % name)
+                if tmdbworklists.write_id_list(listing, unmatched, None, log,
+                                               suggestions=suggestions):
+                    suggested = sum(1 for one in unmatched if one in suggestions)
+                    if suggested:
+                        log('%d film(s) in "%s" could not be identified (%d with '
+                            'model suggestions) - listed in "%s" to review and '
+                            'fill in' % (len(unmatched), root, suggested, listing))
+                    else:
+                        log('%d film(s) in "%s" could not be identified - listed '
+                            'in "%s" to fill in by hand'
+                            % (len(unmatched), root, listing))
+            if ambiguous:
+                suggestions = aieditions.suggest_for_ambiguous(
+                    ambiguous, log=log, tally=editions_tally,
+                    spans=editions_spans)
+                listing = commands.logs_file(script_dir, AMBIGUOUS_LIST % name)
+                if tmdbworklists.write_ambiguous_list(
+                        listing, ambiguous, root, log, suggestions=suggestions):
+                    log('%d folder(s) in "%s" hold more than one film - listed in '
+                        '"%s"' % (len(ambiguous), root, listing))
+            if planned:
+                listing = commands.logs_file(script_dir, RENAMES_LIST % name)
+                if tmdbworklists.write_rename_list(listing, planned, root, log):
+                    log('%d rename(s) in "%s" would be made - listed in "%s"'
+                        % (len(planned), root, listing))
+            if alias_titles:
+                listing = commands.logs_file(script_dir, ALIAS_LIST % name)
+                if tmdbworklists.write_alias_list(listing, alias_titles, root, log):
+                    log('%d folder(s) in "%s" hold one film under several of its '
+                        'titles - listed in "%s"'
+                        % (len(alias_titles), root, listing))
+            if near_misses:
+                listing = commands.logs_file(script_dir, NEAR_MISS_LIST % name)
+                if tmdbworklists.write_near_miss_list(listing, near_misses, root, log):
+                    log('%d folder(s) in "%s" were left alone - what was asked and '
+                        'what came back is in "%s"'
+                        % (len(near_misses), root, listing))
+            proposal_reasons.extend(ailistproposals.reasons_from_tagging(
+                unmatched=unmatched,
+                ambiguous=ambiguous or (),
+                near_misses=near_misses or (),
+                skips=skips.skips,
+                root=root,
+            ))
+
+        year_spans, year_tally = modelmeter.gathered(film_year_meter)
+    if year_tally.requests > 1:
+        log("Undated folder year model: "
+            + modelmeter.rate_line(aifilmyear.PURPOSE, year_spans.seconds,
+                                   year_tally))
 
     _report_long_names(long_names)
     if editions_tally.requests:
@@ -469,16 +479,24 @@ def _chapters_only(program: str, roots: list) -> int:
     if tooldeps.require_tools(program, ["ffprobe", "curl", "mkvpropedit"]):
         return 1
     totals: dict = {}
-    for root in roots:
-        log('Phase: looking up chapters for the films in "%s"' % root)
-        for verdict, films in _queued_chapters(root).items():
-            totals[verdict] = totals.get(verdict, 0) + len(films)
-        safety.exit_if_aborted()
-    _report_chapters(totals)
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
+        safety.init_abort_flag(os.path.join(scratch, "abortRequested"))
+        safety.trap_run_abort()
+        meter_file = os.path.join(scratch, "chapterdb-model.jsonl")
+        for root in roots:
+            log('Phase: looking up chapters for the films in "%s"' % root)
+            for verdict, films in _queued_chapters(root, meter_file).items():
+                totals[verdict] = totals.get(verdict, 0) + len(films)
+            safety.exit_if_aborted()
+        _report_chapters(totals)
+        spans, tally = modelmeter.gathered(meter_file)
+        if tally.requests > 1:
+            log("Chapter model over the run: "
+                + modelmeter.rate_line("all", spans.seconds, tally))
     return 0
 
 
-def _queued_chapters(root: str) -> dict:
+def _queued_chapters(root: str, meter_file: str = "") -> dict:
     """One folder's chapters, looked up and written at once: the lookup,
     paced to the archive, is the producer of a queue of prepared items, and
     each film it has found a set for is written by a worker while it goes on
@@ -488,7 +506,9 @@ def _queued_chapters(root: str) -> dict:
     found: list = []
 
     def prepared():
-        for movie, verdict, existing, chosen in chapterdb.findings(root, log):
+        items = (chapterdb.findings(root, log, meter_file=meter_file)
+                 if meter_file else chapterdb.findings(root, log))
+        for movie, verdict, existing, chosen in items:
             if verdict != "found":
                 outcome[verdict].append(movie)
                 continue
