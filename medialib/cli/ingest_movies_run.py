@@ -11,7 +11,6 @@ commentary naming, are `ingest_movies_phases.py` and
 """
 
 import contextlib
-import dataclasses
 import functools
 import os
 import shutil
@@ -33,6 +32,7 @@ from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_tracks as trackmodel
+from medialib.cli import ingest_only
 from medialib.cli.ingest_movies import log
 from medialib.lib import (
     aibonuscategory,
@@ -1237,67 +1237,10 @@ def main(argv: list, program: str = "ingest-movies",
 
 def only_phases(declaration, result, program: str, script_dir: str,
                 phase_rules=rules, main_one=None) -> int:
-    """-O: the single-phase sweeps it names, run one after the other exactly as
-    the flag of each would have been typed in turn, stopping at the first that
-    fails: a later phase leans on what an earlier one settled.
-
-    ingest-series runs its own -O through here too, with its own phase lists
-    (``phase_rules``) and its own runner of one phase (``main_one``)."""
-    main_one = main_one or _main_one
-    try:
-        keepparts.parse(result.values["onlyPhases"], phase_rules.ONLY_PHASES,
-                        flag="-O", word="phase")
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
-    phases = result.values["onlyPhases"].split(",")
-    for letter, key in (("r", "convertRemuxes"), ("k", None), ("o", None)):
-        if (letter in result.given if key is None
-                else result.values.get(key)):
-            clioptions.refuse_usage(
-                declaration,
-                "-O names the phases to run on their own, and -%s belongs to "
-                "a full ingest.\nDrop one." % letter)
-            return 1
-    for phase in phases:
-        if phase in phase_rules.ONLY_NEEDS_AI and "A" not in result.given:
-            clioptions.refuse_usage(
-                declaration, "-O %s asks a language model, and one is asked "
-                "only under -A." % phase)
-            return 1
-    if "P" in result.given and "extras-chapters" not in phases:
-        clioptions.refuse_usage(
-            declaration,
-            "-P is for the chapter model of the extras-chapters phase, and "
-            "extras-chapters is\nnot among the phases named in -O.")
-        return 1
-    if result.values.get("idList") and "tagging" not in phases:
-        clioptions.refuse_usage(
-            declaration,
-            "-i is the id list the tagging phase reads back, and tagging is "
-            "not among the\nphases named in -O.")
-        return 1
-    if result.values.get("writeTags") and not any(
-            phase in phase_rules.ONLY_WRITES for phase in phases):
-        writes = phase_rules.ONLY_WRITES
-        clioptions.refuse_usage(
-            declaration,
-            "-w carries out the dry run of %s or %s, and none of\nthe phases "
-            "named in -O is one. Drop the -w."
-            % (", ".join(writes[:-1]), writes[-1]))
-        return 1
-    for number, phase in enumerate(phases, 1):
-        if len(phases) > 1:
-            log("-O phase %d/%d: %s" % (number, len(phases), phase))
-        values = dict(result.values)
-        if phase not in phase_rules.ONLY_WRITES:
-            values["writeTags"] = False
-        status = main_one(declaration,
-                           dataclasses.replace(result, values=values),
-                           program, script_dir, phase)
-        if status:
-            return status
-    return 0
+    """-O: the single-phase sweeps it names, delegated to :mod:`ingest_only`."""
+    return ingest_only.only_phases(
+        declaration, result, program, script_dir, phase_rules,
+        main_one or _main_one, log=log)
 
 
 def _main_one(declaration, result, program: str, script_dir: str,
@@ -1449,32 +1392,11 @@ def _names_only(result, program: str, script_dir: str, roots: list,
     film_tags: dict[tuple[str, str], str] = {}
     site = commentarynaming._make_dvdcompare_site(script_dir, log, usage,
                                                   film_tags)
-    lazy_whisper: list[dict | None] = [None]
     scratch_dirs: list[str] = []
-
-    def _names_whisper() -> dict:
-        settled = lazy_whisper[0]
-        if settled is None:
-            from medialib.lib import whisper as whisper_lib
-            ramscratch.init_ram_base()
-            scratch, status = ramscratch.ram_scratch_dir("ingestMovies")
-            if status == 0 and scratch:
-                scratch_dirs.append(scratch)
-                probe_dir = scratch
-            else:
-                probe_dir = tempfile.mkdtemp(prefix="ingestMoviesNames.")
-                scratch_dirs.append(probe_dir)
-            settled = whisper_lib.init_whisper_model(
-                str(runlog.cpu_count()), probe_dir, log)
-            lazy_whisper[0] = settled
-        return settled
-
+    _names_whisper = ingest_only.lazy_whisper_provider(
+        "ingestMovies", scratch_dirs, log=log)
     try:
-        abort_dir = tempfile.mkdtemp(prefix="ingestMoviesNames.",
-                                     dir=os.environ.get("TMPDIR"))
-        scratch_dirs.append(abort_dir)
-        safety.init_abort_flag(os.path.join(abort_dir, "abortRequested"))
-        safety.trap_run_abort()
+        ingest_only.abort_trap_dir("ingestMoviesNames.", scratch_dirs)
         return commentarynaming._commentary_names(
             roots, names, write, site.releases, fragments_file, script_dir,
             queued=True, site=site, usage=usage, film_tags=film_tags,
@@ -1741,239 +1663,54 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 
 def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
                     write: bool, wanted: tuple | None = None) -> int:
-    """The subtitle phase on its own, and a test of the subtitles already there.
-
-    Every ``<movie>.xx.srt`` beside a film anywhere under each folder given is
-    put to the test a downloaded one is kept by - the alignment ffsubsync finds
-    has to stand out from every other offset - and, like -t, this is a DRY RUN
-    unless asked otherwise: a subtitle thrown out is gone. The dry run tests a
-    copy, says what each would come to and lists the ones out of step; -w syncs
-    the ones in step, deletes the rest, and then downloads what that film is
-    missing the way a full ingest does, which puts each download to the same
-    test, before going on to the next. A subtitle thrown out here is therefore
-    fetched again in the same run. Each film is announced with its place in the
-    folder, so one nothing is done to is named all the same.
-
-    Nothing else the full run does is set up: no RAM scratch, no whisper, no
-    renaming, and no commentary - its transcripts are named after their track
-    and are never one of the sidecars tested.
-    """
-    if wanted is None:
-        wanted = languages.spoken_languages()
-    log = phasemodes._preview_log(write)
-    # Which ffmpeg of the ones installed, before the preflight asks whether PATH
-    # can reach one.
-    ffmpegselect.select_ffmpeg()
-    ffmpegselect.report_ffmpeg_selection()
-
-    # ffsubsync reads the film's speech with ffmpeg, and ffprobe says which
-    # subtitle needs converting to SubRip first. pipx runs the downloads, which
-    # only -w makes.
-    tools = ["ffmpeg", "ffprobe", "ffsubsync"] + (["pipx"] if write else [])
-    if tooldeps.require_tools(program, tools):
-        return 1
-
-    # The test IS ffsubsync's refusal, so an ffsubsync that cannot refuse has
-    # nothing to test with: every subtitle would pass, and -w would call a
-    # library of wrong ones in step. The refusal below says so itself, so the
-    # probe's own warning about it would only say it twice.
-    ffsubsync_quality = _settle_ffsubsync_quality(judged="a subtitle",
-                                                  say_unchecked=False)
-    if ffsubsync_quality == "no":
-        sys.stderr.write("This ffsubsync cannot refuse an alignment, so every "
-                         "subtitle would pass the test.\nUpgrade ffsubsync. "
-                         "Nothing was changed.\n")
-        return 1
-
-    providers = subtitlefiles.providers_to_ask() if write else ()
-    download = bool(providers)
-    if write and subtitlefiles.missing_login_warning(providers):
-        # Said once here rather than once per film and language.
-        log(subtitlefiles.missing_login_warning(providers)
-            + ("" if download else ", the subtitles already here are only "
-               "tested"))
-    _warn_without_subcleaner()
-
-    done = donelog.DoneLog(commands.logs_file(script_dir,
-                                              phasemodes.SUBTITLES_DONE))
-    totals = {"kept": 0, "discarded": 0, "untested": 0}
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as meter_dir:
-        ads_meter = os.path.join(meter_dir, "subtitleAds.meter")
-        with aisubtitleads.metering(ads_meter):
-            for root, name in zip(roots, names, strict=True):
-                log('Phase: testing the subtitles already beside the films in "%s"'
-                    % root + (" and downloading the missing" if download else "")
-                    + ("" if write else " - DRY RUN, nothing will be changed"))
-                verdicts = subtitlefiles.check_subs(
-                    root, rules.MAX_SYNC_OFFSET, rules.MAX_SYNC_QUALITY_OFFSET,
-                    ffsubsync_quality, write, log, providers or None, done,
-                    wanted=wanted)
-                for verdict, found in verdicts.items():
-                    totals[verdict] += len(found)
-                _write_subtitle_list(
-                    commands.logs_file(script_dir,
-                                       phasemodes.SUBTITLES_LIST % name),
-                    root, verdicts, write)
-
-        log(_subtitle_totals(totals))
-        _report_subtitle_ads_usage(ads_meter)
-    if not write:
-        # What -w would do to THESE subtitles: syncing the ones in step and
-        # throwing out the rest are each only promised where there are some.
-        steps = []
-        if totals["kept"]:
-            steps.append("sync the subtitles in step")
-        if totals["discarded"]:
-            steps.append("throw out the ones out of step")
-        steps.append("download what is missing")
-        log("Dry run: nothing was changed. Pass -w to %s."
-            % (", ".join(steps[:-1]) + " and " + steps[-1] if len(steps) > 1
-               else steps[0]))
-    return 0
+    """The subtitle phase on its own for films."""
+    return ingest_only.subtitles_only(
+        program, script_dir, roots, names, write, wanted,
+        done_path=phasemodes.SUBTITLES_DONE,
+        list_pattern=phasemodes.SUBTITLES_LIST, log=log)
 
 
 def _subtitle_totals(totals: dict) -> str:
-    """The -s run's closing count. The in-step and out-of-step figures are
-    always given, a zero being the answer to the question the run was asked;
-    the untested one only when some could not be tested, and a run that found
-    no subtitle at all says that rather than three zeros."""
-    if not any(totals.values()):
-        return "No subtitle found beside any film"
-    line = "%d subtitle(s) in step, %d out of step" % (totals["kept"],
-                                                      totals["discarded"])
-    if totals["untested"]:
-        line += ", %d could not be tested" % totals["untested"]
-    return line
+    return ingest_only.subtitle_totals(totals)
 
 
 def _layout_only(program: str, script_dir: str, roots: list,
                  fragments_file: str) -> int:
-    """The layout phase on its own: what a full ingest does first and what
-    every later phase leans on, and nothing after it - the junk deleted, every
-    video remuxed into Matroska, each loose film given a folder, the bonus
-    material sorted into the folders Plex reads, the folder, movie and
-    subtitle names cleaned, the subtitles moved beside their film and a
-    mangled movie name conformed to its folder's. No track is touched, nothing
-    is downloaded or transcribed, and no film is tagged with an id."""
-    if tooldeps.require_tools(program, ["ffprobe", "mkvmerge", "mediainfo"]):
-        return 1
-    ramscratch.init_ram_base()
-    ram_root, status = ramscratch.ram_scratch_dir("ingestMovies")
-    if status != 0:
-        return 1
-    ramscratch.add_exit_cleanup([ram_root])
-    safety.init_safety_log(os.path.join(ram_root, "safetySkips.log"))
-    safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
-    safety.trap_run_abort()
-    bonus_meter = os.path.join(ram_root, "bonusCategoryMeter.jsonl")
-    state = Run(script_dir=script_dir, ram_root=ram_root,
-                skips=safety.RunSkipLog(), fragments_file=fragments_file,
-                bonus_meter=bonus_meter)
+    """The layout phase on its own for films."""
+    def run_root(state, root: str) -> None:
+        _lay_out(state, root)
+        log("Phase: moving and renaming pre-existing subtitles")
+        subtitlefiles.move_subs(root)
+        subtitlefiles.rename_subs(root, state.skips)
+        layoutphase.cleanup(root)
+        log("Phase: checking for folders without a movie")
+        check_folders(root)
 
-    def footer() -> None:
-        safety.report_safety_skips()
-        _report_bonus_category_usage(bonus_meter)
-
-    safety.set_run_footer(footer)
-    try:
-        for root in roots:
-            log("Laying out: " + root)
-            _lay_out(state, root)
-            log("Phase: moving and renaming pre-existing subtitles")
-            subtitlefiles.move_subs(root)
-            subtitlefiles.rename_subs(root, state.skips)
-            layoutphase.cleanup(root)
-            log("Phase: checking for folders without a movie")
-            check_folders(root)
-            safety.exit_if_aborted()
-        safety.print_run_footer()
-    finally:
-        ramscratch.run_exit_cleanup()
-    return 0
+    return ingest_only.layout_only(
+        program, script_dir, roots, run_root, ram_prefix="ingestMovies",
+        fragments_file=fragments_file,
+        extra_state=lambda ram_root: {
+            "bonus_meter": os.path.join(ram_root, "bonusCategoryMeter.jsonl"),
+        },
+        extra_footer=lambda state: _report_bonus_category_usage(
+            state.bonus_meter),
+        log=log)
 
 
 def _ocr_only(program: str, script_dir: str, roots: list,
               wanted: tuple | None, items=None) -> int:
-    """The picture-subtitle phase on its own: each main film's picture
-    subtitles in the spokenLanguages setting's languages read into the
-    "<movie>.xx.srt" sidecars it has none of, by seconv. The sidecars are left
-    beside the films rather than muxed in; a full ingest muxes them in."""
-    if not subtitleocr.available():
-        sys.stderr.write("seconv is not installed, so there is no OCR engine "
-                         "to read picture subtitles with.\n")
-        return 1
-    ffmpegselect.select_ffmpeg()
-    ffmpegselect.report_ffmpeg_selection()
-    if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge",
-                                        "mediainfo"]):
-        return 1
-    ramscratch.init_ram_base()
-    ram_root, status = ramscratch.ram_scratch_dir("ingestMovies")
-    if status != 0:
-        return 1
-    ramscratch.add_exit_cleanup([ram_root])
-    safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
-    safety.trap_run_abort()
-    usage = subtitleocr.Usage()
-    state = Run(script_dir=script_dir, ram_root=ram_root,
-                subtitle_languages=wanted, ocr_usage=usage)
-    try:
-        for root in roots:
-            log('Phase: reading the picture subtitles of the films in "%s"'
-                % root)
-            for movie in (items or main_movies)(root):
-                if safety.abort_requested():
-                    break
-                tracks = rules._identify(movie)
-                if not tracks:
-                    continue
-                rules._object_flags(movie, tracks)
-                state.read_image_subtitles(movie, os.path.splitext(movie)[0],
-                                           tracks, log)
-            safety.exit_if_aborted()
-    finally:
-        if usage.requests:
-            _report_ocr_usage(usage)
-        ramscratch.run_exit_cleanup()
-    return 0
+    """The picture-subtitle phase on its own for films."""
+    return ingest_only.ocr_only(
+        program, script_dir, roots, wanted, items=items or main_movies,
+        ram_prefix="ingestMovies", log=log)
 
 
 def _extras_chapters_only(program: str, script_dir: str, roots: list,
                           instructions: str) -> int:
-    """The extras' chapters phase on its own: every bonus video below each
-    folder given that has no chapters is given some worked out by the chapter
-    model from what is said in it, written in place with mkvpropedit - what -A
-    does beside a full ingest. -P adds instructions for the model."""
-    if tooldeps.require_tools(program, tooldeps.command_tools("transcribe-audio")
-                              + ["ffprobe", "mkvmerge", "mkvpropedit"]):
-        return 1
-    llm = chapterwork.model(program, instructions, "-O extras-chapters", log)
-    if llm is None:
-        return 1
-    ramscratch.init_ram_base()
-    ram_root, status = ramscratch.ram_scratch_dir("ingestMovies")
-    if status != 0:
-        return 1
-    ramscratch.add_exit_cleanup([ram_root])
-    safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
-    safety.trap_run_abort()
-    state = Run(script_dir=script_dir, ram_root=ram_root)
-    try:
-        for root in roots:
-            films = extras(root)
-            log('Phase: chaptering the %d extra(s) in "%s"'
-                % (len(films), root))
-            if not films:
-                continue
-            chaptering = lanes.ChapterLane(
-                films, lambda movie, whisper, _root=root: _chapter_extra(
-                    state, _root, llm, movie, whisper), log)
-            chaptering.start()
-            chaptering.finish()
-            safety.exit_if_aborted()
-    finally:
-        ramscratch.run_exit_cleanup()
-    return 0
+    """The extras' chapters phase on its own for films."""
+    return ingest_only.extras_chapters_only(
+        program, script_dir, roots, instructions, items=extras,
+        ram_prefix="ingestMovies", log=log)
 
 
 def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
@@ -2389,140 +2126,16 @@ def _write_unfixed_movies(script_dir: str, movies: list) -> None:
 
 def _commentary_only(program: str, script_dir: str, roots: list,
                      fragments_file: str) -> int:
-    """The commentary transcription phase on its own.
-
-    What runs is exactly what the full run runs for this phase - the walk of
-    every folder given, the track test, the check for a transcript already
-    beside the film and the queue drained over the whisper workers - and what
-    does not is everything the full run runs around it: no subtitle
-    downloading, no renaming of titles, no lossless transcoding, no
-    improved copies and no tagging. The one exception is conforming a
-    mangled movie's name to its folder's spelling, which IS done: a movie
-    whose name never got the dot before its mkv has no stem a transcript
-    can be named from, and it must be
-    put right or reported before anything is transcribed. A
-    transcript that is written is written next to the film, and a second run
-    over the same library finds every commentary already has its sidecar and
-    does nothing, the way the phase does inside a full ingest.
-
-    A transcript already beside a film is skipped, except one too small to be
-    the film's real transcript: a real one runs to the order of a kilobyte per
-    minute of film, and a sidecar under half of that is the one an older run
-    wrote forcing a non-English commentary through the English model. That one
-    is discarded and the commentary is transcribed for real.
-
-    A transcript an older run numbered for a track that no longer stands where
-    it numbered it is renumbered to the track's own number rather than
-    transcribed a second time, when the name still says which commentary it is
-    of - and once renumbered it is judged by the size rule like any other
-    sidecar.
-
-    A transcript that names a track its film no longer numbers a commentary for
-    is one the film has outlived; the walk reports every one it finds, and the
-    run leaves them in a file rather than losing them or acting on them.
-
-    A movie whose name carries no dot before its extension has no stem a
-    transcript can be named from: built from the empty stem it would be written
-    in the library's root rather than the film's folder. The ones whose name
-    can be restored to the folder's spelling are conformed before the walk, and
-    the ones that cannot are left untranscribed and left in a file at the end,
-    the same way the orphaned transcripts are.
-
-    The transcription is the whole of the run, so its tools are the gate on it:
-    without ffsubsync and pipx there is no subtitle worth writing, and there is
-    nothing else to fall back to, so the warning they leave is the run.
-    """
-    # Which ffmpeg of the ones installed, before the preflight asks whether PATH
-    # can reach one.
-    ffmpegselect.select_ffmpeg()
-    ffmpegselect.report_ffmpeg_selection()
-
-    # The phase reads the tracks with mkvmerge, extracts with ffmpeg and probes
-    # with ffprobe; mkvpropedit and mediainfo belong to the phases this run does
-    # not do, and asking for them would refuse a host that is perfectly set up
-    # for what was asked.
-    if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge"]):
-        return 1
-
-    if not _settle_subtitle_work(commentary_only=True):
-        # This run has no other phase to go on to, so say that it is over.
-        log("Commentary-only has no other phase to run - nothing was done.")
-        return 0
-    # A transcript is judged by its own tight offset and never by the
-    # confidence, so what a confidence-blind ffsubsync costs the downloads is
-    # nothing this run would feel.
-    ffsubsync_quality = _settle_ffsubsync_quality(judged="")
-
-    ramscratch.init_ram_base()
-    ram_root, status = ramscratch.ram_scratch_dir("ingestMovies")
-    if status != 0:
-        return 1
-    ramscratch.add_exit_cleanup([ram_root])
-
-    safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
-    safety.trap_run_abort()
-
-    # Done once, before anything is queued, so every worker inherits the
-    # answer instead of probing the GPU again.
-    from medialib.lib import whisper as whisper_lib
-    whisper = whisper_lib.init_whisper_model(str(runlog.cpu_count()),
-                                             ram_root, log)
-
-    state = Run(script_dir=script_dir, ram_root=ram_root,
-                skips=safety.RunSkipLog(), fragments_file=fragments_file,
-                whisper=whisper, whisper_said=[],
-                ffsubsync_quality=ffsubsync_quality,
-                long_names=tmdblookup.LongNames())
-    jobs = whisper["jobs"]
-
-    # The transcripts the walk finds that name a track their film no longer
-    # numbers a commentary for, gathered across every folder and left in a
-    # file at the end: the -a run is the one that reports them, and it is the
-    # whole of this run.
-    orphans: list[str] = []
-    # And the movies the walk could not transcribe because their name carried
-    # no dot before its extension, gathered the same way: conformed before the
-    # walk where the folder's spelling gave the answer, reported where it did
-    # not.
-    unfixed: list[str] = []
-    try:
-        for root in roots:
-            if len(roots) > 1:
-                log('Transcribing commentary in "%s"' % root)
-            # A mangled name put right before the walk reads the tracks, so the
-            # film is transcribed under the name its folder spells it rather
-            # than left with no stem to read.
-            layoutphase.conform_movie_names(root, state.skips)
-            # Fresh per root: the movie paths handed down are relative to this
-            # root, so a cache keyed on them is only valid for it.
-            durations: dict[str, int] = {}
-            root_orphans: list[str] = []
-            root_unfixed: list[str] = []
-            commentarytranscription.export_commentary(
-                root, rules.read_track_info, rules.is_bonus_folder,
-                lambda name: layoutphase.rename(name,
-                                                state.fragments_file),
-                trackmodel.audio_stream_index, state.ram_root,
-                state.whisper,
-                log,
-                lambda producer: _drain_commentary(state, producer, jobs),
-                rules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
-                lambda prefix, movie, _durations=durations: _sidecar_too_small(
-                    prefix, movie, _durations),
-                same_commentary_name=rules._same_commentary,
-                orphans=root_orphans, unfixed=root_unfixed)
-            for relative in root_orphans:
-                orphans.append(os.path.normpath(
-                    os.path.join(root, relative)))
-            for relative in root_unfixed:
-                unfixed.append(os.path.normpath(
-                    os.path.join(root, relative)))
-            safety.exit_if_aborted()
-    finally:
-        ramscratch.run_exit_cleanup()
-    _write_commentary_orphans(script_dir, orphans)
-    _write_unfixed_movies(script_dir, unfixed)
-    return workerpool.exit_status(0)
+    """The commentary transcription phase on its own for films."""
+    return ingest_only.commentary_only(
+        program, script_dir, roots, fragments_file=fragments_file,
+        ram_prefix="ingestMovies",
+        orphans_list=phasemodes.COMMENTARY_ORPHANS_LIST,
+        unfixed_list=phasemodes.UNFIXED_MOVIES_LIST,
+        before_root=lambda root, state: layoutphase.conform_movie_names(
+            root, state.skips),
+        rename_fn=lambda name: layoutphase.rename(name, fragments_file),
+        log=log)
 
 
 def _without_shows(roots: list, names: list) -> tuple[list, list, list]:
