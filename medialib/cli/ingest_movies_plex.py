@@ -18,6 +18,7 @@ import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from medialib.cli import ingest_movies as rules
 from medialib.lib import (
@@ -25,6 +26,7 @@ from medialib.lib import (
     chapterdb,
     commentarytranscription,
     filmfolders,
+    librarymatch,
     llmclient,
     llmroster,
     mediaserver,
@@ -32,6 +34,7 @@ from medialib.lib import (
     plexcarry,
     plexcompare,
     plexnames,
+    seriesfolders,
     subtiming,
 )
 
@@ -107,6 +110,7 @@ def compare_roots(roots: list, log, keeps_for=None, carried=None,
         return 1
     log("%s: %d film version(s) in the library" % (provider.display, len(copies)))
     index = _index(copies)
+    mismatches = librarymatch.MismatchLog()
     edition_ctx = _EditionContext(
         searchers=searchers,
         resolved=searchers is not None,
@@ -119,9 +123,12 @@ def compare_roots(roots: list, log, keeps_for=None, carried=None,
         for movie in films(root):
             verdict, places = _compare_film(movie, index, copies, log,
                                             keeps_for, carried or {},
-                                            keep_parts, edition_ctx)
+                                            keep_parts, edition_ctx,
+                                            mismatches)
             tally.setdefault(verdict, []).append((movie, places))
     _report(tally, log)
+    librarymatch.ask_rescans(server, provider.display, mismatches.rescans, log)
+    mismatches.report(provider.display, log)
     if edition_ctx.tally.requests and not meter_file:
         log("Ambiguous-editions model over the run: "
             + modelmeter.rate_line("all", edition_ctx.spans.seconds,
@@ -159,51 +166,353 @@ def folder_key(movie: str) -> tuple:
     return found.st_dev, found.st_ino
 
 
-def _fold(title: str) -> str:
-    return re.sub(r"[^0-9a-z]+", "", title.casefold())
+# A release-style movie filename ("Title.2007.1080p.BluRay") where a year
+# appears before release tokens rather than at the very end.
+_RELEASE_YEAR = re.compile(r"^(.*\S)[\s._-]+\(?([12][0-9]{3})\)?(?:[\s._-]+.*)?$")
 
 
-def _index(copies: list) -> dict:
-    index: dict = {}
+class _KeptMovie(NamedTuple):
+    folder: str
+    title: str
+    year: str
+    tag: str
+    label: str
+    is_film_folder: bool
+    file_title: str
+    file_year: str
+    file_tag: str
+
+
+class _MovieIndex(NamedTuple):
+    by_id: dict
+    by_title: dict
+    by_folder: dict
+    folder_items: dict
+    folder_kept: dict
+    tag_folders: dict
+    copies: list
+
+
+def _parse_movie_name(name: str) -> tuple[str, str, str]:
+    """Read (title, year, tag) from a movie folder name or file stem."""
+    _base, tag, title, year, _ed = filmfolders.read_folder(name)
+    if title:
+        return title, year, tag
+    read = seriesfolders.read_series_folder(name)
+    if read.title and (read.year or read.tag):
+        return read.title, read.year, read.tag
+    base, tag = plexnames.untagged_base(name)
+    text = base.strip()
+    if " " not in text:
+        text = text.replace(".", " ").replace("_", " ")
+    match = _RELEASE_YEAR.match(text)
+    if match:
+        return match.group(1).strip(" .-_"), match.group(2), tag
+    return text.strip(), "", tag
+
+
+def _kept_where(file: str) -> _KeptMovie | None:
+    """What a library movie file says it is, read off its own path and not off
+    the server's match."""
+    folder = os.path.dirname(file)
+    folder_name = os.path.basename(folder)
+    stem = os.path.splitext(os.path.basename(file))[0]
+    f_title, f_year, f_tag = _parse_movie_name(folder_name)
+    s_title, s_year, s_tag = _parse_movie_name(stem)
+    is_film_folder = bool(
+        f_year or f_tag
+        or (f_title and s_title
+            and (librarymatch.title_key_set((f_title,))
+                 & librarymatch.title_key_set((s_title,)))))
+    if f_year or f_tag:
+        return _KeptMovie(folder, f_title, f_year, s_tag or f_tag, folder_name,
+                          is_film_folder, s_title, s_year, s_tag)
+    if s_year or s_tag:
+        return _KeptMovie(folder, s_title, s_year, s_tag, stem,
+                          is_film_folder, s_title, s_year, s_tag)
+    if f_title or s_title:
+        return _KeptMovie(folder, f_title or s_title, "", "",
+                          folder_name or stem, is_film_folder,
+                          s_title, s_year, s_tag)
+    return None
+
+
+def _kept_names_film(kept: _KeptMovie, titles: list, year: str,
+                     tags: list) -> bool:
+    """Whether a library movie's path names this film: its folder (or loose
+    filename), falling back to its filename stem when sitting in an untagged,
+    undated folder (such as a flat library root)."""
+    if librarymatch.names_item(kept.title, kept.year, kept.tag,
+                               titles, year, tags):
+        return True
+    if not kept.is_film_folder and kept.file_title:
+        return librarymatch.names_item(kept.file_title, kept.file_year,
+                                       kept.file_tag, titles, year, tags)
+    return False
+
+
+def _copy_film_tags(copy) -> tuple[str, ...]:
+    tags = []
+    if copy.film.imdb:
+        tags.append("{imdb-%s}" % copy.film.imdb)
+    if copy.film.tmdb:
+        tags.append("{tmdb-%s}" % copy.film.tmdb)
+    return tuple(sorted(tags))
+
+
+def _copy_film_key(copy) -> tuple[str, ...]:
+    return _copy_film_tags(copy) or (
+        "title:%s|%s" % (copy.film.title.casefold(), copy.film.year),)
+
+
+def _moved_to(file: str) -> str:
+    """Where a library movie file the server still lists is now, when it is
+    no longer there: the same film's folder beside it - renamed, say, to
+    carry its year and id - holding the main film file. "" where not found."""
+    kept = _kept_where(file)
+    if kept is None or not kept.is_film_folder:
+        return ""
+    shelf = os.path.dirname(kept.folder)
+    for name in librarymatch.folders_on(shelf):
+        other_title, other_year, other_tag = _parse_movie_name(name)
+        if not librarymatch.same_shelf_folder(
+                kept.title, kept.year, kept.tag,
+                other_title, other_year, other_tag):
+            continue
+        cand = os.path.join(shelf, name)
+        base, _tag = plexnames.untagged_base(name)
+        names = [entry for entry in rules._names_in(cand)
+                 if os.path.isfile(os.path.join(cand, entry))]
+        found = plexnames.one_film_in(base, names)
+        if found:
+            return os.path.join(cand, found[0])
+    return ""
+
+
+def _split_folder_fits(norm_folder: str, index: _MovieIndex,
+                       titles: list, year: str, tags: list) -> bool:
+    """Whether a film folder the server split across multiple movies belongs
+    to this film."""
+    kept = index.folder_kept.get(norm_folder)
+    if kept is None:
+        return False
+    if _kept_names_film(kept, titles, year, tags):
+        return True
+    if kept.tag:
+        canon = plexnames.canonical_id(kept.tag)
+        provider = librarymatch.tag_provider(canon)
+        if provider and any(librarymatch.tag_provider(t) == provider
+                            and t != canon for t in tags):
+            return False
+    if year and kept.year and kept.year != year:
+        return False
+    tag_set = set(tags)
+    for item_key, item_label in index.folder_items.get(norm_folder, {}).items():
+        if any(t in tag_set for t in item_key):
+            continue
+        item_title, item_year, _ = _parse_movie_name(item_label)
+        if item_title and librarymatch.names_item(
+                kept.title, kept.year, "", [item_title], item_year, []):
+            return False
+    return True
+
+
+def _index(copies: list) -> _MovieIndex:
+    """The library's movie copies indexed by id as the server matched them,
+    by every title key their own path carries (finding what the server
+    matched wrongly), and by film folder (detecting folders split across
+    different films)."""
+    by_id: dict = {}
+    by_title: dict = {}
+    by_folder: dict = {}
+    folder_items: dict = {}
+    folder_kept: dict = {}
+    tag_folders: dict = {}
     for copy in copies:
-        for key in ({"{imdb-%s}" % copy.film.imdb} if copy.film.imdb else set()) \
-                | ({"{tmdb-%s}" % copy.film.tmdb} if copy.film.tmdb else set()):
-            index.setdefault(key, []).append(copy)
-    return index
+        copy_tags = _copy_film_tags(copy)
+        for tag in copy_tags:
+            by_id.setdefault(tag, []).append(copy)
+        kept = _kept_where(copy.files[0]) if copy.files else None
+        if kept is None:
+            continue
+        title_candidates = [kept.title]
+        if not kept.is_film_folder and kept.file_title:
+            title_candidates.append(kept.file_title)
+        for key in librarymatch.title_key_set(title_candidates):
+            by_title.setdefault(key, []).append(copy)
+        if kept.is_film_folder:
+            norm_folder = os.path.normcase(kept.folder)
+            by_folder.setdefault(norm_folder, []).append(copy)
+            folder_items.setdefault(norm_folder, {})[
+                _copy_film_key(copy)] = str(copy.film)
+            folder_kept.setdefault(norm_folder, kept)
+            for tag in copy_tags:
+                tag_folders.setdefault(tag, set()).add(norm_folder)
+    return _MovieIndex(by_id, by_title, by_folder, folder_items, folder_kept,
+                       tag_folders, list(copies))
 
 
-def _found(movie: str, index: dict, copies: list, tag: str = "") -> tuple:
-    """The library's copies of the film, and how they were found. A copy kept
-    in the film's own folder is the film itself, or a version beside it on
-    purpose, and is not a duplicate. ``tag`` is the id the tagging will give a
-    folder that carries none yet."""
+def _misfiled(copy) -> str:
+    """The line saying the server files a copy under another film than its
+    own path says."""
+    return ('  WARNING: the server files %s under "%s" - its path says this '
+            "film; fix the match on the server"
+            % (copy.files[0] if copy.files else copy.key, copy.film))
+
+
+def _film_matches_copy(copy, titles: list, year: str, tags: list) -> bool:
+    if tags:
+        return any(tag in tags for tag in _copy_film_tags(copy))
+    return any(librarymatch.names_item(name, copy.film.year, "",
+                                       titles, year, [])
+               for name in copy.film.titles)
+
+
+def _found(movie: str, index: _MovieIndex, copies: list | None = None,
+           tag: str = "", *, notes: list | None = None,
+           mismatches: librarymatch.MismatchLog | None = None) -> tuple:
+    """The library's copies of the film, and how they were found.
+
+    A copy kept in the film's own folder is the film itself, or a version
+    beside it on purpose, and is not a duplicate. ``tag`` is the id the
+    tagging will give a folder that carries none yet.
+
+    Holds the server's matches to what the library files' own paths say: a
+    copy filed under this film whose own folder/file names another is left
+    out; a copy whose path names this film is found even when the server
+    matched it to another; a copy whose file moved since the server's last
+    scan is located where it is now."""
     directory = os.path.dirname(os.path.abspath(movie))
+    folder_name = os.path.basename(directory)
     stem = os.path.splitext(os.path.basename(movie))[0]
     match = (plexnames.ID_TAG_RE.search(stem)
-             or plexnames.ID_TAG_RE.search(os.path.basename(directory)))
+             or plexnames.ID_TAG_RE.search(folder_name))
     found_tag = (plexnames.canonical_id(match.group(0)) if match else tag)
+    base, _tag = plexnames.untagged_base(folder_name)
+    year = plexnames.year_of(base)
+    title = plexnames.untitled_base(base, year)
+    titles = [title] if title else []
+    tags = [found_tag] if found_tag else []
+    film_label = ("%s (%s)" % (title, year) if title and year
+                  else (title or folder_name))
+    rescans = mismatches.rescans if mismatches is not None else None
+    found_copies: list = []
+
+    def add(copy) -> bool:
+        copy = librarymatch.resolve_moved(copy, _moved_to, rescans, notes)
+        if any(copy.key == seen.key and copy.files == seen.files
+               for seen in found_copies) or any(
+                librarymatch.same_folder_dir(path, movie)
+                for path in copy.files):
+            return False
+        found_copies.append(copy)
+        return True
+
+    def record_split(norm_folder: str, folder_path: str) -> None:
+        if mismatches is None:
+            return
+        items = index.folder_items.get(norm_folder, {})
+        if len(items) > 1:
+            names = ", ".join('"%s"' % label for label
+                              in sorted(set(items.values())))
+            mismatches.record(librarymatch.Mismatch(
+                "split_folder", folder_path, names, film_label))
+
     if found_tag:
-        candidates, how = index.get(found_tag, []), "by its id " + found_tag
+        server_candidates = index.by_id.get(found_tag, ())
+        how = "by its id " + found_tag
     else:
-        base, _tag = plexnames.untagged_base(os.path.basename(directory))
-        year = plexnames.year_of(base)
-        title = _fold(plexnames.untitled_base(base, year))
-        candidates = [copy for copy in copies if year and copy.film.year == year
-                      and title in {_fold(name) for name in copy.film.titles}]
+        all_copies = index.copies if isinstance(index, _MovieIndex) else (
+            copies or [])
+        server_candidates = [
+            copy for copy in all_copies
+            if year and any(librarymatch.names_item(
+                name, copy.film.year, "", titles, year, [])
+                for name in copy.film.titles)]
         how = "by title and year (the film carries no id)"
-    elsewhere = [copy for copy in candidates
-                 if not any(os.path.dirname(os.path.abspath(path)) == directory
-                            for path in copy.files)]
-    return elsewhere, how
+
+    for copy in server_candidates:
+        kept = _kept_where(copy.files[0]) if copy.files else None
+        if kept is not None:
+            verify_titles = titles + [t for t in copy.film.titles
+                                      if t not in titles]
+            verify_year = year or copy.film.year
+            if not _kept_names_film(kept, verify_titles, verify_year, tags):
+                if notes is not None:
+                    notes.append(
+                        '  WARNING: the server files %s under this film, but '
+                        'its folder is "%s" - left out; fix the match on the '
+                        "server" % (copy.files[0], kept.label))
+                if mismatches is not None:
+                    mismatches.record(librarymatch.Mismatch(
+                        "wrong_match", kept.folder,
+                        '"%s"' % (film_label or str(copy.film)),
+                        kept.label, copy.files[0]))
+                continue
+        if add(copy) and kept is not None and kept.is_film_folder:
+            record_split(os.path.normcase(kept.folder), kept.folder)
+
+    # Path-based lookup: finds copies the server matched to another film.
+    if titles and (year or found_tag):
+        for title_key in sorted(librarymatch.title_key_set(titles)):
+            for copy in index.by_title.get(title_key, ()):
+                kept = _kept_where(copy.files[0]) if copy.files else None
+                if kept is None or not _kept_names_film(kept, titles, year,
+                                                        tags):
+                    continue
+                matched = _film_matches_copy(copy, titles, year, tags)
+                if add(copy):
+                    if not matched:
+                        if notes is not None:
+                            notes.append(_misfiled(copy))
+                        if mismatches is not None:
+                            mismatches.record(librarymatch.Mismatch(
+                                "misfiled", kept.folder,
+                                '"%s"' % (copy.film,),
+                                '"%s"' % film_label,
+                                copy.files[0]))
+                    if kept.is_film_folder:
+                        record_split(os.path.normcase(kept.folder),
+                                     kept.folder)
+
+    # Same film folder split across different movies on the server.
+    for t in tags:
+        for norm_folder in sorted(index.tag_folders.get(t, ())):
+            if len(index.folder_items.get(norm_folder, ())) <= 1:
+                continue
+            if not _split_folder_fits(norm_folder, index, titles, year, tags):
+                continue
+            for copy in index.by_folder.get(norm_folder, ()):
+                matched = _film_matches_copy(copy, titles, year, tags)
+                if add(copy):
+                    kept = _kept_where(copy.files[0]) if copy.files else None
+                    folder_path = kept.folder if kept else norm_folder
+                    if not matched:
+                        if notes is not None:
+                            notes.append(_misfiled(copy))
+                        if mismatches is not None:
+                            mismatches.record(librarymatch.Mismatch(
+                                "misfiled", folder_path,
+                                '"%s"' % (copy.film,),
+                                '"%s"' % film_label,
+                                copy.files[0] if copy.files else ""))
+                    record_split(norm_folder, folder_path)
+
+    return found_copies, how
 
 
-def _compare_film(movie: str, index: dict, copies: list, log,
+def _compare_film(movie: str, index: _MovieIndex, copies: list, log,
                   keeps_for=None, carried=None,
                   keep_parts: frozenset = frozenset(),
-                  edition_ctx: _EditionContext | None = None) -> tuple:
+                  edition_ctx: _EditionContext | None = None,
+                  mismatches: librarymatch.MismatchLog | None = None) -> tuple:
     """The film's verdict, and the files of its library copies."""
     log("%s: %s" % (_server(), os.path.basename(movie)))
-    found, how = _found(movie, index, copies)
+    notes: list = []
+    found, how = _found(movie, index, copies, notes=notes,
+                        mismatches=mismatches)
+    for note in notes:
+        log(note)
     if not found:
         log("  not in the library (looked for %s)" % how)
         return "absent", []

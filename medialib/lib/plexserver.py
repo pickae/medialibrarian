@@ -185,14 +185,19 @@ class Server:
 
     def rescan(self, folder: str) -> None:
         """The library holding ``folder`` asked to scan that folder again."""
+        norm_folder = os.path.normcase(folder.rstrip("/\\"))
         for directory in self._ask("/library/sections").iter("Directory"):
             locations = [location.get("path", "")
                          for location in directory.iter("Location")]
-            if any(folder == place or folder.startswith(place.rstrip("/") + "/")
-                   for place in locations if place):
-                self._ask("/library/sections/%s/refresh"
-                          % directory.get("key", ""), [("path", folder)])
-                return
+            for place in locations:
+                if not place:
+                    continue
+                norm_place = os.path.normcase(place.rstrip("/\\"))
+                if norm_folder == norm_place or norm_folder.startswith(
+                        (norm_place + "/", norm_place + "\\")):
+                    self._ask("/library/sections/%s/refresh"
+                              % directory.get("key", ""), [("path", folder)])
+                    return
         raise PlexError("no library holds %s" % folder)
 
     def episode_copies(self) -> list[mediaserver.EpisodeCopy]:

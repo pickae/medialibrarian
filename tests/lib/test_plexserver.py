@@ -220,3 +220,19 @@ def test_a_moved_folder_is_scanned_in_the_library_that_holds_it(monkeypatch):
                          (("path", "/tv/b/Moss Harbour (2005)"),))
     with pytest.raises(plexserver.PlexError):
         server.rescan("/elsewhere/Moss Harbour")
+
+
+def test_rescan_matches_windows_paths_with_backslashes(monkeypatch):
+    server = plexserver.Server("http://plex:32400", "t")
+    asked = []
+
+    def ask(path, params=(), method="GET"):
+        asked.append((path, tuple(params)))
+        return plexserver.ET.fromstring(
+            r'<MediaContainer><Directory key="7" type="movie">'
+            r'<Location path="D:\Media\Films"/></Directory></MediaContainer>')
+
+    monkeypatch.setattr(server, "_ask", ask)
+    server.rescan(r"D:\Media\Films\Lantern (2007)")
+    assert asked[-1] == ("/library/sections/7/refresh",
+                         (("path", r"D:\Media\Films\Lantern (2007)"),))
