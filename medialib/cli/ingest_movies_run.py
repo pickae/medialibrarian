@@ -121,9 +121,19 @@ class Run:
     ffsubsync_quality: str
     long_names: tmdblookup.LongNames
     unfixed_movies: list
+    # The commentary transcripts that name a track their film no longer
+    # numbers a commentary for, gathered across every folder of the run.
+    commentary_orphans: list
     # The audio tracks that might be a commentary the file does not call one,
     # but were not sure enough to be flagged: one line each, for the recap.
     unsure_commentaries: list
+    # Films whose pre-existing subtitles could not be tested in the subtitle
+    # lane (keyed by (st_dev, st_ino) so tagging renames keep them), held out
+    # of SUBTITLES_DONE. Read with a default.
+    untested_subtitle_movies: set
+    # Every folder's id across all roots in a full ingest, for duplicate-film
+    # detection. Read with a default.
+    tagged: dict
     # Where the disks' turns are shared with the workers (see diskturn), and
     # the RAM a remux leaves free for other writers into the scratch. Both are
     # read with a default: a Run made for one phase has neither.
@@ -1460,6 +1470,11 @@ def _names_only(result, program: str, script_dir: str, roots: list,
         return settled
 
     try:
+        abort_dir = tempfile.mkdtemp(prefix="ingestMoviesNames.",
+                                     dir=os.environ.get("TMPDIR"))
+        scratch_dirs.append(abort_dir)
+        safety.init_abort_flag(os.path.join(abort_dir, "abortRequested"))
+        safety.trap_run_abort()
         return commentarynaming._commentary_names(
             roots, names, write, site.releases, fragments_file, script_dir,
             queued=True, site=site, usage=usage, film_tags=film_tags,
@@ -1625,7 +1640,10 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     # end: the name says the film cannot be told from its folder, and the film
     # is what someone has to look at.
     unfixed_movies: list = []
+    commentary_orphans: list = []
     unsure_commentaries: list = []
+    untested_subtitle_movies: set = set()
+    tagged: dict = {}
     # What the vision model reading picture subtitles was asked, over the run.
     ocr_usage = subtitleocr.Usage()
     ads_meter = os.path.join(ram_root, "subtitleAds.meter")
@@ -1643,6 +1661,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         durationcheck.report()
         phasemodes._report_long_names(long_names)
         _report_unfixed_movies(unfixed_movies)
+        _report_commentary_orphans(commentary_orphans)
         _report_unsure_commentaries(unsure_commentaries)
         if commentary_judge_usage.requests:
             _report_commentary_judge_usage(commentary_judge_usage)
@@ -1680,7 +1699,11 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                 whisper_said=whisper_said,
                 ffsubsync_quality=ffsubsync_quality, long_names=long_names,
                 unfixed_movies=unfixed_movies,
-                unsure_commentaries=unsure_commentaries, disk_turns=disk_turns,
+                commentary_orphans=commentary_orphans,
+                unsure_commentaries=unsure_commentaries,
+                untested_subtitle_movies=untested_subtitle_movies,
+                tagged=tagged,
+                disk_turns=disk_turns,
                 scratch_headroom=0, ocr_usage=ocr_usage,
                 commentary_judge_usage=commentary_judge_usage,
                 bonus_meter=bonus_meter,
@@ -1697,6 +1720,17 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         with aisubtitleads.metering(ads_meter):
             for root in ingestable:
                 _ingest(state, root, subtitle_work, listed[root])
+        if script_dir:
+            _write_commentary_orphans(script_dir, commentary_orphans)
+            duplicates = tmdblookup.duplicate_films(tagged)
+            if duplicates:
+                listing = commands.logs_file(script_dir,
+                                             phasemodes.DUPLICATES_LIST)
+                if tmdbworklists.write_duplicate_list(listing, duplicates,
+                                                      log):
+                    log('WARNING: %d film(s) are kept in more than one '
+                        'folder - listed in "%s"'
+                        % (len(duplicates), listing))
     finally:
         aifilmyear.remember_answers(False)
         tmdbclient.remember_answers(False)
@@ -2122,6 +2156,18 @@ def _write_commentary_orphans(script_dir: str, orphans: list) -> None:
             handle.write(orphan + "\n")
     log("Commentary transcript(s) with no matching track in the film, "
         "written to %s" % path)
+
+
+def _report_commentary_orphans(orphans: list) -> None:
+    """The commentary transcripts that name a track their film no longer
+    numbers a commentary for, named on stderr at the end of a full ingest.
+    An empty list prints nothing."""
+    if not orphans:
+        return
+    sys.stderr.write(
+        "\nCommentary transcript(s) with no matching track in the film:\n")
+    for orphan in orphans:
+        sys.stderr.write("  " + orphan + "\n")
 
 
 def _report_unfixed_movies(movies: list) -> None:
@@ -2863,16 +2909,71 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     else:
         log("Phase: tagging movies with IMDb ids (Plex/Jellyfin naming)")
         tag_unmatched: list = []
+        tag_suggestions: dict = {}
         tag_near_misses: list = []
+        tag_aliases: list = []
+        shared_tagged = getattr(state, "tagged", None)
+        tagged = shared_tagged if shared_tagged is not None else {}
+        skips_before = (len(state.skips.skips)
+                        if getattr(state, "skips", None) is not None else 0)
         id_meter = (modelmeter.Spans(), modelmeter.Tally())
         tmdblookup.tag_plex_ids(root, log, state.skips,
                                 unmatched=tag_unmatched,
                                 ambiguous=ambiguous,
                                 near_misses=tag_near_misses,
+                                aliases=tag_aliases,
                                 long_names=state.long_names,
-                                model_meter=id_meter,
                                 imdb=getattr(state, "imdb", ""),
+                                tagged=tagged,
+                                suggestions=tag_suggestions,
+                                model_meter=id_meter,
                                 meter_file=getattr(state, "film_year_meter", ""))
+        if state.script_dir:
+            tag_skips = (state.skips.skips[skips_before:]
+                         if getattr(state, "skips", None) is not None else [])
+            if tag_skips:
+                listing = commands.logs_file(
+                    state.script_dir, phasemodes.CONFLICTS_LIST % name)
+                if tmdbworklists.write_conflict_list(listing, tag_skips, root,
+                                                     log):
+                    log('%d rename(s) in "%s" were held back, the name '
+                        'already taken - listed in "%s"'
+                        % (len(tag_skips), root, listing))
+            if tag_unmatched:
+                listing = commands.logs_file(
+                    state.script_dir, phasemodes.UNMATCHED_LIST % name)
+                if tmdbworklists.write_id_list(
+                        listing, tag_unmatched, None, log,
+                        suggestions=tag_suggestions):
+                    suggested = sum(1 for one in tag_unmatched
+                                    if one in tag_suggestions)
+                    if suggested:
+                        log('%d film(s) in "%s" could not be identified (%d '
+                            'with model suggestions) - listed in "%s" to '
+                            'review and fill in'
+                            % (len(tag_unmatched), root, suggested, listing))
+                    else:
+                        log('%d film(s) in "%s" could not be identified - '
+                            'listed in "%s" to fill in by hand'
+                            % (len(tag_unmatched), root, listing))
+            if tag_aliases:
+                listing = commands.logs_file(
+                    state.script_dir, phasemodes.ALIAS_LIST % name)
+                if tmdbworklists.write_alias_list(listing, tag_aliases, root,
+                                                  log):
+                    log('%d folder(s) in "%s" hold one film under several of '
+                        'its titles - listed in "%s"'
+                        % (len(tag_aliases), root, listing))
+            if shared_tagged is None:
+                duplicates = tmdblookup.duplicate_films(tagged)
+                if duplicates:
+                    listing = commands.logs_file(
+                        state.script_dir, phasemodes.DUPLICATES_LIST)
+                    if tmdbworklists.write_duplicate_list(
+                            listing, duplicates, log):
+                        log('WARNING: %d film(s) are kept in more than one '
+                            'folder - listed in "%s"'
+                            % (len(duplicates), listing))
         proposal_reasons.extend(ailistproposals.reasons_from_tagging(
             unmatched=tag_unmatched,
             ambiguous=ambiguous,
@@ -2908,11 +3009,23 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                 "(-o subtitles)")
         else:
             log("Phase: downloading missing subtitles")
+            done_log = (
+                donelog.DoneLog(commands.logs_file(
+                    state.script_dir, phasemodes.SUBTITLES_DONE))
+                if state.ffsubsync_quality != "no" and state.script_dir
+                else None)
+            extra_kw: dict = {}
+            if done_log is not None:
+                extra_kw["done"] = done_log
+                untested = getattr(state, "untested_subtitle_movies", None)
+                if untested:
+                    extra_kw["skip_record"] = untested
             subtitlefiles.download_subs(
                 root, subtitlefiles.providers_to_ask(),
                 rules.MAX_SYNC_OFFSET, rules.MAX_SYNC_QUALITY_OFFSET,
                 state.ffsubsync_quality, log,
-                wanted=getattr(state, "subtitle_languages", None))
+                wanted=getattr(state, "subtitle_languages", None),
+                **extra_kw)
     else:
         log("Phase: downloading missing subtitles - SKIPPED (no "
             "ffsubsync/pipx, see the warning at startup)")
@@ -3064,6 +3177,8 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
             tracker = _CarryTracker(
                 lanes.TranscriptTracker(remux.transcripts_done, row), carry)
             state.scratch_headroom = lanes.TRANSCRIBING_RAM_HEADROOM
+            durations: dict[str, int] = {}
+            root_orphans: list[str] = []
             try:
                 commentarytranscription.export_commentary(
                     root, rules.read_track_info, rules.is_bonus_folder,
@@ -3075,11 +3190,20 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                     lambda producer: _drain_commentary(
                         state, _with_carried(state, producer), jobs, tracker),
                     rules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
+                    discard_existing=lambda prefix, movie,
+                    _durations=durations: _sidecar_too_small(
+                        prefix, movie, _durations),
                     same_commentary_name=rules._same_commentary,
+                    orphans=root_orphans,
                     unfixed=state.unfixed_movies,
                     film_queued=tracker.film_queued, lane="commentary")
             finally:
                 state.scratch_headroom = 0
+                orphans_out = getattr(state, "commentary_orphans", None)
+                if orphans_out is not None:
+                    for relative in root_orphans:
+                        orphans_out.append(os.path.normpath(
+                            os.path.join(root, relative)))
         elif subtitle_work:
             log("Phase: extracting and transcribing commentary tracks - "
                 "OMITTED (-o commentary)")
@@ -3162,24 +3286,35 @@ def _lossless_jobs_beside_whisper() -> int:
 def _start_subtitle_lane(state, root: str, subtitle_work: bool, locks,
                          row=None):
     """The subtitle lane started, or None when there is nothing it could
-    fetch: no subtitle work, or no provider to ask."""
+    fetch or test: no subtitle work, or neither a provider to ask nor a
+    confidence-capable ffsubsync to test pre-existing sidecars with."""
     if not subtitle_work:
         return None
     providers = subtitlefiles.providers_to_ask()
-    if not providers:
+    check_existing = state.ffsubsync_quality != "no"
+    if not providers and not check_existing:
         return None
+
+    untested = getattr(state, "untested_subtitle_movies", None)
 
     def download(films: list) -> list:
         return subtitlefiles.download_subs_for(
             films, providers, rules.MAX_SYNC_OFFSET,
             rules.MAX_SYNC_QUALITY_OFFSET, state.ffsubsync_quality, log,
-            wanted=getattr(state, "subtitle_languages", None))
+            wanted=getattr(state, "subtitle_languages", None),
+            check_existing=check_existing,
+            untested_movies=untested)
 
     lane = lanes.SubtitleLane(root, subtitlefiles.subtitle_movies(root),
                               download, locks, log, row,
-                              film_tags=getattr(state, "film_tags", None))
-    log("Subtitles: fetching ahead, on a thread of their own, for every film "
-        "TMDb can name")
+                              film_tags=getattr(state, "film_tags", None),
+                              check_existing=check_existing)
+    if providers:
+        log("Subtitles: fetching ahead, on a thread of their own, for every "
+            "film TMDb can name")
+    else:
+        log("Subtitles: testing pre-existing sidecars ahead, on a thread of "
+            "their own")
     lane.start()
     return lane
 

@@ -47,8 +47,8 @@ def stubbed(monkeypatch, tmp_path):
     monkeypatch.setattr(phasemodes, "_tags_only", _never)
     calls: list = []
 
-    def findings(directory, log):
-        calls.append(directory)
+    def findings(directory, log, meter_file=""):
+        calls.append((directory, meter_file))
         yield directory + "/film.mkv", "kept", None, None
 
     monkeypatch.setattr(run.chapterdb, "findings", findings)
@@ -66,9 +66,39 @@ class TestThePhaseRunsAndNothingElse:
         films = _library(tmp_path, "Films")
         docs = _library(tmp_path, "Documentaries")
         assert _main(stubbed, "-O", "chapters", str(films), str(docs)) == 0
-        assert stubbed["calls"] == [str(films), str(docs)]
+        assert [d for d, _m in stubbed["calls"]] == [str(films), str(docs)]
+        assert all(m for _d, m in stubbed["calls"])
         assert stubbed["tools"] == [["ffprobe", "curl", "mkvpropedit"]]
         assert any("2 film(s) already named" in line
+                   for line in stubbed["logs"])
+
+    def test_chapters_only_initialises_abort_trap_and_reports_model_usage(
+            self, stubbed, tmp_path, monkeypatch):
+        from medialib.lib import modelmeter
+
+        films = _library(tmp_path, "Films")
+        aborts: list = []
+        traps: list = []
+        monkeypatch.setattr(phasemodes.safety, "init_abort_flag",
+                            lambda path: aborts.append(path) or path)
+        monkeypatch.setattr(phasemodes.safety, "trap_run_abort",
+                            lambda: traps.append(True))
+
+        def findings(directory, log, meter_file=""):
+            assert meter_file
+            spans = modelmeter.Spans()
+            spans.add(1.0, 3.0)
+            tally = modelmeter.Tally()
+            tally.add(1.0, 10, 5)
+            tally.add(1.0, 10, 5)
+            modelmeter.record(meter_file, spans, tally)
+            yield directory + "/film.mkv", "kept", None, None
+
+        monkeypatch.setattr(run.chapterdb, "findings", findings)
+        assert _main(stubbed, "-O", "chapters", str(films)) == 0
+        assert len(aborts) == 1
+        assert traps == [True]
+        assert any("Chapter model over the run:" in line
                    for line in stubbed["logs"])
 
 

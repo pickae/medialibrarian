@@ -160,9 +160,11 @@ class TestTheListsEachFolderLeaves:
                      unmatched=None, recursive=False, ambiguous=None,
                      planned=None, near_misses=None, aliases=None,
                      seen=None, skip=None, long_names=None, imdb="",
-                     tagged=None, suggestions=None, model_meter=None):
+                     tagged=None, suggestions=None, model_meter=None,
+                     meter_file=""):
             asked.append(root)
             self.imdb = imdb
+            self.meter_file = meter_file
             skips.record(root + "/Name In Use (1999)",
                          root + "/Name In Use (1999) {imdb-tt0000002}")
             name = root.rsplit("/", 1)[-1]
@@ -509,3 +511,92 @@ class TestTheListsEachFolderLeaves:
         assert "Films film (1999)\t" in written
         assert "Documentaries film (1999)\t" in written
         assert not _worklists(tmp_path)
+
+    def test_tagging_only_meters_and_reports_undated_year_model(
+            self, monkeypatch, tmp_path):
+        from medialib.lib import modelmeter
+
+        self._tagging(monkeypatch, tmp_path)
+        said: list = []
+        monkeypatch.setattr(phasemodes, "log", said.append)
+        orig_tag = run.tmdblookup.tag_plex_ids
+
+        def tag_with_year_meter(*args, meter_file="", **kwargs):
+            assert meter_file
+            spans = modelmeter.Spans()
+            spans.add(1.0, 3.0)
+            tally = modelmeter.Tally()
+            tally.add(1.0, 10, 5)
+            tally.add(1.0, 10, 5)
+            modelmeter.record(meter_file, spans, tally)
+            return orig_tag(*args, meter_file=meter_file, **kwargs)
+
+        monkeypatch.setattr(run.tmdblookup, "tag_plex_ids",
+                            tag_with_year_meter)
+        _library(tmp_path, "Films")
+        assert run.main(["-O", "tagging", str(tmp_path / "Films")]) == 0
+        assert any("Undated folder year model:" in line for line in said)
+
+    def test_full_ingest_writes_tagging_worklists_and_duplicates(
+            self, monkeypatch, tmp_path):
+        from medialib.lib import safety, tmdblookup
+
+        script = tmp_path / "script"
+        root = _library(tmp_path, "Films")
+        for name in ("cleanup", "movies_into_subfolders",
+                     "extras_into_subfolders", "conform_movie_names"):
+            monkeypatch.setattr(run.layoutphase, name, lambda *a, **k: None)
+        for name in ("rename_folders", "rename_movies"):
+            monkeypatch.setattr(run.layoutphase, name, lambda *a, **k: 0)
+        for name in ("mkv_mux", "update_tags"):
+            monkeypatch.setattr(run.muxphase, name, lambda *a, **k: None)
+        monkeypatch.setattr(run.safety, "lower_case_extensions",
+                            lambda *a, **k: None)
+        for name in ("move_subs", "rename_subs", "download_subs"):
+            monkeypatch.setattr(run.subtitlefiles, name, lambda *a, **k: None)
+        for name in ("_transcode_lossless", "improve_main_movies",
+                     "_start_research", "_research_again",
+                     "_commentary_name_phase", "_chapter_phase",
+                     "_plex_phase", "check_folders", "_start_subtitle_lane",
+                     "_detect_commentaries"):
+            monkeypatch.setattr(run, name, lambda *a, **k: None)
+        monkeypatch.setattr(run.commentarytranscription, "export_commentary",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(run.ailistproposals, "propose",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(run, "log", lambda *a, **k: None)
+
+        def fake_tag(directory, _log, skips, unmatched=None, ambiguous=None,
+                     near_misses=None, aliases=None, tagged=None,
+                     suggestions=None, **_kw):
+            skips.record(directory + "/Taken (1999)",
+                         directory + "/Taken (1999) {imdb-tt0000002}")
+            unmatched.append("Mystery (1999)")
+            suggestions["Mystery (1999)"] = ("{imdb-tt0000003}", "medium",
+                                             "close title")
+            aliases.append((directory + "/Alias (1999)", "Alias (1999)",
+                            "{imdb-tt0000004}",
+                            {"Other Title (1999).mkv": "other title"}))
+            tagged["{imdb-tt0000009}"] = [
+                directory + "/Copy A (1999) {imdb-tt0000009}",
+                directory + "/Copy B (1999) {imdb-tt0000009}",
+            ]
+            return 0
+
+        monkeypatch.setattr(run.tmdblookup, "tag_plex_ids", fake_tag)
+        state = run.Run(script_dir=str(script), ram_root="",
+                        skips=safety.RunSkipLog(), fragments_file="",
+                        whisper={"jobs": 1}, whisper_said=[],
+                        ffsubsync_quality="yes",
+                        long_names=tmdblookup.LongNames(),
+                        unfixed_movies=[], commentary_orphans=[],
+                        unsure_commentaries=[])
+        run._ingest(state, str(root), False, "Films")
+        logs = script / "logs" / "ingest-movies"
+        assert (logs / "ingest-movies-unmatched-Films.tsv").is_file()
+        assert "{imdb-tt0000003}" in (
+            logs / "ingest-movies-unmatched-Films.tsv").read_text(
+            encoding="utf-8")
+        assert (logs / "ingest-movies-conflicts-Films.txt").is_file()
+        assert (logs / "ingest-movies-othertitles-Films.txt").is_file()
+        assert (logs / "ingest-movies-duplicates.txt").is_file()

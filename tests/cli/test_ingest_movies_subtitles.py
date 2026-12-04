@@ -183,3 +183,84 @@ def test_a_full_ingest_never_asks_for_the_imdb_lists(ingested, monkeypatch):
     ingested()
     assert prepared == []
 
+
+def test_download_subs_for_checks_existing_sidecars_even_without_providers(
+        monkeypatch, tmp_path):
+    from medialib.lib import languages, subtitlefiles
+
+    movie = tmp_path / "Film (1999).mkv"
+    movie.write_bytes(b"")
+    srt = tmp_path / "Film (1999).en.srt"
+    srt.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+    checked = []
+
+    def fake_check_srt(file, path, code, *_a, **_k):
+        checked.append((file, path, code))
+        return "untested"
+
+    monkeypatch.setattr(subtitlefiles, "check_srt", fake_check_srt)
+    monkeypatch.setattr(subtitlefiles, "_to_subrip", lambda *a, **k: None)
+    monkeypatch.setattr(subtitlefiles, "_clean_together", lambda *a, **k: None)
+    untested: set = set()
+    wanted = (languages.language("en"),)
+    done = subtitlefiles.download_subs_for(
+        [(str(movie), "")], (), "600", "60", "confidence",
+        lambda _line: None, wanted=wanted,
+        check_existing=True, untested_movies=untested)
+    assert done == [str(movie)]
+    assert checked == [(str(movie), str(srt), "en")]
+    assert subtitlefiles._file_key(str(movie)) in untested
+
+
+def test_download_subs_records_done_log_and_skips_untested(
+        monkeypatch, tmp_path):
+    from medialib.lib import donelog, languages, subtitlefiles
+
+    good = tmp_path / "Good (1999) {imdb-tt0000001}.mkv"
+    bad = tmp_path / "Bad (1999) {imdb-tt0000002}.mkv"
+    good.write_bytes(b"")
+    bad.write_bytes(b"")
+    monkeypatch.setattr(subtitlefiles, "subtitle_movies",
+                        lambda _d: [str(good), str(bad)])
+    monkeypatch.setattr(subtitlefiles, "_download_missing",
+                        lambda *a, **k: None)
+    done_path = tmp_path / "done.txt"
+    done_log = donelog.DoneLog(str(done_path))
+    wanted = (languages.language("en"),)
+    subtitlefiles.download_subs(
+        str(tmp_path), (subtitlefiles.PROVIDERS[0],), "600", "60",
+        "confidence", lambda _line: None, wanted=wanted,
+        done=done_log, skip_record={subtitlefiles._file_key(str(bad))})
+    assert done_log.has(str(good), ("en",))
+    assert not done_log.has(str(bad), ("en",))
+
+
+def test_start_subtitle_lane_runs_without_providers_when_checking_existing(
+        monkeypatch):
+    seen = {}
+
+    class FakeLane:
+        def __init__(self, *args, check_existing=False, **kwargs):
+            seen["check_existing"] = check_existing
+
+        def start(self):
+            seen["started"] = True
+
+    monkeypatch.setattr(run_module.subtitlefiles, "providers_to_ask",
+                        lambda: ())
+    monkeypatch.setattr(run_module.subtitlefiles, "subtitle_movies",
+                        lambda _r: [])
+    monkeypatch.setattr(run_module.lanes, "SubtitleLane", FakeLane)
+    state = run_module.Run(script_dir="", ram_root="", skips=None,
+                           fragments_file="", whisper={}, whisper_said=[],
+                           ffsubsync_quality="confidence")
+    lane = run_module._start_subtitle_lane(state, "/x", True, None)
+    assert isinstance(lane, FakeLane)
+    assert seen == {"check_existing": True, "started": True}
+
+    state_no = run_module.Run(script_dir="", ram_root="", skips=None,
+                              fragments_file="", whisper={}, whisper_said=[],
+                              ffsubsync_quality="no")
+    assert run_module._start_subtitle_lane(
+        state_no, "/x", True, None) is None
+

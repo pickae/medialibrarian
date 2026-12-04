@@ -914,11 +914,49 @@ def subtitle_movies(directory: str) -> list:
     return sorted(movies, key=lambda movie: movie.split("/"))
 
 
+def _file_key(path: str) -> tuple:
+    """Device and inode of ``path``, which survive a rename, or ``()``."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return ()
+    return info.st_dev, info.st_ino
+
+
+def _check_existing(movie: str, wanted: tuple, max_sync_offset: str,
+                    max_sync_quality_offset: str, ffsubsync_quality: str,
+                    write: bool, log: Callable[[str], None],
+                    timing: TimingReference,
+                    verdicts: dict | None = None) -> int:
+    """Check pre-existing sidecars beside ``movie`` in ``wanted`` languages.
+    Returns the number of sidecars that could not be tested."""
+    sidecars = [(_sidecar(movie, row.code2), row.code2)
+                for row in wanted]
+    sidecars = [(srt, code) for srt, code in sidecars
+                if not os.path.islink(srt) and os.path.isfile(srt)]
+    if not sidecars:
+        return 0
+    untested = 0
+    with _prepared(sidecars, write, log) as ready:
+        for srt, code in sidecars:
+            verdict = check_srt(movie, srt, code, max_sync_offset,
+                                max_sync_quality_offset,
+                                ffsubsync_quality, write, log, timing,
+                                ready.get(srt))
+            if verdicts is not None:
+                verdicts[verdict].append(srt)
+            if verdict == "untested":
+                untested += 1
+    return untested
+
+
 def download_subs(directory: str, providers: tuple,
                   max_sync_offset: str, max_sync_quality_offset: str,
                   ffsubsync_quality: str,
                   log: Callable[[str], None],
-                  wanted: tuple | None = None) -> None:
+                  wanted: tuple | None = None, *,
+                  done: donelog.DoneLog | None = None,
+                  skip_record: set | None = None) -> None:
     """Do the one-language download for every movie of
     :func:`subtitle_movies` and every language the run wants. Sequential by
     design: rapid-fire downloads get throttled.
@@ -930,9 +968,15 @@ def download_subs(directory: str, providers: tuple,
     (see :func:`missing_login_warning`) rather than once per film and
     language, and not at all where no subtitle is missing; with none left to
     ask, nothing is walked.
+
+    With ``done``, each finished film is recorded in it for the wanted codes
+    unless its file key is in ``skip_record`` (for example, when a
+    pre-existing subtitle beside it could not be tested) or the run was
+    interrupted.
     """
     if wanted is None:
         wanted = languages.spoken_languages()
+    codes = tuple(row.code2 for row in wanted)
     movies = subtitle_movies(directory)
     warning = missing_login_warning(providers)
     if warning and any(not os.path.isfile(_sidecar(movie, row.code2))
@@ -946,6 +990,9 @@ def download_subs(directory: str, providers: tuple,
             _download_missing(movie, providers, max_sync_offset,
                               max_sync_quality_offset, ffsubsync_quality, log,
                               timing, wanted=wanted)
+        if (done is not None and not safety.abort_requested()
+                and (not skip_record or _file_key(movie) not in skip_record)):
+            done.add(movie, codes)
 
 
 def _download_missing(movie: str, providers: tuple,
@@ -992,25 +1039,46 @@ def _download_missing(movie: str, providers: tuple,
 def download_subs_for(films: list, providers: tuple, max_sync_offset: str,
                       max_sync_quality_offset: str, ffsubsync_quality: str,
                       log: Callable[[str], None],
-                      wanted: tuple | None = None) -> list:
+                      wanted: tuple | None = None, *,
+                      check_existing: bool = False,
+                      untested_movies: set | None = None) -> list:
     """:func:`download_subs` for films a run has found the ids of before it
     has named them by them: ``films`` is [(movie, imdb id)], each searched for
     by its id. Asks nothing of a film without one - those wait for the walk
-    over their names. Stops between films once an interrupt is asked for; the
-    films done, for the caller that wants to know which."""
+    over their names - unless ``check_existing`` is set and the film has
+    pre-existing sidecars to test and sync before the remux. Stops between
+    films once an interrupt is asked for; the films done, for the caller that
+    wants to know which."""
     if wanted is None:
         wanted = languages.spoken_languages()
     done = []
     for movie, imdb in films:
         if safety.abort_requested():
             break
-        if not imdb or not os.path.isfile(movie):
+        if not os.path.isfile(movie):
+            continue
+        has_existing = (check_existing and ffsubsync_quality != "no"
+                        and any(not os.path.islink(_sidecar(movie, row.code2))
+                                and os.path.isfile(_sidecar(movie, row.code2))
+                                for row in wanted))
+        can_download = bool(imdb and providers)
+        if not has_existing and not can_download:
             continue
         log("Subtitles ahead for: " + movie)
         with TimingReference(movie) as timing:
-            _download_missing(movie, providers, max_sync_offset,
-                              max_sync_quality_offset, ffsubsync_quality, log,
-                              timing, imdb, wanted=wanted)
+            if has_existing:
+                untested = _check_existing(
+                    movie, wanted, max_sync_offset,
+                    max_sync_quality_offset, ffsubsync_quality, True, log,
+                    timing)
+                if untested and untested_movies is not None:
+                    key = _file_key(movie)
+                    if key:
+                        untested_movies.add(key)
+            if can_download:
+                _download_missing(movie, providers, max_sync_offset,
+                                  max_sync_quality_offset, ffsubsync_quality,
+                                  log, timing, imdb, wanted=wanted)
         done.append(movie)
     return done
 
@@ -1190,25 +1258,16 @@ def check_subs(directory: str, max_sync_offset: str,
     record = write and bool(providers)
     for index, movie in enumerate(movies, start=1):
         log(runlog.film_header(index, len(movies), directory, movie))
-        untested = len(verdicts["untested"])
         with TimingReference(movie) as timing:
-            sidecars = [(_sidecar(movie, row.code2), row.code2)
-                        for row in wanted]
-            sidecars = [(srt, code) for srt, code in sidecars
-                        if not os.path.islink(srt) and os.path.isfile(srt)]
-            with _prepared(sidecars, write, log) as ready:
-                for srt, code in sidecars:
-                    verdict = check_srt(movie, srt, code, max_sync_offset,
-                                        max_sync_quality_offset,
-                                        ffsubsync_quality, write, log, timing,
-                                        ready.get(srt))
-                    verdicts[verdict].append(srt)
+            untested = _check_existing(movie, wanted, max_sync_offset,
+                                       max_sync_quality_offset,
+                                       ffsubsync_quality, write, log, timing,
+                                       verdicts)
             if providers:
                 _download_missing(movie, providers, max_sync_offset,
                                   max_sync_quality_offset, ffsubsync_quality,
                                   log, timing, wanted=wanted)
-        if (done is not None and record
-                and len(verdicts["untested"]) == untested
+        if (done is not None and record and not untested
                 and not safety.abort_requested()):
             done.add(movie, codes)
     return verdicts

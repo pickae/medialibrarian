@@ -137,6 +137,58 @@ def test_the_whisper_plan_is_said_with_the_first_commentary(monkeypatch):
     assert said == ["Transcribing on the GPU", "ran one", "ran two"]
 
 
+def test_full_ingest_passes_undersized_check_and_collects_orphans(
+        monkeypatch, tmp_path, capsys):
+    for name in ("cleanup", "movies_into_subfolders",
+                 "extras_into_subfolders", "conform_movie_names"):
+        monkeypatch.setattr(run_module.layoutphase, name, lambda *a, **k: None)
+    for name in ("mkv_mux", "update_tags"):
+        monkeypatch.setattr(run_module.muxphase, name, lambda *a, **k: None)
+    for name in ("rename_folders", "rename_movies"):
+        monkeypatch.setattr(run_module.layoutphase, name, lambda *a, **k: 0)
+    monkeypatch.setattr(run_module.safety, "lower_case_extensions",
+                        lambda *a, **k: None)
+    for name in ("move_subs", "rename_subs", "download_subs"):
+        monkeypatch.setattr(run_module.subtitlefiles, name,
+                            lambda *a, **k: None)
+    monkeypatch.setattr(run_module.tmdblookup, "tag_plex_ids",
+                        lambda *a, **k: None)
+    for name in ("_transcode_lossless", "improve_main_movies",
+                 "_start_research", "_research_again",
+                 "_commentary_name_phase", "_chapter_phase", "_plex_phase",
+                 "check_folders", "_start_subtitle_lane",
+                 "_detect_commentaries"):
+        monkeypatch.setattr(run_module, name, lambda *a, **k: None)
+    monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+
+    seen = {}
+
+    def export_commentary(directory, *args, discard_existing=None,
+                          orphans=None, **_kw):
+        seen["discard_existing"] = discard_existing
+        orphans.append("./Film (1999)/Film (1999) 5 Old.en.srt")
+
+    monkeypatch.setattr(run_module.commentarytranscription,
+                        "export_commentary", export_commentary)
+
+    orphans_list: list = []
+    state = run_module.Run(script_dir="", ram_root="/ram", skips=None,
+                           fragments_file="",
+                           whisper={"model": "m",
+                                    "jobs": whisper_lib.WHISPER_JOBS},
+                           whisper_said=[], ffsubsync_quality="yes",
+                           long_names=tmdblookup.LongNames(),
+                           unfixed_movies=[],
+                           commentary_orphans=orphans_list)
+    run_module._ingest(state, str(tmp_path), True, "Films")
+    assert callable(seen["discard_existing"])
+    assert orphans_list == [
+        str(tmp_path / "Film (1999)" / "Film (1999) 5 Old.en.srt")
+    ]
+    run_module._report_commentary_orphans(orphans_list)
+    assert "Old.en.srt" in capsys.readouterr().err
+
+
 class TestWhisperTurn:
     """Whisper's turn on the GPU unloads the model this run left loaded, but
     not from under a language-model claim running beside it."""
