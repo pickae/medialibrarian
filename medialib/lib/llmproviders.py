@@ -40,9 +40,6 @@ PICTURE_TOKENS = 1500
 # medialib.lib.llmclient.THOROUGH_EFFORT, the one it is given to do more).
 DEFAULT_ANTHROPIC_EFFORT = "medium"
 
-# The efforts a task may ask for that Claude has no name for: its least.
-_ANTHROPIC_LEAST = {"none": "low", "minimal": "low"}
-
 # The setting for how many web searches one Claude request may make, when it
 # may search.
 MAX_SEARCHES_VARIABLE = "llmMaxSearches"
@@ -307,5 +304,6 @@ def _ask_anthropic(
 
 
 def _anthropic_effort(effort: str) -> str:
-    """The effort Claude is asked at for a model asked at ``effort``."""
-    return _ANTHROPIC_LEAST.get(effort, effort) or DEFAULT_ANTHROPIC_EFFORT
+    """The effort Claude is asked at for a model asked at ``effort``
+    (already one it takes, :meth:`medialib.lib.llmclient.Llm.at_effort`)."""
+    return effort or DEFAULT_ANTHROPIC_EFFORT

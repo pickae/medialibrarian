@@ -101,8 +101,11 @@ class RosterError(llmclient.LlmError):
 class Task:
     """One use of a model: its name (as the roster file's ``[tasks.*]``
     calls it), what it is, the traits it cannot do without and those it
-    would rather have, and its lean (:data:`LEANS`); the effort it is asked
-    at, where it needs one ("" leaves it to the model's own options), and
+    would rather have, and its lean (:data:`LEANS`); the reasoning effort
+    it is asked at, which overrides the model's own options ("" leaves it to
+    them): none for reading or classifying straight off, low for a judgement
+    that goes wrong without a moment's thought, medium for a web search or a
+    pick that must be right; and
     the least context window it fits in - and, for a task that asks about
     many items in one request, how it batches them."""
 
@@ -121,26 +124,26 @@ class Task:
 
 
 CHAPTERS = Task("chapters", "chapter a recording from its transcript",
-                prefers=("reasoning",))
+                prefers=("reasoning",), effort="none")
 CHAPTERS_INSTRUCTED = Task(
     "chapters-instructed", "chapter a recording following the user's own "
     "instructions, which may ask for something to be looked up",
-    prefers=("web", "reasoning"), lean="precise")
+    prefers=("web", "reasoning"), lean="precise", effort="medium")
 CHAPTERDB_CHOOSE = Task(
     "chapterdb-choose",
     "pick or translate a ChapterDB chapter set for the library's language",
-    prefers=("reasoning",))
+    prefers=("reasoning",), effort="low")
 COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                     requires=("web",), prefers=("reasoning",),
                     # a series' episodes: each a line of tags, three images back
                     batching=llmbatch.Batching(COVER_SEARCH_BATCH_VARIABLE,
                                                item_tokens=150, answer_tokens=250,
-                                               base_tokens=_SEARCH_TOKENS))
+                                               base_tokens=_SEARCH_TOKENS), effort="medium")
 COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
-                  "recording's own", requires=("vision",), lean="light")
+                  "recording's own", requires=("vision",), lean="light", effort="none")
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
-                       requires=("web",), prefers=("reasoning",))
+                       requires=("web",), prefers=("reasoning",), effort="medium")
 SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
                     requires=("vision",), prefers=("local", "cheap"), lean="light",
                     # read straight off, no thinking, and with a line or more
@@ -153,36 +156,35 @@ SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
                                                base_tokens=0))
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
-    "encoding profile", requires=("vision",), lean="light")
+    "encoding profile", requires=("vision",), lean="light", effort="none")
 MUSIC_SEARCH = Task("music-search",
                     "search the web for the MusicBrainz release of an album "
                     "beets could not match",
-                    requires=("web",), prefers=("reasoning",))
+                    requires=("web",), prefers=("reasoning",), effort="medium")
 PODCAST_ADS = Task("podcast-ads", "find sponsor reads, ads and self-promotion "
                    "in a podcast episode's transcript", prefers=("reasoning",),
-                   lean="balanced")
+                   lean="balanced", effort="low")
 FRAGMENT_CLASSIFY = Task(
     "fragment-classify",
     "classify recurring filename fragments and propose additions to data/fragments.txt",
     prefers=("reasoning", "web"),
-    lean="balanced",
-)
+    lean="balanced", effort="low")
 GAPS_CHECK = Task("gaps-check", "check a tree's numbered and dated runs "
                   "against real episode lists and release schedules",
                   requires=("web",), prefers=("reasoning",), lean="balanced",
                   # a run: its folder, its numbers and a few sample names
                   batching=llmbatch.Batching(GAPS_CHECK_BATCH_VARIABLE,
                                              item_tokens=300, answer_tokens=200,
-                                             base_tokens=_SEARCH_TOKENS))
+                                             base_tokens=_SEARCH_TOKENS), effort="medium")
 LETTERBOXD_MATCH = Task(
     "letterboxd-match", "suggest matches for unmatched or ambiguous Letterboxd "
     "entries for the sync report", prefers=("reasoning", "web"), lean="balanced",
     # an entry and its few candidate films; a pick and a reason back
     batching=llmbatch.Batching(LETTERBOXD_MATCH_BATCH_VARIABLE,
                                item_tokens=400, answer_tokens=120,
-                               base_tokens=_SEARCH_TOKENS))
+                               base_tokens=_SEARCH_TOKENS), effort="low")
 BOOK_LANGUAGE = Task("book-language", "identify a book's language from a short "
-                     "excerpt", requires=(), prefers=(), lean="light")
+                     "excerpt", requires=(), prefers=(), lean="light", effort="none")
 BOOK_IMAGE_CHECK = Task("book-image-check", "tell whether an image inside an "
                         "e-book is part of the book or advertising",
                         requires=("vision",), lean="light",
@@ -190,10 +192,10 @@ BOOK_IMAGE_CHECK = Task("book-image-check", "tell whether an image inside an "
                         batching=llmbatch.Batching(BOOK_IMAGE_CHECK_BATCH_VARIABLE,
                                                    item_tokens=_PICTURE_TOKENS,
                                                    answer_tokens=40,
-                                                   base_tokens=800))
+                                                   base_tokens=800), effort="none")
 ERROR_TRIAGE = Task("error-triage", "suggest a likely cause and next step for "
                     "unexplained errors in the error log",
-                    prefers=("reasoning", "local"), lean="balanced")
+                    prefers=("reasoning", "local"), lean="balanced", effort="low")
 COMIC_PAGE_CHECK = Task("comic-page-check", "check whether a small comic page "
                         "has real content worth keeping or should be dropped",
                         requires=("vision",), lean="light",
@@ -201,7 +203,7 @@ COMIC_PAGE_CHECK = Task("comic-page-check", "check whether a small comic page "
                         batching=llmbatch.Batching(COMIC_PAGE_CHECK_BATCH_VARIABLE,
                                                    item_tokens=_PICTURE_TOKENS,
                                                    answer_tokens=40,
-                                                   base_tokens=800))
+                                                   base_tokens=800), effort="none")
 COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          "cropped out of line with the rest of their book",
                          requires=("vision",), lean="light",
@@ -209,21 +211,21 @@ COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          # called blank one time in two; at low, never in 21
                          effort="low")
 COMIC_PDF_JUDGE = Task("comic-pdf-judge", "judge whether a borderline PDF is "
-                       "a comic book", requires=("vision",), lean="light")
+                       "a comic book", requires=("vision",), lean="light", effort="none")
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
-                 requires=("web",), prefers=("reasoning",))
+                 requires=("web",), prefers=("reasoning",), effort="medium")
 AUDIO_CONTENT = Task(
     "audio-content", "classify whether a recording is a podcast, an audio "
-    "drama, an audiobook or other", lean="light")
+    "drama, an audiobook or other", lean="light", effort="none")
 FILM_YEAR = Task("film-year", "look up the release year of an undated film, "
                  "concert, special or documentary",
-                 requires=("web",), prefers=("reasoning",))
+                 requires=("web",), prefers=("reasoning",), effort="medium")
 FILM_IDENTIFY = Task(
     "film-identify", "pick which offered film matches an unmatched folder",
-    prefers=("web", "reasoning"), lean="precise")
+    prefers=("web", "reasoning"), lean="precise", effort="medium")
 AMBIGUOUS_EDITIONS = Task(
     "ambiguous-editions", "classify stray movie files and identify film "
-    "cuts and editions", requires=("web",), prefers=("reasoning",))
+    "cuts and editions", requires=("web",), prefers=("reasoning",), effort="medium")
 COMMENTARY_NAMES = Task(
     "commentary-names",
     "match commentary tracks to a disc listing, name generic commentaries "
@@ -232,32 +234,32 @@ COMMENTARY_NAMES = Task(
     # naming from introductions: a track's opening transcript; names back
     batching=llmbatch.Batching(COMMENTARY_NAMES_BATCH_VARIABLE,
                                item_tokens=3500, answer_tokens=150,
-                               base_tokens=_SEARCH_TOKENS))
+                               base_tokens=_SEARCH_TOKENS), effort="low")
 BONUS_CATEGORY = Task("bonus-category", "sort an unmatched extra into its "
                       "Plex bonus folder", lean="light",
                       # an extra's file name; its folder back. The disc's
                       # extras list is said once
                       batching=llmbatch.Batching(BONUS_CATEGORY_BATCH_VARIABLE,
                                                  item_tokens=60, answer_tokens=40,
-                                                 base_tokens=4000))
+                                                 base_tokens=4000), effort="none")
 TRACK_ROLE = Task("track-role", "classify a subtitle or audio track's role "
-                  "where tags and counts are borderline", lean="light")
+                  "where tags and counts are borderline", lean="light", effort="none")
 COMMENTARY_JUDGE = Task(
     "commentary-judge",
     "judge an ambiguous audio track from its sampled transcript",
-    prefers=("reasoning",))
+    prefers=("reasoning",), effort="low")
 SUBTITLE_ADS = Task("subtitle-ads", "spot advert cues in a subtitle",
                     lean="light",
                     # a subtitle's first and last cues; the advert cues back
                     batching=llmbatch.Batching(SUBTITLE_ADS_BATCH_VARIABLE,
                                                item_tokens=1500, answer_tokens=150,
-                                               base_tokens=1500))
+                                               base_tokens=1500), effort="none")
 EPISODE_SEAM = Task("episode-seam", "confirm where one episode ends and the "
                     "next begins in a file holding several",
-                    prefers=("reasoning",))
+                    prefers=("reasoning",), effort="low")
 CURATED_LISTS = Task("curated-lists", "propose additions to hand-kept word "
                      "and extension lists from logged ingest-movies reasons",
-                     prefers=("reasoning", "local"), lean="balanced")
+                     prefers=("reasoning", "local"), lean="balanced", effort="low")
 
 TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       CHAPTERDB_CHOOSE, COVER_SEARCH,

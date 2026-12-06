@@ -73,10 +73,10 @@ Where your text and the built-in guidance disagree, yours wins. The answer's
 form and the shortest chapter (`-m`) still apply.
 
 A run with `-P` makes the model think harder. Over the `openai` protocol it
-sends `reasoning_effort` set to `medium`, replacing whatever `llmOptions`
-says for that field. A server that switches thinking off some other way has to
-have that setting removed by hand. Claude runs at `medium` effort anyway, and
-with `-P` it may also search the web, up to five searches a request. Anthropic
+sends `reasoning_effort` set to `medium` where the plain run sends none. A
+server that switches thinking off some other way has to have that setting
+removed by hand. Claude goes from `low` to `medium` effort, and with `-P` it
+may also search the web, up to five searches a request. Anthropic
 bills those searches. A server behind the `openai` protocol cannot search on
 its own, so it works from the transcript alone - unless you have an agent
 harness: with `llmHarness=opencode` and `llmHarnessModel` naming
@@ -171,8 +171,8 @@ transcribed, and every request goes out as soon as it is ready. Set
 
 The model does not have to reason. On a three-hour recording of seven
 episodes, 28 chapters in all, a mixture-of-experts model with thinking turned off
-(`llmOptions={"reasoning_effort": "none"}`, where the server takes that
-field) found every chapter in 8 seconds. A dense reasoning model on the same
+(`reasoning_effort` none, which the `chapters` task sends) found every chapter
+in 8 seconds. A dense reasoning model on the same
 card found the same chapters in 3½ minutes. Letting the small model think at a
 low effort made it slower and its titles worse.
 
