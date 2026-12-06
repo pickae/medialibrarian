@@ -150,6 +150,7 @@ models = ["small-local", "claude"]
         assert "small-local" in _names(roster.ladder(llmroster.SUBTITLE_OCR))
         assert "small-local" not in _names(roster.ladder(llmroster.COVER_LOOK))
         assert "small-local" not in _names(roster.ladder(llmroster.CHAPTERS))
+        llmroster.forget()  # a rewrite within one mtime tick reads as unchanged
         alone = _roster(tmp_path, text.split("[models.claude]")[0].replace(
             "[models.big-local]", "[models.big-local]\ncontext = 8000"))
         assert alone.ladder(llmroster.COVER_LOOK) == []
