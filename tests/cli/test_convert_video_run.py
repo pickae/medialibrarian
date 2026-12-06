@@ -701,6 +701,30 @@ class TestTheProbeComplaint:
         assert probes.ffmpeg_takes_args("ffmpeg", "-c:v libsvtav1") == \
             (True, "")
 
+    def _argv(self, monkeypatch, args):
+        """The command line ffmpeg_takes_args runs for ``args``."""
+        seen = []
+
+        def fake_run(argv, capture=False):
+            seen.append(argv)
+            return types.SimpleNamespace(returncode=0, stderr=b"")
+        monkeypatch.setattr(probes, "_run", fake_run)
+        probes.ffmpeg_takes_args("ffmpeg", args)
+        return seen[0]
+
+    def test_the_frame_is_ten_bit_like_the_real_encode(self, monkeypatch):
+        """A build that refuses 8-bit input (SVT-AV1-Essential's -fast builds)
+        is judged on the 10-bit frame every real encode feeds it."""
+        argv = self._argv(monkeypatch, "-c:v libsvtav1")
+        assert argv[argv.index("-pix_fmt") + 1] == "yuv420p10le"
+        argv = self._argv(monkeypatch, "-c:v hevc_nvenc")
+        assert argv[argv.index("-pix_fmt") + 1] == "p010le"
+
+    def test_a_pixel_format_the_args_name_is_kept(self, monkeypatch):
+        argv = self._argv(monkeypatch, "-c:v libsvtav1 -pix_fmt yuv420p")
+        assert argv.count("-pix_fmt") == 1
+        assert argv[argv.index("-pix_fmt") + 1] == "yuv420p"
+
     def test_a_tune_the_build_lacks_is_not_a_complaint(self, monkeypatch):
         """The fallback the run takes anyway is not what the build lacked."""
         self._answer(monkeypatch, (1, b"Unknown option 'uhq'\n"), (0, b""))
