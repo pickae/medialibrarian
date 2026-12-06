@@ -11,7 +11,7 @@ hold one large image per page — into a tree of `.cbz` archives of AVIF pages.
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`) or borderline PDFs (`comicPdfLlm=off`) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`) or borderline PDFs (`comicPdfLlm=off`) |
 
 ## Default behavior
 
@@ -130,6 +130,35 @@ candidate pages (up to 40 KiB):
   size rule, and the book is still packaged.
 - Model usage is recorded across the run and printed in the closing report when
   any requests were made.
+
+## Crop review
+
+Each page's margins are trimmed on its own, so a page can come out cropped
+differently from the rest of its book: a dust speck in the margin stops the trim
+on that side, leaving a wide margin there and a narrow one opposite; a page whose
+art runs off one edge keeps the paper on the other three; and a page holding one
+small picture is kept whole.
+
+Under `-A`, when a vision model is configured and `comicCropReviewLlm` is on
+(the `comic-crop-review` task in [language models](../models.md), needing
+`vision` and leaning `light`), every book is measured before it is encoded:
+
+- The size most pages come out at is taken as the book's frame, separately for
+  single pages and spreads. Only the pages whose crop is off it by more than the
+  book's own spread are looked at again, so the model sees a few pages per book
+  rather than all of them.
+- Each of those is cropped again from its ink with the specks left out. Content
+  that fits well inside the book's frame - a single small picture, a short last
+  page - gets that frame around it instead, so it is cropped like the pages
+  around it.
+- Where the crop still stands out, a band at an edge set apart from the rest by
+  plain paper is shown to the model enlarged, and cut off only if it is marks
+  (a hair, a scanner edge) rather than content (a page number, a signature).
+- The model then sees what the new crop cuts off, one strip per side. Each side
+  where it finds content goes back to where it was.
+- A page the model cannot be asked about, or does not answer for, keeps the
+  trim's own crop. Pages with dark corners are never touched: their edge is part
+  of the picture.
 
 ## Keeping everything (`-k`)
 

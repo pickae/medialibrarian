@@ -419,17 +419,17 @@ def _line_height(lines: list) -> int:
 
 def _vision_options(llm: llmclient.Llm) -> dict | None:
     """Per-request options for subtitle OCR on the openai protocol:
-    deterministic and without thinking on local servers, with any option
-    configured on ``llm`` taking precedence."""
+    deterministic on local servers, and without thinking there when the task
+    asks for none (its effort, llmroster.SUBTITLE_OCR, goes as
+    ``reasoning_effort``; this is the switch the servers that ignore it
+    read) - with any option configured on ``llm`` taking precedence."""
     if llm.api != "openai":
         return None
     options: dict = {}
     if llm.local:
-        options = {
-            "temperature": 0,
-            "reasoning_effort": "none",
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
+        options = {"temperature": 0}
+        if llm.effort == "none":
+            options["chat_template_kwargs"] = {"enable_thinking": False}
     options.update(llm.options)
     return options or None
 

@@ -786,3 +786,10 @@ class TestALocalRequestIsNoted:
         llm = llmclient.Llm("openai", "https://api.example.com/v1", "big",
                             local=False)
         assert self._noted(monkeypatch, llm) == []
+
+
+@pytest.mark.parametrize("effort, sent", [
+    ("", "medium"), ("none", "low"), ("minimal", "low"), ("low", "low"),
+    ("high", "high")])
+def test_claude_is_asked_at_its_nearest_effort(effort, sent):
+    assert llmproviders._anthropic_effort(effort) == sent
