@@ -792,4 +792,17 @@ class TestALocalRequestIsNoted:
     ("", "medium"), ("none", "low"), ("minimal", "low"), ("low", "low"),
     ("high", "high")])
 def test_claude_is_asked_at_its_nearest_effort(effort, sent):
-    assert llmproviders._anthropic_effort(effort) == sent
+    llm = llmclient.Llm("anthropic", "", "claude-opus-5-5", local=False)
+    assert llmproviders._anthropic_effort(llm.at_effort(effort).effort) == sent
+
+
+@pytest.mark.parametrize("efforts, wanted, sent", [
+    (None, "low", "low"),                          # says none: sent as it is
+    (("none", "low", "high"), "medium", "high"),   # the least above
+    (("none", "low"), "high", "low"),              # else its most
+    (("low", "medium"), "none", "low"),
+])
+def test_a_task_s_effort_is_sent_as_the_nearest_the_model_takes(efforts, wanted, sent):
+    said = {"efforts": efforts} if efforts else {}
+    llm = llmclient.Llm("openai", "http://127.0.0.1:8080/v1", "m", said=said)
+    assert llm.at_effort(wanted).effort == sent

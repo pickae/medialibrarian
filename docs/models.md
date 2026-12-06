@@ -106,6 +106,7 @@ What a task looks at is the model's **traits**:
 | `small` / `medium` / `large` | its size: up to 15 billion parameters, up to 80, more |
 | `fast` / `slow` | its speed: a local model reading up to 15 billion parameters a token is fast; a hosted one is fast when it is a small one |
 | `cheap` | asking it costs next to nothing: every local model, and a hosted one writing a million tokens for $2 or less |
+| `efforts` | the reasoning efforts it takes, of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Each task is sent the least of them at or above the one it wants, else the most. Only declared; Claude takes `low` to `max` unless you say otherwise, and a model that declares none is sent the task's own |
 
 Each is found the surest way there is:
 
@@ -124,7 +125,8 @@ spellings are read. A declaration in full:
 ```toml
 traits = { vision = true, tools = true, reasoning = false, moe = true,
            params = 30, active = 3, tok_s = 90, cost_in = 0, cost_out = 0,
-           size = "medium", speed = "fast", cheap = true }
+           size = "medium", speed = "fast", cheap = true,
+           efforts = ["none", "low", "medium", "high"] }
 ```
 
 Run with `-v` to see which model each task took, and what it was taken for.
@@ -181,9 +183,19 @@ A task's models, best first:
    nothing;
 4. where all that is even, your order decides.
 
-A task asks every model at its own reasoning effort where it needs one, over
-whatever the model's `options` say: `subtitle-ocr` at none, `comic-crop-review`
-at low. Claude, which has no "none", is asked at low. The other tasks leave the effort to the model.
+Every task says the reasoning effort it wants; each model is asked at the
+nearest it takes (its `efforts` trait), over whatever its `options` say, so
+one model can serve them all:
+
+| Effort | Tasks |
+| --- | --- |
+| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads` |
+| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions` |
+
+Chapters stay at none because thinking made them slower and their titles
+worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
+in a strip was missed one time in two at none, never at low.
 
 Describe your models, not which tasks to give them: what each task needs is
 the task's to say. `tasks` is there for the exception, a model you want kept
@@ -233,8 +245,6 @@ smaller context window (`context`) is asked about fewer, so the request and
 its answers still fit; a setting too large for a model never overflows its
 window. A model asked to reason harder is asked about fewer too, because it
 spends more tokens on each item: twice the answer at `medium`, three times
-at `high`. Only an effort the request sets counts. That is Claude's own
-(`medium` unless raised) and the `medium` of every task that searches the
-web. A model left at its server's default effort is counted without
-thinking. With several models for a task, the size is the first one's that
+at `high`. That is the task's effort (above), or `medium` while a
+task searches the web. With several models for a task, the size is the first one's that
 can do it. A setting of `1` asks one item a request.

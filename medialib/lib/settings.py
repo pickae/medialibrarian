@@ -534,12 +534,10 @@ SETTINGS: tuple[Setting, ...] = (
             "the window the server lists, else 32000"),
     Setting("llmOptions", "More fields for every request over the `openai` "
             "protocol, as a JSON object - whatever that server takes, e.g. "
-            "`{\"reasoning_effort\": \"low\"}` or `{\"temperature\": 0.2}`; an output "
-            "limit given here replaces the one the run works out, and a request "
-            "that searches - the chapter instructions (`generate-chapters -P`, "
-            "`convert-audio -P`, `convert-video -P`, "
-            "`ingest-movies -P`, `ytdlp -P`), the cover search - sends its own "
-            "`reasoning_effort`", _AI_CHAPTERS),
+            "`{\"temperature\": 0.2}`; an output limit given here replaces the "
+            "one the run works out. Every task sends its own `reasoning_effort`, "
+            "the nearest of the model's `efforts` (docs/models.md), so one given "
+            "here is not used", _AI_CHAPTERS),
     Setting("llmHarness", "The agent harnesses you have installed, a comma "
             "list, the preferred first - only `opencode` is supported. With "
             "one, the chapter instructions (`generate-chapters -P` and the "
@@ -564,7 +562,9 @@ SETTINGS: tuple[Setting, ...] = (
             "`cheap`, each with `-` in front for one it lacks, and `params=`, "
             "`active=` (billions), `tok_s=`, `cost_in=`, `cost_out=` (dollars a "
             "million tokens), `size=` (`small`, `medium`, `large`) and `speed=` "
-            "(`fast`, `slow`) - e.g. `vision,-reasoning,params=30,active=3`. "
+            "(`fast`, `slow`), `efforts=` the reasoning efforts it takes, split "
+            "by `/` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) "
+            "- e.g. `vision,-reasoning,params=30,active=3,efforts=none/low`. "
             "What is not said is asked of a local server (llama.cpp's `/props`, "
             "Ollama's `/api/show`) or read off the model's name",
             _AI_CHAPTERS, "unset - all found out"),

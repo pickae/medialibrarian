@@ -15,8 +15,9 @@ task and on the model asked:
   (:class:`Batching`);
 - its reasoning effort scales each answer: a model asked to think harder
   spends more tokens on each item before it writes it down, so fewer fit.
-  Only an effort the request sets counts - Claude's (medium unless raised),
-  and the one :meth:`medialib.lib.llmclient.Llm.searching` asks for; a model
+  Only an effort the request sets counts - the task's, Claude's (medium
+  where none is set), and the one :meth:`medialib.lib.llmclient.Llm.searching`
+  asks for; a model
   left at its server's own is counted without thinking.
 
 :func:`size` works that out. A setting of 1 asks one item a request.

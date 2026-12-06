@@ -388,12 +388,19 @@ class Llm:
         """This model asked to reason at ``effort`` (:attr:`effort`), sharing
         its request slots - for a question it answers more reliably after a
         moment's thought than straight off."""
-        copy = replace(self, effort=effort)
+        copy = replace(self, effort=self._fitted(effort))
         copy._slots = self._slots
         return copy
 
+    def _fitted(self, effort: str) -> str:
+        """``effort`` as the nearest this model takes: those its traits
+        declare, or Claude's where it declares none."""
+        able = self.said.get("efforts") or (
+            llmtraits.ANTHROPIC_EFFORTS if self.api == "anthropic" else None)
+        return llmtraits.fit_effort(effort, able)
+
     def _thorough(self, **changes) -> Llm:
-        copy = replace(self, effort=THOROUGH_EFFORT, search=self.api == "anthropic",
+        copy = replace(self, effort=self._fitted(THOROUGH_EFFORT), search=self.api == "anthropic",
                        harness=llmharness.installed(self.harnesses)
                        if self.api == "openai" else None, **changes)
         copy._slots = self._slots

@@ -117,6 +117,14 @@ class TestTheServer:
 
 
 class TestTheUsersWord:
+    def test_the_efforts_it_takes(self):
+        assert llmtraits.parse_traits("vision,efforts=high/none/low") == {
+            "vision": True, "efforts": ("none", "low", "high")}
+        assert llmtraits.declared({"efforts": ["low", "medium"]}) == {
+            "efforts": ("low", "medium")}
+        with pytest.raises(llmtraits.TraitsError):
+            llmtraits.declared({"efforts": ["lots"]})
+
     def test_it_beats_the_name_and_the_server(self):
         traits = _named("Qwen3-VL-30B-A3B", said=llmtraits.parse_traits(
             "-vision,reasoning,size=large,speed=slow,cost_out=0.5"))

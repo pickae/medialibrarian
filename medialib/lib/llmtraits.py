@@ -22,6 +22,8 @@ and prefers others, so every model the user has is described by the same
               token (``active_b`` of ``params_b`` billion) - as fast as a
               small model, as knowing as a large one
   size        small, medium or large
+  efforts     the reasoning efforts it takes, least first; a task's effort
+              is sent as the nearest of them (:func:`fit_effort`)
   speed       fast or slow
   cheap       whether asking it costs next to nothing
 
@@ -47,10 +49,16 @@ import threading
 import urllib.request
 from dataclasses import dataclass, fields, replace
 
-__all__ = ["Traits", "TraitsError", "SIZES", "detect", "declared", "parse_traits",
-           "forget"]
+__all__ = ["Traits", "TraitsError", "SIZES", "EFFORTS", "ANTHROPIC_EFFORTS",
+           "detect", "declared", "parse_traits", "fit_effort", "forget"]
 
 SIZES = ("small", "medium", "large")
+
+# The reasoning efforts there are, least first.
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+# The efforts Claude takes where its model declares none.
+ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 SPEEDS = ("fast", "slow")
 
 # The total parameters, in billions, up to which a model is small, and up to
@@ -336,6 +344,13 @@ def declared(values: dict) -> dict:
             if value not in SPEEDS:
                 raise TraitsError("speed is fast or slow, not %r" % (value,))
             said["speed_said"] = value
+        elif name == "efforts":
+            listed = value.split("/") if isinstance(value, str) else value
+            if not isinstance(listed, list | tuple) or not listed or any(
+                    effort not in EFFORTS for effort in listed):
+                raise TraitsError("efforts are some of %s, not %r"
+                                  % (", ".join(EFFORTS), value))
+            said["efforts"] = tuple(sorted(set(listed), key=EFFORTS.index))
         else:
             raise TraitsError("%r is no trait" % name)
     return said
@@ -344,7 +359,8 @@ def declared(values: dict) -> dict:
 def parse_traits(text: str) -> dict:
     """The traits a one-line setting declares: a comma list of names, ``-``
     before one that the model lacks, ``name=value`` for a figure, a size or a
-    speed - ``vision,tools,-reasoning,params=30,active=3,size=medium``."""
+    speed, ``efforts=`` the efforts it takes split by ``/`` -
+    ``vision,tools,-reasoning,params=30,active=3,size=medium,efforts=none/low``."""
     values: dict = {}
     for part in (text or "").split(","):
         part = part.strip()
@@ -361,6 +377,17 @@ def parse_traits(text: str) -> dict:
         except ValueError:
             values[name] = value
     return declared(values)
+
+
+def fit_effort(wanted: str, able: tuple[str, ...] | None) -> str:
+    """The effort a model that takes ``able`` is asked at for a task that
+    wants ``wanted``: the least of them at or above it, else the most of
+    them; ``wanted`` itself where the model says none or it is no effort."""
+    if not wanted or not able or wanted not in EFFORTS:
+        return wanted
+    rank = EFFORTS.index
+    above = [effort for effort in able if rank(effort) >= rank(wanted)]
+    return min(above, key=rank) if above else max(able, key=rank)
 
 
 # --- all three -------------------------------------------------------------

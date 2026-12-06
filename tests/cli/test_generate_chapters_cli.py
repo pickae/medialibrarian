@@ -199,10 +199,10 @@ def test_instructions_go_into_every_request_and_raise_the_effort(chaptering, tmp
     assert all(line.endswith("effort=medium asked=True") for line in requests)
 
 
-def test_without_them_the_settings_are_sent_as_they_are(chaptering, tmp_path):
+def test_without_them_the_chapters_task_s_effort_is_sent(chaptering, tmp_path):
     source, out = _tree(tmp_path, "show.mp3")
     chaptering.chapter(source, out)
-    assert all(line.endswith("effort=None asked=False")
+    assert all(line.endswith("effort=none asked=False")
                for line in chaptering.model_log.read_text().splitlines())
 
 
