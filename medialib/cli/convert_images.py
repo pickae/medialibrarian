@@ -223,6 +223,11 @@ LANE_MANIFEST = "manifest"
 # Set beside it when the lane's av1gpu decides a -c trim itself (av1gpu.trims):
 # a page the card takes is then listed without being decoded here at all.
 LANE_TRIM_VARIABLE = "imageGpuTrim"
+# Set by a run that decided some pages' -c crop itself (convert-comics' crop
+# review): a JSON file of {page: [width, height, left, top]}, the page named
+# as it is under <inputDir>, lower-cased. Such a page is cut to that box
+# instead of being trimmed.
+CROP_BOXES_VARIABLE = "imageCropBoxes"
 
 # The width half of every -resize geometry. Only the height is ever capped (-m),
 # so the width is given a value no page can reach: "no limit" and "cap the height
@@ -770,6 +775,11 @@ class Run:
             return
         width, height = dimensions
         pixels = width * height
+        decided = self.options.get("cropBoxes", {}).get(
+            os.path.normpath(relative).lower())
+        if decided:
+            self._decided_crop(relative, out, pixels, decided, probe)
+            return
         if self.options.get("gpuLane"):
             self._crop_for_lane(relative, out, width, height, probe)
             return
@@ -808,6 +818,27 @@ class Run:
                 os.remove(trimmed)
             except OSError:
                 pass
+
+    def _decided_crop(self, relative: str, out: str, pixels: int,
+                      box: tuple, probe: str = "") -> None:
+        """A page whose crop the run that started this one decided
+        (:data:`CROP_BOXES_VARIABLE`): cut to <box>, ``(width, height, left,
+        top)``, rather than trimmed - by the card when there is a lane that
+        takes it."""
+        geometry = "%dx%d+%d+%d" % tuple(box)
+        note = "cropped to %s, as the crop review decided" % geometry
+        cut = ["-crop", geometry, "+repage"]
+        if self.options.get("gpuLane"):
+            reason = self._to_lane(relative, out, tuple(box), "trimmed",
+                                   "TRIM (GPU, reviewed)", probe, note=note)
+            if reason:
+                self._cpu_to_lane(relative, out, cut, "trimmed", "TRIM",
+                                  pixels, why=reason, note=note)
+        else:
+            self._encode(self._encode_arguments(
+                imagecodecs.coder_prefixed(relative), out, cut),
+                relative, out, "trimmed", "TRIM (reviewed)", pixels)
+        runlog.detail("%s: %s" % (relative, note))
 
     def _crop_for_lane(self, relative: str, out: str, width: int,
                        height: int, probe: str = "") -> None:
@@ -1459,6 +1490,23 @@ def main(argv: list, program: str = "convert-images") -> int:
         ramscratch.run_exit_cleanup()
 
 
+def _crop_boxes(path: str) -> dict:
+    """:data:`CROP_BOXES_VARIABLE`'s boxes by lower-cased page name; none when
+    it is unset or cannot be read."""
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            found = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {os.path.normpath(name).lower(): tuple(int(v) for v in box)
+            for name, box in found.items()
+            if isinstance(box, list) and len(box) == 4}
+
+
 def _settle_options(values: dict, crop: bool, skip_starved: bool,
                     image_format: str, chroma: str, quality: int, speed: int,
                     max_res: str, reverse: bool) -> tuple:
@@ -1481,6 +1529,7 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
     # wanted: not for -c, whose trim decides per image what to encode, and not
     # for an -m it could not read as a height. Under a lane the run that set it
     # asks instead, -c included: the trim is measured here and done by the card.
+    options["cropBoxes"] = _crop_boxes(os.environ.get(CROP_BOXES_VARIABLE, ""))
     encoder = ""
     lane = os.environ.get(LANE_VARIABLE, "")
     if image_format == CHROMA_FORMAT and not reverse and options["maxHeight"]:

@@ -40,6 +40,9 @@ PICTURE_TOKENS = 1500
 # medialib.lib.llmclient.THOROUGH_EFFORT, the one it is given to do more).
 DEFAULT_ANTHROPIC_EFFORT = "medium"
 
+# The efforts a task may ask for that Claude has no name for: its least.
+_ANTHROPIC_LEAST = {"none": "low", "minimal": "low"}
+
 # The setting for how many web searches one Claude request may make, when it
 # may search.
 MAX_SEARCHES_VARIABLE = "llmMaxSearches"
@@ -278,7 +281,7 @@ def _ask_anthropic(
             with client.beta.messages.stream(
                     model=llm.model, max_tokens=limit,
                     system=system, messages=messages,
-                    output_config={"effort": llm.effort or DEFAULT_ANTHROPIC_EFFORT},
+                    output_config={"effort": _anthropic_effort(llm.effort)},
                     betas=["server-side-fallback-2026-07-01"],
                     fallbacks="default", **request) as stream:
                 message = stream.get_final_message()
@@ -301,3 +304,8 @@ def _ask_anthropic(
     if message.stop_reason == "refusal":
         raise LlmError("the model declined to answer")
     return "".join(block.text for block in message.content if block.type == "text"), tokens, read
+
+
+def _anthropic_effort(effort: str) -> str:
+    """The effort Claude is asked at for a model asked at ``effort``."""
+    return _ANTHROPIC_LEAST.get(effort, effort) or DEFAULT_ANTHROPIC_EFFORT

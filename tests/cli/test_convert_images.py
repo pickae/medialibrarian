@@ -21,6 +21,7 @@ the call this command made before there was an -e at all.
 """
 
 
+import json
 import os
 import re
 import time
@@ -957,6 +958,38 @@ class TestATrimThatCannotBeMeasured:
         assert converted[-1][:-1] == expected[:-1]
         assert converted[-1][-1] == ci._staged_output(OUT + "/page.avif")
         assert state.counter("converted") == 1
+
+
+class TestADecidedCrop:
+    """A page whose crop the calling run decided (imageCropBoxes) is cut to
+    that box instead of being trimmed - the trim is never measured."""
+
+    def test_the_page_is_cut_to_the_box(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ci, "_written", lambda path: True)
+        monkeypatch.setattr(ci.os, "replace", lambda *_a: None)
+        counters = tmp_path / "counters"
+        counters.mkdir()
+        state = _run()
+        state.counter_dir = str(counters)
+        state.options["cropBoxes"] = {"page.jpg": (900, 1400, 30, 40)}
+        state._identify = lambda arguments: "1000 1500"
+        converted = []
+        state._convert = lambda arguments: converted.append(arguments) or 0
+        state.crop_convert("Page.JPG")
+        assert len(converted) == 1, converted
+        call = converted[0]
+        assert call[call.index("-crop") + 1] == "900x1400+30+40"
+        assert "-trim" not in call
+        assert state.counter("trimmed") == 1
+
+    def test_the_boxes_are_read_by_lower_cased_name(self, tmp_path):
+        boxes = tmp_path / "crops.json"
+        boxes.write_text(json.dumps({"Sub/Page.jpg": [9, 8, 7, 6],
+                                     "bad": [1, 2]}))
+        assert ci._crop_boxes(str(boxes)) == {
+            os.path.normpath("sub/page.jpg"): (9, 8, 7, 6)}
+        assert ci._crop_boxes("") == {}
+        assert ci._crop_boxes(str(tmp_path / "missing.json")) == {}
 
 
 # A 1000 x 1500 page: 1% is 10 x 15, 20% is 200 x 300, 99% is 990 x 1485.

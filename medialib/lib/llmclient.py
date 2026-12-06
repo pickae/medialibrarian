@@ -384,6 +384,14 @@ class Llm:
         copy = self._thorough(purpose=purpose or self.purpose)
         return copy if copy.search or copy.harness else None
 
+    def at_effort(self, effort: str) -> Llm:
+        """This model asked to reason at ``effort`` (:attr:`effort`), sharing
+        its request slots - for a question it answers more reliably after a
+        moment's thought than straight off."""
+        copy = replace(self, effort=effort)
+        copy._slots = self._slots
+        return copy
+
     def _thorough(self, **changes) -> Llm:
         copy = replace(self, effort=THOROUGH_EFFORT, search=self.api == "anthropic",
                        harness=llmharness.installed(self.harnesses)

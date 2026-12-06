@@ -683,6 +683,14 @@ SETTINGS: tuple[Setting, ...] = (
             "model. When `off` or with no vision model, the existing 10 KiB "
             "size-only rule applies unchanged: `on` or `off`",
             ("convert-comics",), "on"),
+    Setting("comicCropReviewLlm", "Whether the pages of a comic whose crop "
+            "stands out from the rest of the book are cropped again from their "
+            "ink without specks, and shown to a vision model to judge bands at "
+            "their edges and review the new crop (the `comic-crop-review` "
+            "task, see docs/models.md): the strips of each such page that a "
+            "crop would cut off are sent to the model. When `off` or with "
+            "no vision model, every page keeps the trim's own crop: `on` or "
+            "`off`", ("convert-comics",), "on"),
     Setting("comicPdfLlm", "Whether a PDF that the one-image-per-page rule did not "
             "call a comic - either near the threshold or with no single-image pages "
             "at all - is judged by a vision model (the `comic-pdf-judge` task, see "
@@ -764,7 +772,7 @@ INTERNAL = frozenset((
     "narrationPython", "narrationDevice", "narrationEnvReady", "narrationVerbose",
     "narrationVoiceMap", "narrationEngine", "censusVideoExtensions",
     "censusPageExtensions", "censusAllExtensions", "imageStatsFile",
-    "imageGpuLane", "imageGpuTrim",
+    "imageGpuLane", "imageGpuTrim", "imageCropBoxes",
     # The usage text a refusal prints after itself, which only a shell caller
     # ever set.
     "usage",

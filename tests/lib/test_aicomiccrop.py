@@ -1,0 +1,205 @@
+"""Tests for medialib.lib.aicomiccrop - the vision model's look at the crop
+of the pages that stand out from their book - and its use in convert-comics.
+
+The model is a stand-in that answers from a script; the ink mask and the
+pictures are stood in for, so nothing here runs ImageMagick. What is pinned:
+- marks in a strip are cut off, content in one is kept;
+- a side the review finds content cut off on goes back where it was;
+- an answer that cannot be read keeps the trim's crop;
+- a book with nothing out of line asks no model;
+- convert-comics hands convert-images the crops that changed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import pathlib
+
+import pytest
+
+from medialib.cli import convert_comics as cc
+from medialib.lib import aicomiccrop, comiccrop, llmclient, modelmeter
+from medialib.lib.comiccrop import Majority, Mask, Page
+
+pytestmark = pytest.mark.pure
+
+W, H = 1000, 1400
+_MAJORITY = Majority(0.90, 0.90, 0.01, 0.01, 40)
+
+
+def _mask(boxes, width=W // 4, height=H // 4):
+    data = bytearray(width * height)
+    for left, top, right, bottom in boxes:
+        for y in range(top, bottom):
+            data[y * width + left:y * width + right] = b"\xff" * (right - left)
+    return Mask(width, height, bytes(data), W, H)
+
+
+class _Model:
+    """A stand-in vision model answering each request with the next of
+    ``answers`` (an exception is raised)."""
+
+    name = model = "vision-stub"
+    jobs = 1
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.asked: list[tuple[str, list[str]]] = []
+
+    @contextlib.contextmanager
+    def serving(self, log):
+        yield self
+
+    def sees_images(self):
+        return True
+
+    def ask(self, system, prompt, tally=None, images=(), **_options):
+        self.asked.append((prompt, list(images)))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def pictures(monkeypatch):
+    """Rendering stood in for: each picture is its destination's name."""
+    monkeypatch.setattr(aicomiccrop, "render_strip",
+                        lambda path, region, dest: dest)
+
+
+def _asker(model):
+    return aicomiccrop._Asker(model, modelmeter.Tally(), modelmeter.Spans())
+
+
+def _hair_page(monkeypatch):
+    """A page held out at the top by a hair set apart from its content."""
+    page = Page("p.jpg", W, H, (0, 0, W, H), None, "white")
+    mask = _mask([(20, 1, 230, 3), (12, 14, 238, 340)])
+    monkeypatch.setattr(comiccrop, "ink_mask", lambda *_a: mask)
+    return page
+
+
+class TestAnswers:
+    @pytest.mark.parametrize("answer,expected", [
+        ('{"verdict": "marks", "why": "a hair"}', True),
+        ('```json\n{"verdict": "content"}\n```', False),
+        ('{"verdict": "maybe"}', None),
+        ("no idea", None),
+    ])
+    def test_a_strip_answer(self, answer, expected):
+        assert aicomiccrop.parse_strip(answer) is expected
+
+    def test_a_review_answer(self):
+        assert aicomiccrop.parse_review(
+            '{"lost": ["Bottom", "middle"], "why": "page number"}') == (
+                {"bottom"}, "page number")
+        assert aicomiccrop.parse_review('[{"lost": [], "why": ""}]') == (
+            set(), "")
+        assert aicomiccrop.parse_review('{"why": "?"}') is None
+
+
+class TestOnePage:
+    def test_marks_are_cut_and_the_crop_reviewed(self, monkeypatch, pictures):
+        page = _hair_page(monkeypatch)
+        model = _Model(['{"verdict": "marks"}', '{"lost": []}'])
+        outcome = aicomiccrop._review_page("p.jpg", page, _MAJORITY, "taller",
+                                           "10%", _asker(model))
+        assert outcome.box is not None
+        assert outcome.box[1] == 56 - page.border
+        assert "cut the marks at the top edge" in outcome.note
+        # The review was shown the strips the crop cuts off, one per side.
+        prompt, shown = model.asked[1]
+        assert "Image 1 is the strip cut off the top edge" in prompt
+        assert len(shown) == 4
+
+    def test_a_side_found_holding_content_goes_back(self, monkeypatch,
+                                                    pictures):
+        page = _hair_page(monkeypatch)
+        model = _Model(['{"verdict": "marks"}',
+                        '{"lost": ["top"], "why": "a title"}'])
+        outcome = aicomiccrop._review_page("p.jpg", page, _MAJORITY, "taller",
+                                           "10%", _asker(model))
+        assert outcome.box is not None
+        # Back to where the ink put it: above the hair, here the page edge.
+        assert outcome.box[1] == 0
+        assert "a title" in outcome.note
+
+    def test_content_in_a_strip_is_kept(self, monkeypatch, pictures):
+        page = _hair_page(monkeypatch)
+        model = _Model(['{"verdict": "content"}', '{"lost": []}'])
+        outcome = aicomiccrop._review_page("p.jpg", page, _MAJORITY, "taller",
+                                           "10%", _asker(model))
+        assert outcome.box is not None and outcome.box[1] == 0
+
+    def test_an_unreadable_review_keeps_the_trim(self, monkeypatch, pictures):
+        page = _hair_page(monkeypatch)
+        model = _Model(['{"verdict": "marks"}', "sorry"])
+        outcome = aicomiccrop._review_page("p.jpg", page, _MAJORITY, "taller",
+                                           "10%", _asker(model))
+        assert outcome.box is None
+
+
+class TestABook:
+    def _pages(self, odd=True):
+        pages = [("%d.jpg" % at, Page("%d.jpg" % at, W, H,
+                                      (50, 70, 950, 1330), None, "white"))
+                 for at in range(9)]
+        if odd:
+            pages.append(("odd.jpg", Page("odd.jpg", W, H, (0, 0, W, H),
+                                          None, "white")))
+        return pages
+
+    def test_nothing_out_of_line_asks_no_model(self):
+        model = _Model([])
+        assert aicomiccrop.review_book(self._pages(odd=False), fuzz="10%",
+                                       models=[model]) == {}
+        assert model.asked == []
+
+    def test_only_the_odd_page_is_reviewed(self):
+        seen = []
+
+        def review(path, page, majority, reason, fuzz, asker):
+            seen.append(page.name)
+            return aicomiccrop.Outcome(page, (40, 60, 960, 1340), "framed")
+
+        found = aicomiccrop.review_book(self._pages(), fuzz="10%",
+                                        models=[_Model([])], review=review)
+        assert seen == ["odd.jpg"]
+        assert found == {"odd.jpg": (40, 60, 960, 1340)}
+
+    def test_a_failing_model_keeps_every_crop(self):
+        def review(path, page, majority, reason, fuzz, asker):
+            raise llmclient.LlmError("down")
+
+        assert aicomiccrop.review_book(self._pages(), fuzz="10%",
+                                       models=[_Model([])],
+                                       review=review) == {}
+
+
+class TestConvertComics:
+    def test_the_changed_crops_are_handed_to_convert_images(self, tmp_path,
+                                                            monkeypatch):
+        book = tmp_path / "book"
+        book.mkdir()
+        (book / "Page.JPG").write_bytes(b"\xff\xd8\xff")
+        monkeypatch.setattr(cc, "_crop_page", lambda path, root, fuzz: (
+            path, Page("Page.JPG", W, H, (0, 0, W, H), None, "white")))
+        monkeypatch.setattr(aicomiccrop, "review_book",
+                            lambda pages, **_k: {"Page.JPG": (10, 20, 910, 1320)})
+        bumped = {}
+        counters = type("C", (), {"bump": lambda self, name, n=1:
+                                  bumped.__setitem__(name, n)})()
+        state = cc.Run(crop_review=True, keep_pages=False, fuzz=10,
+                       crop_meter="", counters=counters)
+        crops = state._review_crops(str(book), "book.cbz")
+        assert json.loads(pathlib.Path(crops).read_text()) == {
+            "page.jpg": [900, 1300, 10, 20]}
+        assert bumped == {"pagesRecropped": 1}
+
+    def test_without_the_review_nothing_is_measured(self, tmp_path,
+                                                    monkeypatch):
+        monkeypatch.setattr(cc, "_crop_page", lambda *_a: pytest.fail("measured"))
+        state = cc.Run(crop_review=False, keep_pages=False)
+        assert state._review_crops(str(tmp_path), "book.cbz") == ""

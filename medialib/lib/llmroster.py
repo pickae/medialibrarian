@@ -56,7 +56,7 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "CONTENTS_SEARCH", "SUBTITLE_OCR", "VIDEO_PROFILE", "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
-           "COMIC_PAGE_CHECK", "COMIC_PDF_JUDGE", "BOOK_TAGS", "AUDIO_CONTENT",
+           "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "FILM_IDENTIFY", "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "BONUS_CATEGORY", "TRACK_ROLE",
            "COMMENTARY_JUDGE", "SUBTITLE_ADS", "CURATED_LISTS", "Roster",
@@ -84,6 +84,10 @@ SUBTITLE_ADS_BATCH_VARIABLE = "subtitleAdsBatch"
 # e-book image scaled for looking.
 _PICTURE_TOKENS = 1000
 
+# The context window a task needs unless it says less (Task.window): a few
+# pages of prompt and the answer to them.
+_TYPICAL_WINDOW = 16000
+
 # A web search reads pages into the window, so the tasks that search keep
 # room for them.
 _SEARCH_TOKENS = 12000
@@ -97,8 +101,10 @@ class RosterError(llmclient.LlmError):
 class Task:
     """One use of a model: its name (as the roster file's ``[tasks.*]``
     calls it), what it is, the traits it cannot do without and those it
-    would rather have, and its lean (:data:`LEANS`) - and, for a task that
-    asks about many items in one request, how it batches them."""
+    would rather have, and its lean (:data:`LEANS`); the effort it is asked
+    at, where it needs one ("" leaves it to the model's own options), and
+    the least context window it fits in - and, for a task that asks about
+    many items in one request, how it batches them."""
 
     name: str
     about: str
@@ -106,6 +112,12 @@ class Task:
     prefers: tuple[str, ...] = ()
     lean: str = "balanced"
     batching: llmbatch.Batching | None = None
+    effort: str = ""
+    window: int = 0
+
+    @property
+    def least_window(self) -> int:
+        return self.window or _TYPICAL_WINDOW
 
 
 CHAPTERS = Task("chapters", "chapter a recording from its transcript",
@@ -131,6 +143,9 @@ CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        requires=("web",), prefers=("reasoning",))
 SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
                     requires=("vision",), prefers=("local", "cheap"), lean="light",
+                    # read straight off, no thinking, and with a line or more
+                    # to a request it fits a small window
+                    effort="none", window=4096,
                     # a line's picture and its text back: 16 fill a 4,096-token
                     # window (subtitleocr's measurement)
                     batching=llmbatch.Batching(SUBTITLE_OCR_BATCH_VARIABLE,
@@ -187,6 +202,12 @@ COMIC_PAGE_CHECK = Task("comic-page-check", "check whether a small comic page "
                                                    item_tokens=_PICTURE_TOKENS,
                                                    answer_tokens=40,
                                                    base_tokens=800))
+COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
+                         "cropped out of line with the rest of their book",
+                         requires=("vision",), lean="light",
+                         # straight off, a lone page number in a strip was
+                         # called blank one time in two; at low, never in 21
+                         effort="low")
 COMIC_PDF_JUDGE = Task("comic-pdf-judge", "judge whether a borderline PDF is "
                        "a comic book", requires=("vision",), lean="light")
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
@@ -245,7 +266,8 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       PODCAST_ADS, FRAGMENT_CLASSIFY, GAPS_CHECK,
                                       LETTERBOXD_MATCH, BOOK_LANGUAGE,
                                       BOOK_IMAGE_CHECK, ERROR_TRIAGE,
-                                      COMIC_PAGE_CHECK, COMIC_PDF_JUDGE,
+                                      COMIC_PAGE_CHECK, COMIC_CROP_REVIEW,
+                                      COMIC_PDF_JUDGE,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,
                                       FILM_IDENTIFY, AMBIGUOUS_EDITIONS,
                                       COMMENTARY_NAMES, BONUS_CATEGORY,
@@ -295,7 +317,10 @@ class Roster:
         else:
             models = [llm for llm in self.models
                       if task.name in self.kept_to.get(llm.name, (task.name,))]
-        able = [llm for llm in models if all(llm.has(trait) for trait in task.requires)]
+        able = [llm for llm in models if all(llm.has(trait) for trait in task.requires)
+                and _fits(llm, task)]
+        if task.effort:
+            able = [llm.at_effort(task.effort) for llm in able]
         if given:
             return able
         lean = self.lean_of(task)
@@ -313,9 +338,18 @@ class Roster:
                     "Claude - and there is no roster file (%s)"
                     % (llmclient.URL_VARIABLE, llmclient.API_VARIABLE,
                        MODELS_VARIABLE))
+        needs = [_TRAIT_WORDS.get(trait, trait) for trait in task.requires]
+        needs.append("a context window of %d tokens or more" % task.least_window)
         return "none of %s can %s - that takes %s" % (
             ", ".join(llm.name for llm in self.models), task.about,
-            " and ".join(_TRAIT_WORDS.get(trait, trait) for trait in task.requires))
+            " and ".join(needs))
+
+
+def _fits(llm: llmclient.Llm, task: Task) -> bool:
+    """Whether ``llm``'s window holds ``task``: a window the user did not
+    give is found out only once its server is asked, so it is not held
+    against the model."""
+    return not llm.context_given or llm.context_tokens >= task.least_window
 
 
 _TRAIT_WORDS = {"web": "web search (Claude, or a model behind llmHarness)",

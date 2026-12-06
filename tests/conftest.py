@@ -398,6 +398,8 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("errorTriageLlm", "off")
     # Nor is a vision model asked about tiny comic pages in unrelated cases.
     monkeypatch.setenv("comicEmptyPageLlm", "off")
+    # Nor about the crop of comic pages that stand out from their book.
+    monkeypatch.setenv("comicCropReviewLlm", "off")
     # Nor is a vision model asked about borderline PDFs, and any case that
     # turns it back on keeps its verdict cache inside its own scratch folder.
     monkeypatch.setenv("comicPdfLlm", "off")

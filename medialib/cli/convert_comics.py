@@ -36,6 +36,7 @@ not a book, it is a bag of pages, and no reader shows it as one.
 """
 
 import collections
+import json
 import os
 import shutil
 import subprocess
@@ -55,20 +56,25 @@ from medialib.cli.convert_comics_archive import (
 )
 from medialib.cli.convert_images import (
     CHROMAS,
+    CROP_BOXES_VARIABLE,
     LANE_TRIM_VARIABLE,
     LANE_VARIABLE,
+    LIGHTNESS_THRESHOLD,
     MAX_SPEED,
     cpu_trim,
     gpu_trim_arguments,
     threads_per_conversion,
+    trim_verdict,
 )
 from medialib.lib import (
     adequacy,
+    aicomiccrop,
     aicomicpage,
     aicomicpdf,
     archives,
     av1gpu,
     clioptions,
+    comiccrop,
     comicpdf,
     encodercalibration,
     enums,
@@ -96,7 +102,8 @@ from medialib.lib.versionsort import version_key
 
 # The uses of a model a comic may make, whose servers the run holds for its
 # workers.
-_LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_PDF_JUDGE)
+_LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_CROP_REVIEW,
+              llmroster.COMIC_PDF_JUDGE)
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -227,6 +234,10 @@ BOOKS_BUFFERED_PER_WORKER = 1
 # 0.3 s on eight - left the workers waiting for it on every book that encodes
 # faster than it unpacks.
 PREPARE_THREADS = 8
+
+# Threads a book's pages are measured on for the crop review, in a worker that
+# shares the cores with the other workers' encodes.
+CROP_MEASURE_THREADS = 4
 
 # Books prepared at once. A .cbr is unpacked by unrar on one core - 1.5 s for
 # a 100-page album - and the next books' unpacking and probing overlap it.
@@ -477,6 +488,11 @@ class Run:
     gpu_trim: bool = False
     # Where the empty-page vision model's usage is recorded across workers.
     model_meter: str = ""
+    # Whether the pages cropped out of line with their book are looked at
+    # again before they are encoded (aicomiccrop), and where that model's
+    # usage is recorded.
+    crop_review: bool = False
+    crop_meter: str = ""
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -596,9 +612,14 @@ class Run:
             return
 
         os.makedirs(os.path.dirname(book_avif) or self.avif_path, exist_ok=True)
-        if not self._convert_pages(book_temp, book_avif, file_name,
-                                   lane_folder):
-            open(book_avif + INCOMPLETE_SUFFIX, "w").close()
+        crops = self._review_crops(book_temp, file_name)
+        try:
+            if not self._convert_pages(book_temp, book_avif, file_name,
+                                       lane_folder, crops):
+                open(book_avif + INCOMPLETE_SUFFIX, "w").close()
+        finally:
+            if crops:
+                safety.remove_quietly(crops)
         if lane_folder:
             open(os.path.join(lane_folder, gpulane.READY), "w").close()
             return
@@ -710,8 +731,37 @@ class Run:
         else:
             self.counters.bump("failedBooks")
 
+    def _review_crops(self, book_temp: str, file_name: str) -> str:
+        """The crop review of one book's pages (aicomiccrop), before they are
+        encoded: the file of the crops it changed, for convert-images
+        (:data:`CROP_BOXES_VARIABLE`), or "" when it changed none - or is not
+        asked, -k pages included, since that keeps the trim out."""
+        if not self.crop_review or self.keep_pages:
+            return ""
+        paths = _files_matching(book_temp, enums.IMAGE_EXTENSIONS)
+        with ThreadPoolExecutor(CROP_MEASURE_THREADS) as pool:
+            measured = list(pool.map(
+                lambda path: _crop_page(path, book_temp, self.fuzz), paths))
+        pages = [found for found in measured if found is not None]
+        changed: dict = {}
+        with llmclient.time_limit(llmroster.item_seconds()), \
+                llmclient.guarded("the crop review of %s" % file_name, log):
+            changed = aicomiccrop.review_book(
+                pages, fuzz="%s%%" % self.fuzz, book_name=file_name,
+                meter_file=self.crop_meter)
+        if not changed:
+            return ""
+        self.counters.bump("pagesRecropped", len(changed))
+        crops = book_temp.rstrip(os.sep) + ".crops.json"
+        with open(crops, "w", encoding="utf-8") as handle:
+            json.dump({name.lower(): [box[2] - box[0], box[3] - box[1],
+                                      box[0], box[1]]
+                       for name, box in changed.items()}, handle)
+        return crops
+
     def _convert_pages(self, book_temp: str, book_avif: str,
-                       file_name: str, lane_folder: str = "") -> bool:
+                       file_name: str, lane_folder: str = "",
+                       crops: str = "") -> bool:
         """This book's pages, converted by convert-images as its own process -
         with its output kept rather than shown, because a few dozen books' worth
         of its progress would bury this run's own. Replayed when the conversion
@@ -725,6 +775,8 @@ class Run:
         # forkserver started with the environment of its own start - before
         # the run set the stats file, when PDFs were vetted first.
         environment = dict(os.environ, imageStatsFile=self.stats_file)
+        if crops:
+            environment[CROP_BOXES_VARIABLE] = crops
         if lane_folder:
             environment[LANE_VARIABLE] = lane_folder
             if self.gpu_trim:
@@ -774,6 +826,31 @@ class Run:
                            % (relative, share))
             sys.stderr.flush()
         self.counters.bump("pdf.comic" if comic else "pdf.other")
+
+
+def _crop_page(path: str, book_temp: str, fuzz):
+    """``(path, page)`` for the crop review: the page as the -c trim would
+    leave it (:func:`trim_verdict`, with the margin given back as the lane
+    gives it), named as convert-images will know it - None for a page that
+    cannot be read or that the trim would drop as blank."""
+    found = comiccrop.measure(path, "%s%%" % fuzz)
+    if found is None:
+        return None
+    width, height, box, corners = found
+    cut = (box[2] - box[0], box[3] - box[1]) if box else (0, 0)
+    verdict, _colour, border, _lightness = trim_verdict(
+        width, height, cut,
+        lambda: sorted(corners, key=lambda corner: corner[1])[1])
+    if verdict == "blank":
+        return None
+    output = (0, 0, width, height)
+    if verdict == "trimmed" and box is not None:
+        output = (max(0, box[0] - border), max(0, box[1] - border),
+                  min(width, box[2] + border), min(height, box[3] + border))
+    colour, lightness = max(corners, key=lambda corner: corner[1])
+    return path, comiccrop.Page(
+        os.path.relpath(path, book_temp), width, height, output, box,
+        colour if lightness >= LIGHTNESS_THRESHOLD else "")
 
 
 def drop_empty_pages(book_avif: str, file_name: str, *,
@@ -867,6 +944,17 @@ def report_empty_page_model(meter_file: str) -> None:
     spans, tally = modelmeter.gathered(meter_file)
     if tally.requests:
         runlog.say("Empty-page model: %s\n"
+                   % modelmeter.rate_line("all", spans.seconds, tally))
+
+
+def report_crop_model(meter_file: str) -> None:
+    """What the crop review asked its model over the run, said only when at
+    least one request was made."""
+    if not meter_file:
+        return
+    spans, tally = modelmeter.gathered(meter_file)
+    if tally.requests:
+        runlog.say("Crop-review model: %s\n"
                    % modelmeter.rate_line("all", spans.seconds, tally))
 
 
@@ -1085,6 +1173,7 @@ def footer(state: Run) -> None:
                           _megapixels_per_second(lane.cpu_pixels,
                                                  lane.cpu_busy)))
         report_empty_page_model(state.model_meter)
+        report_crop_model(state.crop_meter)
         # Said under -q too, as each failed book's own line is.
         failed = counters.read("failedBooks")
         if failed > 0:
@@ -1129,6 +1218,8 @@ def footer(state: Run) -> None:
                              counters.read("pagesSmallKept"), page_total)
             _print_page_stat("of those failed, missing",
                              counters.read("pagesMissing"), page_total)
+            _print_page_stat("of those recropped by the crop review",
+                             counters.read("pagesRecropped"), page_total)
 
         if os.path.isdir(state.out_path):
             for parent, _dirs, _names in os.walk(state.out_path, topdown=False):
@@ -1371,6 +1462,9 @@ def _run(result, declaration, program: str, script_dir: str,
         phase_start=None, phase_end=None, total=0, lane=None,
         read_path=read_path,
         model_meter=os.path.join(counter_dir, "emptyPageModel.meter"),
+        crop_review=("pages" not in keep_parts
+                     and bool(aicomiccrop.resolve_models())),
+        crop_meter=os.path.join(counter_dir, "cropModel.meter"),
     )
     safety.set_run_footer(lambda: footer(state))
 

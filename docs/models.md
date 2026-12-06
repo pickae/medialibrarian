@@ -150,6 +150,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `book-image-check` | vision | - | light |
 | `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced |
 | `comic-page-check` | vision | - | light |
+| `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light |
 | `comic-pdf-judge` | vision | - | light |
 | `book-tags` | web | reasoning | balanced |
 | `audio-content` | - | - | light |
@@ -170,12 +171,23 @@ a run's exit code (turned off with `errorTriageLlm=off`).
 
 A task's models, best first:
 
-1. those without what it **needs** are left out;
+1. those without what it **needs** are left out, and those whose `context`
+   you gave is smaller than the task's window: 16,000 tokens, or 4,096 for
+   `subtitle-ocr`, whose requests are small. A window you did not give is
+   found out from the server and not held against a model;
 2. those with more of what it **prefers** come first;
 3. then its **lean**: `light` takes the cheapest, fastest, smallest first;
    `precise` the largest, then the ones that reason; `balanced` changes
    nothing;
 4. where all that is even, your order decides.
+
+A task asks every model at its own reasoning effort where it needs one, over
+whatever the model's `options` say: `subtitle-ocr` at none, `comic-crop-review`
+at low. Claude, which has no "none", is asked at low. The other tasks leave the effort to the model.
+
+Describe your models, not which tasks to give them: what each task needs is
+the task's to say. `tasks` is there for the exception, a model you want kept
+off everything else.
 
 A task that can do without what it prefers still runs on a model that lacks
 it: chapters with instructions are written without web search when no model

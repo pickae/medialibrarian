@@ -5,7 +5,9 @@ What is pinned: the roster file and the single-model settings both give
 models; a task leaves out a model without what it needs, puts first those
 with more of what it prefers, and then orders by its lean; the user's own
 order breaks every tie; a task or a model can be pinned in the file; a
-mistake in the file is said, naming where it is.
+mistake in the file is said, naming where it is. The task, not the model,
+says the effort it is asked at and the least window it fits in; a model's
+window is held against it only where the user gave it.
 """
 
 import os
@@ -134,6 +136,24 @@ models = ["small-local", "claude"]
         roster = _roster(tmp_path, text)
         assert "claude" not in _names(roster.ladder(llmroster.CHAPTERS))
         assert _names(roster.ladder(llmroster.COVER_SEARCH)) == ["claude"]
+
+    def test_a_task_s_effort_goes_with_every_model(self, tmp_path):
+        roster = _roster(tmp_path)
+        assert {llm.effort for llm in roster.ladder(llmroster.COMIC_CROP_REVIEW)} == {"low"}
+        assert {llm.effort for llm in roster.ladder(llmroster.SUBTITLE_OCR)} == {"none"}
+        # A task that names none leaves the model's own.
+        assert {llm.effort for llm in roster.ladder(llmroster.COVER_LOOK)} == {""}
+
+    def test_a_small_window_keeps_a_model_to_the_tasks_that_fit_it(self, tmp_path):
+        text = _ROSTER.replace('model = "gemma3-4b"', 'model = "gemma3-4b"\ncontext = 4096')
+        roster = _roster(tmp_path, text)
+        assert "small-local" in _names(roster.ladder(llmroster.SUBTITLE_OCR))
+        assert "small-local" not in _names(roster.ladder(llmroster.COVER_LOOK))
+        assert "small-local" not in _names(roster.ladder(llmroster.CHAPTERS))
+        alone = _roster(tmp_path, text.split("[models.claude]")[0].replace(
+            "[models.big-local]", "[models.big-local]\ncontext = 8000"))
+        assert alone.ladder(llmroster.COVER_LOOK) == []
+        assert "16000 tokens" in alone.why_none(llmroster.COVER_LOOK)
 
     def test_a_harness_lets_a_local_model_search(self, tmp_path, monkeypatch):
         monkeypatch.setattr(llmclient.llmharness, "installed",

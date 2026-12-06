@@ -316,3 +316,24 @@ def test_under_a_lane_whose_card_trims_no_card_page_is_measured(run, tmp_path,
     boxes = (sandbox.bin / "boxes").read_text().split()
     assert boxes and set(boxes) <= {"alpha.png", "alpha-margin.png",
                                     "scan.bmp"}
+
+
+def test_under_a_lane_a_decided_crop_is_the_cards_crop(run, tmp_path,
+                                                        sandbox):
+    """A page whose crop the calling run decided (imageCropBoxes) goes to
+    the card with that box as its crop, and its CPU call cuts the same box:
+    it is never trimmed or measured here, the card's own trim included."""
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    (tmp_path / "in" / "margin.jpg").write_text("margin.jpg")
+    boxes = tmp_path / "crops.json"
+    boxes.write_text(json.dumps({"margin.jpg": [900, 1400, 30, 40]}))
+    run("-c", imageGpuLane=str(lane), imageGpuTrim="1",
+        imageCropBoxes=str(boxes))
+    margin = _manifest(lane)["margin.avif"]
+    assert margin["crop"] == "900x1400+30+40" and "trim" not in margin
+    cpu = margin["cpu"]
+    assert cpu[cpu.index("-crop") + 1] == "900x1400+30+40"
+    boxes_measured = (sandbox.bin / "boxes")
+    assert not boxes_measured.exists() or "margin.jpg" not in \
+        boxes_measured.read_text().split()
