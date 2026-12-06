@@ -81,10 +81,18 @@ def ffmpeg_takes_args(binary: str, args: str) -> tuple:
     IGNORED. A build that applies half the tuning looks exactly like one that
     applies all of it, which is why this reads the encoder's complaints rather than
     comparing version numbers.
+
+    The frame is 10-bit, in the pixel format :func:`rules.pix_fmt_for` gives the
+    real encode, unless ``args`` names one: a build that only takes 10-bit input
+    (SVT-AV1-Essential's "-fast" builds) refuses an 8-bit frame outright, which
+    would pass it over for a limit no real encode runs into.
     """
+    words = args.split()
+    if "-pix_fmt" not in words:
+        words += ["-pix_fmt", rules.pix_fmt_for(args)]
     done = _run([binary, "-hide_banner", "-nostdin", "-loglevel", "warning",
                  "-f", "lavfi", "-i", "color=c=black:s=256x256:r=5:d=1"]
-                + args.split() + ["-frames:v", "1", "-f", "null", "-"],
+                + words + ["-frames:v", "1", "-f", "null", "-"],
                 capture=True)
     if done.returncode != 0:
         return False, (_first_stderr_line(done.stderr or b"")
