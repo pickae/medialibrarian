@@ -98,7 +98,7 @@ What a task looks at is the model's **traits**:
 | Trait | Meaning |
 | --- | --- |
 | `tools` | it calls functions (tool calling) |
-| `web` | it can search the web: Claude can, and any other model through an agent harness (`harness`) |
+| `web` | it can search the web: Claude can, and any other model through an agent harness (`harness`), which is given web search and fetch and no other tool - no shell, no files |
 | `vision` | it can be shown pictures |
 | `reasoning` | it thinks before it answers |
 | `images_out` | it makes pictures (no task asks for this yet) |

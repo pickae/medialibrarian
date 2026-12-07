@@ -1,6 +1,6 @@
 """Asking a model through an agent harness: a program that wraps the model in
-tools - web search and fetch, a shell - and runs the loop of looking things up
-that a bare chat server cannot.
+tools - web search and fetch, and no others (:data:`_OPENCODE_CONFIG`) - and
+runs the loop of looking things up that a bare chat server cannot.
 
 A local server behind the openai protocol only ever sees the transcript, so it
 cannot check how a speaker's name is spelled. The same model asked through a
@@ -184,14 +184,30 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
         shutil.rmtree(work, ignore_errors=True)
 
 
+# The tools a session has: the web's, and nothing else. A lookup is told all
+# it may use of the item - its name, metadata, the names of the folders it is
+# in, the files beside it - in the task file; given a shell, the model goes
+# looking on the machine instead, running find over the whole disk and
+# unpacking the very file it was told about, and a lookup that takes a minute
+# takes ten.
+_OPENCODE_CONFIG = {"$schema": "https://opencode.ai/config.json",
+                    "permission": {"*": "deny", "websearch": "allow",
+                                   "webfetch": "allow"}}
+
+
 def _opencode(work: str, model: str, timeout: float,
               title: str = SESSION_TITLE):
     """One ``opencode run`` in ``work``, as the finished process.
 
     ``--auto`` because a run with nobody to ask turns every permission request
-    down, and web fetch is one of them. The session is created archived and
+    down, and web fetch is one of them. It approves only what is not denied,
+    and ``work``'s own opencode.json (:data:`_OPENCODE_CONFIG`) denies every
+    tool but web search and fetch. The session is created archived and
     titled, so a run that dies before :func:`_forget` leaves one that is out
     of the way and can be told apart."""
+    with open(os.path.join(work, "opencode.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(_OPENCODE_CONFIG, handle)
     argv = ["opencode", "run", "--format", "json", "--archived",
             "--title", title, "--auto",
             "--file", os.path.join(work, "task.md")]
