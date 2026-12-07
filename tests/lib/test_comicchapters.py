@@ -224,12 +224,32 @@ class TestInputChapters:
             name: {"folder": folder} for name, folder in pairs}}
 
     def test_folders_that_run_together_are_chapters(self):
-        record = self._folders(("001", ""), ("002", "01 Salt"),
-                               ("003", "01 Salt"), ("004", "Omni/02 Rope"))
+        record = self._folders(("001", "01 Salt"), ("002", "01 Salt"),
+                               ("003", "02 Rope/scans"), ("004", "03"))
         assert comicchapters.input_chapters(
             record, ["001.avif", "002.avif", "003.avif", "004.avif"]) == [
-            ComicChapter(0, ""), ComicChapter(1, "Salt"),
-            ComicChapter(3, "Rope")]
+            ComicChapter(0, "Salt"), ComicChapter(2, "Rope"),
+            ComicChapter(3, "")]
+
+    def test_a_folder_the_whole_book_was_packed_in_is_not_a_chapter(self):
+        record = self._folders(("001", "Omnibus/01 Salt"),
+                               ("002", "Omnibus/02 Rope"))
+        assert comicchapters.input_chapters(record, ["001.avif", "002.avif"]) \
+            == [ComicChapter(0, "Salt"), ComicChapter(1, "Rope")]
+
+    @pytest.mark.parametrize("pairs", [
+        # Two pages loose at the root and one in a folder a scanner left.
+        (("a", ""), ("b", ""), ("c", "nested")),
+        # A cover loose beside the chapter folders.
+        (("001", ""), ("002", "01 Salt"), ("003", "02 Rope")),
+        # The same, inside the folder the book was packed in.
+        (("001", "Omni"), ("002", "Omni/01 Salt"), ("003", "Omni/02 Rope")),
+    ])
+    def test_a_page_beside_the_folders_means_they_are_not_chapters(self,
+                                                                    pairs):
+        record = self._folders(*pairs)
+        assert comicchapters.input_chapters(
+            record, [name + ".avif" for name, _folder in pairs]) == []
 
     def test_interleaved_folders_are_not(self):
         record = self._folders(("001", "a"), ("002", "b"), ("003", "a"))

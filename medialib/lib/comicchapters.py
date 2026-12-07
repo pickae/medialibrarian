@@ -269,12 +269,30 @@ def take_source(path: str) -> dict:
     return record if isinstance(record, dict) else {}
 
 
+def _chapter_folders(folders: list[str]) -> list[str] | None:
+    """Each page's chapter folder: the first folder below the one every page
+    shares (an ``Omnibus/`` the whole book was packed in) - or None when a
+    page sits in that shared folder itself. A book with a page or two loose
+    beside a folder is one book whose scanner left a folder behind, as many
+    archives in the wild are; a book whose every page is in a folder of its
+    chapter is laid out in chapters."""
+    split = [folder.split("/") if folder else [] for folder in folders]
+    shared = 0
+    while all(len(parts) > shared for parts in split) and \
+            len({parts[shared] for parts in split}) == 1:
+        shared += 1
+    if any(len(parts) <= shared for parts in split):
+        return None
+    return [parts[shared] for parts in split]
+
+
 def input_chapters(record: dict, page_names: Sequence[str]) -> list[ComicChapter]:
     """The chapters the book arrived with, on its pages as packaging has them
     (``page_names``, in reading order): its bookmarks, where it has two or
-    more; else its folders, where its pages sit in two or more and each
-    folder's pages run together - interleaved, they are not chapters. Empty
-    for a book that came with neither."""
+    more; else its folders, where every page sits in a folder of its chapter
+    (:func:`_chapter_folders`), there are two or more, and each folder's
+    pages run together - interleaved, they are not chapters. Empty for a
+    book that came with neither."""
     pages = record.get("pages") if isinstance(record, dict) else None
     if not isinstance(pages, dict) or not page_names:
         return []
@@ -284,8 +302,11 @@ def input_chapters(record: dict, page_names: Sequence[str]) -> list[ComicChapter
               if isinstance(entry, dict) and entry.get("bookmark")]
     if len(marked) >= 2:
         return marked
-    folders = [str(entry.get("folder", "")) if isinstance(entry, dict) else ""
-               for entry in entries]
+    folders = _chapter_folders([str(entry.get("folder", ""))
+                                if isinstance(entry, dict) else ""
+                                for entry in entries])
+    if folders is None:
+        return []
     starts: list[ComicChapter] = []
     seen: set[str] = set()
     for at, folder in enumerate(folders):
