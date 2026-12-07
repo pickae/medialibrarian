@@ -33,7 +33,14 @@ server for a model, it looks whether the server holds it already
 (:func:`loaded_models`); one it did not, the run made it load
 (:func:`note_request`). The run unloads those again as it ends
 (:func:`eject_loaded`), where the server still holds them: a server that
-switches models never lets an idle one go by itself. A run that finishes
+switches models never lets an idle one go by itself. Work of the run that
+needs the GPU - whisper - unloads them before then (:func:`unload_noted`),
+wherever in the run it is: a command run inside another, or a worker, finds
+the outer run's notes too. A server the run started itself that cannot unload
+a model - vLLM, llama.cpp's server, any that cannot say what it holds - is
+stopped instead, and stays down until the run next asks for it, when it is
+started again. A model the run found loaded, and a server the run found
+running, are never its to unload or stop. A run that finishes
 unloads them from the process that owns it, so a command run inside another
 leaves the outer run its models; an interrupted one from wherever it ends,
 since the whole run is stopping. The worker processes of a run note
@@ -65,7 +72,8 @@ from medialib.lib import runcontext, settings
 
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
            "held_for_run", "OWNER_VARIABLE", "loaded_models", "unload",
-           "note_request", "share_noted", "eject_loaded", "unload_noted"]
+           "note_request", "share_noted", "eject_loaded", "unload_noted",
+           "stop_started"]
 
 # The process that holds the run's servers (:func:`held_for_run`), by its pid,
 # handed to the workers and the commands it starts.
@@ -152,6 +160,21 @@ def _owner() -> int:
     return pid if pid > 0 and pid != os.getpid() and _alive(pid) else 0
 
 
+def _end(process: subprocess.Popen | None) -> None:
+    """``process``, a server started here, and its process group stopped:
+    asked first, killed after :data:`_STOP_GRACE` seconds."""
+    if process is None or process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=_STOP_GRACE)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+    except OSError:
+        pass
+
+
 class Server:
     """One model server: its address, and how to start it where it is not
     running - see the module."""
@@ -169,6 +192,9 @@ class Server:
         self._timer: threading.Timer | None = None
         self._answered = False
         self._misses = 0
+        # Held for the whole run by :func:`held_for_run`: that use is not a
+        # request in flight.
+        self._held = False
 
     @property
     def started_here(self) -> bool:
@@ -181,6 +207,8 @@ class Server:
         :meth:`release`. In a worker of a run that holds its servers, only
         whether it answers, waiting for the run to bring it back - until
         ``until``, a time.monotonic() reading, where that comes sooner."""
+        # Asked for again: a server stopped to free the GPU may come back.
+        _unpark(self.url)
         owner = _owner()
         if owner:
             return self._await(owner, until)
@@ -227,7 +255,7 @@ class Server:
         row otherwise. A server found running that went away is started here
         as one would be that was never running."""
         with self._lock:
-            if answering(self.url):
+            if answering(self.url) or _parked(self.url):
                 self._misses = 0
                 return
             self._misses += 1
@@ -267,6 +295,7 @@ class Server:
         os.close(handle)
         with _started_lock:
             _started.append(self)
+        _note_started(self.url, self._process.pid)
         return self._wait(log)
 
     def _wait(self, log: Callable[[str], None]) -> bool:
@@ -291,16 +320,11 @@ class Server:
     def _stop(self) -> None:
         process, self._process = self._process, None
         self._answered = False
-        if process is None or process.poll() is not None:
-            return
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.wait(timeout=_STOP_GRACE)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-        except OSError:
-            pass
+        _end(process)
+
+    def _busy(self) -> bool:
+        """Whether a request of this process is using the server now."""
+        return self._users > (1 if self._held else 0)
 
     def stop(self) -> None:
         """A server started here stopped now; one found running is left."""
@@ -337,6 +361,8 @@ def held_for_run(servers: Iterable[Server], log: Callable[[str], None],
         return
     unique = list({id(server): server for server in servers}.values())
     answered = [server for server in unique if server.acquire(log)]
+    for server in answered:
+        server._held = True
     had = runcontext.get(OWNER_VARIABLE, None)
     runcontext.settle(OWNER_VARIABLE, str(os.getpid()))
     done = threading.Event()
@@ -361,6 +387,7 @@ def held_for_run(servers: Iterable[Server], log: Callable[[str], None],
         for server in unique:
             with server._lock:
                 server._users = 0
+                server._held = False
             server.stop()
 
 
@@ -484,12 +511,19 @@ def unload(url: str, model: str) -> bool:
     return False
 
 
-def _shared_file() -> str:
+def _run_file(what: str) -> str:
+    """The file every process of the run shares about ``what``, named after
+    the run's abort flag; "" before the run has one."""
     flag = runcontext.abort_flag()
     if not flag:
         return ""
     digest = hashlib.sha1(flag.encode("utf-8")).hexdigest()[:16]
-    return os.path.join(tempfile.gettempdir(), "medialib-models." + digest)
+    return os.path.join(tempfile.gettempdir(),
+                        "medialib-%s.%s" % (what, digest))
+
+
+def _shared_file() -> str:
+    return _run_file("models")
 
 
 def note_request(url: str, model: str) -> None:
@@ -563,13 +597,167 @@ def _claim_shared() -> set[tuple[str, str]]:
     return pairs
 
 
+# --- the servers a run started, stopped for the GPU ------------------------------
+
+# The servers stopped to free the GPU, by address: not started again until the
+# run asks for them. Every process of the run sees them as files named after
+# its abort flag; a process without one keeps them here.
+_parked_here: set[str] = set()
+
+
+def _parked_marker(url: str) -> str:
+    prefix = _run_file("parked")
+    if not prefix:
+        return ""
+    return prefix + "." + hashlib.sha1(
+        root(url).encode("utf-8")).hexdigest()[:12]
+
+
+def _park(url: str) -> None:
+    with _loaded_lock:
+        _parked_here.add(root(url))
+    marker = _parked_marker(url)
+    if marker:
+        with contextlib.suppress(OSError), open(marker, "w", encoding="utf-8"):
+            pass
+
+
+def _unpark(url: str) -> None:
+    with _loaded_lock:
+        _parked_here.discard(root(url))
+    marker = _parked_marker(url)
+    if marker:
+        with contextlib.suppress(OSError):
+            os.remove(marker)
+
+
+def _parked(url: str) -> bool:
+    """Whether the server at ``url`` was stopped to free the GPU and the run
+    has not asked for it since."""
+    with _loaded_lock:
+        if root(url) in _parked_here:
+            return True
+    marker = _parked_marker(url)
+    return bool(marker) and os.path.exists(marker)
+
+
+def _note_started(url: str, pid: int) -> None:
+    """A server this process started, by its address and its process group,
+    named for the run's other processes."""
+    path = _run_file("servers")
+    if not path:
+        return
+    with contextlib.suppress(OSError), \
+            open(path, "a", encoding="utf-8") as handle:
+        handle.write("%s\t%d\n" % (root(url), pid))
+
+
+def _started_elsewhere(mine: set[int]) -> dict[str, int]:
+    """The live servers another process of the run started, as their
+    process group by address; ``mine`` are this process's own."""
+    path = _run_file("servers")
+    found: dict[str, int] = {}
+    if not path:
+        return found
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        base, _tab, figure = line.partition("\t")
+        try:
+            pid = int(figure)
+        except ValueError:
+            continue
+        if base and pid > 0 and pid not in mine and _alive(pid):
+            found[base] = pid
+    return found
+
+
+def _cannot_unload(base: str) -> bool:
+    """Whether the server at ``base`` answers but cannot say what it holds,
+    so cannot be asked to let a model go."""
+    return loaded_models(base) is None and answering(base)
+
+
+def _say_stopped(log: Callable[[str], None] | None, base: str,
+                 why: str) -> None:
+    if log is not None:
+        log("Stopping the model server for %s%s: it cannot unload its model; "
+            "it is started again when next asked for"
+            % (base, why and ", " + why))
+
+
+def stop_started(log: Callable[[str], None] | None = None,
+                 why: str = "") -> list[tuple[str, str]]:
+    """Every server this run started that cannot unload a model, stopped now
+    for work that needs the GPU it sits on - see the module. One a request of
+    this process is using is left; a server the run found running is never
+    stopped. It stays down until the run asks for it again
+    (:meth:`Server.acquire`). The addresses stopped come back, each with ""."""
+    with _started_lock:
+        here = list(_started)
+    mine: set[int] = set()
+    done: list[tuple[str, str]] = []
+    for server in here:
+        process = server._process
+        if process is None or process.poll() is not None:
+            continue
+        mine.add(process.pid)
+        base = root(server.url)
+        if not _cannot_unload(base):
+            continue
+        with server._lock:
+            if server._busy() or server._process is not process:
+                continue
+            _park(base)
+            _end(process)
+        _say_stopped(log, base, why)
+        done.append((base, ""))
+    for base, pid in sorted(_started_elsewhere(mine).items()):
+        if not _cannot_unload(base):
+            continue
+        _park(base)
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            _unpark(base)
+            continue
+        _say_stopped(log, base, why)
+        done.append((base, ""))
+    return done
+
+
+def _forget_started() -> None:
+    """The files naming the run's servers and the ones it stopped, removed:
+    the run is over."""
+    path = _run_file("servers")
+    if not path:
+        return
+    with contextlib.suppress(OSError):
+        os.remove(path)
+    prefix = os.path.basename(_run_file("parked")) + "."
+    directory = os.path.dirname(path)
+    with contextlib.suppress(OSError):
+        for name in os.listdir(directory):
+            if name.startswith(prefix):
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(directory, name))
+
+
 def unload_noted(log: Callable[[str], None] | None = None,
                  why: str = "") -> list[tuple[str, str]]:
     """Every model this run made a server load, unloaded now where the server
-    still holds it - for work that needs the GPU the model sits on. The notes
-    are kept: a model asked for again later is loaded again, and the run's end
-    still unloads it. ``why`` is said after each line. The pairs whose unload
-    the server took come back."""
+    still holds it - for work that needs the GPU the model sits on. That is
+    also what the run around this process noted - a command run inside
+    another, or a worker, finds the outer run's models in the file named after
+    its abort flag - but never a model the run found loaded. A server the run
+    started that cannot unload is stopped instead (:func:`stop_started`). The
+    notes are kept: a model asked for again later is loaded again, and the
+    run's end still unloads it. ``why`` is said after each line. The pairs
+    whose unload the server took come back, and each server stopped with
+    ""."""
     with _loaded_lock:
         pairs = set(_loaded_here)
     shared = _shared_file()
@@ -587,7 +775,7 @@ def unload_noted(log: Callable[[str], None] | None = None,
             log("Unloading %s from %s%s%s"
                 % (model, base, why and ", " + why,
                    "" if took else ": the server refused"))
-    return done
+    return done + stop_started(log, why)
 
 
 def eject_loaded(log: Callable[[str], None] | None = None,
@@ -617,10 +805,12 @@ def _eject_at_exit() -> None:
 
     if runcontext.interrupted():
         eject_loaded(say, "this interrupted run")
+        _forget_started()
         return
     owner = runcontext.get("ABORT_FLAG_OWNER")
     if not owner or owner == str(os.getpid()):
         eject_loaded(say)
+        _forget_started()
 
 
 atexit.register(stop_all)

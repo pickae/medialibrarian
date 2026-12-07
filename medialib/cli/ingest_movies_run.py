@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -3093,14 +3092,7 @@ def _wait_for_vram(need_mib: int,
                    seconds: float = _UNLOAD_SETTLE_SECONDS) -> bool:
     """Wait, up to ``seconds``, until the card has ``need_mib`` MiB free:
     whether it does, or cannot say."""
-    deadline = time.monotonic() + seconds
-    while True:
-        free = gputurn.free_vram_mib()
-        if free is None or free >= need_mib:
-            return True
-        if time.monotonic() >= deadline or safety.abort_requested():
-            return False
-        time.sleep(gputurn.POLL_SECONDS)
+    return gputurn.wait_for_vram(need_mib, seconds, safety.abort_requested)
 
 
 def _gpu_claim(state, kind: str, need_mib: int | None):

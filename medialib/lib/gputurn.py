@@ -69,6 +69,20 @@ def free_vram_mib() -> int | None:
         return None
 
 
+def wait_for_vram(need_mib: int, seconds: float,
+                  aborted: Callable[[], bool] | None = None) -> bool:
+    """Wait, up to ``seconds``, until the card has ``need_mib`` MiB free:
+    whether it does, or cannot say."""
+    deadline = time.monotonic() + seconds
+    while True:
+        free = free_vram_mib()
+        if free is None or free >= need_mib:
+            return True
+        if time.monotonic() >= deadline or aborted is not None and aborted():
+            return False
+        time.sleep(POLL_SECONDS)
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)

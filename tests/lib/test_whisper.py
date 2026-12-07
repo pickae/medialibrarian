@@ -360,9 +360,56 @@ class TestSettlement:
             w, logs, "8", nvidia=_nvidia_stdout("1198"),
             install=("nvidia-smi",))
         assert answer["device"] == "cpu"
+        assert "WARNING: only 1198 MiB of the GPU is free, too little for " \
+            "whisper (the smallest model needs 1199 MiB), falling back to " \
+            "the CPU" in logs
+        assert _tools(calls) == ["nvidia-smi", "nvidia-smi"]
+
+    def test_a_card_with_room_that_runs_nothing_blames_its_libraries(self, w):
+        logs = []
+        answer, _ = self._run(
+            w, logs, "8", nvidia=_nvidia_stdout("40000"),
+            ffmpeg="0 0 0 0 0 0", pipx="1 1 1 1 1 1",
+            install=("nvidia-smi", "ffmpeg", "pipx"))
+        assert answer["device"] == "cpu"
         assert "WARNING: the GPU cannot run whisper at all (missing CUDA " \
             "libraries?), falling back to the CPU" in logs
-        assert _tools(calls) == ["nvidia-smi", "nvidia-smi"]
+
+    def test_the_run_s_models_are_unloaded_before_the_card_is_measured(
+            self, w, monkeypatch):
+        from medialib.lib import gputurn, modelserver
+        order = []
+        monkeypatch.setattr(
+            modelserver, "unload_noted",
+            lambda log, why: order.append(("unload", why))
+            or [("http://localhost:8080", "big")])
+        monkeypatch.setattr(gputurn, "wait_for_vram",
+                            lambda need, seconds: order.append(("wait", need)))
+        logs = []
+        self._run(w, logs, "8", nvidia=_nvidia_stdout("1198"),
+                  install=("nvidia-smi",))
+        assert order == [
+            ("unload", "so whisper has the GPU"),
+            ("wait", whisper._narrowest_mib(whisper.WHISPER_GPU_MODELS[0]))]
+
+    def test_nothing_unloaded_is_nothing_waited_for(self, w, monkeypatch):
+        from medialib.lib import gputurn, modelserver
+        waited = []
+        monkeypatch.setattr(modelserver, "unload_noted",
+                            lambda log, why: [])
+        monkeypatch.setattr(gputurn, "wait_for_vram",
+                            lambda need, seconds: waited.append(need))
+        self._run(w, [], "8", nvidia=_nvidia_stdout("1198"),
+                  install=("nvidia-smi",))
+        assert waited == []
+
+    def test_a_host_with_no_gpu_unloads_nothing(self, w, monkeypatch):
+        from medialib.lib import modelserver
+        asked = []
+        monkeypatch.setattr(modelserver, "unload_noted",
+                            lambda *a, **k: asked.append(a) or [])
+        self._run(w, [], "8")
+        assert asked == []
 
     def test_a_memory_query_that_prints_nothing_is_zero(self, w):
         logs = []
