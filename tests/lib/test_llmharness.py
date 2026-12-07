@@ -31,6 +31,7 @@ if [ "$1" = session ]; then
   exit "${STUB_DELETE_STATUS:-0}"
 fi
 echo "run $*" >> "$log"
+args="$*"
 
 while [ $# -gt 0 ]; do
   [ "$1" = --file ] && cp "$2" "$STUB_LOG.task"
@@ -46,6 +47,9 @@ case "$STUB_MODE" in
   full) echo '{"type":"step_start","sessionID":"ses_1"}'
     echo '{"type":"error","sessionID":"ses_1","error":{"type":"provider.rate-limit","message":"inference request queue is full","status":429}}'
     exit 1;;
+  novariant) case "$args" in *"#"*)
+      echo '{"type":"error","sessionID":"ses_0","error":{"type":"provider.no-route","message":"Variant unavailable for ninfer/qwen: none"}}'
+      exit 1;; esac;;
   broken) echo '{"type":"step_start","sessionID":"ses_1"}'
     echo '{"type":"error","sessionID":"ses_1","error":{"type":"tool","message":"the tool broke"}}'
     exit 1;;
@@ -81,9 +85,14 @@ def opencode(tmp_path, monkeypatch):
     return Stub()
 
 
-def _ask(timeout=20):
-    return llmharness.ask(llmharness.Harness.OPENCODE, "ninfer/qwen", "SYSTEM",
-                          "PROMPT", timeout)
+def _ask(timeout=20, model="ninfer/qwen", effort=""):
+    return llmharness.ask(llmharness.Harness.OPENCODE, model, "SYSTEM",
+                          "PROMPT", timeout, effort=effort)
+
+
+def _model_asked(line):
+    argv = line.split()
+    return argv[argv.index("--model") + 1]
 
 
 class TestAsking:
@@ -148,6 +157,43 @@ class TestAsking:
         assert "Could not delete" in capsys.readouterr().err
 
 
+class TestEffort:
+    """The task's effort reaches the model as the harness's variant of it."""
+
+    def test_the_effort_is_the_models_variant(self, opencode):
+        _ask(effort="high")
+        assert _model_asked(opencode.lines()[0]) == "ninfer/qwen#high"
+
+    def test_no_effort_asks_the_model_as_it_is(self, opencode):
+        _ask()
+        assert _model_asked(opencode.lines()[0]) == "ninfer/qwen"
+
+    def test_a_variant_the_user_named_is_kept(self, opencode):
+        _ask(model="ninfer/qwen#fast", effort="high")
+        assert _model_asked(opencode.lines()[0]) == "ninfer/qwen#fast"
+
+    def test_a_missing_variant_is_asked_at_the_default_and_said_once(
+            self, opencode, monkeypatch, capsys):
+        monkeypatch.setenv("STUB_MODE", "novariant")
+        monkeypatch.setattr(llmharness, "_MISSING", set())
+        assert _ask(effort="none") == '{"chapters": []}'
+        assert _ask(effort="none") == '{"chapters": []}'
+        runs = [line for line in opencode.lines() if line.startswith("run ")]
+        assert [_model_asked(run) for run in runs] == [
+            "ninfer/qwen#none", "ninfer/qwen"] * 2
+        said = capsys.readouterr().err
+        assert said.count("no 'none' variant") == 1
+        assert '"variants": {"none": {"reasoningEffort": "none"}}' in said
+        # The failed session is cleared away like any other.
+        assert "delete ses_0" in opencode.lines()
+
+    def test_a_missing_variant_with_no_effort_asked_is_an_error(
+            self, opencode, monkeypatch):
+        monkeypatch.setenv("STUB_MODE", "novariant")
+        with pytest.raises(llmharness.HarnessError, match="Variant unavailable"):
+            _ask(model="ninfer/qwen#none")
+
+
 class TestTheSetting:
     def test_names_are_parsed_in_order(self):
         assert llmharness.parse(" OpenCode, ,opencode") == (llmharness.Harness.OPENCODE,)
@@ -177,6 +223,21 @@ class TestThroughTheModel:
         assert following.harness is llmharness.Harness.OPENCODE
         assert following.ask("s", "p") == '{"chapters": []}'
         assert "through opencode" in following.describe()
+
+    def test_the_tasks_effort_is_sent_and_said(self, opencode):
+        llm = self._llm().following("check the names online").at_effort("low")
+        llm.ask("s", "p")
+        assert _model_asked(opencode.lines()[0]) == "ninfer/qwen#low"
+        assert "reasoning at low effort" in llm.describe()
+        assert "asking ninfer/qwen#low" in llm.describe()
+
+    def test_a_variant_in_the_setting_is_said_instead_of_the_effort(self, opencode):
+        llm = llmclient.from_environment({
+            "llmUrl": "http://localhost:8080/v1",
+            "llmHarness": "opencode",
+            "llmHarnessModel": "ninfer/qwen#fast"}).following("check")
+        assert "reasoning at" not in llm.describe()
+        assert "asking ninfer/qwen#fast" in llm.describe()
 
     def test_without_instructions_the_server_is_asked_alone(self, opencode):
         assert self._llm().following("  ").harness is None

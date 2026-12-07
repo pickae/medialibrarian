@@ -9,6 +9,13 @@ harness can. Which harnesses a user has is the setting
 first; the model the harness asks is :data:`MODEL_VARIABLE`, named as that
 harness names models.
 
+How hard the model thinks is the task's, not the harness's: a request asked
+at an effort names it as the model's variant, ``provider/model#high`` in
+opencode (:func:`model_at`). Opencode gives a model that reasons the variants
+``low``, ``medium`` and ``high``; any other effort is a variant the user
+defines under the model in their own ``opencode.json``, and until they do the
+request is asked at the model's default and the run says so, once.
+
 Every request is one throwaway session. A harness keeps its sessions where its
 own interface lists them, so each one is removed again the moment its answer
 is read - and made hidden when it starts, for the case that the run is killed
@@ -37,7 +44,7 @@ from medialib import commands
 from medialib.lib import errorlog, runlog
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
-           "HarnessUnavailable", "parse", "installed", "ask"]
+           "HarnessUnavailable", "parse", "installed", "model_at", "ask"]
 
 HARNESS_VARIABLE = "llmHarness"
 MODEL_VARIABLE = "llmHarnessModel"
@@ -67,6 +74,10 @@ class HarnessError(Exception):
 class HarnessUnavailable(HarnessError):
     """The model's server refused the session: nothing listens there, or its
     queue is full."""
+
+
+class _VariantUnavailable(HarnessError):
+    """The harness has no variant of the model by the name it was asked for."""
 
 
 class Harness(enum.Enum):
@@ -104,11 +115,45 @@ def installed(harnesses: tuple[Harness, ...]) -> Harness | None:
     return next((each for each in harnesses if shutil.which(each.program)), None)
 
 
+def model_at(model: str, effort: str) -> str:
+    """``model`` as the harness is asked for it at ``effort``: its variant of
+    that name. ``model`` itself where there is no effort, no model to have a
+    variant of, or the model already names a variant - the user's pick."""
+    if not effort or not model or "#" in model:
+        return model
+    return "%s#%s" % (model, effort)
+
+
+# The variants found missing, so each is said once a run.
+_MISSING: set[tuple[str, str]] = set()
+
+
 def ask(harness: Harness, model: str, system: str, prompt: str,
-        timeout: float, title: str = SESSION_TITLE) -> str:
-    """The text ``harness`` answers to ``system`` and ``prompt`` with ``model``,
-    in a session called ``title`` that is gone again when this returns.
+        timeout: float, title: str = SESSION_TITLE, effort: str = "") -> str:
+    """The text ``harness`` answers to ``system`` and ``prompt`` with ``model``
+    reasoning at ``effort`` (:func:`model_at`), in a session called ``title``
+    that is gone again when this returns. Where the harness has no such
+    variant, it is asked again at the model's default, and that is said.
     HarnessError when it cannot be run, fails, or says nothing."""
+    asked = model_at(model, effort)
+    try:
+        return _ask(harness, asked, system, prompt, timeout, title)
+    except _VariantUnavailable:
+        if asked == model:
+            raise
+    if (model, effort) not in _MISSING:
+        _MISSING.add((model, effort))
+        runlog.warn(
+            "%s has no %r variant of %s, so it was asked at the model's own "
+            "default effort, not %s. To send %s, define the variant under that "
+            "model in opencode.json: \"variants\": {\"%s\": "
+            "{\"reasoningEffort\": \"%s\"}}" % (
+                harness.program, effort, model, effort, effort, effort, effort))
+    return _ask(harness, model, system, prompt, timeout, title)
+
+
+def _ask(harness: Harness, model: str, system: str, prompt: str,
+         timeout: float, title: str) -> str:
     work = tempfile.mkdtemp(prefix="llmharness.")
     session = ""
     try:
@@ -178,6 +223,10 @@ _UNAVAILABLE = re.compile(r"ECONNREFUSED|connection refused|queue is full"
                           r"|rate[-_ ]limit|server_overloaded", re.IGNORECASE)
 
 
+# What a session ends on when the model has no variant by the name asked.
+_NO_VARIANT = re.compile(r"variant unavailable", re.IGNORECASE)
+
+
 def _session_error(event: dict):
     """The error a session's event carries: its own, or the message's."""
     if event.get("type") == "error":
@@ -201,6 +250,8 @@ def _raise_session_error(output: bytes) -> None:
         return
     text = json.dumps(found, ensure_ascii=False)
     status = found.get("status") if isinstance(found, dict) else None
+    if _NO_VARIANT.search(text):
+        raise _VariantUnavailable("opencode: %s" % text[:300])
     kind = HarnessUnavailable if status == 429 or _UNAVAILABLE.search(text) \
         else HarnessError
     raise kind("opencode: %s" % text[:300])
