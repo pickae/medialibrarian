@@ -835,7 +835,9 @@ class Run:
         # Every model step below shares one time limit, so a slow or failing
         # model holds the book up for that long at most and never costs it:
         # what is not found by then is left out, and the book is written.
-        with llmclient.time_limit(llmroster.item_seconds()):
+        # And all of them share one reading of what the book is.
+        with llmclient.time_limit(llmroster.item_seconds()), \
+                onlinecover.one_subject_per_book():
             return self._finish(scan, input_path, output_path, fmt, label,
                                 scratch, concat_list, joined, produced)
 

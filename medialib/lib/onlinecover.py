@@ -36,6 +36,8 @@ cover is worse than none, because nobody goes looking for a cover that is there.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import html
 import json
 import os
@@ -43,7 +45,7 @@ import re
 import subprocess
 import threading
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -76,6 +78,7 @@ __all__ = [
     "book_cover",
     "book_subject",
     "enabled",
+    "one_subject_per_book",
     "is_series_art",
     "providers_for",
     "probable_content",
@@ -1100,12 +1103,64 @@ def book_cover(input_path: str, tracks: Sequence[str], seconds: float,
     return _search(subject, dest_base, search)
 
 
+# The subjects worked out inside one_subject_per_book, by book folder and run
+# folder; None outside it. A dict shared by threads, so behind a lock.
+_remembered: dict[tuple[str, str], Subject] | None = None
+_remembered_depth = 0
+_remembered_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def one_subject_per_book() -> Iterator[None]:
+    """Inside the block, :func:`book_subject` works a book out once and gives
+    every later caller a copy of that answer.
+
+    The steps that finish a book - its chapter names, its cover, its tags -
+    each want to know what the book is, and working it out may ask a model.
+    Wrapped around them, the model is asked once per book."""
+    global _remembered, _remembered_depth
+    with _remembered_lock:
+        if _remembered is None:
+            _remembered = {}
+        _remembered_depth += 1
+    try:
+        yield
+    finally:
+        with _remembered_lock:
+            _remembered_depth -= 1
+            if not _remembered_depth:
+                _remembered = None
+
+
 def book_subject(input_path: str, tracks: Sequence[str], seconds: float,
                  stereo: bool = False,
                  probe: Callable[[str], dict] | None = None, *,
                  meter_file: str = "",
                  classifiers: Sequence[Any] | None = None,
                  root: str = "") -> Subject:
+    """What the book joined from ``input_path`` is looked for as - see
+    :func:`_book_subject` - worked out once per book inside
+    :func:`one_subject_per_book`."""
+    key = (os.path.normpath(input_path), root)
+    with _remembered_lock:
+        found = _remembered.get(key) if _remembered is not None else None
+    if found is not None:
+        return copy.deepcopy(found)
+    subject = _book_subject(input_path, tracks, seconds, stereo, probe,
+                            meter_file=meter_file, classifiers=classifiers,
+                            root=root)
+    with _remembered_lock:
+        if _remembered is not None:
+            _remembered[key] = copy.deepcopy(subject)
+    return subject
+
+
+def _book_subject(input_path: str, tracks: Sequence[str], seconds: float,
+                  stereo: bool = False,
+                  probe: Callable[[str], dict] | None = None, *,
+                  meter_file: str = "",
+                  classifiers: Sequence[Any] | None = None,
+                  root: str = "") -> Subject:
     """What the book joined from ``input_path`` is looked for as: its folder's
     name, the first track's tags (read by ``probe``, ffprobe unless given),
     the folder above as a possible author. When content classification by a

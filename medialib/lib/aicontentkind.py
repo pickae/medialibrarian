@@ -11,9 +11,14 @@ tags such as ``genre: Hörspiel`` or ``artist`` / ``album``.
 When enabled (:data:`SWITCH_VARIABLE`, ``contentKindLlm``) and a model is
 available for :data:`llmroster.AUDIO_CONTENT` (no special traits required,
 leaning light), the model is shown the folder path and file names, sampled
-track tags, duration, and channel count, and answers strictly in JSON with one
+track tags, duration, and stereo image (:mod:`medialib.lib.stereoimage`:
+whether the two channels really differ, which tells a full-cast drama from one
+narrator), and answers strictly in JSON with one
 of :data:`onlinecover.CONTENTS` (``podcast``, ``drama``, ``audiobook``,
-``music``, ``classical``, ``other``) and a confidence level. On ``other``, low
+``music``, ``classical``, ``other``) and a confidence level. An
+``audiobook`` answer for a recording in wide stereo is taken as ``drama``:
+a narrator reads in the middle, and the model is apt to go by what a
+publisher is known for over what it hears about. On ``other``, low
 confidence, invalid JSON, a model error, the switch being off, or no model
 being available, this returns
 ``None`` so the caller falls back cleanly to :func:`onlinecover.probable_content`.
@@ -36,6 +41,7 @@ from medialib.lib import (
     onlinecover,
     runlog,
     settings,
+    stereoimage,
 )
 
 __all__ = [
@@ -87,10 +93,23 @@ known by its composer, work and performers - soloist, conductor, orchestra.
 does not clearly fit the kinds above (or when you cannot tell).
 
 Judge from all clues together: parent folder names, folder/file names, track \
-tags (genre, album, artist, comment, publisher), running time, and channel \
-count. Do not assume length or stereo alone decides the category. A wrong \
-classification sends the search to the wrong catalogues, so report "low" \
-confidence or "other" when you are unsure.
+tags (genre, album, artist, comment, publisher), running time, and the stereo \
+image.
+
+The stereo image weighs heavily between "drama" and "audiobook". An audio \
+drama is produced in real stereo: voices panned left and right, sound effects \
+and music, so its channels clearly differ ("wide stereo"). An audiobook is one \
+narrator in the middle, so it is mono or "dual mono" (left = right), at most \
+"narrow stereo". Wide stereo on spoken word with no clear sign of a single \
+narrator means "drama"; mono or dual mono means "audiobook" rather than \
+"drama". The stereo image says little about podcasts and music.
+
+Shops split audio dramas into numbered tracks named "Kapitel", "Chapter", \
+"Teil" or "Track" just like audiobooks, so such file names alone do not make \
+a recording an audiobook. A tag naming several speakers points to a drama.
+
+A wrong classification sends the search to the wrong catalogues, so report \
+"low" confidence or "other" when you are unsure.
 
 Answer with JSON only, in this exact form:
 {"content": "podcast|drama|audiobook|music|classical|other", \
@@ -184,10 +203,15 @@ def prompt(name: str, *, folder_path: str = "",
            heuristic: tuple[str, str] | None = None,
            list_folder: bool = True,
            probe: Callable[[str], dict] = onlinecover.probe_tags,
-           folders: Sequence[str] | None = None) -> str:
+           folders: Sequence[str] | None = None,
+           measure: Callable[[Sequence[str]],
+                             stereoimage.StereoImage | None] | None = None
+           ) -> str:
     """What the model is told about the recording to classify it.
     ``folders`` are the folders below the one the run was given, down to
-    ``folder_path``'s own; None says only the few it sits in."""
+    ``folder_path``'s own; None says only the few it sits in. ``measure``
+    reads the stereo image of ``tracks``, :func:`stereoimage.measure` unless
+    given; ``stereo`` is what is said when it cannot."""
     folder_lines: list[str] = []
     if folder_path:
         norm = os.path.normpath(folder_path)
@@ -222,10 +246,15 @@ def prompt(name: str, *, folder_path: str = "",
         folder_lines.append("(no folder path given)")
 
     duration = formatting.fmt_clock(seconds) if seconds > 0 else "unknown"
-    channels = "stereo (2 or more channels)" if stereo else "mono (or unknown)"
+    image = (measure or stereoimage.measure)(tracks) if tracks else None
+    if image is not None:
+        channels = "Stereo image: %s" % image.describe()
+    else:
+        channels = "Channels: %s" % ("stereo (2 or more channels)" if stereo
+                                     else "mono (or unknown)")
     meta_lines = [
         "Running time: %s" % duration,
-        "Channels: %s" % channels,
+        channels,
     ]
     if heuristic is not None:
         h_content, h_why = heuristic
@@ -277,8 +306,10 @@ def classify(name: str, *, folder_path: str = "",
              list_folder: bool = True,
              classifiers: Sequence[llmclient.Llm] | None = None,
              meter_file: str = "",
-             probe: Callable[[str], dict] = onlinecover.probe_tags,
-             folders: Sequence[str] | None = None
+              probe: Callable[[str], dict] = onlinecover.probe_tags,
+             folders: Sequence[str] | None = None,
+             measure: Callable[[Sequence[str]],
+                               stereoimage.StereoImage | None] | None = None
              ) -> tuple[str, str] | None:
     """Classify the recording via :data:`llmroster.AUDIO_CONTENT`, returning
     ``(content, why)`` when confident about any kind but ``other``, or
@@ -293,10 +324,11 @@ def classify(name: str, *, folder_path: str = "",
         if not classifiers:
             _detail("    No model asked for content kind: %s" % why_none)
             return None
+    image = (measure or stereoimage.measure)(tracks) if tracks else None
     request = prompt(
         name, folder_path=folder_path, tracks=tracks, seconds=seconds,
         stereo=stereo, heuristic=heuristic, list_folder=list_folder,
-        probe=probe, folders=folders)
+        probe=probe, folders=folders, measure=lambda _tracks: image)
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     answer = ""
     used = ""
@@ -334,6 +366,14 @@ def classify(name: str, *, folder_path: str = "",
              "falling back to the length heuristic"
              % (model_label, verdict.confidence, detail))
         return None
+    if verdict.content == "audiobook" and image is not None \
+            and image.kind == "wide stereo":
+        # A narrator reads in the middle; a model that knows the publisher
+        # for its audiobooks says audiobook over a drama's panned voices.
+        _log("    Content kind from %s is audiobook (%s confidence%s), but its "
+             "channels clearly differ, as a produced drama's do: drama"
+             % (model_label, verdict.confidence, detail))
+        return "drama", "a wide stereo image, over the model's audiobook"
     _log("    Content kind from %s: %s (%s confidence%s)"
          % (model_label, verdict.content, verdict.confidence, detail))
     reason = "the model: %s" % verdict.why if verdict.why else "the model"
