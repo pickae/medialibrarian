@@ -232,6 +232,23 @@ class TestTheSources:
         assert roster.models[0].key == "from-the-environment"
 
 
+class TestTheRunsOwnServers:
+    def test_a_model_the_roster_starts_itself_names_its_server(
+            self, tmp_path, monkeypatch):
+        (tmp_path / "models.toml").write_text(
+            '[models.a]\nurl = "http://localhost:1/v1"\nserve = "start-a"\n'
+            '[models.b]\nurl = "http://localhost:2/v1"\n', encoding="utf-8")
+        monkeypatch.setenv("llmUrl", "http://localhost:3/v1")
+        monkeypatch.setenv("llmModel", "m")
+        monkeypatch.setenv("llmServe", "start-c")
+        assert llmroster.own_servers() == ["http://localhost:1/v1",
+                                           "http://localhost:3/v1"]
+
+    def test_a_roster_that_cannot_be_read_owns_none(self, tmp_path):
+        (tmp_path / "models.toml").write_text("not toml", encoding="utf-8")
+        assert llmroster.own_servers() == []
+
+
 class TestAskingForOne:
     def test_require_refuses_and_says_why(self, capsys):
         assert llmroster.require("x", llmroster.COVER_SEARCH) is None

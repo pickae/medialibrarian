@@ -209,8 +209,10 @@ class TestWhisperTurn:
 
     def _unloads(self, monkeypatch):
         asked = []
+        monkeypatch.setattr(run_module.llmroster, "own_servers",
+                            lambda: ["http://own"])
         monkeypatch.setattr(run_module.modelserver, "unload_noted",
-                            lambda log, why: asked.append(why) or [])
+                            lambda log, why, own=(): asked.append((why, own)) or [])
         return asked
 
     def test_alone_on_the_card_it_unloads_the_run_s_model(self, monkeypatch,
@@ -219,7 +221,7 @@ class TestWhisperTurn:
         state = self._state(tmp_path, self.GPU_PLAN)
         with run_module._whisper_turn(state):
             pass
-        assert asked == ["so whisper has the GPU"]
+        assert asked == [("so whisper has the GPU", ["http://own"])]
 
     def test_beside_a_language_model_claim_it_leaves_the_model(
             self, monkeypatch, tmp_path):
@@ -240,7 +242,7 @@ class TestWhisperTurn:
     def test_after_an_unload_it_waits_for_the_memory(self, monkeypatch,
                                                      tmp_path):
         monkeypatch.setattr(run_module.modelserver, "unload_noted",
-                            lambda log, why: [("http://x", "big")])
+                            lambda log, why, own=(): [("http://x", "big")])
         frees = iter([100, 200, 999999])
         monkeypatch.setattr(run_module.gputurn, "free_vram_mib",
                             lambda: next(frees))
@@ -259,7 +261,7 @@ class TestWhisperTurn:
         monkeypatch.setattr(run_module.gputurn, "POLL_SECONDS", 0)
         state = self._state(tmp_path, self.GPU_PLAN)
         assert run_module._room_for_whisper(state) is True
-        assert asked == ["so whisper has the GPU"]
+        assert asked == [("so whisper has the GPU", ["http://own"])]
 
     def test_out_of_memory_with_no_room_in_time_says_so(self, monkeypatch,
                                                         tmp_path):

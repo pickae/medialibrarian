@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -61,6 +60,7 @@ from medialib.lib import (
     imdbdata,
     keepparts,
     languages,
+    llmroster,
     modelmeter,
     modelserver,
     pendingedits,
@@ -3065,7 +3065,8 @@ def _whisper_turn(state):
     with _gpu_claim(state, "whisper", need):
         gate = getattr(state, "gpu_gate", None)
         if need and gate is not None and not gate.others_active("whisper"):
-            if modelserver.unload_noted(log, "so whisper has the GPU"):
+            if modelserver.unload_noted(log, "so whisper has the GPU",
+                                        llmroster.own_servers()):
                 _wait_for_vram(need)
         yield
 
@@ -3085,7 +3086,8 @@ def _room_for_whisper(state) -> bool:
     need = whisper_lib.job_vram_mib(state.whisper)
     gate = getattr(state, "gpu_gate", None)
     if gate is None or not gate.others_active("whisper"):
-        modelserver.unload_noted(log, "so whisper has the GPU")
+        modelserver.unload_noted(log, "so whisper has the GPU",
+                                 llmroster.own_servers())
     return _wait_for_vram(need, _OUT_OF_MEMORY_WAIT_SECONDS)
 
 
@@ -3093,14 +3095,7 @@ def _wait_for_vram(need_mib: int,
                    seconds: float = _UNLOAD_SETTLE_SECONDS) -> bool:
     """Wait, up to ``seconds``, until the card has ``need_mib`` MiB free:
     whether it does, or cannot say."""
-    deadline = time.monotonic() + seconds
-    while True:
-        free = gputurn.free_vram_mib()
-        if free is None or free >= need_mib:
-            return True
-        if time.monotonic() >= deadline or safety.abort_requested():
-            return False
-        time.sleep(gputurn.POLL_SECONDS)
+    return gputurn.wait_for_vram(need_mib, seconds, safety.abort_requested)
 
 
 def _gpu_claim(state, kind: str, need_mib: int | None):

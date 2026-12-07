@@ -461,6 +461,19 @@ def load(environ=None) -> Roster:
     return roster
 
 
+def own_servers(environ=None) -> list[str]:
+    """The addresses of the servers the roster starts itself when they are
+    down (a model with a serve command): the run's own, whose idle model the
+    run may unload for its own work on the GPU
+    (:func:`modelserver.unload_noted`). [] where the roster cannot be read."""
+    try:
+        models = load(environ).models
+    except llmclient.LlmError:
+        return []
+    return list(dict.fromkeys(llm.url for llm in models
+                              if llm.api == "openai" and llm.serve))
+
+
 # The setting for how long one item's model steps may take together.
 ITEM_SECONDS_VARIABLE = "llmItemSeconds"
 

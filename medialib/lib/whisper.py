@@ -277,6 +277,32 @@ def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int) -> tuple:
     return (0, 0)
 
 
+# How long whisper waits for the card to show the memory a model it had
+# unloaded gave back.
+UNLOAD_SETTLE_SECONDS = 30
+
+
+def _narrowest_mib(row: tuple) -> int:
+    """The free VRAM in MiB the narrowest run of a :data:`WHISPER_GPU_MODELS`
+    row needs, as :func:`settle_gpu_plan` counts its share of the card."""
+    _, _, fixed, per_slot = row
+    need = fixed + WHISPER_BATCH_MIN_SLOTS * per_slot
+    return -(-need * 100 // WHISPER_VRAM_SHARE)
+
+
+def _room_on_the_card(log) -> None:
+    """Before whisper measures the card: the models this run made a local
+    server load, and the one the run's own server holds idle, unloaded
+    (:func:`modelserver.unload_noted`), and the memory they gave back waited
+    for - a model left on the card would send whisper to the CPU."""
+    from medialib.lib import gputurn, llmroster, modelserver
+
+    if modelserver.unload_noted(log, "so whisper has the GPU",
+                                llmroster.own_servers()):
+        gputurn.wait_for_vram(_narrowest_mib(WHISPER_GPU_MODELS[0]),
+                              UNLOAD_SETTLE_SECONDS)
+
+
 def init_whisper_model(cores: str, ram_root: str, log) -> dict:
     """Settle the transcription device, compute type, models and plan.
 
@@ -307,6 +333,7 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
     listing = _nvidia_smi(["-L"])
     gpu_present = any(line.startswith("GPU") for line in listing.splitlines())
     if gpu_present:
+        _room_on_the_card(log)
         # First line of the memory query, with a 0 default for a query that
         # printed nothing.
         query = _nvidia_smi(
@@ -316,11 +343,13 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
         free_vram = free_vram if free_vram else "0"
         log("GPU found with {} MiB free, looking for the best whisper model "
             "it can run ...".format(free_vram))
+        fits = False
         for row in WHISPER_GPU_MODELS:
             candidate, candidate_multi, fixed, per_slot = row
             plan_jobs, plan_slots = settle_gpu_plan(free_vram, fixed, per_slot)
             if not plan_jobs:
                 continue
+            fits = True
             if whisper_works("cuda", "float16", candidate, ram_root, threads) == 0:
                 device = "cuda"
                 compute_type = "float16"
@@ -344,7 +373,11 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
                 break
             log("WARNING: the GPU cannot run whisper on {}, trying a smaller "
                 "model".format(candidate))
-        if device != "cuda":
+        if device != "cuda" and not fits:
+            log("WARNING: only {} MiB of the GPU is free, too little for "
+                "whisper (the smallest model needs {} MiB), falling back to "
+                "the CPU".format(free_vram, _narrowest_mib(WHISPER_GPU_MODELS[-1])))
+        elif device != "cuda":
             log("WARNING: the GPU cannot run whisper at all (missing CUDA "
                 "libraries?), falling back to the CPU")
 

@@ -330,6 +330,7 @@ class _Holder:
         self.kind = kind
         self.held: set = set()
         self.unloaded: list = []
+        self.running = 0
         holder = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -347,6 +348,15 @@ class _Holder:
                 if kind == "switcher" and self.path == "/health":
                     current = next(iter(holder.held), None)
                     return self._send(200, {"status": "ok", "current": current})
+                if kind == "switcher" and self.path == "/metrics":
+                    payload = ("# HELP ninfer_requests_running\n"
+                               "ninfer_requests_running %d\n"
+                               % holder.running).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return None
                 if kind == "ollama" and self.path == "/api/ps":
                     return self._send(200, {"models": [
                         {"name": name, "model": name} for name in holder.held]})
@@ -379,6 +389,57 @@ def holder(request):
     made = _Holder(request.param)
     yield made
     made.close()
+
+
+# The real one, before the suite's fixture stands it in with nothing.
+_idle_on = modelserver._idle_on
+
+
+class TestTheRunsOwnServer:
+    """Whisper unloads the model the run's own server holds idle, whoever
+    loaded it: the switcher loads it again for the next request."""
+
+    @pytest.fixture()
+    def switcher(self, monkeypatch):
+        monkeypatch.setattr(modelserver, "_idle_on", _idle_on)
+        made = _Holder("switcher")
+        yield made
+        made.close()
+
+    def test_an_idle_model_it_found_loaded_is_unloaded(self, switcher):
+        switcher.held.add("big")
+        said = []
+        done = modelserver.unload_noted(said.append, "so whisper has the GPU",
+                                        [switcher.url])
+        assert done == [(modelserver.root(switcher.url), "big")]
+        assert switcher.unloaded == ["big"]
+        assert said and said[0].endswith(", so whisper has the GPU")
+
+    def test_one_answering_a_request_is_left(self, switcher):
+        switcher.held.add("big")
+        switcher.running = 1
+        assert modelserver.unload_noted(own=[switcher.url]) == []
+        assert switcher.unloaded == []
+
+    def test_a_server_that_is_not_the_run_s_own_is_left(self, switcher):
+        switcher.held.add("big")
+        assert modelserver.unload_noted() == []
+        assert switcher.unloaded == []
+
+    def test_a_server_holding_nothing_is_not_asked(self, switcher):
+        assert modelserver.unload_noted(own=[switcher.url]) == []
+        assert switcher.unloaded == []
+
+    def test_a_server_that_cannot_say_whether_it_is_busy_is_left(
+            self, monkeypatch):
+        monkeypatch.setattr(modelserver, "_idle_on", _idle_on)
+        made = _Holder("ollama")
+        try:
+            made.held.add("big")
+            assert modelserver.unload_noted(own=[made.url]) == []
+            assert made.unloaded == []
+        finally:
+            made.close()
 
 
 class TestWhatARunLoaded:
