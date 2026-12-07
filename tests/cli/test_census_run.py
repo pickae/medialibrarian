@@ -11,6 +11,7 @@ import os
 import pytest
 
 from medialib.cli import census_run
+from medialib.lib import contentcensus, runcontext
 
 pytestmark = pytest.mark.fs
 
@@ -215,6 +216,39 @@ class TestCollectFiles:
         assert totals == [2, 1]
         assert starts == [0, 2]
         assert len(files) == 3
+
+
+class TestLibraryRows:
+    """A PDF's row takes its page count from the probe the classifier already
+    ran, handed along with the file - for a book, through the pool."""
+
+    def test_a_text_pdf_and_a_comic_pdf_both_get_their_page_count(
+            self, tmp_path, monkeypatch):
+        library = tmp_path / "Library"
+        _tree(library, "text.pdf", "comic.pdf")
+        text, comic = str(library / "text.pdf"), str(library / "comic.pdf")
+        verdicts = {text: ("books", "12 0 0"), comic: ("comics", "3 3 300")}
+        monkeypatch.setattr(contentcensus, "census_classify", verdicts.get)
+        runcontext.settle("CENSUS_HAVE_POPPLER", "1")
+        for name in ("CENSUS_HAVE_PDFTOTEXT", "CENSUS_HAVE_EBOOK_CONVERT"):
+            runcontext.forget(name)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        out = tmp_path / "out"
+        out.mkdir()
+        files = [comic, text]
+        run = census_run.Run(
+            [str(library)], ["Library"], [0], [str(out)], files, [2], [0],
+            [str(library)], str(scratch), ",", "csv", 1, False, 2)
+
+        run.library(0, str(scratch), str(tmp_path / "reports"),
+                    str(tmp_path / "skipped"))
+
+        assert not (tmp_path / "skipped").exists()
+        book = (out / "booksLibrary.csv").read_text().splitlines()[1]
+        assert book.split(",")[2] == "12"
+        page = (out / "comicsLibrary.csv").read_text().splitlines()[1]
+        assert page.split(",")[2] == "3"
 
 
 class TestBuildCubes:
