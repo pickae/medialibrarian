@@ -39,7 +39,7 @@ from medialib.lib import (
 )
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "says_nothing", "numbered",
-           "prompt", "titles", "renamed", "book_titles"]
+           "prompt", "titles", "renamed", "ask_searching", "book_titles"]
 
 # Whether the model is asked at all: on unless set to off.
 SWITCH_VARIABLE = "contentsSearchLlm"
@@ -177,6 +177,39 @@ def renamed(chapter_lines: Sequence[str], names: Sequence[str]) -> list[str]:
     return lines
 
 
+def ask_searching(searchers: Sequence[llmclient.Llm], purpose: str,
+                  system: str, request: str, *, meter_file: str = "",
+                  failed: str = "    No answer from %s: %s") -> str:
+    """The first answer to ``request`` from those of ``searchers`` that can
+    search the web (:meth:`llmclient.Llm.searching`), best first - "" when
+    none can or none answered. A model that fails is said with ``failed``
+    (its name, the error) and the next is asked. What was asked is said and,
+    with ``meter_file``, recorded there for the run, under ``purpose``.
+
+    The book's table of contents here and a comic's (aicomicchapters) are
+    both this one question put to a searching model; only what they ask and
+    how they read the answer differ."""
+    tally, spans = modelmeter.Tally(), modelmeter.Spans()
+    answer = ""
+    try:
+        for llm in searchers:
+            searcher = llm.searching(purpose)
+            if searcher is None:
+                continue
+            try:
+                with spans.timing():
+                    answer = searcher.ask(system, request, tally)
+                break
+            except llmclient.LlmError as error:
+                _log(failed % (llm.name, error))
+    finally:
+        if tally.requests:
+            _log("    " + modelmeter.rate_line(purpose, spans.seconds, tally))
+        if meter_file:
+            modelmeter.record(meter_file, spans, tally)
+    return answer
+
+
 def book_titles(input_path: str, output_name: str,
                 chapter_lines: Sequence[str], tracks: Sequence[str],
                 joined: str, *, subject: onlinecover.Subject | None = None,
@@ -214,24 +247,9 @@ def book_titles(input_path: str, output_name: str,
                                            probe)
     request = prompt(input_path, output_name, tracks, subject, rows, seconds,
                      probe)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(SYSTEM, request, tally)
-                break
-            except llmclient.LlmError as error:
-                _log("    No chapter names from %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    answer = ask_searching(searchers, PURPOSE, SYSTEM, request,
+                           meter_file=meter_file,
+                           failed="    No chapter names from %s: %s")
     if not answer:
         return list(chapter_lines)
     names, why = titles(answer, len(rows))

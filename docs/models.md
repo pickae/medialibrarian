@@ -30,7 +30,8 @@ confident answer (`read-library`), classifying e-book images as book content
 versus advertising (`ingest-books -d`), an advisory likely cause and next step
 for unexplained errors left in a run's error log (`error-triage`, controlled
 by `errorTriageLlm`), checking whether a small comic page has real content
-worth keeping (`convert-comics`), or whether a borderline PDF is a comic book
+worth keeping (`convert-comics`), where a long comic's books or chapters start
+and what they are called (`convert-comics`), or whether a borderline PDF is a comic book
 (`convert-comics`, `content-census`). Each of those is a **task**, and each
 task picks from the
 models you have, by what it needs and what it would rather have.
@@ -154,6 +155,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `comic-page-check` | vision | - | light |
 | `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light |
 | `comic-pdf-judge` | vision | - | light |
+| `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light |
+| `comic-contents` (what a long comic collects, researched to settle its chapters and titles) | web | reasoning | balanced |
 | `book-tags` | web | reasoning | balanced |
 | `audio-content` | - | - | light |
 | `film-year` | web | reasoning | balanced |
@@ -189,9 +192,9 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads` |
+| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions` |
 
 Chapters stay at none because thinking made them slower and their titles
 worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
@@ -236,6 +239,7 @@ items share what the model has to work out first. Each has a
 | `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
+| `comic-chapters` | a long comic's pages, in reading order (`convert-comics -A`) | `comicChapterBatch` | 8 |
 | `commentary-names` | commentary tracks named from their opening introductions | `commentaryNamesBatch` | 4 |
 | `bonus-category` | a film's unmatched extras (`ingest-movies -A`) | `bonusCategoryBatch` | 30 |
 | `subtitle-ads` | subtitles to spot advert cues in | `subtitleAdsBatch` | 8 |

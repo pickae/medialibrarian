@@ -11,7 +11,7 @@ hold one large image per page — into a tree of `.cbz` archives of AVIF pages.
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`) or borderline PDFs (`comicPdfLlm=off`) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; their web research, `comicContentsLlm=off`) |
 
 ## Default behavior
 
@@ -23,6 +23,7 @@ With no options, a run:
 - **drops blank pages** (what the trim ends with deciding, so `-k` keeps them in with it); when a vision model is configured, small pages under 40 KiB are judged by the model instead of the 10 KiB size-only rule ([below](#empty-page-check))
 - **repackages a book of mostly starved pages** instead of re-encoding it ([below](#starved-scans))
 - inspects every PDF and skips one that is not a scanned comic ([below](#pdfs))
+- under `-A`, finds the books or chapters of a book over 100 pages and writes them into its `.cbz` ([below](#chapters-of-long-books))
 
 ## How a book is converted
 
@@ -159,6 +160,60 @@ Under `-A`, when a vision model is configured and `comicCropReviewLlm` is on
 - A page the model cannot be asked about, or does not answer for, keeps the
   trim's own crop. Pages with dark corners are never touched: their edge is part
   of the picture.
+
+## Chapters of long books
+
+A book of more than 100 pages (`comicChapterMinPages`) is often several books
+in one file - an omnibus, a collected edition, an anthology - or one long
+graphic novel. Under `-A` its chapters are found and written into its `.cbz`,
+in two steps:
+
+1. **Read.** Every page is shown, small, to a vision model (the
+   `comic-chapters` task, `comicChapterLlm`), a batch at a time
+   (`comicChapterBatch`): does the page start a new book (a cover, the title
+   page of a separate story), a chapter, or neither - and what title is
+   printed on it.
+2. **Research.** The starts it read, sure or not, with their titles and how
+   many pages each runs, go to a model that can search the web (the
+   `comic-contents` task, `comicContentsLlm`), together with what is known of
+   the book: its file name, the folders it is in, the comics beside it, the
+   metadata in its `ComicInfo.xml` (series, issue, volume, writer, publisher,
+   year, summary) and the name it is written out under - as the audio
+   commands tell their own web lookups about a book.
+   It finds out what the file collects and answers with the starts that are
+   real and their published titles. It can only choose among the pages it
+   was given: a start can be wrongly kept or dropped, but never put on a page
+   nobody looked at.
+
+Without a model that can search, or without a usable answer, the read step's
+own sure starts are written. When the book holds several books, only those
+are kept, not every chapter of each. A start within 4 pages of the one before
+counts as the same start (a cover, then the title page behind it). A book
+where any page got no answer, or where fewer than two chapters are found, is
+packaged without chapters.
+
+The chapters are written in the ways `comicChapterStyle` lists, both by
+default:
+
+- `comicinfo` - a `ComicInfo.xml` at the root of the archive whose page
+  **bookmarks** are the chapters, as ComicRack-style readers show them.
+- `folders` - the pages put into one folder per chapter inside the archive
+  (`01 <title>/`, `02 <title>/`), which readers that list an archive's folders
+  show as chapters.
+
+The pages keep the numbers they were given across the whole book either way,
+so a reader that reads neither still shows them in order, whether it sorts by
+full path or by file name alone. Reader support for both is patchy: some read
+only one of them, and some ignore folders inside an archive entirely.
+
+**A book that arrives with chapters keeps them**, with or without `-A` and
+however long it is, and no model is asked about it. Its own chapters are
+read before its pages are flattened: the bookmarks in its `ComicInfo.xml`
+where it has two or more, else its folders, where its pages sit in two or
+more and each folder's pages run together (pages interleaved across folders
+are not chapters). So a `.cbz` this command wrote, converted again, comes
+out with the same chapters. The rest of its `ComicInfo.xml` is not carried
+into the output; only what the research is told of it is used.
 
 ## Keeping everything (`-k`)
 
