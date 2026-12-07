@@ -209,9 +209,11 @@ only one of them, and some ignore folders inside an archive entirely.
 **A book that arrives with chapters keeps them**, with or without `-A` and
 however long it is, and no model is asked about it. Its own chapters are
 read before its pages are flattened: the bookmarks in its `ComicInfo.xml`
-where it has two or more, else its folders, where its pages sit in two or
-more and each folder's pages run together (pages interleaved across folders
-are not chapters). So a `.cbz` this command wrote, converted again, comes
+where it has two or more, else its folders, where every page sits in one of
+two or more folders (inside the one folder the whole book may be packed in)
+and each folder's pages run together. A page loose beside the folders, or
+pages interleaved across them, mean the folders are not chapters: many
+archives carry a folder a scanner left behind. So a `.cbz` this command wrote, converted again, comes
 out with the same chapters. The rest of its `ComicInfo.xml` is not carried
 into the output; only what the research is told of it is used.
 
