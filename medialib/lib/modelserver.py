@@ -33,10 +33,11 @@ server for a model, it looks whether the server holds it already
 (:func:`loaded_models`); one it did not, the run made it load
 (:func:`note_request`). The run unloads those again as it ends
 (:func:`eject_loaded`), where the server still holds them: a server that
-switches models never lets an idle one go by itself. Work of the run's own
-that needs the GPU - whisper - also unloads the model a server the run's
-settings start themselves holds idle, whoever loaded it: that server is the
-run's own, and loads the model again for the next request. A run that finishes
+switches models never lets an idle one go by itself. Work of the run that
+needs the GPU - whisper - unloads them before then (:func:`unload_noted`),
+wherever in the run it is: a command run inside another, or a worker, finds
+the outer run's notes too. A model the run found loaded is never its to
+unload. A run that finishes
 unloads them from the process that owns it, so a command run inside another
 leaves the outer run its models; an interrupted one from wherever it ends,
 since the whole run is stopping. The worker processes of a run note
@@ -566,55 +567,21 @@ def _claim_shared() -> set[tuple[str, str]]:
     return pairs
 
 
-def _requests_running(base: str) -> int | None:
-    """How many requests the ninfer switcher at ``base`` is answering now, from
-    its /metrics; None where it cannot say."""
-    try:
-        with urllib.request.urlopen(base + "/metrics",
-                                    timeout=_PROBE_TIMEOUT) as reply:
-            text = reply.read().decode("utf-8", "replace")
-    except OSError:
-        return None
-    for line in text.splitlines():
-        name, _, figure = line.partition(" ")
-        if name == "ninfer_requests_running":
-            try:
-                return int(float(figure))
-            except ValueError:
-                return None
-    return None
-
-
-def _idle_on(url: str) -> set[tuple[str, str]]:
-    """The model the ninfer switcher at ``url`` holds with no request running
-    on it, as (address, model) pairs: none where it holds nothing, is busy,
-    cannot say, or is not a switcher."""
-    base = root(url)
-    held = loaded_models(base)
-    if not held or _kinds.get(base) != "switcher" \
-            or _requests_running(base) != 0:
-        return set()
-    return {(base, model) for model in held}
-
-
 def unload_noted(log: Callable[[str], None] | None = None,
-                 why: str = "",
-                 own: Iterable[str] = ()) -> list[tuple[str, str]]:
+                 why: str = "") -> list[tuple[str, str]]:
     """Every model this run made a server load, unloaded now where the server
-    still holds it - for work that needs the GPU the model sits on. The notes
-    are kept: a model asked for again later is loaded again, and the run's end
-    still unloads it. ``own`` are the addresses of the servers the run's
-    settings start themselves when they are down: the run's own, so the model
-    one of them holds idle goes too, whoever loaded it - the switcher loads it
-    again for the next request. ``why`` is said after each line. The pairs
-    whose unload the server took come back."""
+    still holds it - for work that needs the GPU the model sits on. That is
+    also what the run around this process noted - a command run inside
+    another, or a worker, finds the outer run's models in the file named after
+    its abort flag - but never a model the run found loaded. The notes are
+    kept: a model asked for again later is loaded again, and the run's end
+    still unloads it. ``why`` is said after each line. The pairs whose unload
+    the server took come back."""
     with _loaded_lock:
         pairs = set(_loaded_here)
     shared = _shared_file()
     if shared:
         pairs |= _read_pairs(shared)
-    for url in own:
-        pairs |= _idle_on(url)
     done = []
     for base, model in sorted(pairs):
         held = loaded_models(base)

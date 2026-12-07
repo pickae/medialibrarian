@@ -60,7 +60,6 @@ from medialib.lib import (
     imdbdata,
     keepparts,
     languages,
-    llmroster,
     modelmeter,
     modelserver,
     pendingedits,
@@ -3065,8 +3064,7 @@ def _whisper_turn(state):
     with _gpu_claim(state, "whisper", need):
         gate = getattr(state, "gpu_gate", None)
         if need and gate is not None and not gate.others_active("whisper"):
-            if modelserver.unload_noted(log, "so whisper has the GPU",
-                                        llmroster.own_servers()):
+            if modelserver.unload_noted(log, "so whisper has the GPU"):
                 _wait_for_vram(need)
         yield
 
@@ -3086,8 +3084,7 @@ def _room_for_whisper(state) -> bool:
     need = whisper_lib.job_vram_mib(state.whisper)
     gate = getattr(state, "gpu_gate", None)
     if gate is None or not gate.others_active("whisper"):
-        modelserver.unload_noted(log, "so whisper has the GPU",
-                                 llmroster.own_servers())
+        modelserver.unload_noted(log, "so whisper has the GPU")
     return _wait_for_vram(need, _OUT_OF_MEMORY_WAIT_SECONDS)
 
 

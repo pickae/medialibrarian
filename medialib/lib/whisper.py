@@ -291,14 +291,15 @@ def _narrowest_mib(row: tuple) -> int:
 
 
 def _room_on_the_card(log) -> None:
-    """Before whisper measures the card: the models this run made a local
-    server load, and the one the run's own server holds idle, unloaded
+    """Before whisper measures the card: the models this run - or the run
+    around it - made a local server load, unloaded
     (:func:`modelserver.unload_noted`), and the memory they gave back waited
-    for - a model left on the card would send whisper to the CPU."""
-    from medialib.lib import gputurn, llmroster, modelserver
+    for - a model of the run's left on the card would send whisper to the
+    CPU. A model the run found loaded is left, and whisper makes do with
+    what remains."""
+    from medialib.lib import gputurn, modelserver
 
-    if modelserver.unload_noted(log, "so whisper has the GPU",
-                                llmroster.own_servers()):
+    if modelserver.unload_noted(log, "so whisper has the GPU"):
         gputurn.wait_for_vram(_narrowest_mib(WHISPER_GPU_MODELS[0]),
                               UNLOAD_SETTLE_SECONDS)
 

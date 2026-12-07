@@ -391,57 +391,6 @@ def holder(request):
     made.close()
 
 
-# The real one, before the suite's fixture stands it in with nothing.
-_idle_on = modelserver._idle_on
-
-
-class TestTheRunsOwnServer:
-    """Whisper unloads the model the run's own server holds idle, whoever
-    loaded it: the switcher loads it again for the next request."""
-
-    @pytest.fixture()
-    def switcher(self, monkeypatch):
-        monkeypatch.setattr(modelserver, "_idle_on", _idle_on)
-        made = _Holder("switcher")
-        yield made
-        made.close()
-
-    def test_an_idle_model_it_found_loaded_is_unloaded(self, switcher):
-        switcher.held.add("big")
-        said = []
-        done = modelserver.unload_noted(said.append, "so whisper has the GPU",
-                                        [switcher.url])
-        assert done == [(modelserver.root(switcher.url), "big")]
-        assert switcher.unloaded == ["big"]
-        assert said and said[0].endswith(", so whisper has the GPU")
-
-    def test_one_answering_a_request_is_left(self, switcher):
-        switcher.held.add("big")
-        switcher.running = 1
-        assert modelserver.unload_noted(own=[switcher.url]) == []
-        assert switcher.unloaded == []
-
-    def test_a_server_that_is_not_the_run_s_own_is_left(self, switcher):
-        switcher.held.add("big")
-        assert modelserver.unload_noted() == []
-        assert switcher.unloaded == []
-
-    def test_a_server_holding_nothing_is_not_asked(self, switcher):
-        assert modelserver.unload_noted(own=[switcher.url]) == []
-        assert switcher.unloaded == []
-
-    def test_a_server_that_cannot_say_whether_it_is_busy_is_left(
-            self, monkeypatch):
-        monkeypatch.setattr(modelserver, "_idle_on", _idle_on)
-        made = _Holder("ollama")
-        try:
-            made.held.add("big")
-            assert modelserver.unload_noted(own=[made.url]) == []
-            assert made.unloaded == []
-        finally:
-            made.close()
-
-
 class TestWhatARunLoaded:
     def test_a_model_the_server_did_not_hold_is_unloaded_after_an_interrupt(
             self, holder):
@@ -486,6 +435,36 @@ class TestWhatARunLoaded:
         _note_request(holder.url, "big")
         assert modelserver.unload_noted() == []
         assert holder.unloaded == []
+
+    def test_unloading_mid_run_leaves_an_idle_model_the_run_never_asked_for(
+            self, holder):
+        """Another program's model is not the run's to unload, however idle
+        it sits and whatever server holds it."""
+        holder.held.add("theirs")
+        said: list = []
+        assert modelserver.unload_noted(said.append) == []
+        assert holder.unloaded == []
+        assert said == []
+
+    def test_a_command_inside_another_run_unloads_the_outer_run_s_models(
+            self, holder, tmp_path, monkeypatch):
+        """The outer run loads a model, then runs a command whose whisper
+        needs the GPU: the inner command unloads the outer run's model."""
+        from medialib.lib import runcontext, safety
+        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
+            monkeypatch.delenv(name, raising=False)
+        safety.init_abort_flag(str(tmp_path / "abortRequested"))
+        _note_request(holder.url, "big")
+        holder.held.add("big")
+        # The inner command: the outer run's flag, a process of its own.
+        modelserver._loaded_here.clear()
+        runcontext.settle("ABORT_FLAG_OWNER", str(os.getpid() + 99999))
+        assert safety.init_abort_flag() == str(tmp_path / "abortRequested")
+        assert modelserver.unload_noted() == [
+            (modelserver.root(holder.url), "big")]
+        assert holder.unloaded == ["big"]
+        # The outer run's end still unloads it once asked for again.
+        assert os.path.exists(modelserver._shared_file())
 
     def test_unloading_mid_run_reads_the_workers_notes_and_leaves_them(
             self, holder, tmp_path):

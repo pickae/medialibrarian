@@ -306,8 +306,6 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # No case asks a real model server on this machine what it holds, nor
     # leaves a model noted for the suite's own exit to unload from it.
     monkeypatch.setattr(modelserver, "note_request", lambda url, model: None)
-    # Nor unloads the model a real server holds idle for whisper's sake.
-    monkeypatch.setattr(modelserver, "_idle_on", lambda url: set())
     monkeypatch.setattr(modelserver, "_looked", set())
     monkeypatch.setattr(modelserver, "_loaded_here", set())
     monkeypatch.setattr(modelserver, "_unshared", set())
