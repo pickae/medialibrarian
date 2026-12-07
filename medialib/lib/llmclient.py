@@ -347,13 +347,17 @@ class Llm:
         text = "%s at %s (%s protocol, %s)" % (
             self.model or "the model listed", where, self.api,
             "local" if self.local else "hosted")
-        if self.effort:
+        # Through a harness the effort goes as the model's variant, which a
+        # model that already names one does not take.
+        asked = llmharness.model_at(self.harness_model, self.effort) \
+            if self.harness else ""
+        if self.effort and (not self.harness or asked != self.harness_model):
             text += ", reasoning at %s effort" % self.effort
         if self.search:
             text += ", with web search"
         if self.harness:
             text += ", through %s asking %s, with web search" % (
-                self.harness.program, self.harness_model)
+                self.harness.program, asked)
         return text
 
     def following(self, instructions: str) -> Llm:
@@ -670,7 +674,8 @@ class Llm:
             try:
                 return llmharness.ask(
                     self.harness, self.harness_model, system, prompt,
-                    _request_seconds(), llmharness.session_title(self.purpose)), None, None
+                    _request_seconds(), llmharness.session_title(self.purpose),
+                    self.effort), None, None
             except llmharness.HarnessUnavailable as error:
                 raise _UnavailableError(str(error)) from error
             except llmharness.HarnessError as error:

@@ -556,7 +556,15 @@ SETTINGS: tuple[Setting, ...] = (
             "models - for opencode `provider/model`, as `opencode models` "
             "lists them, e.g. `ninfer/qwen3.8-27b`. Required with "
             "`llmHarness`: the harness's own default can be a hosted "
-            "model, and the transcript would be sent to it", _AI_CHAPTERS),
+            "model, and the transcript would be sent to it. A task's "
+            "reasoning effort is asked for as the model's variant, "
+            "`provider/model#high`: opencode has `low`, `medium` and `high` "
+            "for a model that reasons, and any other effort the model "
+            "declares (`none`, say) needs a variant of that name under the "
+            "model in your `opencode.json` - `\"variants\": {\"none\": "
+            "{\"reasoningEffort\": \"none\"}}`; until then it is asked at "
+            "its default, and the run warns. A variant named here is always "
+            "the one asked", _AI_CHAPTERS),
     Setting("llmTraits", "What the model is, where finding out gets it wrong: "
             "a comma list of `tools`, `vision`, `reasoning`, `images_out`, `moe`, "
             "`cheap`, each with `-` in front for one it lacks, and `params=`, "

@@ -83,7 +83,10 @@ harness: with `llmHarness=opencode` and `llmHarnessModel` naming
 the model as `opencode models` lists it, `-P` requests go to that model through
 opencode, which can fetch web pages. Each request is a throwaway session,
 deleted once its answer is read, so opencode's own session list stays yours.
-Opencode runs with its permissions auto-approved for these requests.
+Opencode runs with its permissions auto-approved for these requests. The
+effort goes to opencode as the model's variant (`provider/model#high`); see
+`llmHarnessModel` in the [settings](../settings.md) for an effort opencode
+does not define by itself.
 
 A transcript does not say who is speaking, so the model works speakers out from
 what they say: introductions, names, how they address each other.
