@@ -4,7 +4,10 @@ medialib.lib.onlinecover.
 
 What is pinned:
 - prompt construction includes folder path/name, files, sampled tags, duration,
-  channel count, and fallback heuristic;
+  the measured stereo image (or the channel count without one), and fallback
+  heuristic;
+- one_subject_per_book: the model is asked once per book however many steps
+  want to know what it is, and each gets its own copy of the answer;
 - strict JSON parsing & enum validation over onlinecover.CONTENTS and
   confidence levels;
 - integration into onlinecover.book_subject, onlinecover.track_subject, and
@@ -28,6 +31,7 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     onlinecover,
+    stereoimage,
 )
 from medialib.lib.onlinecover import CoverSearch, Row
 
@@ -83,6 +87,13 @@ def _tags(path):
 def _on(monkeypatch):
     monkeypatch.setenv(aicontentkind.SWITCH_VARIABLE, "on")
     monkeypatch.setenv(onlinecover.SWITCH_VARIABLE, "on")
+
+
+@pytest.fixture(autouse=True)
+def _unmeasured(monkeypatch):
+    """The tracks here are a few bytes, not audio: no stereo image is read
+    off them unless a case hands one in."""
+    monkeypatch.setattr(stereoimage, "measure", lambda _tracks: None)
 
 
 class TestTaskAndSwitch:
@@ -151,6 +162,32 @@ class TestPrompt:
         assert "Unrelated File.opus" not in text
         assert "stereo" in text
         assert "Running time: 1:30:00" in text
+
+    @pytest.mark.parametrize("image, said", [
+        (stereoimage.StereoImage(2, -12.0, 6),
+         "Stereo image: wide stereo - the two channels clearly differ "
+         "(side 12 dB below mid, median of 6 windows of 15 s)"),
+        (stereoimage.StereoImage(2, float("-inf"), 6),
+         "Stereo image: dual mono"),
+        (stereoimage.StereoImage(1), "Stereo image: mono (one channel)"),
+    ])
+    def test_prompt_states_the_measured_stereo_image(self, tmp_path, image,
+                                                     said):
+        folder = _book(tmp_path)
+        measured = []
+        text = aicontentkind.prompt(
+            folder.name, folder_path=str(folder), tracks=_tracks(folder),
+            seconds=70 * 60, stereo=True, probe=_tags,
+            measure=lambda tracks: measured.append(tracks) or image)
+        assert said in text
+        assert "Channels:" not in text
+        assert measured == [_tracks(folder)]
+
+    def test_system_weighs_stereo_between_drama_and_audiobook(self):
+        system = aicontentkind.SYSTEM
+        assert '"wide stereo"' in system and '"dual mono"' in system
+        # Numbered "Kapitel" tracks are how shops split dramas too.
+        assert "Kapitel" in system
 
     def test_long_folder_listing_is_capped(self, tmp_path, monkeypatch):
         monkeypatch.setattr(aicontentkind, "MAX_LISTED_FILES", 2)
@@ -372,3 +409,107 @@ class TestOnlineCoverIntegration:
             classifiers=[_Model(llmclient.LlmError("down"))])
         assert fallback.content == "drama"
         assert fallback.why == "a stereo recording of 1:30:00"
+
+
+class TestOneAskPerBook:
+    """concat-audio's chapter-name, cover and tag steps each ask what the book
+    is; inside one_subject_per_book the model answers that once."""
+
+    def _ask_three_times(self, folder, model):
+        return [onlinecover.book_subject(
+            str(folder), _tracks(folder), 70 * 60, stereo=True, probe=_tags,
+            classifiers=[model]) for _ in range(3)]
+
+    def test_inside_the_block_the_model_is_asked_once(self, tmp_path):
+        folder = _book(tmp_path)
+        model = _Model('{"content": "drama", "confidence": "high", '
+                       '"why": "Hoerspiel genre"}')
+        with onlinecover.one_subject_per_book():
+            subjects = self._ask_three_times(folder, model)
+        assert len(model.asked) == 1
+        assert {(s.content, s.why) for s in subjects} == {
+            ("drama", "the model: Hoerspiel genre")}
+
+    def test_each_caller_gets_its_own_copy(self, tmp_path):
+        folder = _book(tmp_path)
+        model = _Model('{"content": "drama", "confidence": "high"}')
+        with onlinecover.one_subject_per_book():
+            first = self._ask_three_times(folder, model)[0]
+            first.content = "music"
+            first.titles.append("changed by one step")
+            again = onlinecover.book_subject(
+                str(folder), _tracks(folder), 70 * 60, probe=_tags,
+                classifiers=[model])
+        assert again.content == "drama"
+        assert "changed by one step" not in again.titles
+
+    def test_another_book_is_asked_for_itself(self, tmp_path):
+        one = _book(tmp_path / "one")
+        two = _book(tmp_path / "two")
+        model = _Model('{"content": "drama", "confidence": "high"}')
+        with onlinecover.one_subject_per_book():
+            onlinecover.book_subject(str(one), _tracks(one), 70 * 60,
+                                     probe=_tags, classifiers=[model])
+            onlinecover.book_subject(str(two), _tracks(two), 70 * 60,
+                                     probe=_tags, classifiers=[model])
+        assert len(model.asked) == 2
+
+    def test_outside_the_block_nothing_is_remembered(self, tmp_path):
+        folder = _book(tmp_path)
+        model = _Model('{"content": "drama", "confidence": "high"}')
+        with onlinecover.one_subject_per_book():
+            self._ask_three_times(folder, model)
+        self._ask_three_times(folder, model)
+        assert len(model.asked) == 4
+
+
+class TestStereoWeighsIn:
+    """The measured stereo image overrules an "audiobook" answer for a
+    recording whose channels clearly differ, and nothing else."""
+
+    def _classify(self, tmp_path, answer, image):
+        folder = _book(tmp_path)
+        measured = []
+        model = _Model(answer)
+        result = aicontentkind.classify(
+            folder.name, folder_path=str(folder), tracks=_tracks(folder),
+            seconds=70 * 60, stereo=True, classifiers=[model], probe=_tags,
+            measure=lambda tracks: measured.append(tracks) or image)
+        return result, model, measured
+
+    def test_audiobook_in_wide_stereo_is_a_drama(self, tmp_path):
+        result, model, measured = self._classify(
+            tmp_path, '{"content": "audiobook", "confidence": "high", '
+                      '"why": "publisher sells audiobooks"}',
+            stereoimage.StereoImage(2, -18.0, 6))
+        assert result == ("drama",
+                          "a wide stereo image, over the model's audiobook")
+        # Measured once, and the model was told what was measured.
+        assert len(measured) == 1
+        assert "Stereo image: wide stereo" in model.asked[0][1]
+
+    @pytest.mark.parametrize("image", [
+        stereoimage.StereoImage(2, float("-inf"), 6),
+        stereoimage.StereoImage(2, -30.0, 6),
+        stereoimage.StereoImage(1),
+        stereoimage.StereoImage(2),
+        None,
+    ])
+    def test_audiobook_otherwise_stands(self, tmp_path, image):
+        result, _model, _measured = self._classify(
+            tmp_path, '{"content": "audiobook", "confidence": "high", '
+                      '"why": "one narrator"}', image)
+        assert result == ("audiobook", "the model: one narrator")
+
+    @pytest.mark.parametrize("content", ("podcast", "music", "drama"))
+    def test_other_answers_stand_in_wide_stereo(self, tmp_path, content):
+        result, _model, _measured = self._classify(
+            tmp_path, '{"content": "%s", "confidence": "high", "why": "w"}'
+            % content, stereoimage.StereoImage(2, -10.0, 6))
+        assert result == (content, "the model: w")
+
+    def test_uncertain_audiobook_still_falls_back(self, tmp_path):
+        result, _model, _measured = self._classify(
+            tmp_path, '{"content": "audiobook", "confidence": "low"}',
+            stereoimage.StereoImage(2, -10.0, 6))
+        assert result is None
