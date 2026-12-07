@@ -106,13 +106,14 @@ def _capture_or_empty(argv):
 # --- books ---------------------------------------------------------------------
 
 
-def census_book_row(file, log=None):
+def census_book_row(file, pdf_stats="", log=None):
     """The books report's row for <file> - path, size, pages, words, characters -
     or ``(None, reason)`` for a file that cannot be read as what its suffix
     claims.
 
     Pages are a PDF-only column, because only a PDF has any; the number is the
-    one the classifier's pdfinfo probe already read, so no PDF is opened twice.
+    first word of <pdf_stats>, the line the classifier's pdfinfo probe already
+    printed, so no PDF is opened twice.
     Words and characters come from the text conversion, and stay EMPTY rather
     than skipping the row when the tool that would read this format is not
     installed: the path and size of every book in the library are worth having on
@@ -127,7 +128,7 @@ def census_book_row(file, log=None):
 
     if census.extension_in(extension, comic_pdf):
         if _flag("CENSUS_HAVE_POPPLER"):
-            pages = census.to_int(_first_word(_config("CENSUS_PDF_STATS", "")))
+            pages = census.to_int(_first_word(pdf_stats))
             if pages == "" or pages == "0":
                 return None, "pdfinfo could not read it as a PDF"
 
@@ -164,7 +165,7 @@ def census_book_row(file, log=None):
 # --- comics --------------------------------------------------------------------
 
 
-def census_comic_row(file, log=None):
+def census_comic_row(file, pdf_stats="", log=None):
     """The comics report's row for <file> - path, size, pages, first page
     resolution, container, image codec. Two shapes of comic, one row: an archive
     and a PDF holding one image per page, and the container column says which."""
@@ -172,15 +173,16 @@ def census_comic_row(file, log=None):
     if census.extension_in(extension,
                            _extensions("comicPdfExtensions",
                                        _COMIC_PDF_EXTENSIONS)):
-        return census_comic_pdf_row(file)
+        return census_comic_pdf_row(file, pdf_stats)
     return census_comic_archive_row(file, extension, log)
 
 
-def census_comic_pdf_row(file):
-    """The comics row for a comic PDF. The page count is the one the classifier
-    already read; the first page's pixel size and encoding come from pdfimages'
-    listing of page 1 alone."""
-    pages = census.to_int(_first_word(_config("CENSUS_PDF_STATS", "")))
+def census_comic_pdf_row(file, pdf_stats=""):
+    """The comics row for a comic PDF. The page count is the first word of
+    <pdf_stats>, the line the classifier's probe already printed; the first
+    page's pixel size and encoding come from pdfimages' listing of page 1
+    alone."""
+    pages = census.to_int(_first_word(pdf_stats))
     resolution, codec = _pdf_first_page(file)
     row = census.join([file, census.file_size(file), pages, resolution, "pdf",
                        codec],

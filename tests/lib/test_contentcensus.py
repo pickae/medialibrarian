@@ -179,18 +179,21 @@ class TestClassify:
 
 class TestRow:
     def test_each_type_reaches_its_own_builder(self, monkeypatch):
-        seen = []
+        seen: list = []
         monkeypatch.setattr(cc.censusmedia, "census_audio_row",
                             lambda p, sep=None: (seen.append("audio"), "r")[1])
         monkeypatch.setattr(cc.censusmedia, "census_video_row",
                             lambda p, sep=None: (seen.append("video"), "r")[1])
         monkeypatch.setattr(cc.censusdocuments, "census_book_row",
-                            lambda p, log=None: (seen.append("books"), "r")[1])
+                            lambda p, stats="", log=None:
+                            (seen.append(("books", stats)), "r")[1])
         monkeypatch.setattr(cc.censusdocuments, "census_comic_row",
-                            lambda p, log=None: (seen.append("comics"), "r")[1])
+                            lambda p, stats="", log=None:
+                            (seen.append(("comics", stats)), "r")[1])
         for content in ("audio", "video", "books", "comics"):
-            cc.census_row(content, "/x")
-        assert seen == ["audio", "video", "books", "comics"]
+            cc.census_row(content, "/x", None, "9 0 0")
+        assert seen == ["audio", "video", ("books", "9 0 0"),
+                        ("comics", "9 0 0")]
 
     def test_a_type_no_census_knows_is_refused_by_name(self):
         row, reason = cc.census_row("bogus", "/x")

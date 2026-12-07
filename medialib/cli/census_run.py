@@ -465,7 +465,8 @@ class Run:
                 sys.stderr)
 
     # --- one book, in a worker of the pool --------------------------------
-    def book_one(self, file_index, path, shared_scratch, skipped):
+    def book_one(self, file_index, path, shared_scratch, skipped,
+                 pdf_stats=""):
         """One book's row. Runs in its own process - the pool's whole reason for
         being - and so gets a PRIVATE scratch: the row builder writes the
         converted text to a fixed name inside CENSUS_SCRATCH, which two
@@ -495,7 +496,8 @@ class Run:
             return
 
         runcontext.settle("CENSUS_SCRATCH", work)
-        row, reason = contentcensus.census_row("books", path, self.separator)
+        row, reason = contentcensus.census_row("books", path, self.separator,
+                                               pdf_stats)
         if row is not None:
             with open(os.path.join(shared_scratch, "bookrow.%d" % file_index),
                       "w") as handle:
@@ -563,9 +565,9 @@ class Run:
 
         def walk():
             """Every file read here, in the library's order, but the books:
-            handed to the queue as ``((path, index), 0)``. An interrupt stops
-            it between two files - here, or in the queue before it is asked
-            for the next."""
+            handed to the queue as ``((path, index, pdf stats), 0)``. An
+            interrupt stops it between two files - here, or in the queue before
+            it is asked for the next."""
             nonlocal censused, sanitised
             for file_index in range(start, start + count):
                 if safety.abort_requested():
@@ -575,7 +577,7 @@ class Run:
                 self.progress(report_name, label)
                 censused += 1
 
-                content, _stats = contentcensus.census_classify(file_path)
+                content, stats = contentcensus.census_classify(file_path)
                 if not content:
                     # cannot happen (the walk matched one of the lists), but a
                     # row is never written for a file whose type cannot be
@@ -588,11 +590,11 @@ class Run:
                     # counter stays one sequence whether or not the books run
                     # in parallel, and the line keeps its place in the
                     # library's file order.
-                    yield (file_path, file_index), 0
+                    yield (file_path, file_index, stats), 0
                     continue
 
                 row, reason = contentcensus.census_row(content, file_path,
-                                                       self.separator)
+                                                       self.separator, stats)
                 if row is not None:
                     with open(rows[content], "a") as handle:
                         handle.write(row + "\n")
@@ -609,7 +611,8 @@ class Run:
         # file order - only then is the books file complete, which is what the
         # reports below read.
         workerpool.run(walk(), self.book_jobs, self.book_one,
-                       lambda book: (book[1], book[0], scratch, skipped_path),
+                       lambda book: (book[1], book[0], scratch, skipped_path,
+                                     book[2]),
                        prepared=True, start_after=1)
         if censused < count and safety.abort_requested():
             log("Interrupted - stopping after the file(s) already read "

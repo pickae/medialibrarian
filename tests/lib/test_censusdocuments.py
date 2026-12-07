@@ -23,7 +23,7 @@ _PLUMBING = ("bash", "awk", "cat", "base64", "wc", "stat")
 
 _CENSUS_ENV = (
     "CENSUS_SEP", "CENSUS_HAVE_POPPLER", "CENSUS_HAVE_PDFTOTEXT",
-    "CENSUS_HAVE_EBOOK_CONVERT", "CENSUS_PDF_STATS", "CENSUS_SCRATCH",
+    "CENSUS_HAVE_EBOOK_CONVERT", "CENSUS_SCRATCH",
     "CENSUS_SEVENZIP", "censusPageExtensions", "comicPdfExtensions",
 )
 
@@ -128,8 +128,7 @@ class TestBookRow:
                                                               monkeypatch):
         book = self._book(doc, "b.pdf")
         monkeypatch.setenv("CENSUS_HAVE_POPPLER", "1")
-        monkeypatch.setenv("CENSUS_PDF_STATS", "42 3 1")
-        row, reason = cd.census_book_row(book)
+        row, reason = cd.census_book_row(book, "42 3 1")
         assert reason is None
         assert row.split(",")[2] == "42"
         # pdfinfo is NOT asked again
@@ -140,8 +139,7 @@ class TestBookRow:
                                                             monkeypatch, stats):
         book = self._book(doc, "b.pdf")
         monkeypatch.setenv("CENSUS_HAVE_POPPLER", "1")
-        monkeypatch.setenv("CENSUS_PDF_STATS", stats)
-        row, reason = cd.census_book_row(book)
+        row, reason = cd.census_book_row(book, stats)
         assert row is None
         assert reason == "pdfinfo could not read it as a PDF"
 
@@ -337,13 +335,11 @@ class TestComicPdfRow:
     HEADER = ("page   num  type   width height color comp bpc  enc interp  "
               "object ID x-ppi y-ppi size ratio\n")
 
-    def test_the_first_image_row_of_page_one_is_the_page(self, doc,
-                                                        monkeypatch):
+    def test_the_first_image_row_of_page_one_is_the_page(self, doc):
         pdf = self._pdf(doc, self.HEADER
                         + "   1     0 image    1600  2400  gray    1   8  "
                           "jpeg  no        12  0   150   150  100K  1.0%\n")
-        monkeypatch.setenv("CENSUS_PDF_STATS", "42 3 1")
-        row, reason = cd.census_comic_pdf_row(pdf)
+        row, reason = cd.census_comic_pdf_row(pdf, "42 3 1")
         assert reason is None
         assert row.split(",")[2:] == ["42", "1600x2400", "pdf", "jpeg"]
 
@@ -395,22 +391,19 @@ class TestComicPdfRow:
         row, _reason = cd.census_comic_pdf_row(pdf)
         assert row.split(",")[3] == ""
 
-    def test_without_pdfimages_both_columns_stay_empty(self, doc,
-                                                       monkeypatch):
+    def test_without_pdfimages_both_columns_stay_empty(self, doc):
         pdf = doc.tmp_path / "c.pdf"
         pdf.write_bytes(b"xx")
-        monkeypatch.setenv("CENSUS_PDF_STATS", "7 3 1")
-        row, reason = cd.census_comic_pdf_row(str(pdf))
+        row, reason = cd.census_comic_pdf_row(str(pdf), "7 3 1")
         assert reason is None
         assert row.split(",")[2:] == ["7", "", "pdf", ""]
 
 
 class TestComicRowDispatch:
-    def test_a_pdf_goes_to_the_pdf_row(self, doc, monkeypatch):
+    def test_a_pdf_goes_to_the_pdf_row(self, doc):
         pdf = doc.tmp_path / "c.pdf"
         pdf.write_bytes(b"xx")
-        monkeypatch.setenv("CENSUS_PDF_STATS", "3 1 1")
-        row, _reason = cd.census_comic_row(str(pdf))
+        row, _reason = cd.census_comic_row(str(pdf), "3 1 1")
         assert row.split(",")[4] == "pdf"
 
     def test_and_everything_else_to_the_archive_row(self, doc):

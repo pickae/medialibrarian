@@ -195,18 +195,19 @@ def census_classify(path):
     return "", ""
 
 
-def census_row(content, path, separator=None):
+def census_row(content, path, separator=None, pdf_stats=""):
     """That file's data row, as ``(row, reason)`` - the reason instead of a row
     when the file cannot be censused as what its suffix claims, which is the one
-    thing the caller reports per file."""
+    thing the caller reports per file. <pdf_stats> is what census_classify
+    returned beside the type, which a PDF's row takes its page count from."""
     if content == "audio":
         return censusmedia.census_audio_row(path, separator)
     if content == "video":
         return censusmedia.census_video_row(path, separator)
     if content == "books":
-        return censusdocuments.census_book_row(path)
+        return censusdocuments.census_book_row(path, pdf_stats)
     if content == "comics":
-        return censusdocuments.census_comic_row(path)
+        return censusdocuments.census_comic_row(path, pdf_stats)
     if content == "images":
         return census_image_row(path, separator)
     return None, 'no census knows what a "%s" is' % content
