@@ -310,6 +310,7 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(modelserver, "_loaded_here", set())
     monkeypatch.setattr(modelserver, "_unshared", set())
     monkeypatch.setattr(modelserver, "_kinds", {})
+    monkeypatch.setattr(modelserver, "_parked_here", set())
     # And what the probes said about the films of the case before, which
     # stubs that answer differently would otherwise be answered from.
     filmrecord.reset()

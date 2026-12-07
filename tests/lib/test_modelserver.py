@@ -301,6 +301,131 @@ def subprocess_sleeper():
     return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
 
 
+def _until(check, seconds=10.0):
+    deadline = time.monotonic() + seconds
+    while not check():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+class TestAServerThatCannotUnload:
+    """The stand-in cannot say what it holds, as vLLM or llama.cpp's server:
+    one the run started is stopped for whisper and started again when the run
+    next asks for it; one the run found running is left."""
+
+    @pytest.fixture(autouse=True)
+    def fresh_run(self):
+        from medialib.lib import runcontext
+        runcontext.forget(modelserver.OWNER_VARIABLE)
+        yield
+        modelserver._forget_started()
+        runcontext.forget(modelserver.OWNER_VARIABLE)
+
+    def test_one_the_run_started_is_stopped_and_started_again_when_asked(
+            self, gpu, serve):
+        port = _port()
+        server = _server("http://127.0.0.1:%d" % port, serve(port))
+        lines: list = []
+        try:
+            assert server.acquire(print)
+            server.release()
+            assert modelserver.unload_noted(
+                lines.append, "so whisper has the GPU") == [
+                    (modelserver.root(server.url), "")]
+            assert not modelserver.answering(server.url)
+            assert lines[0].startswith(
+                "Stopping the model server for %s, so whisper has the GPU"
+                % modelserver.root(server.url))
+            assert server.acquire(print)
+            assert modelserver.answering(server.url)
+            assert not modelserver._parked(server.url)
+        finally:
+            server.stop()
+
+    def test_one_a_request_is_using_is_left(self, gpu, serve):
+        port = _port()
+        server = _server("http://127.0.0.1:%d" % port, serve(port))
+        try:
+            assert server.acquire(print)
+            assert modelserver.stop_started() == []
+            assert modelserver.answering(server.url)
+        finally:
+            server.release()
+            server.stop()
+
+    def test_one_the_run_found_running_is_left(self, gpu, serve):
+        import subprocess
+        port = _port()
+        running = subprocess.Popen(serve(port).split())
+        try:
+            url = "http://127.0.0.1:%d/v1" % port
+            assert _until(lambda: modelserver.answering(url))
+            server = _server(url, command="false")
+            assert server.acquire(print)
+            server.release()
+            assert modelserver.stop_started() == []
+            assert running.poll() is None
+        finally:
+            running.kill()
+            running.wait()
+
+    def test_one_held_for_the_run_stays_down_until_asked_for(self, gpu, serve):
+        port = _port()
+        server = _server("http://127.0.0.1:%d" % port, serve(port))
+        with modelserver.held_for_run([server], print, watch=0.1):
+            assert modelserver.stop_started() == [
+                (modelserver.root(server.url), "")]
+            time.sleep(0.5)
+            assert not modelserver.answering(server.url)
+            assert server.acquire(print)
+            server.release()
+            assert modelserver.answering(server.url)
+        assert not modelserver.answering(server.url)
+
+    def test_one_another_process_of_the_run_started_is_stopped(
+            self, gpu, serve, tmp_path, monkeypatch):
+        import subprocess
+
+        from medialib.lib import safety
+        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
+            monkeypatch.delenv(name, raising=False)
+        safety.init_abort_flag(str(tmp_path / "abortRequested"))
+        port = _port()
+        url = "http://127.0.0.1:%d" % port
+        elsewhere = subprocess.Popen(serve(port).split(),
+                                     start_new_session=True)
+        try:
+            assert _until(lambda: modelserver.answering(url))
+            modelserver._note_started(url, elsewhere.pid)
+            assert modelserver.stop_started() == [(url, "")]
+            elsewhere.wait(timeout=10)
+            # The process that started it sees it is to stay down.
+            assert modelserver._parked(url)
+            modelserver._parked_here.clear()
+            assert modelserver._parked(url)
+        finally:
+            if elsewhere.poll() is None:
+                elsewhere.kill()
+                elsewhere.wait()
+
+    def test_a_server_that_can_unload_is_not_stopped(
+            self, holder, tmp_path, monkeypatch):
+        from medialib.lib import safety
+        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
+            monkeypatch.delenv(name, raising=False)
+        safety.init_abort_flag(str(tmp_path / "abortRequested"))
+        sleeper = subprocess_sleeper()
+        try:
+            modelserver._note_started(holder.url, sleeper.pid)
+            assert modelserver.stop_started() == []
+            assert sleeper.poll() is None
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+
+
 class TestTheAddress:
     @pytest.mark.parametrize("url", ["127.0.0.1:8082",
                                      "http://127.0.0.1:8082/v1",
