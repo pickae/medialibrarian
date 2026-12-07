@@ -183,7 +183,8 @@ in two steps:
    It finds out what the file collects and answers with the starts that are
    real and their published titles. It can only choose among the pages it
    was given: a start can be wrongly kept or dropped, but never put on a page
-   nobody looked at.
+   nobody looked at. A local model's lookup takes minutes, so it is given
+   three times `llmItemSeconds` (15 minutes by default).
 
 Without a model that can search, or without a usable answer, the read step's
 own sure starts are written. When the book holds several books, only those

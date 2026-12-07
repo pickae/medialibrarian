@@ -26,7 +26,8 @@ Asked only under -A, of a book of more than :data:`MIN_PAGES_VARIABLE` pages
             the recording's chapters are answered with the transcript's line
             ids: a start can be wrongly kept or left out, never put on a page
             nobody looked at. The question is put as concat-audio puts a
-            book's table of contents (:func:`aicontents.ask_searching`).
+            book's table of contents (:func:`aicontents.ask_searching`),
+            with :data:`RESEARCH_ITEMS` items' time to answer.
 
 Where the research has no model, no answer or no usable one, the read step's
 own starts are written (:func:`pick_starts`):
@@ -98,6 +99,13 @@ SHORTEST_CHAPTER = 4
 # The read step is given one item's time (llmItemSeconds) for every this
 # many pages.
 PAGES_PER_ITEM = 100
+
+# How many items' time the research is given. A local model behind a harness
+# spends some four to five minutes looking up an omnibus's contents - most of
+# the default item time, and past it as often as not - so one item would
+# leave it cut off about half the time. Three is the default llmRequestSeconds,
+# which caps the one request it makes anyway.
+RESEARCH_ITEMS = 3
 
 # The most files beside the book named to the research; past it, a count.
 MAX_SIBLINGS = 30
@@ -515,7 +523,7 @@ def find_comic_chapters(
         return []
 
     # Every page is looked at, so a 300-page omnibus is three items' worth of
-    # reading; the research is one item, with its own time, so a long read
+    # reading; the research has RESEARCH_ITEMS of its own, so a long read
     # cannot leave it none.
     reading = llmroster.item_seconds() * -(-count // PAGES_PER_ITEM)
     with llmclient.time_limit(reading):
@@ -523,7 +531,7 @@ def find_comic_chapters(
                                  meter_file=meter_file, prepare=prepare)
     if reads is None:
         return []
-    with llmclient.time_limit(llmroster.item_seconds()):
+    with llmclient.time_limit(llmroster.item_seconds() * RESEARCH_ITEMS):
         chapters = research_comic_chapters(
             book_name, count, reads, searchers=searchers,
             meter_file=contents_meter_file, about=account)

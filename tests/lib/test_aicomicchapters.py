@@ -7,7 +7,8 @@ searching model one that records what it was told. What is pinned:
 - without research, sure book starts win over chapter starts, close starts
   merge, and the first page always starts a chapter;
 - the research is told every start read, sure or not, and its answer is
-  taken only on listed pages, each with a title;
+  taken only on listed pages, each with a title; it is given
+  RESEARCH_ITEMS items' time;
 - no searching model, the setting off, or an unusable answer falls back to
   the read step's own starts; a page left unanswered is no chapters at all.
 """
@@ -21,7 +22,7 @@ import pathlib
 import pytest
 
 from medialib.lib import aicomicchapters as acc
-from medialib.lib import llmclient, modelmeter
+from medialib.lib import llmclient, llmrequest, llmroster, modelmeter
 from medialib.lib.aicomicchapters import PageRead
 from medialib.lib.comicchapters import ComicChapter
 
@@ -220,6 +221,20 @@ class TestFind:
         assert "page 9: book start, unsure" in prompt
         assert modelmeter.gathered(str(vision_meter))[1].requests == 3
         assert modelmeter.gathered(str(research_meter))[1].requests == 1
+
+    def test_the_research_has_three_items_time(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(llmroster, "item_seconds", lambda: 100.0)
+        left = []
+
+        class _Timed(_Searcher):
+            def ask(self, system, prompt, tally=None, images=()):
+                left.append(llmrequest._seconds_left())
+                return super().ask(system, prompt, tally, images)
+
+        acc.find_comic_chapters(
+            _pages(tmp_path, 24, self.named), models=[_Vision()],
+            searchers=[_Timed("")], prepare=_as_is)
+        assert 100 * acc.RESEARCH_ITEMS - 30 < left[0] <= 100 * acc.RESEARCH_ITEMS
 
     def test_without_a_searcher_the_sure_starts_stand(self, tmp_path):
         paths = _pages(tmp_path, 24, self.named)
