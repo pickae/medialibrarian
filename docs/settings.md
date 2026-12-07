@@ -165,7 +165,7 @@ built and tested with.
 | `chapterDbSite` | The chapter database's address | `https://chapterdb.plex.tv` | `ingest-movies` |
 | `comicPdfCache` | Where those vision verdicts for PDFs are cached, keyed by each file's path, size and modification time | `comic-pdf-verdicts.json` in the cache directory | `content-census`, `convert-comics` |
 | `dvdCompareSite` | The disc database's address | `http://www.dvdcompare.net/comparisons/` | `ingest-movies` |
-| `ffmpegLadder` | The directories searched for ffmpeg after `PATH`, separated as `PATH` is | `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`, `/usr/bin` | `concat-audio`, `content-census`, `convert-and-concat`, `convert-audio`, `convert-video`, `ingest-movies`, `ingest-music`, `ingest-series`, `read-library`, `transcribe-audio`, `ytdlp` |
+| `ffmpegLadder` | The directories searched for ffmpeg after `PATH`, separated as `PATH` is | `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`, `/opt/ffmpeg-essential/bin`, `/opt/ffmpeg-tritium/bin`, `/usr/bin` | `concat-audio`, `content-census`, `convert-and-concat`, `convert-audio`, `convert-video`, `ingest-movies`, `ingest-music`, `ingest-series`, `read-library`, `transcribe-audio`, `ytdlp` |
 | `narrationChannel` | The engine's channel layout | mono | `read-library` |
 | `narrationLosslessTolerance` | How far the engine's lossless copy may be from the book's length and still be found | 0.02 | `read-library` |
 | `narrationProgressTail` | How much of the end of the engine's log, in bytes, is read for its progress | 65536 | `read-library` |

@@ -50,7 +50,7 @@ measured.
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
 | `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
-| `-F <hdr\|essential\|mainline>` | pins every file to one SVT-AV1 build instead of choosing per file | [Which ffmpeg build](#which-ffmpeg) |
+| `-F <tritium\|hdr\|essential\|mainline>` | pins every file to one SVT-AV1 build instead of choosing per file | [Which ffmpeg build](#which-ffmpeg) |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
 | `-k` | keeps every track except the video as the source has it (below) | — |
 | `-A` | lets language models help: picks the profile per file (`-p auto`) unless `-p` names one, adds chapters to a video that has none, and lets the track-role check ask a model | [Chapters](#chapters--a) |
@@ -322,29 +322,40 @@ the preset's own arguments, and the first that takes all of them is used. The ru
 says which build it settled on and warns when that build cannot do everything the
 preset asks.
 
-**An AV1 preset picks between SVT-AV1-HDR, SVT-AV1-Essential and mainline SVT-AV1.**
+**An AV1 preset picks between SVT-AV1-Tritium, SVT-AV1-HDR, SVT-AV1-Essential
+and mainline SVT-AV1.**
 [SVT-AV1-HDR](https://github.com/juliobbv-p/svt-av1-hdr) and
 [SVT-AV1-Essential](https://github.com/nekotrix/SVT-AV1-Essential) are
 perceptually tuned SVT-AV1 forks shipped inside community ffmpeg builds rather
-than as separate encoders. **Each file gets the build that suits it**, from
+than as separate encoders.
+[SVT-AV1-Tritium](https://github.com/Uranite/svt-av1-tritium) is SVT-AV1-HDR
+with SVT-AV1-Essential's per-scene film grain analysis and scene detection
+merged in; its ffmpeg build comes from
+[pickae/FFmpeg-Builds-SVT-AV1-Tritium](https://github.com/pickae/FFmpeg-Builds-SVT-AV1-Tritium),
+the SVT-AV1-HDR build recipe pointed at Tritium's source. **Each file gets the build that suits it**, from
 every build that takes the whole preset, so a folder of HDR and SDR films is
 not held to one build:
 
-- **`av1Grain` without `-g`:** SVT-AV1-HDR wins (its `tune=6` keeps the real
-  grain), followed by SVT-AV1-Essential (`distortion-bias-preset=4` does the
+- **`av1Grain` without `-g`:** SVT-AV1-HDR or SVT-AV1-Tritium wins (its
+  `tune=6` keeps the real grain; between the two the newer release, then the
+  earlier place on the ladder), followed by SVT-AV1-Essential (`distortion-bias-preset=4` does the
   same), then mainline.
 - **PQ HDR whose grain is estimated** (the default on `av1BluRay`, or `-g 0`):
   a build with internal per-scene automatic film grain analysis
   (`film-grain=-1`, SVT-AV1-Essential v4.3.1+) wins, because it sets the grain
   scene by scene where the pre-encode probe gives the whole film one level.
   SVT-AV1-Essential carries the PQ variance-boost curve too, with
-  `luminance-qp-bias=0` passed explicitly on HDR sources. A build that has
-  both SVT-AV1-HDR's keys and the grain analysis, such as a fork of SVT-AV1-HDR
-  that took Essential's, ranks above either. Without one, SVT-AV1-HDR wins.
-- **PQ HDR with a pinned `-g` level or `-g off`:** SVT-AV1-HDR wins for its
-  HDR-specific tuning, then SVT-AV1-Essential, then mainline.
-- **SDR:** the newest SVT-AV1 release wins, with SVT-AV1-Essential preferred
-  over SVT-AV1-HDR and mainline on the same release.
+  `luminance-qp-bias=0` passed explicitly on HDR sources. SVT-AV1-Tritium,
+  which has both SVT-AV1-HDR's PQ tuning and the grain analysis, ranks above
+  either, and is the best build for these files. Without any build that has
+  the grain analysis, SVT-AV1-HDR wins.
+- **PQ HDR with a pinned `-g` level or `-g off`:** SVT-AV1-HDR or
+  SVT-AV1-Tritium wins for its HDR-specific tuning, then SVT-AV1-Essential,
+  then mainline.
+- **SDR:** the newest SVT-AV1 release wins, but only by its major and minor
+  version: a newer patch release does not outrank a better fork. On the same
+  major.minor, SVT-AV1-Essential is preferred, then SVT-AV1-Tritium,
+  SVT-AV1-HDR and mainline, and only then the newer patch release.
 
 Whenever the chosen build has the per-scene grain analysis, `convert-video`
 uses it in place of the pre-encode grain probe (keeping the probe for older
@@ -352,11 +363,11 @@ builds and for `-t`) and enables `fgs-seed=-1` whenever film grain is
 synthesised. The run's own build — the one on `PATH`, which `ffprobe` and every
 other step use — is ranked by the same rules for the folder as a whole; a file
 whose video is encoded on another build says so in a line of its own. **`-F
-hdr|essential|mainline` pins every file to that kind of build** instead, and the
+tritium|hdr|essential|mainline` pins every file to that kind of build** instead, and the
 run stops before touching a file when no build of that kind can run the preset.
 
 The startup summary says which build was chosen and why. Every other preset
-takes the first build that can run it. On both SVT-AV1-HDR and
+takes the first build that can run it. On SVT-AV1-HDR, SVT-AV1-Tritium and
 SVT-AV1-Essential, the AV1 presets drop `qm-min=0` so each fork keeps its own
 quantisation-matrix floor, and a PQ source gets its PQ-specific curve by
 itself. On SVT-AV1-Essential, `low-memory=1` is enabled per file only when

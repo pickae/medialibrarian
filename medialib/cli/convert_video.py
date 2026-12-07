@@ -115,15 +115,16 @@ c |  | Crop the black bands off the picture. The source is measured
                   always symmetric: the same lines off the top and the bottom, the
                   same columns off each side. Off by default, and the -m ceiling
                   then applies to what is left.
-F | <hdr\|essential\|mainline> | Which SVT-AV1 build every file is encoded
-                  with, when several ffmpeg builds on this machine can run the
-                  profile (docs/requirements.md). Left out, each file gets the
-                  build best for it: SVT-AV1-HDR for av1Grain's grain tune and
-                  for PQ HDR sources with a pinned -g level, an
-                  SVT-AV1-Essential build with per-scene film grain analysis
-                  for PQ sources whose grain is estimated, and the newest
-                  release for SDR. Refused when no build of that kind can run
-                  the profile. Only valid for the AV1 software profiles.
+F | <tritium\|hdr\|essential\|mainline> | Which SVT-AV1 build every file is encoded with, when several
+                  ffmpeg builds on this machine can run the profile
+                  (docs/requirements.md). Left out, each file gets the build best
+                  for it: SVT-AV1-HDR or SVT-AV1-Tritium for av1Grain's grain tune
+                  and for PQ HDR sources with a pinned -g level, SVT-AV1-Tritium
+                  (else an SVT-AV1-Essential build with per-scene film grain
+                  analysis) for PQ sources whose grain is estimated, and the
+                  newest major.minor release for SDR. Refused when no build of
+                  that kind can run the profile. Only valid for the AV1 software
+                  profiles.
 f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
@@ -1213,11 +1214,13 @@ class Settings:
         self.nvenc_master_display = False
         self.decode_accel = ""
         self.dv_encoder_support = False
-        # The chosen ffmpeg's libsvtav1 fork (SVT-AV1-HDR or SVT-AV1-Essential),
-        # whether it supports internal automatic film grain analysis
-        # (film-grain=-1), and - on av1Grain with SVT-AV1-HDR and no -g - that
-        # the fork's film grain tune keeps the source's grain in place of
-        # synthesising it.
+        # The chosen ffmpeg's libsvtav1 kind (probes.SVT_FORKS, "" when not an
+        # SVT-AV1 run), whether it takes SVT-AV1-HDR's keys (SVT-AV1-HDR or
+        # SVT-AV1-Tritium) or is SVT-AV1-Essential, whether it supports
+        # internal automatic film grain analysis (film-grain=-1), and - on
+        # av1Grain with SVT-AV1-HDR and no -g - that the fork's film grain tune
+        # keeps the source's grain in place of synthesising it.
+        self.svt_av1_kind = ""
         self.svt_av1_hdr = False
         self.svt_av1_essential = False
         self.svt_av1_auto_grain = False

@@ -132,7 +132,8 @@ def apply_svt_build(settings, facts) -> None:
     (None: not an SVT-AV1 run): its fork, its auto-grain support, the grain
     tune that follows from them, and the grain decision that follows from
     all of it. Used for the run's own build and again for each file's."""
-    settings.svt_av1_hdr = bool(facts) and facts.kind == "hdr"
+    settings.svt_av1_kind = facts.kind if facts else ""
+    settings.svt_av1_hdr = bool(facts) and facts.kind in probes.HDR_KINDS
     settings.svt_av1_essential = bool(facts) and facts.kind == "essential"
     settings.svt_av1_auto_grain = bool(facts) and facts.auto_grain
     # An explicit -g is a request for synthesis (or for none), which the grain
@@ -307,12 +308,14 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         settings.nvenc_tune)
     if settings.svt_av1_hdr:
         settled = rules.svt_av1_hdr_args(settled, settings.grain_tune)
-        log("SVT-AV1-HDR: this ffmpeg's libsvtav1 is SVT-AV1-HDR%s, so the "
+        label = probes._KIND_LABEL[settings.svt_av1_kind]
+        log("%s: this ffmpeg's libsvtav1 is %s%s, so the "
             "profile runs without qm-min=0 (the fork keeps its own minimum) and "
             "a PQ source gets its PQ variance-boost curve. The quality levels "
             "are tuned for mainline SVT-AV1, so sizes will not match a mainline "
             "encode."
-            % (" (with internal automatic film grain analysis as well)"
+            % (label, label,
+               " (with internal automatic film grain analysis as well)"
                if settings.svt_av1_auto_grain else ""))
     elif settings.svt_av1_essential:
         settled = rules.svt_av1_essential_args(settled, settings.grain_tune)
@@ -331,10 +334,11 @@ def _summarise(settings, video_args: str, grain: str) -> None:
             and not settings.svt_fork):
         log("SVT-AV1 build: chosen per file among %d builds (%s) - "
             "SVT-AV1-HDR for av1Grain's grain tune and for PQ sources with a "
-            "pinned grain level, SVT-AV1-Essential's per-scene film grain "
-            "analysis for PQ sources whose grain is estimated, the newest "
-            "release for SDR; a file encoded on another build than the one "
-            "above says so. -F pins one."
+            "pinned grain level, per-scene film grain analysis (best with "
+            "SVT-AV1-HDR's tuning, as in SVT-AV1-Tritium) for PQ sources whose "
+            "grain is estimated, the newest major.minor release for SDR; a "
+            "file encoded on another build than the one above says so. -F "
+            "pins one."
             % (len(settings.svt_builds),
                ", ".join(probes._KIND_LABEL[kind] for kind in kinds)))
     # A profile the built-ins do not ship is the user's own: said, because the
@@ -484,7 +488,8 @@ def _summarise_grain(settings, grain: str) -> None:
         auto_label = ("automatic per-scene (SVT-AV1-Essential)"
                       if settings.svt_av1_auto_grain else "measured per file")
         if settings.svt_av1_hdr:
-            grain_label = "kept with SVT-AV1-HDR tune 6"
+            grain_label = ("kept with %s tune 6"
+                           % probes._KIND_LABEL[settings.svt_av1_kind])
         elif settings.svt_av1_essential:
             grain_label = "kept with SVT-AV1-Essential distortion-bias-preset=4"
         else:
@@ -494,11 +499,12 @@ def _summarise_grain(settings, grain: str) -> None:
             "Give -g to pin or turn off for every file."
             % (auto_label, grain_label))
     elif settings.grain_tune and settings.svt_av1_hdr:
-        log("Film grain: KEPT - %s on SVT-AV1-HDR encodes the source's own "
+        log("Film grain: KEPT - %s on %s encodes the source's own "
             "grain with the fork's film grain tune (tune 6) rather than "
             "denoising it and synthesising it again; nothing is measured for "
             "it (-g puts the profile back on synthesis)."
-            % settings.video_profile)
+            % (settings.video_profile,
+               probes._KIND_LABEL[settings.svt_av1_kind]))
     elif settings.grain_tune and settings.svt_av1_essential:
         log("Film grain: KEPT - %s on SVT-AV1-Essential encodes the source's "
             "own grain with distortion-bias-preset=4 rather than denoising it "

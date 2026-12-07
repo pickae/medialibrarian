@@ -1298,6 +1298,76 @@ class TestSvtBuildRank:
         assert probes.svt_build_for_file(
             builds, probes.USE_PQ_AUTO_GRAIN) == "/bin/both"
 
+    def test_tritium_is_the_best_build_for_pq_with_estimated_grain(self):
+        from medialib.cli import convert_video_probes as probes
+        builds = dict(self.BUILDS,
+                      **{"/bin/tritium": ("tritium", (4, 3, 1), True)})
+        rank = probes.SvtBuildRank("its PQ variance-boost curve on a PQ source",
+                                   probes.USE_PQ_AUTO_GRAIN)
+        for binary, facts in self._facts(builds).items():
+            rank.seen[binary] = facts
+        assert max(builds, key=rank) == "/bin/tritium"
+        note = rank.note("/bin/tritium")
+        assert "SVT-AV1-HDR's PQ tuning and per-scene film grain analysis" \
+            in note
+        assert "SVT-AV1-Essential (/bin/essential)" in note
+        # Even an older Tritium: the grain analysis on top of the PQ tuning
+        # is a capability, not a version.
+        older = self._facts(dict(
+            self.BUILDS, **{"/bin/tritium": ("tritium", (4, 2, 0), True)}))
+        assert probes.svt_build_for_file(
+            older, probes.USE_PQ_AUTO_GRAIN) == "/bin/tritium"
+
+    def test_tritium_stands_in_for_svt_av1_hdr(self):
+        """For what SVT-AV1-HDR is chosen for, Tritium is SVT-AV1-HDR: the
+        newer release of the two wins, a tie the earlier rung."""
+        from medialib.cli import convert_video_probes as probes
+        builds = self._facts({"/bin/hdr": ("hdr", (4, 3, 0), False),
+                              "/bin/tritium": ("tritium", (4, 3, 1), True),
+                              "/bin/essential": ("essential", (4, 4, 0), True)})
+        assert probes.svt_build_for_file(
+            builds, probes.USE_GRAIN_TUNE) == "/bin/tritium"
+        assert probes.svt_build_for_file(
+            builds, probes.USE_PQ) == "/bin/tritium"
+        tie = self._facts({"/bin/hdr": ("hdr", (4, 3, 1), False),
+                           "/bin/tritium": ("tritium", (4, 3, 1), True)})
+        assert probes.svt_build_for_file(tie, probes.USE_PQ) == "/bin/hdr"
+        assert probes.svt_build_for_file(
+            tie, probes.USE_PQ, "tritium") == "/bin/tritium"
+
+    def test_tritium_takes_svt_av1_hdr_arguments(self):
+        from medialib.cli import convert_video_probes as probes
+        from medialib.cli import convert_video_startup as startup
+        settings = cv.Settings(encoder="libsvtav1", video_profile="av1Grain")
+        startup.apply_svt_build(
+            settings, probes.SvtBuildFacts("tritium", (4, 3, 1), True))
+        assert settings.svt_av1_hdr and settings.svt_av1_kind == "tritium"
+        assert settings.grain_tune
+
+    def test_sdr_a_newer_patch_release_does_not_outrank_a_better_fork(self):
+        from medialib.cli import convert_video_probes as probes
+        builds = {"/bin/mainline": ("mainline", (4, 3, 2), False),
+                  "/bin/hdr": ("hdr", (4, 3, 1), False),
+                  "/bin/essential": ("essential", (4, 3, 0), True)}
+        rank = self._rank("", builds)
+        assert max(builds, key=rank) == "/bin/essential"
+        note = rank.note("/bin/essential")
+        assert "chosen over the newer mainline SVT-AV1 4.3.2" in note
+        assert "a newer patch release does not outrank" in note
+        # Between two builds of one kind the patch release still decides.
+        same = self._facts({"/a/ffmpeg": ("essential", (4, 3, 0), True),
+                            "/b/ffmpeg": ("essential", (4, 3, 1), True)})
+        assert probes.svt_build_for_file(same, probes.USE_SDR) == "/b/ffmpeg"
+
+    def test_sdr_a_newer_minor_release_outranks_a_better_fork(self):
+        builds = {"/bin/mainline": ("mainline", (4, 4, 0), False),
+                  "/bin/essential": ("essential", (4, 3, 9), True)}
+        rank = self._rank("", builds)
+        assert max(builds, key=rank) == "/bin/mainline"
+        builds = {"/bin/mainline": ("mainline", (5, 0, 0), False),
+                  "/bin/essential": ("essential", (4, 9, 9), True)}
+        assert max(builds, key=self._rank("", builds)) == "/bin/mainline"
+
     def test_sdr_per_file_takes_the_newest_release(self):
         from medialib.cli import convert_video_probes as probes
         builds = self._facts(dict(
@@ -1372,7 +1442,8 @@ class TestSvtBuildRank:
 
     @pytest.mark.parametrize("profile,fork,refused", [
         ("av1BluRay", "essential", ""),
-        ("av1BluRay", "psy", "must be one of hdr, essential, mainline"),
+        ("av1BluRay", "tritium", ""),
+        ("av1BluRay", "psy", "must be one of tritium, hdr, essential, mainline"),
         ("x265Fast", "hdr", "only applies to the AV1 software profiles"),
     ])
     def test_svt_fork_is_validated(self, profile, fork, refused):
