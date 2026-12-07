@@ -1,7 +1,8 @@
 """Tests for medialib.lib.modelserver - a model server started when needed.
 
 A small HTTP server written by the test stands in for a model server: started
-by the command a case gives, it answers ``/v1/models``. ``nvidia-smi`` is a
+by the command a case gives, it answers ``/v1/models`` and nothing else - as
+vLLM, it cannot say what it holds. ``nvidia-smi`` is a
 stub saying how much of the GPU is free. What is pinned: a server found
 running is used and left; one not running is started only with room for it,
 used once it answers, and stopped once idle or at the end; with no room, it
@@ -31,6 +32,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
     def do_GET(self):
+        if self.path != "/v1/models":
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         payload = json.dumps({"data": [{"id": "vision-35b"}]}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(payload)))
