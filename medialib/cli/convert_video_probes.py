@@ -183,6 +183,60 @@ _SDR_TIER = {"essential": 2, "hdr": 1, "mainline": 0}
 _KIND_LABEL = {"hdr": "SVT-AV1-HDR", "essential": "SVT-AV1-Essential",
                "mainline": "mainline"}
 
+# What a file (or a run) needs of an SVT-AV1 build, which decides how the
+# builds are ranked for it:
+#   GRAIN_TUNE      av1Grain keeping the source's grain - SVT-AV1-HDR's tune 6
+#   PQ              a PQ source whose grain is pinned or off - SVT-AV1-HDR's
+#                   PQ tuning
+#   PQ_AUTO_GRAIN   a PQ source whose grain is to be estimated - an Essential
+#                   build with per-scene film grain analysis, which carries the
+#                   PQ curve too, wins over SVT-AV1-HDR's one level per file
+#   SDR             the newest release
+USE_GRAIN_TUNE = "grain"
+USE_PQ = "pq"
+USE_PQ_AUTO_GRAIN = "pq_auto_grain"
+USE_SDR = ""
+
+# The values -F (--svt-fork) takes, as the build kinds they pin.
+SVT_FORKS = ("hdr", "essential", "mainline")
+
+
+def svt_use(grain_tune: bool, pq: bool, grain_estimated: bool) -> str:
+    """What a file needs of its SVT-AV1 build, as one of the ``USE_*``."""
+    if grain_tune:
+        return USE_GRAIN_TUNE
+    if pq:
+        return USE_PQ_AUTO_GRAIN if grain_estimated else USE_PQ
+    return USE_SDR
+
+
+def svt_build_key(facts: SvtBuildFacts, use: str) -> tuple:
+    """How good a build is for ``use``: higher is better."""
+    if use in (USE_GRAIN_TUNE, USE_PQ):
+        return (_HDR_TIER[facts.kind], facts.release)
+    if use == USE_PQ_AUTO_GRAIN:
+        # Per-scene grain analysis first, SVT-AV1-HDR's PQ tuning breaking
+        # the tie between two builds that both have it.
+        tier = ((3 + _HDR_TIER[facts.kind]) if facts.auto_grain
+                else _HDR_TIER[facts.kind])
+        return (tier, facts.release)
+    return (facts.release, _SDR_TIER[facts.kind])
+
+
+def svt_build_for_file(builds: dict, use: str, fork_wanted: str = "") -> str:
+    """The build among ``builds`` (binary -> :class:`SvtBuildFacts`, in ladder
+    order) that is best for ``use``, a tie going to the earlier rung; only
+    builds of the kind ``fork_wanted`` names when it names one. "" when none
+    qualifies."""
+    best, best_key = "", None
+    for binary, facts in builds.items():
+        if fork_wanted and facts.kind != fork_wanted:
+            continue
+        key = svt_build_key(facts, use)
+        if best_key is None or key > best_key:
+            best, best_key = binary, key
+    return best
+
 
 class SvtBuildRank:
     """The rank convert-video's ffmpeg ladder orders SVT-AV1 builds by.
@@ -190,15 +244,22 @@ class SvtBuildRank:
     When the run uses what SVT-AV1-HDR excels at (PQ HDR sources, or av1Grain's
     film grain tune), SVT-AV1-HDR ranks first, SVT-AV1-Essential second (it has
     the PQ variance-boost curve too, but not tune 6), and mainline third, with
-    release breaking ties. Otherwise (SDR), the newer release wins, and on the
+    release breaking ties - except that on a PQ source whose grain is to be
+    estimated, an SVT-AV1-Essential build with per-scene automatic film grain
+    analysis ranks first. Otherwise (SDR), the newer release wins, and on the
     same release SVT-AV1-Essential ranks first (auto-FGS and SDR perceptual
-    defaults), SVT-AV1-HDR second, and mainline third. Each build's answers are
-    kept, for the startup summary and so the build that wins is not asked again.
+    defaults), SVT-AV1-HDR second, and mainline third. With ``fork_wanted``
+    (-F), a build of any other kind is not preferred at all. Each build's
+    answers are kept, for the startup summary, for the per-file choice, and so
+    the build that wins is not asked again.
     """
 
-    def __init__(self, fork_use: str) -> None:
+    def __init__(self, fork_use: str, use: str | None = None,
+                 fork_wanted: str = "") -> None:
         # What the run would use SVT-AV1-HDR for, "" when nothing.
         self.fork_use = fork_use
+        self.use = (USE_PQ if fork_use else USE_SDR) if use is None else use
+        self.fork_wanted = fork_wanted
         self.seen: dict[str, SvtBuildFacts] = {}
 
     def facts(self, binary: str) -> SvtBuildFacts:
@@ -206,27 +267,42 @@ class SvtBuildRank:
         if binary not in self.seen:
             if svt_av1_hdr_works(binary):
                 kind = "hdr"
-                auto_grain = False
             elif svt_av1_essential_works(binary):
                 kind = "essential"
-                auto_grain = svt_av1_auto_grain_works(binary)
             else:
                 kind = "mainline"
-                auto_grain = False
+            # Asked of every kind, not only Essential: a fork of SVT-AV1-HDR
+            # that also took Essential's per-scene film grain analysis is
+            # what a PQ source with estimated grain wants most.
+            auto_grain = svt_av1_auto_grain_works(binary)
             self.seen[binary] = SvtBuildFacts(
                 kind, svt_av1_release(binary), auto_grain)
         return self.seen[binary]
 
-    def __call__(self, binary: str) -> tuple:
+    def __call__(self, binary: str) -> "tuple | bool":
         f = self.facts(binary)
-        if self.fork_use:
-            return (_HDR_TIER[f.kind], f.release)
-        return (f.release, _SDR_TIER[f.kind])
+        if self.fork_wanted and f.kind != self.fork_wanted:
+            return False
+        return svt_build_key(f, self.use)
 
     def note(self, chosen: str) -> str:
         """Why SVT-AV1-HDR was chosen over a newer build, or passed over for
         another build, when both were able to run the profile; "" otherwise."""
         f = self.facts(chosen)
+        if self.fork_wanted:
+            return ("%s taken because -F %s asks for it"
+                    % (_KIND_LABEL[f.kind], self.fork_wanted))
+        hdrs = [(b, other) for b, other in self.seen.items()
+                if other.kind == "hdr"]
+        if self.use == USE_PQ_AUTO_GRAIN and f.kind == "essential" \
+                and f.auto_grain and hdrs \
+                and not any(other.auto_grain for _b, other in hdrs):
+            other_bin, other = max(hdrs, key=lambda pair: pair[1].release)
+            return ("passed over (%s, SVT-AV1 %s) for PQ sources: their grain "
+                    "is estimated, and SVT-AV1-Essential's per-scene film "
+                    "grain analysis does that better than one level per file, "
+                    "with the same PQ variance-boost curve"
+                    % (other_bin, _release_text(other.release)))
         if f.kind == "hdr":
             newer = [(b, other) for b, other in self.seen.items()
                      if other.kind != "hdr" and other.release > f.release]
@@ -239,8 +315,6 @@ class SvtBuildRank:
                     "because this run uses %s"
                     % (_KIND_LABEL[other.kind], _release_text(other.release),
                        other_bin, self.fork_use))
-        hdrs = [(b, other) for b, other in self.seen.items()
-                if other.kind == "hdr"]
         if not hdrs:
             return ""
         other_bin, other = max(hdrs, key=lambda pair: pair[1].release)

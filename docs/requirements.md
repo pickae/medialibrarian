@@ -115,7 +115,11 @@ same build, and a choice that is **not** what your own shell would have run is s
 in the output; the ordinary case is silent.
 
 [`convert-video`](commands/convert-video.md) goes one step further and asks each candidate
-whether it can do what the chosen preset needs, and
+whether it can do what the chosen preset needs — and on an SVT-AV1 preset it
+may encode one file's video on another of those builds, the SVT-AV1 fork that
+suits that file (see its [Which ffmpeg](commands/convert-video.md#which-ffmpeg)),
+so keeping SVT-AV1-HDR and SVT-AV1-Essential builds side by side in two of the
+places above is useful — and
 [`ytdlp`](commands/ytdlp.md) asks each one whether it runs at all, then names the winner to
 yt-dlp, which would otherwise search `PATH` for a build of its own.
 

@@ -163,7 +163,7 @@ class TestSvtAv1Hdr:
     def test_a_run_needing_nothing_of_the_fork_takes_the_newer_svt_av1(
             self, video, monkeypatch):
         log, fork = self._run_both(video, monkeypatch)
-        assert ("SVT-AV1-HDR: passed over (%s, SVT-AV1 4.2.0)" % fork) in log
+        assert ("SVT-AV1 build: passed over (%s, SVT-AV1 4.2.0)" % fork) in log
         assert "SVT-AV1 4.3.0 is newer" in log
         assert "Using ffmpeg: " + fork not in log
         assert "qm-min=0" in log.split("Video profile:")[1].splitlines()[0]
@@ -171,7 +171,7 @@ class TestSvtAv1Hdr:
     def test_av1Grain_keeps_the_fork_over_a_newer_svt_av1(self, video,
                                                          monkeypatch):
         log, fork = self._run_both(video, monkeypatch, "-p", "av1Grain")
-        assert ("SVT-AV1-HDR: chosen over the newer mainline SVT-AV1 4.3.0"
+        assert ("SVT-AV1 build: chosen over the newer mainline SVT-AV1 4.3.0"
                 in log)
         assert "because this run uses its film grain tune for av1Grain" in log
         assert "Using ffmpeg: " + fork in log
@@ -234,7 +234,7 @@ class TestSvtAv1Hdr:
         monkeypatch.setenv("ffmpegLadder", str(ladder))
         log = self._run(video, self.ESSENTIAL, "-p", "av1Grain")
         assert "Using ffmpeg: " + str(fork) in log
-        assert ("SVT-AV1-HDR: chosen over the newer SVT-AV1-Essential "
+        assert ("SVT-AV1 build: chosen over the newer SVT-AV1-Essential "
                 "SVT-AV1 4.3.1") in log
         assert "tune=6" in log
 

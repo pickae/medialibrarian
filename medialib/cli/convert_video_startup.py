@@ -94,6 +94,13 @@ def _validate(settings, video_args: str, grain: str,
     if settings.fast_decode and settings.fast_decode not in ("1", "2"):
         return ('The -f fast-decode level must be 1 or 2 (got "%s").'
                 % settings.fast_decode)
+    if settings.svt_fork and encoder != "libsvtav1":
+        return ("The -F SVT-AV1 build only applies to the AV1 software "
+                "profiles (got -p %s, which encodes with %s)."
+                % (settings.video_profile, encoder))
+    if settings.svt_fork and settings.svt_fork not in probes.SVT_FORKS:
+        return ('The -F SVT-AV1 build must be one of %s (got "%s").'
+                % (", ".join(probes.SVT_FORKS), settings.svt_fork))
     if grain and encoder != "libsvtav1":
         return ("The -g film grain level only applies to the AV1 software "
                 "profiles (got -p %s, which encodes with %s)."
@@ -109,6 +116,35 @@ def _validate(settings, video_args: str, grain: str,
 
 def _positive(value: str) -> bool:
     return value.isdigit() and int(value) > 0
+
+
+def grain_estimated(profile: str, grain: str) -> bool:
+    """Whether a file on ``profile`` with ``-g grain`` has its grain level
+    estimated (by the pre-encode probe or the build's per-scene analysis)
+    rather than pinned, turned off, or left at a fixed profile default."""
+    if grain == "0":
+        return True
+    return grain == "" and videograin.grain_default_for(profile) == "probe"
+
+
+def apply_svt_build(settings, facts) -> None:
+    """Make ``settings`` encode with the SVT-AV1 build ``facts`` describes
+    (None: not an SVT-AV1 run): its fork, its auto-grain support, the grain
+    tune that follows from them, and the grain decision that follows from
+    all of it. Used for the run's own build and again for each file's."""
+    settings.svt_av1_hdr = bool(facts) and facts.kind == "hdr"
+    settings.svt_av1_essential = bool(facts) and facts.kind == "essential"
+    settings.svt_av1_auto_grain = bool(facts) and facts.auto_grain
+    # An explicit -g is a request for synthesis (or for none), which the grain
+    # tune does not do - so asking for it is also opting out of the tune.
+    # SVT-AV1-Essential uses distortion-bias-preset=4 in place of HDR's tune=6.
+    settings.grain_tune = (
+        (settings.svt_av1_hdr or settings.svt_av1_essential)
+        and not settings.grain_option
+        and settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
+    )
+    (settings.grain_level, settings.grain_probe_wanted,
+     settings.grain_auto) = _settle_grain(settings, settings.grain_option)
 
 
 def _settle_grain(settings, grain: str) -> tuple:
@@ -271,11 +307,13 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         settings.nvenc_tune)
     if settings.svt_av1_hdr:
         settled = rules.svt_av1_hdr_args(settled, settings.grain_tune)
-        log("SVT-AV1-HDR: this ffmpeg's libsvtav1 is SVT-AV1-HDR, so the "
+        log("SVT-AV1-HDR: this ffmpeg's libsvtav1 is SVT-AV1-HDR%s, so the "
             "profile runs without qm-min=0 (the fork keeps its own minimum) and "
             "a PQ source gets its PQ variance-boost curve. The quality levels "
             "are tuned for mainline SVT-AV1, so sizes will not match a mainline "
-            "encode.")
+            "encode."
+            % (" (with internal automatic film grain analysis as well)"
+               if settings.svt_av1_auto_grain else ""))
     elif settings.svt_av1_essential:
         settled = rules.svt_av1_essential_args(settled, settings.grain_tune)
         log("SVT-AV1-Essential: this ffmpeg's libsvtav1 is SVT-AV1-Essential%s, "
@@ -287,7 +325,18 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         log("SVT-AV1-HDR: not found, encoding with this ffmpeg's own "
             "libsvtav1.")
     if settings.encoder == "libsvtav1" and settings.svt_build_note:
-        log("SVT-AV1-HDR: " + settings.svt_build_note + ".")
+        log("SVT-AV1 build: " + settings.svt_build_note + ".")
+    kinds = sorted({facts.kind for facts in settings.svt_builds.values()})
+    if (settings.encoder == "libsvtav1" and len(kinds) > 1
+            and not settings.svt_fork):
+        log("SVT-AV1 build: chosen per file among %d builds (%s) - "
+            "SVT-AV1-HDR for av1Grain's grain tune and for PQ sources with a "
+            "pinned grain level, SVT-AV1-Essential's per-scene film grain "
+            "analysis for PQ sources whose grain is estimated, the newest "
+            "release for SDR; a file encoded on another build than the one "
+            "above says so. -F pins one."
+            % (len(settings.svt_builds),
+               ", ".join(probes._KIND_LABEL[kind] for kind in kinds)))
     # A profile the built-ins do not ship is the user's own: said, because the
     # rows the summary restates - the level, the encoder the hardware settles
     # on - then run on arguments the run was not built around.
