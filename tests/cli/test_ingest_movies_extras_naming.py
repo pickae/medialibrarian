@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from medialib.cli import ingest_extras
 from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.lib import aidiscextras, filmrecord, safety
 from medialib.lib.discimages import Title
@@ -58,7 +59,7 @@ def lengths(monkeypatch):
                      size=os.path.getsize(path),
                      height=1080 if name.startswith("Nightfall") else 480)
 
-    monkeypatch.setattr(extrasnames, "probe", probe)
+    monkeypatch.setattr(ingest_extras, "probe", probe)
     return table
 
 
@@ -164,7 +165,7 @@ class TestProbe:
             ]}
         monkeypatch.setattr(filmrecord, "output", lambda argv, path: SimpleNamespace(
             stdout=json.dumps(document).encode()))
-        item = extrasnames.probe(path, 3)
+        item = ingest_extras.probe(path, 3)
         assert (item.index, item.seconds, item.name, item.chapters, item.height,
                 item.audio, item.subtitles, item.size) == (
             3, 302, "MAKING_WAVES", 4, 480, ["eng"], ["fre"], 10)
@@ -172,7 +173,7 @@ class TestProbe:
     @pytest.mark.parametrize("height,kind", [
         (2160, "uhd"), (1080, "bluray"), (576, "dvd"), (0, "")])
     def test_the_disc_a_picture_comes_from(self, height, kind):
-        assert extrasnames.kind_of(height) == kind
+        assert ingest_extras.kind_of(height) == kind
 
 
 class TestSortedAgain:

@@ -31,9 +31,10 @@ is for a film's discs; what differs is what a disc *is*:
 Each episode is written ``<show> - s02e05.mkv`` (``S02E05`` for Jellyfin)
 into the show's ``Season 02``, the tagging adding the title; the extras into
 that season's ``Featurettes`` - a season-less bonus disc's into the show's -
-and named as a film's are, from the disc's own names or, under ``-A``, a
-web-searching model; the extras sorting then spreads them over the folders
-the servers read. A loose disc is moved into its season folder.
+named from the disc's own names - the rest as ``Extra 01`` and so on, which
+the extras naming that follows asks the model about under ``-A``
+(:mod:`medialib.cli.ingest_series_extras`); the extras sorting then spreads
+them over the folders the servers read. A loose disc is moved into its season folder.
 """
 
 from __future__ import annotations
@@ -45,7 +46,6 @@ from medialib.cli import ingest_discs as discs
 from medialib.cli import ingest_series as rules
 from medialib.cli.ingest_discs import Source
 from medialib.lib import (
-    aidiscextras,
     discimages,
     episodes,
     plexnames,
@@ -228,43 +228,21 @@ def _show_base(show: str) -> str:
     return " ".join(plexnames.ID_TAG_RE.sub(" ", name).split()) or name
 
 
-def _names(state, group: Group, read: list, plan: discimages.Plan,
-           pending: list) -> dict:
-    """The extras' names: the disc's own, then, under ``-A``, the model's for
-    the ones still unnamed and still to rip."""
+def _names(read: list, plan: discimages.Plan) -> dict:
+    """The extras' names the disc itself gives. The rest are ripped as
+    ``Extra NN``, and named with the season's other extras whose file names
+    say nothing, by the model under ``-A`` (:mod:`ingest_series_extras`),
+    once the rips are in place."""
     named: dict[discimages.Pick, str] = {}
-    extras = [pick for pick in plan.picks if pick.role == "extra"]
-    for pick in extras:
+    for pick in plan.picks:
+        if pick.role != "extra":
+            continue
         disc = read[pick.disc]
         item = next(title for title in disc.titles if title.index == pick.title)
         for candidate in (item.name, item.comment):
             if not discimages.is_generic_name(candidate, disc):
                 named[pick] = candidate
                 break
-    unnamed = [pick for pick in extras if pick not in named and pick in pending]
-    if not unnamed or not aidiscextras.enabled():
-        return named
-    keys = {"%d:%d" % (pick.disc + 1, pick.title): pick for pick in unnamed}
-    asked = []
-    for key, pick in keys.items():
-        disc = read[pick.disc]
-        item = next(title for title in disc.titles if title.index == pick.title)
-        asked.append(aidiscextras.Asked(
-            key, "extra", item.seconds, item.chapters, item.size, item.source,
-            disc.label, tuple(item.audio), tuple(item.subtitles)))
-    disc_names: list[str] = []
-    for disc in read:
-        disc_names += [name for name in (disc.name, disc.volume, disc.label)
-                       if name and name not in disc_names]
-    title, year = rules.show_title_of(_show_base(group.show))
-    what = title or _show_base(group.show)
-    if group.season is not None:
-        what += ", season %d" % group.season
-    answered = aidiscextras.name_titles(
-        what, year, read[0].kind if read else "", disc_names, asked, (),
-        meter_file=getattr(state, "disc_meter", ""), subject="Show")
-    for key, name in answered.items():
-        named[keys[key]] = name
     return named
 
 
@@ -324,7 +302,7 @@ def rip_group(state, root: str, group: Group) -> int:
     numbers = _numbers(group, members, plan)
     done = discs.ripped_titles(state, DONE_RECORD, sources)
     pending = [pick for pick in plan.picks if pick.title not in done[pick.disc]]
-    names = _names(state, group, read, plan, pending)
+    names = _names(read, plan)
     targets = _targets(group, plan, numbers, names, pending)
 
     def describe(pick: discimages.Pick) -> str:
