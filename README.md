@@ -3,6 +3,9 @@
 Command-line tools for ingesting, transcoding and tidying up personal media
 libraries — audiobooks, music, movies, comics and image galleries.
 
+Comfort features for better automated UX around well maintained tools (see dependencies),
+designed to use the whole machine to speed things up.
+
 Each is an installed command. From a checkout, `pip install .` puts all twenty-three
 on your PATH. The per-machine files — the `data/` tables, the `logs/` logs —
 live in **the medialib data directory**: `~/.local/share/medialib` (or
@@ -22,14 +25,14 @@ apply to it.
 
 | Command | Does |
 | --- | --- |
-| [`concat-audio`](docs/commands/concat-audio.md) | One audiobook file per input subfolder, with chapters |
+| [`concat-audio`](docs/commands/concat-audio.md) | One audiobook file per input subfolder, with chapters and thumbnail |
 | [`convert-audio`](docs/commands/convert-audio.md) | Spoken-word audio → low-bitrate Opus, AAC or xHE-AAC |
-| [`convert-and-concat`](docs/commands/convert-and-concat.md) | The two above chained, intermediate tree in RAM |
-| [`transcribe-audio`](docs/commands/transcribe-audio.md) | Audio and video → whisper transcripts in a mirrored folder |
-| [`find-covers`](docs/commands/find-covers.md) | Covers looked for online for audio files and albums that lack one or carry a small one, embedded in copies or written as images (`folder.jpg` for an album) |
-| [`generate-chapters`](docs/commands/generate-chapters.md) | Chapter marks and titles for spoken word, by a language model reading its transcript |
-| [`ingest-music`](docs/commands/ingest-music.md) | Downloads → clean lossless FLAC library |
-| [`ytdlp`](docs/commands/ytdlp.md) | Download tables of podcast feeds as audio or video, Windows or Linux |
+| [`convert-and-concat`](docs/commands/convert-and-concat.md) | The two above chained, makes files for mobile usage |
+| [`transcribe-audio`](docs/commands/transcribe-audio.md) | Audio and video → whisper transcripts |
+| [`find-covers`](docs/commands/find-covers.md) | Covers looked for online for audio files and albums that lack one or carry a small one, embedded in copies or written as images |
+| [`generate-chapters`](docs/commands/generate-chapters.md) | Chapter marks and titles for spoken word, by a language model reading the transcript |
+| [`ingest-music`](docs/commands/ingest-music.md) | Ingests a clean lossless FLAC library |
+| [`ytdlp`](docs/commands/ytdlp.md) | Download tables of podcast feeds as audio or video |
 
 ### Video
 
@@ -53,7 +56,7 @@ apply to it.
 
 | Command | Does |
 | --- | --- |
-| [`clean-folder-structure`](docs/commands/clean-folder-structure.md) | Apply the shared name cleaners across a tree |
+| [`clean-folder-structure`](docs/commands/clean-folder-structure.md) | Apply name cleaners across a folder tree |
 | [`clean-folder-structure-adb`](docs/commands/clean-folder-structure-adb.md) | The same cleaning on a phone over adb, renaming on the device |
 | [`find-fragment-candidates`](docs/commands/find-fragment-candidates.md) | Report the recurring name fragments a library still carries |
 | [`find-gaps`](docs/commands/find-gaps.md) | A tree of what is missing from the numbered, episode and dated runs |
@@ -106,6 +109,9 @@ network connection — rather than leaving most of it idle while one part works:
   tmpfs) wherever possible, so only final outputs are written back to disk.
   Each run gets a scratch directory of its own in there, so several can run at
   once without sharing one.
+- **Optional AI features.** When AI features are opted in, cloud requests
+  are always parallelized but even local AI tries to take advantage of sending
+  multiple requests [`models`](docs/models.md)
 
 A smaller machine runs them too — just with the CPU roads and less overlap.
 
