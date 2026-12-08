@@ -26,6 +26,7 @@ from medialib.cli import ingest_movies_carry as carryphase
 from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_convert as convertphase
 from medialib.cli import ingest_movies_discs as discphase
+from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_join as joinphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_layout as layoutphase
@@ -2368,6 +2369,8 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     layoutphase.movies_into_subfolders(root)
     log("Phase: normalising file extensions to lower case")
     safety.lower_case_extensions(root, state.skips)
+    # Before the sorting reads the extras' names to put each in its folder.
+    extrasnames.name_extras(state, root)
     log("Phase: sorting bonus material into Plex folders")
     layoutphase.extras_into_subfolders(
         root, state.skips,

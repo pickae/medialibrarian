@@ -50,6 +50,7 @@ __all__ = [
     "plan",
     "plan_cuts",
     "plan_episodes",
+    "is_generic_file_name",
     "episode_length",
     "disc_number",
     "disc_free_stem",
@@ -667,6 +668,29 @@ def is_generic_name(name: str, disc: Disc) -> bool:
     return folded in {disc.name.casefold(), disc.volume.casefold(),
                       os.path.splitext(disc.label)[0].casefold()} \
         or folded.replace(" ", "_") == disc.volume.casefold()
+
+
+# A DVD's own file of a title: "VTS_01_1".
+_DVD_FILE = re.compile(r"^vts_\d+_\d+$", re.IGNORECASE)
+
+# The count a name is given to keep it clear of another: "Extra 01 (2)".
+_COUNTED = re.compile(r"\s*\(\d{1,2}\)$")
+
+
+def is_generic_file_name(stem: str, film: str = "") -> bool:
+    """Whether an extra's file name says nothing of what it is: a number, a
+    disc's file name, a ripper's ``title_t03`` or ``Title 3``, a numbered
+    ``Extra 01``, or the film's own name again (``film``, its folder's
+    name), with or without a number after it."""
+    text = _COUNTED.sub("", " ".join(stem.split()))
+    if not text or _GENERIC.search(text) or _DVD_FILE.match(text):
+        return True
+    if not film:
+        return False
+    folded = text.casefold()
+    own = " ".join(film.split()).casefold()
+    rest = folded[len(own):] if folded.startswith(own) else None
+    return rest is not None and not rest.strip(" ._-()0123456789")
 
 
 # A length in brackets, the way a listing writes one: "(8:39)", "(HD -

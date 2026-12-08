@@ -159,9 +159,11 @@ def name_titles(film: str, year: str, kind: str, disc_names: Sequence[str],
                 titles: Sequence[Asked], listing: Sequence[str] = (), *,
                 searchers: Sequence[llmclient.Llm] | None = None,
                 log: Callable[[str], None] = runlog.log,
-                meter_file: str = "", subject: str = "Film") -> dict[str, str]:
+                meter_file: str = "", subject: str = "Film",
+                on_answer: Callable[[], None] | None = None) -> dict[str, str]:
     """The names a web-searching model is sure of, by title key; {} when the
-    setting is off, no model can search, or none is sure."""
+    setting is off, no model can search, or none is sure. ``on_answer`` is
+    told when a model did answer, sure of anything or not."""
     if not titles:
         return {}
     if not enabled():
@@ -198,6 +200,8 @@ def name_titles(film: str, year: str, kind: str, disc_names: Sequence[str],
             modelmeter.record(meter_file, spans, tally)
     if not answer:
         return {}
+    if on_answer is not None:
+        on_answer()
     names = parse_answer(answer, [title.key for title in titles])
     log("  Model%s named %d of the %d title(s) the disc and the listing left "
         "unnamed" % (" (%s)" % used if used else "", len(names), len(titles)))

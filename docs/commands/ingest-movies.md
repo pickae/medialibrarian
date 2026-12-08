@@ -41,7 +41,7 @@ Each phase can also be run on its own, over a whole library, and several in a
 row: see [single-task sweeps](#single-task-sweeps) and [`-O`](#single-task-sweeps-chained--o).
 
 **Contents:** [Default behavior](#default-behavior) · [Settings](#settings) · [Single-task sweeps](#single-task-sweeps) ·
-[What a library can look like](#what-a-library-can-look-like) · [Disc images](#disc-images) · [What a full ingest does](#what-a-full-ingest-does) ·
+[What a library can look like](#what-a-library-can-look-like) · [Disc images](#disc-images) · [Extras whose names say nothing](#extras-whose-names-say-nothing) · [What a full ingest does](#what-a-full-ingest-does) ·
 [Naming films](#naming-films) · [Feeding ids back](#feeding-ids-back--i) ·
 [Subtitles](#subtitles) · [Commentary transcripts](#commentary-transcripts) ·
 [Commentary names](#commentary-names) · [Chapters](#chapters) ·
@@ -72,7 +72,7 @@ These are read from the environment:
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
-| `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the titles of a [disc image](#disc-images) that neither the disc nor dvdcompare.net's listing names: it is told the film, the disc's kind and names, each title's length, chapters, size, source file and languages, and the listing | `on`; set to `off` to leave those titles numbered |
+| `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the [extras whose file names say nothing](#extras-whose-names-say-nothing) - a disc's rips and files alike - that dvdcompare.net's listing does not: it is told the film, the names of the discs kept beside it, each extra's length, chapters, size, file name and languages, and the listing | `on`; set to `off` to leave those extras as they are named |
 | `trackRoleLlm` | asking a light language model to classify a borderline subtitle or audio track from sampled cues, a short transcript, and its title/language (`on`/`off`) | `on`; skipped when no model is configured, or set to `off` to keep the deterministic rules alone |
 | `plexUrl` | the Plex server the films are compared with | the server on this machine, `http://localhost:32400` |
 | `plexToken` | that server's X-Plex-Token | the server is asked without one, which it refuses unless told to trust this address; the comparison is then skipped |
@@ -174,6 +174,7 @@ is what a folder is cut at and what the catalogues are asked by:
 | **film folders** | `Your Film (2020)/` holding the film - under any release name (`Your.Film.2020.1080p.BluRay.mkv`), which is cleaned and put in step with the folder's | that folder, renamed |
 | | several cuts in it, each the folder's name plus what tells it apart (`Your Film (2020) {edition-Director's Cut}.mkv`, `Your Film (2020) - Director's Cut.mkv`, `Your Film (2020) Director's Cut.mkv`) | the film's editions, picked between in the server |
 | | the extras in a subfolder of the film's folder whose name ends in `Extras`, `Specials` or `Bonus` (in any case), or in `Featurettes` - what is inside may be nested | flattened into `Featurettes`, then sorted by their names' keywords - and with `-A` a light model - into the other bonus folders |
+| | extras named only by a ripper or a disc - `title_t03.mkv`, `Title 3.mkv`, `00800.mkv`, `VTS_01_1.mkv`, `Extra 01.mkv`, the film's own name again - in any of those folders | first [named after what they are](#extras-whose-names-say-nothing), where the listing or the model knows it, then sorted as above |
 | | the extras already in `Behind The Scenes`, `Deleted Scenes`, `Interviews`, `Other`, `Scenes`, `Shorts` or `Trailers` | left where they are |
 
 A disc whose name or folder names a season (`Show S01 Disc 1.iso`,
@@ -225,6 +226,11 @@ over a finished one does no work:
   got only some of them has only the rest ripped, under the names the first
   run would have given them. The disc itself is never changed. To have one
   ripped again, delete its line *and* what was ripped from it.
+- **An extra is asked about once.** The extras the model was asked to
+  name are kept in `logs/ingest-movies/ingest-movies-extras-asked.txt`, by
+  content, so one it could not name is not asked about again; one it named
+  no longer has a name that says nothing. A run without `-A` asks nothing
+  and records nothing.
 - **Nothing is overwritten.** A rip, a rename or a folder move whose name is
   taken is skipped and listed at the end of the run ([file
   safety](../file-safety.md)).
@@ -280,20 +286,48 @@ with a warning.
    file name or the disc's own name;
 2. [dvdcompare.net](https://www.dvdcompare.net)'s listing of the film's releases (for a disc whose name
    carries the film's year), where exactly one listed extra runs the title's
-   length to within two seconds, and no other title fits that extra;
-3. with `-A`, a web-searching language model (the `disc-extras` task, turned
-   off with `discExtrasLlm=off`), told the film, the disc's names, each title's
-   length, chapter count, size, source file and languages, and the listing.
-   Only a name it is sure of is taken.
+   length to within two seconds, and no other title fits that extra.
 
-An extra none of them names is `Extra 01`, `Extra 02` and so on, and another
-cut `Alternate Cut`.
+An extra neither names is ripped as `Extra 01`, `Extra 02` and so on, and
+another cut as `Alternate Cut` - and each such extra is then named, with
+`-A`, the way [any extra whose name says nothing](#extras-whose-names-say-nothing)
+is.
 
 **Each title stands on its own.** It is ripped into a scratch directory - beside
 the film on the same disk when it is too large for the RAM scratch - checked
 against the length the disc gives it, and put in place at once. A title that
 fails is warned about and left for the next run; the others are kept, and the
 run ends saying how many of the film's titles are in place.
+
+## Extras whose names say nothing
+
+An extra that came named only by the ripper or the disc - `title_t03.mkv`,
+`Film (2001)_t05.mkv`, `Title 3.mkv`, `00800.mkv`, `VTS_01_1.mkv`, a numbered
+`Extra 01.mkv` (a disc's rip the disc left unnamed among them), or the
+film's own name again - is named after what it is just before the bonus
+sorting, which reads the names to put each extra in its folder. It is looked
+for in every extras folder of a film (`Featurettes`, the other bonus
+folders, or one ending in `Extras`, `Specials` or `Bonus`), and read with
+`mkvmerge` for its length, chapters, picture and languages. Its name comes
+from the first of these that knows it:
+
+1. dvdcompare.net's listing of the film's releases - the release its
+   picture says (4K, Blu-ray or DVD) - where exactly one listed extra runs
+   the file's length to within two seconds, and no other file fits it;
+2. with `-A`, a web-searching language model (the `disc-extras` task, turned
+   off with `discExtrasLlm=off`), asked once per film about every extra
+   still unnamed: told the film, the names of the discs kept in its folder,
+   each extra's length, chapter count, size, file name and languages, and
+   the listing. Only a name it is sure of is taken.
+
+The file is renamed in its folder with the sidecars that share its name, a
+name taken counted clear of it (`Harbour Lights (2).mkv`), and the bonus
+sorting that follows, which every run does over `Featurettes`, places it by
+its new name. One an earlier run had already sorted into another bonus
+folder by the name that said nothing goes back into `Featurettes` when its
+new name's keywords say another folder, to be sorted again. One nothing names
+keeps its name, and the model is not asked about it again
+([reruns](#running-it-again-changes-nothing)).
 
 ## What a full ingest does
 

@@ -340,3 +340,17 @@ class TestEpisodes:
     ])
     def test_the_disc_number(self, name, number):
         assert discimages.disc_number(name) == number
+
+
+class TestGenericFileNames:
+    @pytest.mark.parametrize("stem,generic", [
+        ("title_t03", True), ("Nightfall Harbour (1987)_t05", True),
+        ("Title 3", True), ("00800", True), ("VTS_01_1", True),
+        ("Extra 01", True), ("Extra 01 (2)", True),
+        ("Nightfall Harbour (1987) 2", True), ("Nightfall Harbour (1987)", True),
+        ("Making Waves", False), ("Harbour Lights (1987)", False),
+        ("Deleted Scenes", False),
+    ])
+    def test_a_file_name_that_says_nothing(self, stem, generic):
+        assert discimages.is_generic_file_name(
+            stem, "Nightfall Harbour (1987)") is generic
