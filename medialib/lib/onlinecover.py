@@ -407,6 +407,9 @@ class Subject:
     # first, down to its own folder: "Artist / Album / CD1". None where the
     # run gave no such folder; [] where it lies in that folder itself.
     folders: list[str] | None = None
+    # Whether the catalogues were asked before a model is: a model asked
+    # straight away is not told they found nothing.
+    catalogues_tried: bool = True
 
     @property
     def title(self) -> str:
@@ -1384,18 +1387,20 @@ def track_image(source: str, seconds: float, dest_dir: str,
                 search: CoverSearch | None = None, *,
                 stereo: bool = False, meter_file: str = "",
                 classifiers: Sequence[Any] | None = None,
-                root: str = "") -> str:
+                root: str = "", catalogues: bool = True) -> str:
     """An image found for the track at ``source``, saved in ``dest_dir``
-    with its own extension, or "": the catalogues first, then
-    :func:`medialib.lib.aicover.track_cover`, which asks a model only under
-    -A. Asked whatever the track is - whether it is worth asking is the
-    caller's to decide. ``root`` is the folder the run was given - see
-    :func:`track_subject`."""
+    with its own extension, or "": the catalogues first - unless not
+    ``catalogues`` - then :func:`medialib.lib.aicover.track_cover`, which
+    asks a model only under -A. Asked whatever the track is - whether it is
+    worth asking is the caller's to decide. ``root`` is the folder the run
+    was given - see :func:`track_subject`."""
     tags = probe_tags(source)
     subject = track_subject(source, seconds, stereo=stereo, tags=tags,
                             meter_file=meter_file, classifiers=classifiers,
                             root=root)
-    image = _search(subject, os.path.join(dest_dir, "online"), search)
+    subject.catalogues_tried = catalogues
+    image = (_search(subject, os.path.join(dest_dir, "online"), search)
+             if catalogues else "")
     if not image:
         from medialib.lib import aicover
         image = aicover.track_cover(
@@ -1409,7 +1414,8 @@ def series_images(sources: Sequence[tuple[str, float, bool]], dest_dir: str,
                   search: CoverSearch | None = None, *,
                   meter_file: str = "",
                   classifiers: Sequence[Any] | None = None,
-                  root: str = "", want_series: bool = True
+                  root: str = "", want_series: bool = True,
+                  catalogues: bool = True
                   ) -> tuple[dict[str, str], str]:
     """The episodes' own images found for the tracks of one series -
     ``sources``, each its path, its length and whether it is stereo - by
@@ -1421,7 +1427,8 @@ def series_images(sources: Sequence[tuple[str, float, bool]], dest_dir: str,
     catalogues' episode rows, and the series in their show rows until one
     has it; the episodes they found nothing for are asked of a model
     together (:func:`medialib.lib.aicover.series_covers`), with the series'
-    artwork where it is still wanted."""
+    artwork where it is still wanted. Not ``catalogues``, every episode is
+    asked of the model straight away."""
     if search is None:
         search = CoverSearch(read_table(table_path()))
     episodes: list[tuple[str, Subject, dict[str, str]]] = []
@@ -1437,10 +1444,12 @@ def series_images(sources: Sequence[tuple[str, float, bool]], dest_dir: str,
             else:
                 subject.content, subject.why = (classified.content,
                                                 classified.why)
+        subject.catalogues_tried = catalogues
         episodes.append((source, subject, tags))
     images: dict[str, str] = {}
     series = ""
-    for number, (source, subject, _tags) in enumerate(episodes, 1):
+    for number, (source, subject, _tags) in enumerate(
+            episodes if catalogues else [], 1):
         _log("    %s:" % os.path.splitext(os.path.basename(source))[0])
         image = _search(subject, os.path.join(dest_dir, "online%d" % number),
                         search, show=False)

@@ -13,7 +13,7 @@ is moved back.
 | **Writes** | at the same relative path under `<outputDir>`: a `folder.jpg` for each album, and for each series of episodes whose artwork was found; for any other file and each episode, a copy with its own cover embedded, or under `-s` an image named after the file |
 | **Input** | nothing is changed |
 | **Reruns** | an album or file whose cover is already in `<outputDir>` is skipped, whichever way it got there (see [Reruns](#reruns)), so a rerun picks up where the last one stopped |
-| **Network** | the cover catalogues (`coverSearch`), and under `-A` the language model's server |
+| **Network** | the cover catalogues (`coverSearch`), or under `-A` the language model's server instead |
 
 ## Albums
 
@@ -97,9 +97,9 @@ A series is looked for **as a whole**, not episode by episode:
 - The catalogues are asked for each episode's own image, and for the
   series' artwork (their `show` rows, matching the show's name rather than
   the episode's title) until one has it.
-- Under `-A`, the episodes the catalogues found nothing for are put to the
-  language model **in one search**, up to 20 episodes at a time (fewer for
-  a model with a small context window; `coverSearchBatch` sets the most,
+- Under `-A`, the episodes are put to the language model **in one search**
+  (with the catalogues skipped, see [The search](#the-search)), up to 20
+  episodes at a time (fewer for a model with a small context window; `coverSearchBatch` sets the most,
   see Batching in [models.md](../models.md)), together
   with the series' artwork where that is still missing. The model visits
   the show's pages once and answers which image belongs to which episode,
@@ -155,13 +155,15 @@ artist or author, and the whole path to the language models asked under
 looked for by the folder above the disc, the album's own, with the one above
 that as its artist.
 
-The cover catalogues are asked first. When they find nothing and the run is
-given `-A`, a language model that can search the web is asked, and a model
-that can see pictures judges the images it found (the `cover-search` and
-`cover-look` tasks in [docs/models.md](../models.md)). The same settings
-switch these steps on and off: `coverSearch`, `coverSearchLlm`,
-`contentKindLlm`. A run with `coverSearch=off` has nothing to search with,
-and is refused.
+Without `-A`, the cover catalogues are asked, and only they. Under `-A` they
+are skipped: a language model that can search the web is asked straight
+away, and a model that can see pictures judges the images it found (the
+`cover-search` and `cover-look` tasks in [docs/models.md](../models.md)).
+The model finds what the catalogues would, and is sooner for not waiting on
+them first. Where no model can be had for both tasks, the run says why and
+asks the catalogues instead. The same settings switch these steps on and
+off: `coverSearch`, `coverSearchLlm`, `contentKindLlm`. A run with
+`coverSearch=off` and no model to search with straight away is refused.
 
 ## What is written
 

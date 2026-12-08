@@ -318,6 +318,17 @@ class TestTrackCover:
         assert "Episode title: Flying in Winter" in text
         assert "Date: 2024-03-19" in text
 
+    def test_a_model_asked_straight_away_is_not_told_the_catalogues_failed(
+            self, tmp_path):
+        track = _episode(tmp_path)
+        subject = onlinecover.track_subject(str(track), 45 * 60,
+                                            tags=_episode_tags(str(track)))
+        assert "## Already tried" in aicover.track_prompt(
+            str(track), subject, _episode_tags)
+        subject.catalogues_tried = False
+        assert "## Already tried" not in aicover.track_prompt(
+            str(track), subject, _episode_tags)
+
     def test_episode_prompt_asks_whether_each_image_is_the_episodes_or_the_shows(
             self, tmp_path):
         track = _episode(tmp_path)

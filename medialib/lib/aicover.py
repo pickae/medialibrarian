@@ -274,16 +274,26 @@ def prompt(input_path: str, output_name: str, tracks: Sequence[str],
            subject: onlinecover.Subject,
            probe: Callable[[str], dict] = onlinecover.probe_tags) -> str:
     """What the model is told about the book joined from ``input_path``."""
-    tried = onlinecover.providers_for(subject.content)
     sections = [
         "Find the cover image for this recording.",
         *account(input_path, output_name, tracks, subject, probe),
-        "## Already tried\n\nA search of %s by these titles found no answer "
-        "sure enough. Look further: other spellings, the edition in the "
-        "recording's own language, the publisher's or the show's own site." % (
-            ", ".join(tried) or "the usual catalogues"),
+        *_already_tried(
+            subject, "by these titles found no answer sure enough",
+            "other spellings, the edition in the recording's own language, "
+            "the publisher's or the show's own site"),
     ]
     return "\n\n".join(sections) + "\n"
+
+
+def _already_tried(subject: onlinecover.Subject, outcome: str,
+                   further: str) -> list[str]:
+    """The prompt's section on the catalogues searched before the model was
+    asked - none where they were not."""
+    if not subject.catalogues_tried:
+        return []
+    tried = onlinecover.providers_for(subject.content)
+    return ["## Already tried\n\nA search of %s %s. Look further: %s." % (
+        ", ".join(tried) or "the usual catalogues", outcome, further)]
 
 
 _DASHED_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?!\d)")
@@ -353,7 +363,6 @@ def track_prompt(source: str, subject: onlinecover.Subject,
     content = _CONTENT.get(subject.content, subject.content)
     if subject.why:
         content += ", because of %s" % subject.why
-    tried = onlinecover.providers_for(subject.content)
     tag_block = ("\n".join("  %s: %s" % (key, value)
                            for key, value in sorted(tags.items()))
                  or "(no tags)")
@@ -376,10 +385,10 @@ def track_prompt(source: str, subject: onlinecover.Subject,
             if subject.seconds > 0 else "",
             "; ".join(subject.titles) or "(none)",
             "; ".join(subject.creators) or "(none)"),
-        "## Already tried\n\nA search of %s by these titles found no answer "
-        "sure enough. Look further: other spellings, the edition in the "
-        "recording's own language, the episode's or the show's own site." % (
-            ", ".join(tried) or "the usual catalogues"),
+        *_already_tried(
+            subject, "by these titles found no answer sure enough",
+            "other spellings, the edition in the recording's own language, "
+            "the episode's or the show's own site"),
         "## Episode or show\n\nGive each image's \"edition\" as \"episode\" "
         "when it is this episode's own image, and as \"show\" when it is the "
         "show's or the series' artwork, the same for every episode.",
@@ -667,7 +676,6 @@ def series_prompt(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
     content = _CONTENT.get(subject.content, subject.content)
     if subject.why:
         content += ", because of %s" % subject.why
-    tried = onlinecover.providers_for(subject.content)
     listed = []
     for number, ((source, episode_subject, _tags), clean) in enumerate(
             zip(episodes, cleaned, strict=True), 1):
@@ -697,10 +705,10 @@ def series_prompt(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
         "If what you find says otherwise, trust what you find." % (
             content, "; ".join(subject.creators) or "(none)"),
         "## The episodes\n\n%s" % "\n".join(listed),
-        "## Already tried\n\nA search of %s by each episode's title found "
-        "nothing sure enough. Look further: the show's own site and feed, "
-        "its pages on the podcast directories and video sites, other "
-        "spellings." % (", ".join(tried) or "the usual catalogues"),
+        *_already_tried(
+            subject, "by each episode's title found nothing sure enough",
+            "the show's own site and feed, its pages on the podcast "
+            "directories and video sites, other spellings"),
         "## The show's artwork\n\n%s" % (
             "Wanted too: give it under \"show\"." if want_show else
             "Not wanted: the show already has it. Give \"show\": []."),

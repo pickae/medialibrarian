@@ -3,7 +3,9 @@ carries none, written into a mirrored output tree - the input is only read.
 
 The search is the one concat-audio and convert-audio end their cover ladders
 with: the catalogues of the provider table, then, under -A, a language model
-that can search the web, with a vision model judging what it found.
+that can search the web, with a vision model judging what it found. Under -A
+the catalogues are skipped and the model is asked straight away - it finds
+what they would, and sooner - unless no model can be had for both.
 
 A folder of numbered tracks, the way a CD is ripped, is an album: it is looked
 for once, by its folder's name and its tracks' tags, and what is found is
@@ -32,8 +34,9 @@ episodes are looked for together: each for its own image, which is embedded
 (or under -s written beside it), and the series for its artwork - a catalogue
 matching the show, or a model saying so - which is written once as the
 folder's folder.jpg (or .png), never embedded. The catalogues are asked
-episode by episode; what they find nothing for is asked of the model in one
-search for the whole series, since the same show pages serve every episode.
+episode by episode; what they find nothing for (under -A, every episode) is
+asked of the model in one search for the whole series, since the same show
+pages serve every episode.
 That folder image is not the episode's own cover, so it neither stops an
 episode being looked for nor counts as one done; it is only not looked for
 again once there.
@@ -61,15 +64,18 @@ from dataclasses import dataclass, field
 
 from medialib import commands
 from medialib.lib import (
+    aicover,
     clioptions,
     enums,
     imagecodecs,
     imagemagick,
     imagesizes,
+    llmroster,
     modelmeter,
     mutagentags,
     onlinecover,
     ramscratch,
+    runcontext,
     runlog,
     safety,
     settings,
@@ -477,6 +483,9 @@ class Run:
     # alone; 0 holds none to it.
     min_seconds: float = 0.0
     min_bytes: int = 0
+    # Whether the catalogues are asked before the model; not when a model
+    # searches straight away under -A.
+    catalogues: bool = True
     tally: Tally = field(default_factory=Tally)
     # The files and albums looked for to replace a small cover, with that
     # cover's size.
@@ -727,18 +736,20 @@ class Run:
             stereo = onlinecover.media_channels(paths[0]) >= 2
             return thumbnails.online_book_cover(
                 source, seconds, stereo, os.path.join(scratch, "album"),
-                self.model_meter, root=self.input_dir)
+                self.model_meter, root=self.input_dir,
+                catalogues=self.catalogues)
         seconds = onlinecover.media_seconds(source)
         stereo = onlinecover.media_channels(source) >= 2
         if is_book(source):
             return thumbnails.online_book_cover(
                 os.path.dirname(source), seconds, stereo,
                 os.path.join(scratch, "book"), self.model_meter,
-                root=self.input_dir)
+                root=self.input_dir, catalogues=self.catalogues)
         return onlinecover.track_image(source, seconds, scratch,
                                        stereo=stereo,
                                        meter_file=self.model_meter,
-                                       root=self.input_dir)
+                                       root=self.input_dir,
+                                       catalogues=self.catalogues)
 
     def wants_series_art(self, folder: str) -> bool:
         """Whether the series of episodes in ``folder`` still lacks its own
@@ -772,7 +783,7 @@ class Run:
             [(source, onlinecover.media_seconds(source),
               onlinecover.media_channels(source) >= 2) for source in sources],
             scratch, meter_file=self.model_meter, root=self.input_dir,
-            want_series=want_series)
+            want_series=want_series, catalogues=self.catalogues)
         if series and want_series:
             self._write_series(relatives[0], folder, series, scratch)
         for relative, source in zip(relatives, sources, strict=True):
@@ -924,6 +935,21 @@ def settled_image(image: str, scratch: str, keep_png: bool,
     return found if os.path.isfile(found) else ""
 
 
+def model_straight_away() -> tuple[bool, str]:
+    """Whether a model searches for every cover straight away, the
+    catalogues not asked first: under -A, where one can search and one can
+    look. Else why not - "" without -A."""
+    if not runcontext.get(runcontext.AI_VARIABLE):
+        return False, ""
+    if not aicover.enabled():
+        return False, "the %s setting is off" % aicover.SWITCH_VARIABLE
+    for task in (llmroster.COVER_SEARCH, llmroster.COVER_LOOK):
+        models, why = llmroster.optional(task)
+        if not models:
+            return False, why
+    return True, ""
+
+
 def report(run: Run, looked_for: list[str]) -> None:
     tally = run.tally
     spans, models = modelmeter.gathered(run.model_meter)
@@ -1017,7 +1043,8 @@ def main(argv: list, program: str = "find-covers",
     output_dir = os.path.realpath(output_arg)
     if safety.require_separate_output(input_dir, output_dir):
         return 1
-    if not onlinecover.enabled():
+    straight_away, why_not = model_straight_away()
+    if not straight_away and not onlinecover.enabled():
         runlog.error("the coverSearch setting is off, so there is nothing to "
                      "look with. Nothing was changed.", kind="usage")
         return 1
@@ -1052,7 +1079,14 @@ def main(argv: list, program: str = "find-covers",
                   sidecar="s" in result.given,
                   per_track="t" in result.given,
                   min_seconds=minutes * 60,
-                  min_bytes=round(megabytes * 1_000_000))
+                  min_bytes=round(megabytes * 1_000_000),
+                  catalogues=not straight_away)
+        if straight_away:
+            log("A model searches for every cover; the catalogues are not "
+                "asked")
+        elif why_not:
+            log("The catalogues are asked first: no model searches straight "
+                "away, since %s" % why_not)
         return _run(run, relatives, "i" in result.given, "n" in result.given)
     finally:
         ramscratch.run_exit_cleanup()
