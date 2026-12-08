@@ -89,6 +89,7 @@ class _Track:
     def __init__(self, id_, subtitle):
         self.id = id_
         self.is_subtitle = subtitle
+        self.is_audio = False
         self.name = "null"
 
 
