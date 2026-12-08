@@ -2936,6 +2936,11 @@ def _start_subtitle_lane(state, root: str, subtitle_work: bool, locks,
         return None
 
     untested = getattr(state, "untested_subtitle_movies", None)
+    # The films an earlier run tested every wanted sidecar of, left alone.
+    done_log = (donelog.DoneLog(commands.logs_file(
+                    state.script_dir, phasemodes.SUBTITLES_DONE))
+                if check_existing and getattr(state, "script_dir", "")
+                else None)
 
     def download(films: list) -> list:
         return subtitlefiles.download_subs_for(
@@ -2943,7 +2948,7 @@ def _start_subtitle_lane(state, root: str, subtitle_work: bool, locks,
             rules.MAX_SYNC_QUALITY_OFFSET, state.ffsubsync_quality, log,
             wanted=getattr(state, "subtitle_languages", None),
             check_existing=check_existing,
-            untested_movies=untested)
+            untested_movies=untested, done=done_log)
 
     lane = lanes.SubtitleLane(root, subtitlefiles.subtitle_movies(root),
                               download, locks, log, row,

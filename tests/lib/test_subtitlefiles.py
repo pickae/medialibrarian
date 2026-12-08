@@ -329,6 +329,15 @@ class TestSyncSubtitle:
         assert argv[11] == "--log-dir-path"
         assert os.path.dirname(argv[12]) == str(w.tmp_path) or argv[12]
 
+    def test_a_reference_stream_is_handed_on(self, w):
+        w.install("ffsubsync")
+        w.rc("ffsubsync", "0")
+        subtitlefiles.sync_subtitle("ref.mkv", "sub.srt", "600", "60", "yes",
+                                    stream="0:s:2")
+        (argv,) = w.calls()
+        at = argv.index("--reference-stream")
+        assert argv[at + 1] == "0:s:2"
+
     def test_an_old_ffsubsync_gets_no_quality_flags(self, w):
         self._run(w, quality="no", log=_GOOD_LOG)
         (argv,) = w.calls()
@@ -765,7 +774,7 @@ class TestDownloadSrt:
         assert by_tool["pipx"] == [["pipx", "run", _HELPER, "en", "",
                                     "Movie.mkv", "opensubtitles"]]
         # the sidecar's format, then the film's subtitle tracks for a picture
-        # subtitle to sync to - the stub has none to give
+        # subtitle to sync to - the stub has none to give -
         assert by_tool["ffprobe"] == [
             ["ffprobe", "-v", "error", "-select_streams", "s:0",
              "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1",
@@ -773,6 +782,11 @@ class TestDownloadSrt:
             ["ffprobe", "-v", "error", "-select_streams", "s",
              "-show_entries",
              "stream=index,codec_name"
+             ":stream_disposition=forced,comment,hearing_impaired:stream_tags",
+             "-of", "json", str(tree / "Movie.mkv")],
+            # and, with none, the film's streams for the one to align to
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=index,codec_type,codec_name"
              ":stream_disposition=forced,comment,hearing_impaired:stream_tags",
              "-of", "json", str(tree / "Movie.mkv")]]
         assert "ffmpeg" not in by_tool
@@ -1581,3 +1595,103 @@ class TestAdvertsTogether:
             str(folder / ("Lantern Bay.%s.srt" % code)) for code in ("en", "de"))
         assert logs.count("  English: 1 advert cue removed") == 1
         assert logs.count("  German: 1 advert cue removed") == 1
+
+
+class TestFilmStream:
+    """The stream of the film a subtitle is aligned to when no picture
+    subtitle gave the timings: a commentary's transcript runs past the end
+    of the dialogue, and is never the one."""
+
+    def _film(self, monkeypatch, streams):
+        monkeypatch.setattr(subtitlefiles, "_probe",
+                            lambda _args, _file: {"streams": streams})
+
+    @staticmethod
+    def _sub(codec="subrip", duration=None, title=None, comment=0, forced=0):
+        tags = {}
+        if duration is not None:
+            tags["DURATION"] = duration
+        if title is not None:
+            tags["title"] = title
+        return {"codec_type": "subtitle", "codec_name": codec, "tags": tags,
+                "disposition": {"comment": comment, "forced": forced}}
+
+    @staticmethod
+    def _audio(title=None, comment=0):
+        return {"codec_type": "audio", "codec_name": "opus",
+                "tags": {"title": title} if title else {},
+                "disposition": {"comment": comment}}
+
+    def test_the_dialogue_track_that_runs_furthest_not_the_commentary(
+            self, monkeypatch):
+        self._film(monkeypatch, [
+            {"codec_type": "video", "codec_name": "hevc"},
+            self._audio(), self._audio(comment=1),
+            self._sub(duration="01:40:13.131000000"),
+            self._sub(duration="00:38:32.220000000", forced=1),
+            self._sub(duration="01:40:24.433000000"),
+            self._sub(duration="01:46:21.559000000", comment=1,
+                      title="Commentary by the director")])
+        assert subtitlefiles._film_stream("Movie.mkv") == (
+            "0:s:2", "the film's subtitle track")
+
+    def test_a_picture_track_counts_in_the_numbering(self, monkeypatch):
+        self._film(monkeypatch, [
+            self._sub(codec="hdmv_pgs_subtitle"),
+            self._sub(duration="01:30:00.000000000")])
+        assert subtitlefiles._film_stream("Movie.mkv")[0] == "0:s:1"
+
+    def test_the_first_audio_that_is_no_commentary_without_one(
+            self, monkeypatch):
+        self._film(monkeypatch, [
+            self._audio(title="Director's Commentary"), self._audio(),
+            self._sub(duration="01:46:21.559000000", comment=1),
+            self._sub(duration="00:10:00.000000000", forced=1)])
+        assert subtitlefiles._film_stream("Movie.mkv") == ("0:a:1",
+                                                           "the audio")
+
+    def test_nothing_told_leaves_it_to_ffsubsync(self, monkeypatch):
+        self._film(monkeypatch, [])
+        assert subtitlefiles._film_stream("Movie.mkv") == (None, "the audio")
+
+
+class TestReferenceStreamBesideText:
+    def test_a_commentary_transcript_does_not_hide_the_picture_track(
+            self, monkeypatch):
+        streams = [
+            {"index": 3, "codec_name": "hdmv_pgs_subtitle",
+             "disposition": {}, "tags": {"NUMBER_OF_FRAMES": "2000"}},
+            {"index": 4, "codec_name": "subrip",
+             "disposition": {"comment": 1}, "tags": {}}]
+        monkeypatch.setattr(subtitlefiles, "_probe",
+                            lambda _args, _file: {"streams": streams})
+        assert subtitlefiles._reference_stream("Movie.mkv")["index"] == 3
+
+    def test_a_dialogue_text_track_makes_it_unnecessary(self, monkeypatch):
+        streams = [
+            {"index": 3, "codec_name": "hdmv_pgs_subtitle",
+             "disposition": {}, "tags": {}},
+            {"index": 4, "codec_name": "subrip", "disposition": {},
+             "tags": {}}]
+        monkeypatch.setattr(subtitlefiles, "_probe",
+                            lambda _args, _file: {"streams": streams})
+        assert subtitlefiles._reference_stream("Movie.mkv") is None
+
+
+class TestSyncToFilmStream:
+    def test_the_chosen_stream_is_handed_ffsubsync_and_named(
+            self, monkeypatch, tmp_path):
+        srt = tmp_path / "Movie.de.srt"
+        srt.write_text("x\n")
+        seen = []
+        monkeypatch.setattr(subtitlefiles, "_film_stream",
+                            lambda _film: ("0:s:2", "the film's subtitle track"))
+        monkeypatch.setattr(
+            subtitlefiles, "sync_subtitle",
+            lambda reference, _srt, *args: seen.append((reference, args)) or 2)
+        measured = {}
+        assert subtitlefiles._sync_to_film(
+            "Movie.mkv", str(srt), None, "600", "60", "confidence",
+            measured) == 2
+        assert seen[0][1][-1] == "0:s:2"
+        assert measured["against"] == "the film's subtitle track"

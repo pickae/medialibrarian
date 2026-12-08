@@ -212,6 +212,28 @@ def test_download_subs_for_checks_existing_sidecars_even_without_providers(
     assert subtitlefiles._file_key(str(movie)) in untested
 
 
+def test_download_subs_for_leaves_sidecars_an_earlier_run_tested(
+        monkeypatch, tmp_path):
+    """A film the done log holds for every wanted code is not tested again:
+    a test that has since gone wrong would throw out sidecars it kept."""
+    from medialib.lib import donelog, languages, subtitlefiles
+
+    movie = tmp_path / "Film (1999) {imdb-tt0000001}.mkv"
+    movie.write_bytes(b"")
+    (tmp_path / "Film (1999) {imdb-tt0000001}.de.srt").write_text("x\n")
+    checked = []
+    monkeypatch.setattr(subtitlefiles, "check_srt",
+                        lambda *a, **k: checked.append(a) or "discarded")
+    done_log = donelog.DoneLog(str(tmp_path / "done.txt"))
+    done_log.add(str(movie), ("de",))
+    wanted = (languages.language("de"),)
+    subtitlefiles.download_subs_for(
+        [(str(movie), "")], (), "600", "60", "confidence",
+        lambda _line: None, wanted=wanted, check_existing=True,
+        done=done_log)
+    assert checked == []
+
+
 def test_download_subs_records_done_log_and_skips_untested(
         monkeypatch, tmp_path):
     from medialib.lib import donelog, languages, subtitlefiles
