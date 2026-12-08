@@ -3,8 +3,12 @@ planned: which of the disc's titles is the film, which are other cuts of it,
 which are its extras, and which are only the same material again.
 
 A disc is read with ``makemkvcon -r info`` (:func:`parse_info` reads what it
-prints), and nothing here runs a tool: the ripping and the moving into place
-are :mod:`medialib.cli.ingest_movies_discs`'s.
+prints). Which kind of image a file is - a video disc's, an audio CD's
+(:data:`CD_IMAGE_EXTENSIONS`, laid out by its cue sheet, see
+:mod:`medialib.lib.cdimages`) or an SACD's (:func:`is_sacd_image`, which
+makemkvcon cannot read) - is told here too. Nothing here runs a tool: the
+ripping and the moving into place are
+:mod:`medialib.cli.ingest_movies_discs`'s.
 
 A disc holds far more titles than it has things on it. A Blu-ray plays its
 film through a playlist, and keeps several more of the same length - another
@@ -39,12 +43,15 @@ from medialib.lib.enums import PART_WORDS
 
 __all__ = [
     "DISC_IMAGE_EXTENSIONS",
+    "CD_IMAGE_EXTENSIONS",
     "MIN_TITLE_SECONDS",
     "Title",
     "Disc",
     "Pick",
     "Plan",
     "is_disc_image",
+    "is_cd_image",
+    "is_sacd_image",
     "parse_info",
     "parse_clock",
     "plan",
@@ -64,6 +71,15 @@ __all__ = [
 ]
 
 DISC_IMAGE_EXTENSIONS = ("iso",)
+
+# A raw CD image: every sector's 2352 bytes, audio or data, and a cue sheet
+# beside it that says where each track starts.
+CD_IMAGE_EXTENSIONS = ("bin", "img")
+
+# An SACD's image carries its master table of contents at sector 510 of
+# 2048 bytes, opening with this mark: an .iso no video disc tool reads.
+_SACD_MARK = b"SACDMTOC"
+_SACD_MARK_OFFSET = 510 * 2048
 
 # Titles shorter than this are not read off a disc at all: logos, warnings,
 # menu loops. A trailer runs longer.
@@ -101,6 +117,23 @@ def is_disc_image(name: str) -> bool:
     """Whether ``name`` is a disc image, by its extension."""
     _stem, dot, extension = name.rpartition(".")
     return bool(dot) and extension.lower() in DISC_IMAGE_EXTENSIONS
+
+
+def is_cd_image(name: str) -> bool:
+    """Whether ``name`` is a raw CD image, by its extension."""
+    _stem, dot, extension = name.rpartition(".")
+    return bool(dot) and extension.lower() in CD_IMAGE_EXTENSIONS
+
+
+def is_sacd_image(path: str) -> bool:
+    """Whether the disc image at ``path`` is an SACD's, by the mark its table
+    of contents opens with. False for what cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(_SACD_MARK_OFFSET)
+            return handle.read(len(_SACD_MARK)) == _SACD_MARK
+    except OSError:
+        return False
 
 
 @dataclass

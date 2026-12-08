@@ -31,12 +31,14 @@ import sys
 import time
 
 from medialib import commands
+from medialib.cli import ingest_music_discs as musicdiscs
 from medialib.lib import (
     aimusic,
     beetsextras,
     clioptions,
     console,
     cuechapters,
+    discimages,
     downloadcleanup,
     durationcheck,
     enums,
@@ -107,8 +109,17 @@ USAGE_TAIL = """
 Dependencies:
     ffmpeg, mkvtoolnix, ImageMagick, rsync, fdupes and beets (unless -o).
     Optional: flock (numbers the progress lines), flac (beets' check of the
-    ingested files for damage) and python3-discogs-client (Discogs as a
-    second source, with the discogsToken setting)."""
+    ingested files for damage), python3-discogs-client (Discogs as a
+    second source, with the discogsToken setting) and sacd_extract (an
+    SACD's .iso, ripped like an audio CD's .bin or .img and its .cue)."""
+
+# The lossless sources the encoder takes: the lossless containers, and the
+# DSF and DSDIFF files an SACD is ripped into. DSD is one bit at megahertz
+# rates, which no PCM resolution is the same as: kept, it is encoded at
+# 24-bit 176.4 kHz, past which a DSD stream holds only its shaped noise.
+LOSSLESS_SOURCE_EXTENSIONS = enums.LOSSLESS_AUDIO_EXTENSIONS + ("dsf", "dff")
+DSD_CODECS = ("dsd_lsbf", "dsd_msbf", "dsd_lsbf_planar", "dsd_msbf_planar")
+DSD_KEPT_RATE = 176400
 
 # Cover-image conversion: only images of at least this size are re-encoded to
 # AVIF (smaller ones are copied unchanged), and the AVIF encode settings. The
@@ -167,8 +178,14 @@ def spec(program: str) -> "clioptions.Spec":
 
 def is_lossless_codec(codec: str) -> bool:
     """``isLosslessCodec``: is this codec, as ffprobe spells it, one of the
-    lossless ones this script re-encodes?"""
-    return enums.shell_lower(codec) in enums.LOSSLESS_CODECS
+    lossless ones this script re-encodes? An SACD's DSD among them."""
+    codec = enums.shell_lower(codec)
+    return codec in enums.LOSSLESS_CODECS or codec in DSD_CODECS
+
+
+def is_dsd_codec(codec: str) -> bool:
+    """Whether ffprobe's codec is an SACD's one-bit DSD."""
+    return enums.shell_lower(codec) in DSD_CODECS
 
 
 def chapter_time_ms(timestamp: str) -> int:
@@ -482,7 +499,8 @@ class Counters:
              "coverAvif", "coverCopied", "coverAlreadyThere",
              "copiesAlreadyThere", "chaptersEmbedded", "chaptersSkipped",
              "chaptersFailed", "videosRemuxed", "videosFailed", "discsSplit",
-             "foldersRefused",
+             "foldersRefused", "discsRipped", "discsUpToDate", "discsFailed",
+             "discsLeftOut",
              "alacRenamed", "cuesDropped", "folderRedirects")
 
     def __init__(self, counter_dir: str, run_start_epoch: int) -> None:
@@ -646,6 +664,8 @@ class Run:
     # relative paths: what a kept download could not be split in the scratch
     # copy, so it is not ingested this run. Empty when nothing was refused.
     refused: frozenset
+    # The CD and SACD images of the download, ripped before the encode.
+    discs: musicdiscs.Found
     # Where each download folder's tracks actually landed, filled in as the
     # library is read.
     folder_map: dict
@@ -745,7 +765,14 @@ class Run:
         # with its figure, or the part's - the source's own bit depth and rate,
         # which the source figure below already names.
         source_rate = rate
-        if "resolution" in getattr(self, "keep_parts", frozenset()):
+        keep_resolution = "resolution" in getattr(self, "keep_parts",
+                                                  frozenset())
+        if keep_resolution and is_dsd_codec(codec):
+            rate = min(rate, DSD_KEPT_RATE) if rate else DSD_KEPT_RATE
+            sample_args = ["-sample_fmt", "s32", "-ar", str(rate)]
+            settled = "24-bit at %s kHz, all of DSD a PCM copy holds" % (
+                _khz(rate))
+        elif keep_resolution:
             sample_args = []
             settled = "at the source's resolution"
         else:
@@ -1193,6 +1220,11 @@ def _find_relative(root: str, matches) -> list:
     return [os.path.relpath(path, root) for path in _find_files(root, matches)]
 
 
+def _is_lossless_source(name: str) -> bool:
+    """Whether a file is one the encoder takes."""
+    return enums.lower_extension_of(name) in LOSSLESS_SOURCE_EXTENSIONS
+
+
 def _is_copied_audio(name: str) -> bool:
     """Whether a file is the audio the plain copy carries across as-is: an audio
     extension that is not a lossless one. That is the whole of the copy's audio -
@@ -1204,8 +1236,10 @@ def _is_copied_audio(name: str) -> bool:
 
 # What a cue sheet's disc image can be: any of the lossless containers, plus
 # the ALAC .m4a - the split runs BEFORE renameAlac, so an ALAC image still
-# wears the extension it arrived with.
-_DISC_IMAGE_EXTENSIONS = list(enums.LOSSLESS_AUDIO_EXTENSIONS) + ["m4a"]
+# wears the extension it arrived with - and a CD's raw image, which is ripped
+# after the split.
+_DISC_IMAGE_EXTENSIONS = (list(enums.LOSSLESS_AUDIO_EXTENSIONS) + ["m4a"]
+                          + list(discimages.CD_IMAGE_EXTENSIONS))
 
 
 def discs_to_split(root: str) -> list:
@@ -1259,6 +1293,22 @@ def _downloads_copy(download_dir: str) -> str:
         ramscratch.release_exit_cleanup([scratch])
         return ""
     return scratch
+
+
+def _refuse_discs(state, download_dir: str) -> frozenset:
+    """The folders of the disc images a kept download cannot ingest without
+    the scratch copy - a rip is written beside its image - each named,
+    counted, and left in the download."""
+    refused = musicdiscs.disc_folders(download_dir)
+    for relative in sorted(refused):
+        state.counters.bump("foldersRefused")
+        state.counters.note(
+            'Refused "%s": a disc image is ripped beside itself, which in a '
+            "kept download folder happens in the run's scratch copy, and the "
+            "copy did not hold. It is not ingested this run, and the download "
+            "is left as it was; run without -k downloads to rip it in place."
+            % relative)
+    return refused
 
 
 def _refuse_multi_disc(state, download_dir: str) -> frozenset:
@@ -1337,6 +1387,15 @@ def footer(state) -> None:
     _stat_row_if_any("Video files", videos)
     _stat_row_if_any("  remuxed to MKV", counters.value("videosRemuxed"))
     _stat_row_if_any("  failed", counters.value("videosFailed"))
+    disc_images = (counters.value("discsRipped")
+                   + counters.value("discsUpToDate")
+                   + counters.value("discsFailed")
+                   + counters.value("discsLeftOut"))
+    _stat_row_if_any("Disc images", disc_images)
+    _stat_row_if_any("  ripped", counters.value("discsRipped"))
+    _stat_row_if_any("  already ripped", counters.value("discsUpToDate"))
+    _stat_row_if_any("  failed", counters.value("discsFailed"))
+    _stat_row_if_any("  left as they are", counters.value("discsLeftOut"))
     _stat_row_if_any("Discs split off", counters.value("discsSplit"))
     _stat_row_if_any("Folders refused", counters.value("foldersRefused"))
     _stat_row_if_any("ALAC renamed", counters.value("alacRenamed"))
@@ -1498,6 +1557,10 @@ def _settle_and_ingest(program: str, script_dir: str, download_dir: str,
              "mkvmerge", "mkvpropedit", "mkvextract"]
     if offline:
         tools.remove("beet")
+    # An SACD's image is ripped with sacd_extract, needed only where there
+    # is one; a CD's needs ffmpeg alone.
+    if musicdiscs.has_sacd(download_dir):
+        tools.append(musicdiscs.SACD_TOOL)
     if tooldeps.require_tools(program, tools):
         return 1
     runlog.warn_uncounted_progress()
@@ -1558,7 +1621,7 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
         download_dir=download_dir, ingest_dir=ingest_dir,
         script_dir=script_dir, counters=counters, skips=skips,
         keep_parts=keep_parts,
-        refused=frozenset(),
+        refused=frozenset(), discs=musicdiscs.Found(),
         folder_map={}, lossless_total=0,
         cover_max_edge=imagesizes.height(cover_tier),
         ingested_sources=os.path.join(counter_dir, "ingestedSources"),
@@ -1582,8 +1645,10 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
             copy_failed = True
             # The copy did not hold: the tree is read, not written - nothing is
             # de-duplicated, renamed or split - and the folders the split needs
-            # are refused rather than ingested flat.
-            state.refused = _refuse_multi_disc(state, download_dir)
+            # are refused rather than ingested flat, and so are the disc
+            # images, whose rips are written beside them.
+            state.refused = (_refuse_multi_disc(state, download_dir)
+                             | _refuse_discs(state, download_dir))
 
     if not copy_failed:
         # Put CD images that need splitting in separate folders if needed.
@@ -1594,25 +1659,32 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
         # below instead of in the plain copy.
         state.rename_alac(download_dir)
 
+    # The CD and SACD images, whose rips the encode takes like any other
+    # lossless track of the download.
+    state.discs = musicdiscs.find(download_dir, state.refused)
+
+    # What the library already holds, and under what names, read out of the flacs
+    # themselves. Only where there is something lossless to ingest, because it
+    # walks the whole library to answer a question a run of nothing but lossy
+    # downloads never asks; and before the discs are ripped, because a disc
+    # whose rip the library holds is not ripped again.
+    if state.discs or any(
+            not _under_any(relative, state.refused)
+            for relative in _find_relative(download_dir, _is_lossless_source)):
+        _read_library_folders(state, download_dir, ingest_dir, counter_dir,
+                              jobs)
+    musicdiscs.rip(state, state.discs, state._already_ingested)
+    safety.exit_if_aborted()
+
     # The encoder's queue, collected into a list first, and the SAME list both
     # counted and dispatched - a denominator from a second walk could disagree
     # with it over a file that arrived, left, or was renamed in between.
-    # Collected before the copy, because what the library already holds from
-    # these very tracks is also what says where this release lives in it.
+    # Collected after the rips, which are in it.
     lossless_tracks = [
-        relative for relative in _find_relative(
-            download_dir,
-            lambda name: enums.lower_extension_of(name)
-            in enums.LOSSLESS_AUDIO_EXTENSIONS)
+        relative for relative in _find_relative(download_dir,
+                                                _is_lossless_source)
         if not _under_any(relative, state.refused)]
     state.lossless_total = len(lossless_tracks)
-
-    # What the library already holds, and under what names, read out of the flacs
-    # themselves. Inside this branch because it walks the whole library to answer
-    # a question a run of nothing but lossy downloads never asks.
-    if lossless_tracks:
-        _read_library_folders(state, download_dir, ingest_dir, counter_dir,
-                              jobs)
 
     # The target folders - each one where the library actually keeps it, which is
     # the same path it has in the download unless a previous run's name cleaning
@@ -1628,6 +1700,12 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
     _copy_the_rest(state, download_dir, ingest_dir, counters)
 
     _encode_lossless(state, lossless_tracks, jobs)
+
+    # A CD rip's cue sheet, written for the flac it now is: the original names
+    # the image, which the library does not get.
+    musicdiscs.write_library_cues(
+        state.discs, lambda relative, extension: ingest_path_for(
+            relative, ingest_dir, state.folder_map, extension))
 
     _convert_covers(state, download_dir)
 
@@ -1939,7 +2017,7 @@ def _copy_the_rest(state, download_dir: str, ingest_dir: str,
     # was built from, so a format cannot end up queued for encoding AND copied
     # across as-is.
     excludes = ["--exclude=*." + extension
-                for extension in enums.LOSSLESS_AUDIO_EXTENSIONS]
+                for extension in LOSSLESS_SOURCE_EXTENSIONS]
     excludes += ["--exclude=accurip.txt", "--exclude=auCDtect.txt*",
                  "--exclude=*.accurip", "--exclude=foo_dr*",
                  "--exclude=*.unwanted*", "--exclude=*.jpeg",
@@ -1954,8 +2032,11 @@ def _copy_the_rest(state, download_dir: str, ingest_dir: str,
     else:
         excludes += ["--exclude=/" + folder for folder in sorted(state.refused)]
 
+    # The disc images are not copied: their rips are what the library gets.
+    discs = getattr(state, "discs", None) or musicdiscs.Found()
     if not state.folder_map:
         _run(["rsync", "-rm", "--quiet", "--size-only"] + excludes
+             + musicdiscs.copy_excludes(discs)
              + [download_dir + "/", ingest_dir])
         return
 
@@ -1972,6 +2053,7 @@ def _copy_the_rest(state, download_dir: str, ingest_dir: str,
         os.makedirs(copy_to, exist_ok=True)
         transferred = _probe(
             ["rsync", "-d", "--size-only", naming] + excludes
+            + musicdiscs.copy_excludes(discs, relative)
             + [os.path.join(download_dir, relative) + "/", copy_to + "/"])
         for name in transferred.splitlines():
             # Directories come through as "name/", and are not files to compare.

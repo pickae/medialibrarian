@@ -14,7 +14,9 @@ depend on it:
   (:class:`DoneRecord`);
 - reading a disc (:func:`read_disc`) and ripping its titles, each into a
   scratch directory, checked for its length and put in place on its own, so
-  a title that fails costs only itself (:func:`rip_jobs`);
+  a title that fails costs only itself (:func:`rip_jobs`) - the scratch
+  (:func:`rip_scratch`) and the length check (:func:`length_fits`) are
+  ingest-music's for its CD and SACD images too;
 - moving a loose disc in beside what was ripped from it
   (:func:`keep_discs`). The disc itself is never changed.
 """
@@ -25,7 +27,8 @@ import hashlib
 import os
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from medialib import commands
@@ -44,7 +47,8 @@ from medialib.lib.runlog import log
 
 __all__ = ["TOOL", "EXTRAS_FOLDER", "Source", "Job", "DoneRecord",
            "find_discs", "has_discs", "disc_key", "record_for", "read_disc",
-           "read_discs", "rip_title", "rip_jobs", "keep_discs", "within",
+           "read_discs", "rip_title", "rip_jobs", "rip_scratch", "length_fits",
+           "keep_discs", "within",
            "ripped_titles", "all_ripped", "rip_plan", "say_dropped",
            "season_named", "season_disc_number", "is_a_shows_disc"]
 
@@ -133,9 +137,11 @@ def is_a_shows_disc(root: str, source: Source) -> bool:
 
 def find_discs(root: str) -> list[Source]:
     """Every disc under ``root`` - images, and folders holding a disc's
-    structure (``root`` itself among them) - in path order."""
+    structure (``root`` itself among them) - in path order. An SACD's image
+    is not one: makemkvcon cannot read it, and it is ingest-music's."""
     found = [Source(path) for path in
-             rules._files_below(root, matches=discimages.is_disc_image)]
+             rules._files_below(root, matches=discimages.is_disc_image)
+             if not discimages.is_sacd_image(path)]
     for folder in [root] + rules._folders_below(root):
         if treewalk.in_disc_structure(folder):
             continue
@@ -294,7 +300,9 @@ def read_disc(source: Source) -> discimages.Disc | None:
     return disc
 
 
-def _length_fits(path: str, seconds: int) -> bool:
+def length_fits(path: str, seconds: float) -> bool:
+    """Whether the file at ``path`` runs as long as its disc said, give or
+    take a few seconds or a hundredth of it."""
     measured = rules._duration_of(path)
     slack = max(_LENGTH_SLACK_SECONDS, seconds * _LENGTH_SLACK_SHARE)
     return measured > 0 and abs(measured - seconds) <= slack
@@ -317,7 +325,7 @@ def rip_title(source: Source, item: discimages.Title, into: str) -> str:
         log("WARNING: makemkvcon wrote %d files for title %d, left for the "
             "next run: %s" % (len(made), item.index, source.path))
         return ""
-    if not _length_fits(made[0], item.seconds):
+    if not length_fits(made[0], item.seconds):
         log("WARNING: title %d came out %s long where the disc says %s, left "
             "for the next run: %s" % (
                 item.index, formatting.fmt_clock(rules._duration_of(made[0])),
@@ -373,28 +381,41 @@ def rip_jobs(state, root: str, folder: str, jobs: list[Job],
     if not jobs:
         return 0
     total = sum(job.title.size for job in jobs)
-    parent = folder if os.path.isdir(folder) else os.path.dirname(folder)
-    while parent and not os.path.isdir(parent):
-        parent = os.path.dirname(parent)
-    scratch, _on_disk, status = ramscratch.ram_scratch_dir_for(
-        str(total) if total else "", "discRip", parent)
-    if status != 0:
-        log("WARNING: no scratch directory could be made, left as it is: "
-            + ", ".join(sorted({job.source.path for job in jobs})))
-        return 0
     count = 0
-    ramscratch.add_exit_cleanup([scratch])
-    try:
+    with rip_scratch(total, folder) as scratch:
+        if not scratch:
+            log("WARNING: no scratch directory could be made, left as it is: "
+                + ", ".join(sorted({job.source.path for job in jobs})))
+            return 0
         for number, job in enumerate(jobs, 1):
             if safety.abort_requested():
                 break
             if _rip_one(state, root, job, os.path.join(scratch, str(number))):
                 count += 1
                 placed(job)
+    return count
+
+
+@contextmanager
+def rip_scratch(byte_count: int, folder: str) -> Iterator[str]:
+    """A scratch directory for ripping ``byte_count`` bytes off a disc - in
+    RAM, or beside ``folder`` on its disk when it is too large - removed
+    when the block ends, or on the way out of a stopped run. "" when none
+    could be made."""
+    parent = folder if os.path.isdir(folder) else os.path.dirname(folder)
+    while parent and not os.path.isdir(parent):
+        parent = os.path.dirname(parent)
+    scratch, _on_disk, status = ramscratch.ram_scratch_dir_for(
+        str(byte_count) if byte_count else "", "discRip", parent)
+    if status != 0 or not scratch:
+        yield ""
+        return
+    ramscratch.add_exit_cleanup([scratch])
+    try:
+        yield scratch
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         ramscratch.release_exit_cleanup([scratch])
-    return count
 
 
 def _rip_one(state, root: str, job: Job, into: str) -> bool:

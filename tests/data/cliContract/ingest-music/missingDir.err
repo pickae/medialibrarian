@@ -51,5 +51,6 @@ Options:
 Dependencies:
     ffmpeg, mkvtoolnix, ImageMagick, rsync, fdupes and beets (unless -o).
     Optional: flock (numbers the progress lines), flac (beets' check of the
-    ingested files for damage) and python3-discogs-client (Discogs as a
-    second source, with the discogsToken setting).
+    ingested files for damage), python3-discogs-client (Discogs as a
+    second source, with the discogsToken setting) and sacd_extract (an
+    SACD's .iso, ripped like an audio CD's .bin or .img and its .cue).

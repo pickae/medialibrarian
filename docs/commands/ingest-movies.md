@@ -224,7 +224,9 @@ rip. A DVD's, a Blu-ray's and a 4K Blu-ray's are all read by MakeMKV's
 `makemkvcon`, which is needed only when a folder given holds a disc (MakeMKV
 is not packaged by any distribution: build `makemkv-oss` and `makemkv-bin`
 from its [forum's release post](https://forum.makemkv.com/forum/viewtopic.php?t=224)).
-MakeMKV does the decryption; a disc it cannot decrypt is left as it is.
+MakeMKV does the decryption; a disc it cannot decrypt is left as it is. An
+SACD's `.iso` is not a video disc, and is passed over: it is
+[`ingest-music`](ingest-music.md#disc-images)'s.
 
 **The disc is always kept, untouched.** An image stays an image, and a disc
 folder's structure is held out of every other phase of the run, so its VOBs
