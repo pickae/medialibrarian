@@ -87,6 +87,7 @@ from medialib.lib import (
     llmtraits,
     modelserver,
     runcontext,
+    runlog,
     settings,
     tooldeps,
 )
@@ -641,9 +642,20 @@ class Llm:
         (OutOfTimeError). With ``queue_waits``, a local server's full queue
         is waited out that many times instead, each wait twice the last up to
         :data:`QUEUE_WAIT_SECONDS`, without using up a retry: for a step that
-        sends many requests at once and loses its whole work to one refused."""
+        sends many requests at once and loses its whole work to one refused.
+
+        Through a harness, a server this model starts (:attr:`serve`) is
+        held for the whole request, as :meth:`serving` holds it for any
+        other: the harness reaches it on its own, so nothing else would start
+        it, and it would be stopped as idle under a long session."""
         if images and self.harness:
             raise LlmError("pictures are not sent through %s" % self.harness.program)
+        if self.harness and self.serve:
+            with self.serving(runlog.detail, announce=False) as bound:
+                return bound.ask(system, prompt, tally, numbered=numbered,
+                                 options=options, max_tokens=max_tokens,
+                                 allow_empty=allow_empty, retries=retries,
+                                 queue_waits=queue_waits)
         pictures = [_picture(path) for path in images]
         tries = retry_count() if retries is None else retries
         last = ""

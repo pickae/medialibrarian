@@ -12,6 +12,8 @@ downloads as an image is the cover; and what it was asked is counted.
 import contextlib
 import os
 import pathlib
+import threading
+import time
 
 import pytest
 
@@ -476,6 +478,34 @@ class TestSeriesCovers:
             b"https://s.test/show.jpg")
         # Each episode's candidates, and the show's, are looked at apart.
         assert len(model.shown) == 3
+
+    def test_the_images_download_a_few_at_once(self, tmp_path, monkeypatch):
+        (tmp_path / "scratch").mkdir()
+        monkeypatch.setattr(onlinecover, "DOWNLOADS_AT_ONCE", 2)
+        lock = threading.Lock()
+        running, most = [0], [0]
+        write = _all()
+
+        def slow(url, dest):
+            with lock:
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+            time.sleep(0.2)
+            with lock:
+                running[0] -= 1
+            return write(url, dest)
+        episodes = self._episodes(tmp_path)
+        model = _Model(_SERIES, sees=True, look='{"choice": 1}')
+        images, show = aicover.series_covers(
+            episodes, str(tmp_path / "scratch"), searchers=[model],
+            lookers=[model], download=slow, prepare=_as_is)
+        # The episodes' and the show's downloads overlap, never more than
+        # the limit, and each is still its own.
+        assert most[0] == 2
+        assert pathlib.Path(images[episodes[1][0]]).read_bytes().endswith(
+            b"https://e.test/2.jpg")
+        assert pathlib.Path(show).read_bytes().endswith(
+            b"https://s.test/show.jpg")
 
     def test_the_show_not_wanted_is_not_asked_for(self, tmp_path):
         (tmp_path / "scratch").mkdir()

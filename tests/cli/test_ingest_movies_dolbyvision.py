@@ -139,6 +139,19 @@ class TestTheFalseClaim:
         assert job["action"] == "strip"
 
 
+class TestAnotherCodec:
+    """AV1's profile 10 and AVC's: the probe and both jobs read HEVC only, so
+    the file is left as it is rather than its real claim taken for false."""
+
+    @pytest.mark.parametrize("profile", ["dav1.10", "dvav.09",
+                                         "SMPTE ST 2086 / dav1.10"])
+    def test_is_left_as_it_is(self, decide, profile):
+        job = decide(_info(PROFILE=profile, SETTINGS="BL+RPU", TRANSFER="PQ",
+                           FPS_SPEC="24"), has_rpu=False)
+        assert job["wanted"] is False
+        assert job["action"] == ""
+
+
 class TestWhatStopsAJobBeingDone:
     """Each leaves the film exactly as it was, and says why."""
 
