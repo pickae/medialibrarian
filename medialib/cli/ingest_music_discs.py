@@ -18,10 +18,11 @@ the rest of the run ingests like any other download.
   beside it, with a cue sheet of the title's chapters, which are its tracks.
   A Blu-ray that carries only lossy audio is left as it is.
 - **A DVD-Audio disc**'s title sets are probed with ffprobe, and the best is
-  ripped: an MLP one by ffmpeg, into one FLAC named after the disc (the
-  title set's track marks are not read, so it carries no chapters); a PCM
-  one, whose packing ffmpeg does not decode, by ``dvda2track``, one FLAC a
-  track, where an SACD's tracks would go. An image's ``AUDIO_TS`` is read out
+  ripped into one FLAC a track, where an SACD's tracks would go: an MLP
+  one decoded by ffmpeg and cut at the track marks its IFO gives
+  (:mod:`medialib.lib.dvdaudio`) - or kept whole, named after the disc,
+  where those cannot be read or do not fit its audio; a PCM one, whose
+  packing ffmpeg does not decode, by ``dvda2track``. An image's ``AUDIO_TS`` is read out
   of its ISO 9660 file system (:mod:`medialib.lib.isofiles`).
 
 The image is never changed, and is not copied into the library; nor is a disc
@@ -46,7 +47,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from medialib.cli import ingest_discs
-from medialib.lib import cdimages, discimages, enums, isofiles, toolcapture
+from medialib.lib import (
+    cdimages,
+    discimages,
+    dvdaudio,
+    enums,
+    isofiles,
+    toolcapture,
+)
 from medialib.lib.runlog import log
 
 __all__ = ["SACD_TOOL", "DVDA_TOOL", "CdDisc", "SacdDisc", "DiscRip", "Found",
@@ -74,6 +82,12 @@ _STRUCTURE = ("audio_ts", "video_ts", "bdmv", "certificate", "aacs")
 
 # A DVD-Audio title set's audio objects: "ATS_01_1.AOB".
 _AOB = re.compile(r"^ATS_(\d\d)_(\d)\.AOB$", re.IGNORECASE)
+
+# How far a title set's track table may add up from its decoded audio, and
+# a cut track from its own length, and still be the disc's: a second or two,
+# or half a percent of a long set.
+_SPLIT_SLACK_SECONDS = 2.0
+_SPLIT_SLACK_SHARE = 0.005
 
 # The audio codecs that keep every bit, as ffprobe names them.
 _LOSSLESS = ("flac", "truehd", "mlp", "alac")
@@ -775,8 +789,72 @@ def _rip_dvda_mlp(state, disc: DiscRip, audio_ts: str, parts: list[str],
     if not _to_flac(state, joined, int(mlp.get("index", 0)), made, disc.path,
                     ("-f", "mpeg")):
         return "failed"
-    return "ripped" if _put(state, made, target, disc.path, disc.path) \
-        else "failed"
+    times = _track_times(audio_ts, number, _duration(made))
+    if times is None:
+        state.counters.note("The title set's track table could not be read, "
+                            "or does not fit its audio: ripped into one file, "
+                            "without track marks: " + disc.path)
+        return "ripped" if _put(state, made, target, disc.path, disc.path) \
+            else "failed"
+    return _split(state, disc, made, times, scratch)
+
+
+def _track_times(audio_ts: str, number: int,
+                 decoded: float) -> list[tuple[float, float]] | None:
+    """Where each track of title set ``number`` starts and how long it runs,
+    off its IFO - where there are two or more, and they add up to the
+    ``decoded`` audio's length; else None."""
+    wanted = "ats_%02d_0.ifo" % number
+    names = [name for name in os.listdir(audio_ts)
+             if name.casefold() == wanted]
+    if not names:
+        return None
+    try:
+        with open(os.path.join(audio_ts, names[0]), "rb") as handle:
+            titles = dvdaudio.read_ats(handle.read())
+    except OSError:
+        return None
+    if not titles:
+        return None
+    times = dvdaudio.track_times(titles)
+    total = sum(title.seconds for title in titles)
+    if len(times) < 2 or abs(total - decoded) > max(
+            _SPLIT_SLACK_SECONDS, decoded * _SPLIT_SLACK_SHARE):
+        return None
+    return times
+
+
+def _split(state, disc: DiscRip, made: str,
+           times: list[tuple[float, float]], scratch: str) -> str:
+    """The decoded title set cut at its track marks, a flac a track, into
+    where a rip a track a file goes."""
+    out = os.path.join(scratch, "tracks")
+    os.makedirs(out, exist_ok=True)
+    pieces = []
+    for number, (start, length) in enumerate(times, 1):
+        piece = os.path.join(out, "Track %02d.flac" % number)
+        last = number == len(times)
+        # After the input, so the cut falls on the sample, not a frame.
+        end = [] if last else ["-to", "%.6f" % times[number][0]]
+        done = toolcapture.run(
+            ["ffmpeg", "-nostdin", "-hide_banner",
+             *toolcapture.ffmpeg_loglevel(), "-y", "-i", made,
+             "-ss", "%.6f" % start, *end, "-c:a", "flac", piece],
+            label=disc.path, tool="ffmpeg",
+            warning="track %d could not be cut, the disc is left for the "
+                    "next run: %s" % (number, disc.path))
+        if done.failure or (not last and abs(_duration(piece) - length)
+                            > _SPLIT_SLACK_SECONDS):
+            return "failed"
+        pieces.append(piece)
+    state.counters.progress("Cut into %d track(s) at the disc's marks -> %s"
+                            % (len(pieces), disc.tracks))
+    folder = os.path.join(state.download_dir, disc.tracks)
+    os.makedirs(folder, exist_ok=True)
+    placed = sum(1 for piece in pieces
+                 if _put(state, piece, os.path.join(
+                     folder, os.path.basename(piece)), disc.path, disc.path))
+    return "ripped" if placed == len(pieces) else "failed"
 
 
 def _rip_dvda_pcm(state, disc: DiscRip, audio_ts: str, scratch: str) -> str:

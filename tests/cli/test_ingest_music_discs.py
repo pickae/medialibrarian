@@ -565,3 +565,65 @@ class TestTheRealBlurayRip:
         cue = (root / "Quiet Harbour" / "Quiet Harbour.cue").read_text()
         assert 'FILE "Quiet Harbour.flac" WAVE' in cue
         assert 'TITLE "Low Tide"' in cue and "INDEX 01 00:31:00" in cue
+
+
+def _mlp_streams(path, extra=()):
+    return [{"index": 0, "codec_name": "mlp", "channels": 2,
+             "sample_rate": "48000"}]
+
+
+@pytest.mark.media
+@pytest.mark.skipif(shutil.which("ffmpeg") is None
+                    or shutil.which("ffprobe") is None,
+                    reason="the cut needs a real ffmpeg and ffprobe")
+class TestSplittingAnMlpDisc:
+    def _decoded(self, monkeypatch, seconds):
+        def to_flac(state, source, stream, made, label, fmt=()):
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:duration=%d:sample_rate=48000"
+                 % seconds, "-c:a", "flac", made],
+                check=True, stdin=subprocess.DEVNULL)
+            return True
+
+        monkeypatch.setattr(musicdiscs, "_streams", _mlp_streams)
+        monkeypatch.setattr(musicdiscs, "_to_flac", to_flac)
+
+    def _length(self, path):
+        return float(subprocess.run(
+            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+             "-of", "default=nk=1:nw=1", str(path)],
+            check=True, capture_output=True, text=True).stdout)
+
+    def test_the_tracks_are_cut_at_the_ifo_s_marks(self, tmp_path,
+                                                   monkeypatch):
+        from tests.lib.test_dvdaudio import ats_ifo
+        root = tmp_path / "dl"
+        disc = _aob_folder(root / "Quiet Harbour")
+        (disc / "AUDIO_TS" / "ATS_01_0.IFO").write_bytes(
+            ats_ifo([[2.0, 4.0]]))
+        self._decoded(monkeypatch, 6)
+        state = _state(root)
+        musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
+        assert state.counters.values == {"discsRipped": 1}
+        assert not (disc / "Quiet Harbour.flac").exists()
+        assert abs(self._length(disc / "Track 01.flac") - 2.0) < 0.05
+        assert abs(self._length(disc / "Track 02.flac") - 4.0) < 0.05
+        again = _state(root)
+        musicdiscs.rip(again, musicdiscs.find(str(root)), lambda rel: False)
+        assert again.counters.values == {"discsUpToDate": 1}
+
+    def test_a_table_that_does_not_fit_the_audio_keeps_it_whole(
+            self, tmp_path, monkeypatch):
+        from tests.lib.test_dvdaudio import ats_ifo
+        root = tmp_path / "dl"
+        disc = _aob_folder(root / "Quiet Harbour")
+        (disc / "AUDIO_TS" / "ATS_01_0.IFO").write_bytes(
+            ats_ifo([[20.0, 40.0]]))
+        self._decoded(monkeypatch, 6)
+        state = _state(root)
+        musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
+        assert state.counters.values == {"discsRipped": 1}
+        assert (disc / "Quiet Harbour.flac").exists()
+        assert not (disc / "Track 01.flac").exists()
+        assert any("track table" in line for line in state.counters.lines)
