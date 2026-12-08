@@ -88,6 +88,15 @@ _TOOL_NOTES = {
     "makemkvcon64": "ripping DVD, Blu-ray and 4K Blu-ray disc images (MakeMKV)"
                     "|install MakeMKV from https://www.makemkv.com/download/"
                     " and put its folder on PATH",
+    # Not in any distribution either: sacd-ripper's command-line tool, built
+    # from its source, or a release binary on Windows.
+    "sacd_extract": "ripping SACD disc images (sacd-ripper)"
+                    "|build sacd_extract from"
+                    " https://github.com/sacd-ripper/sacd-ripper",
+    "sacd_extract.exe": "ripping SACD disc images (sacd-ripper)"
+                        "|download sacd_extract from"
+                        " https://github.com/sacd-ripper/sacd-ripper/releases"
+                        " and put its folder on PATH",
     "dovi_tool": "Dolby Vision RPU extraction and conversion"
                  "|https://github.com/quietvoid/dovi_tool (release binary)",
     "hdr10plus_tool": "HDR10+ metadata extraction and injection"
@@ -170,6 +179,11 @@ _MACOS_HINTS = {
     "makemkvcon": "brew install --cask makemkv, then link"
                   " /Applications/MakeMKV.app/Contents/MacOS/makemkvcon onto PATH",
     "makemkvcon64": "brew install --cask makemkv (the Mac build is makemkvcon)",
+    "sacd_extract": "build sacd_extract from"
+                    " https://github.com/sacd-ripper/sacd-ripper",
+    "sacd_extract.exe": "build sacd_extract from"
+                        " https://github.com/sacd-ripper/sacd-ripper"
+                        " (the Mac build is sacd_extract)",
     "dovi_tool": "brew install dovi_tool",
     "hdr10plus_tool": "brew install hdr10plus_tool",
     "jq": "brew install jq",
