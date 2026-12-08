@@ -7,11 +7,12 @@ contract under tests/data/cliContract/find-covers.
 """
 
 import os
+import threading
 
 import pytest
 
 from medialib.cli import find_covers
-from medialib.lib import mutagentags, onlinecover, thumbnails
+from medialib.lib import mutagentags, onlinecover, runlog, thumbnails
 
 pytestmark = pytest.mark.fs
 
@@ -894,6 +895,84 @@ class TestSidecarWanted:
                             lambda path: os.sep + "out" + os.sep in path)
         _touch(tmp_path, "in/track.mp3", "out/track.mp3")
         assert not _run(tmp_path, sidecar=True).wanted("track.mp3", True)
+
+
+class TestTheRun:
+    """The folders are checked beside the search, which starts on the first
+    one with something to look for while the rest are still being checked."""
+
+    FOLDERS = ("A", "B", "C")
+
+    def _tree(self, tmp_path):
+        _touch(tmp_path, *("in/%s/%s.mp3" % (f, f) for f in self.FOLDERS))
+        return find_covers.audio_files(str(tmp_path / "in"))
+
+    def _lines(self, monkeypatch):
+        lines: list = []
+        monkeypatch.setattr(find_covers, "log", lines.append)
+        monkeypatch.setattr(runlog, "result", lines.append)
+        return lines
+
+    def test_the_search_starts_before_the_rest_is_checked(self, tmp_path,
+                                                          monkeypatch):
+        relatives = self._tree(tmp_path)
+        run = _run(tmp_path)
+        lines = self._lines(monkeypatch)
+        first_found = threading.Event()
+        order: list = []
+
+        def plan_folder(folder, files, _ignore):
+            if folder != "A":
+                # Held until the first folder has been looked for: a run
+                # that checks every folder first would wait here for ever.
+                assert first_found.wait(5)
+            order.append("checked " + folder)
+            return list(files)
+
+        def find(relative):
+            order.append("found " + relative)
+            first_found.set()
+
+        monkeypatch.setattr(run, "plan_folder", plan_folder)
+        monkeypatch.setattr(run, "find", find)
+        monkeypatch.setattr(find_covers, "report", lambda *_args: None)
+        assert find_covers._run(run, relatives, False, False) == 0
+        assert order[:2] == ["checked A", "found " + os.path.join("A", "A.mp3")]
+        assert sorted(order) == sorted(
+            ["checked " + f for f in self.FOLDERS]
+            + ["found " + os.path.join(f, f + ".mp3") for f in self.FOLDERS])
+        assert "[1/1+] " + os.path.join("A", "A.mp3") in lines
+        assert "[3/3] " + os.path.join("C", "C.mp3") in lines
+
+    def test_a_folder_with_nothing_to_look_for_is_passed_over(
+            self, tmp_path, monkeypatch):
+        relatives = self._tree(tmp_path)
+        run = _run(tmp_path)
+        self._lines(monkeypatch)
+        found: list = []
+        reported: list = []
+        monkeypatch.setattr(run, "plan_folder", lambda folder, files, _i:
+                            [] if folder == "B" else list(files))
+        monkeypatch.setattr(run, "find", found.append)
+        monkeypatch.setattr(find_covers, "report",
+                            lambda _run, wanted: reported.extend(wanted))
+        find_covers._run(run, relatives, False, False)
+        expected = [os.path.join("A", "A.mp3"), os.path.join("C", "C.mp3")]
+        assert found == expected
+        assert reported == expected
+
+    def test_a_dry_run_lists_what_would_be_looked_for(self, tmp_path,
+                                                      monkeypatch):
+        relatives = self._tree(tmp_path)
+        run = _run(tmp_path)
+        lines = self._lines(monkeypatch)
+        monkeypatch.setattr(run, "plan_folder", lambda folder, files, _i:
+                            [] if folder == "B" else list(files))
+        monkeypatch.setattr(run, "find", pytest.fail)
+        find_covers._run(run, relatives, False, True)
+        assert lines[1:] == [os.path.join("A", "A.mp3"),
+                             os.path.join("C", "C.mp3"),
+                             "2 file(s) or album(s) would be looked for."]
 
 
 def test_an_mp3_takes_its_cover_in_an_id3_frame(tmp_path):

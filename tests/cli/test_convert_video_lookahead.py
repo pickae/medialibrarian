@@ -19,6 +19,7 @@ from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_run as run_module
 from medialib.cli import convert_video_source as videosource
+from medialib.lib import workerpool
 
 pytestmark = pytest.mark.fs
 
@@ -307,7 +308,7 @@ class TestTheHeldOutput:
 
     def test_the_look_ahead_is_held_and_the_run_is_not(self):
         stream = io.StringIO()
-        output = run_module._HeldOutput(stream)
+        output = workerpool.HeldOutput(stream)
         output.live(False)
 
         def ahead():
@@ -325,7 +326,7 @@ class TestTheHeldOutput:
 
     def test_a_live_look_ahead_is_written_straight_through(self):
         stream = io.StringIO()
-        output = run_module._HeldOutput(stream)
+        output = workerpool.HeldOutput(stream)
         output.ahead = threading.get_ident()
         output.write("preparing\n")
         assert stream.getvalue() == "preparing\n"

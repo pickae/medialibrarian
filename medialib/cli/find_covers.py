@@ -55,7 +55,8 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from medialib import commands
@@ -75,6 +76,7 @@ from medialib.lib import (
     thumbnails,
     toolcapture,
     tooldeps,
+    workerpool,
 )
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.runlog import log
@@ -499,29 +501,40 @@ class Run:
              ignore_folder_covers: bool) -> list[str]:
         """What is looked for, in order: an album by its folder, any other
         file by itself - counting why not where not."""
-        looked: list[str] = []
+        return [relative
+                for looked in self.plan_folders(relatives, ignore_folder_covers)
+                for relative in looked]
+
+    def plan_folders(self, relatives: list[str], ignore_folder_covers: bool
+                     ) -> Iterator[list[str]]:
+        """:meth:`plan` one folder at a time, as each is checked: what is
+        looked for in it, [] where nothing is."""
         for folder, files in by_folder(relatives).items():
-            path = os.path.join(self.input_dir, folder)
-            album = is_album(path, files)
-            why = ""
-            if album:
-                why = whole_of_its_own(path, files)
-                if why:
-                    album = False
-                    runlog.detail("    %s: no album, %s" % (
-                        self.label_of_album(folder, len(files)), why))
-            if album and not self.per_track:
-                if self.wanted_album(folder, files, ignore_folder_covers):
-                    looked.append(folder)
-                continue
-            if (not album and len(files) >= ALBUM_MIN_TRACKS
-                    and (why or are_episodes(files)
-                         or whole_of_its_own(path, files))):
-                self.episode_folders[folder] = self.input_lacks_series_art(
-                    folder, ignore_folder_covers)
-            looked.extend(relative for relative in files
-                          if self.wanted(relative, ignore_folder_covers))
-        return looked
+            yield self.plan_folder(folder, files, ignore_folder_covers)
+
+    def plan_folder(self, folder: str, files: list[str],
+                    ignore_folder_covers: bool) -> list[str]:
+        """What is looked for among the audio files ``files`` of ``folder``."""
+        path = os.path.join(self.input_dir, folder)
+        album = is_album(path, files)
+        why = ""
+        if album:
+            why = whole_of_its_own(path, files)
+            if why:
+                album = False
+                runlog.detail("    %s: no album, %s" % (
+                    self.label_of_album(folder, len(files)), why))
+        if album and not self.per_track:
+            return ([folder]
+                    if self.wanted_album(folder, files, ignore_folder_covers)
+                    else [])
+        if (not album and len(files) >= ALBUM_MIN_TRACKS
+                and (why or are_episodes(files)
+                     or whole_of_its_own(path, files))):
+            self.episode_folders[folder] = self.input_lacks_series_art(
+                folder, ignore_folder_covers)
+        return [relative for relative in files
+                if self.wanted(relative, ignore_folder_covers)]
 
     def batches(self, wanted: list[str]
                 ) -> list[tuple[str | None, list[str]]]:
@@ -1049,26 +1062,69 @@ def _run(run: Run, relatives: list[str], ignore_folder_covers: bool,
          dry_run: bool) -> int:
     log('Checking %d audio file(s) in "%s" for a cover'
         % (len(relatives), run.input_dir))
-    wanted = run.plan(relatives, ignore_folder_covers)
     if dry_run:
-        for relative in wanted:
-            runlog.result(run.label(relative))
-        runlog.result("%d file(s) or album(s) would be looked for."
-                      % len(wanted))
+        count = 0
+        for looked in run.plan_folders(relatives, ignore_folder_covers):
+            for relative in looked:
+                runlog.result(run.label(relative))
+            count += len(looked)
+        runlog.result("%d file(s) or album(s) would be looked for." % count)
         return 0
+    # The folders are checked on a thread of their own, the search starting
+    # on the first folder with something to look for while the rest are
+    # still being checked: on a large tree the checks alone take a long while.
+    wanted: list[str] = []
+    checked = False
+    stderr = sys.stderr
+    output = workerpool.HeldOutput(stderr)
+
+    def batches() -> Iterator[tuple[tuple[str | None, list[str]], int]]:
+        nonlocal checked
+        output.ahead = threading.get_ident()
+        for looked in run.plan_folders(relatives, ignore_folder_covers):
+            if safety.abort_requested():
+                return
+            wanted.extend(looked)
+            for batch in run.batches(looked):
+                yield batch, 0
+        checked = True
+        log("Checked all %d audio file(s): %d file(s) or album(s) to look for"
+            % (len(relatives), len(wanted)))
+
+    def total() -> str:
+        """How many are looked for - while the check goes on, so far."""
+        return "%d" % len(wanted) if checked else "%d+" % len(wanted)
+
+    sys.stderr = output
+    queue = workerpool.ahead(batches(), max(1, len(relatives)), log=log)
     index = 0
-    for folder, relatives in run.batches(wanted):
-        safety.exit_if_aborted()
-        if folder is None:
-            index += 1
-            log("[%d/%d] %s" % (index, len(wanted), run.label(relatives[0])))
-            run.find(relatives[0])
-            continue
-        log("[%d-%d/%d] %s: %d episode(s) of one series" % (
-            index + 1, index + len(relatives), len(wanted), folder or ".",
-            len(relatives)))
-        index += len(relatives)
-        run.find_series(folder, relatives)
+    try:
+        while True:
+            # The check's held lines come out between two searches, and
+            # while the run waits on the check.
+            output.live(True)
+            batch = next(queue, None)
+            output.live(False)
+            if batch is None:
+                break
+            safety.exit_if_aborted()
+            folder, batched = batch
+            if folder is None:
+                index += 1
+                log("[%d/%s] %s" % (index, total(), run.label(batched[0])))
+                run.find(batched[0])
+                continue
+            log("[%d-%d/%s] %s: %d episode(s) of one series" % (
+                index + 1, index + len(batched), total(), folder or ".",
+                len(batched)))
+            index += len(batched)
+            run.find_series(folder, batched)
+    finally:
+        output.live(True)
+        queue.close()
+        output.live(True)
+        sys.stderr = stderr
+    safety.exit_if_aborted()
     report(run, wanted)
     return 0
 
