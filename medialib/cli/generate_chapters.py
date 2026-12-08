@@ -14,8 +14,8 @@ overlap: each file is chaptered as soon as its transcript is there.
 Each file's chapters are followed by the model's account of them, a pass at a
 time: requests, wall-clock seconds, and the tokens written with tokens a
 second, where the model reports them (a Chat Completions server's usage, the
-Claude API; a harness reports none). A run of several files ends with the
-same added up.
+Claude API, the steps of an opencode session). A run of several files ends
+with the same added up.
 
 Nothing in the input is touched unless -w asks for the chapters in it as well:
 then each input takes its chapter file in place, without being re-encoded, or

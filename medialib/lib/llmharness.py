@@ -39,12 +39,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 from medialib import commands
 from medialib.lib import errorlog, runlog
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
-           "HarnessUnavailable", "parse", "installed", "model_at", "ask"]
+           "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
+           "ask", "ask_counted"]
 
 HARNESS_VARIABLE = "llmHarness"
 MODEL_VARIABLE = "llmHarnessModel"
@@ -128,6 +130,15 @@ def model_at(model: str, effort: str) -> str:
 _MISSING: set[tuple[str, str]] = set()
 
 
+class Answer(NamedTuple):
+    """What a session answered, and the tokens its model wrote and read for
+    it: None for each where the harness did not say."""
+
+    text: str
+    written: int | None = None
+    read: int | None = None
+
+
 def ask(harness: Harness, model: str, system: str, prompt: str,
         timeout: float, title: str = SESSION_TITLE, effort: str = "") -> str:
     """The text ``harness`` answers to ``system`` and ``prompt`` with ``model``
@@ -135,6 +146,14 @@ def ask(harness: Harness, model: str, system: str, prompt: str,
     that is gone again when this returns. Where the harness has no such
     variant, it is asked again at the model's default, and that is said.
     HarnessError when it cannot be run, fails, or says nothing."""
+    return ask_counted(harness, model, system, prompt, timeout, title,
+                       effort).text
+
+
+def ask_counted(harness: Harness, model: str, system: str, prompt: str,
+                timeout: float, title: str = SESSION_TITLE,
+                effort: str = "") -> Answer:
+    """:func:`ask`, with the tokens the session's model wrote and read."""
     asked = model_at(model, effort)
     try:
         return _ask(harness, asked, system, prompt, timeout, title)
@@ -153,7 +172,7 @@ def ask(harness: Harness, model: str, system: str, prompt: str,
 
 
 def _ask(harness: Harness, model: str, system: str, prompt: str,
-         timeout: float, title: str) -> str:
+         timeout: float, title: str) -> Answer:
     work = tempfile.mkdtemp(prefix="llmharness.")
     session = ""
     try:
@@ -168,7 +187,8 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
                     raise HarnessError("opencode: %s" % (
                         proc.stderr.decode("utf-8", "replace").strip()[-300:]
                         or "exited %d" % proc.returncode))
-                return _opencode_answer(proc.stdout)
+                return Answer(_opencode_answer(proc.stdout),
+                              *_opencode_tokens(proc.stdout))
             raise HarnessError("no way to run %s" % harness.value)
         except subprocess.TimeoutExpired as error:
             session = _opencode_session(error.stdout or b"") or session
@@ -293,6 +313,31 @@ def _opencode_answer(output: bytes) -> str:
     if not text:
         raise HarnessError("opencode answered with no text")
     return text
+
+
+def _opencode_tokens(output: bytes) -> tuple[int | None, int | None]:
+    """(written, read): the tokens the session's steps wrote, reasoning
+    included, and read, cached context included, added up from the counts
+    each step ends on - the counts opencode's own tokens a second are worked
+    out from. (None, None) where no step said."""
+    written = read = 0
+    counted = False
+    for event in _events(output):
+        part = event.get("part")
+        tokens = part.get("tokens") if isinstance(part, dict) else None
+        if event.get("type") != "step_finish" or not isinstance(tokens, dict):
+            continue
+        cache = tokens.get("cache")
+        cache = cache if isinstance(cache, dict) else {}
+        try:
+            written += int(tokens.get("output") or 0) \
+                + int(tokens.get("reasoning") or 0)
+            read += int(tokens.get("input") or 0) \
+                + int(cache.get("read") or 0) + int(cache.get("write") or 0)
+        except (TypeError, ValueError):
+            continue
+        counted = True
+    return (written, read) if counted else (None, None)
 
 
 def session_dir() -> str:
