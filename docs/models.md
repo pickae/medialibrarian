@@ -114,34 +114,40 @@ For example, a local Ollama:
 
     llmUrl=http://localhost:11434/v1
     llmModel=qwen3:32b
-    llmContext=32000
+    llmContext=32768
 
 ### The context window
 
-`context` (`llmContext`) is how many tokens one request may hold, as the
-server runs the model:
+`context` (`llmContext`, or `context` in a roster entry) is how many tokens
+one request may hold, as the server runs the model:
 
-- **Often smaller than the model allows.** Ollama, for one, uses a small
-  window unless it is told otherwise.
+- **Shipped default: 32000**, which most local servers hold as they are
+  usually started. Set it higher for a model and server that take more
+  (hosted models often take 200000 or more): each request then holds more
+  items, so fewer requests are needed. Set it lower for a server started
+  with less, such as Ollama's small default, or it cuts the request short.
 - **Held to what the server lists**: a server that lists its window at
   `/v1/models` (`max_model_len`, as vLLM does) is held to the smaller of the
-  two. Unset, it is the window the server lists, else 32000.
-- **What it decides**: how many items a batch holds (Batching, below), when
-  a long transcript is summarised in parts first, and which tasks a model
-  fits at all.
+  two. Unset, it is the window the server lists, else the default.
+- **What it decides**:
+  - how many items each request holds, the requests sent at once included
+    (Batching and Parallel requests, below);
+  - when a long transcript is summarised in parts first;
+  - which tasks a model fits at all.
 
-With several requests at once (`jobs`, Parallel requests, below), say what
-ONE request gets:
+How it works with the requests sent at once (`jobs`):
 
-- **llama.cpp** started with `--parallel N -c T` gives each of its N slots
-  T/N tokens: set `context` to T/N and `jobs` to N or less. Set to T, a
-  full batch overflows its slot.
-- **vLLM** gives each request up to `max_model_len`, and the requests in
-  flight share one cache. More than it holds wait their turn, so a `jobs`
-  above what you benchmarked only queues.
-
-Nothing checks this for you: a run takes `context` and `jobs` as you give
-them.
+- **Each request is sized to `context` on its own.** A step sends `jobs`
+  requests at once and shares its items out among them; where they do not
+  all fit within `context` and the batch setting, it sends more requests,
+  still `jobs` at a time.
+- **So `context` is what ONE request gets.** On a server that splits its
+  window among the requests it serves at once, give one request's share:
+  llama.cpp started with `--parallel N -c T` gives each of its N slots T/N,
+  so set `context` to T/N and `jobs` to N or less. vLLM gives each request
+  up to `max_model_len`, and the requests in flight share one cache.
+- **Nothing checks the two against each other**: a run takes `context` and
+  `jobs` as you give them.
 
 ### Several servers, one card
 

@@ -527,10 +527,14 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("llmKey", "The API key, where the server asks for one; for "
             "`anthropic`, `ANTHROPIC_API_KEY` or an `ant auth login` profile does too",
             _AI_CHAPTERS, secret=True),
-    Setting("llmContext", "How many tokens the model's context window holds, "
-            "as the server runs it: a transcript longer than fits is summarised in "
-            "parts before it is chaptered. A server that lists its window "
-            "(`max_model_len`) is held to the smaller of the two", _AI_CHAPTERS,
+    Setting("llmContext", "How many tokens one request to the model may hold, "
+            "as the server runs it - for a server that splits its window among "
+            "the requests it serves at once, one request's share. It sets how "
+            "many items each of the requests sent at once holds "
+            "(docs/models.md, Parallel requests), and a transcript longer than "
+            "fits is summarised in parts before it is chaptered. A server that "
+            "lists its window (`max_model_len`) is held to the smaller of the "
+            "two", _AI_CHAPTERS,
             "the window the server lists, else 32000"),
     Setting("llmOptions", "More fields for every request over the `openai` "
             "protocol, as a JSON object - whatever that server takes, e.g. "
