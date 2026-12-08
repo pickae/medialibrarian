@@ -16,10 +16,11 @@ import subprocess
 import sys
 import time
 import urllib.request
+from dataclasses import replace
 
 import pytest
 
-from medialib.lib import aichapters, llmclient, modelserver
+from medialib.lib import aichapters, llmclient, llmharness, modelserver
 
 pytestmark = pytest.mark.stubbed
 
@@ -170,6 +171,31 @@ class TestTheFirstServer:
                 os.killpg(first.pid, signal.SIGKILL)
         assert server._process is not first or first.poll() is not None
         assert any("stopped answering" in line for line in lines)
+
+    def test_is_started_and_held_through_a_harness_session(self, gpu, serve,
+                                                           monkeypatch):
+        # A harness reaches the server on its own: the request holds it, so
+        # a session longer than the idle time is not cut off under it.
+        monkeypatch.setattr(llmclient, "SERVE_IDLE", 0.2)
+        port = _port()
+        llm = replace(_llm([_url(port)], serve=serve(port)),
+                      harness=llmharness.Harness.OPENCODE,
+                      harness_model="p/chapters-35b")
+        seen = []
+
+        def session(*_args, **_kwargs):
+            seen.append(modelserver.answering(_url(port)))
+            time.sleep(1.0)
+            seen.append(modelserver.answering(_url(port)))
+            return llmharness.Answer("ok")
+        monkeypatch.setattr(llmharness, "ask_counted", session)
+        assert llm.ask("S", "P") == "ok"
+        assert seen == [True, True]
+        for _ in range(100):
+            if not modelserver.answering(_url(port)):
+                break
+            time.sleep(0.1)
+        assert not modelserver.answering(_url(port))
 
     def test_is_stopped_at_the_end_of_the_run(self, gpu, serve):
         port = _port()
