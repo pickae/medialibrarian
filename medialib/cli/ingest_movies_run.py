@@ -27,6 +27,7 @@ from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_convert as convertphase
 from medialib.cli import ingest_movies_discs as discphase
 from medialib.cli import ingest_movies_extras as extrasnames
+from medialib.cli import ingest_movies_join as joinphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.cli import ingest_movies_mux as muxphase
@@ -2390,6 +2391,10 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     # gain their id from the tagging below are conformed again after it.
     log("Phase: conforming mangled movie names to their folders'")
     layoutphase.conform_movie_names(root, state.skips)
+    # Once the names have settled, so the parts are read by the names they
+    # keep, and before anything works on a film: a split film is one film to
+    # every phase after this.
+    joinphase.join_split_films(root)
     if remux_ahead:
         mux_all_but_main(state, root)
     return named_remuxes

@@ -141,7 +141,8 @@ USAGE_TAIL = """
     runs them one at a time over the whole tree.
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           rips discs, remuxes into Matroska, gives each film a
-                     folder, sorts the extras and cleans the names
+                     folder, sorts the extras, cleans the names and joins
+                     a split film's parts into one file (joinFilmParts)
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          writes the IMDb id and editions into the names (tmdbApiKey)

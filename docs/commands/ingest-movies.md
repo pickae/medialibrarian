@@ -25,6 +25,7 @@ given (one level deep, not the whole tree):
 - **remuxes non-Matroska video** (avi, mp4, mov, …) into `.mkv`, deleting the source
 - sorts loose films into a folder each, with extras where Plex looks for them (by keyword first, and optionally by a light language model for unmatched extras — `bonusCategoryLlm=off` skips the model)
 - cleans folder, film and subtitle names
+- **joins a split film's parts**: `Your Film (2020) Part1.mkv` and `… Part2.mkv` become one `Your Film (2020).mkv` ([details](#split-films))
 - **transcodes lossless audio to Opus** — or FLAC, the `losslessAudioTarget` setting — leaving lossy tracks as they are
 - **finds forced and SDH subtitles the file does not flag**, and puts their flags right ([details](#subtitles-the-file-flags-wrong))
 - **finds commentaries the file does not flag** and flags them before anything else reads the tracks ([details](#commentaries-the-file-does-not-flag))
@@ -68,6 +69,7 @@ These are read from the environment:
 | `mediaServerNaming` | the server the names are written for, where it is not `mediaServer` | `mediaServer`; the names are then written and read the way that server spells them |
 | `subtitleOcrEngines` | the engines a picture subtitle is read with, in the order to try them | the order below |
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
+| `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
 | `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the [extras whose file names say nothing](#extras-whose-names-say-nothing) - a disc's rips and files alike - that dvdcompare.net's listing does not: it is told the film, the names of the discs kept beside it, each extra's length, chapters, size, file name and languages, and the listing | `on`; set to `off` to leave those extras as they are named |
@@ -88,7 +90,7 @@ pointed at a library.
 
 | Phase | Does only | By default | With `-w` | Leaves behind | Run it after |
 | --- | --- | --- | --- | --- | --- |
-| `-O layout` | the layout: junk deleted, discs ripped, videos remuxed into Matroska, a folder per film, extras sorted, names cleaned, subtitles moved beside their film | not a dry run | left off | — | — |
+| `-O layout` | the layout: junk deleted, discs ripped, videos remuxed into Matroska, a folder per film, extras sorted, names cleaned, split films joined, subtitles moved beside their film | not a dry run | left off | — | — |
 | [`-O roles`](#subtitles-the-file-flags-wrong) | measuring the subtitles for forced and SDH, and fixing those flags | writes as it goes | left off | — | — |
 | [`-O ocr`](#picture-subtitles-read-into-text) | reading picture subtitles into `.srt` sidecars | writes as it goes | left off | sidecars beside the films | — |
 | [`-O tagging`](#naming-films) | the server naming: IMDb id, editions, stacking token | dry run: prints every rename | carries the renames out | [lists](#the-lists-tagging-writes) in `logs/ingest-movies/` | — |
@@ -146,8 +148,9 @@ Films/
 ```
 
 The id tag and the edition are written the way `mediaServerNaming` says
-([The Plex names](#the-plex-names)); a split film's parts end in `Part1`,
-`Part2`. Films are expected one level below each folder given, which is as
+([The Plex names](#the-plex-names)); a split film's parts are
+[joined](#split-films) into one file, and end in `Part1`, `Part2` only
+where they cannot be. Films are expected one level below each folder given, which is as
 deep as a full ingest looks; a folder holding film folders (a box set) is
 fine for the sweeps, which walk the whole tree. These are the shapes that
 get there - with a year in the name wherever there can be one, since the year
@@ -158,7 +161,7 @@ is what a folder is cut at and what the catalogues are asked by:
 | **disc images** | `Your Film (2020).iso` loose in the folder given | its film's folder `Your Film (2020)/`, and the image is moved into it |
 | | `Your Film (2020) Disc 1.iso`, `… Disc 2.iso` loose side by side - the names differing only by which disc of the set it is: `Disc N`, `Disk N`, `DVD N`, `BD N` | one film: the film from the disc it is longest on, the extras from them all |
 | | `… Bonus Disc.iso`, `… Extras.iso`, `… Special Features.iso` beside them (or a disc folder named `Bonus`) | the same film's: extras only - the film and its other cuts are never taken from it, and on its own it gives extras alone |
-| | `Your Film (2020) Part 1.iso`, `… part2.iso` (`pt`, `cd` the same) | the same film, split: each part's disc gives that part, its word as the disc writes it and its number held tight: `Your Film (2020) Part1.mkv`, `… part2.mkv` |
+| | `Your Film (2020) Part 1.iso`, `… part2.iso` (`pt`, `cd` the same) | the same film, split: each part's disc gives that part, its word as the disc writes it and its number held tight: `Your Film (2020) Part1.mkv`, `… part2.mkv`, which are then [joined](#split-films) into one `Your Film (2020).mkv` |
 | | `Your Film (2020) {edition-Director's Cut}.iso`, `Your Film (2020) - Director's Cut.iso`, `Your Film (2020) Director's Cut.iso` | the same film: that disc's film is the edition `Director's Cut`, and an extra its disc repeats from another cut's disc is ripped once |
 | | any images inside `Your Film (2020)/`, or inside `Your Film (2020)/Disc 1/`, `…/Disc 2/` | one film, named for the folder, whatever the images are called |
 | | a folder of images named for different films (`Harbours/Film A (2001).iso`, `Harbours/Film B (2003).iso`) | a folder per film inside it |
@@ -167,7 +170,7 @@ is what a folder is cut at and what the catalogues are asked by:
 | | `Your Film (2020) Disc 1/BDMV`, `Your Film (2020) Disc 2/BDMV` side by side | one film in a new `Your Film (2020)/`, the disc folders moved into it |
 | **video files** | `Your Film (2020).mkv` loose in the folder given (or `.mp4`, `.avi`, … - remuxed into Matroska) | its folder `Your Film (2020)/` |
 | | `Your Film (2020) Extended Edition.mkv` beside it | the same folder, as the edition `Extended Edition` |
-| | `Your Film (2020) Part 1.mkv`, `Your Film (2020) Part 2.mkv` (or `cd1`, `cd2`) | the same folder, as the parts the server stacks (`Part1`, `Part2`) |
+| | `Your Film (2020) Part 1.mkv`, `Your Film (2020) Part 2.mkv` (or `cd1`, `cd2`) | the same folder, [joined](#split-films) into one `Your Film (2020).mkv` where the parts append cleanly, else left as the parts the server stacks (`Part1`, `Part2`) |
 | **film folders** | `Your Film (2020)/` holding the film - under any release name (`Your.Film.2020.1080p.BluRay.mkv`), which is cleaned and put in step with the folder's | that folder, renamed |
 | | several cuts in it, each the folder's name plus what tells it apart (`Your Film (2020) {edition-Director's Cut}.mkv`, `Your Film (2020) - Director's Cut.mkv`, `Your Film (2020) Director's Cut.mkv`) | the film's editions, picked between in the server |
 | | the extras in a subfolder of the film's folder whose name ends in `Extras`, `Specials` or `Bonus` (in any case), or in `Featurettes` - what is inside may be nested | flattened into `Featurettes`, then sorted by their names' keywords - and with `-A` a light model - into the other bonus folders |
@@ -184,6 +187,31 @@ several films' discs, a Blu-ray protected with decoy playlists, and extras
 lying loose beside the film in its folder rather than in a bonus folder -
 they make the folder read as holding several films, and it goes on the
 ambiguous list.
+
+### Split films
+
+A split film's parts - ripped from a split film's discs, or arrived as
+files - are joined into one file at the end of the layout, so every phase
+after it sees one film. The parts of one cut are the files in a film's
+folder that name the same film and edition once the part token (`Part`,
+`pt`, `cd`) comes off:
+
+| Arrives as | Becomes |
+| --- | --- |
+| `Your Film (2020) Part1.mkv`, `… Part2.mkv`, `… Part3.mkv`, numbered 1 to N, with the same tracks in the same order (type, codec, language), the same picture (resolution, frame rate) and the same audio (channels, sample rate) | `Your Film (2020).mkv`: every track kept, subtitles included, and each part's chapters run on from the parts before it. The parts are kept as `Your Film (2020) Part1 - old.mkv`, … |
+| `Your Film (2020) {edition-Director's Cut} Part1.mkv`, `… Part2.mkv` | `Your Film (2020) {edition-Director's Cut}.mkv`, beside the other cuts |
+| parts whose tracks, picture or audio differ | left stacked, with a warning naming the part and track that differ |
+| a part missing (`Part1`, `Part3`), doubled, or numbered with two words (`Part1`, `cd2`) | left stacked, with a warning naming the part |
+| parts whose joined file is not as long as the parts together (two seconds a part either way), lacks their tracks, or has chapters that do not run on | left stacked: the joined file is thrown away |
+| parts whose joined name, or one of whose `- old` names, is already taken | left stacked: nothing is overwritten |
+| a lone `Your Film (2020) Part1.mkv` | left as it is |
+| `Your Film (2020) Part1 - old.mkv`, `… Part2 - old.mkv` beside `Your Film (2020).mkv`, from an earlier run | left as they are: a joined film is joined once |
+
+`-O layout` joins too, and `joinFilmParts=off` leaves every split film
+stacked. [`-O backups`](#dropping-the-old-backups) does not drop the parts'
+`- old` copies, since no film carries a part's name any more: delete them by
+hand once the joined film plays. A subtitle sidecar written for one part
+(`… Part1.en.srt`) stays where it is, as its timing fits only that part.
 
 ### Running it again changes nothing
 
@@ -208,6 +236,8 @@ over a finished one does no work:
   safety](../file-safety.md)).
 - **A name in its final form stays as it is**, and a folder that carries its
   id is not looked up again.
+- **A split film is joined once**: its parts are kept as
+  `<part> - old.mkv`, which no run reads as a part again.
 - **A film is remuxed once**: its `(old)` backup, or the tag `-O backups`
   leaves in the backup's place, says it is done.
 - **The sidecars and records say the rest**: a commentary with its transcript
@@ -602,7 +632,7 @@ reads:
 | --- | --- | --- |
 | `{imdb-ttXXXXXXX}` | the folder and every file | forces the match |
 | `{edition-...}` | a folder's second, third and fourth *version* of one film | the server collapses them into one film with a named picker: `Your Film (2020) colorized.mkv` becomes `Your Film (2020) {imdb-tt0000000} {edition-Colorized}.mkv` |
-| `Part1` / `cd1` | a split film's parts | stays **last**, because that is where the server's scanner reads it — a tag appended after it would stop the parts stacking at all |
+| `Part1` / `cd1` | a split film's parts, where they are not [joined](#split-films) | stays **last**, because that is where the server's scanner reads it — a tag appended after it would stop the parts stacking at all |
 
 The `mediaServerNaming` setting names the server the names are written for —
 `plex` (the default) or `jellyfin`. For Jellyfin the id tag is written
