@@ -241,7 +241,7 @@ def prompt(main: TrackSample, suspect: TrackSample, *, film: str = "",
 def parse(answer: str) -> Opinion | None:
     """The :class:`Opinion` in a model's answer, or None when the answer has
     no valid JSON object with an allowed kind and confidence."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return None
     raw_kind = found.get("kind")

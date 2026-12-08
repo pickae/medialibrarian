@@ -27,7 +27,6 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from medialib.lib import (
@@ -63,9 +62,6 @@ MAX_ASPECT = 40
 
 # The answer's room, with the reasoning the task's effort (llmroster) takes.
 ANSWER_TOKENS = 3000
-
-# How many pages of a book are looked at side by side.
-MAX_PARALLEL = 8
 
 STRIP_SYSTEM = (
     "You look at a narrow strip cut from the edge of a scanned comic book "
@@ -133,7 +129,7 @@ def review_prompt(sides: Sequence[str]) -> str:
 def parse_strip(answer: str) -> bool | None:
     """True when the model calls the strip marks, False content, None when
     the answer says neither."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return None
     verdict = str(found.get("verdict") or "").strip().lower()
@@ -147,7 +143,7 @@ def parse_strip(answer: str) -> bool | None:
 def parse_review(answer: str) -> tuple[set[str], str] | None:
     """The sides the model found content cut off on and its reason, or None
     when the answer is not one."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if isinstance(found, list) and found and isinstance(found[0], dict):
         found = found[0]
     if not isinstance(found, dict) or not isinstance(found.get("lost"), list):
@@ -339,10 +335,7 @@ def review_book(
                             return Outcome(page, None, "kept the trim's crop "
                                            "(the model failed: %s)" % error)
 
-                    workers = max(1, min(MAX_PARALLEL, bound.jobs or 1,
-                                         len(odd)))
-                    with ThreadPoolExecutor(workers) as pool:
-                        outcomes = list(pool.map(one, odd))
+                    outcomes = llmclient.at_once(odd, one, bound.lanes())
                     for outcome in outcomes:
                         name = os.path.splitext(outcome.page.name)[0]
                         if outcome.box is not None:

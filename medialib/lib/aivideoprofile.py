@@ -207,7 +207,7 @@ def parse_answer(answer: str) -> Pick:
     Any missing JSON, missing ``kind``, ``null``, or unrecognised kind falls
     back cleanly to :data:`DEFAULT_PROFILE`.
     """
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict) or "kind" not in verdict:
         return Pick(DEFAULT_PROFILE, "", "model answer had no usable JSON kind",
                     fallback=True)

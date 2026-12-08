@@ -56,7 +56,7 @@ from medialib.lib import errorlog, runcontext, runlog, safety
 _POLL_SECONDS = 0.5
 
 
-def start_worker(target, args: tuple, name: str):
+def start_worker(target, args: tuple, name: str, width: int = 1):
     """One worker process, started, from a forkserver where the platform's
     default would FORK this process.
 
@@ -75,7 +75,7 @@ def start_worker(target, args: tuple, name: str):
     # Through run_in_worker, which hands the worker the run, names the item
     # for every error the worker records and keeps an exception it did not
     # catch.
-    wrapped = (runcontext.snapshot(), target, tuple(args), name)
+    wrapped = (runcontext.snapshot(), target, tuple(args), name, width)
     worker: multiprocessing.process.BaseProcess
     if (multiprocessing.get_context().get_start_method() == "fork"
             and "forkserver" in multiprocessing.get_all_start_methods()):
@@ -88,7 +88,7 @@ def start_worker(target, args: tuple, name: str):
     return worker
 
 
-def run_in_worker(run, target, args: tuple, label: str) -> None:
+def run_in_worker(run, target, args: tuple, label: str, width: int = 1) -> None:
     """A worker's body. The parent's run is adopted first - the one place a
     worker takes on the run's state (`medialib/lib/runcontext.py`) - then its
     item is named for every record made inside it, and an exception it did
@@ -99,9 +99,14 @@ def run_in_worker(run, target, args: tuple, label: str) -> None:
     a KeyboardInterrupt, and leaves the way the trap would have: the run marked
     as stopping and the queue told so. Let through, multiprocessing would print
     it to a stderr the interrupted parent may already have closed, and the
-    BrokenPipeError from that would be kept as a crash."""
+    BrokenPipeError from that would be kept as a crash.
+
+    ``width`` is how many workers its pool runs at once: a model asked from
+    here is sent that many times fewer requests at once
+    (:func:`runcontext.pool_of`)."""
     try:
         runcontext.adopt(run)
+        runcontext.pool_of(width)
         runlog.install_hooks()
         with errorlog.working_on(label if os.path.exists(label) else "",
                                  item=label):
@@ -441,7 +446,8 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
                 # has left nothing unseen.
                 empty, finished = not heap, done
             for item in taken:
-                worker = start_worker(target, arguments(item), label(item))
+                worker = start_worker(target, arguments(item), label(item),
+                                      jobs)
                 items_of[id(worker)] = item
                 running.append(worker)
             ramped = ramped or len(running) >= jobs

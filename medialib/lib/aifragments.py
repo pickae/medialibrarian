@@ -359,7 +359,7 @@ def parse_decisions(answer: str,
       never proposed for addition.
     - Unknown categories, non-dict entries, and duplicate tokens are ignored.
     """
-    parsed = llmclient.first_json(answer)
+    parsed = llmclient.longest_json(answer)
     if not isinstance(parsed, dict):
         return Classification((), (), ("answer contained no JSON object",))
     raw_items = parsed.get("decisions")

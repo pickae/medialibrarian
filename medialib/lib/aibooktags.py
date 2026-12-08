@@ -409,7 +409,7 @@ def parse_tags(answer: str) -> BookTags:
     Returns an empty :class:`BookTags` when ``answer`` does not contain a JSON
     object; invalid individual fields are dropped rather than failing the rest.
     """
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return BookTags()
     return BookTags(
@@ -430,7 +430,7 @@ def parse_music_tags(answer: str,
     """The validated tags among ``fields`` in the model's answer: a single
     line of text each, the year a plausible year. {} when ``answer`` holds no
     JSON object; an invalid field is dropped rather than failing the rest."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return {}
     tags: dict[str, str] = {}

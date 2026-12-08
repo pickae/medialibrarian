@@ -493,7 +493,7 @@ def parse_proposals(
     entries missing evidence or rationale, entries already present in the live
     list, and duplicate proposals.
     """
-    data = llmclient.first_json(answer)
+    data = llmclient.longest_json(answer)
     if not isinstance(data, dict):
         return []
     raw_items = data.get("proposals")

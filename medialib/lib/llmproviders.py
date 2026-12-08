@@ -105,7 +105,7 @@ def _ask_openai(
     Nothing beyond the messages and an output limit is asked for - no
     temperature, no response format - because each of those is refused by
     some server this protocol is meant to reach, and the answer is read
-    leniently instead (:func:`medialib.lib.llmclient.first_json`). What one
+    leniently instead (:func:`medialib.lib.llmclient.longest_json`). What one
     server takes and another does not - how hard to think, a sampling setting -
     is the user's to add, in :data:`medialib.lib.llmclient.OPTIONS_VARIABLE`,
     except the ``reasoning_effort`` a model

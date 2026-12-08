@@ -46,6 +46,9 @@ class Model:
         self._sections = sections
         self._review = review or (lambda prompt: '{"titles": []}')
 
+    def lanes(self):
+        return self.jobs
+
     def ask(self, system, prompt, tally=None):
         self.asked.append(prompt)
         if tally is not None:

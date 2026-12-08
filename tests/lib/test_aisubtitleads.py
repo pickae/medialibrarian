@@ -33,6 +33,9 @@ class _Model:
         self.model = model
         self.asked: list[tuple[str, str]] = []
 
+    def lanes(self):
+        return 1
+
     @contextlib.contextmanager
     def serving(self, _log):
         yield self

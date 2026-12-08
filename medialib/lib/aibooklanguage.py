@@ -167,7 +167,7 @@ def parse_answer(answer: str) -> tuple[str, str]:
     """The validated ISO 639-3 code and reason from the model's reply, or
     ``("", why)`` when the reply is not JSON, is unsure, is not confident, or
     names no real ISO language."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return "", ""
     why = " ".join(str(found.get("why") or "").split())

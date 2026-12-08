@@ -77,7 +77,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from typing import TypeVar
 
 from medialib.lib import (
     llmharness,
@@ -104,6 +106,9 @@ from medialib.lib.llmrequest import (
 )
 from medialib.lib.modelmeter import Tally
 
+T = TypeVar("T")
+R = TypeVar("R")
+
 __all__ = ["API_VARIABLE", "URL_VARIABLE", "MODEL_VARIABLE", "KEY_VARIABLE",
            "CONTEXT_VARIABLE", "OPTIONS_VARIABLE", "JOBS_VARIABLE",
            "SERVE_VARIABLE", "SERVE_MIB_VARIABLE",
@@ -111,10 +116,11 @@ __all__ = ["API_VARIABLE", "URL_VARIABLE", "MODEL_VARIABLE", "KEY_VARIABLE",
            "SUBAGENTS_VARIABLE",
            "SERVE_MIB", "APIS", "DEFAULT_API",
            "DEFAULT_ANTHROPIC_MODEL", "DEFAULT_CONTEXT_TOKENS", "DEFAULT_JOBS",
+           "HOSTED_LANES", "at_once",
            "THOROUGH_EFFORT", "LlmError", "OutOfTimeError", "RunInterruptedError",
            "Tally", "Llm",
            "from_environment", "build", "preflight", "usable", "is_local",
-           "first_json", "json_strings", "json_objects", "time_limit", "guarded",
+           "longest_json", "json_strings", "json_objects", "time_limit", "guarded",
            "held_for_run",
            "SLOTS_VARIABLE"]
 
@@ -162,6 +168,10 @@ DEFAULT_CONTEXT_TOKENS = 32000
 # single GPU busy without queueing so deep that the server's own admission
 # timeout fires. A hosted API gets every request the moment it is ready (0).
 DEFAULT_JOBS = 2
+
+# How many requests one step sends a hosted model at once, where it sets no
+# limit of its own (``jobs`` 0) - :meth:`Llm.lanes`.
+HOSTED_LANES = 8
 
 # Host names that never leave this machine or its network: mDNS, home routers,
 # Tailscale, and the names RFC 6761 keeps off the Internet.
@@ -400,6 +410,25 @@ class Llm:
         does."""
         copy = self._thorough(purpose=purpose or self.purpose)
         return copy if copy.search or copy.harness else None
+
+    def lanes(self) -> int:
+        """How many requests one step sends this model at once: its
+        :attr:`jobs` (the ``llmJobs`` setting, what the user found their
+        server does best, or the shipped default), or :data:`HOSTED_LANES`
+        where it sets no limit. One for a request through a harness that is
+        told of subagents (:meth:`sharing`): they are what fills the lanes.
+
+        Divided by how many run this step side by side already - the files a
+        run works on in worker processes at once, the threads of an
+        :func:`at_once` this one was started from (:func:`runcontext.sharers`)
+        - so they share the lanes out rather than each asking for all of them
+        and queueing. Every request still holds one of the run's slots, so
+        the server is never asked more than :attr:`jobs` at once whatever
+        this says."""
+        if self.harness and self.shared[0]:
+            return 1
+        lanes = self.jobs if self.jobs > 0 else HOSTED_LANES
+        return max(1, lanes // runcontext.sharers())
 
     def sharing(self, most: int, parts: str) -> Llm:
         """This model told, on a request through a harness, that it may share
@@ -726,6 +755,23 @@ class Llm:
             self, system, prompt, *([pictures] if pictures else []))
 
 
+def at_once(items: Sequence[T], ask: Callable[[T], R], lanes: int) -> list[R]:
+    """``ask`` for each of ``items``, ``lanes`` at a time (a model's
+    :meth:`Llm.lanes`); what each gave, in order. One after the other where
+    only one goes at a time."""
+    workers = max(1, min(lanes, len(items)))
+    if workers == 1:
+        return [ask(item) for item in items]
+    width = runcontext.thread_width() * workers
+
+    def one(item: T) -> R:
+        with runcontext.threads_of(width):
+            return ask(item)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, items))
+
+
 def from_environment(environ=None) -> Llm:
     """The model the single-model settings describe. LlmError naming what is
     missing or wrong, so a run can refuse before it transcribes anything."""
@@ -1012,7 +1058,7 @@ def _strip_thinking(text: str) -> str:
     return text.strip()
 
 
-def first_json(text: str):
+def longest_json(text: str):
     """The JSON object or array a model answered with, wherever in the text
     it is - after a preamble, inside a fenced block. None when there is none.
 

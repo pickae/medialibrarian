@@ -356,7 +356,7 @@ def parse_tracks_answer(
     ``(None, None, why, unsure)`` when the model answered unsure or its answer
     fails validation.
     """
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict):
         return None, None, "answer contained no JSON object", False
     why = " ".join(str(verdict.get("why") or "").split())
@@ -475,7 +475,7 @@ def parse_page_answer(answer: str,
     Returns ``(fid, why, unsure)``. ``fid`` is guaranteed to be one of
     ``allowed_fids`` or ``""``.
     """
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict):
         return "", "answer contained no JSON object", False
     why = " ".join(str(verdict.get("why") or "").split())
@@ -566,7 +566,7 @@ def parse_intro_answer(answer: str) -> tuple[str, str, bool]:
     Returns ``(title, why, unsure)``. Accepts only a ``"high"`` confidence
     answer whose normalized title is non-generic and within length bounds.
     """
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict):
         return "", "answer contained no JSON object", False
     return _intro_verdict(verdict)
@@ -689,7 +689,7 @@ def parse_intros_answer(answer: str, count: int
     :func:`parse_intro_answer`. A number outside 1..``count``, or given
     twice, is dropped (the first stands). None when the answer holds no
     list of tracks at all."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return None
     listed = found.get("tracks")
@@ -714,8 +714,9 @@ def names_from_intros(
         log: Callable[[str], None] = _log) -> list[tuple[str, str]]:
     """Ask a model to name several generically named commentary tracks of
     one film or show (``title`` and ``year``) from their speakers'
-    introductions, in batches of :func:`llmroster.batch_size` for the model
-    asked.
+    introductions, shared out among as many requests at once as the model
+    asked takes (:meth:`llmclient.Llm.lanes`: one where it goes through an
+    agent harness told of subagents), none holding more than :func:`llmroster.batch_size` for it.
 
     Returns each track's ``(resolved_name, note)`` in order, as
     :func:`name_from_intro` would. A track with no opening text is not
@@ -751,10 +752,12 @@ def names_from_intros(
     first = next(filter(None, (llm.searching(PURPOSE) for llm in models)),
                  None) or models[0]
     count = llmroster.batch_size(llmroster.COMMENTARY_NAMES, first)
-    for batch in llmbatch.split(asked, count):
+    lanes = first.lanes()
+
+    def ask(batch: Sequence[int]) -> None:
         if len(batch) == 1:
             results[batch[0]] = one(batch[0])
-            continue
+            return
         log("  Asking a model about %d commentary openings at once"
             % len(batch))
         request = intros_prompt([intros[index] for index in batch],
@@ -775,4 +778,6 @@ def names_from_intros(
             parsed = by_number.get(number) if by_number is not None else None
             results[index] = (_intro_result(parsed, answered_by)
                               if parsed is not None else one(index))
+
+    llmclient.at_once(llmbatch.spread(asked, count, lanes), ask, lanes)
     return results

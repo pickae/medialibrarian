@@ -78,6 +78,20 @@ class TestSize:
         assert llmbatch.split([1, 2], 0) == [[1], [2]]
 
 
+class TestSpread:
+    @pytest.mark.parametrize("total, count, lanes, sizes", [
+        (10, 8, 4, [3, 3, 2, 2]),        # the lanes allow: fewer each
+        (40, 8, 2, [8, 8, 8, 8, 8]),     # they do not: more requests
+        (9, 4, 1, [3, 3, 3]),            # one lane: as few as fit, evened out
+        (3, 8, 8, [1, 1, 1]),            # never an empty request
+        (0, 8, 4, []),
+    ])
+    def test_sizes(self, total, count, lanes, sizes):
+        shared = llmbatch.spread(list(range(total)), count, lanes)
+        assert [len(batch) for batch in shared] == sizes
+        assert [item for batch in shared for item in batch] == list(range(total))
+
+
 class TestTasks:
     def test_a_setting_larger_than_the_window_still_fits(self, monkeypatch):
         monkeypatch.setenv(llmroster.COVER_SEARCH_BATCH_VARIABLE, "40")

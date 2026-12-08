@@ -249,6 +249,8 @@ at `high`. That is the task's effort (above), or `medium` while a
 task searches the web. With several models for a task, the size is the first one's that
 can do it. A setting of `1` asks one item a request.
 
+Some of them also send several batches at once (Parallel requests, below).
+
 ## Subagents
 
 A model asked through a harness can hand parts of a request to subagents,
@@ -264,6 +266,82 @@ given.
 | `cover-search` | the episodes of one series (`find-covers -A`) | 8 |
 | `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | 8 |
 | `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | 8 |
+| `fragment-classify` | recurring filename fragments (`find-fragment-candidates`) | 8 |
+| `commentary-names` | commentary tracks named from their opening introductions | 8 |
 
 The model is told the lesser of the task's number and yours. It decides
 whether to use them: a request with only one item reads past it.
+
+## Parallel requests
+
+A model is asked several things at once in three ways:
+
+- **Batching**: several items in one request (Batching, above).
+- **Parallel requests**: one step sends the model several requests at once.
+- **Subagents**: a model asked through a harness hands parts of one request
+  to subagents (Subagents, above).
+
+How many requests a step sends at once:
+
+- **The model's `jobs`**: `llmJobs`, or `jobs` in a roster entry. Set it to
+  what your server does best. Otherwise 2 for a local model and 8 for a
+  hosted one.
+- **Shared with what already runs side by side**: a run that works on four
+  files at once in separate workers gives each file's step a quarter of it,
+  never less than one.
+- **One through a harness whose model is told of subagents**: its subagents
+  use the lanes.
+- **Never more than `jobs` at the server**: over the whole run, however the
+  numbers above fall.
+
+How a task that batches shares its items out among those requests:
+
+- **Evenly, each request holding fewer**: five commentary tracks and two
+  lanes make one request of three and one of two.
+- **More requests where they cannot all fit** within the batch setting and
+  the window, still that many at a time.
+
+| Task | Batching | Parallel requests | Subagents |
+| --- | --- | --- | --- |
+| `cover-search` | yes | no | yes |
+| `gaps-check` | yes | no | yes |
+| `letterboxd-match` | yes | no | yes |
+| `commentary-names` | yes | yes, items shared out | yes |
+| `subtitle-ads` | yes | yes, items shared out | no |
+| `bonus-category` | yes | yes, items shared out | no |
+| `subtitle-ocr` | yes | yes, full batches | no |
+| `book-image-check` | yes | no | no |
+| `comic-page-check` | yes | no | no |
+| `fragment-classify` | no: one request of up to 200 fragments | no | yes |
+| `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no |
+| `comic-crop-review` | no | yes, a book's pages | no |
+
+Vision tasks:
+
+- **`book-image-check` and `comic-page-check`** send one request at a time:
+  whole pictures fill a vision model's budget before its window.
+- **`subtitle-ocr`** sends its batches at once: its pictures are single
+  lines.
+
+Every other task sends one request at a time:
+
+- **One thing a request**: most of them.
+- **A fixed list in one request**: `error-triage`, `curated-lists`,
+  `ambiguous-editions`.
+
+Some of them still run side by side because the command works on several
+files at once:
+
+| Command | Tasks asked from each file's worker |
+| --- | --- |
+| `concat-audio` | `audio-content`, `contents-search`, `cover-search`, `cover-look`, `book-tags`, `music-search` |
+| `convert-audio` | `audio-content`, `cover-search`, `cover-look` |
+| `convert-comics` | `comic-page-check`, `comic-crop-review`, `comic-pdf-judge` |
+| `content-census` | `comic-pdf-judge` |
+| `ingest-books` | `book-image-check` |
+
+In `ingest-movies`:
+
+- **`commentary-judge`**: one film after another.
+- **`track-role`**: a film's subtitles as it remuxes them, one film at a
+  time, beside the run's other steps.

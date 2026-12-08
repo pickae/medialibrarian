@@ -212,7 +212,7 @@ def parse_verdict(answer: str) -> Verdict | None:
     Returns None for unparseable output or an unknown kind so transient
     garbage is never cached.
     """
-    parsed = llmclient.first_json(answer)
+    parsed = llmclient.longest_json(answer)
     if not isinstance(parsed, dict):
         return None
     kind = str(parsed.get("kind") or "").strip().lower()

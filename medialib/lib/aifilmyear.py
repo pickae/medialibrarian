@@ -166,7 +166,7 @@ def parse_answer(answer: str, *, written_year: str = "",
     ``current_year + 1``), not after ``written_year``, and ``confidence`` is
     explicitly ``"high"`` or ``"confident"``.
     """
-    data = llmclient.first_json(answer)
+    data = llmclient.longest_json(answer)
     if not isinstance(data, dict):
         return YearLookup(rejected="reply contained no JSON object")
 

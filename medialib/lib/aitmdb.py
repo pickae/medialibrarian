@@ -313,7 +313,7 @@ def _match_offer(raw, offered: Sequence[tmdbidentify.Offer]) \
 
 def parse(answer: str, offered: Sequence[tmdbidentify.Offer]) -> Verdict:
     """Read the model's JSON reply and enforce the offered-id guard."""
-    parsed = llmclient.first_json(answer)
+    parsed = llmclient.longest_json(answer)
     if not isinstance(parsed, dict):
         return Verdict(asked=True, reason="reply held no JSON object")
     confidence = _normalize_confidence(parsed.get("confidence"))

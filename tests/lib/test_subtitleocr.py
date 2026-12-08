@@ -637,21 +637,20 @@ class TestGroupSizeAndConcurrency:
     def test_group_size_scales_with_context(self, context, expected):
         assert subtitleocr.group_size(context) == expected
 
-    def test_workers_governed_by_llm_jobs_not_32(self):
+    def test_lanes_governed_by_llm_jobs_not_32(self):
         local = llmclient.build(
             {"url": "http://127.0.0.1:8082/v1", "model": "gemma3-12b"}, "v")
         assert local.jobs == llmclient.DEFAULT_JOBS
-        assert subtitleocr._workers(local, 100) == llmclient.DEFAULT_JOBS
-        assert subtitleocr._workers(local, 1) == 1
+        assert local.lanes() == llmclient.DEFAULT_JOBS
 
         custom = llmclient.build(
             {"url": "http://127.0.0.1:8082/v1", "model": "gemma3-12b", "jobs": "4"},
             "v")
-        assert subtitleocr._workers(custom, 100) == 4
+        assert custom.lanes() == 4
 
         cloud = llmclient.build({"api": "anthropic"}, "claude")
         assert cloud.jobs == 0
-        assert subtitleocr._workers(cloud, 100) == subtitleocr._CLOUD_JOBS
+        assert cloud.lanes() == llmclient.HOSTED_LANES
 
     def test_small_context_splits_batches_and_holds_concurrency(
             self, monkeypatch, tmp_path):

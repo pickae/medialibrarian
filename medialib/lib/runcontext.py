@@ -29,7 +29,8 @@ __all__ = ["Run", "current", "adopt", "snapshot", "reset", "settle", "get",
            "abort_flag", "abort_requested", "request_abort", "interrupted",
            "note_interrupted", "label",
            "working_on", "subject", "child_environment",
-           "ITEM_VARIABLE", "INPUT_VARIABLE", "AI_VARIABLE"]
+           "ITEM_VARIABLE", "INPUT_VARIABLE", "AI_VARIABLE", "SHARERS_VARIABLE",
+           "sharers", "thread_width", "threads_of", "pool_of"]
 
 # The values a parent command hands its run down by, which a worker is handed
 # whether or not this process settled them itself: read here from the
@@ -44,6 +45,12 @@ HANDED_DOWN = (
 
 # Set by -A: this run, and what it starts, may ask a language model.
 AI_VARIABLE = "AI_ALLOWED"
+
+# How many of this process's kind run at once: the product of the worker
+# pools it sits in (:func:`pool_of`). A step that sends a model several
+# requests at once sends that many fewer, so the run's lanes are shared out
+# rather than queued for (llmclient.Llm.lanes).
+SHARERS_VARIABLE = "LLM_SHARERS"
 
 # The tmpfs every Linux host has, where a run's scratch goes first.
 SHM = "/dev/shm"
@@ -155,6 +162,49 @@ def get(name: str, default=""):
         value = values[name]
         return default if value is None else value
     return os.environ.get(name, default)
+
+
+# The threads of this process that run side by side on one step, below
+# its worker pools: set by llmclient.at_once for the threads it starts.
+_threads = threading.local()
+
+
+def _pools() -> int:
+    try:
+        return max(1, int(get(SHARERS_VARIABLE, "1") or 1))
+    except ValueError:
+        return 1
+
+
+def thread_width() -> int:
+    """How many threads of this process run this step side by side with
+    this one (:func:`threads_of`); 1 where none was said."""
+    return getattr(_threads, "width", 1)
+
+
+def sharers() -> int:
+    """How many run beside this one on the same step: the worker pools this
+    process sits in, times the threads it runs among within this process."""
+    return _pools() * thread_width()
+
+
+def pool_of(width: int) -> None:
+    """This worker process - and what it starts - one of ``width`` its pool
+    runs at once, inside whatever pools its parent already sat in."""
+    settle(SHARERS_VARIABLE, str(_pools() * max(1, width)))
+
+
+@contextlib.contextmanager
+def threads_of(width: int):
+    """This thread, for the block, one of ``width`` threads of this process
+    running the step side by side (the threads it was started among
+    included: the caller says the whole of it)."""
+    before = thread_width()
+    _threads.width = max(1, width)
+    try:
+        yield
+    finally:
+        _threads.width = before
 
 
 # --- the lock ---------------------------------------------------------------------

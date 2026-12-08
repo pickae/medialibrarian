@@ -389,7 +389,7 @@ def track_prompt(source: str, subject: onlinecover.Subject,
 def candidates(answer: str) -> list[dict]:
     """The images the model answered with, as it ranked them: each a dict
     with at least an http(s) ``url``."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if isinstance(found, dict):
         found = found.get("images")
     if not isinstance(found, list):
@@ -707,7 +707,7 @@ def series_candidates(answer: str, count: int
                       ) -> tuple[list[dict], dict[int, list[dict]]]:
     """The show's images and each episode's, by its number from 1 to
     ``count``, as the model answered them about a series."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return [], {}
 
@@ -908,7 +908,7 @@ def _look(lookers: Sequence[llmclient.Llm] | None,
         prepare, scratch_dir)
     if not answer:
         return (None, "no vision model answered") if require_look else (0, "")
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict) or "choice" not in verdict:
         if require_look:
             _log("    The look at the candidates gave no answer: no cover taken")
@@ -983,7 +983,7 @@ def choose_folder_cover(
     if not answer:
         return ""
     fallback = os.path.relpath(shown[0], input_path).replace(os.sep, "/")
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict) or "choice" not in verdict:
         _log("    The look at the folder images gave no answer; falling back "
              "to %s" % fallback)

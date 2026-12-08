@@ -322,7 +322,7 @@ def parse_strays(answer: str,
     for ``same_film_edition``). Unrecognized files or invalid kinds are
     dropped.
     """
-    data = llmclient.first_json(answer)
+    data = llmclient.longest_json(answer)
     if isinstance(data, dict):
         items = data.get("files")
     elif isinstance(data, list):
@@ -394,7 +394,7 @@ def parse_cuts(answer: str,
     Any unrecognized file name is dropped. An empty, null, or ``"unsure"``
     edition becomes ``CutProposal(..., edition="", unsure=True)``.
     """
-    data = llmclient.first_json(answer)
+    data = llmclient.longest_json(answer)
     if isinstance(data, dict):
         items = data.get("cuts")
     elif isinstance(data, list):

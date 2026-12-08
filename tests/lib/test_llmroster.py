@@ -171,6 +171,9 @@ traits = { reasoning = true }
         # setup says none.
         assert shared["harnessed"] == (4, "the episodes")
         assert shared["harnessed-alone"] == (0, "")
+        for task in (llmroster.FRAGMENT_CLASSIFY, llmroster.COMMENTARY_NAMES):
+            assert {llm.shared for llm in _roster(tmp_path, text).ladder(task)
+                    if llm.name == "harnessed"} == {(4, task.parts)}
         # A task with nothing to share out tells no model of them.
         assert {llm.shared for llm in _roster(tmp_path, text).ladder(
             llmroster.FILM_YEAR)} == {(0, "")}

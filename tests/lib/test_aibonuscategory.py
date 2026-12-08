@@ -39,6 +39,9 @@ class _Model:
         self.model = name
         self.asked = []
 
+    def lanes(self):
+        return 1
+
     @contextlib.contextmanager
     def serving(self, log):
         yield self

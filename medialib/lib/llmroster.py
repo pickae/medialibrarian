@@ -179,7 +179,9 @@ FRAGMENT_CLASSIFY = Task(
     "fragment-classify",
     "classify recurring filename fragments and propose additions to data/fragments.txt",
     prefers=("reasoning", "web"),
-    lean="balanced", effort="low")
+    lean="balanced", effort="low",
+    # each fragment is looked up on its own; there are up to 200 of them
+    subagents=8, parts="the fragments")
 GAPS_CHECK = Task("gaps-check", "check a tree's numbered and dated runs "
                   "against real episode lists and release schedules",
                   requires=("web",), prefers=("reasoning",), lean="balanced",
@@ -247,7 +249,9 @@ COMMENTARY_NAMES = Task(
     # naming from introductions: a track's opening transcript; names back
     batching=llmbatch.Batching(COMMENTARY_NAMES_BATCH_VARIABLE,
                                item_tokens=3500, answer_tokens=150,
-                               base_tokens=_SEARCH_TOKENS), effort="low")
+                               base_tokens=_SEARCH_TOKENS), effort="low",
+    # each track's speakers are looked up apart, once the film's are known
+    subagents=8, parts="the commentary tracks")
 BONUS_CATEGORY = Task("bonus-category", "sort an unmatched extra into its "
                       "Plex bonus folder", lean="light",
                       # an extra's file name; its folder back. The disc's

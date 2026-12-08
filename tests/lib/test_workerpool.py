@@ -298,11 +298,11 @@ def test_a_worker_that_cannot_start_leaves_the_started_ones_waited_for(
     real_start = workerpool.start_worker
     started = []
 
-    def start_then_fail(target, args, name):
+    def start_then_fail(target, args, name, width=1):
         if started:
             raise OSError("no more processes")
         started.append(name)
-        return real_start(target, args, name)
+        return real_start(target, args, name, width)
 
     monkeypatch.setattr(workerpool, "start_worker", start_then_fail)
     with pytest.raises(OSError, match="no more processes"):
