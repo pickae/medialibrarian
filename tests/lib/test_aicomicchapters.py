@@ -234,7 +234,11 @@ class TestFind:
         acc.find_comic_chapters(
             _pages(tmp_path, 24, self.named), models=[_Vision()],
             searchers=[_Timed("")], prepare=_as_is)
-        assert 100 * acc.RESEARCH_ITEMS - 30 < left[0] <= 100 * acc.RESEARCH_ITEMS
+        # A hair over the full time is the clock not having ticked yet: on
+        # Windows it often has not, and the deadline's float arithmetic can
+        # then round the time left to a shade above it.
+        assert 100 * acc.RESEARCH_ITEMS - 30 < left[0] \
+            <= 100 * acc.RESEARCH_ITEMS + 1e-6
 
     def test_without_a_searcher_the_sure_starts_stand(self, tmp_path):
         paths = _pages(tmp_path, 24, self.named)

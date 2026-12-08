@@ -282,3 +282,34 @@ class TestAmbiguousPageFallback:
         assert made.page_notes("Nightfall Harbour", "1987", "bluray") == (
             "disc page fid=202 chosen by test-model",)
 
+
+
+class TestAFilmsExtras:
+    """The extras lines of a film's pages, for naming a disc image's titles
+    by their lengths."""
+
+    @pytest.fixture
+    def site(self, tmp_path):
+        asked = []
+
+        def fetch(url, form):
+            asked.append(url)
+            return SEARCH if url.endswith("search.php") else FILM
+
+        made = dvdcompare.Site(str(tmp_path), lambda _line: None, fetch,
+                               politepacing.Pacer(0, 0, sleep=lambda _s: None))
+        return made, asked
+
+    def test_a_blu_ray_s_extras_are_read_off_its_page_and_the_4k_one(self,
+                                                                     site):
+        made, asked = site
+        lines = made.extras("Nightfall Harbour", "1987", "bluray")
+        assert "Theatrical trailer (HD - 2:50)" in lines
+        assert "Deleted scenes (HD - 5:02)" in lines
+        assert len(lines) == len(set(lines))
+        assert asked[1:] == [dvdcompare.BASE + "film.php?fid=12",
+                             dvdcompare.BASE + "film.php?fid=13"]
+
+    def test_a_film_the_site_does_not_know_is_no_answer(self, site):
+        made, _asked = site
+        assert made.extras("Nothing Like It", "1987", "bluray") is None

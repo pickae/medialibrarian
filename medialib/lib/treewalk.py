@@ -8,11 +8,24 @@ import contextlib
 import os
 from collections.abc import Iterable, Iterator
 
-__all__ = ["entries_below", "holding_out", "is_held_out", "mirror_folders"]
+__all__ = ["entries_below", "holding_out", "holding_out_discs", "is_disc_root",
+           "in_disc_structure", "is_held_out", "mirror_folders"]
 
 # The folders a run has said no walk of it is to go into - ingest-movies'
 # shows, which are ingest-series' to ingest - as normalised absolute paths.
 _HELD_OUT: frozenset = frozenset()
+
+# Whether every walk that asks is also to pass over the inside of a disc
+# folder - a DVD's VIDEO_TS, a Blu-ray's BDMV and what stands beside them -
+# which is ripped as a whole and kept as it is: its VOBs are not films to
+# remux, its small ones not samples to delete, its upper-case names not
+# extensions to lower.
+_HOLD_DISCS = False
+
+# The folders that make a folder a disc, and those that only stand beside
+# them on one.
+_DISC_STRUCTURE = frozenset({"bdmv", "video_ts"})
+_DISC_SIDE = frozenset({"audio_ts", "certificate", "aacs"})
 
 
 def _normal(path: str) -> str:
@@ -33,8 +46,50 @@ def holding_out(paths: Iterable[str]):
         _HELD_OUT = before
 
 
+@contextlib.contextmanager
+def holding_out_discs():
+    """For as long as the block runs, every walk that asks
+    :func:`is_held_out` passes over the inside of a disc folder
+    (:func:`in_disc_structure`)."""
+    global _HOLD_DISCS
+    before = _HOLD_DISCS
+    _HOLD_DISCS = True
+    try:
+        yield
+    finally:
+        _HOLD_DISCS = before
+
+
+def is_disc_root(path: str) -> bool:
+    """Whether ``path`` is a disc's folder: it holds a BDMV or a VIDEO_TS
+    folder, in any case."""
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return False
+    return any(name.casefold() in _DISC_STRUCTURE
+               and os.path.isdir(os.path.join(path, name)) for name in names)
+
+
+def in_disc_structure(path: str) -> bool:
+    """Whether ``path`` is, or is inside, a disc's own structure: a BDMV or
+    VIDEO_TS folder, or the AUDIO_TS, CERTIFICATE or AACS folder beside
+    one. The disc's folder itself is not: the rip of it is put there."""
+    parts = os.path.abspath(path).split(os.sep)
+    for index in range(1, len(parts)):
+        folded = parts[index].casefold()
+        if folded in _DISC_STRUCTURE:
+            return True
+        parent = os.sep.join(parts[:index]) or os.sep
+        if folded in _DISC_SIDE and is_disc_root(parent):
+            return True
+    return False
+
+
 def is_held_out(path: str) -> bool:
     """Whether ``path`` is, or is below, a folder a run is holding out."""
+    if _HOLD_DISCS and in_disc_structure(path):
+        return True
     if not _HELD_OUT:
         return False
     normal = _normal(path)
@@ -70,7 +125,7 @@ def entries_below(top: str) -> Iterator[os.DirEntry]:
         if entry is None:
             pending.pop()
             continue
-        if _HELD_OUT and is_held_out(entry.path):
+        if (_HELD_OUT or _HOLD_DISCS) and is_held_out(entry.path):
             continue
         yield entry
         if entry.is_dir(follow_symlinks=False):

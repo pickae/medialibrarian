@@ -29,7 +29,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from medialib.lib import errorlog, runcontext, runlog
+from medialib.lib import errorlog, runcontext, runlog, treewalk
 from medialib.lib.enums import shell_lower
 
 __all__ = [
@@ -419,7 +419,11 @@ def _files_below(directory: str) -> Iterator[str]:
     ``find -type f`` is false for a symlink however it resolves, so following one
     here would rename files outside the tree.
     """
-    for parent, _, names in os.walk(directory):
+    for parent, dirs, names in os.walk(directory):
+        # A folder the run holds out - a disc's VIDEO_TS, whose upper-case
+        # names a player looks for - is not normalised either.
+        dirs[:] = [name for name in dirs
+                   if not treewalk.is_held_out(os.path.join(parent, name))]
         for name in names:
             path = os.path.join(parent, name)
             if os.path.isfile(path) and not os.path.islink(path):

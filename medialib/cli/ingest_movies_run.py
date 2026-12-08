@@ -25,6 +25,9 @@ from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_carry as carryphase
 from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_convert as convertphase
+from medialib.cli import ingest_movies_discs as discphase
+from medialib.cli import ingest_movies_extras as extrasnames
+from medialib.cli import ingest_movies_join as joinphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.cli import ingest_movies_mux as muxphase
@@ -48,6 +51,7 @@ from medialib.lib import (
     commentarydetection,
     commentarytranscription,
     console,
+    discimages,
     diskturn,
     dolbyvision,
     donelog,
@@ -1367,7 +1371,9 @@ def _main_one(declaration, result, program: str, script_dir: str,
         return 1
 
     try:
-        with treewalk.holding_out(shows):
+        # A disc folder is ripped as a whole and kept as it came: no other
+        # phase is to look inside it.
+        with treewalk.holding_out(shows), treewalk.holding_out_discs():
             return _run_phases(result, program, script_dir, roots, names,
                                fragments_file, kept, wanted, keep_parts,
                                omit_phases, phase)
@@ -1493,6 +1499,9 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     if result.values.get("extrasChapters"):
         tools += [spec for spec in tooldeps.command_tools("transcribe-audio")
                   if spec not in tools]
+    # A disc is ripped with makemkvcon, needed only where there is one.
+    if discphase.has_discs(roots):
+        tools.append(discphase.TOOL)
     if tooldeps.require_tools(program, tools):
         return 1
     # Asked now, so a run whose model is not set up is refused before hours of
@@ -1519,13 +1528,18 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     # named in the same breath and are not answerable for it. One folder on its
     # own still gets the full refusal, which is the whole of what it was asked
     # to do.
-    expected = "movies (.mkv, or a video to remux into Matroska: %s)" % (
-        enums.extension_list(list(enums.SOURCE_VIDEO_EXTENSIONS)))
+    expected = ("movies (.mkv, a video to remux into Matroska: %s, or a "
+                "disc to rip: a VIDEO_TS or BDMV folder, or %s)" % (
+                    enums.extension_list(list(enums.SOURCE_VIDEO_EXTENSIONS)),
+                    enums.extension_list(list(
+                        discimages.DISC_IMAGE_EXTENSIONS))))
     ingestable = [root for root in roots
                   if rules._files_below(root, matches=lambda name:
                                         enums.lower_extension_of(name) == "mkv"
                                         or enums.lower_extension_of(name)
-                                        in enums.SOURCE_VIDEO_EXTENSIONS)]
+                                        in enums.SOURCE_VIDEO_EXTENSIONS
+                                        or discimages.is_disc_image(name))
+                  or discphase.has_discs([root])]
     for root in roots:
         if root not in ingestable:
             if len(roots) == 1:
@@ -1688,6 +1702,7 @@ def _layout_only(program: str, script_dir: str, roots: list,
     return ingest_only.layout_only(
         program, script_dir, roots, run_root, ram_prefix="ingestMovies",
         fragments_file=fragments_file,
+        tools=[discphase.TOOL] if discphase.has_discs(roots) else [],
         extra_state=lambda ram_root: {
             "bonus_meter": os.path.join(ram_root, "bonusCategoryMeter.jsonl"),
         },
@@ -2340,6 +2355,9 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     else:
         log("Phase: cleaning up junk files")
         layoutphase.cleanup(root)
+    # Before anything looks for films: what a disc image holds is one once
+    # it is ripped, and its extras are sorted with the rest below.
+    discphase.rip_discs(state, root)
     if not remux_ahead:
         log("Phase: muxing non-Matroska videos into Matroska")
         muxphase.mkv_mux(root)
@@ -2351,6 +2369,8 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     layoutphase.movies_into_subfolders(root)
     log("Phase: normalising file extensions to lower case")
     safety.lower_case_extensions(root, state.skips)
+    # Before the sorting reads the extras' names to put each in its folder.
+    extrasnames.name_extras(state, root)
     log("Phase: sorting bonus material into Plex folders")
     layoutphase.extras_into_subfolders(
         root, state.skips,
@@ -2371,6 +2391,10 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     # gain their id from the tagging below are conformed again after it.
     log("Phase: conforming mangled movie names to their folders'")
     layoutphase.conform_movie_names(root, state.skips)
+    # Once the names have settled, so the parts are read by the names they
+    # keep, and before anything works on a film: a split film is one film to
+    # every phase after this.
+    joinphase.join_split_films(root)
     if remux_ahead:
         mux_all_but_main(state, root)
     return named_remuxes

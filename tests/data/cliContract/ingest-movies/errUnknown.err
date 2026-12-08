@@ -64,11 +64,14 @@ Usage:
     A full ingest runs all but backups (and extras-chapters without -A), one
     level below each folder given, and remuxes each film once into an
     improved copy, keeping the original as "<name> - old.mkv". A film that
-    is not Matroska is written into it by that same remux. -O runs them
-    one at a time over the whole tree.
+    is not Matroska is written into it by that same remux, and a DVD,
+    Blu-ray or 4K Blu-ray disc - an .iso, or a VIDEO_TS or BDMV folder - is
+    first ripped into the film and its extras (makemkvcon), and kept. -O
+    runs them one at a time over the whole tree.
     junk             deletes release junk (movieJunkExtensions) and samples
-    layout           remuxes into Matroska, gives each film a folder, sorts the
-                     extras and cleans the names
+    layout           rips discs, remuxes into Matroska, gives each film a
+                     folder, sorts the extras, cleans the names and joins
+                     a split film's parts into one file (joinFilmParts)
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          writes the IMDb id and editions into the names (tmdbApiKey)

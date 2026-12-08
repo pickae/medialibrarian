@@ -189,6 +189,11 @@ SETTINGS: tuple[Setting, ...] = (
             "from a release as junk, space-separated; empty deletes none - the "
             "sample clips, the tiny .mkv files and the .unwanted folders go "
             "whatever it says", ("ingest-movies", "ingest-series"), "txt nfo exe doc sfv"),
+    Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
+            "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "
+            "Matroska file with mkvmerge's append, keeping each part as "
+            "`<part> - old.mkv`; parts whose tracks or picture differ stay "
+            "stacked: `on` or `off`", ("ingest-movies",), "on"),
     Setting("infoLogLevel", "How much of what a run says is kept in "
             "`logs/info/`, one file per run: `off`, `quiet` (errors and results), "
             "`normal` or `verbose` - apart from the console's `-q` and `-v`",
@@ -380,6 +385,15 @@ SETTINGS: tuple[Setting, ...] = (
             "title and year, and any disc extras listing already cached from "
             "dvdcompare.net: `on` or `off`",
             ("ingest-movies",), "on"),
+    Setting("discExtrasLlm", "Whether extras whose file names say nothing "
+            "- a disc's rips the disc and dvdcompare.net's listing left "
+            "unnamed, and files named only by a ripper - are handed to a "
+            "web-searching language model to name under -A (the `disc-extras` "
+            "task, see docs/models.md): it is told the film, or the show and "
+            "season, the names of the discs kept beside them, each extra's "
+            "length, chapters, size, file name and languages, and for a film "
+            "the listing: `on` or `off`",
+            ("ingest-movies", "ingest-series"), "on"),
     Setting("trackRoleLlm", "Whether a subtitle or audio track whose role the "
             "flags, names and line or speech counts leave borderline or "
             "unmeasurable is handed to a light language model (the "
