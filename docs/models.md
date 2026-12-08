@@ -271,7 +271,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-identify` | - | web, reasoning | precise |
 | `ambiguous-editions` | web | reasoning | balanced |
 | `commentary-names` | - | reasoning, web | balanced |
-| `disc-extras` (naming a disc image's extras, `ingest-movies -A`) | web | reasoning | balanced |
+| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced |
 | `bonus-category` | - | - | light |
 | `track-role` | - | - | light |
 | `commentary-judge` | - | reasoning | balanced |

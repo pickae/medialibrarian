@@ -16,10 +16,11 @@ What each extra is called is taken, in turn, from
    file name or the disc's own name;
 2. dvdcompare.net's listing of the film's releases, where exactly one listed
    extra runs the title's length to within a couple of seconds;
-3. under ``-A``, a web-searching language model (:mod:`aidiscextras`), for
-   the titles still unnamed;
 
-and is otherwise ``Extra 01``, ``Extra 02`` and so on. The film is written
+and is otherwise ``Extra 01``, ``Extra 02`` and so on - which the extras
+naming that follows (:mod:`medialib.cli.ingest_movies_extras`) asks the
+model about under ``-A``, with every other extra of the film whose file name
+says nothing. The film is written
 under the folder's name (or the disc's, for a loose one), another cut of it
 as an edition of that name, and the extras into ``Featurettes`` beside it,
 from which the bonus sorting that follows spreads them over the folders the
@@ -39,16 +40,14 @@ from dataclasses import dataclass, field
 
 from medialib.cli import ingest_discs as discs
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.cli.ingest_discs import Source
 from medialib.lib import (
-    aidiscextras,
     discimages,
-    dvdcompare,
     plexnames,
     runlog,
     safety,
-    tooldeps,
 )
 from medialib.lib.runlog import log
 
@@ -167,23 +166,6 @@ def groups(root: str, sources: list[Source]) -> list[Group]:
 
 # --- names -------------------------------------------------------------------------
 
-def _listing(state, film: str, year: str, kind: str) -> list[str]:
-    """dvdcompare.net's extras lines for the film, or [] where it cannot be
-    asked or does not know the film."""
-    if not film or not year:
-        return []
-    site = getattr(state, "disc_listing_site", None)
-    if site is None:
-        if not tooldeps.tool_present("curl"):
-            return []
-        site = dvdcompare.Site(dvdcompare.directory(state.script_dir), log)
-        try:
-            state.disc_listing_site = site
-        except AttributeError:
-            pass
-    return site.extras(film, year, kind) or []
-
-
 def _title_of(discs: list, pick: discimages.Pick) -> discimages.Title:
     return next(item for item in discs[pick.disc].titles
                 if item.index == pick.title)
@@ -191,9 +173,8 @@ def _title_of(discs: list, pick: discimages.Pick) -> discimages.Title:
 
 def _names(state, group: Group, discs: list, plan: discimages.Plan,
            pending: list[discimages.Pick]) -> dict[discimages.Pick, str]:
-    """The name of each version and extra of the plan, by where it was
-    found; a pick with none is left out. The model is asked only about the
-    picks still to rip."""
+    """The name of each version and extra of the plan the disc or the
+    listing gives; a pick with none is left out."""
     named: dict[discimages.Pick, str] = {}
     wanted = [pick for pick in plan.picks if pick.role != "main"]
     for pick in wanted:
@@ -213,37 +194,18 @@ def _names(state, group: Group, discs: list, plan: discimages.Plan,
     film, year = rules._film_title_year(cleaned)
     main = plan.main
     kind = discs[main.disc].kind if main else ""
-    listing = _listing(state, film, year, kind)
-    listed = discimages.listed_durations(listing)
-    if listed:
-        lengths = {position: _title_of(discs, pick).seconds
-                   for position, pick in enumerate(unnamed)}
-        for position, name in discimages.match_listing(lengths, listed).items():
-            pick = unnamed[position]
-            named[pick] = name
-            runlog.detail('  Title %d of %s: "%s", by its length in '
-                          "dvdcompare.net's listing" % (
-                              pick.title, discs[pick.disc].label, name))
-        unnamed = [pick for pick in unnamed if pick not in named]
-
-    unnamed = [pick for pick in unnamed if pick in pending]
-    if unnamed and aidiscextras.enabled():
-        keys = {"%d:%d" % (pick.disc + 1, pick.title): pick for pick in unnamed}
-        asked = [aidiscextras.Asked(
-            key, pick.role, item.seconds, item.chapters, item.size,
-            item.source, discs[pick.disc].label, tuple(item.audio),
-            tuple(item.subtitles))
-            for key, pick in keys.items()
-            for item in (_title_of(discs, pick),)]
-        disc_names: list[str] = []
-        for disc in discs:
-            disc_names += [name for name in (disc.name, disc.volume, disc.label)
-                           if name and name not in disc_names]
-        answered = aidiscextras.name_titles(
-            film or cleaned, year, kind, disc_names, asked, listing,
-            meter_file=getattr(state, "disc_meter", ""))
-        for key, name in answered.items():
-            named[keys[key]] = name
+    lengths = {position: _title_of(discs, pick).seconds
+               for position, pick in enumerate(unnamed)}
+    lines = extrasnames.listing(state, film, year, kind)
+    for position, name in extrasnames.by_listing(lengths, lines).items():
+        pick = unnamed[position]
+        named[pick] = name
+        runlog.detail('  Title %d of %s: "%s", by its length in '
+                      "dvdcompare.net's listing" % (
+                          pick.title, discs[pick.disc].label, name))
+    # What is still unnamed is ripped as "Extra NN", and named with the
+    # extras that came as files, by the model under -A
+    # (ingest_movies_extras), once the rips are in place.
     return named
 
 
