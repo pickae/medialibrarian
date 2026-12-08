@@ -81,7 +81,7 @@ traits = { cost_in = 5, cost_out = 25 }
 
 A model takes the fields the single-model settings give (`api`, `url`,
 `model`, `key`, `context`, `options`, `jobs`, `serve`, `serve_mib`,
-`harness`, `harness_model`, `traits`), plus:
+`harness`, `harness_model`, `traits`, `subagents`), plus:
 
 - `key_env` - the environment variable holding its key, so the file holds
   none. A file that holds a `key` must be readable by you alone (`chmod 600`).
@@ -248,3 +248,22 @@ spends more tokens on each item: twice the answer at `medium`, three times
 at `high`. That is the task's effort (above), or `medium` while a
 task searches the web. With several models for a task, the size is the first one's that
 can do it. A setting of `1` asks one item a request.
+
+## Subagents
+
+A model asked through a harness can hand parts of a request to subagents,
+which run at once. Where a task's request lists items that can each be
+looked up apart, the model is told it may share them out. It is told only
+when your setup runs subagents at no cost worth counting, such as a local
+server with lanes to spare. Set how many it runs at once with `llmSubagents`,
+or `subagents` in a roster entry. Nothing is said when the setting is not
+given.
+
+| Task | What is shared out | At most |
+| --- | --- | --- |
+| `cover-search` | the episodes of one series (`find-covers -A`) | 8 |
+| `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | 8 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | 8 |
+
+The model is told the lesser of the task's number and yours. It decides
+whether to use them: a request with only one item reads past it.

@@ -143,6 +143,8 @@ class TestFirstJson:
         ('{"a": 1}', {"a": 1}),
         ('Here you go:\n```json\n{"a": [1, 2]}\n```\nDone.', {"a": [1, 2]}),
         ('Not {this} but [1, 2]', [1, 2]),
+        ('No show art, so `"show": []`.\n```json\n{"show": [], "n": 1}\n```',
+         {"show": [], "n": 1}),
         ("nothing at all", None),
     ])
     def test_found_wherever_it_is(self, text, value):

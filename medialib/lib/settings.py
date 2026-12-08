@@ -637,6 +637,12 @@ SETTINGS: tuple[Setting, ...] = (
             "`llmUrl`: localhost, a private or Tailscale address, or a "
             "name on the LAN", _AI_CHAPTERS,
             "2 for a local model; no limit for a hosted one"),
+    Setting("llmSubagents", "How many subagents the harness (`llmHarness`) "
+            "runs at once for one request at no cost worth counting - a local "
+            "model's spare lanes. A task whose request lists items that can be "
+            "looked up apart (a series' episodes) tells the model it may share "
+            "them out among that many (docs/models.md, Subagents)", _AI_CHAPTERS,
+            "none: the model is not told of subagents"),
     Setting("llmRequestSeconds", "How long, in seconds, one request to a "
             "language model may take - a local model reading a long transcript "
             "spends minutes before its first word; `llmItemSeconds` can cut it "

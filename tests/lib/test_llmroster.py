@@ -147,6 +147,44 @@ models = ["small-local", "claude"]
         # A task that names none leaves the model's own.
         assert {llm.effort for llm in roster.ladder(llmroster.Task("t", "t"))} == {""}
 
+    def test_a_task_s_subagents_meet_the_model_s(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(llmclient.llmharness.shutil, "which", lambda name: name)
+        text = _ROSTER + '''
+[models.harnessed]
+url = "http://localhost:8083/v1"
+model = "q"
+harness = "opencode"
+harness_model = "local/q"
+subagents = 4
+traits = { reasoning = true }
+
+[models.harnessed-alone]
+url = "http://localhost:8084/v1"
+model = "q"
+harness = "opencode"
+harness_model = "local/q"
+traits = { reasoning = true }
+'''
+        shared = {llm.name: llm.shared
+                  for llm in _roster(tmp_path, text).ladder(llmroster.COVER_SEARCH)}
+        # The lesser of the task's 8 and the setup's 4; none where the
+        # setup says none.
+        assert shared["harnessed"] == (4, "the episodes")
+        assert shared["harnessed-alone"] == (0, "")
+        # A task with nothing to share out tells no model of them.
+        assert {llm.shared for llm in _roster(tmp_path, text).ladder(
+            llmroster.FILM_YEAR)} == {(0, "")}
+        asked = {}
+        monkeypatch.setattr(llmclient.llmharness, "ask",
+                            lambda harness, model, system, *a, **k:
+                            asked.setdefault("system", system) and "answer")
+        searcher = _roster(tmp_path, text).named("harnessed").sharing(
+            8, "the episodes").searching("cover")
+        assert searcher.describe().endswith("and up to 4 subagents")
+        searcher.ask("SYSTEM", "PROMPT")
+        assert asked["system"].startswith("SYSTEM\n\nThis setup runs up to 4 subagents")
+        assert "the episodes" in asked["system"]
+
     def test_every_task_says_its_effort(self):
         assert {name for name, task in llmroster.TASKS.items()
                 if task.effort not in llmbatch.EFFORT_THINKING} == set()

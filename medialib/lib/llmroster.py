@@ -33,6 +33,10 @@ those; a task's ``models`` gives its ladder outright, and its ``lean``
 overrides the task's own, as :data:`LEAN_VARIABLE` does for every task.
 A task that asks about many items in one request has a :attr:`Task.batching`,
 whose setting says how many (:func:`batch_size`, :mod:`medialib.lib.llmbatch`).
+One whose items can each be looked up apart says how many subagents it could
+share them out among (:attr:`Task.subagents`); a model says how many its
+setup runs at once (its ``subagents``), and a request through a harness is
+told the lesser (:meth:`medialib.lib.llmclient.Llm.sharing`).
 
 :meth:`Roster.ladder` is a task's models, best first: those without what it
 needs left out; then those with more of what it prefers first; then by its
@@ -107,7 +111,9 @@ class Task:
     that goes wrong without a moment's thought, medium for a web search or a
     pick that must be right; and
     the least context window it fits in - and, for a task that asks about
-    many items in one request, how it batches them."""
+    many items in one request, how it batches them, and, where those can be
+    looked up apart, the most subagents it could share them out among and
+    what they are called ("the episodes")."""
 
     name: str
     about: str
@@ -117,6 +123,8 @@ class Task:
     batching: llmbatch.Batching | None = None
     effort: str = ""
     window: int = 0
+    subagents: int = 0
+    parts: str = ""
 
     @property
     def least_window(self) -> int:
@@ -138,7 +146,10 @@ COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                     # a series' episodes: each a line of tags, three images back
                     batching=llmbatch.Batching(COVER_SEARCH_BATCH_VARIABLE,
                                                item_tokens=150, answer_tokens=250,
-                                               base_tokens=_SEARCH_TOKENS), effort="medium")
+                                               base_tokens=_SEARCH_TOKENS), effort="medium",
+                    # each episode's own page is its own search, once the
+                    # show's listings are found
+                    subagents=8, parts="the episodes")
 COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
                   "recording's own", requires=("vision",), lean="light", effort="none")
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
@@ -175,14 +186,16 @@ GAPS_CHECK = Task("gaps-check", "check a tree's numbered and dated runs "
                   # a run: its folder, its numbers and a few sample names
                   batching=llmbatch.Batching(GAPS_CHECK_BATCH_VARIABLE,
                                              item_tokens=300, answer_tokens=200,
-                                             base_tokens=_SEARCH_TOKENS), effort="medium")
+                                             base_tokens=_SEARCH_TOKENS), effort="medium",
+                  subagents=8, parts="the runs")
 LETTERBOXD_MATCH = Task(
     "letterboxd-match", "suggest matches for unmatched or ambiguous Letterboxd "
     "entries for the sync report", prefers=("reasoning", "web"), lean="balanced",
     # an entry and its few candidate films; a pick and a reason back
     batching=llmbatch.Batching(LETTERBOXD_MATCH_BATCH_VARIABLE,
                                item_tokens=400, answer_tokens=120,
-                               base_tokens=_SEARCH_TOKENS), effort="low")
+                               base_tokens=_SEARCH_TOKENS), effort="low",
+    subagents=8, parts="the entries")
 BOOK_LANGUAGE = Task("book-language", "identify a book's language from a short "
                      "excerpt", requires=(), prefers=(), lean="light", effort="none")
 BOOK_IMAGE_CHECK = Task("book-image-check", "tell whether an image inside an "
@@ -323,6 +336,8 @@ class Roster:
                 and _fits(llm, task)]
         if task.effort:
             able = [llm.at_effort(task.effort) for llm in able]
+        if task.subagents:
+            able = [llm.sharing(task.subagents, task.parts) for llm in able]
         if given:
             return able
         lean = self.lean_of(task)
