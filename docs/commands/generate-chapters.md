@@ -78,15 +78,9 @@ server that switches thinking off some other way has to have that setting
 removed by hand. Claude goes from `low` to `medium` effort, and with `-P` it
 may also search the web, up to five searches a request. Anthropic
 bills those searches. A server behind the `openai` protocol cannot search on
-its own, so it works from the transcript alone - unless you have an agent
-harness: with `llmHarness=opencode` and `llmHarnessModel` naming
-the model as `opencode models` lists it, `-P` requests go to that model through
-opencode, which can fetch web pages. Each request is a throwaway session,
-deleted once its answer is read, so opencode's own session list stays yours.
-Opencode runs with its permissions auto-approved for these requests. The
-effort goes to opencode as the model's variant (`provider/model#high`); see
-`llmHarnessModel` in the [settings](../settings.md) for an effort opencode
-does not define by itself.
+its own, so it works from the transcript alone - unless you have an
+[agent harness](../models.md#an-agent-harness), which `-P` requests then go
+through.
 
 A transcript does not say who is speaking, so the model works speakers out from
 what they say: introductions, names, how they address each other.
@@ -117,60 +111,19 @@ An input that already holds exactly those chapters is left alone.
 
 ## Which model
 
-Any model behind one of two protocols, chosen with the
-[settings](../settings.md) `llmApi`, `llmUrl`, `llmModel`
-and `llmKey`:
+Any model of your [setup](../models.md): one given with the `llm…`
+settings, or the roster's for the `chapters` task (`chapters-instructed`
+with `-P`). How a model is reached, its window, several servers on one card
+and a local or hosted model are all in [Language models](../models.md).
 
-| `llmApi` | Reaches |
-| --- | --- |
-| `openai` (default) | any server speaking OpenAI's chat protocol: Ollama, llama.cpp, vLLM, LM Studio and other local servers, OpenAI, Groq, Mistral, OpenRouter, Gemini's compatibility endpoint… |
-| `anthropic` | Claude, through the `anthropic` Python package (`pip install anthropic`) |
+For chapters in particular:
 
-For example, a local Ollama:
-
-    llmUrl=http://localhost:11434/v1
-    llmModel=qwen3:32b
-    llmContext=32000
-
-`llmContext` should be the window the server really runs the model with,
-which is often smaller than the model allows. Ollama, for one, uses a small
-window unless it is told otherwise. A server that lists its window at
-`/v1/models` (`max_model_len`, as vLLM does) is held to the smaller of the two,
-and unset, `llmContext` is the window it lists.
-
-### Several servers, one card
-
-`llmUrl` may list several servers, the preferred first. That suits a
-card that holds one model at a time, where the model you would rather chapter
-with is often not the one loaded:
-
-    llmUrl=http://localhost:8081/v1,http://localhost:8080/v1
-    llmModel=qwen3.6-35b-a3b
-    llmServe=/path/to/start-the-35b-server
-    llmServeMib=26000
-
-Each recording is chaptered by the first server that can be had right then:
-
-- A server that answers is used, and left running when the run ends.
-- The first server, when it does not answer, is started with `llmServe`.
-  This happens only if nvidia-smi shows `llmServeMib` free. Its output
-  goes to a log in the scratch folder. A server started this way is stopped
-  once nothing has asked it anything for five minutes, and when the run ends.
-- When the card is taken, the next server that answers is asked, with
-  the model it lists when it does not list `llmModel`.
-
-`llmJobs` and `llmOptions` apply to whichever server is asked.
-With no server to be had, a recording gets no chapters and the run goes on.
-
-Whether the model is local or hosted is read off `llmUrl`. A local one
-is localhost, a private or Tailscale address, a name without a dot, or a name
-ending in `.local` or `.lan`. A local model shares the GPU with whisper, so all
-the transcripts are made first. Then the files are chaptered one at a time, two
-requests at once (`llmJobs`). A hosted model (no `llmUrl` for
-`anthropic`, or a public address) is never queued for. Each file is chaptered
-as soon as its transcript is there, while the rest are still being
-transcribed, and every request goes out as soon as it is ready. Set
-`llmJobs` to cap that, for an API with a rate limit.
+- **A local model shares the GPU with whisper**, so all the transcripts are
+  made first, then the files are chaptered one at a time.
+- **A hosted model is never queued for**: each file is chaptered as soon as
+  its transcript is there, while the rest are still being transcribed.
+- **With no server to be had**, a recording gets no chapters and the run
+  goes on.
 
 The model does not have to reason. On a three-hour recording of seven
 episodes, 28 chapters in all, a mixture-of-experts model with thinking turned off

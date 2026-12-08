@@ -103,6 +103,94 @@ A model takes the fields the single-model settings give (`api`, `url`,
 A model set with the single-model settings joins the roster as `llm`, after
 the file's.
 
+### Protocols
+
+| `api` (`llmApi`) | Reaches |
+| --- | --- |
+| `openai` (default) | any server speaking OpenAI's chat protocol: Ollama, llama.cpp, vLLM, LM Studio and other local servers, OpenAI, Groq, Mistral, OpenRouter, Gemini's compatibility endpoint… |
+| `anthropic` | Claude, through the `anthropic` Python package (`pip install anthropic`) |
+
+For example, a local Ollama:
+
+    llmUrl=http://localhost:11434/v1
+    llmModel=qwen3:32b
+    llmContext=32000
+
+### The context window
+
+`context` (`llmContext`) is how many tokens one request may hold, as the
+server runs the model:
+
+- **Often smaller than the model allows.** Ollama, for one, uses a small
+  window unless it is told otherwise.
+- **Held to what the server lists**: a server that lists its window at
+  `/v1/models` (`max_model_len`, as vLLM does) is held to the smaller of the
+  two. Unset, it is the window the server lists, else 32000.
+- **What it decides**: how many items a batch holds (Batching, below), when
+  a long transcript is summarised in parts first, and which tasks a model
+  fits at all.
+
+With several requests at once (`jobs`, Parallel requests, below), say what
+ONE request gets:
+
+- **llama.cpp** started with `--parallel N -c T` gives each of its N slots
+  T/N tokens: set `context` to T/N and `jobs` to N or less. Set to T, a
+  full batch overflows its slot.
+- **vLLM** gives each request up to `max_model_len`, and the requests in
+  flight share one cache. More than it holds wait their turn, so a `jobs`
+  above what you benchmarked only queues.
+
+Nothing checks this for you: a run takes `context` and `jobs` as you give
+them.
+
+### Several servers, one card
+
+`llmUrl` (or `url`) may list several servers, the preferred first. That
+suits a card that holds one model at a time, where the model you would
+rather use is often not the one loaded:
+
+    llmUrl=http://localhost:8081/v1,http://localhost:8080/v1
+    llmModel=qwen3.6-35b-a3b
+    llmServe=/path/to/start-the-35b-server
+    llmServeMib=26000
+
+Each request goes to the first server that can be had right then:
+
+- **A server that answers** is used, and left running when the run ends.
+- **The first server, when it does not answer**, is started with
+  `llmServe`, only if nvidia-smi shows `llmServeMib` free. Its output goes
+  to a log in the scratch folder. It is stopped once nothing has asked it
+  anything for five minutes, and when the run ends.
+- **When the card is taken**, the next server that answers is asked, with
+  the model it lists when it does not list `llmModel`.
+
+`llmJobs` and `llmOptions` apply to whichever server is asked.
+
+### Local or hosted
+
+Whether a model is local is read off its address:
+
+- **Local**: localhost, a private or Tailscale address, a name without a
+  dot, or a name ending in `.local` or `.lan`. It shares the GPU, so its
+  requests wait their turn: 2 at once unless `jobs` says.
+- **Hosted**: no `llmUrl` for `anthropic`, or a public address. A step
+  sends it 8 requests at once unless `jobs` says; set `jobs` for an API
+  with a rate limit.
+
+### An agent harness
+
+A server behind the `openai` protocol cannot search the web. With
+`harness = "opencode"` (`llmHarness`) and `harness_model` (`llmHarnessModel`)
+naming the model as `opencode models` lists it, a request that is to search
+goes to that model through opencode, which can fetch web pages:
+
+- **Each request is a throwaway session**, deleted once its answer is read,
+  so opencode's own session list stays yours.
+- **Its permissions are auto-approved** for these requests.
+- **The effort goes as the model's variant** (`provider/model#high`); see
+  `llmHarnessModel` in the [settings](settings.md) for an effort opencode
+  does not define by itself.
+
 ## What a model is
 
 What a task looks at is the model's **traits**:
@@ -114,7 +202,7 @@ What a task looks at is the model's **traits**:
 | `vision` | it can be shown pictures |
 | `reasoning` | it thinks before it answers |
 | `images_out` | it makes pictures (no task asks for this yet) |
-| `local` / `cloud` | it runs on this machine or its network, or is hosted. A local model shares one GPU, so its requests wait their turn (`jobs`, 2 at a time unless set); a cloud API is serverless, so every request goes the moment it is ready. Read off the address; declare `cloud` for a proxy on this machine in front of a hosted API |
+| `local` / `cloud` | it runs on this machine or its network, or is hosted (Local or hosted, above). Read off the address; declare `cloud` for a proxy on this machine in front of a hosted API |
 | `moe` | a mixture of experts: only `active` of its `params` billion are read for each token, so it runs like a small model and knows like a large one |
 | `small` / `medium` / `large` | its size: up to 15 billion parameters, up to 80, more |
 | `fast` / `slow` | its speed: a local model reading up to 15 billion parameters a token is fast; a hosted one is fast when it is a small one |

@@ -1043,7 +1043,7 @@ transcription only when nvidia-smi shows free memory for it. Set the
 `llmVramGB` [setting](../settings.md) to what it needs; unset, the
 model takes the whole card and never runs beside whisper. A server the run
 starts itself (`llmServe`, see
-[generate-chapters](generate-chapters.md#several-servers-one-card)) is started
+[Language models](../models.md#several-servers-one-card)) is started
 only with that room; without it, the next server listed is asked. A hosted
 model, or a machine with no NVIDIA card, never waits. The progress row shows
 it as `chapters`. The model is asked for up front, so a run whose model is not
