@@ -220,7 +220,8 @@ def can_measure_confidence() -> bool:
 
 def sync_subtitle(reference: str, srt: str, max_offset: str,
                   quality_offset: str, quality: str,
-                  measured: dict | None = None) -> int:
+                  measured: dict | None = None,
+                  stream: str | None = None) -> int:
     """Align one subtitle to its reference, and say which of three things
     happened: 0 the subtitle was synced, 1 ffsubsync died outright (bad
     arguments, a missing dependency) or caught its own failure, 2 the
@@ -235,6 +236,12 @@ def sync_subtitle(reference: str, srt: str, max_offset: str,
     since a right subtitle found far away is still right. "yes": ffsubsync's
     own check alone, with ``quality_offset`` as the furthest offset believed.
     Anything else: no check at all.
+
+    ``stream``, when given, is the one stream of ``reference`` to align
+    against, as ffsubsync's ``--reference-stream`` takes it ("0:s:2",
+    "0:a:0"). Without it ffsubsync picks for itself, and from a film it picks
+    the text subtitle that ends last - which is a commentary transcript
+    wherever the film carries one, since commentators talk over the credits.
 
     ``measured``, when handed one, is given what the log says of the
     alignment: its ``offset`` in seconds - or, for one ffsubsync refused, the
@@ -269,6 +276,7 @@ def sync_subtitle(reference: str, srt: str, max_offset: str,
             ran = toolcapture.watched(
                 [*command, reference, "-i", srt, "-o", srt,
                  "--max-offset-seconds", max_offset, *quality_args,
+                 *(["--reference-stream", stream] if stream else []),
                  "--log-dir-path", log_dir],
                 tool="ffsubsync", announce=False,
                 skipped="the subtitle was not synced",
@@ -335,18 +343,18 @@ def _reference_stream(film: str) -> dict | None:
     most packets that is not a commentary, and not a forced one while there
     is another - a film in a foreign language flags its whole subtitle forced,
     and a forced track that is only the signs is caught by its few cues. None
-    when the film has none, or when it carries a text subtitle, which ffsubsync
-    reads on its own."""
+    when the film has none, or when it carries a dialogue text subtitle, which
+    ffsubsync is pointed at on its own (:func:`_film_stream`)."""
     streams = _probe(["-select_streams", "s",
                       "-show_entries", "stream=index,codec_name"
                       ":stream_disposition=forced,comment,hearing_impaired"
                       ":stream_tags"], film
                      ).get("streams", [])
-    if any(subtitletracks.subtitle_form(s.get("codec_name")) != "image"
-           for s in streams):
-        return None
     roles = {id(s): _stream_role(s) for s in streams}
-    usable = [s for s in streams if roles[id(s)] != "commentary"]
+    if any(_dialogue_text(s, roles[id(s)]) for s in streams):
+        return None
+    usable = [s for s in streams if roles[id(s)] != "commentary"
+              and subtitletracks.subtitle_form(s.get("codec_name")) == "image"]
     if not usable:
         return None
     # max keeps the first of equals, the stream the film lists first
@@ -361,6 +369,59 @@ def _stream_role(stream: dict) -> str:
         forced=bool(disposition.get("forced")),
         hearing_impaired=bool(disposition.get("hearing_impaired")),
         commentary=bool(disposition.get("comment")))
+
+
+def _dialogue_text(stream: dict, role: str) -> bool:
+    """Whether a subtitle stream is a text one carrying the film's dialogue:
+    not a commentary's transcript, and not a forced track's few lines."""
+    return (subtitletracks.subtitle_form(stream.get("codec_name") or "") == "text"
+            and role not in ("commentary", "forced"))
+
+
+def _stream_seconds(stream: dict) -> float:
+    """How far into the film a stream runs, from mkvmerge's DURATION tag; 0
+    where it has none."""
+    for key, value in (stream.get("tags") or {}).items():
+        if key.upper().startswith("DURATION"):
+            hours, _colon, rest = str(value).partition(":")
+            minutes, _colon, seconds = rest.partition(":")
+            try:
+                return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+            except ValueError:
+                return 0.0
+    return 0.0
+
+
+def _film_stream(film: str) -> tuple[str | None, str]:
+    """The stream of a film a subtitle is aligned to when aligned to the film
+    itself, as ffsubsync's ``--reference-stream`` takes it, and what to call
+    it in the verdict.
+
+    The dialogue text subtitle that runs furthest - the one ffsubsync would
+    pick itself, had it not counted a commentary's transcript or a forced
+    track among them - and, where the film carries none, its first audio
+    that is not a commentary. (None, "the audio") where neither can be told,
+    and ffsubsync picks as it will.
+    """
+    streams = _probe(["-show_entries", "stream=index,codec_type,codec_name"
+                      ":stream_disposition=forced,comment,hearing_impaired"
+                      ":stream_tags"], film).get("streams", [])
+    subtitles = [s for s in streams if s.get("codec_type") == "subtitle"]
+    dialogue = [(number, s) for number, s in enumerate(subtitles)
+                if _dialogue_text(s, _stream_role(s))]
+    if dialogue:
+        # max keeps the first of equals, the stream the film lists first
+        number, _stream = max(dialogue, key=lambda pair: (
+            _stream_seconds(pair[1]), _frames(pair[1])))
+        return "0:s:%d" % number, "the film's subtitle track"
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
+    for number, stream in enumerate(audio):
+        disposition = stream.get("disposition") or {}
+        title = (stream.get("tags") or {}).get("title", "")
+        if not (disposition.get("comment")
+                or languages.is_commentary_name(title)):
+            return "0:a:%d" % number, "the audio"
+    return None, "the audio"
 
 
 def _reference_cues(film: str, stream: dict) -> list:
@@ -451,8 +512,10 @@ def _sync_to_film(file: str, srt: str, timing: str | None, max_offset: str,
                   quality_offset: str, quality: str,
                   measured: dict | None = None) -> int:
     """:func:`sync_subtitle`'s status for a subtitle aligned to its film: to
-    the film's picture-subtitle ``timing`` first where there is one, and to its
-    audio where there is none or that alignment was refused or failed. The
+    the film's picture-subtitle ``timing`` first where there is one, and to the
+    film itself where there is none or that alignment was refused or failed -
+    to its dialogue text subtitle where it carries one, to its audio where not
+    (:func:`_film_stream`). The
     first try runs on a copy, so a refusal - after which ffsubsync may already
     have rewritten the file - hands the audio the subtitle as it came.
 
@@ -479,11 +542,12 @@ def _sync_to_film(file: str, srt: str, timing: str | None, max_offset: str,
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
     measured.clear()
-    measured["against"] = "the audio"
+    stream, against = _film_stream(file)
+    measured["against"] = against
     # The film's whole audio is read for this one, so on the disk's turn.
     with diskturn.turn(file):
         return sync_subtitle(file, srt, max_offset, quality_offset, quality,
-                             measured)
+                             measured, stream)
 
 
 def _said(language_code: str, text: str) -> str:
@@ -1041,23 +1105,28 @@ def download_subs_for(films: list, providers: tuple, max_sync_offset: str,
                       log: Callable[[str], None],
                       wanted: tuple | None = None, *,
                       check_existing: bool = False,
-                      untested_movies: set | None = None) -> list:
+                      untested_movies: set | None = None,
+                      done: donelog.DoneLog | None = None) -> list:
     """:func:`download_subs` for films a run has found the ids of before it
     has named them by them: ``films`` is [(movie, imdb id)], each searched for
     by its id. Asks nothing of a film without one - those wait for the walk
     over their names - unless ``check_existing`` is set and the film has
-    pre-existing sidecars to test and sync before the remux. Stops between
-    films once an interrupt is asked for; the films done, for the caller that
-    wants to know which."""
+    pre-existing sidecars to test and sync before the remux. A film ``done``
+    holds for every wanted code has its sidecars left as they are: an earlier
+    run tested them, and :func:`check_subs` passes it over the same way.
+    Stops between films once an interrupt is asked for; the films done, for
+    the caller that wants to know which."""
     if wanted is None:
         wanted = languages.spoken_languages()
-    done = []
+    codes = tuple(row.code2 for row in wanted)
+    finished = []
     for movie, imdb in films:
         if safety.abort_requested():
             break
         if not os.path.isfile(movie):
             continue
         has_existing = (check_existing and ffsubsync_quality != "no"
+                        and not (done is not None and done.has(movie, codes))
                         and any(not os.path.islink(_sidecar(movie, row.code2))
                                 and os.path.isfile(_sidecar(movie, row.code2))
                                 for row in wanted))
@@ -1079,8 +1148,8 @@ def download_subs_for(films: list, providers: tuple, max_sync_offset: str,
                 _download_missing(movie, providers, max_sync_offset,
                                   max_sync_quality_offset, ffsubsync_quality,
                                   log, timing, imdb, wanted=wanted)
-        done.append(movie)
-    return done
+        finished.append(movie)
+    return finished
 
 
 def check_srt(file: str, srt: str, language_code: str, max_sync_offset: str,
