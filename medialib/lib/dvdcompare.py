@@ -553,6 +553,34 @@ class Site:
                 self._notes[(title, year, kind)] = notes
         return found if answered else None
 
+    def extras(self, title: str, year: str, kind: str) -> list[str] | None:
+        """Every extras line the site lists for this film on this kind of
+        disc (:func:`parse_extras`), or None when it cannot say which film
+        this is. A 4K set's extras are mostly on the Blu-ray it carries, so
+        a 4K disc is looked for on the Blu-ray page too, and a Blu-ray on
+        the 4K one."""
+        kinds = {"uhd": ("uhd", "bluray"), "bluray": ("bluray", "uhd"),
+                 "dvd": ("dvd",)}.get(kind, ())
+        query = search_query(title)
+        if not kinds or not query:
+            return None
+        entries = self._search(query)
+        if entries is None:
+            return None
+        found: list[str] = []
+        answered = False
+        for page_kind in kinds:
+            fid = pick(entries, title, year, page_kind)
+            if not fid:
+                continue
+            text = self._page("film-%s.html" % fid, BASE + "film.php?fid=" + fid,
+                              None, FILM_PAGE_DAYS)
+            if text is None:
+                return None
+            answered = True
+            found += [line for line in parse_extras(text) if line not in found]
+        return found if answered else None
+
     def _search(self, query: str) -> list | None:
         if query not in self._searches:
             key = hashlib.sha1(query.lower().encode("utf-8")).hexdigest()[:16]

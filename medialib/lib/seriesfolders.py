@@ -19,7 +19,7 @@ import os
 import re
 from typing import NamedTuple
 
-from medialib.lib import enums, episodes, plexnames
+from medialib.lib import enums, episodes, plexnames, treewalk
 
 __all__ = ["SeriesFolder", "read_series_folder", "is_video", "videos_in",
            "season_of", "season_folders", "loose_episodes", "bonus_folders",
@@ -92,7 +92,8 @@ def _entries(path: str) -> tuple[list[str], list[str]]:
                 if entry.name.startswith("."):
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    folders.append(entry.name)
+                    if not treewalk.is_held_out(entry.path):
+                        folders.append(entry.name)
                 elif entry.is_file(follow_symlinks=False):
                     files.append(entry.name)
     except OSError:

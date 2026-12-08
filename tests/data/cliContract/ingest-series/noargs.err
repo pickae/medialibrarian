@@ -62,7 +62,9 @@ Usage:
     Matroska is written into it by that same remux. -O runs them one at a
     time.
     junk             deletes release junk (movieJunkExtensions) and samples
-    layout           remuxes into Matroska, sorts the episodes into Season
+    layout           rips a season's discs (an .iso, or a VIDEO_TS or BDMV
+                     folder) into its episodes and extras, keeping the disc;
+                     remuxes into Matroska, sorts the episodes into Season
                      folders, the specials into Season 00 and the extras into
                      the folders the servers read
     roles            puts the subtitles' forced and SDH flags right

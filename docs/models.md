@@ -271,6 +271,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-identify` | - | web, reasoning | precise |
 | `ambiguous-editions` | web | reasoning | balanced |
 | `commentary-names` | - | reasoning, web | balanced |
+| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced |
 | `bonus-category` | - | - | light |
 | `track-role` | - | - | light |
 | `commentary-judge` | - | reasoning | balanced |
@@ -302,7 +303,7 @@ one model can serve them all:
 | --- | --- |
 | none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions`, `disc-extras` |
 
 Chapters stay at none because thinking made them slower and their titles
 worse ([generate-chapters](commands/generate-chapters.md)); a lone page number

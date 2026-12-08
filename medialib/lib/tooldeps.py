@@ -80,6 +80,14 @@ _TOOL_NOTES = {
     "mkvpropedit": "editing Matroska titles and track names in place|apt install mkvtoolnix",
     "mkvextract": "extracting cover attachments from Matroska|apt install mkvtoolnix",
     "mediainfo": "reading HDR/Dolby Vision stream properties|apt install mediainfo",
+    # Not in any distribution: MakeMKV's own two packages, built from its
+    # forum's release post, or the flatpak, whose makemkvcon goes on PATH.
+    "makemkvcon": "ripping DVD, Blu-ray and 4K Blu-ray disc images (MakeMKV)"
+                  "|build makemkv-oss and makemkv-bin from"
+                  " https://forum.makemkv.com/forum/viewtopic.php?t=224",
+    "makemkvcon64": "ripping DVD, Blu-ray and 4K Blu-ray disc images (MakeMKV)"
+                    "|install MakeMKV from https://www.makemkv.com/download/"
+                    " and put its folder on PATH",
     "dovi_tool": "Dolby Vision RPU extraction and conversion"
                  "|https://github.com/quietvoid/dovi_tool (release binary)",
     "hdr10plus_tool": "HDR10+ metadata extraction and injection"
@@ -159,6 +167,9 @@ _MACOS_HINTS = {
     "mkvpropedit": "brew install mkvtoolnix",
     "mkvextract": "brew install mkvtoolnix",
     "mediainfo": "brew install mediainfo",
+    "makemkvcon": "brew install --cask makemkv, then link"
+                  " /Applications/MakeMKV.app/Contents/MacOS/makemkvcon onto PATH",
+    "makemkvcon64": "brew install --cask makemkv (the Mac build is makemkvcon)",
     "dovi_tool": "brew install dovi_tool",
     "hdr10plus_tool": "brew install hdr10plus_tool",
     "jq": "brew install jq",
