@@ -147,7 +147,7 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
 - `generate-chapters`, and `convert-audio`, `convert-video`, `ytdlp -i` and a
   full `ingest-movies` given `-A`, need a language model to ask: any server speaking OpenAI's chat protocol, local (Ollama, llama.cpp,
   vLLM…) or hosted, or Claude through the `anthropic` package (`pip install
-  anthropic`) (see [`generate-chapters`](docs/commands/generate-chapters.md#which-model)).
+  anthropic`) (see [Language models](docs/models.md#protocols)).
   Every other command uses one only when given `-A`, and only where one is
   set up ([Language models](docs/models.md#asking-for-it--a)).
 - The GPU road for AVIF in `convert-images` and `convert-comics` is

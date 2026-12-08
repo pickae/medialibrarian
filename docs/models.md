@@ -1,40 +1,50 @@
 # Language models
 
-Several commands ask a language model for something: chapters from a
-transcript (`generate-chapters`, `convert-audio -A`, `convert-video -A`,
-`ingest-movies`, `ytdlp`), host-read ads in RSS and site podcasts (`ytdlp`),
-a video's encoding profile from sampled frames (`convert-video -A`),
-classifying what kind of audio a recording is before an online cover search
-(`concat-audio`, `convert-audio`), picking a book's front cover among unnamed
-folder images, searching for a cover where nothing else found one
-(`concat-audio`, `convert-audio`), a book's chapter titles where its file
-names only number them, or a joined book's empty metadata tags
-(`concat-audio`), reading picture subtitles into text, looking up the release
-year of an undated film folder before TMDb identification, picking which
-offered film matches an unmatched folder, suggesting fixes for ambiguous
-movie folders and differing cuts, naming generic commentary tracks and
-picking among fitting disc pages, judging an ambiguous audio track that may be
-a commentary or audio description, sorting an unmatched extra into its
-Plex bonus folder, spotting advert cues in a subtitle when subcleaner has no
-word list for its language, picking or translating a ChapterDB chapter set for
-the library's language, or proposing additions to hand-kept word and extension
-lists from logged reasons (`ingest-movies`), or classifying a borderline subtitle or
-audio track's role where the flags, title and measurements could not settle it
-(`ingest-movies`, `convert-video`), the MusicBrainz release
-of an album beets skipped (`ingest-music`), classifying recurring filename
-fragment candidates (`find-fragment-candidates`), web-checked gap notes for
-numbered and dated runs (`find-gaps`), report-only match suggestions for
-unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync`), an
-e-book's language where its metadata and text disagree or neither gives a
-confident answer (`read-library`), classifying e-book images as book content
-versus advertising (`ingest-books -d`), an advisory likely cause and next step
-for unexplained errors left in a run's error log (`error-triage`, controlled
-by `errorTriageLlm`), checking whether a small comic page has real content
-worth keeping (`convert-comics`), where a long comic's books or chapters start
-and what they are called (`convert-comics`), or whether a borderline PDF is a comic book
-(`convert-comics`, `content-census`). Each of those is a **task**, and each
-task picks from the
-models you have, by what it needs and what it would rather have.
+Several commands ask a language model for something:
+
+- **Chapters from a transcript**: `generate-chapters`, `convert-audio -A`,
+  `convert-video -A`, `ingest-movies`, `ytdlp`.
+- **`ytdlp`**: host-read ads in RSS and site podcasts.
+- **`convert-video -A`**: a video's encoding profile from sampled frames.
+- **`concat-audio`, `convert-audio`**:
+  - what kind of audio a recording is, before an online cover search;
+  - a book's front cover among unnamed folder images;
+  - a cover where nothing else found one.
+- **`concat-audio`**: a book's chapter titles where its file names only
+  number them, and a joined book's empty metadata tags.
+- **`ingest-movies`**:
+  - picture subtitles read into text;
+  - the release year of an undated film folder, before TMDb identification;
+  - which offered film matches an unmatched folder;
+  - fixes for ambiguous movie folders and differing cuts;
+  - names for generic commentary tracks, and the fitting disc page;
+  - whether an ambiguous audio track is a commentary or audio description;
+  - the Plex bonus folder of an unmatched extra;
+  - advert cues in a subtitle when subcleaner has no word list for its
+    language;
+  - a ChapterDB chapter set picked or translated for the library's language;
+  - additions to hand-kept word and extension lists, from logged reasons.
+- **`ingest-movies`, `convert-video`**: a borderline subtitle or audio
+  track's role, where the flags, title and measurements could not settle it.
+- **`ingest-music`**: the MusicBrainz release of an album beets skipped.
+- **`find-fragment-candidates`**: recurring filename fragments, classified.
+- **`find-gaps`**: web-checked notes on numbered and dated runs.
+- **`plex-letterboxd-sync`**: match suggestions, report only, for unmatched
+  or ambiguous Letterboxd entries.
+- **`read-library`**: an e-book's language where its metadata and text
+  disagree, or neither is sure.
+- **`ingest-books -d`**: whether an e-book image is the book's or
+  advertising.
+- **`convert-comics`**:
+  - whether a small comic page is worth keeping;
+  - where a long comic's books or chapters start and what they are called.
+- **`convert-comics`, `content-census`**: whether a borderline PDF is a
+  comic book.
+- **Any run's error log** (`errorTriageLlm`): a likely cause and next step
+  for errors nothing explained.
+
+Each of those is a **task**, and each task picks from the models you have,
+by what it needs and what it would rather have.
 
 ## Asking for it (`-A`)
 
@@ -43,12 +53,16 @@ it, each of those steps does what it does when no model is set up: it skips
 the model and falls back to its rules, or leaves the item for you.
 `generate-chapters` is the exception, since asking a model is all it does.
 
-`-A` also turns on the features that are nothing but a model's work: chapters
-for `convert-audio`, `convert-video`, `ytdlp -i` and a full `ingest-movies`,
-and `convert-video`'s per-file profile (`-p auto`, the default under `-A`
-unless `-p` names a profile). Those need a model and refuse to start without
-one. `ingest-movies -O extras-chapters` and `convert-video -p auto` are
-refused without `-A`.
+`-A` also turns on the features that are nothing but a model's work. They
+need a model and refuse to start without one:
+
+- **Chapters** for `convert-audio`, `convert-video`, `ytdlp -i` and a full
+  `ingest-movies`.
+- **`convert-video`'s per-file profile** (`-p auto`, the default under `-A`
+  unless `-p` names a profile).
+
+`ingest-movies -O extras-chapters` and `convert-video -p auto` are refused
+without `-A`.
 
 A command that starts another one hands `-A` down to it. Under `-A`, each
 `…Llm` [setting](settings.md) still turns one task off.
@@ -82,7 +96,7 @@ traits = { cost_in = 5, cost_out = 25 }
 
 A model takes the fields the single-model settings give (`api`, `url`,
 `model`, `key`, `context`, `options`, `jobs`, `serve`, `serve_mib`,
-`harness`, `harness_model`, `traits`), plus:
+`harness`, `harness_model`, `traits`, `subagents`), plus:
 
 - `key_env` - the environment variable holding its key, so the file holds
   none. A file that holds a `key` must be readable by you alone (`chmod 600`).
@@ -90,6 +104,100 @@ A model takes the fields the single-model settings give (`api`, `url`,
 
 A model set with the single-model settings joins the roster as `llm`, after
 the file's.
+
+### Protocols
+
+| `api` (`llmApi`) | Reaches |
+| --- | --- |
+| `openai` (default) | any server speaking OpenAI's chat protocol: Ollama, llama.cpp, vLLM, LM Studio and other local servers, OpenAI, Groq, Mistral, OpenRouter, Gemini's compatibility endpoint… |
+| `anthropic` | Claude, through the `anthropic` Python package (`pip install anthropic`) |
+
+For example, a local Ollama:
+
+    llmUrl=http://localhost:11434/v1
+    llmModel=qwen3:32b
+    llmContext=32768
+
+### The context window
+
+`context` (`llmContext`, or `context` in a roster entry) is how many tokens
+one request may hold, as the server runs the model:
+
+- **Shipped default: 32000**, which most local servers hold as they are
+  usually started. Set it higher for a model and server that take more
+  (hosted models often take 200000 or more): each request then holds more
+  items, so fewer requests are needed. Set it lower for a server started
+  with less, such as Ollama's small default, or it cuts the request short.
+- **Held to what the server lists**: a server that lists its window at
+  `/v1/models` (`max_model_len`, as vLLM does) is held to the smaller of the
+  two. Unset, it is the window the server lists, else the default.
+- **What it decides**:
+  - how many items each request holds, the requests sent at once included
+    (Batching and Parallel requests, below);
+  - when a long transcript is summarised in parts first;
+  - which tasks a model fits at all.
+
+How it works with the requests sent at once (`jobs`):
+
+- **Each request is sized to `context` on its own.** A step sends `jobs`
+  requests at once and shares its items out among them; where they do not
+  all fit within `context` and the batch setting, it sends more requests,
+  still `jobs` at a time.
+- **So `context` is what ONE request gets.** On a server that splits its
+  window among the requests it serves at once, give one request's share:
+  llama.cpp started with `--parallel N -c T` gives each of its N slots T/N,
+  so set `context` to T/N and `jobs` to N or less. vLLM gives each request
+  up to `max_model_len`, and the requests in flight share one cache.
+- **Nothing checks the two against each other**: a run takes `context` and
+  `jobs` as you give them.
+
+### Several servers, one card
+
+`llmUrl` (or `url`) may list several servers, the preferred first. That
+suits a card that holds one model at a time, where the model you would
+rather use is often not the one loaded:
+
+    llmUrl=http://localhost:8081/v1,http://localhost:8080/v1
+    llmModel=qwen3.6-35b-a3b
+    llmServe=/path/to/start-the-35b-server
+    llmServeMib=26000
+
+Each request goes to the first server that can be had right then:
+
+- **A server that answers** is used, and left running when the run ends.
+- **The first server, when it does not answer**, is started with
+  `llmServe`, only if nvidia-smi shows `llmServeMib` free. Its output goes
+  to a log in the scratch folder. It is stopped once nothing has asked it
+  anything for five minutes, and when the run ends.
+- **When the card is taken**, the next server that answers is asked, with
+  the model it lists when it does not list `llmModel`.
+
+`llmJobs` and `llmOptions` apply to whichever server is asked.
+
+### Local or hosted
+
+Whether a model is local is read off its address:
+
+- **Local**: localhost, a private or Tailscale address, a name without a
+  dot, or a name ending in `.local` or `.lan`. It shares the GPU, so its
+  requests wait their turn: 2 at once unless `jobs` says.
+- **Hosted**: no `llmUrl` for `anthropic`, or a public address. A step
+  sends it 8 requests at once unless `jobs` says; set `jobs` for an API
+  with a rate limit.
+
+### An agent harness
+
+A server behind the `openai` protocol cannot search the web. With
+`harness = "opencode"` (`llmHarness`) and `harness_model` (`llmHarnessModel`)
+naming the model as `opencode models` lists it, a request that is to search
+goes to that model through opencode, which can fetch web pages:
+
+- **Each request is a throwaway session**, deleted once its answer is read,
+  so opencode's own session list stays yours.
+- **Its permissions are auto-approved** for these requests.
+- **The effort goes as the model's variant** (`provider/model#high`); see
+  `llmHarnessModel` in the [settings](settings.md) for an effort opencode
+  does not define by itself.
 
 ## What a model is
 
@@ -102,7 +210,7 @@ What a task looks at is the model's **traits**:
 | `vision` | it can be shown pictures |
 | `reasoning` | it thinks before it answers |
 | `images_out` | it makes pictures (no task asks for this yet) |
-| `local` / `cloud` | it runs on this machine or its network, or is hosted. A local model shares one GPU, so its requests wait their turn (`jobs`, 2 at a time unless set); a cloud API is serverless, so every request goes the moment it is ready. Read off the address; declare `cloud` for a proxy on this machine in front of a hosted API |
+| `local` / `cloud` | it runs on this machine or its network, or is hosted (Local or hosted, above). Read off the address; declare `cloud` for a proxy on this machine in front of a hosted API |
 | `moe` | a mixture of experts: only `active` of its `params` billion are read for each token, so it runs like a small model and knows like a large one |
 | `small` / `medium` / `large` | its size: up to 15 billion parameters, up to 80, more |
 | `fast` / `slow` | its speed: a local model reading up to 15 billion parameters a token is fast; a hosted one is fast when it is a small one |
@@ -206,12 +314,20 @@ off everything else.
 
 A task that can do without what it prefers still runs on a model that lacks
 it: chapters with instructions are written without web search when no model
-can search. A task that needs something no model has is skipped (the cover
-search, `convert-audio`'s per-track cover search whenever no vision model is
-available for `cover-look`, the undated film-year lookup, the music release
-lookup, the comic empty-page check, and `book-image-check`, which falls back
-to the fixed junk-name substrings) or refused before any work (the chapter
-commands and `convert-video -A`), saying which trait was missing.
+can search.
+
+A task that needs something no model has says which trait was missing, and:
+
+- **Is skipped**:
+  - the cover search;
+  - `convert-audio`'s per-track cover search, whenever no vision model is
+    available for `cover-look`;
+  - the undated film-year lookup;
+  - the music release lookup;
+  - the comic empty-page check;
+  - `book-image-check`, which falls back to the fixed junk-name substrings.
+- **Is refused before any work**: the chapter commands and
+  `convert-video -A`.
 
 Overriding it:
 
@@ -244,11 +360,111 @@ items share what the model has to work out first. Each has a
 | `bonus-category` | a film's unmatched extras (`ingest-movies -A`) | `bonusCategoryBatch` | 30 |
 | `subtitle-ads` | subtitles to spot advert cues in | `subtitleAdsBatch` | 8 |
 
-The setting is the size for a model with room for it. A model with a
-smaller context window (`context`) is asked about fewer, so the request and
-its answers still fit; a setting too large for a model never overflows its
-window. A model asked to reason harder is asked about fewer too, because it
-spends more tokens on each item: twice the answer at `medium`, three times
-at `high`. That is the task's effort (above), or `medium` while a
-task searches the web. With several models for a task, the size is the first one's that
-can do it. A setting of `1` asks one item a request.
+The setting is the size for a model with room for it. A model is asked
+about fewer:
+
+- **With a smaller context window** (`context`), so the request and its
+  answers still fit. A setting too large never overflows the window.
+- **When asked to reason harder**, because it spends more tokens on each
+  item: twice the answer at `medium`, three times at `high`. That is the
+  task's effort (above), or `medium` while a task searches the web.
+
+With several models for a task, the size is the first one's that can do
+it. A setting of `1` asks one item a request.
+
+Some of them also send several batches at once (Parallel requests, below).
+
+## Subagents
+
+A model asked through a harness can hand parts of a request to subagents,
+which run at once. It is told it may share a request's items out:
+
+- **Only for a task whose items can each be looked up apart** (below).
+- **Only when your setup runs subagents at no cost worth counting**, such
+  as a local server with lanes to spare. Set how many with `llmSubagents`,
+  or `subagents` in a roster entry. Without it, nothing is said.
+
+| Task | What is shared out | At most |
+| --- | --- | --- |
+| `cover-search` | the episodes of one series (`find-covers -A`) | 8 |
+| `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | 8 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | 8 |
+| `fragment-classify` | recurring filename fragments (`find-fragment-candidates`) | 8 |
+| `commentary-names` | commentary tracks named from their opening introductions | 8 |
+
+The model is told the lesser of the task's number and yours. It decides
+whether to use them: a request with only one item reads past it.
+
+## Parallel requests
+
+A model is asked several things at once in three ways:
+
+- **Batching**: several items in one request (Batching, above).
+- **Parallel requests**: one step sends the model several requests at once.
+- **Subagents**: a model asked through a harness hands parts of one request
+  to subagents (Subagents, above).
+
+How many requests a step sends at once:
+
+- **The model's `jobs`**: `llmJobs`, or `jobs` in a roster entry. Set it to
+  what your server does best. Otherwise 2 for a local model and 8 for a
+  hosted one.
+- **Shared with what already runs side by side**: a run that works on four
+  files at once in separate workers gives each file's step a quarter of it,
+  never less than one.
+- **One through a harness whose model is told of subagents**: its subagents
+  use the lanes.
+- **Never more than `jobs` at the server**: over the whole run, however the
+  numbers above fall.
+
+How a task that batches shares its items out among those requests:
+
+- **Evenly, each request holding fewer**: five commentary tracks and two
+  lanes make one request of three and one of two.
+- **More requests where they cannot all fit** within the batch setting and
+  the window, still that many at a time.
+
+Every task:
+
+| Task | Batching | Parallel requests | Subagents | Side by side, a file a worker |
+| --- | --- | --- | --- | --- |
+| `cover-search` | yes | no | yes | `concat-audio`, `convert-audio` |
+| `gaps-check` | yes | no | yes | no |
+| `letterboxd-match` | yes | no | yes | no |
+| `commentary-names` | yes | yes, items shared out | yes | no |
+| `subtitle-ads` | yes | yes, items shared out | no | no |
+| `bonus-category` | yes | yes, items shared out | no | no |
+| `subtitle-ocr` | yes | yes, full batches | no | no |
+| `book-image-check` | yes | no: vision | no | `ingest-books` |
+| `comic-page-check` | yes | no: vision | no | `convert-comics` |
+| `fragment-classify` | one request of up to 200 fragments | no | yes | no |
+| `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no | no |
+| `comic-crop-review` | no | yes, a book's pages | no | `convert-comics` |
+| `error-triage` | one request of up to 12 errors | no | no | no |
+| `curated-lists` | one request of up to 120 logged reasons | no | no | no |
+| `ambiguous-editions` | one request per folder | no | no | no |
+| `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
+| `cover-look` | no | no | no | `concat-audio`, `convert-audio` |
+| `contents-search` | no | no | no | `concat-audio` |
+| `book-tags` | no | no | no | `concat-audio` |
+| `music-search` | no | no | no | `concat-audio` |
+| `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
+| `chapterdb-choose` | no | no | no | no |
+| `video-profile` | no | no | no | no |
+| `podcast-ads` | no | no | no | no |
+| `book-language` | no | no | no | no |
+| `film-year` | no | no | no | no |
+| `film-identify` | no | no | no | no |
+| `track-role` | no | no | no | no |
+| `commentary-judge` | no | no | no | no |
+| `episode-seam` | no | no | no | no |
+
+Why some do not send parallel requests:
+
+- **`book-image-check`, `comic-page-check`**: whole pictures fill a vision
+  model's budget before its window. `subtitle-ocr`'s pictures are single
+  lines, so it does.
+- **`cover-search`, `gaps-check`, `letterboxd-match`**: through a harness,
+  their subagents use the lanes.
+- **`track-role`, `commentary-judge`** in `ingest-movies`: asked one film
+  after another, beside the run's other steps.

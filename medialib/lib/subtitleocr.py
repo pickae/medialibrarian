@@ -53,7 +53,6 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 
 from medialib.lib import (
     enums,
@@ -96,8 +95,6 @@ _VISION_RETRIES = 5
 # server shared with other steps may queue, and one line refused loses the
 # whole subtitle to the next engine.
 _VISION_QUEUE_WAITS = 6
-# Upper bound on concurrent batched requests for a hosted API (jobs == 0).
-_CLOUD_JOBS = 8
 # A picture this many times a one-line picture's height holds two lines, and
 # one under _SLIVER pixels tall holds no text worth measuring by.
 _TWO_LINES = 1.8
@@ -177,13 +174,6 @@ def group_size(context_tokens: int) -> int:
     at 4,096 tokens or above, scaled down below that so a smaller window
     never overflows."""
     return min(llmbatch.most(_BATCHING), llmbatch.fit(_BATCHING, context_tokens))
-
-
-def _workers(llm: llmclient.Llm, groups: int) -> int:
-    """How many batched requests run in parallel: held to ``llm.jobs`` (the
-    roster's concurrency for that model) since batching carries the speed."""
-    limit = llm.jobs if llm.jobs > 0 else _CLOUD_JOBS
-    return max(1, min(groups, limit))
 
 
 def available() -> bool:
@@ -516,12 +506,12 @@ def _read_with(llm: llmclient.Llm, lines: list, row, out: str,
     groups = llmbatch.split(lines, llmroster.batch_size(llmroster.SUBTITLE_OCR, llm))
     options = _vision_options(llm)
     usage = Usage() if usage is None else usage
-    with usage.spans.timing(), \
-            ThreadPoolExecutor(max_workers=_workers(llm, len(groups))) as pool:
-        texts = [text for found in pool.map(
-                     lambda group: _read_group(llm, row, group, line_height,
+    with usage.spans.timing():
+        texts = [text for found in llmclient.at_once(
+                     groups,
+                     lambda group: _read_group(llm, row, list(group), line_height,
                                                options, usage),
-                     groups)
+                     llm.lanes())
                  for text in found]
     missing = sum(1 for text in texts if text is None)
     if missing:

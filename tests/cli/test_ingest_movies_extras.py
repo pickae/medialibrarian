@@ -429,6 +429,9 @@ class TestLlmFallback:
             name = "stand-in"
             asked = []
 
+            def lanes(self):
+                return 1
+
             @contextlib.contextmanager
             def serving(self, log):
                 yield self
@@ -482,6 +485,9 @@ class TestLlmFallback:
 
         class _StandIn:
             name = "stand-in"
+
+            def lanes(self):
+                return 1
 
             @contextlib.contextmanager
             def serving(self, log):

@@ -10,7 +10,9 @@ use `searching` while direct models fall back to `serving`.
 """
 
 import json
+import threading
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
@@ -445,7 +447,59 @@ def _batch_answer(*entries) -> str:
     return json.dumps({"tracks": list(entries)})
 
 
+class TestIntroLanes:
+    """The tracks shared out among as many requests at once as the model
+    takes, each holding fewer, none more than the setting."""
+
+    INTROS = [aicommentarynames.Intro(_intro_srt("Hi, I'm Speaker %d." % at),
+                                      "Commentary 1", "Quillfeather Lane")
+              for at in range(1, 6)]
+
+    def _run(self, monkeypatch, jobs: int, setting: str) -> list[int]:
+        monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
+        monkeypatch.setenv("commentaryNamesBatch", setting)
+        asked: list[int] = []
+        lock = threading.Lock()
+
+        def ask(models, system, request, **_kw):
+            tracks = request.count("Track ")
+            with lock:
+                asked.append(tracks)
+            return _batch_answer(*[
+                {"n": n, "name": "Commentary by Speaker %d" % n,
+                 "confidence": "high", "why": "named"}
+                for n in range(1, tracks + 1)]), "lane-model"
+
+        monkeypatch.setattr(aicommentarynames, "_ask", ask)
+        monkeypatch.setattr(aicommentarynames, "name_from_intro",
+                            lambda *a, **k: ("Commentary alone", "lane-model"))
+        model = replace(_fake_model("lane-model"), jobs=jobs)
+        results = aicommentarynames.names_from_intros(
+            self.INTROS, title="Quillfeather Lane", models=[model])
+        assert all(name for name, _note in results)
+        return sorted(asked, reverse=True)
+
+    def test_as_many_requests_as_the_model_takes(self, monkeypatch):
+        # Five tracks that one request could hold, and two lanes: three and
+        # two at once.
+        assert self._run(monkeypatch, jobs=2, setting="8") == [3, 2]
+
+    def test_more_requests_where_the_setting_holds_fewer(self, monkeypatch):
+        # Five tracks at most two a request: three requests, two at a time.
+        assert self._run(monkeypatch, jobs=2, setting="2") == [2, 2]
+
+    def test_one_lane_asks_as_few_requests_as_the_setting_allows(
+            self, monkeypatch):
+        assert self._run(monkeypatch, jobs=1, setting="8") == [5]
+        # Evened out where it takes more than one: three and two, not four
+        # and one.
+        assert self._run(monkeypatch, jobs=1, setting="4") == [3, 2]
+
+
 class TestIntroBatching:
+    """One request at a time (``jobs`` 1), so the stub answers in order;
+    sharing out among several is :class:`TestIntroLanes`."""
+
     INTROS = [
         aicommentarynames.Intro(_intro_srt("Hi, I'm director Wenna Castellane."),
                                 "Commentary 1", "Quillfeather Lane S01E01"),
@@ -462,7 +516,7 @@ class TestIntroBatching:
             self, monkeypatch):
         monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
         monkeypatch.setenv("commentaryNamesBatch", "2")
-        model = _fake_model("batch-model")
+        model = replace(_fake_model("batch-model"), jobs=1)
         stub = _StubServer([
             # Answered out of order: each name still goes to its own number.
             _batch_answer(
@@ -500,7 +554,7 @@ class TestIntroBatching:
         monkeypatch.setenv("commentaryNamesBatch", "3")
         model = llmclient.Llm(url="http://localhost:9/v1", model="batch-model",
                               name="batch-model", api="openai",
-                              context_tokens=200000)
+                              context_tokens=200000, jobs=1)
         overlong = ("Commentary by " + "Maren Halvorsen " * 12).strip()
         stub = _StubServer([
             _batch_answer(
@@ -537,7 +591,7 @@ class TestIntroBatching:
             self, monkeypatch):
         monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
         monkeypatch.setenv("commentaryNamesBatch", "2")
-        model = _fake_model("batch-model")
+        model = replace(_fake_model("batch-model"), jobs=1)
         stub = _StubServer([
             "I could not decide.",
             '{"name": "Commentary by director Wenna Castellane", '
@@ -562,7 +616,7 @@ class TestIntroBatching:
     def test_a_failed_batch_is_asked_one_track_at_a_time(self, monkeypatch):
         monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
         monkeypatch.setenv("commentaryNamesBatch", "2")
-        model = _fake_model("batch-model")
+        model = replace(_fake_model("batch-model"), jobs=1)
         stub = _StubServer([
             llmclient.LlmError("server went away"),
             '{"name": "Commentary by director Wenna Castellane", '
@@ -583,7 +637,7 @@ class TestIntroBatching:
     def test_tracks_without_openings_and_the_switch_ask_nothing(
             self, monkeypatch):
         monkeypatch.setenv(aicommentarynames.SWITCH_VARIABLE, "on")
-        model = _fake_model("batch-model")
+        model = replace(_fake_model("batch-model"), jobs=1)
         stub = _StubServer([])
         stub.install(monkeypatch, model)
         late = _srt(("00:07:00,000", "00:07:05,000", "Too late to count."))

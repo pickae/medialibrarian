@@ -32,7 +32,7 @@ import tempfile
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import languages, llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import languages, llmbatch, llmclient, llmroster, modelmeter, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -426,7 +426,7 @@ def parse_ad_cues(answer: str, allowed: Collection[int],
     - ``refusal``: non-empty when the response tried to remove all cues or more
       than :func:`max_removals` allows, in which case ``cue_numbers`` is ``[]``.
     """
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return [], "", "answer held no JSON object"
     return _guard(found, allowed, total_cues)
@@ -475,7 +475,7 @@ def parse_batch_ads(answer: str, samples: Sequence[tuple[Collection[int], int]]
     An entry whose number is not one shown, repeats an earlier one, or is not
     a JSON object is dropped, as is a subtitle the answer leaves out. None
     when the answer holds no JSON object with a ``subtitles`` list."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return None
     listed = found.get("subtitles")
@@ -629,10 +629,11 @@ def clean_files(jobs: Sequence[Job], *,
                 models: Sequence[llmclient.Llm] | None = None,
                 meter_file: str = "") -> list[Result]:
     """:func:`clean_file` for several subtitles, a :class:`Result` for each
-    in order, asking about them together: as many in one request as the
-    task batches for the first model (:func:`llmroster.batch_size`: up to
-    the ``subtitleAdsBatch`` setting, fewer for a small window), numbered,
-    the answer naming each one's advert cues by its number.
+    in order, asking about them together, numbered, the answer naming each
+    one's advert cues by its number. They are shared out among as many
+    requests at once as the first model takes (:meth:`llmclient.Llm.lanes`), none
+    holding more than the task batches for it (:func:`llmroster.batch_size`:
+    up to the ``subtitleAdsBatch`` setting, fewer for a small window).
 
     Each subtitle's cues are guarded as strictly as when it is asked alone.
     A batch no model answered, or whose answer cannot be read, is asked
@@ -646,10 +647,11 @@ def clean_files(jobs: Sequence[Job], *,
         return results
     sampled = [(index, sample) for index, job in enumerate(jobs)
                for sample in [_sample(job.srt)] if sample is not None]
-    count = llmroster.batch_size(llmroster.SUBTITLE_ADS,
-                                 models[0] if models else None)
-    for start in range(0, len(sampled), count):
-        batch = sampled[start:start + count]
+    first = models[0] if models else None
+    count = llmroster.batch_size(llmroster.SUBTITLE_ADS, first)
+    lanes = first.lanes() if first else 1
+
+    def ask(batch: Sequence[tuple[int, _Sample]]) -> None:
         outcomes = None
         used_model = ""
         if len(batch) > 1:
@@ -673,6 +675,8 @@ def clean_files(jobs: Sequence[Job], *,
                                          used_model, job.log)
             else:
                 results[index] = _clean_sampled(job, sample, models, meter_file)
+
+    llmclient.at_once(llmbatch.spread(sampled, count, lanes), ask, lanes)
     return results
 
 

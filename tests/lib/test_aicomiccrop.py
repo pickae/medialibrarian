@@ -43,6 +43,9 @@ class _Model:
     name = model = "vision-stub"
     jobs = 1
 
+    def lanes(self):
+        return self.jobs
+
     def __init__(self, answers):
         self.answers = list(answers)
         self.asked: list[tuple[str, list[str]]] = []

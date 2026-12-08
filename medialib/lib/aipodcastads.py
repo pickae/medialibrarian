@@ -233,7 +233,7 @@ def normalize_kind(value: object) -> str | None:
 
 def parse_spans(answer: str) -> list[dict[str, object]]:
     """Extract raw ``{start, end, kind}`` dicts from a model answer."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if isinstance(found, dict):
         for key in ("spans", "ads", "segments"):
             if key in found:

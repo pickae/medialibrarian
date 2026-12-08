@@ -78,6 +78,39 @@ class TestSize:
         assert llmbatch.split([1, 2], 0) == [[1], [2]]
 
 
+class TestSpread:
+    @pytest.mark.parametrize("total, count, lanes, sizes", [
+        (10, 8, 4, [3, 3, 2, 2]),        # the lanes allow: fewer each
+        (40, 8, 2, [8, 8, 8, 8, 8]),     # they do not: more requests
+        (9, 4, 1, [3, 3, 3]),            # one lane: as few as fit, evened out
+        (3, 8, 8, [1, 1, 1]),            # never an empty request
+        (0, 8, 4, []),
+    ])
+    def test_sizes(self, total, count, lanes, sizes):
+        shared = llmbatch.spread(list(range(total)), count, lanes)
+        assert [len(batch) for batch in shared] == sizes
+        assert [item for batch in shared for item in batch] == list(range(total))
+
+
+class TestTheWindowSizesTheRequestsSentAtOnce:
+    """From the setting to the requests: 40 items, 4 at once, a setting of
+    10 an item at 200 tokens each and a 1,000-token prompt."""
+
+    _LOCAL = {"llmUrl": "http://localhost:11434/v1/", "llmModel": "m"}
+
+    def _requests(self, environment):
+        llm = llmclient.from_environment(environment)
+        count = llmbatch.size(_TEN, llm)
+        return [len(batch) for batch in llmbatch.spread(list(range(40)), count, 4)]
+
+    def test_the_shipped_window_holds_the_setting(self):
+        assert self._requests(self._LOCAL) == [10, 10, 10, 10]
+
+    def test_a_smaller_window_set_sends_more_smaller_requests(self):
+        # 1,000 left after the prompt: 5 items a request.
+        assert self._requests(dict(self._LOCAL, llmContext="2000")) == [5] * 8
+
+
 class TestTasks:
     def test_a_setting_larger_than_the_window_still_fits(self, monkeypatch):
         monkeypatch.setenv(llmroster.COVER_SEARCH_BATCH_VARIABLE, "40")

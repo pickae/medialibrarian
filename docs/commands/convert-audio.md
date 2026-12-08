@@ -191,7 +191,8 @@ The search never costs a track its audio. It gets `llmItemSeconds` (five
 minutes by default) per track, waiting for the model included, and a search
 that runs out of time or fails is skipped with a warning; the track is written
 without the cover it would have found. The tracks encoding at once share the
-model's `llmJobs` request slots, and when `llmServe` has to start the model's
+model's `llmJobs` request slots
+([Parallel requests](../models.md#parallel-requests)), and when `llmServe` has to start the model's
 server, the run starts it once for the encode and the rejoin and stops it
 again before the transcripts, which need the GPU for whisper.
 

@@ -149,7 +149,7 @@ def prompt(input_path: str, output_name: str, tracks: Sequence[str],
 def titles(answer: str, count: int) -> tuple[list[str] | None, str]:
     """The titles the model answered with when there are exactly ``count``
     of them, each a line of text - else None - and why or where from."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     why = ""
     if isinstance(found, dict):
         why = " ".join(str(found.get("source") or found.get("why") or "").split())

@@ -198,7 +198,7 @@ def prompt(film_title: str, candidates: Sequence[chapterdb.ChapterSet],
 def parse_decision(answer: str, candidates: Sequence[chapterdb.ChapterSet],
                    target: languages.Language) -> Decision:
     """Validate the model's JSON answer against every structural guard."""
-    data = llmclient.first_json(answer)
+    data = llmclient.longest_json(answer)
     if not isinstance(data, dict):
         return Decision(None, "rejected", None, "",
                         "answer held no JSON object")

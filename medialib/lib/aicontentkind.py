@@ -278,7 +278,7 @@ def prompt(name: str, *, folder_path: str = "",
 
 def parse(answer: str) -> Verdict | None:
     """Strictly parse and validate the model's JSON answer, or return None."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return None
     raw_content = found.get("content")

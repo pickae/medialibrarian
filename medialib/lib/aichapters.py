@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from medialib import commands
-from medialib.lib import cuechapters, cuetimes, llmclient, modelmeter, safety
+from medialib.lib import cuechapters, cuetimes, llmclient, modelmeter, runcontext, safety
 
 __all__ = ["TRANSCRIPT_SUFFIXES", "Cue", "read_transcript", "cues_of", "find_transcript",
            "Passage", "passages", "generate", "PHASES", "Meter", "chapter_rows", "time_label",
@@ -317,7 +317,7 @@ def _ask_json(llm, prompt: str, wanted: str, log,
         if safety.abort_requested():
             return None
         try:
-            answer = llmclient.first_json(llm.ask(_SYSTEM, prompt, tally))
+            answer = llmclient.longest_json(llm.ask(_SYSTEM, prompt, tally))
         except llmclient.LlmError as error:
             log("    the model gave no answer: %s" % error)
             return None
@@ -328,12 +328,6 @@ def _ask_json(llm, prompt: str, wanted: str, log,
         if not attempt:
             log("    the model's answer was not the JSON asked for, asking again")
     return None
-
-
-def _workers(llm, count: int) -> int:
-    """Threads for ``count`` requests: one each when the model takes any
-    number at once (``jobs`` 0), never more than it takes otherwise."""
-    return max(1, min(count, llm.jobs) if llm.jobs > 0 else count)
 
 
 def _budget(llm) -> int:
@@ -405,8 +399,7 @@ def _summarise(lines: Sequence[_Line], llm, duration: int, count: int,
             found[0] = _Line(window[0].passage, window[0].start, found[0].text)
         return found
 
-    with ThreadPoolExecutor(max_workers=_workers(llm, len(windows))) as pool:
-        parts = list(pool.map(one, enumerate(windows)))
+    parts = llmclient.at_once(list(enumerate(windows)), one, llm.lanes())
     return [line for part in parts for line in part]
 
 
@@ -573,8 +566,7 @@ def _refine(cues: Sequence[Cue], found: Sequence[Passage], marks: list[_Mark],
             index = here.first
         return index, title, mark.title
 
-    with ThreadPoolExecutor(max_workers=_workers(llm, len(marks) - 1)) as pool:
-        refined = list(pool.map(one, range(1, len(marks))))
+    refined = llmclient.at_once(range(1, len(marks)), one, llm.lanes())
     dropped = refined.count(None)
     if dropped:
         log("    %d chapter start(s) dropped on a second look" % dropped)
@@ -927,6 +919,14 @@ def as_ready(items: Sequence[_Item], transcript_of: Callable[[_Item], str],
         transcriber.start()
     begin()
     pool = ThreadPoolExecutor(max_workers=max(1, len(items)))
+    width = runcontext.thread_width() * max(1, len(items))
+
+    def shared(item, source: str) -> _Result:
+        # One of the items chaptered side by side: each sends the model
+        # that many times fewer requests at once (llmclient.Llm.lanes).
+        with runcontext.threads_of(width):
+            return chapter(item, source)
+
     futures: dict[int, Future[_Result]] = {}
     try:
         while True:
@@ -935,7 +935,7 @@ def as_ready(items: Sequence[_Item], transcript_of: Callable[[_Item], str],
                 if index not in futures:
                     source = transcript_of(item)
                     if source or finished:
-                        futures[index] = pool.submit(chapter, item, source)
+                        futures[index] = pool.submit(shared, item, source)
             if finished:
                 break
             safety.exit_if_aborted()

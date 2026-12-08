@@ -481,7 +481,7 @@ def parse_answer(answer: str, entry: Entry, model: str = "") -> Suggestion:
     subject or chosen candidate. Whenever ``rejected`` is set, ``choice`` is
     None and ``tmdb`` is "".
     """
-    return _judged(llmclient.first_json(answer), entry, model)
+    return _judged(llmclient.longest_json(answer), entry, model)
 
 
 def _judged(data: object, entry: Entry, model: str) -> Suggestion:
@@ -547,7 +547,7 @@ def parse_batch_answer(answer: str, entries: Sequence[Entry],
     dropped; one under a number already answered is dropped too, the first
     kept. An entry left without an answer gets no suggestion - its
     ``rejected`` says the batch answer left it out."""
-    data = llmclient.first_json(answer)
+    data = llmclient.longest_json(answer)
     listed = data.get("entries") if isinstance(data, dict) else None
     if not isinstance(listed, list):
         return None

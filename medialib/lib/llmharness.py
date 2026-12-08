@@ -16,6 +16,13 @@ opencode (:func:`model_at`). Opencode gives a model that reasons the variants
 defines under the model in their own ``opencode.json``, and until they do the
 request is asked at the model's default and the run says so, once.
 
+A harness can let the model hand parts of its work to subagents, which run
+at once. Where the user's setup runs them at no cost worth counting - a local
+server with lanes to spare - and a task's request has parts that can be looked
+into apart, the system prompt says so (:func:`subagent_hint`). Told nothing,
+the model works through a series' episodes one after the other; told, it
+shares them out about half the time.
+
 Every request is one throwaway session. A harness keeps its sessions where its
 own interface lists them, so each one is removed again the moment its answer
 is read - and made hidden when it starts, for the case that the run is killed
@@ -46,7 +53,7 @@ from medialib.lib import errorlog, runlog
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
            "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
-           "ask", "ask_counted"]
+           "subagent_hint", "ask", "ask_counted"]
 
 HARNESS_VARIABLE = "llmHarness"
 MODEL_VARIABLE = "llmHarnessModel"
@@ -124,6 +131,23 @@ def model_at(model: str, effort: str) -> str:
     if not effort or not model or "#" in model:
         return model
     return "%s#%s" % (model, effort)
+
+
+def subagent_hint(count: int, parts: str) -> str:
+    """What the model is told when it may share ``parts`` - "the episodes" -
+    out among ``count`` subagents at once. A request with only one of them
+    reads past it. Its answers return on their own, and a harness run has
+    nobody to answer a question: told neither, a model was seen to poll for
+    the answers and to ask whether to go on."""
+    return ("This setup runs up to %d subagents at once, at no extra cost. "
+            "Where this task lists several of %s, they can be looked into apart "
+            "once what they share is known: after a first look at that, hand "
+            "them to subagents with your subagent (task) tool, several calls in "
+            "one message so they run at once - each a few of them, with "
+            "everything it needs from this task in its prompt, answering in this "
+            "task's form - and merge their answers into yours. Their answers "
+            "come back to you by themselves; do not wait for them in a loop. "
+            "Nobody can answer questions: decide yourself." % (count, parts))
 
 
 # The variants found missing, so each is said once a run.

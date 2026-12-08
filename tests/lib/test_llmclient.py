@@ -11,10 +11,11 @@ import sys
 import threading
 import types
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 
-from medialib.lib import llmclient, llmproviders, llmrequest
+from medialib.lib import llmclient, llmproviders, llmrequest, runcontext
 
 pytestmark = pytest.mark.pure
 
@@ -138,15 +139,17 @@ class TestLocalOrHosted:
         assert flying[1] == most
 
 
-class TestFirstJson:
+class TestLongestJson:
     @pytest.mark.parametrize("text,value", [
         ('{"a": 1}', {"a": 1}),
         ('Here you go:\n```json\n{"a": [1, 2]}\n```\nDone.', {"a": [1, 2]}),
         ('Not {this} but [1, 2]', [1, 2]),
+        ('No show art, so `"show": []`.\n```json\n{"show": [], "n": 1}\n```',
+         {"show": [], "n": 1}),
         ("nothing at all", None),
     ])
     def test_found_wherever_it_is(self, text, value):
-        assert llmclient.first_json(text) == value
+        assert llmclient.longest_json(text) == value
 
 
 class TestTheRequest:
@@ -806,3 +809,66 @@ def test_a_task_s_effort_is_sent_as_the_nearest_the_model_takes(efforts, wanted,
     said = {"efforts": efforts} if efforts else {}
     llm = llmclient.Llm("openai", "http://127.0.0.1:8080/v1", "m", said=said)
     assert llm.at_effort(wanted).effort == sent
+
+
+def _lanes_model(jobs: int, **changes) -> llmclient.Llm:
+    return replace(llmclient.Llm(url="http://localhost:9/v1", model="m",
+                                 name="m", api="openai", jobs=jobs), **changes)
+
+
+class TestLanes:
+    @pytest.fixture(autouse=True)
+    def _alone(self, monkeypatch):
+        monkeypatch.delenv(runcontext.SHARERS_VARIABLE, raising=False)
+        runcontext.forget(runcontext.SHARERS_VARIABLE)
+        yield
+        runcontext.forget(runcontext.SHARERS_VARIABLE)
+
+    def test_a_model_s_jobs_are_its_lanes(self):
+        assert _lanes_model(5).lanes() == 5
+
+    def test_a_hosted_model_without_a_limit_gets_the_hosted_number(self):
+        assert _lanes_model(0).lanes() == llmclient.HOSTED_LANES
+
+    def test_one_through_a_harness_told_of_subagents(self):
+        harness = llmclient.llmharness.Harness.OPENCODE
+        told = _lanes_model(5, harness=harness, shared=(4, "the episodes"))
+        assert told.lanes() == 1
+        # Told of none, it takes its jobs like any other.
+        assert _lanes_model(5, harness=harness).lanes() == 5
+
+    def test_divided_among_the_worker_processes_beside_it(self):
+        runcontext.pool_of(3)
+        assert _lanes_model(8).lanes() == 2
+        # A pool inside that pool divides again, never below one.
+        runcontext.pool_of(2)
+        assert _lanes_model(8).lanes() == 1
+
+    def test_divided_among_the_threads_it_was_started_among(self):
+        seen = []
+
+        def ask(item):
+            seen.append(_lanes_model(8).lanes())
+            return item
+
+        assert llmclient.at_once([1, 2, 3, 4], ask, 4) == [1, 2, 3, 4]
+        assert seen == [2, 2, 2, 2]
+        # Back on the caller's thread, the whole of them again.
+        assert _lanes_model(8).lanes() == 8
+
+
+class TestAtOnce:
+    def test_answers_in_order_and_at_once(self):
+        both = threading.Barrier(2, timeout=5)
+
+        def ask(batch):
+            both.wait()
+            return sum(batch)
+
+        assert llmclient.at_once([[1, 2], [3]], ask, 2) == [3, 3]
+
+    def test_one_lane_asks_one_after_the_other(self):
+        seen: list[int] = []
+        assert llmclient.at_once(
+            [[1], [2]], lambda b: seen.append(b[0]) or b[0], 1) == [1, 2]
+        assert seen == [1, 2]

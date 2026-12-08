@@ -237,7 +237,7 @@ def parse_page(answer: str) -> PageRead:
     """What one page's answer says it starts, its title, and whether the
     model was sure (high or medium, or 0.6 and up); nothing for an answer
     that is not one."""
-    found = llmclient.first_json(answer or "")
+    found = llmclient.longest_json(answer or "")
     if not isinstance(found, dict):
         return PageRead()
     starts = str(found.get("starts") or "").strip().lower()
@@ -367,7 +367,7 @@ def settled_chapters(answer: str, reads: Sequence[PageRead],
     page order, with a title - else None; and why, or where from. A first
     chapter on a later page is moved to the first: no page is left before
     every chapter."""
-    found = llmclient.first_json(answer or "")
+    found = llmclient.longest_json(answer or "")
     why = ""
     if isinstance(found, dict):
         why = " ".join(str(found.get("source") or found.get("why") or "").split())

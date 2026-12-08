@@ -21,6 +21,11 @@ task and on the model asked:
   left at its server's own is counted without thinking.
 
 :func:`size` works that out. A setting of 1 asks one item a request.
+
+A task that sends several requests at once, as many as the model takes
+(:meth:`medialib.lib.llmclient.Llm.lanes`), shares its items out among them
+with :func:`spread`, each holding fewer where the setting and the window
+allow, and sends them with :func:`medialib.lib.llmclient.at_once`.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from typing import TypeVar
 from medialib.lib import settings
 
 __all__ = ["Batching", "EFFORT_THINKING", "OUTPUT_TOKENS", "fit", "most", "size",
-           "split", "thinking"]
+           "split", "spread", "thinking"]
 
 T = TypeVar("T")
 
@@ -123,3 +128,23 @@ def split(items: Sequence[T], count: int) -> list[Sequence[T]]:
     """``items`` in batches of ``count`` (at least one), in order."""
     count = max(1, count)
     return [items[start:start + count] for start in range(0, len(items), count)]
+
+
+def spread(items: Sequence[T], count: int, lanes: int) -> list[Sequence[T]]:
+    """``items``, in order, shared out among ``lanes`` requests as evenly as
+    they go, none holding more than ``count`` (:func:`size`): each request
+    the purer for holding fewer. Where ``lanes`` requests cannot hold them
+    all, as many more as it takes, still ``lanes`` at a time."""
+    total = len(items)
+    if not total:
+        return []
+    count = max(1, count)
+    batches = min(total, max(1, lanes, -(-total // count)))
+    each, extra = divmod(total, batches)
+    shared, start = [], 0
+    for at in range(batches):
+        end = start + each + (1 if at < extra else 0)
+        shared.append(items[start:end])
+        start = end
+    return shared
+

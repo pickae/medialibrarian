@@ -42,7 +42,10 @@ again when the run is interrupted (:func:`modelserver.note_request`).
 A model behind the openai protocol cannot look anything up, so where the user
 has an agent harness (:data:`HARNESS_VARIABLE`, :mod:`medialib.lib.llmharness`)
 a request that is to search the web (:meth:`Llm.searching`) is asked through
-it instead. :mod:`medialib.lib.modelmeter` counts what each use asked.
+it instead. A harness may let the model share a request out among
+subagents, as many at once as :data:`SUBAGENTS_VARIABLE` says the setup runs;
+a request whose task has parts to share out (:meth:`Llm.sharing`) is told so.
+:mod:`medialib.lib.modelmeter` counts what each use asked.
 
 A run that fans out to worker processes shares its models' servers and their
 request slots across them (:func:`held_for_run`), and a step that must not hold
@@ -74,7 +77,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from typing import TypeVar
 
 from medialib.lib import (
     llmharness,
@@ -101,16 +106,21 @@ from medialib.lib.llmrequest import (
 )
 from medialib.lib.modelmeter import Tally
 
+T = TypeVar("T")
+R = TypeVar("R")
+
 __all__ = ["API_VARIABLE", "URL_VARIABLE", "MODEL_VARIABLE", "KEY_VARIABLE",
            "CONTEXT_VARIABLE", "OPTIONS_VARIABLE", "JOBS_VARIABLE",
            "SERVE_VARIABLE", "SERVE_MIB_VARIABLE",
            "HARNESS_VARIABLE", "HARNESS_MODEL_VARIABLE", "TRAITS_VARIABLE",
+           "SUBAGENTS_VARIABLE",
            "SERVE_MIB", "APIS", "DEFAULT_API",
            "DEFAULT_ANTHROPIC_MODEL", "DEFAULT_CONTEXT_TOKENS", "DEFAULT_JOBS",
+           "HOSTED_LANES", "at_once",
            "THOROUGH_EFFORT", "LlmError", "OutOfTimeError", "RunInterruptedError",
            "Tally", "Llm",
            "from_environment", "build", "preflight", "usable", "is_local",
-           "first_json", "json_strings", "json_objects", "time_limit", "guarded",
+           "longest_json", "json_strings", "json_objects", "time_limit", "guarded",
            "held_for_run",
            "SLOTS_VARIABLE"]
 
@@ -127,6 +137,7 @@ SERVE_MIB_VARIABLE = "llmServeMib"
 HARNESS_VARIABLE = llmharness.HARNESS_VARIABLE
 HARNESS_MODEL_VARIABLE = llmharness.MODEL_VARIABLE
 TRAITS_VARIABLE = "llmTraits"
+SUBAGENTS_VARIABLE = "llmSubagents"
 
 # The free GPU memory, in MiB, the first server is started with unless
 # SERVE_MIB_VARIABLE says: a 35B-A3B's weights are 22 GiB, and a long
@@ -157,6 +168,10 @@ DEFAULT_CONTEXT_TOKENS = 32000
 # single GPU busy without queueing so deep that the server's own admission
 # timeout fires. A hosted API gets every request the moment it is ready (0).
 DEFAULT_JOBS = 2
+
+# How many requests one step sends a hosted model at once, where it sets no
+# limit of its own (``jobs`` 0) - :meth:`Llm.lanes`.
+HOSTED_LANES = 8
 
 # Host names that never leave this machine or its network: mDNS, home routers,
 # Tailscale, and the names RFC 6761 keeps off the Internet.
@@ -295,6 +310,12 @@ class Llm:
     harnesses: tuple[llmharness.Harness, ...] = ()
     harness_model: str = ""
     harness: llmharness.Harness | None = None
+    # How many subagents the harness runs at once for one request, at no
+    # cost worth counting (0: none); and, for a task with parts to share out
+    # among them, how many it is told of and what the parts are
+    # (:meth:`sharing`).
+    subagents: int = 0
+    shared: tuple[int, str] = (0, "")
     # What the model is asked for - "chapter", "cover" - which names a
     # harness's sessions (:func:`llmharness.session_title`).
     purpose: str = "chapter"
@@ -358,6 +379,8 @@ class Llm:
         if self.harness:
             text += ", through %s asking %s, with web search" % (
                 self.harness.program, asked)
+            if self.shared[0]:
+                text += " and up to %d subagents" % self.shared[0]
         return text
 
     def following(self, instructions: str) -> Llm:
@@ -387,6 +410,38 @@ class Llm:
         does."""
         copy = self._thorough(purpose=purpose or self.purpose)
         return copy if copy.search or copy.harness else None
+
+    def lanes(self) -> int:
+        """How many requests one step sends this model at once: its
+        :attr:`jobs` (the ``llmJobs`` setting, what the user found their
+        server does best, or the shipped default), or :data:`HOSTED_LANES`
+        where it sets no limit. One for a request through a harness that is
+        told of subagents (:meth:`sharing`): they are what fills the lanes.
+
+        Divided by how many run this step side by side already - the files a
+        run works on in worker processes at once, the threads of an
+        :func:`at_once` this one was started from (:func:`runcontext.sharers`)
+        - so they share the lanes out rather than each asking for all of them
+        and queueing. Every request still holds one of the run's slots, so
+        the server is never asked more than :attr:`jobs` at once whatever
+        this says."""
+        if self.harness and self.shared[0]:
+            return 1
+        lanes = self.jobs if self.jobs > 0 else HOSTED_LANES
+        return max(1, lanes // runcontext.sharers())
+
+    def sharing(self, most: int, parts: str) -> Llm:
+        """This model told, on a request through a harness, that it may share
+        out ``parts`` - what a task's request has several of that can be
+        looked into apart - among as many subagents at once as both ``most``
+        and :attr:`subagents` allow. Itself where either allows fewer than
+        two. The copy shares this model's request slots."""
+        count = min(most, self.subagents)
+        if count < 2 or not parts:
+            return self
+        copy = replace(self, shared=(count, parts))
+        copy._slots = self._slots
+        return copy
 
     def at_effort(self, effort: str) -> Llm:
         """This model asked to reason at ``effort`` (:attr:`effort`), sharing
@@ -672,6 +727,8 @@ class Llm:
                 if self.harness and self.harness_model else self.model)
         if self.harness:
             try:
+                if self.shared[0]:
+                    system += "\n\n" + llmharness.subagent_hint(*self.shared)
                 answer = llmharness.ask_counted(
                     self.harness, self.harness_model, system, prompt,
                     _request_seconds(), llmharness.session_title(self.purpose),
@@ -699,6 +756,23 @@ class Llm:
             self, system, prompt, *([pictures] if pictures else []))
 
 
+def at_once(items: Sequence[T], ask: Callable[[T], R], lanes: int) -> list[R]:
+    """``ask`` for each of ``items``, ``lanes`` at a time (a model's
+    :meth:`Llm.lanes`); what each gave, in order. One after the other where
+    only one goes at a time."""
+    workers = max(1, min(lanes, len(items)))
+    if workers == 1:
+        return [ask(item) for item in items]
+    width = runcontext.thread_width() * workers
+
+    def one(item: T) -> R:
+        with runcontext.threads_of(width):
+            return ask(item)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, items))
+
+
 def from_environment(environ=None) -> Llm:
     """The model the single-model settings describe. LlmError naming what is
     missing or wrong, so a run can refuse before it transcribes anything."""
@@ -714,7 +788,7 @@ SETTING_FIELDS = {"api": API_VARIABLE, "url": URL_VARIABLE, "model": MODEL_VARIA
                   "options": OPTIONS_VARIABLE, "jobs": JOBS_VARIABLE,
                   "serve": SERVE_VARIABLE, "serve_mib": SERVE_MIB_VARIABLE,
                   "harness": HARNESS_VARIABLE, "harness_model": HARNESS_MODEL_VARIABLE,
-                  "traits": TRAITS_VARIABLE}
+                  "traits": TRAITS_VARIABLE, "subagents": SUBAGENTS_VARIABLE}
 
 # The fields an entry may hold beyond those: the roster's own.
 ROSTER_FIELDS = ("key_env", "tasks")
@@ -807,6 +881,7 @@ def build(entry: dict, name: str, settings: bool = False) -> Llm:
                serve_mib=_positive(entry, "serve_mib", SERVE_MIB, said),
                context_given=bool(str(entry.get("context") or "").strip()),
                harnesses=harnesses, harness_model=harness_model,
+               subagents=_positive(entry, "subagents", 0, said),
                said=declared, name=name)
 
 
@@ -984,23 +1059,31 @@ def _strip_thinking(text: str) -> str:
     return text.strip()
 
 
-def first_json(text: str):
-    """The first JSON object or array in a model's answer, wherever in the
-    text it is - after a preamble, inside a fenced block. None when there is
-    none.
+def longest_json(text: str):
+    """The JSON object or array a model answered with, wherever in the text
+    it is - after a preamble, inside a fenced block. None when there is none.
+
+    Where the text holds several, the longest is the answer: a model that
+    talks about its answer quotes bits of it - ``"show": []`` - before
+    giving it whole.
 
     Read this way rather than asked for as a response format, which half the
     servers refuse: every model that can follow the prompt at all writes the
     JSON, and most of the rest is talk around it.
     """
     decoder = json.JSONDecoder()
+    found, longest, start = None, 0, 0
     for match in re.finditer(r"[\[{]", text):
+        if match.start() < start:
+            continue
         try:
-            value, _ = decoder.raw_decode(text, match.start())
+            value, end = decoder.raw_decode(text, match.start())
         except ValueError:
             continue
-        return value
-    return None
+        if end - match.start() > longest:
+            found, longest = value, end - match.start()
+        start = end
+    return found
 
 
 def json_strings(text: str, count: int) -> list[str] | None:

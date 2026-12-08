@@ -36,6 +36,7 @@ from collections.abc import Sequence
 
 from medialib.lib import (
     dvdcompare,
+    llmbatch,
     llmclient,
     llmroster,
     modelmeter,
@@ -226,7 +227,7 @@ def parse_verdict(answer: str,
     accepted. ``"none"``, ``"unsure"``, ``"Featurettes"``, lower confidence,
     unknown categories, and malformed replies all return ``""``.
     """
-    verdict = llmclient.first_json(answer)
+    verdict = llmclient.longest_json(answer)
     if not isinstance(verdict, dict):
         return "", ""
     return _verdict(verdict, categories)
@@ -242,7 +243,7 @@ def parse_batch(answer: str, count: int,
     A number outside 1 to ``count``, or one answered more than once, is
     dropped; an extra the answer leaves out is not in the result.
     """
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     listed = found.get("extras") if isinstance(found, dict) else found
     if not isinstance(listed, list):
         return None
@@ -359,9 +360,10 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
     """Which Plex bonus folder a light model places each of one film's
     ``extra_names`` in, in their order, "" for one left in Featurettes.
 
-    The extras are asked about in batches of the task's batch size for the
-    first model of the ladder, the film and its disc listing said once a
-    request. A batch with no answer, or one that cannot be read, is asked
+    The extras are shared out among as many requests at once as the first
+    model of the ladder takes (:meth:`llmclient.Llm.lanes`), none holding more
+    than the task's batch size for it, the film and its disc listing said
+    once a request. A batch with no answer, or one that cannot be read, is asked
     again one extra at a time through :func:`classify`. An extra a readable
     answer leaves out stays in Featurettes. Everything else is as
     :func:`classify`.
@@ -381,11 +383,13 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
                         models=models, meter_file=meter_file)
 
     count = llmroster.batch_size(llmroster.BONUS_CATEGORY, models[0])
-    for start in range(0, len(names), count):
-        batch = names[start:start + count]
+    lanes = models[0].lanes()
+
+    def ask(at: Sequence[int]) -> None:
+        start, batch = at[0], [names[index] for index in at]
         if len(batch) == 1:
             results[start] = one(batch[0])
-            continue
+            return
         about = "%d extras" % len(batch)
         _detail("  Asking a model for the bonus category of %s at once" % about)
         request = batch_prompt(batch, film_title, film_year, extras, categories)
@@ -398,7 +402,7 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
                      "one at a time" % (answered_by, about))
             for offset, name in enumerate(batch):
                 results[start + offset] = one(name)
-            continue
+            return
         for offset, name in enumerate(batch):
             if offset + 1 not in verdicts:
                 _log("  Bonus category (%s): %s -> left in Featurettes "
@@ -406,4 +410,7 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
                 continue
             category, why = verdicts[offset + 1]
             results[start + offset] = _logged(answered_by, name, category, why)
+
+    llmclient.at_once(llmbatch.spread(range(len(names)), count, lanes), ask,
+                      lanes)
     return results

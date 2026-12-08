@@ -518,7 +518,7 @@ def prompt(
 def parse_answer(answer: str, model: str = "") -> ModelDecision:
     """Extract and strictly validate the MusicBrainz release ID from a model
     reply."""
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return ModelDecision(model=model)
     release = " ".join(str(found.get("release") or "").split())[:200]

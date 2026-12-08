@@ -233,7 +233,7 @@ def parse_findings(answer: str, valid_folders: Collection[str]) -> list[Finding]
         return []
     canonical_folders = {normalize_folder(folder): normalize_folder(folder)
                          for folder in valid_folders}
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return []
     raw_items = found.get("findings")

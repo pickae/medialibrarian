@@ -163,7 +163,8 @@ book is still written. A server that refuses a request, because nothing is liste
 queue is full, is not asked again for that request.
 
 All the books building at once share the model's request slots: `llmJobs`
-requests in flight over the whole run, not per book. When the model's server
+requests in flight over the whole run, not per book
+([Parallel requests](../models.md#parallel-requests)). When the model's server
 isn't running and `llmServe` says how to start it, the run starts it once,
 before the first book, keeps it up for the whole run, starts it again if it
 goes down, and stops it at the end. A server that was already running is left

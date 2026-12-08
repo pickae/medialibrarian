@@ -167,7 +167,7 @@ def parse_verdict(answer: str) -> tuple[bool, str]:
     ``"low"`` or missing confidence, unexpected verdict, and malformed or
     missing JSON return ``(False, reason)`` so the page is kept.
     """
-    verdict_obj = llmclient.first_json(answer)
+    verdict_obj = llmclient.longest_json(answer)
     if not isinstance(verdict_obj, dict):
         return False, "unparseable model answer"
     verdict = str(verdict_obj.get("verdict") or "").strip().lower()

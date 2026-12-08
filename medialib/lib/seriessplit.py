@@ -209,7 +209,7 @@ def prompt(expected: float, found: Sequence[Candidate],
 def parse_pick(answer: str, count: int) -> int | None:
     """The candidate (0-based) the model picked, or None for unsure or an
     answer that is not one."""
-    parsed = llmclient.first_json(answer or "")
+    parsed = llmclient.longest_json(answer or "")
     if not isinstance(parsed, dict):
         try:
             parsed = json.loads(answer)

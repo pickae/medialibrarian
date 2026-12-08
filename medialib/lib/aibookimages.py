@@ -236,7 +236,7 @@ def _verdict_of(found) -> Verdict | None:
 def parse_verdict(answer: str) -> Verdict | None:
     """Strict JSON parse of the model's answer. Returns None on anything
     malformed, missing required fields, or outside the allowed values."""
-    return _verdict_of(llmclient.first_json(answer))
+    return _verdict_of(llmclient.longest_json(answer))
 
 
 def should_drop(verdict: Verdict | None) -> bool:

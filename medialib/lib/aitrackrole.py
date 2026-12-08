@@ -527,7 +527,7 @@ def parse_verdict(answer: str, allowed: Iterable[str]) -> Verdict | None:
     Returns ``None`` on malformed JSON, non-object replies, unknown roles, or
     unknown confidence levels.
     """
-    found = llmclient.first_json(answer or "")
+    found = llmclient.longest_json(answer or "")
     if not isinstance(found, dict):
         return None
     raw_role = found.get("role")

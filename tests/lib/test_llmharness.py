@@ -261,7 +261,7 @@ class TestThroughTheModel:
         assert llm.following("check").harness is None
 
     def test_json_in_the_answer_is_readable(self, opencode):
-        assert llmclient.first_json(_ask()) == {"chapters": []}
+        assert llmclient.longest_json(_ask()) == {"chapters": []}
         assert json.loads(_ask()) == {"chapters": []}
 
     def test_the_sessions_tokens_are_counted(self, opencode):

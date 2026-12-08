@@ -419,7 +419,7 @@ def parse_advice(answer: str, valid_indices: Iterable[int]) -> list[Advice]:
     allowed = set(valid_indices)
     if not allowed or not answer:
         return []
-    found = llmclient.first_json(answer)
+    found = llmclient.longest_json(answer)
     if not isinstance(found, dict):
         return []
     entries = found.get("entries")
