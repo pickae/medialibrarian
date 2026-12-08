@@ -37,6 +37,7 @@ from typing import NamedTuple
 from medialib import commands
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
+    audiotracks,
     bitrates,
     clioptions,
     commentarytranscription,
@@ -936,11 +937,36 @@ def subtitle_role_edits(tracks: list, texts=None) -> dict:
     return edits
 
 
+def audio_role_edits(tracks: list) -> dict:
+    """The audio tracks whose role their flags and name say wrong, as {track
+    id: (role they say, role it is)}: a track neither flag nor known name
+    settles, whose title still says something beyond its language and
+    channels, as a light model reads it (:func:`audiotracks.refine_audio_role`).
+    A flagged track is never asked about."""
+    edits = {}
+    for track in tracks:
+        if not track.is_audio:
+            continue
+        said = track.audio_role
+        measured = audiotracks.refine_audio_role(
+            said, name="" if track.name == "null" else track.name,
+            language=track.language,
+            flagged=(track.commentary == "true"
+                     or track.visual_impaired == "true"))
+        if said != measured:
+            edits[track.id] = (said, measured)
+    return edits
+
+
 def role_edit_arguments(track, said: str, measured: str) -> list:
     """The mkvpropedit ``--set`` arguments that make a track's flags say
     ``measured`` where they said ``said``. A forced track that is the whole
     dialogue loses the word "forced" from its name as well, or the next run's
-    tag refresh would flag it forced again from its name."""
+    tag refresh would flag it forced again from its name. An audio track is
+    flagged a commentary or an audio description; a score, effects or an
+    interview has no flag of its own (:func:`audio_role_edit_arguments`)."""
+    if track.is_audio:
+        return audio_role_edit_arguments(measured)
     sets = []
     if measured == "forced":
         sets.append("flag-forced=1")
@@ -957,11 +983,25 @@ def role_edit_arguments(track, said: str, measured: str) -> list:
     return arguments
 
 
+def audio_role_edit_arguments(measured: str) -> list:
+    """The mkvpropedit ``--set`` arguments for an audio track found to be
+    ``measured``: the commentary or visually-impaired flag, and no language
+    for music with no words in it. Matroska has no flag for an interview."""
+    if measured == "commentary":
+        return ["--set", "flag-commentary=1"]
+    if measured == "description":
+        return ["--set", "flag-visual-impaired=1"]
+    if measured in ("score", "effects"):
+        return ["--set", "language=zxx"]
+    return []
+
+
 def _measured_role_edits(movie: str, tracks: list) -> dict:
     """:func:`subtitle_role_edits` for a film, its subtitles measured: the
     lines of each (``Track.frames``, counted where the file has no statistics
     tags for it) and the text of each that says it is the plain one, read
-    for the SDH it may be. Each correction is said in one line."""
+    for the SDH it may be; and :func:`audio_role_edits`. Each correction is
+    said in one line."""
     texts = _subtitle_texts(movie, [track for track in tracks
                                     if needs_reading(track)])
     for track in tracks:
@@ -980,6 +1020,14 @@ def _measured_role_edits(movie: str, tracks: list) -> dict:
                                  "" if track.name == "null" else track.name,
                                  track.language, track.cues or "?", said,
                                  measured))
+    audio = audio_role_edits(tracks)
+    for track in tracks:
+        if track.id in audio:
+            said, measured = audio[track.id]
+            log('  audio track %s "%s" (%s): the file says %s, the model reads '
+                "%s" % (track.id, "" if track.name == "null" else track.name,
+                        track.language, said, measured))
+    edits.update(audio)
     return edits
 
 

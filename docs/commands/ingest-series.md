@@ -63,8 +63,8 @@ With no options, a run goes through every phase over the folders given:
   or season level, and an extra that names an episode is put beside it, named
   after it; subtitles a release kept in a `Subs` folder go beside their episode
   as `<episode>.<xx>.srt`
-- refreshes track flags and finds the subtitle roles and commentaries the file
-  does not flag
+- refreshes track flags and finds the subtitle and audio roles and
+  commentaries the file does not flag
 - **carries over** from the media server's copy of each episode what the new
   one lacks ([below](#media-server-comparison-and-carry-over-plex))
 - transcodes lossless audio, transcribes commentaries and **remuxes each
