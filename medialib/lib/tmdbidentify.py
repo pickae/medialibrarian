@@ -15,7 +15,7 @@ import subprocess
 from collections.abc import Callable
 from typing import NamedTuple
 
-from medialib.lib import imdbdata, plexnames, titlematch, tmdbclient
+from medialib.lib import imdbdata, plexnames, releaseyear, titlematch, tmdbclient
 from medialib.lib.titlematch import normalize_title, title_keys
 
 # What an IMDb id looks like. The id ends up in folder names and paths, so a
@@ -405,10 +405,15 @@ def identify(title: str, year: str,
     ``written`` is asked - like ``runtime``, only once candidates have to be
     weighed - for the year the film on the disk was written, or "": a film
     that came out after that is not the film. See :func:`_not_after_the_file`.
+
+    A ``year`` no film can have is not a year: "Kestrel Vane" of 2099 is asked
+    as the undated "Kestrel Vane 2099" (:func:`releaseyear.as_read`), so the
+    match is dated by the catalogue instead of by the folder.
     """
     api_key = os.environ.get("tmdbApiKey", "")
     if not api_key:
         return Match()
+    title, year = releaseyear.as_read(title, year)
     reading = _each_title((title,) + tuple(other for other in also if other))
     # A catalogue that writes the year INTO the title - "Kestrel Vane 2017" for
     # a special a folder calls "Kestrel Vane (2017)" - holds this title too, and

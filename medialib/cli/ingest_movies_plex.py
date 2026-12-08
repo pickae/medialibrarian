@@ -34,6 +34,7 @@ from medialib.lib import (
     plexcarry,
     plexcompare,
     plexnames,
+    releaseyear,
     seriesfolders,
     subtiming,
 )
@@ -207,7 +208,9 @@ def _parse_movie_name(name: str) -> tuple[str, str, str]:
         text = text.replace(".", " ").replace("_", " ")
     match = _RELEASE_YEAR.match(text)
     if match:
-        return match.group(1).strip(" .-_"), match.group(2), tag
+        title, year = releaseyear.as_read(match.group(1).strip(" .-_"),
+                                          match.group(2))
+        return title, year, tag
     return text.strip(), "", tag
 
 

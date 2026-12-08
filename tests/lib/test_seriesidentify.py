@@ -19,17 +19,26 @@ class Catalogue:
         self.tmdb = tmdb or {}
         self.tvdb = tvdb or {}
         self.asked = []
+        self.queries = []
         monkeypatch.setenv("tmdbApiKey", "k")
         monkeypatch.setattr(tmdbclient, "_curl", self._tmdb)
         monkeypatch.setattr(tvdbclient, "_get", self._tvdb)
         seriesidentify.imdb_of.cache_clear()
 
     def _tmdb(self, url, params):
+        """The answer written for the question with its year, where one was
+        written for it, else the answer to the question alone."""
         path = url[len(tmdbclient._BASE):]
         self.asked.append(path)
-        query = dict(params).get("query")
+        params = dict(params)
+        query = params.get("query")
         key = "%s?%s" % (path, query) if query else path
-        answer = self.tmdb.get(key)
+        if query:
+            self.queries.append((query, params.get("first_air_date_year", "")))
+        year = params.get("first_air_date_year")
+        answer = self.tmdb.get("%s&%s" % (key, year)) if year else None
+        if answer is None:
+            answer = self.tmdb.get(key)
         return None if answer is None else json.dumps(answer)
 
     def _tvdb(self, path, params=()):
@@ -116,6 +125,51 @@ class TestTheLadder:
         result = seriesidentify.identify("Moss Harbour", "", _disk({1: {1}}))
         assert result.show is None
         assert len(result.ambiguous) == 2
+
+    def test_a_number_no_show_can_be_dated_is_asked_as_part_of_the_title(
+            self, monkeypatch):
+        answers = {"/search/tv?Moss Harbour 2099": {"results": [
+            {"id": 11, "name": "Moss Harbour 2099"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour 2099", 2024, {1: 8}))
+        catalogue = Catalogue(monkeypatch, tmdb=answers)
+        result = seriesidentify.identify("Moss Harbour", "2099",
+                                         _disk({1: {1, 8}}))
+        assert result.show.id == "11"
+        assert catalogue.queries == [("Moss Harbour 2099", "")]
+
+    def test_a_year_that_names_no_show_is_tried_as_the_end_of_the_title(
+            self, monkeypatch):
+        # Asked under the year, the catalogue offers only shows of another
+        # name; the number is the title's, and that is asked before the year
+        # is given up on - where a namesake would be waiting.
+        answers = {
+            "/search/tv?Moss Harbour&2019": {"results": [
+                {"id": 5, "name": "Moss Harbour: Black Tide"},
+                {"id": 6, "name": "Moss Harbourside"}]},
+            "/search/tv?Moss Harbour 2019": {"results": [
+                {"id": 11, "name": "Moss Harbour 2019"}]},
+            "/search/tv?Moss Harbour": {"results": [
+                {"id": 12, "name": "Moss Harbour"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour 2019", 2021, {1: 8}))
+        answers.update(_tmdb_show(12, "Moss Harbour", 2003, {1: 8}))
+        Catalogue(monkeypatch, tmdb=answers)
+        result = seriesidentify.identify("Moss Harbour", "2019",
+                                         _disk({1: {1, 8}}))
+        assert result.show.id == "11"
+
+    def test_a_wrong_year_is_given_up_on_though_its_search_found_others(
+            self, monkeypatch):
+        answers = {
+            "/search/tv?Moss Harbour&2004": {"results": [
+                {"id": 5, "name": "Moss Harbour: Black Tide"}]},
+            "/search/tv?Moss Harbour": {"results": [
+                {"id": 11, "name": "Moss Harbour"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour", 2005, {1: 10}))
+        catalogue = Catalogue(monkeypatch, tmdb=answers)
+        result = seriesidentify.identify("Moss Harbour", "2004",
+                                         _disk({1: {1, 2}}))
+        assert result.show.id == "11"
+        assert catalogue.queries[-1] == ("Moss Harbour", "")
 
     def test_tvdb_is_asked_when_tmdb_names_none_and_its_order_is_said(
             self, monkeypatch):

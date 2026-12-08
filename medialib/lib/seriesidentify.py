@@ -6,7 +6,11 @@ episodes on disk standing in for the film's runtime:
 1. The folder's title and year against TMDb's ``/search/tv``, under every
    spelling :func:`titlematch.search_titles` gives; a candidate is kept when
    one of its own titles (its name, original name, alternative titles and
-   translations) meets the folder's :func:`titlematch.title_keys`.
+   translations) meets the folder's :func:`titlematch.title_keys`. A year is
+   only ever what the name was READ as: each of
+   :func:`releaseyear.readings` is asked in turn - the year as written, the
+   number as the end of the title ("Show 2099"), the title undated - and the
+   first that names a show is the answer.
 2. Narrowed by structure: a candidate needs a season for every season on
    disk, each holding at least as many episodes as the highest number on disk.
 3. Where several still fit, the measured length of the episodes against the
@@ -35,7 +39,13 @@ from types import MappingProxyType
 from typing import NamedTuple
 
 from medialib.lib import episodes as episodenames
-from medialib.lib import languages, titlematch, tmdbclient, tvdbclient
+from medialib.lib import (
+    languages,
+    releaseyear,
+    titlematch,
+    tmdbclient,
+    tvdbclient,
+)
 
 __all__ = ["Episode", "Show", "OnDisk", "Result", "identify", "by_tag",
            "fits", "imdb_of", "languages_of", "tmdb_show", "tvdb_show", "ORDER_NAMES"]
@@ -385,8 +395,6 @@ def _tmdb_candidates(title: str, year: str, want: frozenset,
     ids: list[str] = []
     for query in titlematch.search_titles(title) or [title]:
         rows = _tmdb_search(query, year)
-        if not rows and year:
-            rows = _tmdb_search(query, "")
         notes.append('  TMDb asked for "%s"%s: %d result(s)'
                      % (query, " (%s)" % year if year else "", len(rows)))
         for row in rows[:MAX_CANDIDATES]:
@@ -449,10 +457,9 @@ def _tvdb_candidates(title: str, year: str, want: frozenset,
                      notes: list) -> list[str]:
     ids: list[str] = []
     for query in titlematch.search_titles(title) or [title]:
-        rows = tvdbclient.search_series(query, year) \
-            or (tvdbclient.search_series(query) if year else [])
-        notes.append('  TheTVDB asked for "%s": %d result(s)'
-                     % (query, len(rows)))
+        rows = tvdbclient.search_series(query, year)
+        notes.append('  TheTVDB asked for "%s"%s: %d result(s)'
+                     % (query, " (%s)" % year if year else "", len(rows)))
         for row in rows[:MAX_CANDIDATES]:
             names = [row.get("name")] + list(row.get("aliases") or ())
             tvdb_id = str(row.get("tvdb_id") or row.get("id") or "")
@@ -515,29 +522,46 @@ def identify(title: str, year: str, on_disk: OnDisk,
     """The show a series folder titled ``title`` (``year`` where known)
     holding ``on_disk`` is - see the module's ladder."""
     notes: list = ['"%s"%s' % (title, " (%s)" % year if year else "")]
-    want = titlematch.title_keys(title)
-    if not want:
+    asked = [(one, dated, titlematch.title_keys(one))
+             for one, dated in releaseyear.readings(title, year)]
+    asked = [reading for reading in asked if reading[2]]
+    if not asked:
         return Result(None, tuple(notes + ["  no title to ask by"]))
     if os.environ.get("tmdbApiKey"):
-        shows = _tmdb_candidates(title, year, want, notes)
-        result = _settle(shows, on_disk, notes)
-        if result.show is not None or result.ambiguous:
-            return result
+        for one, dated, want in asked:
+            shows = _tmdb_candidates(one, dated, want, notes)
+            result = _settle(shows, on_disk, notes)
+            if result.show is not None or result.ambiguous:
+                return result
     if not tvdb or not tvdbclient.available():
         return Result(None, tuple(notes))
-    for tvdb_id in _tvdb_candidates(title, year, want, notes):
-        for order in tvdbclient.SEASON_TYPES:
-            show = tvdb_show(tvdb_id, order)
-            if show is None:
-                break
-            if fits(show.seasons, on_disk) \
-                    and _runtime_fits(show, on_disk) is not False:
-                notes.append("    %s fits in its %s"
-                             % (_says(show), ORDER_NAMES.get(show.order,
-                                                             show.order)))
+    tried: set = set()
+    for one, dated, want in asked:
+        for tvdb_id in _tvdb_candidates(one, dated, want, notes):
+            if tvdb_id in tried:
+                continue
+            tried.add(tvdb_id)
+            show = _tvdb_in_an_order(tvdb_id, on_disk, notes)
+            if show is not None:
                 return Result(show, tuple(notes))
-        notes.append("    TheTVDB %s - fits none of its orders" % tvdb_id)
     return Result(None, tuple(notes))
+
+
+def _tvdb_in_an_order(tvdb_id: str, on_disk: OnDisk,
+                      notes: list) -> Show | None:
+    """TheTVDB's show in the first of its orders the disk fits, or None."""
+    for order in tvdbclient.SEASON_TYPES:
+        show = tvdb_show(tvdb_id, order)
+        if show is None:
+            break
+        if fits(show.seasons, on_disk) \
+                and _runtime_fits(show, on_disk) is not False:
+            notes.append("    %s fits in its %s"
+                         % (_says(show), ORDER_NAMES.get(show.order,
+                                                         show.order)))
+            return show
+    notes.append("    TheTVDB %s - fits none of its orders" % tvdb_id)
+    return None
 
 
 def by_tag(provider: str, number: str, on_disk: OnDisk | None = None) -> Show | None:

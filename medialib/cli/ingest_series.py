@@ -29,6 +29,7 @@ from medialib.lib import (
     episodes,
     languages,
     plexnames,
+    releaseyear,
     safety,
     seriesfolders,
     seriesidentify,
@@ -175,7 +176,9 @@ def spec(program: str) -> clioptions.Spec:
 def show_title_of(name: str) -> tuple[str, str]:
     """(title, year) a release's file or folder name gives its show: what
     stands before the episode or season token, the year it writes, or the
-    first release word - with dots and underscores read as spaces."""
+    first release word - with dots and underscores read as spaces. A number
+    that cannot be a release year (:func:`releaseyear.plausible`) is read as
+    the end of the title instead."""
     stem = name
     if "." in name and enums.lower_extension_of(name) in (
             "mkv", *enums.SOURCE_VIDEO_EXTENSIONS):
@@ -193,8 +196,14 @@ def show_title_of(name: str) -> tuple[str, str]:
     year = ""
     years = list(_YEAR_WORD.finditer(head))
     if years and years[-1].start() > 0:
-        year = years[-1].group(1)
-        head = head[:years[-1].start()]
+        last = years[-1]
+        if releaseyear.plausible(last.group(1)):
+            year = last.group(1)
+            head = head[:last.start()]
+        else:
+            # A year no work can have is the end of the title: "Show 2099".
+            head = head[:last.start()] + " " + last.group(1) \
+                + head[last.end():]
     title = " ".join(head.replace(" - ", " ").split()).strip(" -.[(")
     return title, year
 

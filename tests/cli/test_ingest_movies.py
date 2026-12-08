@@ -68,6 +68,9 @@ class TestRename:
     def test_a_trailing_year_is_parenthesised(self, raw, expected):
         assert layoutphase.rename(raw) == expected
 
+    def test_a_number_no_film_can_be_dated_stays_in_the_title(self):
+        assert layoutphase.rename("Some.Movie.2099") == "Some Movie 2099"
+
     def test_an_already_parenthesised_year_is_left_alone(self):
         """The pattern is four digits, so the last four characters of an
         already-wrapped year are "999)" and match nothing."""

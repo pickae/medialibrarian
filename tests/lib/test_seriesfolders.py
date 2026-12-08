@@ -22,6 +22,8 @@ class TestTheName:
          "[tvdbid-77]"),
         ("Moss.Harbour.2005", "Moss Harbour", "2005", ""),
         ("Moss Harbour", "Moss Harbour", "", ""),
+        ("Moss Harbour (2099)", "Moss Harbour 2099", "", ""),
+        ("Moss.Harbour.2099", "Moss Harbour 2099", "", ""),
     ])
     def test_title_year_and_tag(self, name, title, year, tag):
         read = seriesfolders.read_series_folder(name)

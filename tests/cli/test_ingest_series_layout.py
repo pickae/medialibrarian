@@ -31,6 +31,8 @@ class TestReadingARelease:
         ("Moss.Harbour.S01E02.1080p.WEB.mkv", "Moss Harbour", ""),
         ("Moss Harbour (2005) - S01E02 - The Tide.mkv", "Moss Harbour", "2005"),
         ("Moss.Harbour.2005.S02.1080p.BluRay-GRP", "Moss Harbour", "2005"),
+        ("Moss.Harbour.2099.S01.2160p.WEB-DL", "Moss Harbour 2099", ""),
+        ("Moss Harbour (2099) - S01E02.mkv", "Moss Harbour 2099", ""),
     ])
     def test_the_show_is_what_stands_before_the_token(self, name, title, year):
         assert rules.show_title_of(name) == (title, year)
@@ -49,6 +51,12 @@ class TestShowsAndSeasons:
         assert _files(tmp_path) == [
             "Moss Harbour/Season 01/Moss.Harbour.S01E01.mkv",
             "Moss Harbour/Season 02/Moss.Harbour.S02E01.mkv"]
+
+    def test_a_number_no_show_can_be_dated_stays_in_its_name(self, tmp_path):
+        _touch(tmp_path, "Moss.Harbour.2099.S01.2160p/Moss.Harbour.2099.S01E01.mkv")
+        rules.season_packs_into_shows(str(tmp_path), SkipLog())
+        assert _files(tmp_path) == [
+            "Moss Harbour 2099/Season 01/Moss.Harbour.2099.S01E01.mkv"]
 
     def test_season_folders_are_named_and_merged(self, tmp_path):
         show = tmp_path / "Moss Harbour"

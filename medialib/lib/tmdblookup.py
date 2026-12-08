@@ -22,6 +22,7 @@ from medialib.lib import (
     filmfolders,
     modelmeter,
     plexnames,
+    releaseyear,
     safety,
     titlematch,
     tmdbidentify,
@@ -148,6 +149,9 @@ def _lookup_folder_catalogue(
     meter_file: str,
 ) -> _CatalogueLookup:
     """Ask TMDb/IMDb (with optional AI year recovery) to identify ``folder``."""
+    # "The Movie (2099)" is the undated "The Movie 2099": no film has that
+    # year, so it is the end of the title and the catalogue dates the film.
+    title, year = releaseyear.as_read(title, year)
     # "The Movie(1999)" is asked about as "The Movie" of 1999. What the folder
     # said is put back if nothing answers, so a title that really does end that
     # way is left exactly as it was.
