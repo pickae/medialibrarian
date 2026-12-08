@@ -43,6 +43,7 @@ import subprocess
 import tempfile
 import urllib.parse
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 from medialib.lib import (
     formatting,
@@ -474,11 +475,15 @@ def _pick(items: list[dict], output_name: str, dest_base: str,
           download: Download,
           prepare: Callable[[str, str], str],
           require_look: bool,
-          found_meta: dict[str, str] | None = None) -> str:
+          found_meta: dict[str, str] | None = None,
+          fetched: list[tuple[str, dict]] | None = None) -> str:
     """The one of the images ``items`` a model found that ``lookers`` take
     as ``output_name``'s cover, saved beside ``dest_base`` with its own
-    extension, or "" (see :func:`_look` for ``require_look``)."""
-    found = _downloaded(items, dest_base, download)
+    extension, or "" (see :func:`_look` for ``require_look``). ``fetched``
+    is what :func:`_downloaded` gave for them already, where it ran
+    beforehand."""
+    found = fetched if fetched is not None \
+        else _downloaded(items, dest_base, download)
     if not found:
         _log("    No cover found by the model either")
         return ""
@@ -774,22 +779,29 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
         if not answer:
             continue
         show_items, by_number = series_candidates(answer, len(batch))
+        # Every episode's candidates downloaded first, a few at once: the
+        # same site serves most of them, and a slow one would otherwise be
+        # waited for one image after another.
+        wanted: dict[int, tuple[list[dict], str]] = {
+            number: (items, os.path.join(dest_dir, "model%d" % (start + number)))
+            for number, items in by_number.items()}
+        if asking_show and show_items:
+            wanted[0] = (show_items, os.path.join(dest_dir, "show-model"))
+        fetched = _downloaded_at_once(wanted, download)
         if asking_show and show_items:
             _source, subject, _tags = batch[0]
-            show = _pick(show_items, "the show's artwork",
-                         os.path.join(dest_dir, "show-model"), subject,
-                         lookers=lookers, meter_file=meter_file,
+            show = _pick(show_items, "the show's artwork", wanted[0][1],
+                         subject, lookers=lookers, meter_file=meter_file,
                          download=download, prepare=prepare,
-                         require_look=True)
+                         require_look=True, fetched=fetched[0])
         for number, items in sorted(by_number.items()):
             source, subject, _tags = batch[number - 1]
             stem = os.path.splitext(os.path.basename(source))[0]
             _log("    %s:" % stem)
-            image = _pick(items, stem,
-                          os.path.join(dest_dir, "model%d" % (start + number)),
+            image = _pick(items, stem, wanted[number][1],
                           subject, lookers=lookers, meter_file=meter_file,
                           download=download, prepare=prepare,
-                          require_look=True)
+                          require_look=True, fetched=fetched[number])
             if image:
                 images[source] = image
     return images, show
@@ -807,6 +819,18 @@ def _downloaded(items: list[dict], dest_base: str,
         if download(item["url"], raw):
             found.append((raw, item))
     return found
+
+
+def _downloaded_at_once(wanted: dict[int, tuple[list[dict], str]],
+                        download: Download) -> dict[int, list[tuple[str, dict]]]:
+    """:func:`_downloaded` for each of ``wanted`` - its items and where they
+    go - by its key, with up to :data:`onlinecover.DOWNLOADS_AT_ONCE` images
+    downloading at a time over all of them: one worker each, which downloads
+    its items one after another."""
+    with ThreadPoolExecutor(max_workers=onlinecover.DOWNLOADS_AT_ONCE) as pool:
+        futures = {key: pool.submit(_downloaded, items, dest_base, download)
+                   for key, (items, dest_base) in wanted.items()}
+        return {key: future.result() for key, future in futures.items()}
 
 
 def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,

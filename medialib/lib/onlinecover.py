@@ -148,10 +148,21 @@ SHORT_TITLE_WORDS = 3
 # An image smaller than this is a site's "no image" placeholder.
 MIN_IMAGE_BYTES = 2000
 
+# The most images downloaded at once, from one site or several: a series'
+# episodes are mostly found on one site, which may send each slowly.
+DOWNLOADS_AT_ONCE = 4
+
+# A download is given up when under STALL_BYTES a second arrive for
+# STALL_SECONDS, and in any case after DOWNLOAD_SECONDS: some sites send a
+# 1.5 MB cover at 25 KB/s, a minute for one image.
+STALL_BYTES = 1000
+STALL_SECONDS = 30
+DOWNLOAD_SECONDS = 300
+
 # Said on every request, so a site can see what is asking. Honest on purpose:
 # a site that refuses it is a site that is not asked.
 USER_AGENT = ("medialibrarian/0 (a personal media library's cover lookup; "
-              "one request at a time)")
+              "at most %d requests at a time)" % DOWNLOADS_AT_ONCE)
 
 _log = runlog.log
 
@@ -825,10 +836,17 @@ def image_kind(path: str) -> str:
 
 
 def curl_download(url: str, dest: str) -> bool:
-    """The image at ``url`` into ``dest``; True when an image arrived."""
+    """The image at ``url`` into ``dest``; True when an image arrived.
+
+    Given up once it has stalled - under :data:`STALL_BYTES` a second for
+    :data:`STALL_SECONDS` - rather than after a fixed time: a large cover
+    from a slow site still arrives, a dead address is left soon."""
     try:
         done = subprocess.run(
-            ["curl", "-fsSL", "--max-time", "60", "-A", USER_AGENT,
+            ["curl", "-fsSL", "--connect-timeout", str(STALL_SECONDS),
+             "--speed-limit", str(STALL_BYTES),
+             "--speed-time", str(STALL_SECONDS),
+             "--max-time", str(DOWNLOAD_SECONDS), "-A", USER_AGENT,
              "-o", dest, url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)

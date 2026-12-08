@@ -8,6 +8,7 @@ hands the search its own fetch and download.
 
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -652,3 +653,22 @@ def test_image_kind_refuses_a_page_and_a_placeholder(tmp_path):
     assert onlinecover.image_kind(_touch(tmp_path / "b", PNG)) == "png"
     assert onlinecover.image_kind(_touch(tmp_path / "c", b"<html>" * 1000)) == ""
     assert onlinecover.image_kind(_touch(tmp_path / "d", b"\xff\xd8\xff")) == ""
+
+
+def test_a_download_is_given_up_when_it_stalls_not_after_a_minute(
+        tmp_path, monkeypatch):
+    seen = []
+
+    def run(argv, **_kwargs):
+        seen.append(argv)
+        with open(argv[argv.index("-o") + 1], "wb") as handle:
+            handle.write(b"\xff\xd8\xff" + b"\0" * 4000)
+        return subprocess.CompletedProcess(argv, 0)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert onlinecover.curl_download("https://e.test/c.jpg",
+                                     str(tmp_path / "c"))
+    argv = seen[0]
+    # Slow is fine while it keeps arriving; stalled is given up.
+    assert argv[argv.index("--speed-limit") + 1] == str(onlinecover.STALL_BYTES)
+    assert argv[argv.index("--speed-time") + 1] == str(onlinecover.STALL_SECONDS)
+    assert int(argv[argv.index("--max-time") + 1]) > 60
