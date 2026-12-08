@@ -139,8 +139,9 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
   `pipx inject beets python3-discogs-client` for a pipx-installed beets),
   for Discogs as a second source with the `discogsToken` setting.
 - `ingest-music` needs sacd-ripper's `sacd_extract` only for a download that
-  holds an SACD image (`.iso`); an audio CD image (`.bin` or `.img` and its
-  `.cue`) needs nothing beyond ffmpeg (see
+  holds an SACD image, MakeMKV's `makemkvcon` only for a Blu-ray, and Python
+  Audio Tools' `dvda2track` only for a PCM DVD-Audio disc; an audio CD image
+  and an MLP DVD-Audio disc need nothing beyond ffmpeg (see
   [`ingest-music`](docs/commands/ingest-music.md#disc-images)).
 - `ingest-movies` needs MakeMKV's `makemkvcon` only for a folder that holds
   a disc to rip (an `.iso`, or a `VIDEO_TS` or `BDMV` folder); MakeMKV is not in any distribution (see

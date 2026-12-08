@@ -36,6 +36,7 @@ __all__ = [
     "byte_order",
     "layout",
     "audio_cue",
+    "cue_of_starts",
 ]
 
 # A raw sector's size, audio or data; and a cue sheet's frames, which are
@@ -264,4 +265,23 @@ def audio_cue(sheet: CueSheet, found: Layout, audio_name: str) -> str:
         lines += ["    " + line for line in track.lines]
         lines += ["    INDEX %02d %s" % (index, _clock(frame))
                   for index, frame in sorted(track.indexes.items())]
+    return "\n".join(lines) + "\n"
+
+
+def cue_of_starts(audio_name: str, starts: list[float],
+                  titles: list[str] | None = None,
+                  header: list[str] | None = None) -> str:
+    """A cue sheet for one audio file named ``audio_name`` whose tracks start
+    at ``starts`` seconds - a disc's chapters - each titled from ``titles``
+    where it says something; ``header`` the album's lines."""
+    quoted = audio_name.replace('"', "'")
+    lines = list(header or []) + ['FILE "%s" WAVE' % quoted]
+    for number, start in enumerate(starts, 1):
+        lines.append("  TRACK %02d AUDIO" % number)
+        title = (titles[number - 1] if titles and number <= len(titles)
+                 else "").replace('"', "'").strip()
+        if title:
+            lines.append('    TITLE "%s"' % title)
+        frame = int(round(max(start, 0) * FRAMES_PER_SECOND))
+        lines.append("    INDEX 01 %s" % _clock(frame))
     return "\n".join(lines) + "\n"

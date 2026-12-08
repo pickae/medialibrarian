@@ -148,10 +148,12 @@ class TestFinding:
 
     def test_another_iso_is_left_and_said(self, tmp_path):
         (tmp_path / "Album").mkdir()
-        (tmp_path / "Album" / "dvd-audio.iso").write_bytes(b"\0" * 4096)
+        from tests.lib.test_isofiles import image
+        image(tmp_path / "Album" / "concert.iso",
+              {"VIDEO_TS/VTS_01_1.VOB": b"\0" * 4096})
         found = musicdiscs.find(str(tmp_path))
         assert not found
-        assert found.left[0][0] == os.path.join("Album", "dvd-audio.iso")
+        assert found.left[0][0] == os.path.join("Album", "concert.iso")
 
     def test_a_refused_folder_s_discs_are_not_found(self, tmp_path):
         _cd(tmp_path / "Album")
@@ -161,7 +163,17 @@ class TestFinding:
         _cd(tmp_path / "Album")
         _sacd(tmp_path / "Other" / "x.iso")
         assert musicdiscs.disc_folders(str(tmp_path)) == {"Album", "Other"}
-        assert musicdiscs.has_sacd(str(tmp_path))
+        assert musicdiscs.tools_needed(musicdiscs.find(str(tmp_path))) == [
+            musicdiscs.SACD_TOOL]
+
+    def test_an_sacd_s_rerun_finds_its_tracks_where_they_went(self,
+                                                             tmp_path):
+        """Its own tracks beside it do not make the folder another album's,
+        so the rerun looks where the first run ripped to."""
+        _sacd(tmp_path / "Album" / "Quiet Harbour.iso")
+        (tmp_path / "Album" / "01 - First Light.dsf").write_bytes(b"")
+        found = musicdiscs.find(str(tmp_path))
+        assert found.sacds[0].folder == "Album"
 
 
 class TestTheCopy:
@@ -226,7 +238,8 @@ class TestRipping:
     def test_images_left_are_counted(self, tmp_path):
         root = tmp_path / "dl"
         (root / "Album").mkdir(parents=True)
-        (root / "Album" / "x.iso").write_bytes(b"\0" * 4096)
+        from tests.lib.test_isofiles import image
+        image(root / "Album" / "x.iso", {"VIDEO_TS/VTS_01_1.VOB": b"\0"})
         state = _state(root)
         musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
         assert state.counters.values == {"discsLeftOut": 1}
@@ -294,3 +307,261 @@ class TestTheEncoderTakesDsd:
         assert im._is_lossless_source("01 - First Light.dsf")
         assert im._is_lossless_source("01 - First Light.DFF")
         assert not im._is_lossless_source("disc.bin")
+
+
+# --- DVD-Audio and Blu-ray ------------------------------------------------------
+
+def _aob_folder(folder, sets=((1, 1),)):
+    """A DVD-Audio disc folder: AUDIO_TS with the title sets' audio
+    objects, each set's parts numbered from 1."""
+    audio_ts = folder / "AUDIO_TS"
+    audio_ts.mkdir(parents=True)
+    (audio_ts / "AUDIO_TS.IFO").write_bytes(b"DVDAUDIO-AMG")
+    for number, parts in sets:
+        for part in range(1, parts + 1):
+            (audio_ts / ("ATS_%02d_%d.AOB" % (number, part))).write_bytes(
+                b"set%d part%d;" % (number, part))
+    return folder
+
+
+def _bd_folder(folder):
+    (folder / "BDMV" / "STREAM").mkdir(parents=True)
+    (folder / "BDMV" / "index.bdmv").write_bytes(b"INDX0200")
+    (folder / "CERTIFICATE").mkdir()
+    return folder
+
+
+class TestFindingOtherDiscs:
+    def test_a_dvd_audio_folder_is_found_and_its_structure_held(self,
+                                                               tmp_path):
+        _aob_folder(tmp_path / "Quiet Harbour")
+        found = musicdiscs.find(str(tmp_path))
+        disc = found.others[0]
+        assert (disc.kind, disc.path, disc.folder, disc.rip) == (
+            "dvd-audio", "Quiet Harbour", True,
+            os.path.join("Quiet Harbour", "Quiet Harbour.flac"))
+        assert found.held == {os.path.join("Quiet Harbour", "AUDIO_TS")}
+
+    def test_a_bluray_folder_is_found_and_its_structure_held(self, tmp_path):
+        _bd_folder(tmp_path / "Quiet Harbour")
+        found = musicdiscs.find(str(tmp_path))
+        assert [disc.kind for disc in found.others] == ["bluray"]
+        assert found.held == {os.path.join("Quiet Harbour", "BDMV"),
+                              os.path.join("Quiet Harbour", "CERTIFICATE")}
+        assert musicdiscs.tools_needed(found) == [ingest_discs.TOOL]
+
+    def test_a_dvd_audio_image_is_told_by_its_audio_ts(self, tmp_path):
+        from tests.lib.test_isofiles import image
+        (tmp_path / "Album").mkdir()
+        image(tmp_path / "Album" / "Quiet Harbour.iso",
+              {"AUDIO_TS/ATS_01_1.AOB": b"\0" * 4096})
+        found = musicdiscs.find(str(tmp_path))
+        disc = found.others[0]
+        assert (disc.kind, disc.folder, disc.rip, disc.tracks) == (
+            "dvd-audio", False, os.path.join("Album", "Quiet Harbour.flac"),
+            "Album")
+        assert musicdiscs.tools_needed(found) == []
+        assert "--exclude=/Album/Quiet Harbour.iso" in \
+            musicdiscs.copy_excludes(found)
+
+    def test_a_dvd_video_image_is_left(self, tmp_path):
+        from tests.lib.test_isofiles import image
+        (tmp_path / "Album").mkdir()
+        image(tmp_path / "Album" / "Concert.iso",
+              {"VIDEO_TS/VTS_01_1.VOB": b"\0" * 4096})
+        found = musicdiscs.find(str(tmp_path))
+        assert not found
+        assert "DVD-Video" in found.left[0][1]
+
+    def test_an_image_without_iso_9660_is_taken_for_a_bluray(self, tmp_path):
+        (tmp_path / "Album").mkdir()
+        (tmp_path / "Album" / "Quiet Harbour.iso").write_bytes(b"\0" * 65536)
+        found = musicdiscs.find(str(tmp_path))
+        assert [disc.kind for disc in found.others] == ["bluray"]
+
+    def test_the_folder_of_a_disc_folder_is_refused_when_kept(self,
+                                                             tmp_path):
+        _bd_folder(tmp_path / "Quiet Harbour")
+        assert musicdiscs.disc_folders(str(tmp_path)) == {"Quiet Harbour"}
+
+
+class TestTheBestStream:
+    def test_stereo_lossless_is_chosen_over_more_channels(self):
+        streams = [
+            {"index": 1, "codec_name": "truehd", "channels": 6,
+             "sample_rate": "96000"},
+            {"index": 2, "codec_name": "pcm_s24le", "channels": 2,
+             "sample_rate": "96000"},
+            {"index": 3, "codec_name": "ac3", "channels": 2,
+             "sample_rate": "48000"}]
+        assert musicdiscs.best_stream(streams)["index"] == 2
+
+    def test_the_higher_rate_wins_among_stereo(self):
+        streams = [
+            {"index": 1, "codec_name": "flac", "channels": 2,
+             "sample_rate": "48000"},
+            {"index": 2, "codec_name": "pcm_s24le", "channels": 2,
+             "sample_rate": "192000"}]
+        assert musicdiscs.best_stream(streams)["index"] == 2
+
+    def test_dts_is_lossless_only_as_master_audio(self):
+        core = {"index": 1, "codec_name": "dts", "profile": "DTS",
+                "channels": 6}
+        master = dict(core, index=2, profile="DTS-HD MA")
+        assert musicdiscs.best_stream([core]) is None
+        assert musicdiscs.best_stream([core, master])["index"] == 2
+
+
+def _pcm_streams(path, extra=()):
+    return [{"index": 0, "codec_name": "pcm_dvd", "channels": 2,
+             "sample_rate": "96000"}]
+
+
+class TestRippingDvdAudio:
+    def test_the_best_mlp_title_set_is_joined_and_decoded(self, tmp_path,
+                                                         monkeypatch):
+        root = tmp_path / "dl"
+        _aob_folder(root / "Quiet Harbour", sets=((1, 1), (2, 2)))
+        found = musicdiscs.find(str(root))
+
+        def streams(path, extra=()):
+            channels = 6 if os.path.basename(path).startswith("ATS_01") else 2
+            return [{"index": 0, "codec_name": "mlp", "channels": channels,
+                     "sample_rate": "96000"}]
+
+        decoded = []
+
+        def to_flac(state, source, stream, made, label, fmt=()):
+            with open(source, "rb") as handle:
+                decoded.append(handle.read())
+            with open(made, "wb") as handle:
+                handle.write(b"fLaC")
+            return True
+
+        monkeypatch.setattr(musicdiscs, "_streams", streams)
+        monkeypatch.setattr(musicdiscs, "_to_flac", to_flac)
+        state = _state(root)
+        musicdiscs.rip(state, found, lambda rel: False)
+        assert state.counters.values == {"discsRipped": 1}
+        assert decoded == [b"set2 part1;set2 part2;"]
+        assert (root / "Quiet Harbour" / "Quiet Harbour.flac").exists()
+
+    def test_a_pcm_disc_without_dvda2track_is_left_for_the_next_run(
+            self, tmp_path, monkeypatch):
+        root = tmp_path / "dl"
+        _aob_folder(root / "Quiet Harbour")
+        monkeypatch.setattr(musicdiscs, "_streams", _pcm_streams)
+        monkeypatch.setattr(musicdiscs.shutil, "which", lambda name: None)
+        state = _state(root)
+        musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
+        assert state.counters.values == {"discsFailed": 1}
+        assert any("dvda2track" in line for line in state.counters.lines)
+
+    def test_a_pcm_disc_is_ripped_a_track_a_file_by_dvda2track(
+            self, tmp_path, monkeypatch):
+        root = tmp_path / "dl"
+        _aob_folder(root / "Quiet Harbour")
+        monkeypatch.setattr(musicdiscs, "_streams", _pcm_streams)
+        monkeypatch.setattr(musicdiscs.shutil, "which",
+                            lambda name: "/usr/bin/dvda2track")
+        seen = []
+
+        def run(argv, **kwargs):
+            seen.append(argv)
+            out = argv[argv.index("-d") + 1]
+            os.makedirs(out)
+            for name in ("01 - First Light.flac", "02 - Low Tide.flac"):
+                with open(os.path.join(out, name), "wb") as handle:
+                    handle.write(b"fLaC")
+            return SimpleNamespace(failure="")
+
+        monkeypatch.setattr(musicdiscs.toolcapture, "run", run)
+        state = _state(root)
+        musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
+        assert state.counters.values == {"discsRipped": 1}
+        assert seen[0][1:3] == ["-A", str(root / "Quiet Harbour" /
+                                          "AUDIO_TS")]
+        assert "--no-musicbrainz" in seen[0]
+        assert sorted(name for name in os.listdir(root / "Quiet Harbour")
+                      if name.endswith(".flac")) == [
+            "01 - First Light.flac", "02 - Low Tide.flac"]
+        # The rerun finds them.
+        again = _state(root)
+        musicdiscs.rip(again, musicdiscs.find(str(root)), lambda rel: False)
+        assert again.counters.values == {"discsUpToDate": 1}
+
+
+class TestRippingBluray:
+    def test_a_dvd_video_read_off_a_bluray_s_place_is_left(self, tmp_path,
+                                                          monkeypatch):
+        root = tmp_path / "dl"
+        _bd_folder(root / "Quiet Harbour")
+        monkeypatch.setattr(ingest_discs, "read_disc", lambda source:
+                            discimages.Disc(kind="dvd", titles=[
+                                discimages.Title(0, seconds=600)]))
+        state = _state(root)
+        musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
+        assert state.counters.values == {"discsLeftOut": 1}
+
+
+CHAPTERS = """;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=31000
+title=First Light
+[CHAPTER]
+TIMEBASE=1/1000
+START=31000
+END=62000
+title=Low Tide
+"""
+
+
+@pytest.mark.media
+@pytest.mark.skipif(shutil.which("ffmpeg") is None
+                    or shutil.which("ffprobe") is None,
+                    reason="the rip needs a real ffmpeg and ffprobe")
+class TestTheRealBlurayRip:
+    def test_the_stereo_stream_and_the_chapters_are_kept(self, tmp_path,
+                                                         monkeypatch):
+        root = tmp_path / "dl"
+        _bd_folder(root / "Quiet Harbour")
+        title = tmp_path / "title.mkv"
+        chapters = tmp_path / "chapters.txt"
+        chapters.write_text(CHAPTERS)
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error",
+             "-f", "lavfi", "-i", "sine=frequency=330:duration=62:"
+                                  "sample_rate=48000",
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=62:"
+                                  "sample_rate=96000",
+             "-i", str(chapters),
+             "-filter_complex", "[0:a]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0"
+                                "|c5=c0[six];[1:a]pan=stereo|c0=c0|c1=c0[two]",
+             "-map", "[six]", "-map", "[two]", "-map_chapters", "2",
+             "-c:a:0", "flac", "-c:a:1", "pcm_s24le", str(title)],
+            check=True, stdin=subprocess.DEVNULL)
+        monkeypatch.setattr(ingest_discs, "read_disc", lambda source:
+                            discimages.Disc(kind="bluray", titles=[
+                                discimages.Title(0, seconds=62, size=1 << 20)]))
+
+        def rip_title(source, item, into):
+            os.makedirs(into, exist_ok=True)
+            made = os.path.join(into, "title_t00.mkv")
+            shutil.copy(title, made)
+            return made
+
+        monkeypatch.setattr(ingest_discs, "rip_title", rip_title)
+        state = _state(root)
+        musicdiscs.rip(state, musicdiscs.find(str(root)), lambda rel: False)
+        assert state.counters.values == {"discsRipped": 1}
+        rip = root / "Quiet Harbour" / "Quiet Harbour.flac"
+        probe = subprocess.run(
+            ["ffprobe", "-v", "quiet", "-show_entries",
+             "stream=sample_rate,channels", "-of", "csv=p=0", str(rip)],
+            check=True, capture_output=True, text=True).stdout.strip()
+        assert probe == "96000,2"
+        cue = (root / "Quiet Harbour" / "Quiet Harbour.cue").read_text()
+        assert 'FILE "Quiet Harbour.flac" WAVE' in cue
+        assert 'TITLE "Low Tide"' in cue and "INDEX 01 00:31:00" in cue

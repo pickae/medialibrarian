@@ -52,7 +52,9 @@ Dependencies:
     ffmpeg, mkvtoolnix, ImageMagick, rsync, fdupes and beets (unless -o).
     Optional: flock (numbers the progress lines), flac (beets' check of the
     ingested files for damage), python3-discogs-client (Discogs as a
-    second source, with the discogsToken setting) and sacd_extract (an
-    SACD's .iso, ripped like an audio CD's .bin or .img and its .cue).
+    second source, with the discogsToken setting), and for the discs a
+    download may hold beside an audio CD's image (.bin or .img and its .cue):
+    sacd_extract (an SACD), makemkvcon (a Blu-ray) and dvda2track (a PCM
+    DVD-Audio disc; an MLP one needs only ffmpeg).
 
 Nothing was changed.

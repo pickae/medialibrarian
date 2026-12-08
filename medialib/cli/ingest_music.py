@@ -110,8 +110,10 @@ Dependencies:
     ffmpeg, mkvtoolnix, ImageMagick, rsync, fdupes and beets (unless -o).
     Optional: flock (numbers the progress lines), flac (beets' check of the
     ingested files for damage), python3-discogs-client (Discogs as a
-    second source, with the discogsToken setting) and sacd_extract (an
-    SACD's .iso, ripped like an audio CD's .bin or .img and its .cue)."""
+    second source, with the discogsToken setting), and for the discs a
+    download may hold beside an audio CD's image (.bin or .img and its .cue):
+    sacd_extract (an SACD), makemkvcon (a Blu-ray) and dvda2track (a PCM
+    DVD-Audio disc; an MLP one needs only ffmpeg)."""
 
 # The lossless sources the encoder takes: the lossless containers, and the
 # DSF and DSDIFF files an SACD is ripped into. DSD is one bit at megahertz
@@ -1557,10 +1559,11 @@ def _settle_and_ingest(program: str, script_dir: str, download_dir: str,
              "mkvmerge", "mkvpropedit", "mkvextract"]
     if offline:
         tools.remove("beet")
-    # An SACD's image is ripped with sacd_extract, needed only where there
-    # is one; a CD's needs ffmpeg alone.
-    if musicdiscs.has_sacd(download_dir):
-        tools.append(musicdiscs.SACD_TOOL)
+    # An SACD's image is ripped with sacd_extract and a Blu-ray with
+    # makemkvcon, each needed only where there is one; a CD's needs ffmpeg
+    # alone, and a DVD-Audio's ffmpeg or, for a PCM disc, dvda2track, which
+    # is asked for when one is met.
+    tools += musicdiscs.tools_needed(musicdiscs.find(download_dir))
     if tooldeps.require_tools(program, tools):
         return 1
     runlog.warn_uncounted_progress()
@@ -1662,6 +1665,10 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
     # The CD and SACD images, whose rips the encode takes like any other
     # lossless track of the download.
     state.discs = musicdiscs.find(download_dir, state.refused)
+    # A disc folder's own structure - its AUDIO_TS, BDMV and the folders
+    # beside them - is the disc's, ripped as a whole: no other phase takes
+    # its files, the way a refused folder's are not taken.
+    state.refused = state.refused | state.discs.held
 
     # What the library already holds, and under what names, read out of the flacs
     # themselves. Only where there is something lossless to ingest, because it
