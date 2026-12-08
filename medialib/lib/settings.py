@@ -642,7 +642,8 @@ SETTINGS: tuple[Setting, ...] = (
             "with a smaller context window (docs/models.md, Batching)",
             ("ingest-movies", "ingest-series")),
     Setting("llmJobs", "How many requests are sent to the model at once, "
-            "over the whole run. Whether the model is local is read off "
+            "over the whole run, a subagent (`llmSubagents`) counting as one. "
+            "Whether the model is local is read off "
             "`llmUrl`: localhost, a private or Tailscale address, or a "
             "name on the LAN", _AI_CHAPTERS,
             "2 for a local model; no limit for a hosted one"),
@@ -650,7 +651,9 @@ SETTINGS: tuple[Setting, ...] = (
             "runs at once for one request at no cost worth counting - a local "
             "model's spare lanes. A task whose request lists items that can be "
             "looked up apart (a series' episodes) tells the model it may share "
-            "them out among that many (docs/models.md, Subagents)", _AI_CHAPTERS,
+            "them out among that many (docs/models.md, Subagents). Each subagent "
+            "holds one of `llmJobs` while the request runs, so with fewer free "
+            "the model is told of fewer", _AI_CHAPTERS,
             "none: the model is not told of subagents"),
     Setting("llmRequestSeconds", "How long, in seconds, one request to a "
             "language model may take - a local model reading a long transcript "

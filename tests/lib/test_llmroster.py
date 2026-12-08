@@ -156,6 +156,7 @@ model = "q"
 harness = "opencode"
 harness_model = "local/q"
 subagents = 4
+jobs = 8
 traits = { reasoning = true }
 
 [models.harnessed-alone]

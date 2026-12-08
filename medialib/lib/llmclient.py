@@ -240,6 +240,28 @@ class _RunSlot:
         self.paths = [os.path.join(directory, "%s.%d" % (key, slot))
                       for slot in range(count)]
         self.handle: typing.TextIO | None = None
+        self.more: list[typing.TextIO] = []
+
+    def take_more(self, count: int) -> int:
+        """As many as ``count`` slots more, of those free right now, held
+        until this one is given back; how many it got. Never waited for."""
+        import fcntl
+        for path in self.paths:
+            if len(self.more) >= count:
+                break
+            handle = open(path, "a")  # noqa: SIM115 - held past this call
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                continue
+            self.more.append(handle)
+        return len(self.more)
+
+    def give_back_more(self) -> None:
+        for handle in self.more:
+            handle.close()
+        self.more = []
 
     def __enter__(self) -> _RunSlot:
         import fcntl
@@ -259,6 +281,7 @@ class _RunSlot:
             time.sleep(_SLOT_POLL if left is None else min(_SLOT_POLL, left))
 
     def __exit__(self, *_exc) -> None:
+        self.give_back_more()
         if self.handle is not None:
             self.handle.close()
             self.handle = None
@@ -357,6 +380,42 @@ class Llm:
             return _RunSlot(directory, key, self.jobs)
         return _semaphore(self._slots) if self._slots else contextlib.nullcontext()
 
+    @contextlib.contextmanager
+    def _slots_for(self, subagents: int) -> Iterator[int]:
+        """A request slot (:meth:`_slot`), and one more for each of as many as
+        ``subagents`` the request may start - each subagent is a request to
+        the same server - of the slots free right now and within this step's
+        share of :attr:`jobs` (:func:`runcontext.sharers`); how many subagents
+        that leaves it, 0 where fewer than two (one is not worth telling of).
+        A model without a limit gets them all."""
+        with self._slot() as held:
+            if subagents < 2 or self.jobs <= 0:
+                yield subagents if subagents >= 2 else 0
+                return
+            share = max(1, self.jobs // runcontext.sharers())
+            wanted = min(subagents, share - 1)
+            got = 0
+            if isinstance(held, _RunSlot):
+                got = held.take_more(wanted) if wanted >= 2 else 0
+                if got < 2:
+                    held.give_back_more()
+                    got = 0
+                yield got
+                return
+            slots = self._slots
+            try:
+                while slots is not None and got < wanted \
+                        and slots.acquire(blocking=False):
+                    got += 1
+                if got < 2:
+                    for _ in range(got):
+                        slots.release()  # type: ignore[union-attr]
+                    got = 0
+                yield got
+            finally:
+                for _ in range(got):
+                    slots.release()  # type: ignore[union-attr]
+
     def describe(self) -> str:
         """The model as a run reports it: which, and where, and how hard it
         thinks when that was raised."""
@@ -415,20 +474,23 @@ class Llm:
         """How many requests one step sends this model at once: its
         :attr:`jobs` (the ``llmJobs`` setting, what the user found their
         server does best, or the shipped default), or :data:`HOSTED_LANES`
-        where it sets no limit. One for a request through a harness that is
-        told of subagents (:meth:`sharing`): they are what fills the lanes.
+        where it sets no limit. For a request through a harness that is told
+        of subagents (:meth:`sharing`), each request counts as one lane and
+        one per subagent, so fewer of them go: they are what fills the lanes.
 
         Divided by how many run this step side by side already - the files a
         run works on in worker processes at once, the threads of an
         :func:`at_once` this one was started from (:func:`runcontext.sharers`)
         - so they share the lanes out rather than each asking for all of them
-        and queueing. Every request still holds one of the run's slots, so
-        the server is never asked more than :attr:`jobs` at once whatever
-        this says."""
-        if self.harness and self.shared[0]:
-            return 1
+        and queueing. Every request still holds one of the run's slots, and
+        one more for each subagent it is told of (:meth:`_slots_for`), so the
+        server is never asked more than :attr:`jobs` at once whatever this
+        says."""
         lanes = self.jobs if self.jobs > 0 else HOSTED_LANES
-        return max(1, lanes // runcontext.sharers())
+        lanes = max(1, lanes // runcontext.sharers())
+        if self.harness and self.shared[0]:
+            return max(1, lanes // (1 + self.shared[0]))
+        return lanes
 
     def sharing(self, most: int, parts: str) -> Llm:
         """This model told, on a request through a harness, that it may share
@@ -599,11 +661,13 @@ class Llm:
             if left is not None and left <= 0:
                 raise _out_of_time()
             try:
-                with self._slot():
+                with self._slots_for(self.shared[0] if self.harness else 0) \
+                        as subagents:
                     started = time.monotonic()
                     outcome = self._ask_once(
                         system, prompt, pictures, numbered=numbered,
-                        options=options, max_tokens=max_tokens)
+                        options=options, max_tokens=max_tokens,
+                        subagents=subagents)
             except _QueueFullError as error:
                 if waited >= queue_waits:
                     raise
@@ -713,10 +777,12 @@ class Llm:
         self, system: str, prompt: str,
         pictures: Sequence[tuple[str, str]] = (), *, numbered: bool = False,
         options: dict | None = None, max_tokens: int | None = None,
+        subagents: int = 0,
     ) -> tuple[str, int | None] | tuple[str, int | None, int | None]:
         """The answer and the tokens the model wrote (and read) for it, None
         where they were not reported. ``pictures`` are (media type, base64)
-        pairs."""
+        pairs; ``subagents`` how many a request through a harness is told it
+        may start (:meth:`_slots_for`)."""
         if runcontext.interrupted():
             raise RunInterruptedError("the run was interrupted, %s is not asked"
                                       % (self.model or self.url))
@@ -727,8 +793,9 @@ class Llm:
                 if self.harness and self.harness_model else self.model)
         if self.harness:
             try:
-                if self.shared[0]:
-                    system += "\n\n" + llmharness.subagent_hint(*self.shared)
+                if subagents:
+                    system += "\n\n" + llmharness.subagent_hint(
+                        subagents, self.shared[1])
                 answer = llmharness.ask_counted(
                     self.harness, self.harness_model, system, prompt,
                     _request_seconds(), llmharness.session_title(self.purpose),

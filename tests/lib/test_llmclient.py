@@ -836,6 +836,8 @@ class TestLanes:
         assert told.lanes() == 1
         # Told of none, it takes its jobs like any other.
         assert _lanes_model(5, harness=harness).lanes() == 5
+        # Each request counts as one lane and one per subagent.
+        assert _lanes_model(16, harness=harness, shared=(3, "the runs")).lanes() == 4
 
     def test_divided_among_the_worker_processes_beside_it(self):
         runcontext.pool_of(3)
@@ -855,6 +857,78 @@ class TestLanes:
         assert seen == [2, 2, 2, 2]
         # Back on the caller's thread, the whole of them again.
         assert _lanes_model(8).lanes() == 8
+
+
+class TestSubagentSlots:
+    """A request told of subagents holds a slot for each, of those free."""
+
+    harness = llmclient.llmharness.Harness.OPENCODE
+
+    @pytest.fixture(autouse=True)
+    def _alone(self, monkeypatch):
+        monkeypatch.delenv(runcontext.SHARERS_VARIABLE, raising=False)
+        monkeypatch.delenv(llmclient.SLOTS_VARIABLE, raising=False)
+        runcontext.forget(runcontext.SHARERS_VARIABLE)
+        yield
+        runcontext.forget(runcontext.SHARERS_VARIABLE)
+
+    def _told(self, monkeypatch, jobs: int, subagents: int):
+        asked = []
+        monkeypatch.setattr(llmclient.llmharness, "ask_counted",
+                            lambda harness, model, system, *a, **k:
+                            asked.append(system) or llmclient.llmharness.Answer("ok"))
+        llm = _lanes_model(jobs, harness=self.harness, harness_model="p/m",
+                           shared=(subagents, "the episodes"))
+        return llm, asked
+
+    def test_told_of_as_many_as_there_are_slots_free(self, monkeypatch):
+        llm, asked = self._told(monkeypatch, 16, 8)
+        llm.ask("S", "P")
+        assert "up to 8 subagents" in asked[-1]
+        # Every slot is given back after.
+        assert [llm._slots.acquire(blocking=False) for _ in range(16)] == [True] * 16
+
+    def test_fewer_where_other_requests_hold_slots(self, monkeypatch):
+        llm, asked = self._told(monkeypatch, 6, 8)
+        assert llm._slots is not None
+        llm._slots.acquire()
+        llm._slots.acquire()
+        llm.ask("S", "P")
+        # Six slots, two held elsewhere, one for the request itself.
+        assert "up to 3 subagents" in asked[-1]
+        llm._slots.acquire()
+        llm.ask("S", "P")
+        assert "up to 2 subagents" in asked[-1]
+        llm._slots.acquire()
+        llm.ask("S", "P")
+        # One to spare is not worth telling of.
+        assert "subagent" not in asked[-1]
+
+    def test_within_the_step_s_share(self, monkeypatch):
+        runcontext.pool_of(2)
+        llm, asked = self._told(monkeypatch, 16, 8)
+        llm.ask("S", "P")
+        assert "up to 7 subagents" in asked[-1]
+
+    def test_a_model_without_a_limit_is_told_of_them_all(self, monkeypatch):
+        llm, asked = self._told(monkeypatch, 0, 8)
+        llm.ask("S", "P")
+        assert "up to 8 subagents" in asked[-1]
+
+    @pytest.mark.skipif(not llmclient._CAN_LOCK, reason="no fcntl on this platform")
+    def test_slots_kept_in_files_count_them_too(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(llmclient.SLOTS_VARIABLE, str(tmp_path))
+        llm, asked = self._told(monkeypatch, 5, 8)
+        other = replace(llm, shared=(0, ""))
+        with other._slot(), llm._slots_for(8) as subagents:
+            # Five slots, one held elsewhere, one for the request.
+            assert subagents == 3
+            with llmclient.time_limit(0.3), \
+                    pytest.raises(llmclient.OutOfTimeError), other._slot():
+                pass
+        # All of them given back.
+        with llm._slots_for(8) as subagents:
+            assert subagents == 4
 
 
 class TestAtOnce:

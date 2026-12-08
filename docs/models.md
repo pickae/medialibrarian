@@ -383,6 +383,12 @@ which run at once. It is told it may share a request's items out:
 - **Only when your setup runs subagents at no cost worth counting**, such
   as a local server with lanes to spare. Set how many with `llmSubagents`,
   or `subagents` in a roster entry. Without it, nothing is said.
+- **Counted against `jobs`**: each subagent is a request to the same
+  server, so a request told of subagents holds one of the model's `jobs`
+  for itself and one for each subagent - of those free when it is sent, and
+  within its step's share of them. With fewer than two to spare it is told
+  of none. Set `jobs` to the lanes your server runs; what a request is told
+  is an upper bound, as a model does not always start them all.
 
 | Task | What is shared out | At most |
 | --- | --- | --- |
@@ -412,8 +418,9 @@ How many requests a step sends at once:
 - **Shared with what already runs side by side**: a run that works on four
   files at once in separate workers gives each file's step a quarter of it,
   never less than one.
-- **One through a harness whose model is told of subagents**: its subagents
-  use the lanes.
+- **Fewer through a harness whose model is told of subagents**: each
+  request counts as one lane and one for each subagent, so with 16 lanes and
+  8 subagents one goes at a time.
 - **Never more than `jobs` at the server**: over the whole run, however the
   numbers above fall.
 
