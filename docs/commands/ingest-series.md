@@ -60,7 +60,9 @@ With no options, a run goes through every phase over the folders given:
   season pack (`Show.S02.1080p…`) becomes that show's `Season 02`; `S1`,
   `Staffel 1`, `Series 2` folders are renamed `Season 01`/`02` (merged where two
   name one season); loose episodes go into the season folder their token names
-  and specials into `Season 00`; extras folders are sorted into the folders the
+  and specials into `Season 00`; extras whose file names say nothing are
+  named after what they are, with `-A`
+  ([below](#extras-whose-names-say-nothing)); extras folders are sorted into the folders the
   servers read (`Behind The Scenes`, `Deleted Scenes`, `Featurettes`, …) at show
   or season level, and an extra that names an episode is put beside it, named
   after it; subtitles a release kept in a `Subs` folder go beside their episode
@@ -141,9 +143,31 @@ make plain.
 (`S01E05` for Jellyfin) into the season folder the disc sits in, or a new
 `Season NN`; the tagging adds its title. The extras go into that season's
 `Featurettes` - a season-less bonus disc's into the show's - named from the
-disc's own names or, under `-A`, by a web-searching model (`disc-extras`,
-told the show and season), and are then sorted into the folders the servers
-read. A loose disc is moved into the folder its rips went to.
+disc's own names, the rest `Extra 01`, `Extra 02` and so on, which are
+[named](#extras-whose-names-say-nothing) with the season's other extras whose
+names say nothing; then all are sorted into the folders the servers read. A
+loose disc is moved into the folder its rips went to.
+
+## Extras whose names say nothing
+
+An extra named only by a ripper or a disc - `title_t03.mkv`,
+`Show (2005)_t05.mkv`, `Title 3.mkv`, `00800.mkv`, `VTS_01_1.mkv`, a
+numbered `Extra 01.mkv` (a disc's rip the disc left unnamed among them), or
+the show's own name again - in a show's or a season's extras folders is
+named after what it is just before the extras sorting, which reads the
+names to put each extra in its folder on every run. With `-A`, a
+web-searching language model (the `disc-extras` task, turned off with
+`discExtrasLlm=off`) is asked once per show and season about all of them:
+told the show and season, the names of the discs kept in the folder, and
+each extra's length, chapter count, size, file name and languages, read with
+`mkvmerge`. Only a name it is sure of is taken. dvdcompare.net is not asked,
+as `ingest-movies` does first: its listings are of a film's releases.
+
+The file is renamed in its folder with the sidecars that share its name, a
+name taken counted clear of it. One the model could not name keeps its name,
+and is not asked about again: what it was asked about is kept in
+`logs/ingest-series/ingest-series-extras-asked.txt`, by content. A run
+without `-A` asks nothing and records nothing.
 
 ## Identifying a show
 

@@ -30,6 +30,7 @@ from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli import ingest_series as rules
 from medialib.cli import ingest_series_discs as seriesdiscs
+from medialib.cli import ingest_series_extras as seriesextras
 from medialib.lib import (
     aicommentarynames,
     aisubtitleads,
@@ -360,6 +361,8 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     for show in rules.shows_in(root):
         rules.season_folders_named(show, state.skips)
         rules.episodes_into_seasons(show, state.skips)
+    # Before the sorting reads the extras' names to put each in its folder.
+    seriesextras.name_extras(state, root)
     log("Phase: sorting extras into the folders the servers read")
     for show in rules.shows_in(root):
         rules.extras_sorted(show, state.skips)
