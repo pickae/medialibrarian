@@ -189,6 +189,11 @@ SETTINGS: tuple[Setting, ...] = (
             "from a release as junk, space-separated; empty deletes none - the "
             "sample clips, the tiny .mkv files and the .unwanted folders go "
             "whatever it says", ("ingest-movies", "ingest-series"), "txt nfo exe doc sfv"),
+    Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
+            "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "
+            "Matroska file with mkvmerge's append, keeping each part as "
+            "`<part> - old.mkv`; parts whose tracks or picture differ stay "
+            "stacked: `on` or `off`", ("ingest-movies",), "on"),
     Setting("infoLogLevel", "How much of what a run says is kept in "
             "`logs/info/`, one file per run: `off`, `quiet` (errors and results), "
             "`normal` or `verbose` - apart from the console's `-q` and `-v`",

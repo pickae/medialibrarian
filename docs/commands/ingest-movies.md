@@ -25,6 +25,7 @@ given (one level deep, not the whole tree):
 - **remuxes non-Matroska video** (avi, mp4, mov, …) into `.mkv`, deleting the source
 - sorts loose films into a folder each, with extras where Plex looks for them (by keyword first, and optionally by a light language model for unmatched extras — `bonusCategoryLlm=off` skips the model)
 - cleans folder, film and subtitle names
+- **joins a split film's parts** (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one `.mkv`, keeping each part as `<part> - old.mkv` ([details](#a-split-films-parts-joined))
 - **transcodes lossless audio to Opus** — or FLAC, the `losslessAudioTarget` setting — leaving lossy tracks as they are
 - **finds forced and SDH subtitles the file does not flag**, and puts their flags right ([details](#subtitles-the-file-flags-wrong))
 - **finds commentaries the file does not flag** and flags them before anything else reads the tracks ([details](#commentaries-the-file-does-not-flag))
@@ -68,6 +69,7 @@ These are read from the environment:
 | `mediaServerNaming` | the server the names are written for, where it is not `mediaServer` | `mediaServer`; the names are then written and read the way that server spells them |
 | `subtitleOcrEngines` | the engines a picture subtitle is read with, in the order to try them | the order below |
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
+| `joinFilmParts` | joining a split film's stacked parts into one file ([details](#a-split-films-parts-joined)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
 | `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the titles of a [disc image](#disc-images) that neither the disc nor dvdcompare.net's listing names: it is told the film, the disc's kind and names, each title's length, chapters, size, source file and languages, and the listing | `on`; set to `off` to leave those titles numbered |
@@ -555,6 +557,45 @@ is a no-op — which is also what makes the Dolby Vision work a one-time job per
 film: a film that already has its `(old)` backup is not remuxed again. Once the
 copy has stood the checks, [`-O backups`](#dropping-the-old-backups) drops that
 backup.
+
+### A split film's parts joined
+
+A film that spans several discs often arrives as stacked parts, such as
+`Your Film (2020) Part1.mkv` and `Your Film (2020) Part2.mkv`, or `cd1`,
+`cd2`, `pt1`, `pt2`. The server can play parts one after the other, but
+the layout joins them into one `Your Film (2020).mkv`, so the film has one
+entry, one resume point and one set of chapters. If the parts carry an
+edition, the joined film keeps it. Every later phase then works on the
+joined film as on any other film.
+
+The parts of one cut are the files in a folder that name the same film and
+edition once the part token comes off. They must be numbered 1 to N with no
+gap. They are joined with mkvmerge's append only when that append is clean:
+
+| The parts must agree on | Otherwise |
+| --- | --- |
+| the tracks, in order: their count, type, codec and language | left stacked, and the run says which track differs |
+| the picture: codec, resolution and frame rate | the same |
+| the audio: channels and sample rate | the same |
+| the numbering: 1 to N, one file each, one part word | the same, naming the missing or doubled part |
+
+Every track is kept, the subtitles included, and each part's chapters run on
+from the parts before it. Before anything is renamed, the joined file is
+checked. Its length must be the parts' lengths added up, within two seconds a
+part. It must have the same tracks as the parts. Its chapters must be the
+parts' chapters, each part's chapters shifted by the length of the parts
+before it. A join that fails any of these checks is thrown away, and the
+parts stay stacked.
+
+Nothing is overwritten. If a file already holds the joined name, or a part's
+`- old` name, the parts stay as they are. A joined film's parts are kept as
+`<part> - old.mkv`, so a rerun finds no stacked parts and does nothing.
+[`-O backups`](#dropping-the-old-backups) does not drop these, because no copy
+carries a part's own name. Delete them by hand once the joined film plays.
+Subtitle sidecars written for a single part (`<part>.en.srt`) stay where they
+are; they fit only that part's timing.
+
+`-O layout` runs the join too. `joinFilmParts=off` turns it off.
 
 ### The Plex names
 
