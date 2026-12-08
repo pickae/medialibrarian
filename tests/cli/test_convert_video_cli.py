@@ -205,7 +205,8 @@ class TestSvtAv1Hdr:
                          "SVT-AV1-Tritium (with internal automatic film grain "
                          "analysis as well)") == 1
         assert "qm-min=0" not in log.split("Video profile:")[1].splitlines()[0]
-        assert "Film grain: automatic per-scene analysis and synthesis" in log
+        assert "Film grain: automatic per-scene analysis and synthesis " \
+               "(SVT-AV1-Tritium film-grain=-1)" in log
 
     def test_svt_fork_pins_tritium(self, video, monkeypatch):
         ladder = video.work / "ladder-tritium"

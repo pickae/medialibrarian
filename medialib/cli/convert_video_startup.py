@@ -480,12 +480,17 @@ def _summarise(settings, video_args: str, grain: str) -> None:
             "scaled to %d core(s) (files run one at a time)." % settings.cores)
 
 
+def _auto_grain_label(settings) -> str:
+    """The build film-grain=-1 runs on, as the log names it."""
+    return probes._KIND_LABEL.get(settings.svt_av1_kind, "SVT-AV1")
+
+
 def _summarise_grain(settings, grain: str) -> None:
     if settings.encoder != "libsvtav1":
         log("Film grain: not available with %s, none synthesised."
             % settings.encoder)
     elif settings.auto_video_profile and not grain:
-        auto_label = ("automatic per-scene (SVT-AV1-Essential)"
+        auto_label = ("automatic per-scene (%s)" % _auto_grain_label(settings)
                       if settings.svt_av1_auto_grain else "measured per file")
         if settings.svt_av1_hdr:
             grain_label = ("kept with %s tune 6"
@@ -513,14 +518,15 @@ def _summarise_grain(settings, grain: str) -> None:
             % settings.video_profile)
     elif settings.grain_auto and grain:
         log("Film grain: -g 0 - automatic per-scene analysis and synthesis "
-            "(SVT-AV1-Essential film-grain=-1; lossy: the source grain is "
-            "denoised away and re-generated at playback).")
+            "(%s film-grain=-1; lossy: the source grain is "
+            "denoised away and re-generated at playback)."
+            % _auto_grain_label(settings))
     elif settings.grain_auto:
         log("Film grain: automatic per-scene analysis and synthesis "
-            "(SVT-AV1-Essential film-grain=-1), the %s default (-g pins one "
+            "(%s film-grain=-1), the %s default (-g pins one "
             "level for every file, -g off none). Lossy: the source grain is "
             "denoised away and re-generated at playback."
-            % settings.video_profile)
+            % (_auto_grain_label(settings), settings.video_profile))
     elif settings.grain_probe_wanted and grain:
         log("Film grain: -g 0 - measured per file and synthesised as measured "
             "(lossy: the source grain is denoised away and re-generated at "
