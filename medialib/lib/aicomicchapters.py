@@ -55,7 +55,9 @@ from typing import NamedTuple
 from medialib.lib import (
     aicomicpage,
     aicontents,
+    comicpdf,
     enums,
+    formatting,
     llmbatch,
     llmclient,
     llmroster,
@@ -276,12 +278,18 @@ def pick_starts(reads: Sequence[PageRead],
 
 
 def account(input_path: str, output_name: str,
-            metadata: dict[str, str]) -> list[str]:
+            metadata: dict[str, str],
+            pdf_info: Callable[[str], dict[str, str]] = comicpdf.document_info,
+            ) -> list[str]:
     """What the research model is told about the book itself, a section to
     an item, as concat-audio's book is told (:func:`aicover.account`): the
-    file and the folders it is in, the files beside it, the metadata inside
-    it (its ComicInfo.xml, :func:`comicchapters.read_comic_info`), and the
-    name it is written out under."""
+    file, its size and the folders it is in, the files beside it and theirs,
+    the metadata inside it (its ComicInfo.xml,
+    :func:`comicchapters.read_comic_info`, and a PDF's document info), and
+    the name it is written out under.
+
+    All of it is gathered here, so the model needs nothing of the machine:
+    its session has the web and no other tool (llmharness)."""
     folder = os.path.dirname(os.path.normpath(input_path))
     parents = [part for part in folder.replace(os.sep, "/").split("/")[-3:]
                if part]
@@ -294,20 +302,35 @@ def account(input_path: str, output_name: str,
                         key=version_key)
     except OSError:
         beside = []
-    listed = ["- " + name for name in beside[:MAX_SIBLINGS]]
+    listed = ["- %s (%s)" % (name, _size(os.path.join(folder, name)))
+              for name in beside[:MAX_SIBLINGS]]
     if len(beside) > MAX_SIBLINGS:
         listed.append("- ... and %d more" % (len(beside) - MAX_SIBLINGS))
     fields = ["- %s: %s" % (field, value) for field, value in metadata.items()]
+    inside = ["From its ComicInfo.xml:\n%s"
+              % ("\n".join(fields) if fields else "(none)")]
+    if input_path.lower().endswith(
+            tuple("." + extension for extension in enums.COMIC_PDF_EXTENSIONS)):
+        info = ["- %s: %s" % pair for pair in pdf_info(input_path).items()]
+        inside.append("From its PDF document info:\n%s"
+                      % ("\n".join(info) or "(none)"))
     return [
-        "## The input file\n\nIts name: %s\nThe folders it is in, outermost "
-        "first: %s\n\nThe other comics beside it:\n%s"
-        % (os.path.basename(input_path), " / ".join(parents) or "(none)",
-           "\n".join(listed) or "(none)"),
-        "## The metadata inside it\n\nFrom its ComicInfo.xml:\n%s"
-        % ("\n".join(fields) if fields else "(none)"),
+        "## The input file\n\nIts name: %s\nIts size: %s\nThe folders it is "
+        "in, outermost first: %s\n\nThe other comics beside it:\n%s"
+        % (os.path.basename(input_path), _size(input_path),
+           " / ".join(parents) or "(none)", "\n".join(listed) or "(none)"),
+        "## The metadata inside it\n\n%s" % "\n\n".join(inside),
         "## The output\n\nIt is written out as: %s\n(its name, cleaned of "
         "what the books beside it share)" % (output_name or "(unknown)"),
     ]
+
+
+def _size(path: str) -> str:
+    """``path``'s size as someone reads it, or "?" when it cannot be had."""
+    try:
+        return formatting.fmt_bytes(os.path.getsize(path))
+    except OSError:
+        return "?"
 
 
 def contents_prompt(book_name: str, page_count: int,

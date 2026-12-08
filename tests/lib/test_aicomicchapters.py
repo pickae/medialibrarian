@@ -298,8 +298,9 @@ class TestAccount:
         assert "Its name: Ember Coast Omnibus 1.cbz" in text
         assert "Harbour Press / Ember Coast" in text
         # Comics only, in natural order, the book itself left out.
-        assert ("- Ember Coast Omnibus 2.cbr\n- Ember Coast Omnibus 10.cb7"
-                in text)
+        assert ("- Ember Coast Omnibus 2.cbr (1 B)\n"
+                "- Ember Coast Omnibus 10.cb7 (1 B)" in text)
+        assert "Its size: 1 B" in text
         assert "notes.txt" not in text and "- Ember Coast Omnibus 1.cbz" \
             not in text
         assert "- Series: Ember Coast\n- Writer: Ione Varga" in text
@@ -315,6 +316,26 @@ class TestAccount:
             (tmp_path / ("Issue %d.cbz" % number)).write_bytes(b"x")
         text = "\n\n".join(acc.account(str(tmp_path / "Issue 0.cbz"), "", {}))
         assert "- ... and 4 more" in text
+
+    def test_a_pdf_is_told_its_document_info(self, tmp_path):
+        book = tmp_path / "Ember Coast.pdf"
+        book.write_bytes(b"%PDF")
+        text = "\n\n".join(acc.account(
+            str(book), "", {}, pdf_info=lambda path: {"Title": "Ember Coast",
+                                                      "Author": "Ione Varga"}))
+        assert ("From its PDF document info:\n- Title: Ember Coast\n"
+                "- Author: Ione Varga" in text)
+
+    def test_an_archive_is_not_asked_for_document_info(self, tmp_path):
+        def unwanted(path):
+            raise AssertionError("asked for %s" % path)
+        text = "\n\n".join(acc.account(str(tmp_path / "Lone.cbz"), "", {},
+                                        pdf_info=unwanted))
+        assert "PDF document info" not in text
+
+    def test_a_missing_file_has_no_size(self, tmp_path):
+        text = "\n\n".join(acc.account(str(tmp_path / "Gone.cbz"), "", {}))
+        assert "Its size: ?" in text
 
     def test_the_research_is_told_the_account(self, tmp_path):
         paths = _pages(tmp_path, 24, TestFind.named)

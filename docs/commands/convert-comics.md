@@ -176,10 +176,13 @@ in two steps:
 2. **Research.** The starts it read, sure or not, with their titles and how
    many pages each runs, go to a model that can search the web (the
    `comic-contents` task, `comicContentsLlm`), together with what is known of
-   the book: its file name, the folders it is in, the comics beside it, the
-   metadata in its `ComicInfo.xml` (series, issue, volume, writer, publisher,
-   year, summary) and the name it is written out under - as the audio
-   commands tell their own web lookups about a book.
+   the book: its file name and size, the folders it is in, the comics beside
+   it and their sizes, the metadata in its `ComicInfo.xml` (series, issue,
+   volume, writer, publisher, year, summary) or a PDF's document info (title,
+   author, subject, keywords, date), its page count and the name it is
+   written out under - as the audio commands tell their own web lookups about
+   a book. The model is given all of it and can only search the web: it has
+   no access to the disk.
    It finds out what the file collects and answers with the starts that are
    real and their published titles. It can only choose among the pages it
    was given: a start can be wrongly kept or dropped, but never put on a page
