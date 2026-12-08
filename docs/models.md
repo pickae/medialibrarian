@@ -240,26 +240,29 @@ items share what the model has to work out first. Each has a
 | `bonus-category` | a film's unmatched extras (`ingest-movies -A`) | `bonusCategoryBatch` | 30 |
 | `subtitle-ads` | subtitles to spot advert cues in | `subtitleAdsBatch` | 8 |
 
-The setting is the size for a model with room for it. A model with a
-smaller context window (`context`) is asked about fewer, so the request and
-its answers still fit; a setting too large for a model never overflows its
-window. A model asked to reason harder is asked about fewer too, because it
-spends more tokens on each item: twice the answer at `medium`, three times
-at `high`. That is the task's effort (above), or `medium` while a
-task searches the web. With several models for a task, the size is the first one's that
-can do it. A setting of `1` asks one item a request.
+The setting is the size for a model with room for it. A model is asked
+about fewer:
+
+- **With a smaller context window** (`context`), so the request and its
+  answers still fit. A setting too large never overflows the window.
+- **When asked to reason harder**, because it spends more tokens on each
+  item: twice the answer at `medium`, three times at `high`. That is the
+  task's effort (above), or `medium` while a task searches the web.
+
+With several models for a task, the size is the first one's that can do
+it. A setting of `1` asks one item a request.
 
 Some of them also send several batches at once (Parallel requests, below).
 
 ## Subagents
 
 A model asked through a harness can hand parts of a request to subagents,
-which run at once. Where a task's request lists items that can each be
-looked up apart, the model is told it may share them out. It is told only
-when your setup runs subagents at no cost worth counting, such as a local
-server with lanes to spare. Set how many it runs at once with `llmSubagents`,
-or `subagents` in a roster entry. Nothing is said when the setting is not
-given.
+which run at once. It is told it may share a request's items out:
+
+- **Only for a task whose items can each be looked up apart** (below).
+- **Only when your setup runs subagents at no cost worth counting**, such
+  as a local server with lanes to spare. Set how many with `llmSubagents`,
+  or `subagents` in a roster entry. Without it, nothing is said.
 
 | Task | What is shared out | At most |
 | --- | --- | --- |
@@ -301,47 +304,47 @@ How a task that batches shares its items out among those requests:
 - **More requests where they cannot all fit** within the batch setting and
   the window, still that many at a time.
 
-| Task | Batching | Parallel requests | Subagents |
-| --- | --- | --- | --- |
-| `cover-search` | yes | no | yes |
-| `gaps-check` | yes | no | yes |
-| `letterboxd-match` | yes | no | yes |
-| `commentary-names` | yes | yes, items shared out | yes |
-| `subtitle-ads` | yes | yes, items shared out | no |
-| `bonus-category` | yes | yes, items shared out | no |
-| `subtitle-ocr` | yes | yes, full batches | no |
-| `book-image-check` | yes | no | no |
-| `comic-page-check` | yes | no | no |
-| `fragment-classify` | no: one request of up to 200 fragments | no | yes |
-| `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no |
-| `comic-crop-review` | no | yes, a book's pages | no |
+Every task:
 
-Vision tasks:
+| Task | Batching | Parallel requests | Subagents | Side by side, a file a worker |
+| --- | --- | --- | --- | --- |
+| `cover-search` | yes | no | yes | `concat-audio`, `convert-audio` |
+| `gaps-check` | yes | no | yes | no |
+| `letterboxd-match` | yes | no | yes | no |
+| `commentary-names` | yes | yes, items shared out | yes | no |
+| `subtitle-ads` | yes | yes, items shared out | no | no |
+| `bonus-category` | yes | yes, items shared out | no | no |
+| `subtitle-ocr` | yes | yes, full batches | no | no |
+| `book-image-check` | yes | no: vision | no | `ingest-books` |
+| `comic-page-check` | yes | no: vision | no | `convert-comics` |
+| `fragment-classify` | one request of up to 200 fragments | no | yes | no |
+| `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no | no |
+| `comic-crop-review` | no | yes, a book's pages | no | `convert-comics` |
+| `error-triage` | one request of up to 12 errors | no | no | no |
+| `curated-lists` | one request of up to 120 logged reasons | no | no | no |
+| `ambiguous-editions` | one request per folder | no | no | no |
+| `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
+| `cover-look` | no | no | no | `concat-audio`, `convert-audio` |
+| `contents-search` | no | no | no | `concat-audio` |
+| `book-tags` | no | no | no | `concat-audio` |
+| `music-search` | no | no | no | `concat-audio` |
+| `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
+| `chapterdb-choose` | no | no | no | no |
+| `video-profile` | no | no | no | no |
+| `podcast-ads` | no | no | no | no |
+| `book-language` | no | no | no | no |
+| `film-year` | no | no | no | no |
+| `film-identify` | no | no | no | no |
+| `track-role` | no | no | no | no |
+| `commentary-judge` | no | no | no | no |
+| `episode-seam` | no | no | no | no |
 
-- **`book-image-check` and `comic-page-check`** send one request at a time:
-  whole pictures fill a vision model's budget before its window.
-- **`subtitle-ocr`** sends its batches at once: its pictures are single
-  lines.
+Why some do not send parallel requests:
 
-Every other task sends one request at a time:
-
-- **One thing a request**: most of them.
-- **A fixed list in one request**: `error-triage`, `curated-lists`,
-  `ambiguous-editions`.
-
-Some of them still run side by side because the command works on several
-files at once:
-
-| Command | Tasks asked from each file's worker |
-| --- | --- |
-| `concat-audio` | `audio-content`, `contents-search`, `cover-search`, `cover-look`, `book-tags`, `music-search` |
-| `convert-audio` | `audio-content`, `cover-search`, `cover-look` |
-| `convert-comics` | `comic-page-check`, `comic-crop-review`, `comic-pdf-judge` |
-| `content-census` | `comic-pdf-judge` |
-| `ingest-books` | `book-image-check` |
-
-In `ingest-movies`:
-
-- **`commentary-judge`**: one film after another.
-- **`track-role`**: a film's subtitles as it remuxes them, one film at a
-  time, beside the run's other steps.
+- **`book-image-check`, `comic-page-check`**: whole pictures fill a vision
+  model's budget before its window. `subtitle-ocr`'s pictures are single
+  lines, so it does.
+- **`cover-search`, `gaps-check`, `letterboxd-match`**: through a harness,
+  their subagents use the lanes.
+- **`track-role`, `commentary-judge`** in `ingest-movies`: asked one film
+  after another, beside the run's other steps.
