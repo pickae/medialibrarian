@@ -415,6 +415,17 @@ class TestSeriesImages:
         assert [want for _names, want in model["asked"]] == [False]
         assert not any(url.startswith("https://it/") for url in net.fetched)
 
+    def test_without_the_catalogues_every_episode_is_asked_of_the_model(
+            self, tmp_path, model):
+        model["show"] = True
+        net = _show_net()
+        _tracks, (_images, series) = self._images(tmp_path, net,
+                                                  catalogues=False)
+        assert model["asked"] == [(["20240105 Kites.opus",
+                                    "20240112 Gliders.opus"], True)]
+        assert os.path.basename(series) == "show-model.jpg"
+        assert net.fetched == []
+
     def test_the_series_is_classified_once_for_every_episode(
             self, tmp_path, model, monkeypatch):
         asked = []

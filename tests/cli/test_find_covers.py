@@ -230,17 +230,19 @@ class TestFound:
         def track_image(source, seconds, dest_dir, search=None, **kw):
             calls["track"].append(source)
             calls.setdefault("roots", []).append(kw.get("root"))
+            calls.setdefault("catalogues", []).append(
+                kw.get("catalogues", True))
             image = os.path.join(dest_dir, "online" + calls["suffix"])
             with open(image, "wb") as handle:
                 handle.write(b"JPEG")
             return image
 
         def book_cover(folder, seconds, stereo, ram_base, meter="", meta=None,
-                       root=""):
+                       root="", catalogues=True):
             calls["book"].append(folder)
             calls["seconds"].append(seconds)
             return track_image(folder, seconds, os.path.dirname(ram_base),
-                               root=root)
+                               root=root, catalogues=catalogues)
 
         def embed(track, target, image, cover, *args, **kwargs):
             with open(image, "rb") as src, open(cover, "wb") as out:
@@ -253,6 +255,8 @@ class TestFound:
             calls["series_batches"].append([source for source, _s, _st
                                             in sources])
             calls["want_series"].append(kw.get("want_series"))
+            calls.setdefault("catalogues", []).append(
+                kw.get("catalogues", True))
             images = {}
             for number, (source, _seconds, _stereo) in enumerate(sources):
                 suffix = calls["episode"]
@@ -284,6 +288,19 @@ class TestFound:
         run._find_in(relative, os.path.join(run.input_dir, relative),
                      str(scratch))
         return run
+
+    def test_a_run_without_the_catalogues_tells_every_search_so(
+            self, tmp_path, found):
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3",
+               "in/Book/Book.mp3", data=b"audio")
+        run = _run(tmp_path, catalogues=False)
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        for relative in (os.path.join("Show", "01.mp3"),
+                         os.path.join("Book", "Book.mp3")):
+            run._find_in(relative, os.path.join(run.input_dir, relative),
+                         str(scratch))
+        assert found["catalogues"] == [False, False]
 
     def test_a_copy_with_the_cover_and_nothing_else(self, tmp_path, found):
         _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3", data=b"audio")
@@ -986,3 +1003,41 @@ def test_an_mp3_takes_its_cover_in_an_id3_frame(tmp_path):
     assert mutagentags.embed_cover(str(audio), str(cover)) == 0
     frames = ID3(str(audio)).getall("APIC")
     assert [frame.data for frame in frames] == [b"\xff\xd8JPEG"]
+
+
+class TestModelStraightAway:
+    """Under -A a model searches straight away, where one can search and one
+    can look; the catalogues are asked first otherwise."""
+
+    @pytest.fixture
+    def roster(self, monkeypatch):
+        from medialib.lib import aicover, llmroster, runcontext
+        models = {llmroster.COVER_SEARCH: ["searcher"],
+                  llmroster.COVER_LOOK: ["looker"]}
+        monkeypatch.setattr(
+            llmroster, "optional",
+            lambda task: (models[task], "" if models[task] else "none for it"))
+        monkeypatch.setattr(aicover, "enabled", lambda: True)
+        monkeypatch.setattr(runcontext, "get", lambda name: "1")
+        return models
+
+    def test_under_a_with_both_models(self, roster):
+        assert find_covers.model_straight_away() == (True, "")
+
+    def test_not_without_a(self, roster, monkeypatch):
+        from medialib.lib import runcontext
+        monkeypatch.setattr(runcontext, "get", lambda name: "")
+        assert find_covers.model_straight_away() == (False, "")
+
+    def test_not_without_a_model_that_looks(self, roster):
+        from medialib.lib import llmroster
+        roster[llmroster.COVER_LOOK] = []
+        straight, why = find_covers.model_straight_away()
+        assert not straight
+        assert why.startswith("none for ")
+
+    def test_not_with_the_setting_off(self, roster, monkeypatch):
+        from medialib.lib import aicover
+        monkeypatch.setattr(aicover, "enabled", lambda: False)
+        assert find_covers.model_straight_away() == (
+            False, "the coverSearchLlm setting is off")
