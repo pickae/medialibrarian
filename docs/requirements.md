@@ -107,15 +107,19 @@ it at the front of that run's `PATH`, so the whole run uses it — the command
 itself, the parallel workers it spawns and the commands it calls. Whatever is on `PATH` wins: an
 ffmpeg you put there is a deliberate choice. A run whose `PATH` has none — a cron
 job, a systemd unit, a file-manager action — falls through to `$HOME/.local/bin`,
-`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin` and
-`/opt/ffmpeg-essential/bin`, where a
+`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`,
+`/opt/ffmpeg-essential/bin` and `/opt/ffmpeg-tritium/bin`, where a
 hand-installed or Homebrew build goes, and last `/usr/bin`. Set
 `ffmpegOverride` to an absolute path to pin one outright. `ffprobe` comes from the
 same build, and a choice that is **not** what your own shell would have run is said
 in the output; the ordinary case is silent.
 
 [`convert-video`](commands/convert-video.md) goes one step further and asks each candidate
-whether it can do what the chosen preset needs, and
+whether it can do what the chosen preset needs — and on an SVT-AV1 preset it
+may encode one file's video on another of those builds, the SVT-AV1 fork that
+suits that file (see its [Which ffmpeg](commands/convert-video.md#which-ffmpeg)),
+so keeping SVT-AV1-HDR, SVT-AV1-Essential and SVT-AV1-Tritium builds side by
+side in the places above is useful — and
 [`ytdlp`](commands/ytdlp.md) asks each one whether it runs at all, then names the winner to
 yt-dlp, which would otherwise search `PATH` for a build of its own.
 

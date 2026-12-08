@@ -231,7 +231,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("ffmpegLadder", "The directories searched for ffmpeg after `PATH`, "
             "separated as `PATH` is", _FFMPEG,
             "`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`, "
-            "`/usr/bin`", tuning=True),
+            "`/opt/ffmpeg-essential/bin`, `/opt/ffmpeg-tritium/bin`, `/usr/bin`",
+            tuning=True),
     Setting("beetsConfig", "The beets config ingest-music's tagging phase runs "
             "with", ("ingest-music",),
             "the shipped `medialib/config/beets.yaml`"),

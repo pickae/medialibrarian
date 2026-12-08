@@ -153,8 +153,8 @@ def dolby_vision_probe(relative: str, settings) -> tuple:
     args = rules.build_video_args(
         rules.profile_args(rules.video_profiles(), settings.video_profile),
         source, probing)
-    argv = (["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-             "-nostats"] + settings.decode_accel.split()
+    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
+             "-loglevel", "error", "-nostats"] + settings.decode_accel.split()
             + ["-i", source, "-an", "-sn", "-map", "0:v:0", "-frames:v", "1"]
             + args.split() + ["-f", "null", "-"])
     done = probes._run(argv, capture=True)

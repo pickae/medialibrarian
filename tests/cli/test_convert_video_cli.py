@@ -84,17 +84,27 @@ class TestTheNvencEngineCount:
 
 class TestSvtAv1Hdr:
     """An ffmpeg linked against SVT-AV1-HDR parses a key mainline SVT-AV1 logs as
-    unparsed and ignores. The stub is either build: it accepts every probe, and
-    the mainline one complains about the fork's key the way libsvtav1 does."""
+    unparsed and ignores. Each stub is one build: it complains about the keys
+    its libsvtav1 does not have the way libsvtav1 does, and accepts the rest."""
 
+    # Neither mainline nor SVT-AV1-HDR has Essential's per-scene grain analysis.
+    _NO_AUTO_GRAIN = ('*film-grain=-1*) echo "[libsvtav1 @ 0x1] Error parsing '
+                      'option fgs-multiplier: 1." >&2;; ')
     MAINLINE = (
         'case "$*" in '
         '*cdef-scaling*) echo "[libsvtav1 @ 0x1] Error parsing option '
         'cdef-scaling: 10." >&2;; '
         '*distortion-bias-preset*) echo "[libsvtav1 @ 0x1] Error parsing '
         'option distortion-bias-preset: 0." >&2;; '
+        + _NO_AUTO_GRAIN +
         'esac; exit 0'
     )
+    HDR_FORK = 'case "$*" in ' + _NO_AUTO_GRAIN + 'esac; exit 0'
+    # Every key SVT-AV1-HDR takes, and Essential's grain analysis; only the
+    # banner names it.
+    TRITIUM = ('case "$*" in *"-loglevel info"*libsvtav1*) printf '
+               '"Svt[info]: SVT [version]:\\tSVT-AV1-Tritium Encoder Lib '
+               'v4.3.1-12-g4987a6e9 \\"Ratchet\\"\\n" >&2;; esac; exit 0')
 
     @pytest.fixture
     def video(self, sandbox, tmp_path):
@@ -115,7 +125,7 @@ class TestSvtAv1Hdr:
         return done.stdout + done.stderr
 
     def test_the_fork_is_named_and_given_its_own_matrix_floor(self, video):
-        log = self._run(video, "exit 0")
+        log = self._run(video, self.HDR_FORK)
         assert log.count("SVT-AV1-HDR: this ffmpeg's libsvtav1 is "
                          "SVT-AV1-HDR") == 1
         assert "qm-min=0" not in log.split("Video profile:")[1].splitlines()[0]
@@ -126,7 +136,7 @@ class TestSvtAv1Hdr:
         assert "qm-min=0" in log.split("Video profile:")[1].splitlines()[0]
 
     def test_av1Grain_on_the_fork_keeps_the_grain(self, video):
-        log = self._run(video, "exit 0", "-p", "av1Grain")
+        log = self._run(video, self.HDR_FORK, "-p", "av1Grain")
         assert "Film grain: KEPT - av1Grain on SVT-AV1-HDR" in log
         assert "tune=6" in log
 
@@ -137,7 +147,7 @@ class TestSvtAv1Hdr:
         assert "tune=6" not in log
 
     def test_a_grain_level_puts_av1Grain_back_on_synthesis(self, video):
-        log = self._run(video, "exit 0", "-p", "av1Grain", "-g", 20)
+        log = self._run(video, self.HDR_FORK, "-p", "av1Grain", "-g", 20)
         assert "Film grain: level 20 for every file (-g)" in log
         assert "tune=6" not in log
 
@@ -147,7 +157,7 @@ class TestSvtAv1Hdr:
                       + 'case "$*" in *"-loglevel info"*libsvtav1*) echo '
                       '"Svt[info]: SVT [version]: SVT-AV1 Encoder Lib '
                       'v4.3.0-106-gabc" >&2;; esac; exit 0')
-    OLDER_FORK = ('case "$*" in *"-loglevel info"*libsvtav1*) echo '
+    OLDER_FORK = ('case "$*" in ' + _NO_AUTO_GRAIN + '*"-loglevel info"*libsvtav1*) echo '
                   '"Svt[info]: SVT [version]: SVT-AV1-HDR Encoder Lib '
                   'v4.2.0-1-gdef" >&2;; esac; exit 0')
 
@@ -163,7 +173,7 @@ class TestSvtAv1Hdr:
     def test_a_run_needing_nothing_of_the_fork_takes_the_newer_svt_av1(
             self, video, monkeypatch):
         log, fork = self._run_both(video, monkeypatch)
-        assert ("SVT-AV1-HDR: passed over (%s, SVT-AV1 4.2.0)" % fork) in log
+        assert ("SVT-AV1 build: passed over (%s, SVT-AV1 4.2.0)" % fork) in log
         assert "SVT-AV1 4.3.0 is newer" in log
         assert "Using ffmpeg: " + fork not in log
         assert "qm-min=0" in log.split("Video profile:")[1].splitlines()[0]
@@ -171,7 +181,7 @@ class TestSvtAv1Hdr:
     def test_av1Grain_keeps_the_fork_over_a_newer_svt_av1(self, video,
                                                          monkeypatch):
         log, fork = self._run_both(video, monkeypatch, "-p", "av1Grain")
-        assert ("SVT-AV1-HDR: chosen over the newer mainline SVT-AV1 4.3.0"
+        assert ("SVT-AV1 build: chosen over the newer mainline SVT-AV1 4.3.0"
                 in log)
         assert "because this run uses its film grain tune for av1Grain" in log
         assert "Using ffmpeg: " + fork in log
@@ -184,9 +194,30 @@ class TestSvtAv1Hdr:
         assert "Using ffmpeg: " + fork not in log
 
     def test_the_default_profile_synthesises_on_the_fork_too(self, video):
-        log = self._run(video, "exit 0")
+        log = self._run(video, self.HDR_FORK)
         assert ("Film grain: measured per file and synthesised as measured, "
                 "the av1BluRay default") in log
+
+    def test_svt_av1_tritium_is_named_and_estimates_grain_per_scene(
+            self, video):
+        log = self._run(video, self.TRITIUM)
+        assert log.count("SVT-AV1-Tritium: this ffmpeg's libsvtav1 is "
+                         "SVT-AV1-Tritium (with internal automatic film grain "
+                         "analysis as well)") == 1
+        assert "qm-min=0" not in log.split("Video profile:")[1].splitlines()[0]
+        assert "Film grain: automatic per-scene analysis and synthesis " \
+               "(SVT-AV1-Tritium film-grain=-1)" in log
+
+    def test_svt_fork_pins_tritium(self, video, monkeypatch):
+        ladder = video.work / "ladder-tritium"
+        ladder.mkdir(exist_ok=True)
+        tritium = ladder / "ffmpeg"
+        tritium.write_text("#!/usr/bin/env bash\n%s\n" % self.TRITIUM)
+        tritium.chmod(0o755)
+        monkeypatch.setenv("ffmpegLadder", str(ladder))
+        log = self._run(video, self.NEWER_MAINLINE, "-F", "tritium")
+        assert "Using ffmpeg: " + str(tritium) in log
+        assert "SVT-AV1-Tritium taken because -F tritium asks for it" in log
 
     ESSENTIAL = (
         'case "$*" in '
@@ -234,7 +265,7 @@ class TestSvtAv1Hdr:
         monkeypatch.setenv("ffmpegLadder", str(ladder))
         log = self._run(video, self.ESSENTIAL, "-p", "av1Grain")
         assert "Using ffmpeg: " + str(fork) in log
-        assert ("SVT-AV1-HDR: chosen over the newer SVT-AV1-Essential "
+        assert ("SVT-AV1 build: chosen over the newer SVT-AV1-Essential "
                 "SVT-AV1 4.3.1") in log
         assert "tune=6" in log
 

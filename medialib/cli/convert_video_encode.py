@@ -68,7 +68,7 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
     if settings.upscale_size:
         return run_upscaled_encode(settings, source, args, progress, out, 0, -1,
                                    relative)
-    argv = (["ffmpeg", "-nostdin", "-hide_banner",
+    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
              "-y"] + settings.decode_accel.split()
             + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
@@ -87,7 +87,7 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     the pipe finishes cleanly on whatever it was given, and a chunk that stopped
     a few frames short would otherwise pass for a whole one.
     """
-    encode = (["ffmpeg", "-nostdin", "-hide_banner",
+    encode = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
                *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
                "-y",
                "-f", "yuv4mpegpipe", "-i", "pipe:0"] + args.split()
@@ -146,7 +146,7 @@ def encode_video_chunk(settings, token: str) -> int:
     # duration, so a final frame past that rounded figure is not lost.
     if int(index) < int(total) - 1:
         args = rules.with_chunk_end(args, duration)
-    argv = (["ffmpeg", "-nostdin", "-hide_banner",
+    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
              "-y"]
             + settings.decode_accel.split()

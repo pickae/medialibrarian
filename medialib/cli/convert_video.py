@@ -115,6 +115,16 @@ c |  | Crop the black bands off the picture. The source is measured
                   always symmetric: the same lines off the top and the bottom, the
                   same columns off each side. Off by default, and the -m ceiling
                   then applies to what is left.
+F | <tritium\|hdr\|essential\|mainline> | Which SVT-AV1 build every file is encoded with, when several
+                  ffmpeg builds on this machine can run the profile
+                  (docs/requirements.md). Left out, each file gets the build best
+                  for it: SVT-AV1-HDR or SVT-AV1-Tritium for av1Grain's grain tune
+                  and for PQ HDR sources with a pinned -g level, SVT-AV1-Tritium
+                  (else an SVT-AV1-Essential build with per-scene film grain
+                  analysis) for PQ sources whose grain is estimated, and the
+                  newest major.minor release for SDR. Refused when no build of
+                  that kind can run the profile. Only valid for the AV1 software
+                  profiles.
 f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
@@ -168,7 +178,7 @@ P | <text> | With -A: more instructions for the model, added to every
 
 OPT_LONG = ("h:help j:cores p:profile a:audio-profile b:audio-bitrate "
             "s:surround e:nvenc-engines Q:quality m:max-resolution "
-            "u:upscale c:crop f:fast-decode g:grain t:test k:keep-tracks "
+            "u:upscale c:crop F:svt-fork f:fast-decode g:grain t:test k:keep-tracks "
             "P:prompt")
 
 USAGE_TAIL = r"""
@@ -337,7 +347,7 @@ def spec(program: str) -> "clioptions.Spec":
         vars="j:CORES p:videoProfile a:audioProfile b:customAudioBitrate "
              "e:nvencEnginesOverride Q:videoQuality f:videoFastDecode "
              "g:videoGrain m:maxVideoResolution u:upscaleResolution "
-             "P:chapterInstructions",
+             "P:chapterInstructions F:svtFork",
         flags="optionalArg:t:^[0-9]+$",
         column=18,
         tail=USAGE_TAIL,
@@ -870,6 +880,12 @@ def svt_av1_low_memory_needed(width, height, cores: int,
     return needed > available * SVT_AV1_RAM_HEADROOM
 
 
+def video_ffmpeg(settings) -> str:
+    """The ffmpeg a file's video encode runs: the SVT-AV1 build chosen for
+    that file, or the run's own, reached by name on PATH."""
+    return settings.svt_ffmpeg or "ffmpeg"
+
+
 def build_video_args(base: str, path: str, settings) -> str:
     """``buildVideoArgs``: the COMPLETE video output-argument string for a file.
 
@@ -1198,11 +1214,13 @@ class Settings:
         self.nvenc_master_display = False
         self.decode_accel = ""
         self.dv_encoder_support = False
-        # The chosen ffmpeg's libsvtav1 fork (SVT-AV1-HDR or SVT-AV1-Essential),
-        # whether it supports internal automatic film grain analysis
-        # (film-grain=-1), and - on av1Grain with SVT-AV1-HDR and no -g - that
-        # the fork's film grain tune keeps the source's grain in place of
-        # synthesising it.
+        # The chosen ffmpeg's libsvtav1 kind (probes.SVT_FORKS, "" when not an
+        # SVT-AV1 run), whether it takes SVT-AV1-HDR's keys (SVT-AV1-HDR or
+        # SVT-AV1-Tritium) or is SVT-AV1-Essential, whether it supports
+        # internal automatic film grain analysis (film-grain=-1), and - on
+        # av1Grain with SVT-AV1-HDR and no -g - that the fork's film grain tune
+        # keeps the source's grain in place of synthesising it.
+        self.svt_av1_kind = ""
         self.svt_av1_hdr = False
         self.svt_av1_essential = False
         self.svt_av1_auto_grain = False
@@ -1211,6 +1229,13 @@ class Settings:
         # obvious answer: "" when there was no choice between a fork and a
         # mainline build to explain.
         self.svt_build_note = ""
+        # -F: the build kind every file is pinned to ("" for the per-file
+        # choice), every build that can run the profile (binary ->
+        # SvtBuildFacts, in ladder order), and the binary THIS file's video is
+        # encoded with when it is not the run's own ("": "ffmpeg" on PATH).
+        self.svt_fork = ""
+        self.svt_builds: dict = {}
+        self.svt_ffmpeg = ""
         # Per file, not per run: the Dolby Vision decision this file was given,
         # the profile 8.1 intermediate prepared for it, if any, and the crop -c
         # measured on it, as ffmpeg's crop filter takes it.

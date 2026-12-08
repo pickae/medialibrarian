@@ -246,6 +246,9 @@ class Run:
             if safety.abort_requested():
                 shutil.rmtree(directory, ignore_errors=True)
                 return None
+        # Before the grain is measured: whether it is measured at all depends
+        # on the build the file is encoded with.
+        self._settle_svt_build(plan)
 
         # The source's coded size, and the size it will actually be ENCODED at -
         # the same unless -r caps this one. The encoded size is what the chunk
@@ -315,6 +318,39 @@ class Run:
         (settings.grain_level, settings.grain_probe_wanted,
          settings.grain_auto) = startup._settle_grain(
             settings, settings.grain_option)
+
+    def _settle_svt_build(self, plan: Plan) -> None:
+        """Pick the SVT-AV1 build THIS file is encoded with, from the builds
+        that can run the profile, and re-settle the grain for it.
+
+        The run's own build was ranked for the run as a whole; a folder of HDR
+        and SDR films, or of grainy and clean ones, has files a different build
+        suits better. A file whose best build is the run's own changes nothing.
+        """
+        settings = plan.settings
+        builds = settings.svt_builds
+        if len(builds) < 2:
+            return
+        if rules.encoder_of(rules.profile_args(
+                rules.video_profiles(), settings.video_profile)) != "libsvtav1":
+            return
+        pq = videosource.video_color_space(plan.source)[2] == "smpte2084"
+        use = probes.svt_use(
+            settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
+            and not settings.grain_option,
+            pq,
+            startup.grain_estimated(settings.video_profile,
+                                    settings.grain_option))
+        binary = probes.svt_build_for_file(builds, use, settings.svt_fork)
+        if not binary:
+            return
+        startup.apply_svt_build(settings, builds[binary])
+        own = ffmpegselect.selected_ffmpeg()
+        settings.svt_ffmpeg = "" if binary == own else binary
+        if settings.svt_ffmpeg:
+            log("  SVT-AV1 build for this file: %s (%s, %s source): %s"
+                % (binary, probes._KIND_LABEL[builds[binary].kind],
+                   "PQ" if pq else "non-PQ", plan.relative))
 
     def _settle_picture(self, plan: Plan, geometry: tuple, fields) -> None:
         """The crop, the upscale, the HDR10+ and the chunk boundaries, once the
@@ -1044,6 +1080,7 @@ def main(argv: list, program: str = "convert-video",
 
     settings.auto_video_profile = auto_profile
     settings.grain_option = grain
+    settings.svt_fork = (result.values["svtFork"] or "").lower()
 
     # -p auto asks a model, and a model is asked only under -A.
     if auto_profile and "A" not in result.given:
@@ -1109,12 +1146,29 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
         elif settings.auto_video_profile and not grain:
             fork_use = ("its film grain tune when -p auto selects %s"
                         % rules.SVT_AV1_HDR_GRAIN_PROFILE)
+        if fork_use:
+            use = probes.USE_GRAIN_TUNE
         elif probes.pq_source_to_convert(settings):
             fork_use = "its PQ variance-boost curve on a PQ source"
-        rank = probes.SvtBuildRank(fork_use)
+            use = (probes.USE_PQ_AUTO_GRAIN
+                   if startup.grain_estimated(settings.video_profile, grain)
+                   else probes.USE_PQ)
+        else:
+            use = probes.USE_SDR
+        rank = probes.SvtBuildRank(fork_use, use, settings.svt_fork)
     ffmpegselect.select_ffmpeg(
         _takes_profile(video_args),
         prefer=rank)
+    # -F is an instruction: a run told to use a kind of build that no build
+    # here can run the profile on stops rather than encode on another one.
+    if settings.svt_fork and not ffmpegselect.selected_preferred():
+        sys.stderr.write(
+            "%s: -F %s: no ffmpeg on this machine with %s can run -p %s "
+            "(see docs/requirements.md for where builds are looked for).\n"
+            % (program, settings.svt_fork,
+               probes._KIND_LABEL[settings.svt_fork],
+               settings.video_profile))
+        return 1
     # -A transcribes a source with no dialogue subtitle through
     # transcribe-audio, so its tools are asked for with the rest.
     if tooldeps.require_tools(program, tooldeps.command_tools(
@@ -1157,23 +1211,14 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     ramscratch.init_ram_base()
 
     chosen = ffmpegselect.selected_ffmpeg()
+    facts = None
     if rank is not None and chosen:
         facts = rank.facts(chosen)
-        settings.svt_av1_hdr = facts.kind == "hdr"
-        settings.svt_av1_essential = facts.kind == "essential"
-        settings.svt_av1_auto_grain = facts.auto_grain
         settings.svt_build_note = rank.note(chosen)
-    # An explicit -g is a request for synthesis (or for none), which the grain
-    # tune does not do - so asking for it is also opting out of the tune.
-    # SVT-AV1-Essential is only chosen on av1Grain when SVT-AV1-HDR is absent,
-    # and uses distortion-bias-preset=4 in place of HDR's tune=6.
-    settings.grain_tune = (
-        (settings.svt_av1_hdr or settings.svt_av1_essential)
-        and not grain
-        and settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
-    )
-    (settings.grain_level, settings.grain_probe_wanted,
-     settings.grain_auto) = startup._settle_grain(settings, grain)
+        # Every build that can run the profile, for the per-file choice: the
+        # ladder only asks the preference of the builds its probe accepted.
+        settings.svt_builds = dict(rank.seen)
+    startup.apply_svt_build(settings, facts)
     startup._detect_hardware(settings, engines_override)
     startup._summarise(settings, video_args, grain)
 
