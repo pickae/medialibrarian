@@ -487,6 +487,10 @@ class Run:
         if not dolbyvision.claims_dolby_vision(info["PROFILE"],
                                                info["SETTINGS"]):
             return job
+        if dolbyvision.names_other_codec(info["PROFILE"]):
+            # AV1's profile 10, or AVC's: the probes here read HEVC only, so
+            # a real claim would be taken for a false one.
+            return job
 
         is_profile7 = dolbyvision.is_profile7(info["PROFILE"], info["SETTINGS"])
         if not _has_tool("dovi_tool"):

@@ -236,6 +236,16 @@ def claims_dolby_vision(profile, settings):
     return "RPU" in settings
 
 
+def names_other_codec(profile):
+    """True when the claim's codec string names a codec other than HEVC - AV1
+    (dav1, profile 10) or AVC (dvav, dva1). The RPU probe and both jobs here
+    read an HEVC bitstream, so such a file cannot be checked or changed by
+    them, and has no profile 7 to convert; it is left as it is. A field that
+    joins several HDR formats with " / " is read part by part."""
+    return any(part.strip().lower().startswith(("dav1.", "dvav.", "dva1."))
+               for part in profile.split("/"))
+
+
 def is_hdr(transfer, formats):
     """True when the bitstream really is HDR. The transfer function decides it
     - PQ and HLG are the HDR ones, everything else is SDR whatever the
