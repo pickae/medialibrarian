@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
+from medialib.cli import ingest_discs as discs
 from medialib.cli import ingest_movies as movierules
 from medialib.cli import ingest_movies_carry as carryphase
 from medialib.cli import ingest_movies_commentary as commentarynaming
@@ -28,6 +29,7 @@ from medialib.cli import ingest_movies_run as movierun
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli import ingest_series as rules
+from medialib.cli import ingest_series_discs as seriesdiscs
 from medialib.lib import (
     aicommentarynames,
     aisubtitleads,
@@ -225,14 +227,18 @@ def _main_one(declaration, result, program: str, script_dir: str,
     # A film is ingest-movies' to ingest: a folder holding one feature-length
     # video and no episode is passed over by every walk of the run, and
     # listed at its end.
+    # A disc folder's structure is held out of every walk too: its VOBs are
+    # no episodes, and the disc is kept as it came.
     films: dict = {}
-    for root, name in zip(roots, names, strict=True):
-        films[name] = rules.films_in(root, movierules._duration_of)
-    held = [path for found in films.values() for path in found]
     try:
-        with treewalk.holding_out(held):
-            return _run_phases(result, program, script_dir, roots, names,
-                               kept, wanted, keep_parts, omit_phases, phase)
+        with treewalk.holding_out_discs():
+            for root, name in zip(roots, names, strict=True):
+                films[name] = rules.films_in(root, movierules._duration_of)
+            held = [path for found in films.values() for path in found]
+            with treewalk.holding_out(held):
+                return _run_phases(result, program, script_dir, roots, names,
+                                   kept, wanted, keep_parts, omit_phases,
+                                   phase)
     finally:
         _report_films(script_dir, films)
         ramscratch.run_exit_cleanup()
@@ -335,6 +341,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     else:
         log("Phase: cleaning up junk files")
         layoutphase.cleanup(root)
+    seriesdiscs.rip_discs(state, root)
     if not remux_ahead:
         log("Phase: muxing non-Matroska videos into Matroska")
         muxphase.mkv_mux(root)
@@ -371,7 +378,7 @@ def _layout_only(program: str, script_dir: str, roots: list) -> int:
 
     return ingest_only.layout_only(
         program, script_dir, roots, run_root, ram_prefix="ingestSeries",
-        log=log)
+        log=log, tools=[discs.TOOL] if discs.has_discs(roots) else [])
 
 
 # --- the commentary ----------------------------------------------------------------
@@ -1313,6 +1320,8 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     if result.values.get("extrasChapters"):
         tools += [spec for spec in tooldeps.command_tools("transcribe-audio")
                   if spec not in tools]
+    if "layout" not in omit and discs.has_discs(roots):
+        tools.append(discs.TOOL)
     if tooldeps.require_tools(program, tools):
         return 1
     extras_llm = None

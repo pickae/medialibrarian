@@ -115,7 +115,9 @@ USAGE_TAIL = """
     Matroska is written into it by that same remux. -O runs them one at a
     time.
     junk             deletes release junk (movieJunkExtensions) and samples
-    layout           remuxes into Matroska, sorts the episodes into Season
+    layout           rips a season's discs (an .iso, or a VIDEO_TS or BDMV
+                     folder) into its episodes and extras, keeping the disc;
+                     remuxes into Matroska, sorts the episodes into Season
                      folders, the specials into Season 00 and the extras into
                      the folders the servers read
     roles            puts the subtitles' forced and SDH flags right
@@ -565,7 +567,11 @@ def extras_sorted(show: str, skips) -> int:
             if not (folded.endswith(("extras", "bonus", "featurettes"))
                     or plexnames.is_bonus_folder_name(name)):
                 continue
-            for parent, _dirs, files in os.walk(folder):
+            for parent, dirs, files in os.walk(folder):
+                dirs[:] = [name for name in dirs if not treewalk.is_held_out(
+                    os.path.join(parent, name))]
+                if treewalk.is_held_out(parent):
+                    continue
                 for file in sorted(files):
                     if not seriesfolders.is_video(file):
                         continue
@@ -627,7 +633,8 @@ def subtitles_beside(show: str, skips) -> int:
     moved = 0
     for parent, dirs, files in os.walk(show):
         dirs[:] = [name for name in dirs
-                   if not plexnames.is_bonus_folder_name(name)]
+                   if not plexnames.is_bonus_folder_name(name)
+                   and not treewalk.is_held_out(os.path.join(parent, name))]
         if "subs" not in enums.shell_lower(parent):
             continue
         for file in sorted(files):

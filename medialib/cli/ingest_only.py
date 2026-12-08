@@ -222,9 +222,12 @@ def _in_apply_worker(target, item: tuple) -> None:
 
 def layout_only(program: str, script_dir: str, roots: list, run_root, *,
                 ram_prefix: str = "ingestMovies", fragments_file: str = "",
-                extra_state=None, extra_footer=None, log=runlog.log) -> int:
-    """The layout phase on its own over each folder in ``roots``."""
-    if tooldeps.require_tools(program, ["ffprobe", "mkvmerge", "mediainfo"]):
+                extra_state=None, extra_footer=None, log=runlog.log,
+                tools=()) -> int:
+    """The layout phase on its own over each folder in ``roots``; ``tools``
+    are what this run needs besides the ones every layout does."""
+    if tooldeps.require_tools(program, ["ffprobe", "mkvmerge", "mediainfo",
+                                        *tools]):
         return 1
     ramscratch.init_ram_base()
     ram_root, status = ramscratch.ram_scratch_dir(ram_prefix)

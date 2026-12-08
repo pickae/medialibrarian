@@ -380,6 +380,13 @@ SETTINGS: tuple[Setting, ...] = (
             "title and year, and any disc extras listing already cached from "
             "dvdcompare.net: `on` or `off`",
             ("ingest-movies",), "on"),
+    Setting("discExtrasLlm", "Whether the titles of a disc image that "
+            "neither the disc's own names nor dvdcompare.net's listing name are "
+            "handed to a web-searching language model to name (the "
+            "`disc-extras` task, see docs/models.md): it is told the film, the "
+            "disc's kind and names, each title's length, chapters, size, source "
+            "file and languages, and the listing: `on` or `off`",
+            ("ingest-movies",), "on"),
     Setting("trackRoleLlm", "Whether a subtitle or audio track whose role the "
             "flags, names and line or speech counts leave borderline or "
             "unmeasurable is handed to a light language model (the "

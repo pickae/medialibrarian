@@ -101,3 +101,38 @@ def test_mirror_folders_lays_the_output_out_like_the_input(tmp_path):
                   for parent, _dirs, _files in os.walk(tmp_path / "out"))
     assert made == [".", "a", os.path.join("a", "b"), "c"]
     assert not (tmp_path / "out" / "a" / "file.txt").exists()
+
+
+@pytest.mark.fs
+class TestHoldingOutDiscs:
+    """The inside of a disc folder, passed over by every walk that asks while
+    an ingest holds discs out: the disc is kept as it came."""
+
+    @pytest.fixture
+    def disc(self, tmp_path):
+        folder = tmp_path / "Films" / "Nightfall Harbour (1987)"
+        (folder / "VIDEO_TS").mkdir(parents=True)
+        (folder / "VIDEO_TS" / "VTS_01_1.VOB").write_bytes(b"x")
+        (folder / "AUDIO_TS").mkdir()
+        (tmp_path / "Films" / "Other" / "Certificate").mkdir(parents=True)
+        return folder
+
+    def test_the_structure_is_inside_and_the_disc_s_folder_is_not(self, disc):
+        assert treewalk.is_disc_root(str(disc))
+        assert treewalk.in_disc_structure(str(disc / "VIDEO_TS" / "x.VOB"))
+        assert treewalk.in_disc_structure(str(disc / "AUDIO_TS"))
+        assert not treewalk.in_disc_structure(str(disc))
+        # a CERTIFICATE folder counts only beside a disc's structure
+        assert not treewalk.in_disc_structure(
+            str(disc.parent / "Other" / "Certificate"))
+
+    def test_held_out_only_while_asked(self, disc):
+        inside = str(disc / "VIDEO_TS")
+        assert not treewalk.is_held_out(inside)
+        with treewalk.holding_out_discs():
+            assert treewalk.is_held_out(inside)
+            listed = {entry.name for entry in
+                      treewalk.entries_below(str(disc.parent))}
+        assert not treewalk.is_held_out(inside)
+        assert "VTS_01_1.VOB" not in listed
+        assert "Nightfall Harbour (1987)" in listed

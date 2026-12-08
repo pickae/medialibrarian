@@ -27,6 +27,7 @@ from medialib.lib import (
     plexnames,
     runlog,
     safety,
+    treewalk,
 )
 from medialib.lib.runlog import log
 
@@ -99,6 +100,7 @@ def cleanup(root: str) -> None:
                 safety.remove_quietly(path)
 
     for parent, dirs, _names in os.walk(root):
+        rules._prune_held_out(parent, dirs)
         if rules.UNWANTED_FOLDER in dirs:
             dirs.remove(rules.UNWANTED_FOLDER)
             shutil.rmtree(os.path.join(parent, rules.UNWANTED_FOLDER),
@@ -109,10 +111,13 @@ def cleanup(root: str) -> None:
 
 def _remove_empty_below(root: str) -> None:
     """``find -mindepth 1 -type d -empty -delete``: never the folder we were
-    pointed at, only empties inside it."""
+    pointed at, only empties inside it - nor one the run holds out, such as
+    a disc folder's empty AUDIO_TS."""
     for parent, dirs, _names in os.walk(root, topdown=False):
         for name in dirs:
             path = os.path.join(parent, name)
+            if treewalk.is_held_out(path):
+                continue
             try:
                 if not os.listdir(path):
                     os.rmdir(path)

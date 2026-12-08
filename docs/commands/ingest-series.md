@@ -9,10 +9,10 @@ episode put through the same per-file improvements an ingested film gets.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | one or more folders of shows, or one show's own folder |
+| **Takes** | one or more folders of shows, or one show's own folder - as video files, or as a season's DVD, Blu-ray or 4K Blu-ray discs: images (`.iso`) or disc folders (`VIDEO_TS`, `BDMV`) |
 | **Writes** | in place: the improved `.mkv` and `.srt` sidecars; the sweeps also write lists under `logs/ingest-series/` |
 | **Input** | changed — that is the job; each remuxed original is kept as `<name> - old.mkv` |
-| **Reruns** | an episode that already has its `(old)` backup is not remuxed again |
+| **Reruns** | an episode that already has its `(old)` backup is not remuxed again, and a disc's titles already ripped are not ripped again |
 | **Network** | TMDb, TheTVDB (with `tvdbApiKey`), OpenSubtitles, SubDL, and your own media server |
 
 It is the counterpart of [`ingest-movies`](ingest-movies.md), and shares its
@@ -53,6 +53,8 @@ The names are written for the server the `mediaServerNaming` setting names
 With no options, a run goes through every phase over the folders given:
 
 - deletes release junk, as `ingest-movies` does (`movieJunkExtensions`)
+- **rips a season's discs** into its episodes and extras, keeping the disc
+  ([below](#discs))
 - remuxes non-Matroska video into `.mkv`
 - **lays the shows out**: a loose episode goes into a folder for its show, a
   season pack (`Show.S02.1080p…`) becomes that show's `Season 02`; `S1`,
@@ -88,6 +90,60 @@ episode token - is left alone and listed in
 `logs/ingest-series/ingest-series-films-<folder>.txt`: it is
 `ingest-movies`' to ingest. The reverse holds too: `ingest-movies` passes over
 a folder that holds a show, says so, and lists it at the end of its run.
+
+## Discs
+
+**A season's discs - images (`.iso`) or disc folders (holding a `VIDEO_TS`
+or `BDMV`) - are ripped into its episodes and extras before anything else
+looks at the folder**, with MakeMKV's `makemkvcon`, the way
+[`ingest-movies` rips a film's](ingest-movies.md#disc-images): the same
+finding, reading and ripping, the same record of what is in place
+(`logs/ingest-series/ingest-series-discs-done.txt`, by what the disc *is*,
+so a rerun rips only what failed and does not read a finished disc again),
+and the disc is always kept untouched - its structure held out of every
+other phase. What differs is what a disc is taken for.
+
+**Which show and season** is read off the folders the disc sits in and its
+own name, as a release's files are:
+
+| The disc | Is of |
+| --- | --- |
+| `Show (2005)/Season 1/Disc 1.iso`, `…/Season 1/Disc 2/VIDEO_TS` | the show of the folder, season 1, discs 1 and 2 |
+| `Show (2005)/Season 1/VIDEO_TS` | the show, season 1: the season folder is the disc |
+| `Show.S02D1.iso`, `Show S02 Disc 1.iso`, `Show Season 2 DVD1.iso` loose | the show its name gives (a new `Show/` folder, or the folder given when it is named for that show), season 2, disc 1 |
+| `Show.S02.1080p/Disc 1.iso` | a season pack: the show, season 2 |
+| `Show S01E05-E08.iso` | the show, season 1, starting at episode 5 |
+| `… Bonus Disc.iso`, `… Extras.iso`, `… Special Features.iso`, a disc folder named `Bonus` | extras only: of its season, or with none, of the whole show |
+
+A disc that names no season - `Show (2005) Disc 1.iso` - is left alone
+with a warning: it may be a film's, and `ingest-movies` rips that. The other
+way round, `ingest-movies` passes over a disc whose name or folder names a
+season and leaves it for this command.
+
+**Which titles are episodes.** Of every title a minute long or longer, the
+same clips twice and a "play all" (three or more titles of the disc one
+after the other, or two where a Blu-ray's clips say so) are left out; of
+the rest, the titles that run as long as most of them do - from 0.6 to 2.2
+times that length, so a short episode and a double-length pilot count - are
+the episodes, and everything else is an extra. A bonus disc holds none.
+
+**Which numbers.** The episodes are numbered in the order of the discs -
+by their number in the set (`Disc 2`, `DVD2`, `BD2`, the `D2` of `S01D2`),
+or from the first episode a disc's name gives - and of their titles on each
+disc. A season's discs must be numbered 1 to N with none missing, as one
+missing disc would shift every number after it; a single unnumbered disc
+starts at episode 1. As everywhere in this command, **the numbers are not
+changed afterwards to fit a catalogue**: a set that lists its episodes out
+of order is named out of order, which the episode titles the tagging writes
+make plain.
+
+**Where they go.** Each episode is written `Show (2005) - s01e05.mkv`
+(`S01E05` for Jellyfin) into the season folder the disc sits in, or a new
+`Season NN`; the tagging adds its title. The extras go into that season's
+`Featurettes` - a season-less bonus disc's into the show's - named from the
+disc's own names or, under `-A`, by a web-searching model (`disc-extras`,
+told the show and season), and are then sorted into the folders the servers
+read. A loose disc is moved into the folder its rips went to.
 
 ## Identifying a show
 

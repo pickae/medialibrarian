@@ -9,10 +9,10 @@ transcribed commentaries and the chapters the disc had.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | one or more folders of films |
+| **Takes** | one or more folders of films, as video files, or as DVD, Blu-ray and 4K Blu-ray discs: images (`.iso`) or disc folders (`VIDEO_TS`, `BDMV`) - see [what a library can look like](#what-a-library-can-look-like) |
 | **Writes** | in place: the improved `.mkv` and `.srt` sidecars (the converted lossless audio is made in RAM and only ever lands inside the improved `.mkv`); the sweeps also write lists under `logs/ingest-movies/` |
-| **Input** | changed — that is the job; each remuxed original is kept as `<name> - old.mkv` |
-| **Reruns** | a film that already has its `(old)` backup is not remuxed again |
+| **Input** | changed — that is the job; each remuxed original is kept as `<name> - old.mkv`, and a disc is kept untouched |
+| **Reruns** | change nothing that is done: a film that already has its `(old)` backup is not remuxed again, and a disc's titles already ripped are not ripped again ([details](#running-it-again-changes-nothing)) |
 | **Network** | TMDb, OpenSubtitles, SubDL, IMDb's title lists, ChapterDB and dvdcompare.net — the last two a few seconds apart, with some jitter — and your own Plex server |
 
 ## Default behavior
@@ -20,6 +20,7 @@ transcribed commentaries and the chapters the disc had.
 With no options, a run goes through every phase in one pass over the folders
 given (one level deep, not the whole tree):
 
+- **rips discs** - a DVD's, a Blu-ray's or a 4K Blu-ray's `.iso`, or its `VIDEO_TS` or `BDMV` folder - into the film and its extras, keeping the disc, naming the extras from the disc, dvdcompare.net's listing or, with `-A`, a web search ([details](#disc-images))
 - **deletes release junk**: files with the `movieJunkExtensions` suffixes (`txt nfo exe doc sfv` by default - an empty setting deletes none), samples, `.mkv`s under 1000 KiB, folders named `.unwanted` (qBittorrent's skipped files), and folders left empty
 - **remuxes non-Matroska video** (avi, mp4, mov, …) into `.mkv`, deleting the source
 - sorts loose films into a folder each, with extras where Plex looks for them (by keyword first, and optionally by a light language model for unmatched extras — `bonusCategoryLlm=off` skips the model)
@@ -39,7 +40,7 @@ Each phase can also be run on its own, over a whole library, and several in a
 row: see [single-task sweeps](#single-task-sweeps) and [`-O`](#single-task-sweeps-chained--o).
 
 **Contents:** [Default behavior](#default-behavior) · [Settings](#settings) · [Single-task sweeps](#single-task-sweeps) ·
-[What a full ingest does](#what-a-full-ingest-does) ·
+[What a library can look like](#what-a-library-can-look-like) · [Disc images](#disc-images) · [What a full ingest does](#what-a-full-ingest-does) ·
 [Naming films](#naming-films) · [Feeding ids back](#feeding-ids-back--i) ·
 [Subtitles](#subtitles) · [Commentary transcripts](#commentary-transcripts) ·
 [Commentary names](#commentary-names) · [Chapters](#chapters) ·
@@ -69,6 +70,7 @@ These are read from the environment:
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
+| `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the titles of a [disc image](#disc-images) that neither the disc nor dvdcompare.net's listing names: it is told the film, the disc's kind and names, each title's length, chapters, size, source file and languages, and the listing | `on`; set to `off` to leave those titles numbered |
 | `trackRoleLlm` | asking a light language model to classify a borderline subtitle or audio track from sampled cues, a short transcript, and its title/language (`on`/`off`) | `on`; skipped when no model is configured, or set to `off` to keep the deterministic rules alone |
 | `plexUrl` | the Plex server the films are compared with | the server on this machine, `http://localhost:32400` |
 | `plexToken` | that server's X-Plex-Token | the server is asked without one, which it refuses unless told to trust this address; the comparison is then skipped |
@@ -86,7 +88,7 @@ pointed at a library.
 
 | Phase | Does only | By default | With `-w` | Leaves behind | Run it after |
 | --- | --- | --- | --- | --- | --- |
-| `-O layout` | the layout: junk deleted, videos remuxed into Matroska, a folder per film, extras sorted, names cleaned, subtitles moved beside their film | not a dry run | left off | — | — |
+| `-O layout` | the layout: junk deleted, discs ripped, videos remuxed into Matroska, a folder per film, extras sorted, names cleaned, subtitles moved beside their film | not a dry run | left off | — | — |
 | [`-O roles`](#subtitles-the-file-flags-wrong) | measuring the subtitles for forced and SDH, and fixing those flags | writes as it goes | left off | — | — |
 | [`-O ocr`](#picture-subtitles-read-into-text) | reading picture subtitles into `.srt` sidecars | writes as it goes | left off | sidecars beside the films | — |
 | [`-O tagging`](#naming-films) | the server naming: IMDb id, editions, stacking token | dry run: prints every rename | carries the renames out | [lists](#the-lists-tagging-writes) in `logs/ingest-movies/` | — |
@@ -124,6 +126,144 @@ ingest-movies -O chapters ~/Films     # chapters for the tagged films
 ingest-movies -O plex ~/Films     # which of them the Plex library already has
 ingest-movies -wO backups ~/Films     # drop the (old) originals the checks passed
 ```
+
+## What a library can look like
+
+Whatever a film arrives as, it ends up as **one folder per film**, with the
+film, its other cuts as editions, its extras in the folders the server reads,
+and its sidecars beside it:
+
+```
+Films/
+  Your Film (2020) {imdb-tt0000000}/
+    Your Film (2020) {imdb-tt0000000}.mkv
+    Your Film (2020) {imdb-tt0000000} {edition-Director's Cut}.mkv
+    Your Film (2020) {imdb-tt0000000} - old.mkv      <- the original, until -O backups
+    Your Film (2020) {imdb-tt0000000}.en.srt
+    Behind The Scenes/  Deleted Scenes/  Featurettes/  Interviews/
+    Other/  Scenes/  Shorts/  Trailers/
+    Your Film (2020).iso                             <- a disc, kept as it came
+```
+
+The id tag and the edition are written the way `mediaServerNaming` says
+([The Plex names](#the-plex-names)); a split film's parts end in `Part1`,
+`Part2`. Films are expected one level below each folder given, which is as
+deep as a full ingest looks; a folder holding film folders (a box set) is
+fine for the sweeps, which walk the whole tree. These are the shapes that
+get there - with a year in the name wherever there can be one, since the year
+is what a folder is cut at and what the catalogues are asked by:
+
+| Arrives as | Recognised when it looks like | Becomes |
+| --- | --- | --- |
+| **disc images** | `Your Film (2020).iso` loose in the folder given | its film's folder `Your Film (2020)/`, and the image is moved into it |
+| | `Your Film (2020) Disc 1.iso`, `… Disc 2.iso` loose side by side - the names differing only by which disc of the set it is: `Disc N`, `Disk N`, `DVD N`, `BD N` | one film: the film from the disc it is longest on, the extras from them all |
+| | `… Bonus Disc.iso`, `… Extras.iso`, `… Special Features.iso` beside them (or a disc folder named `Bonus`) | the same film's: extras only - the film and its other cuts are never taken from it, and on its own it gives extras alone |
+| | `Your Film (2020) Part 1.iso`, `… part2.iso` (`pt`, `cd` the same) | the same film, split: each part's disc gives that part, its word as the disc writes it and its number held tight: `Your Film (2020) Part1.mkv`, `… part2.mkv` |
+| | `Your Film (2020) {edition-Director's Cut}.iso`, `Your Film (2020) - Director's Cut.iso`, `Your Film (2020) Director's Cut.iso` | the same film: that disc's film is the edition `Director's Cut`, and an extra its disc repeats from another cut's disc is ripped once |
+| | any images inside `Your Film (2020)/`, or inside `Your Film (2020)/Disc 1/`, `…/Disc 2/` | one film, named for the folder, whatever the images are called |
+| | a folder of images named for different films (`Harbours/Film A (2001).iso`, `Harbours/Film B (2003).iso`) | a folder per film inside it |
+| **disc folders** | `Your Film (2020)/BDMV/…` or `Your Film (2020)/VIDEO_TS/…` | the film and extras written into that same folder, beside the disc's structure |
+| | `Your Film (2020)/Disc 1/BDMV`, `…/Disc 2/BDMV` | one film, in `Your Film (2020)/` |
+| | `Your Film (2020) Disc 1/BDMV`, `Your Film (2020) Disc 2/BDMV` side by side | one film in a new `Your Film (2020)/`, the disc folders moved into it |
+| **video files** | `Your Film (2020).mkv` loose in the folder given (or `.mp4`, `.avi`, … - remuxed into Matroska) | its folder `Your Film (2020)/` |
+| | `Your Film (2020) Extended Edition.mkv` beside it | the same folder, as the edition `Extended Edition` |
+| | `Your Film (2020) Part 1.mkv`, `Your Film (2020) Part 2.mkv` (or `cd1`, `cd2`) | the same folder, as the parts the server stacks (`Part1`, `Part2`) |
+| **film folders** | `Your Film (2020)/` holding the film - under any release name (`Your.Film.2020.1080p.BluRay.mkv`), which is cleaned and put in step with the folder's | that folder, renamed |
+| | several cuts in it, each the folder's name plus what tells it apart (`Your Film (2020) {edition-Director's Cut}.mkv`, `Your Film (2020) - Director's Cut.mkv`, `Your Film (2020) Director's Cut.mkv`) | the film's editions, picked between in the server |
+| | the extras in a subfolder of the film's folder whose name ends in `Extras`, `Specials` or `Bonus` (in any case), or in `Featurettes` - what is inside may be nested | flattened into `Featurettes`, then sorted by their names' keywords - and with `-A` a light model - into the other bonus folders |
+| | the extras already in `Behind The Scenes`, `Deleted Scenes`, `Interviews`, `Other`, `Scenes`, `Shorts` or `Trailers` | left where they are |
+
+A disc whose name or folder names a season (`Show S01 Disc 1.iso`,
+`Show/Season 1/Disc 1.iso`) is a show's: it is passed over, said so, and
+[`ingest-series`](ingest-series.md#discs) rips it.
+
+Not recognised, and reported rather than guessed at: a folder holding two
+different films (the ambiguous list), a disc named only `Disc 2` beside
+several films' discs, a Blu-ray protected with decoy playlists, and extras
+lying loose beside the film in its folder rather than in a bonus folder -
+they make the folder read as holding several films, and it goes on the
+ambiguous list.
+
+### Running it again changes nothing
+
+Every step can be run any number of times over the same library, and a run
+over a finished one does no work:
+
+- **A disc is ripped once.** Which titles of which disc are in place is kept
+  in `logs/ingest-movies/ingest-movies-discs-done.txt`, by what the disc
+  *is* - an image's size and first megabyte, a disc folder's size and its
+  index file - and not where it is, so the renames that follow do not lose
+  it. A disc whose titles are all in place is not even read again; one that
+  got only some of them has only the rest ripped, under the names the first
+  run would have given them. The disc itself is never changed. To have one
+  ripped again, delete its line *and* what was ripped from it.
+- **Nothing is overwritten.** A rip, a rename or a folder move whose name is
+  taken is skipped and listed at the end of the run ([file
+  safety](../file-safety.md)).
+- **A name in its final form stays as it is**, and a folder that carries its
+  id is not looked up again.
+- **A film is remuxed once**: its `(old)` backup, or the tag `-O backups`
+  leaves in the backup's place, says it is done.
+- **The sidecars and records say the rest**: a commentary with its transcript
+  is not transcribed again, a film in the subtitles record is not tested
+  again, a film with named chapters is not looked up, and an extra already in
+  a bonus folder stays put.
+
+## Disc images
+
+**A disc - an image (`.iso`) or a disc folder (one holding a `VIDEO_TS` or
+`BDMV`) - is ripped into the film and its extras before anything else looks
+at the folder**, so every later phase finds the Matroska files it finds in any
+rip. A DVD's, a Blu-ray's and a 4K Blu-ray's are all read by MakeMKV's
+`makemkvcon`, which is needed only when a folder given holds a disc (MakeMKV
+is not packaged by any distribution: build `makemkv-oss` and `makemkv-bin`
+from its [forum's release post](https://forum.makemkv.com/forum/viewtopic.php?t=224)).
+MakeMKV does the decryption; a disc it cannot decrypt is left as it is.
+
+**The disc is always kept, untouched.** An image stays an image, and a disc
+folder's structure is held out of every other phase of the run, so its VOBs
+are not taken for samples or remuxed, its empty `AUDIO_TS` is not pruned and
+its upper-case names are not lowered. A loose disc is moved into its film's
+folder once something has been ripped from it.
+
+[What a library can look like](#what-a-library-can-look-like) says which
+discs are taken as one film's. A disc holds many more titles than it has
+things on it, so of every title a minute long or longer:
+
+| Title | Ripped as |
+| --- | --- |
+| the longest, the sharper picture winning a tie (a 4K set's film comes from the 4K disc), not on a bonus disc | the film, under the folder's name - or a loose disc's, without the disc words - as the edition or part its disc's name says, where it says one; each edition's or part's discs give a film of their own |
+| of feature length (45 minutes, and three quarters of the film's) and a minute or more longer or shorter than the film, on one of the film's own discs | another cut, as an [edition](#the-plex-names) of the film |
+| the film again: the same clips, or its length to within a minute (another language's credits, the Blu-ray copy in a 4K set) | not ripped |
+| a piece of the film: a Blu-ray title made only of the film's own clips (the scene menu) | not ripped |
+| a "play all": other extras of the disc one after the other - by their clips on a Blu-ray, by their lengths on a DVD | not ripped |
+| anything else | an extra, into `Featurettes`, from which the bonus sorting spreads it over the other bonus folders |
+
+A Blu-ray with several titles of the film's length made of the very same clips
+in another order is a protected one, only one of whose playlists plays the
+film right, and which one cannot be told from the disc: it is left as it is,
+with a warning.
+
+**Each extra is named by the first of these that knows it:**
+
+1. the disc itself, where the title carries a name that is not a number, a
+   file name or the disc's own name;
+2. [dvdcompare.net](https://www.dvdcompare.net)'s listing of the film's releases (for a disc whose name
+   carries the film's year), where exactly one listed extra runs the title's
+   length to within two seconds, and no other title fits that extra;
+3. with `-A`, a web-searching language model (the `disc-extras` task, turned
+   off with `discExtrasLlm=off`), told the film, the disc's names, each title's
+   length, chapter count, size, source file and languages, and the listing.
+   Only a name it is sure of is taken.
+
+An extra none of them names is `Extra 01`, `Extra 02` and so on, and another
+cut `Alternate Cut`.
+
+**Each title stands on its own.** It is ripped into a scratch directory - beside
+the film on the same disk when it is too large for the RAM scratch - checked
+against the length the disc gives it, and put in place at once. A title that
+fails is warned about and left for the next run; the others are kept, and the
+run ends saying how many of the film's titles are in place.
 
 ## What a full ingest does
 
