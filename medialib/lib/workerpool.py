@@ -645,6 +645,45 @@ def ahead(producer, buffer: int = 2, log=None, discard=None):
                 discard(held.popleft())
 
 
+class HeldOutput:
+    """The run's stderr, holding back what the :func:`ahead` producer says
+    while the run works an item.
+
+    The next items are prepared on a thread of their own while the current
+    one is worked, and what that preparation logs would otherwise land on top
+    of a pinned status row and between the lines of an item it has nothing to
+    do with. So its lines are held while the run is busy, and let through -
+    the held ones first - once the run is between items, which is also where
+    they would have appeared had the item been prepared after the one before
+    it. ``ahead`` is the producer thread's ident, set by the producer itself.
+    """
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+        self._lock = threading.Lock()
+        self._held: list = []
+        self._live = True
+        self.ahead: int | None = None
+
+    def write(self, text: str) -> int:
+        with self._lock:
+            if not self._live and threading.get_ident() == self.ahead:
+                self._held.append(text)
+                return len(text)
+            return self._stream.write(text)
+
+    def live(self, on: bool) -> None:
+        with self._lock:
+            self._live = on
+            if on and self._held:
+                self._stream.write("".join(self._held))
+                self._stream.flush()
+                self._held = []
+
+    def __getattr__(self, name: str):
+        return getattr(self._stream, name)
+
+
 def _nudge(fd: int) -> None:
     """One byte down the wake pipe; a pipe whose reading end the run has
     already closed has nobody left to wake."""

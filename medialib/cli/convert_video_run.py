@@ -1231,45 +1231,6 @@ def chapter_model(program: str, settings):
     return chapterwork.model(program, settings.chapter_instructions, "-A", log)
 
 
-class _HeldOutput:
-    """The run's stderr, holding back what the look-ahead says while a file
-    encodes.
-
-    The next file is prepared on a thread of its own while the current one
-    encodes, and what that preparation logs would otherwise land on top of the
-    pinned status row and between the lines of a file it has nothing to do
-    with. So its lines are held while the run is busy, and let through - the
-    held ones first - once the run is waiting on the preparation itself, which
-    is also where they would have appeared had the file been prepared after the
-    one before it.
-    """
-
-    def __init__(self, stream) -> None:
-        self._stream = stream
-        self._lock = threading.Lock()
-        self._held: list = []
-        self._live = True
-        self.ahead: int | None = None
-
-    def write(self, text: str) -> int:
-        with self._lock:
-            if not self._live and threading.get_ident() == self.ahead:
-                self._held.append(text)
-                return len(text)
-            return self._stream.write(text)
-
-    def live(self, on: bool) -> None:
-        with self._lock:
-            self._live = on
-            if on and self._held:
-                self._stream.write("".join(self._held))
-                self._stream.flush()
-                self._held = []
-
-    def __getattr__(self, name: str):
-        return getattr(self._stream, name)
-
-
 def _run_all(settings, llm=None, profile_llm=None) -> int:
     """The walk: one file at a time, because the chunk count already saturates the
     encoder and encoding files in parallel would oversubscribe it. What runs
@@ -1327,7 +1288,7 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
                 os.path.relpath(os.path.join(parent, name),
                                 settings.input_dir)), exist_ok=True)
 
-    output = _HeldOutput(sys.stderr)
+    output = workerpool.HeldOutput(sys.stderr)
     sys.stderr = output
 
     def prepared():
