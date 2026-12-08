@@ -429,3 +429,15 @@ def test_the_knobs_come_from_the_environment(capsys, comic, monkeypatch):
     monkeypatch.setenv("comicPdfMinCoverage", "95")
     assert comicpdf.comic_pdf_stats("/book.pdf") == 0
     assert capsys.readouterr().out == "1 0 300\n"
+
+def test_the_document_info_says_what_the_book_is(comic):
+    comic.install("pdfinfo")
+    comic.say("pdfinfo", "Title:          Ember  Coast\nAuthor:         Ione Varga\n"
+                         "Subject:        \nProducer:       a scanner\n"
+                         "Pages:          212\n")
+    assert comicpdf.document_info("book.pdf") == {"Title": "Ember Coast",
+                                                  "Author": "Ione Varga"}
+
+
+def test_no_document_info_without_pdfinfo(comic):
+    assert comicpdf.document_info("book.pdf") == {}

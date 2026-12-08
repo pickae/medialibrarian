@@ -41,6 +41,13 @@ comicPdfFallbackDpi=300
 comicPdfMinPageShare=90
 comicPdfJpegQuality=92
 
+# --- comic chapters (convert-comics -A)
+# A book of more pages than this is looked through for where its books or
+# chapters start.
+comicChapterMinPages=100
+# How those are written into the .cbz: comicinfo, folders, both, or off.
+comicChapterStyle=comicinfo,folders
+
 # --- find-covers
 # A file named like a track but longer than this, in minutes, is an episode.
 findCoversEpisodeMinutes=30
@@ -75,6 +82,7 @@ subtitleOcrBatch=16
 letterboxdMatchBatch=20
 bookJunkImagesBatch=8
 comicEmptyPageBatch=8
+comicChapterBatch=8
 commentaryNamesBatch=4
 bonusCategoryBatch=30
 subtitleAdsBatch=8

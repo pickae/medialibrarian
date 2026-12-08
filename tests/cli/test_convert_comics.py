@@ -700,7 +700,7 @@ class TestAnArchiveThatUnpackedOnlyInPart:
 
         def run(status):
             def extract(_source, destination, _max_res, source="",
-                        threads=0):
+                        threads=0, record=""):
                 os.makedirs(destination)
                 with open(os.path.join(destination, "01.jpg"), "wb") as page:
                     page.write(b"x")

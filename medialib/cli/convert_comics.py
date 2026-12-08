@@ -68,12 +68,14 @@ from medialib.cli.convert_images import (
 )
 from medialib.lib import (
     adequacy,
+    aicomicchapters,
     aicomiccrop,
     aicomicpage,
     aicomicpdf,
     archives,
     av1gpu,
     clioptions,
+    comicchapters,
     comiccrop,
     comicpdf,
     encodercalibration,
@@ -103,7 +105,8 @@ from medialib.lib.versionsort import version_key
 # The uses of a model a comic may make, whose servers the run holds for its
 # workers.
 _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_CROP_REVIEW,
-              llmroster.COMIC_PDF_JUDGE)
+              llmroster.COMIC_PDF_JUDGE, llmroster.COMIC_CHAPTERS,
+              llmroster.COMIC_CONTENTS)
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -493,6 +496,10 @@ class Run:
     # usage is recorded.
     crop_review: bool = False
     crop_meter: str = ""
+    # Where the chapter search's two steps record their model usage
+    # (aicomicchapters): reading the pages, and researching what was read.
+    chapter_meter: str = ""
+    contents_meter: str = ""
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -547,12 +554,14 @@ class Run:
         staged = staged or source
         try:
             unpacked = extract(staged, book_temp, self.max_res, source=source,
-                               threads=PREPARE_THREADS)
+                               threads=PREPARE_THREADS,
+                               record=self._source_path(partial_path))
         finally:
             if staged != source:
                 shutil.rmtree(os.path.dirname(staged), ignore_errors=True)
 
         if not os.path.isdir(book_temp):
+            comicchapters.take_source(self._source_path(partial_path))
             if unpacked is not None and not unpacked.ok:
                 toolcapture.report_failure(
                     unpacked, warning="could not unpack %s"
@@ -639,6 +648,7 @@ class Run:
         book_temp = os.path.join(self.temp_path, partial_path)
         book_avif = os.path.join(self.avif_path, partial_path)
         file_name = os.path.basename(partial_path)
+        source = comicchapters.take_source(self._source_path(partial_path))
         shutil.rmtree(book_temp, ignore_errors=True)
         try:
             os.remove(book_avif + INCOMPLETE_SUFFIX)
@@ -663,6 +673,8 @@ class Run:
             with llmclient.time_limit(llmroster.item_seconds()):
                 empty, kept_small = drop_empty_pages(
                     book_avif, file_name, meter_file=self.model_meter)
+        # Read before the numbering renames the pages it knows them by.
+        kept = _input_chapters(book_avif, source)
         if empty:
             self.counters.bump("pagesEmpty", empty)
         if kept_small:
@@ -700,6 +712,10 @@ class Run:
             shutil.rmtree(book_avif, ignore_errors=True)
             return
 
+        # Asked only of a book that is being packaged: a model's time is not
+        # spent on one left out above.
+        self._write_chapters(book_avif, file_name, kept=kept, source=source,
+                             partial_path=partial_path, out_rel=out_rel)
         if package_book(book_avif, self.out_path, out_rel, partial_path,
                         self.avif_path, self.counters):
             self.counters.bump("packaged")
@@ -723,13 +739,67 @@ class Run:
         self.counters.note(
             "Repackaged unconverted (%d of %d page(s) already starved): %s"
             % (starved, measured, file_name))
+        source = comicchapters.take_source(self._source_path(partial_path))
+        kept = _input_chapters(book_temp, source)
         _number_pages(book_temp)
+        self._write_chapters(book_temp, file_name, kept=kept, source=source,
+                             partial_path=partial_path, out_rel=out_rel)
         if package_book(book_temp, self.out_path, out_rel, partial_path,
                         self.temp_path, self.counters):
             self.counters.bump("packaged")
             self.counters.bump("repackaged")
         else:
             self.counters.bump("failedBooks")
+
+    def _source_path(self, partial_path: str) -> str:
+        """Where what a book's archive said of itself is kept from its
+        unpacking to its packaging (comicchapters.source_record)."""
+        return (os.path.join(self.avif_path, partial_path)
+                + comicchapters.SOURCE_SUFFIX)
+
+    def _write_chapters(self, book_dir: str, file_name: str, *,
+                        kept: list | None = None, source: dict | None = None,
+                        partial_path: str = "", out_rel: str = "") -> None:
+        """A long book's chapters, read off its pages by a vision model and
+        researched by one that can search (aicomicchapters), and written
+        into its folder of numbered pages as comicChapterStyle says
+        (comicchapters) - for a book over comicChapterMinPages pages,
+        under -A. Nothing found, or anything going wrong, leaves the folder
+        as it was: the book is packaged without chapters.
+
+        A book that arrived with chapters of its own (<kept>, from
+        _input_chapters) is given those instead, with or without -A and
+        however long it is: nothing is asked, and converting a chaptered
+        book again does not lose them."""
+        ways = comicchapters.styles()
+        if not ways:
+            return
+        if kept:
+            if comicchapters.write_comic_chapters(book_dir, kept, ways):
+                self.counters.bump("booksChaptersKept")
+                runlog.detail("%s: its own %d chapter(s) kept"
+                              % (file_name, len(kept)))
+            return
+        pages = sorted(entry.path for entry in os.scandir(book_dir)
+                       if entry.is_file())
+        if not aicomicchapters.wanted(len(pages)):
+            return
+        chapters: list = []
+        # Each of its two steps keeps to a time limit of its own.
+        with llmclient.guarded("the chapter search of %s" % file_name, log):
+            account = aicomicchapters.account(
+                os.path.join(self.in_path, partial_path or file_name),
+                os.path.basename(out_rel),
+                (source or {}).get("metadata") or {})
+            chapters = aicomicchapters.find_comic_chapters(
+                pages, book_name=file_name, account=account,
+                meter_file=self.chapter_meter,
+                contents_meter_file=self.contents_meter)
+        if chapters and comicchapters.write_comic_chapters(
+                book_dir, chapters, ways):
+            self.counters.bump("booksChaptered")
+            runlog.detail("%s: %d chapter(s) written" % (file_name,
+                                                          len(chapters)))
 
     def _review_crops(self, book_temp: str, file_name: str) -> str:
         """The crop review of one book's pages (aicomiccrop), before they are
@@ -958,6 +1028,30 @@ def report_crop_model(meter_file: str) -> None:
                    % modelmeter.rate_line("all", spans.seconds, tally))
 
 
+def report_chapter_model(meter_file: str, contents_file: str = "") -> None:
+    """What the chapter search asked its models over the run - the vision
+    model that read the pages, the searching one that researched them - each
+    said only when at least one request was made."""
+    for label, path in (("Chapter-search model", meter_file),
+                        ("Chapter-research model", contents_file)):
+        if not path:
+            continue
+        spans, tally = modelmeter.gathered(path)
+        if tally.requests:
+            runlog.say(label + ": %s\n"
+                       % modelmeter.rate_line("all", spans.seconds, tally))
+
+
+def _input_chapters(book_dir: str, source: dict) -> list:
+    """The chapters a book arrived with (comicchapters.input_chapters), on
+    its pages in the order _number_pages is about to number them."""
+    if not source:
+        return []
+    return comicchapters.input_chapters(
+        source, sorted((entry.path for entry in os.scandir(book_dir)
+                        if entry.is_file()), key=version_key))
+
+
 def _number_pages(book_dir: str) -> None:
     """A book's pages renamed 01, 02, 03 ... in their reading order, so every
     reader shows them in that order whatever their names said. Per folder by
@@ -1174,6 +1268,15 @@ def footer(state: Run) -> None:
                                                  lane.cpu_busy)))
         report_empty_page_model(state.model_meter)
         report_crop_model(state.crop_meter)
+        report_chapter_model(state.chapter_meter, state.contents_meter)
+        kept_chapters = counters.read("booksChaptersKept")
+        if kept_chapters > 0:
+            runlog.say("%d book(s) kept the chapters they arrived with\n"
+                       % kept_chapters)
+        chaptered = counters.read("booksChaptered")
+        if chaptered > 0:
+            runlog.say("%d book(s) given chapters by the chapter search\n"
+                       % chaptered)
         # Said under -q too, as each failed book's own line is.
         failed = counters.read("failedBooks")
         if failed > 0:
@@ -1465,6 +1568,8 @@ def _run(result, declaration, program: str, script_dir: str,
         crop_review=("pages" not in keep_parts
                      and bool(aicomiccrop.resolve_models())),
         crop_meter=os.path.join(counter_dir, "cropModel.meter"),
+        chapter_meter=os.path.join(counter_dir, "chapterModel.meter"),
+        contents_meter=os.path.join(counter_dir, "contentsModel.meter"),
     )
     safety.set_run_footer(lambda: footer(state))
 

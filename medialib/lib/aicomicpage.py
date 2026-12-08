@@ -436,8 +436,8 @@ def _is_vision_image(path: str) -> bool:
     )
 
 
-def _for_looking(path: str, dest: str) -> str:
-    """``path`` as a JPEG no larger than :data:`LOOK_GEOMETRY`, which every
+def _for_looking(path: str, dest: str, geometry: str = LOOK_GEOMETRY) -> str:
+    """``path`` as a JPEG no larger than ``geometry``, which every
     vision API takes - an AVIF, JXL or oversized scan is neither - at ``dest``;
     falls back to ``path`` if it is already JPEG, PNG, GIF or WebP, else ""."""
     try:
@@ -446,7 +446,7 @@ def _for_looking(path: str, dest: str) -> str:
                 "-quiet",
                 imagecodecs.coder_prefixed(path) + "[0]",
                 "-resize",
-                LOOK_GEOMETRY + ">",
+                geometry + ">",
                 "-quality",
                 "85",
                 dest,

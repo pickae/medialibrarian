@@ -31,6 +31,7 @@ if [ "$1" = session ]; then
   exit "${STUB_DELETE_STATUS:-0}"
 fi
 echo "run $*" >> "$log"
+[ -f opencode.json ] && cp opencode.json "$STUB_LOG.config"
 args="$*"
 
 while [ $# -gt 0 ]; do
@@ -112,6 +113,15 @@ class TestAsking:
     def test_the_whole_request_is_in_the_task_file(self, opencode):
         _ask()
         assert "SYSTEM" in opencode.task() and "PROMPT" in opencode.task()
+
+    def test_the_session_may_only_search_and_fetch_the_web(self, opencode,
+                                                            tmp_path):
+        # Given a shell, a lookup searches the disk and unpacks the file it was
+        # told about instead of looking it up.
+        _ask()
+        config = json.loads((tmp_path / "log.config").read_text())
+        assert config["permission"] == {"*": "deny", "websearch": "allow",
+                                        "webfetch": "allow"}
 
     def test_no_directory_is_left_behind(self, opencode, tmp_path):
         _ask()

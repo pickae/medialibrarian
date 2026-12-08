@@ -56,7 +56,8 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "CONTENTS_SEARCH", "SUBTITLE_OCR", "VIDEO_PROFILE", "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
-           "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE", "BOOK_TAGS", "AUDIO_CONTENT",
+           "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
+           "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "FILM_IDENTIFY", "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "BONUS_CATEGORY", "TRACK_ROLE",
            "COMMENTARY_JUDGE", "SUBTITLE_ADS", "CURATED_LISTS", "Roster",
@@ -76,6 +77,7 @@ SUBTITLE_OCR_BATCH_VARIABLE = "subtitleOcrBatch"
 LETTERBOXD_MATCH_BATCH_VARIABLE = "letterboxdMatchBatch"
 BOOK_IMAGE_CHECK_BATCH_VARIABLE = "bookJunkImagesBatch"
 COMIC_PAGE_CHECK_BATCH_VARIABLE = "comicEmptyPageBatch"
+COMIC_CHAPTERS_BATCH_VARIABLE = "comicChapterBatch"
 COMMENTARY_NAMES_BATCH_VARIABLE = "commentaryNamesBatch"
 BONUS_CATEGORY_BATCH_VARIABLE = "bonusCategoryBatch"
 SUBTITLE_ADS_BATCH_VARIABLE = "subtitleAdsBatch"
@@ -212,6 +214,18 @@ COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          effort="low")
 COMIC_PDF_JUDGE = Task("comic-pdf-judge", "judge whether a borderline PDF is "
                        "a comic book", requires=("vision",), lean="light", effort="none")
+COMIC_CHAPTERS = Task("comic-chapters", "find the pages where the books or "
+                      "chapters of a long comic start, and their titles",
+                      requires=("vision",), lean="light",
+                      # a page; a start and a title back
+                      batching=llmbatch.Batching(COMIC_CHAPTERS_BATCH_VARIABLE,
+                                                 item_tokens=_PICTURE_TOKENS,
+                                                 answer_tokens=60,
+                                                 base_tokens=900), effort="none")
+COMIC_CONTENTS = Task("comic-contents", "search the web for what a long comic "
+                      "collects, and settle its chapters and their titles "
+                      "from the starts its pages were read for",
+                      requires=("web",), prefers=("reasoning",), effort="medium")
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
                  requires=("web",), prefers=("reasoning",), effort="medium")
 AUDIO_CONTENT = Task(
@@ -269,7 +283,8 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       LETTERBOXD_MATCH, BOOK_LANGUAGE,
                                       BOOK_IMAGE_CHECK, ERROR_TRIAGE,
                                       COMIC_PAGE_CHECK, COMIC_CROP_REVIEW,
-                                      COMIC_PDF_JUDGE,
+                                      COMIC_PDF_JUDGE, COMIC_CHAPTERS,
+                                      COMIC_CONTENTS,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,
                                       FILM_IDENTIFY, AMBIGUOUS_EDITIONS,
                                       COMMENTARY_NAMES, BONUS_CATEGORY,
