@@ -1,39 +1,48 @@
 # Language models
 
-Several commands ask a language model for something: chapters from a
-transcript (`generate-chapters`, `convert-audio -A`, `convert-video -A`,
-`ingest-movies`, `ytdlp`), host-read ads in RSS and site podcasts (`ytdlp`),
-a video's encoding profile from sampled frames (`convert-video -A`),
-classifying what kind of audio a recording is before an online cover search
-(`concat-audio`, `convert-audio`), picking a book's front cover among unnamed
-folder images, searching for a cover where nothing else found one
-(`concat-audio`, `convert-audio`), a book's chapter titles where its file
-names only number them, or a joined book's empty metadata tags
-(`concat-audio`), reading picture subtitles into text, looking up the release
-year of an undated film folder before TMDb identification, picking which
-offered film matches an unmatched folder, suggesting fixes for ambiguous
-movie folders and differing cuts, naming generic commentary tracks and
-picking among fitting disc pages, judging an ambiguous audio track that may be
-a commentary or audio description, sorting an unmatched extra into its
-Plex bonus folder, spotting advert cues in a subtitle when subcleaner has no
-word list for its language, picking or translating a ChapterDB chapter set for
-the library's language, or proposing additions to hand-kept word and extension
-lists from logged reasons (`ingest-movies`), or classifying a borderline subtitle or
-audio track's role where the flags, title and measurements could not settle it
-(`ingest-movies`, `convert-video`), the MusicBrainz release
-of an album beets skipped (`ingest-music`), classifying recurring filename
-fragment candidates (`find-fragment-candidates`), web-checked gap notes for
-numbered and dated runs (`find-gaps`), report-only match suggestions for
-unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync`), an
-e-book's language where its metadata and text disagree or neither gives a
-confident answer (`read-library`), classifying e-book images as book content
-versus advertising (`ingest-books -d`), an advisory likely cause and next step
-for unexplained errors left in a run's error log (`error-triage`, controlled
-by `errorTriageLlm`), checking whether a small comic page has real content
-worth keeping (`convert-comics`), or whether a borderline PDF is a comic book
-(`convert-comics`, `content-census`). Each of those is a **task**, and each
-task picks from the
-models you have, by what it needs and what it would rather have.
+Several commands ask a language model for something:
+
+- **Chapters from a transcript**: `generate-chapters`, `convert-audio -A`,
+  `convert-video -A`, `ingest-movies`, `ytdlp`.
+- **`ytdlp`**: host-read ads in RSS and site podcasts.
+- **`convert-video -A`**: a video's encoding profile from sampled frames.
+- **`concat-audio`, `convert-audio`**:
+  - what kind of audio a recording is, before an online cover search;
+  - a book's front cover among unnamed folder images;
+  - a cover where nothing else found one.
+- **`concat-audio`**: a book's chapter titles where its file names only
+  number them, and a joined book's empty metadata tags.
+- **`ingest-movies`**:
+  - picture subtitles read into text;
+  - the release year of an undated film folder, before TMDb identification;
+  - which offered film matches an unmatched folder;
+  - fixes for ambiguous movie folders and differing cuts;
+  - names for generic commentary tracks, and the fitting disc page;
+  - whether an ambiguous audio track is a commentary or audio description;
+  - the Plex bonus folder of an unmatched extra;
+  - advert cues in a subtitle when subcleaner has no word list for its
+    language;
+  - a ChapterDB chapter set picked or translated for the library's language;
+  - additions to hand-kept word and extension lists, from logged reasons.
+- **`ingest-movies`, `convert-video`**: a borderline subtitle or audio
+  track's role, where the flags, title and measurements could not settle it.
+- **`ingest-music`**: the MusicBrainz release of an album beets skipped.
+- **`find-fragment-candidates`**: recurring filename fragments, classified.
+- **`find-gaps`**: web-checked notes on numbered and dated runs.
+- **`plex-letterboxd-sync`**: match suggestions, report only, for unmatched
+  or ambiguous Letterboxd entries.
+- **`read-library`**: an e-book's language where its metadata and text
+  disagree, or neither is sure.
+- **`ingest-books -d`**: whether an e-book image is the book's or
+  advertising.
+- **`convert-comics`**: whether a small comic page is worth keeping.
+- **`convert-comics`, `content-census`**: whether a borderline PDF is a
+  comic book.
+- **Any run's error log** (`errorTriageLlm`): a likely cause and next step
+  for errors nothing explained.
+
+Each of those is a **task**, and each task picks from the models you have,
+by what it needs and what it would rather have.
 
 ## Asking for it (`-A`)
 
@@ -42,12 +51,16 @@ it, each of those steps does what it does when no model is set up: it skips
 the model and falls back to its rules, or leaves the item for you.
 `generate-chapters` is the exception, since asking a model is all it does.
 
-`-A` also turns on the features that are nothing but a model's work: chapters
-for `convert-audio`, `convert-video`, `ytdlp -i` and a full `ingest-movies`,
-and `convert-video`'s per-file profile (`-p auto`, the default under `-A`
-unless `-p` names a profile). Those need a model and refuse to start without
-one. `ingest-movies -O extras-chapters` and `convert-video -p auto` are
-refused without `-A`.
+`-A` also turns on the features that are nothing but a model's work. They
+need a model and refuse to start without one:
+
+- **Chapters** for `convert-audio`, `convert-video`, `ytdlp -i` and a full
+  `ingest-movies`.
+- **`convert-video`'s per-file profile** (`-p auto`, the default under `-A`
+  unless `-p` names a profile).
+
+`ingest-movies -O extras-chapters` and `convert-video -p auto` are refused
+without `-A`.
 
 A command that starts another one hands `-A` down to it. Under `-A`, each
 `…Llm` [setting](settings.md) still turns one task off.
@@ -203,12 +216,20 @@ off everything else.
 
 A task that can do without what it prefers still runs on a model that lacks
 it: chapters with instructions are written without web search when no model
-can search. A task that needs something no model has is skipped (the cover
-search, `convert-audio`'s per-track cover search whenever no vision model is
-available for `cover-look`, the undated film-year lookup, the music release
-lookup, the comic empty-page check, and `book-image-check`, which falls back
-to the fixed junk-name substrings) or refused before any work (the chapter
-commands and `convert-video -A`), saying which trait was missing.
+can search.
+
+A task that needs something no model has says which trait was missing, and:
+
+- **Is skipped**:
+  - the cover search;
+  - `convert-audio`'s per-track cover search, whenever no vision model is
+    available for `cover-look`;
+  - the undated film-year lookup;
+  - the music release lookup;
+  - the comic empty-page check;
+  - `book-image-check`, which falls back to the fixed junk-name substrings.
+- **Is refused before any work**: the chapter commands and
+  `convert-video -A`.
 
 Overriding it:
 
