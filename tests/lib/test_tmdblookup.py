@@ -3820,6 +3820,26 @@ class TestAYearGluedOntoTheTitle:
                 ).is_file()
 
 
+class TestAYearNoFilmCanHave:
+    """"Moss Harbour (2099)": a layout that bracketed the number a title ends
+    on. No film is dated 2099, so it is the undated "Moss Harbour 2099", and
+    the catalogue dates it."""
+
+    def test_it_is_asked_as_the_title_and_dated_by_the_catalogue(
+            self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        _tree(tmp_path, ("Moss Harbour (2099)", ["Moss Harbour (2099).mkv"]))
+        _catalogue(monkeypatch, {
+            1: ("Moss Harbour 2099", "2017-03-01", 80, "tt0000101", ())},
+            found_under={"Moss Harbour 2099"})
+        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+                            lambda _paths: 80 * 60.0)
+        tmdblookup.tag_plex_ids(".", [].append, SkipLog())
+        folder = tmp_path / "Moss Harbour 2099 (2017) {imdb-tt0000101}"
+        assert sorted(p.name for p in folder.iterdir()) == [
+            "Moss Harbour 2099 (2017) {imdb-tt0000101}.mkv"]
+
+
 class TestTheTranslatedTitles:
     """TMDb's search reads a film's translations, and so must its document:
     a film found under its German title may hold that title nowhere else."""
@@ -4461,10 +4481,10 @@ class TestATitleThatEndsInItsOwnYear:
         assert listing == [tagged, tagged + "/" + tagged + ".mkv"]
 
     def test_a_title_that_is_only_the_year_stays(self, monkeypatch, tmp_path):
-        self._catalogue(monkeypatch, "2214", "2214")
-        _logs, listing = self._run(monkeypatch, tmp_path, "2214 (2214)",
-                                   ["2214 (2214).mkv"])
-        tagged = "2214 (2214) {imdb-tt0000001}"
+        self._catalogue(monkeypatch, "2014", "2014")
+        _logs, listing = self._run(monkeypatch, tmp_path, "2014 (2014)",
+                                   ["2014 (2014).mkv"])
+        tagged = "2014 (2014) {imdb-tt0000001}"
         assert listing == [tagged, tagged + "/" + tagged + ".mkv"]
 
     def test_a_folder_already_tagged_twice_over_is_brought_back(

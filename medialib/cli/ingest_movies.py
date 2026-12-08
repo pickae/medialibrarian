@@ -49,6 +49,7 @@ from medialib.lib import (
     objectaudio,
     pendingedits,
     plexnames,
+    releaseyear,
     safety,
     subtitleocr,
     subtitletracks,
@@ -338,7 +339,8 @@ def _film_title_year(folder: str) -> tuple[str, str]:
     cleaned = " ".join(base.replace(".", " ").replace("_", " ").split())
     match = _TRAILING_YEAR.search(cleaned)
     if match:
-        return cleaned[:match.start()].strip(), match.group(1)
+        return releaseyear.as_read(cleaned[:match.start()].strip(),
+                                   match.group(1))
     return cleaned, ""
 
 

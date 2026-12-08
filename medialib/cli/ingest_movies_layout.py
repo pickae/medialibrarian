@@ -25,6 +25,7 @@ from medialib.lib import (
     languages,
     llmroster,
     plexnames,
+    releaseyear,
     runlog,
     safety,
     treewalk,
@@ -39,7 +40,8 @@ def rename(name: str, fragments_file: str = "") -> str:
 
     The generic first pass is the shared cleaner; everything after it is this
     script's own - dots and underscores to spaces, an empty bracket pair dropped,
-    whitespace collapsed, and a trailing year put in parentheses.
+    whitespace collapsed, and a trailing year put in parentheses - only one a
+    film can have: "The Movie 2099" keeps its number as part of the title.
     """
     # Separate any directory part so the cleaner only sees the actual name, then
     # recombine, so the movie-specific rules below act on a full path.
@@ -74,7 +76,7 @@ def rename(name: str, fragments_file: str = "") -> str:
     name = " ".join(name.split())
 
     trailing = name[-4:]
-    if _YEAR.search(trailing):
+    if _YEAR.search(trailing) and releaseyear.plausible(trailing):
         name = name[:-4] + "(" + trailing + ")"
     return name + " " + tags if tags else name
 

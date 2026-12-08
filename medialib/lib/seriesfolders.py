@@ -19,7 +19,7 @@ import os
 import re
 from typing import NamedTuple
 
-from medialib.lib import enums, episodes, plexnames, treewalk
+from medialib.lib import enums, episodes, plexnames, releaseyear, treewalk
 
 __all__ = ["SeriesFolder", "read_series_folder", "is_video", "videos_in",
            "season_of", "season_folders", "loose_episodes", "bonus_folders",
@@ -58,7 +58,8 @@ def read_series_folder(name: str) -> SeriesFolder:
     the year the one in brackets after the title, or a bare one ending the
     name ("Show 2005"); the title is what stands before it, with the dots and
     underscores a release writes for spaces read as spaces when the name has
-    no space of its own.
+    no space of its own. A year no work can have - "Show (2099)", written by
+    an older layout - is read back as the end of the title.
     """
     base, tag = plexnames.untagged_base(name)
     text = base.strip()
@@ -66,11 +67,12 @@ def read_series_folder(name: str) -> SeriesFolder:
         text = text.replace(".", " ").replace("_", " ")
     match = _PAREN_YEAR.match(text)
     if match:
-        return SeriesFolder(base, tag, match.group(1).strip(), match.group(2))
+        return SeriesFolder(base, tag, *releaseyear.as_read(
+            match.group(1).strip(), match.group(2)))
     match = _BARE_YEAR.match(text)
     if match:
-        return SeriesFolder(base, tag, match.group(1).strip(" .-_"),
-                            match.group(2))
+        return SeriesFolder(base, tag, *releaseyear.as_read(
+            match.group(1).strip(" .-_"), match.group(2)))
     return SeriesFolder(base, tag, text.strip(), "")
 
 
