@@ -1,6 +1,6 @@
 """Asking a model through an agent harness: a program that wraps the model in
-tools - web search and fetch, a shell - and runs the loop of looking things up
-that a bare chat server cannot.
+tools - web search and fetch, and no others (:data:`_OPENCODE_CONFIG`) - and
+runs the loop of looking things up that a bare chat server cannot.
 
 A local server behind the openai protocol only ever sees the transcript, so it
 cannot check how a speaker's name is spelled. The same model asked through a
@@ -46,13 +46,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 from medialib import commands
 from medialib.lib import errorlog, runlog
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
-           "HarnessUnavailable", "parse", "installed", "model_at", "subagent_hint",
-           "ask"]
+           "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
+           "subagent_hint", "ask", "ask_counted"]
 
 HARNESS_VARIABLE = "llmHarness"
 MODEL_VARIABLE = "llmHarnessModel"
@@ -153,6 +154,15 @@ def subagent_hint(count: int, parts: str) -> str:
 _MISSING: set[tuple[str, str]] = set()
 
 
+class Answer(NamedTuple):
+    """What a session answered, and the tokens its model wrote and read for
+    it: None for each where the harness did not say."""
+
+    text: str
+    written: int | None = None
+    read: int | None = None
+
+
 def ask(harness: Harness, model: str, system: str, prompt: str,
         timeout: float, title: str = SESSION_TITLE, effort: str = "") -> str:
     """The text ``harness`` answers to ``system`` and ``prompt`` with ``model``
@@ -160,6 +170,14 @@ def ask(harness: Harness, model: str, system: str, prompt: str,
     that is gone again when this returns. Where the harness has no such
     variant, it is asked again at the model's default, and that is said.
     HarnessError when it cannot be run, fails, or says nothing."""
+    return ask_counted(harness, model, system, prompt, timeout, title,
+                       effort).text
+
+
+def ask_counted(harness: Harness, model: str, system: str, prompt: str,
+                timeout: float, title: str = SESSION_TITLE,
+                effort: str = "") -> Answer:
+    """:func:`ask`, with the tokens the session's model wrote and read."""
     asked = model_at(model, effort)
     try:
         return _ask(harness, asked, system, prompt, timeout, title)
@@ -178,7 +196,7 @@ def ask(harness: Harness, model: str, system: str, prompt: str,
 
 
 def _ask(harness: Harness, model: str, system: str, prompt: str,
-         timeout: float, title: str) -> str:
+         timeout: float, title: str) -> Answer:
     work = tempfile.mkdtemp(prefix="llmharness.")
     session = ""
     try:
@@ -193,7 +211,8 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
                     raise HarnessError("opencode: %s" % (
                         proc.stderr.decode("utf-8", "replace").strip()[-300:]
                         or "exited %d" % proc.returncode))
-                return _opencode_answer(proc.stdout)
+                return Answer(_opencode_answer(proc.stdout),
+                              *_opencode_tokens(proc.stdout))
             raise HarnessError("no way to run %s" % harness.value)
         except subprocess.TimeoutExpired as error:
             session = _opencode_session(error.stdout or b"") or session
@@ -209,14 +228,30 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
         shutil.rmtree(work, ignore_errors=True)
 
 
+# The tools a session has: the web's, and nothing else. A lookup is told all
+# it may use of the item - its name, metadata, the names of the folders it is
+# in, the files beside it - in the task file; given a shell, the model goes
+# looking on the machine instead, running find over the whole disk and
+# unpacking the very file it was told about, and a lookup that takes a minute
+# takes ten.
+_OPENCODE_CONFIG = {"$schema": "https://opencode.ai/config.json",
+                    "permission": {"*": "deny", "websearch": "allow",
+                                   "webfetch": "allow"}}
+
+
 def _opencode(work: str, model: str, timeout: float,
               title: str = SESSION_TITLE):
     """One ``opencode run`` in ``work``, as the finished process.
 
     ``--auto`` because a run with nobody to ask turns every permission request
-    down, and web fetch is one of them. The session is created archived and
+    down, and web fetch is one of them. It approves only what is not denied,
+    and ``work``'s own opencode.json (:data:`_OPENCODE_CONFIG`) denies every
+    tool but web search and fetch. The session is created archived and
     titled, so a run that dies before :func:`_forget` leaves one that is out
     of the way and can be told apart."""
+    with open(os.path.join(work, "opencode.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(_OPENCODE_CONFIG, handle)
     argv = ["opencode", "run", "--format", "json", "--archived",
             "--title", title, "--auto",
             "--file", os.path.join(work, "task.md")]
@@ -302,6 +337,31 @@ def _opencode_answer(output: bytes) -> str:
     if not text:
         raise HarnessError("opencode answered with no text")
     return text
+
+
+def _opencode_tokens(output: bytes) -> tuple[int | None, int | None]:
+    """(written, read): the tokens the session's steps wrote, reasoning
+    included, and read, cached context included, added up from the counts
+    each step ends on - the counts opencode's own tokens a second are worked
+    out from. (None, None) where no step said."""
+    written = read = 0
+    counted = False
+    for event in _events(output):
+        part = event.get("part")
+        tokens = part.get("tokens") if isinstance(part, dict) else None
+        if event.get("type") != "step_finish" or not isinstance(tokens, dict):
+            continue
+        cache = tokens.get("cache")
+        cache = cache if isinstance(cache, dict) else {}
+        try:
+            written += int(tokens.get("output") or 0) \
+                + int(tokens.get("reasoning") or 0)
+            read += int(tokens.get("input") or 0) \
+                + int(cache.get("read") or 0) + int(cache.get("write") or 0)
+        except (TypeError, ValueError):
+            continue
+        counted = True
+    return (written, read) if counted else (None, None)
 
 
 def session_dir() -> str:

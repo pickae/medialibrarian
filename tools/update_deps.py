@@ -97,6 +97,9 @@ FFMPEG_BUILDS = (
     (HOME / ".local/bin", "BtbN/FFmpeg-Builds"),
     (Path("/opt/ffmpeg/bin"), "QuickFatHedgehog/FFmpeg-Builds-SVT-AV1-HDR"),
     (Path("/opt/ffmpeg-essential/bin"), "nekotrix/FFmpeg-Builds-SVT-AV1-Essential"),
+    # SVT-AV1-Tritium has no ffmpeg build of its own author's; this one is
+    # built by the SVT-AV1-HDR recipe above, pointed at Tritium's source.
+    (Path("/opt/ffmpeg-tritium/bin"), "pickae/FFmpeg-Builds-SVT-AV1-Tritium"),
 )
 
 # What is installed here but deliberately not updated, said at the end so it

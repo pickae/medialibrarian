@@ -904,3 +904,52 @@ class TestTheVerbosePreparation:
         _plan, details = prepared()
         assert not looked
         assert not any("HDR" in line for line in details)
+
+
+class TestSvtBuildPerFile:
+    """Each file's video goes to the SVT-AV1 build that suits it, out of the
+    builds the run found able to run the profile."""
+
+    BUILDS = {
+        "/opt/hdr/ffmpeg": probes.SvtBuildFacts("hdr", (4, 3, 1), False),
+        "/opt/essential/ffmpeg": probes.SvtBuildFacts(
+            "essential", (4, 3, 1), True),
+    }
+
+    @pytest.fixture
+    def settle(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(run_module.ffmpegselect, "selected_ffmpeg",
+                            lambda: "/opt/hdr/ffmpeg")
+        monkeypatch.setattr(run_module, "log", lambda text: None)
+
+        def settle(transfer, **values):
+            monkeypatch.setattr(videosource, "video_color_space",
+                                lambda path: ("", "", transfer))
+            settings = rules.Settings(
+                input_dir=str(tmp_path), output_dir=str(tmp_path / "out"),
+                chunk_root=str(tmp_path / "chunks"), encoder="libsvtav1",
+                svt_builds=dict(self.BUILDS), **values)
+            plan = run_module.Plan("a.mkv", settings)
+            run_module.Run(settings)._settle_svt_build(plan)
+            return plan.settings
+        return settle
+
+    def test_a_pq_file_with_estimated_grain_goes_to_essential(self, settle):
+        settings = settle("smpte2084")
+        assert settings.svt_ffmpeg == "/opt/essential/ffmpeg"
+        assert settings.svt_av1_essential and settings.grain_auto
+        assert rules.video_ffmpeg(settings) == "/opt/essential/ffmpeg"
+
+    def test_a_pq_file_with_a_pinned_level_stays_on_the_runs_build(self,
+                                                                    settle):
+        settings = settle("smpte2084", grain_option="12")
+        assert settings.svt_ffmpeg == ""
+        assert settings.svt_av1_hdr and settings.grain_level == "12"
+
+    def test_svt_fork_pins_every_file(self, settle):
+        settings = settle("smpte2084", grain_option="12", svt_fork="essential")
+        assert settings.svt_ffmpeg == "/opt/essential/ffmpeg"
+
+    def test_a_non_svt_profile_is_left_alone(self, settle):
+        settings = settle("smpte2084", video_profile="x265Fast")
+        assert settings.svt_ffmpeg == ""

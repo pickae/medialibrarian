@@ -127,8 +127,8 @@ def is_original_version(track, original: str, language: str = "",
     when ``original`` is "" - the film's own language unknown.
 
     ``language`` is the tag the track is about to be given, when that is not
-    the one it carries, and ``role`` a subtitle's measured role, when that is
-    not the one its flags and name say.
+    the one it carries, and ``role`` its measured role, when that is not the
+    one its flags and name say.
     """
     if not original:
         return False
@@ -138,7 +138,7 @@ def is_original_version(track, original: str, language: str = "",
     elif not languages.speaks(track.language, track.language_ietf, original):
         return False
     if track.is_audio:
-        return track.audio_role == "main"
+        return (role or track.audio_role) == "main"
     if track.is_subtitle:
         return (role or track.subtitle_role) == "full"
     return False

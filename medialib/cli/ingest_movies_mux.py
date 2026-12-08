@@ -184,11 +184,12 @@ def refresh_tags(movie: str, roles: bool = True, original_of=None) -> None:
 
 
 def update_roles(root: str) -> int:
-    """The subtitle roles of every film under ``root``, measured and the
-    forced and SDH flags of each the file says wrong put right - and nothing
-    else of what :func:`update_tags` does: no title, no track name, no other
-    flag. One mkvpropedit call per film that needs one. Answers how many
-    films were changed."""
+    """The subtitle and audio roles of every film under ``root``, measured
+    and the flags of each the file says wrong put right - forced and SDH, a
+    commentary and an audio description - and nothing else of what
+    :func:`update_tags` does: no title, no track name, no other flag. One
+    mkvpropedit call per film that needs one. Answers how many films were
+    changed."""
     changed = 0
     for movie in rules._files_below(root, matches=lambda name:
                                     name.endswith("mkv")):
@@ -200,9 +201,9 @@ def update_roles(root: str) -> int:
                 "alone: ./" + os.path.relpath(movie, root))
             continue
         tracks = rules._identify(movie)
-        if not any(track.is_subtitle for track in tracks):
+        if not any(track.is_subtitle or track.is_audio for track in tracks):
             continue
-        log("Measuring subtitle roles: ./" + os.path.relpath(movie, root))
+        log("Measuring track roles: ./" + os.path.relpath(movie, root))
         edits = rules._measured_role_edits(movie, tracks)
         arguments: list = []
         for position, track in enumerate(tracks, start=1):
@@ -219,7 +220,7 @@ def update_roles(root: str) -> int:
         failure = rules._run_capture(["mkvpropedit", movie] + arguments)
         filmrecord.forget(movie)
         if failure:
-            log("WARNING: mkvpropedit could not apply the subtitle flags: "
+            log("WARNING: mkvpropedit could not apply the role flags: "
                 "%s :: %s" % (movie, failure.replace("\n", " | ")))
             continue
         changed += 1
@@ -234,9 +235,11 @@ def update_roles(root: str) -> int:
 def _tag_arguments(tracks: list, role_edits=None, original: str = "") -> list:
     """One ``--edit`` scope per track, bundling every ``--set`` for it together.
 
-    ``role_edits`` is :func:`rules.subtitle_role_edits`' answer: a subtitle in
-    it is given the flags of the role it was measured to have, and one measured not
-    to be forced is not flagged forced again for its name.
+    ``role_edits`` is :func:`rules._measured_role_edits`' answer: a subtitle
+    in it is given the flags of the role it was measured to have, and one
+    measured not to be forced is not flagged forced again for its name; an
+    audio track the flags of the role a model read it as, and one that is
+    not the film's own mix is never its default.
 
     ``original`` is the film's original language as TMDb says it, "" when
     unknown. When the file has a soundtrack in it, every audio and subtitle
@@ -252,6 +255,10 @@ def _tag_arguments(tracks: list, role_edits=None, original: str = "") -> list:
     # The default audio track is the first soundtrack - the first audio track
     # that is not a commentary, an audio description, a score or other bonus
     # audio - falling back to the first audio track when there is none.
+    def role(track) -> str:
+        edit = (role_edits or {}).get(track.id)
+        return edit[1] if edit else track.audio_role
+
     first_video = first_audio = default_audio = None
     for position, track in enumerate(tracks, start=1):
         if first_video is None and track.is_video:
@@ -259,7 +266,7 @@ def _tag_arguments(tracks: list, role_edits=None, original: str = "") -> list:
         if first_audio is None and track.is_audio:
             first_audio = position
         if (default_audio is None and track.is_audio
-                and track.audio_role == "main"):
+                and role(track) == "main"):
             default_audio = position
     if default_audio is None:
         default_audio = first_audio
@@ -301,7 +308,7 @@ def _tag_arguments(tracks: list, role_edits=None, original: str = "") -> list:
             sets += ["--set", "language=eng"]
 
         # Music with no words in it has no language to be in.
-        if track.is_audio and track.audio_role in ("score", "effects"):
+        if track.is_audio and role(track) in ("score", "effects"):
             sets += ["--set", "language=zxx"]
 
         # Judged on the language tag just set and the role just measured, so

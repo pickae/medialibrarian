@@ -28,6 +28,7 @@ __all__ = [
     "render_comic_pdf_pages",
     "comic_pdf_missing_tools",
     "comic_pdf_has_pages",
+    "document_info",
 ]
 
 # The conventional exit statuses for a tool that is not there or will not run.
@@ -308,6 +309,23 @@ def render_comic_pdf_pages(pdf: str, dest: str, max_height_px: str = "0") -> int
         _run(["pdftoppm", "-jpeg", "-r", dpi, pdf, f"{dest}/page"])
 
     return 0 if comic_pdf_has_pages(dest) else 1
+
+
+# The fields of a PDF's document info that may say what the book is; the
+# rest (its producer, page size, encryption) say how it was made.
+DOCUMENT_FIELDS = ("Title", "Subject", "Keywords", "Author", "CreationDate")
+
+
+def document_info(pdf: str) -> dict[str, str]:
+    """``pdf``'s own document info (:data:`DOCUMENT_FIELDS`, those that hold
+    something), as ``pdfinfo`` reads it; empty when it cannot."""
+    info = {}
+    for line in _capture(["pdfinfo", pdf]).decode("utf-8", "replace").split("\n"):
+        field, colon, value = line.partition(":")
+        value = " ".join(value.split())
+        if colon and field in DOCUMENT_FIELDS and value:
+            info[field] = value[:500]
+    return info
 
 
 def comic_pdf_missing_tools() -> int:

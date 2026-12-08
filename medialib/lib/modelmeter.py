@@ -30,8 +30,7 @@ class Tally:
     """What the requests counted into it took: how many answered, the seconds
     each was under way summed, and the tokens the model wrote (``tokens``)
     and read (``read``), from those whose server reported them (``counted``
-    of them, over ``counted_seconds``). A harness reports none. Safe to add
-    to from many threads."""
+    of them, over ``counted_seconds``). Safe to add to from many threads."""
 
     requests: int = 0
     seconds: float = 0.0

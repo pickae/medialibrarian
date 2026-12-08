@@ -31,6 +31,7 @@ if [ "$1" = session ]; then
   exit "${STUB_DELETE_STATUS:-0}"
 fi
 echo "run $*" >> "$log"
+[ -f opencode.json ] && cp opencode.json "$STUB_LOG.config"
 args="$*"
 
 while [ $# -gt 0 ]; do
@@ -56,8 +57,10 @@ case "$STUB_MODE" in
 esac
 echo '{"type":"text","sessionID":"ses_1","part":{"messageID":"m1","type":"text","text":"let me search"}}'
 echo '{"type":"tool_use","sessionID":"ses_1","part":{"messageID":"m1","type":"tool"}}'
+echo '{"type":"step_finish","sessionID":"ses_1","part":{"messageID":"m1","type":"step-finish","tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":50,"write":0}}}}'
 echo '{"type":"text","sessionID":"ses_1","part":{"messageID":"m2","type":"text","text":"{\"chapters\": "}}'
 echo '{"type":"text","sessionID":"ses_1","part":{"messageID":"m2","type":"text","text":"[]}"}}'
+echo '{"type":"step_finish","sessionID":"ses_1","part":{"messageID":"m2","type":"step-finish","tokens":{"input":30,"output":10,"reasoning":0,"cache":{"read":150,"write":0}}}}'
 """
 
 
@@ -112,6 +115,15 @@ class TestAsking:
     def test_the_whole_request_is_in_the_task_file(self, opencode):
         _ask()
         assert "SYSTEM" in opencode.task() and "PROMPT" in opencode.task()
+
+    def test_the_session_may_only_search_and_fetch_the_web(self, opencode,
+                                                            tmp_path):
+        # Given a shell, a lookup searches the disk and unpacks the file it was
+        # told about instead of looking it up.
+        _ask()
+        config = json.loads((tmp_path / "log.config").read_text())
+        assert config["permission"] == {"*": "deny", "websearch": "allow",
+                                        "webfetch": "allow"}
 
     def test_no_directory_is_left_behind(self, opencode, tmp_path):
         _ask()
@@ -251,6 +263,36 @@ class TestThroughTheModel:
     def test_json_in_the_answer_is_readable(self, opencode):
         assert llmclient.longest_json(_ask()) == {"chapters": []}
         assert json.loads(_ask()) == {"chapters": []}
+
+    def test_the_sessions_tokens_are_counted(self, opencode):
+        tally = llmclient.Tally()
+        self._llm().following("check").ask("s", "p", tally)
+        assert (tally.counted, tally.tokens, tally.read) == (1, 35, 330)
+
+
+def _events(*steps):
+    return "\n".join(json.dumps({"type": "step_finish", "part": {"tokens": tokens}})
+                     for tokens in steps).encode()
+
+
+class TestTokens:
+    def test_every_steps_writing_and_reasoning_is_added_up(self):
+        output = _events(
+            {"input": 100, "output": 20, "reasoning": 5, "cache": {"read": 50, "write": 7}},
+            {"input": 30, "output": 10, "reasoning": 0, "cache": {"read": 150, "write": 0}})
+        assert llmharness._opencode_tokens(output) == (35, 337)
+
+    def test_a_session_whose_steps_say_nothing_is_uncounted(self):
+        output = b'{"type":"text","part":{"text":"hi"}}\nnot json\n'
+        assert llmharness._opencode_tokens(output) == (None, None)
+
+    def test_a_step_without_a_cache_still_counts(self):
+        assert llmharness._opencode_tokens(_events({"input": 4, "output": 2})) == (2, 4)
+
+    def test_the_answer_carries_its_counts(self, opencode):
+        answer = llmharness.ask_counted(llmharness.Harness.OPENCODE, "ninfer/qwen",
+                                        "SYSTEM", "PROMPT", 20)
+        assert answer == ('{"chapters": []}', 35, 330)
 
 
 class TestTheLog:

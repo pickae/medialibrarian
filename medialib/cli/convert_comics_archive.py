@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from medialib.lib import (
     archives,
+    comicchapters,
     comicpdf,
     enums,
     imagecodecs,
@@ -61,7 +62,7 @@ def comic_container(path: str) -> str:
 
 
 def extract(archive: str, destination: str, max_res: int, source: str = "",
-            *, threads: int):
+            *, threads: int, record: str = ""):
     """One book's pages into <destination>, whatever container they arrived in.
 
     Every extractor's output is kept rather than shown, stdout included: each
@@ -75,6 +76,10 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
 
     <threads> is how many threads a .cbz is unpacked across: the run's
     PREPARE_THREADS, which it hands in.
+
+    With <record>, what the archive said of itself before it was flattened -
+    its ComicInfo.xml and the folders its pages were in - is kept there
+    (comicchapters.source_record), for the book's packaging.
     """
     lowered = archive.lower()
     unpacked = None
@@ -130,7 +135,12 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
     # The links an archive was allowed to carry, gone before the flattening
     # walks the tree: a page that is a link is somebody else's file.
     archives.prune_irregular(destination)
-    _flatten(destination)
+    metadata, marked = (comicchapters.read_unpacked(destination)
+                        if record and os.path.isdir(destination) else ({}, {}))
+    flattened = _flatten(destination)
+    if record and os.path.isdir(destination):
+        comicchapters.write_source(record, comicchapters.source_record(
+            metadata, marked, flattened))
     if os.path.isdir(destination):
         # One line per book rather than per page: a scanner's working files
         # left beside every export would otherwise be a line for every page.
@@ -185,27 +195,35 @@ def _unzip_in_threads(archive: str, destination: str, threads: int) -> bool:
         return False
 
 
-def _flatten(destination: str) -> None:
+def _flatten(destination: str) -> dict[str, str]:
     """The archive's nested layout flattened, then everything that is not a page
     pruned. Two same-named pages from different sub-folders would clobber each
     other, so a colliding file is given a " (N)" suffix instead.
 
     The resource forks a Mac leaves in an archive - ``__MACOSX/`` and ``._``
     files, which carry a page's name and none of its picture - go first and
-    without a word: they are not pages, and no encoder can read one."""
+    without a word: they are not pages, and no encoder can read one.
+
+    Where each file came from: its name now to its path in the archive, for
+    the chapters its folders were (comicchapters)."""
     _drop_apple_double(destination)
+    flattened: dict[str, str] = {}
     for parent, _dirs, names in os.walk(destination):
-        if os.path.abspath(parent) == os.path.abspath(destination):
-            continue
+        at_top = os.path.abspath(parent) == os.path.abspath(destination)
         for name in names:
             source = os.path.join(parent, name)
+            relative = os.path.relpath(source, destination).replace(os.sep, "/")
+            if at_top:
+                flattened.setdefault(name, relative)
+                continue
             target = os.path.join(destination, name)
             if os.path.exists(target):
                 target = safety.unique_suffix_path(target)
             try:
                 shutil.move(source, target)
             except (OSError, shutil.Error):
-                pass
+                continue
+            flattened[os.path.basename(target)] = relative
 
     safety.lower_case_extensions(destination)
 
@@ -224,6 +242,7 @@ def _flatten(destination: str) -> None:
             os.rmdir(parent)
         except OSError:
             pass
+    return flattened
 
 
 def _drop_apple_double(destination: str) -> None:
@@ -341,11 +360,12 @@ def package_book(book_dir: str, out_path: str, out_rel: str,
         counters.bump("existing")
         return True
 
-    try:
-        pages = sorted("./" + name for name in os.listdir(book_dir)
-                       if os.path.isfile(os.path.join(book_dir, name)))
-    except OSError:
-        return False
+    # Every file under the book's folder, the chapter folders' pages and a
+    # ComicInfo.xml included (comicchapters), at its path inside the archive.
+    pages = sorted(
+        "./" + os.path.relpath(os.path.join(parent, name),
+                               book_dir).replace(os.sep, "/")
+        for parent, _dirs, names in os.walk(book_dir) for name in names)
     if not pages:
         return False
 

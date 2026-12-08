@@ -231,7 +231,8 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("ffmpegLadder", "The directories searched for ffmpeg after `PATH`, "
             "separated as `PATH` is", _FFMPEG,
             "`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`, "
-            "`/usr/bin`", tuning=True),
+            "`/opt/ffmpeg-essential/bin`, `/opt/ffmpeg-tritium/bin`, `/usr/bin`",
+            tuning=True),
     Setting("beetsConfig", "The beets config ingest-music's tagging phase runs "
             "with", ("ingest-music",),
             "the shipped `medialib/config/beets.yaml`"),
@@ -622,6 +623,10 @@ SETTINGS: tuple[Setting, ...] = (
             "request checks (the `comic-page-check` task); fewer for a model "
             "with a smaller context window (docs/models.md, Batching)",
             ("convert-comics",)),
+    Setting("comicChapterBatch", "The most comic pages one vision request "
+            "looks through for chapter starts (the `comic-chapters` task); "
+            "fewer for a model with a smaller context window (docs/models.md, "
+            "Batching)", ("convert-comics",)),
     Setting("commentaryNamesBatch", "The most commentary tracks one "
             "language-model request names from their opening introductions "
             "(the `commentary-names` task); fewer for a model with a smaller "
@@ -709,6 +714,36 @@ SETTINGS: tuple[Setting, ...] = (
             "crop would cut off are sent to the model. When `off` or with "
             "no vision model, every page keeps the trim's own crop: `on` or "
             "`off`", ("convert-comics",), "on"),
+    Setting("comicChapterLlm", "Whether, under -A, every page of a comic "
+            "longer than `comicChapterMinPages` is shown to a vision model to "
+            "find where the books it holds (an omnibus or anthology) or its "
+            "chapters start, and their titles (the `comic-chapters` task, see "
+            "docs/models.md): a small rendered copy of each page is sent to "
+            "the model. What it finds is written into the .cbz as "
+            "`comicChapterStyle` says: `on` or `off`", ("convert-comics",), "on"),
+    Setting("comicContentsLlm", "Whether the chapter starts and titles the "
+            "`comicChapterLlm` vision step read off a long comic's pages are "
+            "handed to a model that can search the web (the `comic-contents` "
+            "task, see docs/models.md), to find out what the book collects and "
+            "settle its chapters and their published titles: the book's file "
+            "name, the names of the folders it is in and of the comics beside "
+            "it, the metadata in its ComicInfo.xml, and the titles read are "
+            "sent to the model. When `off` or "
+            "with no model that can search, the vision step's confident starts "
+            "are written as they are: `on` or `off`", ("convert-comics",), "on"),
+    Setting("comicChapterMinPages", "The page count a comic has to be over "
+            "for convert-comics -A to look for its chapters "
+            "(`comicChapterLlm`): a single issue has none worth finding",
+            ("convert-comics",)),
+    Setting("comicChapterStyle", "How the chapters convert-comics -A finds "
+            "are written into a .cbz, comma-separated: `comicinfo` - a "
+            "ComicInfo.xml whose page bookmarks are the chapters, read by "
+            "ComicRack-style readers; `folders` - the pages in one folder per "
+            "chapter inside the archive, which readers that list folders show "
+            "as chapters. The pages keep their book-wide numbers either way, "
+            "so a reader that reads neither keeps the order. A book that "
+            "arrives with chapters of either kind keeps them, with or without "
+            "-A. `off` writes none", ("convert-comics",)),
     Setting("comicPdfLlm", "Whether a PDF that the one-image-per-page rule did not "
             "call a comic - either near the threshold or with no single-image pages "
             "at all - is judged by a vision model (the `comic-pdf-judge` task, see "

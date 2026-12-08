@@ -242,6 +242,14 @@ sampled subtitle cues and the track's title and language. Clear tracks never
 call a model, only high-confidence answers change the role, and setting
 `trackRoleLlm=off` turns this off.
 
+An audio track is read the same way when neither a flag nor a known name
+settles it but its title says more than its language and channels: the
+model gets the title, language and flags. What it reads changes the flags:
+
+- **A commentary or an audio description** is flagged as one.
+- **A score or effects track** gets no language (`zxx`).
+- **None of them** is the film's default or original track.
+
 ### Picture subtitles read into text
 
 A Blu-ray's subtitles (PGS) and a DVD's (VobSub) are pictures of the lines: a

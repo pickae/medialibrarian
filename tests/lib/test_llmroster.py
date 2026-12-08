@@ -178,9 +178,10 @@ traits = { reasoning = true }
         assert {llm.shared for llm in _roster(tmp_path, text).ladder(
             llmroster.FILM_YEAR)} == {(0, "")}
         asked = {}
-        monkeypatch.setattr(llmclient.llmharness, "ask",
+        monkeypatch.setattr(llmclient.llmharness, "ask_counted",
                             lambda harness, model, system, *a, **k:
-                            asked.setdefault("system", system) and "answer")
+                            asked.setdefault("system", system)
+                            and llmclient.llmharness.Answer("answer"))
         searcher = _roster(tmp_path, text).named("harnessed").sharing(
             8, "the episodes").searching("cover")
         assert searcher.describe().endswith("and up to 4 subagents")
