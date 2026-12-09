@@ -46,6 +46,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 from medialib.lib import (
+    coverattempts,
     formatting,
     imagecodecs,
     imagemagick,
@@ -431,24 +432,26 @@ def _resolve_models(
     """Check the switch and settle the search and look ladders. Returns False
     in the third slot when no model should be asked."""
     if not enabled():
-        _detail("    No model asked for a cover: the %s setting is off"
-                % SWITCH_VARIABLE)
-        return None, None, False
+        return _no_model("the %s setting is off" % SWITCH_VARIABLE)
     if require_look:
         if lookers is None:
             lookers, why_look = llmroster.optional(llmroster.COVER_LOOK)
             if not lookers:
-                _detail("    No model asked for a cover: %s" % why_look)
-                return None, None, False
+                return _no_model(why_look)
         elif not lookers:
-            _detail("    No model asked for a cover: no vision model is available")
-            return None, None, False
+            return _no_model("no vision model is available")
     if searchers is None:
         searchers, why = llmroster.optional(llmroster.COVER_SEARCH)
         if not searchers:
-            _detail("    No model asked for a cover: %s" % why)
-            return None, None, False
+            return _no_model(why)
     return searchers, lookers, True
+
+
+def _no_model(why: str) -> tuple[None, None, bool]:
+    """No model asked, and why - said, and kept for the run's record."""
+    _detail("    No model asked for a cover: %s" % why)
+    coverattempts.no_model(why)
+    return None, None, False
 
 
 def _ask_searchers(system: str, request: str,
@@ -466,9 +469,11 @@ def _ask_searchers(system: str, request: str,
             try:
                 with spans.timing():
                     answer = searcher.ask(system, request, tally)
+                coverattempts.model_asked(llm.name)
                 break
             except llmclient.LlmError as error:
                 _log("    No cover from %s: %s" % (llm.name, error))
+                coverattempts.model_asked(llm.name, str(error))
     finally:
         if tally.requests:
             _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
@@ -491,6 +496,8 @@ def _pick(items: list[dict], output_name: str, dest_base: str,
     extension, or "" (see :func:`_look` for ``require_look``). ``fetched``
     is what :func:`_downloaded` gave for them already, where it ran
     beforehand."""
+    coverattempts.model_offered(str(item.get("page") or "").strip()
+                                or item["url"] for item in items)
     found = fetched if fetched is not None \
         else _downloaded(items, dest_base, download)
     if not found:
@@ -781,9 +788,10 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
         asking_show = want_show and not show
         _log("    Asking a model for %d episode(s)%s at once"
              % (len(batch), " and the show's artwork" if asking_show else ""))
-        answer = _ask_searchers(SERIES_SYSTEM,
-                                series_prompt(batch, asking_show),
-                                searchers, meter_file)
+        with coverattempts.about(*(source for source, _s, _t in batch)):
+            answer = _ask_searchers(SERIES_SYSTEM,
+                                    series_prompt(batch, asking_show),
+                                    searchers, meter_file)
         if not answer:
             continue
         show_items, by_number = series_candidates(answer, len(batch))
@@ -806,10 +814,11 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
             source, subject, _tags = batch[number - 1]
             stem = os.path.splitext(os.path.basename(source))[0]
             _log("    %s:" % stem)
-            image = _pick(items, stem, wanted[number][1],
-                          subject, lookers=lookers, meter_file=meter_file,
-                          download=download, prepare=prepare,
-                          require_look=True, fetched=fetched[number])
+            with coverattempts.about(source):
+                image = _pick(items, stem, wanted[number][1],
+                              subject, lookers=lookers, meter_file=meter_file,
+                              download=download, prepare=prepare,
+                              require_look=True, fetched=fetched[number])
             if image:
                 images[source] = image
     return images, show

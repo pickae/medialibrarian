@@ -10,11 +10,17 @@ Usage:
                   file under -s. Created if missing, and refused if it lies
                   inside inputDir.
 Options:
+    -f, --failed-only
+                    Look only for what the fail log lists, the files and
+                    albums no cover was written for in the runs before.
     -h, --help      Print this help page.
     -i, --ignore-folder-covers
                     Also look for a file or album whose folder holds a cover
                     image (folder.jpg, cover.png, an image sharing its name,
                     ...), rather than taking that image as its cover.
+    -k, --skip-failed
+                    Leave alone what the fail log lists, carrying on where
+                    the last run stopped rather than looking for those again.
     -l, --min-length <minutes>
                     Leave alone a file shorter than this; an album is not
                     held to it, its tracks are under -t. A fraction is

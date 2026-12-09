@@ -12,7 +12,8 @@ is moved back.
 | **Takes** | one folder of audio files, read at every depth |
 | **Writes** | at the same relative path under `<outputDir>`: a `folder.jpg` for each album, and for each series of episodes whose artwork was found; for any other file and each episode, a copy with its own cover embedded, or under `-s` an image named after the file |
 | **Input** | nothing is changed |
-| **Reruns** | an album or file whose cover is already in `<outputDir>` is skipped, whichever way it got there (see [Reruns](#reruns)), so a rerun picks up where the last one stopped |
+| **Reruns** | an album or file whose cover is already in `<outputDir>` is skipped, whichever way it got there (see [Reruns](#reruns)), so a rerun picks up where the last one stopped; what no cover was found for is kept in a [fail log](#the-fail-log), which `-f` retries alone and `-k` leaves alone |
+| **Logs** | `logs/find-covers/find-covers-failed-<inputDir's name>.tsv` in the medialib data directory |
 | **Network** | the cover catalogues (`coverSearch`), or under `-A` the language model's server instead |
 
 ## Albums
@@ -194,6 +195,50 @@ anything else, put it there. A file is skipped when, in its folder under
 An album is skipped when its folder under `<outputDir>` holds an image named
 as a cover, or when every one of its tracks would be skipped by the rules
 above.
+
+What a run found no cover for is looked for again on a rerun, unless `-k`
+says otherwise (see below).
+
+## The fail log
+
+Every album and file a run wrote no cover for is listed in a fail log,
+one per input folder, named after it:
+`logs/find-covers/find-covers-failed-<name>.tsv` in the medialib data
+directory. Where another input folder of the same name already has that
+file, the log is numbered: `find-covers-failed-<name> (2).tsv`. The log
+names the input folder it belongs to on a `# input:` line.
+
+It is kept up to date while the run goes, so a run that is stopped leaves
+it listing everything it got through. Something listed drops off it once a
+cover is written for it, or once one is found in `<outputDir>`. When
+nothing is left, the file is removed. A dry run (`-n`) does not write it.
+
+One tab-separated row for each, with these columns:
+
+| Column | What it says |
+| --- | --- |
+| `when` | when it was last looked for, as local date and time |
+| `what` | its path under `<inputDir>`: an album's folder, or the file |
+| `kind` | `album`, `book`, `episode` or `track` |
+| `outcome` | `no cover found`, `only a cover under the minimum found`, `a cover found but not written`, or, for an episode, `only the series' artwork found` |
+| `search` | `code` where only the cover catalogues were asked, `AI` where only a language model searched the web (under `-A`), `code+AI` where both were, `none` where nothing could be asked |
+| `catalogues` | the catalogues asked, with the site each is on: `itunes (itunes.apple.com), deezer (api.deezer.com)` |
+| `model` | the model that searched, or `not asked:` and why (no `-A`, the setting is off, no vision model, ...) |
+| `model sites` | the sites of the pages the model found images on |
+
+A rerun then does one of three things:
+
+- **By default**, it looks for everything without a cover in `<outputDir>`,
+  the failed ones included.
+- **`-f`** looks for what the log lists and nothing else, for example after
+  `-A` was added or the provider table was changed.
+- **`-k`** leaves what the log lists alone and looks for the rest, carrying
+  on where the last run stopped without searching the failed ones again. The
+  closing tally counts them as `failed before`.
+
+`-f` and `-k` cannot be given together. The log is matched by path, so an
+album listed by a run without `-t` is not matched by a `-t` run, which looks
+for its tracks one by one.
 
 ---
 

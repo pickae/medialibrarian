@@ -48,10 +48,18 @@ megapixels itself - neither to replace a small cover nor where there is none.
 Everything is written at its own relative path under <outputDir>, so what was
 found can be looked at before anything is moved back. A format that cannot
 carry a cover is not looked for to embed one.
+
+What no cover was written for is kept in a fail log under logs/find-covers,
+one per input folder, with when it was looked for, whether only the
+catalogues were asked or a model as well, and the sites that were tried. It
+is kept up to date as the run goes, so it holds what an interrupted run got
+through. A rerun looks for those again unless -k leaves them alone, which
+carries on where the last run stopped; -f looks for them and nothing else.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -66,6 +74,7 @@ from medialib import commands
 from medialib.lib import (
     aicover,
     clioptions,
+    coverattempts,
     enums,
     imagecodecs,
     imagemagick,
@@ -102,10 +111,14 @@ Options:"""
 CREDITS_LINE = "look online for the covers audio files lack"
 
 OPT_SPEC = """
+f |  | Look only for what the fail log lists, the files and
+                    albums no cover was written for in the runs before.
 h |  | Print this help page.
 i |  | Also look for a file or album whose folder holds a cover
                     image (folder.jpg, cover.png, an image sharing its name,
                     ...), rather than taking that image as its cover.
+k |  | Leave alone what the fail log lists, carrying on where
+                    the last run stopped rather than looking for those again.
 l | <minutes> | Leave alone a file shorter than this; an album is not
                     held to it, its tracks are under -t. A fraction is
                     allowed. Default 0, every length.
@@ -131,11 +144,12 @@ m | nonNegNum | megapixel threshold
 z | nonNegNum | minimum size
 """
 
-OPT_VARS = ("i:ignoreFolderCovers l:minMinutes m:minMegapixels n:dryRun "
-            "s:sidecar t:perTrack z:minMegabytes")
+OPT_VARS = ("f:failedOnly i:ignoreFolderCovers k:skipFailed l:minMinutes "
+            "m:minMegapixels n:dryRun s:sidecar t:perTrack z:minMegabytes")
 OPT_COLUMN = 20
-OPT_LONG = ("h:help i:ignore-folder-covers l:min-length m:min-megapixels "
-            "n:dry-run s:sidecar t:per-track z:min-size")
+OPT_LONG = ("f:failed-only h:help i:ignore-folder-covers k:skip-failed "
+            "l:min-length m:min-megapixels n:dry-run s:sidecar t:per-track "
+            "z:min-size")
 
 # A cover with fewer megapixels than this is looked to be replaced, and one
 # found with fewer is not written: 500x500 and up is kept.
@@ -190,6 +204,19 @@ _KEPT_IMAGE_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png"}
 # The prefix of a file written before it takes the output name, so an
 # interrupted run never leaves a half-written file under it.
 PARTIAL_PREFIX = ".find-covers."
+
+# Where what no cover was written for is listed, one file per input folder,
+# named after it, under logs/ in the medialib data directory - not in the
+# input, which is only read, nor in the output, which is for covers.
+LOGS = "find-covers"
+FAIL_LOG = os.path.join(LOGS, "find-covers-failed-%s.tsv")
+
+# The fail log's columns, in order.
+FAIL_COLUMNS = ("when", "what", "kind", "outcome", "search", "catalogues",
+                "model", "model sites")
+
+# The comment line naming the input folder a fail log is about.
+_FAIL_INPUT = "# input: "
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -462,6 +489,168 @@ class Tally:
     album_cover: int = 0
     below_minimum: int = 0
     done_before: int = 0
+    failed_before: int = 0
+
+
+@dataclass
+class Failure:
+    """One row of the fail log: what was looked for, when, how it went and
+    what was tried."""
+
+    when: str
+    what: str
+    kind: str
+    outcome: str
+    search: str = ""
+    catalogues: str = ""
+    model: str = ""
+    model_sites: str = ""
+
+    def cells(self) -> list[str]:
+        return [_cell(value) for value in (
+            self.when, self.what, self.kind, self.outcome, self.search,
+            self.catalogues, self.model, self.model_sites)]
+
+
+def _cell(value: str) -> str:
+    """``value`` fit for one cell of a TSV row: no tab or line break in it."""
+    return re.sub(r"[\t\r\n]+", " ", value).strip()
+
+
+def failure_from(what: str, kind: str, outcome: str,
+                 attempt: coverattempts.Attempt | None,
+                 now: datetime.datetime | None = None) -> Failure:
+    """The fail log's row for ``what``, from what its search tried. The
+    search is "code" where only the catalogues were asked, "AI" where only
+    a model searched, "code+AI" where both did, and "none" where neither
+    was asked."""
+    attempt = attempt or coverattempts.Attempt()
+    if attempt.asked_a_model:
+        model = ", ".join(attempt.models)
+    elif attempt.no_model:
+        model = "not asked: " + attempt.no_model
+    else:
+        model = "not asked"
+    return Failure(
+        when=(now or datetime.datetime.now()).astimezone().isoformat(
+            timespec="seconds"),
+        what=what, kind=kind, outcome=outcome,
+        search="+".join(([] if not attempt.catalogues else ["code"])
+                        + (["AI"] if attempt.asked_a_model else [])) or "none",
+        catalogues=", ".join(attempt.catalogues),
+        model=model,
+        model_sites=", ".join(attempt.model_sites))
+
+
+class FailLog:
+    """The files and albums no cover was written for, by their path under
+    the input folder, as the last run to look for each left them.
+
+    Rewritten whole each time it changes, so a run that is stopped leaves
+    it as far as it got; one found since drops off it. Nothing is written
+    while ``readonly``, as on a dry run."""
+
+    def __init__(self, path: str, input_dir: str, readonly: bool = False):
+        self.path = path
+        self.input_dir = input_dir
+        self.readonly = readonly
+        self.entries: dict[str, Failure] = {}
+        # The folders are checked on a thread of their own, which drops
+        # what is done from the log while the search adds what failed.
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def input_of(path: str) -> str:
+        """The input folder the fail log at ``path`` is about, or "" when
+        there is none there or it does not say."""
+        try:
+            with open(path, encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith(_FAIL_INPUT):
+                        return line[len(_FAIL_INPUT):].rstrip("\r\n")
+        except OSError:
+            pass
+        return ""
+
+    @classmethod
+    def for_input(cls, script_dir: str, input_dir: str,
+                  readonly: bool = False) -> FailLog:
+        """The fail log of ``input_dir``: the one named after it, or - where
+        that one is another folder's of the same name - the first numbered
+        after it that is this folder's or nobody's."""
+        name = os.path.basename(input_dir.rstrip(os.sep)) or "root"
+        for number in range(1, 1000):
+            shown = name if number == 1 else "%s (%d)" % (name, number)
+            path = commands.logs_file(script_dir, FAIL_LOG % shown)
+            owner = cls.input_of(path)
+            if not os.path.exists(path) or owner == input_dir:
+                break
+        fails = cls(path, input_dir, readonly)
+        fails.load()
+        return fails
+
+    def load(self) -> None:
+        try:
+            with open(self.path, encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        except OSError:
+            return
+        for line in lines:
+            if not line.strip() or line.startswith("#"):
+                continue
+            cells = line.split("\t")
+            if tuple(cells) == FAIL_COLUMNS or len(cells) < 4:
+                continue
+            cells += [""] * (len(FAIL_COLUMNS) - len(cells))
+            failure = Failure(*cells[:len(FAIL_COLUMNS)])
+            self.entries[failure.what] = failure
+
+    def __contains__(self, relative: str) -> bool:
+        return relative in self.entries
+
+    def record(self, failure: Failure) -> None:
+        with self._lock:
+            self.entries[failure.what] = failure
+            self._save()
+
+    def forget(self, relative: str) -> None:
+        with self._lock:
+            if self.entries.pop(relative, None) is not None:
+                self._save()
+
+    def _save(self) -> None:
+        """The log as it stands written, or removed when nothing is left in
+        it. A log that cannot be written is said once, and the run goes on:
+        it is a record of the search, not its result."""
+        if self.readonly:
+            return
+        if not self.entries:
+            safety.remove_quietly(self.path)
+            return
+        lines = [
+            "# What find-covers wrote no cover for, the last time each was",
+            "# looked for. search: code = only the cover catalogues were",
+            "# asked; AI = only a language model searched the web;",
+            "# code+AI = both.",
+            "# Rerun with -f to look for these again and nothing else, or",
+            "# with -k to leave them alone and carry on with the rest.",
+            _FAIL_INPUT + self.input_dir,
+            "\t".join(FAIL_COLUMNS),
+        ]
+        lines += ["\t".join(failure.cells()) for failure in sorted(
+            self.entries.values(), key=lambda failure: version_key(
+                failure.what))]
+        partial = os.path.join(os.path.dirname(self.path), PARTIAL_PREFIX
+                               + os.path.basename(self.path))
+        try:
+            with open(partial, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n".join(lines) + "\n")
+            os.replace(partial, self.path)
+        except OSError as error:
+            safety.remove_quietly(partial)
+            runlog.warn('the fail log "%s" could not be written: %s; the run '
+                        "goes on without it" % (self.path, error))
+            self.readonly = True
 
 
 @dataclass
@@ -496,6 +685,8 @@ class Run:
     # one, with whether the series' artwork is still wanted as their cover
     # image - not when the input has one that was not looked past.
     episode_folders: dict[str, bool] = field(default_factory=dict)
+    # Where what no cover was written for is listed; None keeps no list.
+    fails: FailLog | None = None
 
     def copy_of(self, relative: str) -> str:
         """Where the copy of one input file or folder is written."""
@@ -588,6 +779,7 @@ class Run:
             self.tally.done_before += 1
             runlog.detail("    %s: in the output already (%s)"
                           % (shown, os.path.basename(done)))
+            self.forget_failed(folder)
             return False
         if not ignore_folder_covers:
             beside = album_cover(os.path.join(self.input_dir, folder))
@@ -658,6 +850,7 @@ class Run:
             self.tally.done_before += 1
             runlog.detail("    %s: in the output already (%s)"
                           % (relative, os.path.basename(done)))
+            self.forget_failed(relative)
             return False
         if (not self.sidecar
                 and not relative.lower().endswith(mutagentags.COVER_SUFFIXES)):
@@ -721,11 +914,66 @@ class Run:
         if status != 0 or not scratch:
             runlog.error("no scratch directory for %s" % self.label(relative))
             self.tally.missed.append(relative)
+            self.note_outcomes([relative], {})
             return
+        before = self.outcomes_so_far()
         try:
-            self._find_in(relative, source, scratch)
+            with coverattempts.recording() as trail:
+                self._find_in(relative, source, scratch)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        self.note_outcomes([relative], {relative: trail.get("")}, before)
+
+    # The tally's lists of what no cover was written for, with what the fail
+    # log says of each.
+    FAILED_OUTCOMES = (("missed", "no cover found"),
+                       ("too_small", "only a cover under the minimum found"),
+                       ("unwritten", "a cover found but not written"),
+                       ("series_only", "only the series' artwork found"))
+    WRITTEN_OUTCOMES = ("embedded", "beside")
+
+    def outcomes_so_far(self) -> dict[str, int]:
+        """How long each of the tally's lists of outcomes is."""
+        return {name: len(getattr(self.tally, name))
+                for name in [n for n, _ in self.FAILED_OUTCOMES]
+                + list(self.WRITTEN_OUTCOMES)}
+
+    def note_outcomes(self, relatives: list[str],
+                      attempts: dict[str, coverattempts.Attempt | None],
+                      before: dict[str, int] | None = None) -> None:
+        """What became of ``relatives`` since the tally stood at ``before``
+        put in the fail log: each one no cover was written for listed with
+        what its search tried, ``attempts`` by it, and each one written
+        taken off."""
+        if self.fails is None:
+            return
+        before = before or {}
+        wanted = set(relatives)
+        for name in self.WRITTEN_OUTCOMES:
+            for relative in getattr(self.tally, name)[before.get(name, 0):]:
+                if relative in wanted:
+                    self.fails.forget(relative)
+        for name, outcome in self.FAILED_OUTCOMES:
+            for relative in getattr(self.tally, name)[before.get(name, 0):]:
+                if relative in wanted:
+                    self.fails.record(failure_from(
+                        relative, self.kind_of(relative), outcome,
+                        attempts.get(relative)))
+
+    def forget_failed(self, relative: str) -> None:
+        if self.fails is not None:
+            self.fails.forget(relative)
+
+    def kind_of(self, relative: str) -> str:
+        """What ``relative`` was looked for as: an album, an episode, a
+        book or a track."""
+        if relative in self.albums:
+            return "album"
+        if os.path.dirname(relative) in self.episode_folders:
+            return "episode"
+        if is_book(os.path.join(self.input_dir, relative)):
+            return "book"
+        return "track"
 
     def _search(self, relative: str, source: str, scratch: str) -> str:
         """The image found for one file or album, or ""."""
@@ -768,11 +1016,23 @@ class Run:
         if status != 0 or not scratch:
             runlog.error("no scratch directory for %s" % (folder or "."))
             self.tally.missed.extend(relatives)
+            self.note_outcomes(relatives, {})
             return
+        before = self.outcomes_so_far()
         try:
-            self._find_series_in(folder, relatives, scratch)
+            with coverattempts.recording() as trail:
+                self._find_series_in(folder, relatives, scratch)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+        # Each episode's own search, with the one for the series' artwork
+        # that served them all.
+        shared = trail.get("") or coverattempts.Attempt()
+        attempts: dict[str, coverattempts.Attempt | None] = {}
+        for relative in relatives:
+            own = trail.get(os.path.normpath(
+                os.path.join(self.input_dir, relative)))
+            attempts[relative] = own.merged(shared) if own else shared
+        self.note_outcomes(relatives, attempts, before)
 
     def _find_series_in(self, folder: str, relatives: list[str],
                         scratch: str) -> None:
@@ -983,6 +1243,8 @@ def report(run: Run, looked_for: list[str]) -> None:
         skipped.append("%d are in the output already" % tally.done_before)
     if tally.cannot_carry:
         skipped.append("%d cannot carry a cover" % tally.cannot_carry)
+    if tally.failed_before:
+        skipped.append("%d failed before" % tally.failed_before)
     albums = sum(1 for relative in looked_for if relative in run.albums)
     what = "%d file(s)" % (len(looked_for) - albums)
     if albums:
@@ -1005,6 +1267,10 @@ def report(run: Run, looked_for: list[str]) -> None:
                      ("; skipped: " + ", ".join(skipped)) if skipped else ""))
     if tally.embedded or tally.beside:
         runlog.result('Written to "%s"' % run.output_dir)
+    if run.fails is not None and run.fails.entries:
+        runlog.result('%d without a cover listed in "%s" - rerun with -f to '
+                      "look for them again, or -k to leave them alone"
+                      % (len(run.fails.entries), run.fails.path))
 
 
 def cli(argv: list | None = None) -> int:
@@ -1033,6 +1299,11 @@ def main(argv: list, program: str = "find-covers",
 
     if clioptions.args_out_of_range(len(result.positionals), 2, 2):
         sys.stdout.write(clioptions.no_args_text(declaration))
+        return 1
+    if "f" in result.given and "k" in result.given:
+        clioptions.refuse_usage(
+            declaration, "-f looks for nothing but what -k leaves alone: "
+            "give one of them")
         return 1
 
     input_arg, output_arg = result.positionals
@@ -1072,6 +1343,7 @@ def main(argv: list, program: str = "find-covers",
                            or DEFAULT_MIN_MEGAPIXELS)
         minutes = float(result.values["minMinutes"] or 0)
         megabytes = float(result.values["minMegabytes"] or 0)
+        dry_run = "n" in result.given
         run = Run(input_dir, output_dir, ram_dir,
                   os.path.join(ram_dir, "coverModel.meter"),
                   imagesizes.geometry(imagesizes.DEFAULT_TIER) or "",
@@ -1080,25 +1352,50 @@ def main(argv: list, program: str = "find-covers",
                   per_track="t" in result.given,
                   min_seconds=minutes * 60,
                   min_bytes=round(megabytes * 1_000_000),
-                  catalogues=not straight_away)
+                  catalogues=not straight_away,
+                  fails=FailLog.for_input(script_dir or commands.script_dir(),
+                                          input_dir, readonly=dry_run))
         if straight_away:
             log("A model searches for every cover; the catalogues are not "
                 "asked")
         elif why_not:
             log("The catalogues are asked first: no model searches straight "
                 "away, since %s" % why_not)
-        return _run(run, relatives, "i" in result.given, "n" in result.given)
+        return _run(run, relatives, "i" in result.given, dry_run,
+                    failed="f" if "f" in result.given
+                    else "k" if "k" in result.given else "")
     finally:
         ramscratch.run_exit_cleanup()
 
 
+def by_fail_log(run: Run, wanted: list[str], failed: str) -> list[str]:
+    """``wanted`` as -f or -k (``failed``) has it: under -f only what the
+    fail log lists, under -k none of it - counted as failed before."""
+    if not failed or run.fails is None:
+        return wanted
+    if failed == "f":
+        return [relative for relative in wanted if relative in run.fails]
+    kept = [relative for relative in wanted if relative not in run.fails]
+    run.tally.failed_before += len(wanted) - len(kept)
+    for relative in wanted:
+        if relative in run.fails:
+            runlog.detail("    %s: failed before, at %s" % (
+                relative, run.fails.entries[relative].when))
+    return kept
+
+
 def _run(run: Run, relatives: list[str], ignore_folder_covers: bool,
-         dry_run: bool) -> int:
+         dry_run: bool, failed: str = "") -> int:
+    if failed == "f" and (run.fails is None or not run.fails.entries):
+        runlog.result("No fail log lists anything in \"%s\": nothing to look "
+                      "for again." % run.input_dir)
+        return 0
     log('Checking %d audio file(s) in "%s" for a cover'
         % (len(relatives), run.input_dir))
     if dry_run:
         count = 0
         for looked in run.plan_folders(relatives, ignore_folder_covers):
+            looked = by_fail_log(run, looked, failed)
             for relative in looked:
                 runlog.result(run.label(relative))
             count += len(looked)
@@ -1118,6 +1415,7 @@ def _run(run: Run, relatives: list[str], ignore_folder_covers: bool,
         for looked in run.plan_folders(relatives, ignore_folder_covers):
             if safety.abort_requested():
                 return
+            looked = by_fail_log(run, looked, failed)
             wanted.extend(looked)
             for batch in run.batches(looked):
                 yield batch, 0
