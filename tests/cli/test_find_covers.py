@@ -12,7 +12,13 @@ import threading
 import pytest
 
 from medialib.cli import find_covers
-from medialib.lib import mutagentags, onlinecover, runlog, thumbnails
+from medialib.lib import (
+    coverattempts,
+    mutagentags,
+    onlinecover,
+    runlog,
+    thumbnails,
+)
 
 pytestmark = pytest.mark.fs
 
@@ -1041,3 +1047,208 @@ class TestModelStraightAway:
         monkeypatch.setattr(aicover, "enabled", lambda: False)
         assert find_covers.model_straight_away() == (
             False, "the coverSearchLlm setting is off")
+
+
+# --- the fail log ---------------------------------------------------------------
+
+class TestFailLog:
+    """What no cover was written for, kept per input folder so a rerun can
+    look for it again (-f) or leave it alone (-k)."""
+
+    @pytest.fixture
+    def searched(self, tmp_path, monkeypatch):
+        """The search stood in for: each file's outcome by its stem, and
+        what it tried said the way the real search says it."""
+        outcomes = {}
+        counter = iter(range(1000))
+
+        def scratch_dir(_label, *a, **k):
+            path = tmp_path / ("scratch%d" % next(counter))
+            path.mkdir()
+            return str(path), 0
+
+        def track_image(source, seconds, dest_dir, search=None, **kw):
+            coverattempts.catalogue("itunes",
+                                    "https://itunes.apple.com/search?x")
+            outcome = outcomes.get(os.path.splitext(
+                os.path.basename(source))[0], "")
+            if outcome == "model":
+                coverattempts.model_asked("searcher")
+                coverattempts.model_offered(["https://www.shop.example/p/1",
+                                             "https://img.example/a.jpg"])
+                return ""
+            if outcome == "found":
+                image = os.path.join(dest_dir, "online.jpg")
+                with open(image, "wb") as handle:
+                    handle.write(b"JPEG")
+                return image
+            coverattempts.no_model("no -A")
+            return ""
+
+        def embed(track, target, image, cover, *args, **kwargs):
+            with open(target, "ab") as handle:
+                handle.write(b"+cover")
+            return 0
+
+        monkeypatch.setattr(find_covers.ramscratch, "ram_scratch_dir",
+                            scratch_dir)
+        def no_book(*_a, **_k):
+            raise AssertionError("no book is looked for here")
+
+        monkeypatch.setattr(onlinecover, "track_image", track_image)
+        monkeypatch.setattr(thumbnails, "online_book_cover", no_book)
+        monkeypatch.setattr(onlinecover, "media_seconds", lambda _p: 60.0)
+        monkeypatch.setattr(onlinecover, "media_channels", lambda _p: 1)
+        monkeypatch.setattr(thumbnails, "embed_cover_file", embed)
+        return outcomes
+
+    def _run_with_log(self, tmp_path, readonly=False):
+        run = _run(tmp_path)
+        run.fails = find_covers.FailLog.for_input(
+            str(tmp_path / "scripts"), str(tmp_path / "in"), readonly)
+        return run
+
+    def _rows(self, run):
+        with open(run.fails.path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        assert "\t".join(find_covers.FAIL_COLUMNS) in lines
+        assert "# input: " + run.input_dir in lines
+        return [dict(zip(find_covers.FAIL_COLUMNS, line.split("\t"),
+                         strict=True))
+                for line in lines[lines.index(
+                    "\t".join(find_covers.FAIL_COLUMNS)) + 1:]]
+
+    def test_it_lies_under_logs_named_after_the_input(self, tmp_path):
+        run = self._run_with_log(tmp_path)
+        assert run.fails.path == str(
+            tmp_path / "scripts" / "logs" / "find-covers"
+            / "find-covers-failed-in.tsv")
+
+    def test_a_file_not_found_is_listed_with_what_was_tried(
+            self, tmp_path, searched):
+        searched.update({"a": "", "b": "model"})
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3", "in/y/b.mp3", "in/y/z.mp3")
+        run = self._run_with_log(tmp_path)
+        run.find(os.path.join("x", "a.mp3"))
+        run.find(os.path.join("y", "b.mp3"))
+        first, second = self._rows(run)
+        assert first["what"] == os.path.join("x", "a.mp3")
+        assert first["kind"] == "track"
+        assert first["outcome"] == "no cover found"
+        assert first["search"] == "code"
+        assert first["catalogues"] == "itunes (itunes.apple.com)"
+        assert first["model"] == "not asked: no -A"
+        assert first["model sites"] == ""
+        assert first["when"][:4].isdigit() and "T" in first["when"]
+        assert second["search"] == "code+AI"
+        assert second["model"] == "searcher"
+        assert second["model sites"] == "shop.example, img.example"
+
+    def test_a_cover_found_later_takes_it_off_and_an_empty_log_goes(
+            self, tmp_path, searched):
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3")
+        run = self._run_with_log(tmp_path)
+        run.find(os.path.join("x", "a.mp3"))
+        assert os.path.isfile(run.fails.path)
+        searched["a"] = "found"
+        rerun = self._run_with_log(tmp_path)
+        assert os.path.join("x", "a.mp3") in rerun.fails
+        rerun.find(os.path.join("x", "a.mp3"))
+        assert not os.path.exists(rerun.fails.path)
+
+    def test_one_found_in_the_output_since_drops_off(self, tmp_path,
+                                                     searched, no_embedded):
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3")
+        self._run_with_log(tmp_path).find(os.path.join("x", "a.mp3"))
+        _touch(tmp_path, "out/x/a.jpg")
+        rerun = self._run_with_log(tmp_path)
+        assert not rerun.wanted(os.path.join("x", "a.mp3"), False)
+        assert not os.path.exists(rerun.fails.path)
+
+    def test_minus_f_looks_for_the_failed_only_and_k_leaves_them(
+            self, tmp_path, searched):
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3")
+        self._run_with_log(tmp_path).find(os.path.join("x", "a.mp3"))
+        wanted = [os.path.join("x", "a.mp3"), os.path.join("y", "b.mp3")]
+        run = self._run_with_log(tmp_path)
+        assert find_covers.by_fail_log(run, wanted, "f") == [wanted[0]]
+        assert find_covers.by_fail_log(run, wanted, "k") == [wanted[1]]
+        assert run.tally.failed_before == 1
+        assert find_covers.by_fail_log(run, wanted, "") == wanted
+
+    def test_another_folder_of_the_same_name_gets_a_log_of_its_own(
+            self, tmp_path, searched):
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3")
+        run = self._run_with_log(tmp_path)
+        run.find(os.path.join("x", "a.mp3"))
+        other = tmp_path / "elsewhere" / "in"
+        other.mkdir(parents=True)
+        theirs = find_covers.FailLog.for_input(str(tmp_path / "scripts"),
+                                               str(other))
+        assert theirs.path.endswith("find-covers-failed-in (2).tsv")
+        assert not theirs.entries
+        again = find_covers.FailLog.for_input(str(tmp_path / "scripts"),
+                                              run.input_dir)
+        assert again.path == run.fails.path
+
+    def test_a_dry_run_writes_no_log(self, tmp_path, searched):
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3")
+        run = self._run_with_log(tmp_path, readonly=True)
+        run.find(os.path.join("x", "a.mp3"))
+        assert not os.path.exists(run.fails.path)
+
+    def test_each_episode_keeps_its_own_search_and_the_series(
+            self, tmp_path, searched, monkeypatch):
+        _touch(tmp_path, "in/Show/01.mp3", "in/Show/02.mp3")
+        sources = [str(tmp_path / "in" / "Show" / name)
+                   for name in ("01.mp3", "02.mp3")]
+
+        def series_images(episodes, dest_dir, search=None, **kw):
+            coverattempts.catalogue("podcasts", "https://show.example/s")
+            for source, _seconds, _stereo in episodes:
+                with coverattempts.about(source):
+                    coverattempts.catalogue(
+                        "youtube", "https://youtube.com/" + source[-6:-4])
+            with coverattempts.about(*(s for s, _a, _b in episodes)):
+                coverattempts.model_asked("searcher")
+            with coverattempts.about(sources[1]):
+                coverattempts.model_offered(["https://pod.example/ep2"])
+            return {}, ""
+
+        monkeypatch.setattr(onlinecover, "series_images", series_images)
+        run = self._run_with_log(tmp_path)
+        run.episode_folders["Show"] = True
+        run.find_series("Show", [os.path.join("Show", "01.mp3"),
+                                 os.path.join("Show", "02.mp3")])
+        first, second = self._rows(run)
+        assert first["kind"] == second["kind"] == "episode"
+        assert first["catalogues"] == "youtube (youtube.com), " \
+            "podcasts (show.example)"
+        assert first["search"] == second["search"] == "code+AI"
+        assert first["model sites"] == ""
+        assert second["model sites"] == "pod.example"
+
+
+def test_a_search_of_the_model_alone_is_ai():
+    attempt = coverattempts.Attempt(models=["searcher"])
+    assert find_covers.failure_from("a.mp3", "track", "no cover found",
+                                    attempt).search == "AI"
+    assert find_covers.failure_from("a.mp3", "track", "no cover found",
+                                    None).search == "none"
+
+
+class TestCoverAttempts:
+    def test_nothing_is_kept_outside_a_recording(self):
+        coverattempts.catalogue("itunes", "https://itunes.apple.com/x")
+        with coverattempts.recording() as trail:
+            pass
+        assert trail == {}
+
+    def test_one_search_for_several_is_kept_for_each(self):
+        with coverattempts.recording() as trail:
+            with coverattempts.about("a", "b"):
+                coverattempts.model_asked("m", "timed out")
+            coverattempts.no_model("off")
+        assert trail["a"].models == trail["b"].models == ["m (timed out)"]
+        assert trail[""].no_model == "off"
+        assert not trail[""].asked_a_model

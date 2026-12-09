@@ -52,6 +52,7 @@ from typing import Any
 from medialib import commands
 from medialib.lib import (
     cleannamesindividually,
+    coverattempts,
     enums,
     formatting,
     imagecodecs,
@@ -921,6 +922,7 @@ class CoverSearch:
             if self.pace:
                 _pacer(row).wait()
             self.asked.append(address)
+            coverattempts.catalogue(row.provider, address)
             for candidate in PROVIDERS[row.provider](self.fetch(address)):
                 if not accepts(row.match, subject, candidate):
                     continue
@@ -1451,8 +1453,10 @@ def series_images(sources: Sequence[tuple[str, float, bool]], dest_dir: str,
     for number, (source, subject, _tags) in enumerate(
             episodes if catalogues else [], 1):
         _log("    %s:" % os.path.splitext(os.path.basename(source))[0])
-        image = _search(subject, os.path.join(dest_dir, "online%d" % number),
-                        search, show=False)
+        with coverattempts.about(source):
+            image = _search(subject,
+                            os.path.join(dest_dir, "online%d" % number),
+                            search, show=False)
         if image:
             images[source] = image
         if want_series and not series:
@@ -1462,9 +1466,10 @@ def series_images(sources: Sequence[tuple[str, float, bool]], dest_dir: str,
     if not missing:
         return images, series
     from medialib.lib import aicover
-    found, show = aicover.series_covers(
-        missing, dest_dir, want_show=want_series and not series,
-        meter_file=meter_file)
+    with coverattempts.about(*(episode[0] for episode in missing)):
+        found, show = aicover.series_covers(
+            missing, dest_dir, want_show=want_series and not series,
+            meter_file=meter_file)
     images.update(found)
     return images, series or show
 
