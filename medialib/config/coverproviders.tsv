@@ -40,7 +40,9 @@
 #                       Where the folder names a label - "35 Lindqvist
 #                       (Nordlabel, 1972)" - only that label's release, by
 #                       the copyright line a site gives (iTunes does).
-#   pace      seconds between two requests to this provider, at least.
+#   pace      no longer read: how far apart a site is asked is its row in
+#             sitepaces.tsv, beside this table (the sitePacesTable setting).
+#             The column stays so a table written with it still reads.
 #   address   the request. {title}, {creator}, {query} (both together),
 #             {episode} (what follows the last " - " of a name in parts:
 #             "Series - Episode 6 - Its Title"), {youtube_id}, and for music

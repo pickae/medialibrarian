@@ -1,0 +1,66 @@
+# How far apart requests to each website go - read by every command that asks
+# the web: the film and series catalogues, the chapter and disc databases, the
+# cover search, the feeds, the subtitle sources.
+#
+# This is the shipped table. To change it, copy it anywhere, edit the copy and
+# point the sitePacesTable setting at it.
+#
+# One TAB-separated row per site, three columns. Blank lines and # lines are
+# ignored.
+#
+# The columns:
+#   site     the host, without "www.". A row also covers every host under it:
+#            amazon.com is www.amazon.com and m.media-amazon.com is not. Where
+#            two rows cover a host, the longer one is its row. The row "*" is
+#            every site no other row covers.
+#   gap      the seconds between two requests to the site, from whatever on
+#            the machine asked it last - another command, a language model
+#            fetching a page.
+#   jitter   up to how many seconds the gap is made longer or shorter, drawn
+#            afresh for each request, so a long run reads like somebody
+#            clicking through the site rather than a metronome. 0 where the
+#            site publishes a rate: spacing each request evenly at it IS the
+#            rate. Never more than the gap.
+#
+# site	gap	jitter
+
+# A site nobody wrote a row for: a podcast host, a page a model read.
+*	2	0.5
+
+# The film and series catalogues: APIs that ask for no more than about ten
+# requests a second.
+themoviedb.org	0.1	0
+thetvdb.com	0.1	0
+
+# Volunteer-run sites, asked thousands of times over a library.
+chapterdb.plex.tv	3	1
+dvdcompare.net	5	2
+
+# The cover catalogues' searches. A shop's search pages answer a robot check
+# when asked too often.
+amazon.com	6	1.5
+itunes.apple.com	3	0.75
+youtube.com	3	0.75
+audible.com	2	0.5
+audible.de	2	0.5
+audible.fr	2	0.5
+deezer.com	2	0.5
+musicbrainz.org	2	0.5
+openlibrary.org	2	0.5
+
+# The servers the covers themselves come from: content delivery networks made
+# to hand out images.
+mzstatic.com	0.5	0.1
+media-amazon.com	0.5	0.1
+ytimg.com	0.5	0.1
+dzcdn.net	0.5	0.1
+coverartarchive.org	1	0.25
+archive.org	1	0.25
+covers.openlibrary.org	1	0.25
+
+# Asked a few times a run.
+letterboxd.com	2	0.5
+datasets.imdbws.com	2	0
+opensubtitles.org	2	0.5
+opensubtitles.com	2	0.5
+subdl.com	2	0.5

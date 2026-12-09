@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from medialib.lib import dvdcompare, politepacing
+from medialib.lib import dvdcompare, webqueue
 from medialib.lib.commentarynames import Disc
 from tests import blackbox
 
@@ -153,9 +153,8 @@ class TestAskingTheSite:
             asked.append((url, form))
             return SEARCH if url.endswith("search.php") else FILM
 
-        pacer = politepacing.Pacer(dvdcompare.MIN_INTERVAL, dvdcompare.JITTER,
-                                   now=clock.now, sleep=clock.sleep,
-                                   draw=lambda low, high: high)
+        pacer = webqueue.Pacer(now=clock.now, sleep=clock.sleep,
+                               draw=lambda low, high: high)
         made = dvdcompare.Site(str(tmp_path), lambda _line: None, fetch, pacer)
         return made, asked, clock
 
@@ -177,7 +176,10 @@ class TestAskingTheSite:
     def test_requests_are_spaced_out(self, site):
         made, _asked, clock = site
         made.releases("Nightfall Harbour", "1987", "bluray")
-        assert clock.slept == [dvdcompare.MIN_INTERVAL + dvdcompare.JITTER] * 2
+        # At the site's own pace, the jitter drawn at its longest.
+        pace = webqueue.pace_of(dvdcompare.BASE)
+        assert pace.gap >= 5
+        assert clock.slept == [pace.gap + pace.jitter] * 2
 
     def test_a_page_asked_for_once_is_not_asked_for_again(self, site,
                                                           tmp_path):
@@ -206,8 +208,7 @@ class TestAskingTheSite:
 
         again = dvdcompare.Site(
             str(tmp_path), lambda _line: None, refetch,
-            pacer=politepacing.Pacer(
-                dvdcompare.MIN_INTERVAL, dvdcompare.JITTER,
+            pacer=webqueue.Pacer(
                 now=_Clock().now, sleep=lambda _s: None,
                 draw=lambda _low, high: high))
         assert again.releases("Nightfall Harbour", "1987", "dvd")
@@ -269,8 +270,7 @@ class TestAmbiguousPageFallback:
 
         made = dvdcompare.Site(
             str(tmp_path), lambda _line: None, fetch,
-            pacer=politepacing.Pacer(
-                dvdcompare.MIN_INTERVAL, dvdcompare.JITTER,
+            pacer=webqueue.Pacer(
                 now=_Clock().now, sleep=lambda _s: None,
                 draw=lambda _low, high: high),
             choose_page=lambda _pages, _t, _y, _k: (
@@ -297,7 +297,7 @@ class TestAFilmsExtras:
             return SEARCH if url.endswith("search.php") else FILM
 
         made = dvdcompare.Site(str(tmp_path), lambda _line: None, fetch,
-                               politepacing.Pacer(0, 0, sleep=lambda _s: None))
+                               webqueue.Pacer(0, 0, sleep=lambda _s: None))
         return made, asked
 
     def test_a_blu_ray_s_extras_are_read_off_its_page_and_the_4k_one(self,

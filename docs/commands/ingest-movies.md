@@ -333,7 +333,9 @@ keeps its name, and the model is not asked about it again
 
 ## What a full ingest does
 
-ChapterDB and dvdcompare.net are asked at a polite pace, a few seconds apart,
+ChapterDB and dvdcompare.net are asked at a polite pace, a few seconds apart
+(each site's row in [`sitepaces.tsv`](../../medialib/config/sitepaces.tsv);
+the `sitePacesTable` [setting](../settings.md) points at your own table),
 so asking them about a whole library takes a while. The full ingest doesn't
 wait for that: once the names have settled, early in the run, each site is
 asked in the background about every film that will need it, while the

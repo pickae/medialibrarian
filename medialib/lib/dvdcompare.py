@@ -13,7 +13,7 @@ set's other films, and a featurette's "with commentary", are not the film's
 commentary tracks and are not read.
 
 The site is asked the way its own search box asks it, one page at a time and
-:data:`MIN_INTERVAL` apart give or take :data:`JITTER`, and every page is kept
+at the pace its row in medialib/config/sitepaces.tsv says, and every page is kept
 under the checkout's ``data/dvdcompare`` so a second run over a library asks it
 nothing.
 """
@@ -31,13 +31,11 @@ from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import NamedTuple
 
-from medialib.lib import politepacing, titlematch
+from medialib.lib import titlematch, webqueue
 from medialib.lib.commentarynames import Disc, Release
 
 __all__ = [
     "BASE",
-    "JITTER",
-    "MIN_INTERVAL",
     "PACER",
     "SearchEntry",
     "cached_extras",
@@ -60,13 +58,10 @@ BASE = "http://www.dvdcompare.net/comparisons/"
 # real one.
 SITE_VARIABLE = "dvdCompareSite"
 
-# The time between two requests, give or take the jitter. A library is
-# thousands of films, and the site is one volunteer-run server.
-MIN_INTERVAL = 5.0
-JITTER = 2.0
-
-# Every request to the site, from whichever thread of the run asks it.
-PACER = politepacing.Pacer(MIN_INTERVAL, JITTER)
+# Every request to the site, from whichever thread of the run asks it, at the
+# pace of its row in medialib/config/sitepaces.tsv: a library is thousands of films,
+# and the site is one volunteer-run server.
+PACER = webqueue.Pacer()
 
 # How long a kept page is believed. A film's page grows as releases are added;
 # a search is only a way of reaching it.
@@ -491,7 +486,7 @@ class Site:
 
     def __init__(self, where: str, log: Callable[[str], None],
                  fetch: Callable | None = None,
-                 pacer: politepacing.Pacer | None = None,
+                 pacer: webqueue.Pacer | None = None,
                  choose_page: Callable[[list[SearchEntry], str, str, str],
                                        tuple[str, str]] | None = None) -> None:
         self.where = where
@@ -601,7 +596,7 @@ class Site:
             pass
         if self.down:
             return None
-        self.pacer.wait()
+        self.pacer.wait(url)
         text = self.fetch(url, form)
         if text is None:
             self.down = True

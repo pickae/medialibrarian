@@ -47,11 +47,11 @@ from medialib.lib import (
     filmrecord,
     pendingedits,
     plexnames,
-    politepacing,
     runlog,
     subtitlefiles,
     titlematch,
     toolcapture,
+    webqueue,
 )
 
 __all__ = ["SITE", "ChapterSet", "Existing", "add_chapters", "apply_set",
@@ -67,11 +67,6 @@ SITE = "https://chapterdb.plex.tv"
 # real one.
 SITE_VARIABLE = "chapterDbSite"
 
-# The archive is one person's leftover server rather than a service with a
-# stated limit, so it is asked at the pace a person clicking through it would
-# ask, and no faster: a few seconds apart, give or take one.
-MIN_REQUEST_INTERVAL = 3.0
-REQUEST_JITTER = 1.0
 
 # How many rows a search page is asked for, and how many pages are read. A
 # short title matches a great deal - one common word is several hundred sets -
@@ -138,7 +133,10 @@ _ROW = re.compile(
     r'<td><a href="/browse/([0-9]+)">([^<]*)</a></td>\s*'
     r'<td[^>]*>\s*([0-9]+):([0-9]+)\.([0-9]+)\s*</td>')
 
-_PACER = politepacing.Pacer(MIN_REQUEST_INTERVAL, REQUEST_JITTER)
+# The archive is one person's leftover server rather than a service with a
+# stated limit, so it is asked at the pace a person clicking through it would
+# ask, and no faster: its row in medialib/config/sitepaces.tsv.
+_PACER = webqueue.Pacer()
 
 
 class Row(NamedTuple):
@@ -191,8 +189,8 @@ def ask_archive(path: str, params=()) -> str | None:
     Nothing secret goes with it, so unlike the TMDb lookup the query rides in
     argv.
     """
-    _PACER.wait()
     site = os.environ.get(SITE_VARIABLE) or SITE
+    _PACER.wait(site + path)
     argv = ["curl", "-fsSG", "--max-time", "30", site + path]
     for key, value in params:
         argv += ["--data-urlencode", "%s=%s" % (key, value)]

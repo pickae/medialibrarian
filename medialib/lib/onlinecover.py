@@ -57,11 +57,11 @@ from medialib.lib import (
     imagecodecs,
     imagemagick,
     podcastfeeds,
-    politepacing,
     runcontext,
     runlog,
     settings,
     titlematch,
+    webqueue,
 )
 from medialib.lib.enums import lower_extension_of, shell_lower
 
@@ -175,7 +175,8 @@ Download = Callable[[str, str], bool]
 @dataclass(frozen=True)
 class Row:
     """One search: for which content, read by which reader, how sure an answer
-    has to be, the seconds between two requests, and the address."""
+    has to be, and the address. ``pace`` is the table's column of that name,
+    no longer read: the site's pace is :mod:`webqueue`'s."""
 
     content: str
     provider: str
@@ -761,18 +762,17 @@ def _label_agrees(ours: str, theirs: str) -> bool:
 
 # --- the network ---------------------------------------------------------------------
 
-_PACERS: dict[str, politepacing.Pacer] = {}
-_PACERS_LOCK = threading.Lock()
+# Every request of the search, at its site's pace (:mod:`webqueue`): a
+# catalogue's search, then the image server its answer points at, are two
+# sites, each with its own row in medialib/config/sitepaces.tsv, and wait for neither.
+_PACER = webqueue.Pacer()
 
 
-def _pacer(row: Row) -> politepacing.Pacer:
-    """One pacer per provider, made at the first row that asks it."""
-    with _PACERS_LOCK:
-        pacer = _PACERS.get(row.provider)
-        if pacer is None:
-            pacer = politepacing.Pacer(row.pace, row.pace / 4)
-            _PACERS[row.provider] = pacer
-        return pacer
+def _site(address: str) -> str:
+    """The address a request is paced at: a yt-dlp search is YouTube's."""
+    if address.startswith("ytsearch"):
+        return "https://www.youtube.com/"
+    return address
 
 
 def curl_text(url: str) -> str | None:
@@ -919,14 +919,14 @@ class CoverSearch:
                 continue
             tried.add(address)
             if self.pace:
-                _pacer(row).wait()
+                _PACER.wait(_site(address))
             self.asked.append(address)
             for candidate in PROVIDERS[row.provider](self.fetch(address)):
                 if not accepts(row.match, subject, candidate):
                     continue
                 for url in candidate.images:
                     if self.pace:
-                        _pacer(row).wait()
+                        _PACER.wait(url)
                     raw = dest_base + ".download"
                     if not self.download(url, raw):
                         continue
@@ -1517,8 +1517,7 @@ def track_cover(source: str, seconds: float, tmp_dir: str,
 
 
 def forget() -> None:
-    """Forget every folder answered and every provider's pace. For a test."""
+    """Forget every folder answered and every site's pace. For a test."""
     with _FOLDERS_LOCK:
         _FOLDERS.clear()
-    with _PACERS_LOCK:
-        _PACERS.clear()
+    webqueue.forget()

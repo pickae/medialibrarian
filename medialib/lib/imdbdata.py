@@ -32,10 +32,13 @@ import subprocess
 import time
 from collections.abc import Callable
 
-from medialib.lib import settings
+from medialib.lib import settings, webqueue
 
 # Where IMDb publishes the lists.
 BASE_URL = "https://datasets.imdbws.com/"
+
+# The lists are fetched one after the other, at the site's pace.
+_PACER = webqueue.Pacer()
 BASICS = "title.basics.tsv.gz"
 AKAS = "title.akas.tsv.gz"
 DATABASE = "imdb.duckdb"
@@ -114,6 +117,7 @@ def _fetch(where: str, name: str, log: Callable[[str], None]) -> None:
     log("Fetching %s from %s" % (name, BASE_URL))
     part = path + ".part"
     argv = ["curl", "-fsS", "-R", "-o", part]
+    _PACER.wait(BASE_URL + name)
     if os.path.isfile(path):
         argv += ["-z", path]
     done = subprocess.run(argv + [BASE_URL + name])
