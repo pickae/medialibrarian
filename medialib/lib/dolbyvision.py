@@ -342,7 +342,9 @@ def _reason(*streams):
 def convert_to_profile81(movie, out, log=runlog.log, pipe=_subprocess_pipe):
     """The video track out of <movie> rewritten from profile 7 to profile 8.1 -
     the RPU rewritten, the enhancement layer dropped, no re-encode - to <out>.
-    The extraction is piped straight into dovi_tool, so the dual-layer stream
+    HDR10+ messages in the base layer are kept: a player picks whichever of
+    the two dynamic formats it supports, and one that has neither still has
+    HDR10. The extraction is piped straight into dovi_tool, so the dual-layer stream
     never needs a temp file of its own. Returns 0 when the converted stream is
     there and non-empty; on a failure it leaves nothing behind, says why, and
     returns 1, so the caller can fall back to keeping the original profile 7
@@ -352,7 +354,7 @@ def convert_to_profile81(movie, out, log=runlog.log, pipe=_subprocess_pipe):
         ["ffmpeg", "-loglevel", "error", "-nostats", "-i", movie,
          "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb",
          "-f", "hevc", "-"],
-        ["dovi_tool", "-m", "2", "--drop-hdr10plus", "convert",
+        ["dovi_tool", "-m", "2", "convert",
          "--discard", "-", "-o", out],
         second_stdout=subprocess.DEVNULL, capture_stderr=True)
     if _pipeline_status(first, second) == 0 and _nonempty(out):
@@ -366,8 +368,8 @@ def convert_to_profile81(movie, out, log=runlog.log, pipe=_subprocess_pipe):
 def extract_video_stream(movie, out, log=runlog.log, run=_subprocess_run):
     """The video track out of <movie> copied, with no conversion of any kind,
     to <out> - the counterpart of convert_to_profile81 for a file whose Dolby
-    Vision claim is false. There is no dovi_tool and in particular no
-    --drop-hdr10plus: there is no RPU to collide with HDR10+ here. Returns 0
+    Vision claim is false. There is no dovi_tool: there is no RPU to rewrite,
+    and the stream's HDR10+, if any, is copied along with it. Returns 0
     when the stream is there and non-empty; on a failure it leaves nothing
     behind, says why, and returns 1, so the caller can fall back to keeping the
     file as it is."""

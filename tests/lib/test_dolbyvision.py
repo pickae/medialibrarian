@@ -524,8 +524,10 @@ class TestConvertToProfile81:
         assert os.path.getsize(out) > 0
         ffmpeg_argv, dovi_argv, _kw = pipe.calls[0]
         assert ffmpeg_argv[-1] == "-"           # piped, not to a file
-        assert dovi_argv == ["dovi_tool", "-m", "2", "--drop-hdr10plus",
-                             "convert", "--discard", "-", "-o", out]
+        assert dovi_argv == ["dovi_tool", "-m", "2", "convert", "--discard",
+                             "-", "-o", out]
+        # HDR10+ in the base layer stays next to the rewritten RPU.
+        assert "--drop-hdr10plus" not in dovi_argv
 
     @pytest.mark.parametrize("first,second,out", [
         (0, 1, b"converted"),    # dovi_tool fails

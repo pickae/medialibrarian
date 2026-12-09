@@ -61,6 +61,7 @@ from medialib.lib import (
     filmrecord,
     fixedpoint,
     gputurn,
+    imageattachments,
     imdbdata,
     keepparts,
     languages,
@@ -331,6 +332,9 @@ class Run:
         if matroska:
             dolbyvision.normalise_config_level(
                 movie, script_dir=self.script_dir, log=say)
+            # An attached cover, deleted in place on the same terms: a header
+            # edit, needed whether or not anything else is.
+            imageattachments.drop_image_attachments(movie, log=say)
 
         if not changed and not job["wanted"]:
             log(("  No improvements needed: " if headed
@@ -600,6 +604,7 @@ class Run:
                 # before the remux had no Matroska element to correct.
                 dolbyvision.normalise_config_level(
                     improved, script_dir=self.script_dir, log=log)
+                imageattachments.drop_image_attachments(improved, log=log)
                 muxphase.refresh_tags(
                     improved,
                     roles="roles" not in getattr(self, "omit_phases",

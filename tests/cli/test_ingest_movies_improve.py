@@ -911,7 +911,7 @@ class TestWhatAFilmSays:
 
     @pytest.fixture
     def improve(self, tmp_path, monkeypatch):
-        def run(tracks, level_line=""):
+        def run(tracks, level_line="", cover_line=""):
             movie = str(tmp_path / "Film (2020).mkv")
             with open(movie, "wb") as handle:
                 handle.write(rules.MATROSKA_MAGIC)
@@ -929,6 +929,13 @@ class TestWhatAFilmSays:
                 return 0
             monkeypatch.setattr(run_module.dolbyvision,
                                 "normalise_config_level", level)
+
+            def cover(path, log, **_k):
+                if cover_line:
+                    log(cover_line)
+                return 0
+            monkeypatch.setattr(run_module.imageattachments,
+                                "drop_image_attachments", cover)
             logs: list = []
             details: list = []
             monkeypatch.setattr(run_module, "log", logs.append)
@@ -1168,6 +1175,19 @@ class TestWhatAFilmSays:
         assert logs == ["Improving main movie: " + movie,
                         "  Corrected the level",
                         "  No improvements needed: " + movie]
+
+    def test_a_cover_is_deleted_without_a_remux(self, improve, monkeypatch):
+        """An attached image is a header edit of its own, so a film that needs
+        nothing else loses it all the same and is not remuxed for it."""
+        remuxed = []
+        monkeypatch.setattr(run_module.Run, "remux",
+                            lambda self, *a, **k: remuxed.append(a[0]))
+        movie, logs, _details = improve(
+            self._plain(), cover_line="  Deleted the attached image")
+        assert logs == ["Improving main movie: " + movie,
+                        "  Deleted the attached image",
+                        "  No improvements needed: " + movie]
+        assert remuxed == []
 
 
 class TestFromARealIdentificationDocument:

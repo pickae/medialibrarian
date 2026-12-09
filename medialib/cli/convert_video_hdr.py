@@ -209,9 +209,9 @@ def prepare_hdr10plus(relative: str, source: str, directory: str, settings,
     No encoder here carries HDR10+ through an encode, so it is kept AROUND the
     encode instead, which works the same with every ffmpeg the run can settle
     on. Read from the ORIGINAL even when the video is encoded from a Dolby
-    Vision intermediate: the profile 8.1 conversion drops HDR10+ from the stream
-    it writes, and the original still has every frame of it. ``reframed`` is
-    true when the encode is cropped or scaled - which the metadata survives
+    Vision intermediate: the original is the one ffprobe was asked about, and
+    it has every frame of it. ``reframed`` is true when the encode is cropped
+    or scaled - which the metadata survives
     unless it describes processing windows placed in the frame it was graded
     in.
 
