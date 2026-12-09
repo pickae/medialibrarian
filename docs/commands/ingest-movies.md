@@ -1365,7 +1365,8 @@ being forced or SDH, and their flags stay as the file has them), `commentary`
 (commentaries are not listened for, transcribed or named), `chapters` (the
 chapter archive is not asked), `plex` (the films are not compared with the Plex
 library and nothing is carried over from its copy) and `tagging` (the films are
-not tagged with their IMDb ids). A bare `-o` leaves them all out.
+not tagged with their IMDb ids). A bare `-o` leaves them all out. A phase
+left out is named only under `-v` (see [phases](../output.md#phases)).
 
 The phases are comma-separated, in any order, and a phase the run will not omit
 is refused with the page, like a bad option. A folder literally named after one

@@ -36,6 +36,7 @@ from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.lib import (
     discimages,
     dvdcompare,
+    phaselog,
     plexnames,
     runlog,
     safety,
@@ -166,16 +167,16 @@ def name_extras(state, root: str) -> int:
     """Every extra under ``root`` whose file name says nothing named, where
     the listing or the model knows it; how many were renamed."""
     found = generic_extras(root)
-    if not found:
-        return 0
-    log("Phase: naming the extras whose file names say nothing")
     renamed = 0
-    for film, files in sorted(found.items()):
-        if safety.abort_requested():
-            break
-        for path, name in sorted(_names_for(state, film, files).items()):
-            if extras.rename(state, path, name, _folder_for(film, path, name)):
-                renamed += 1
+    with phaselog.Phase("naming the extras whose file names say nothing",
+                        found, log):
+        for film, files in sorted(found.items()):
+            if safety.abort_requested():
+                break
+            for path, name in sorted(_names_for(state, film, files).items()):
+                if extras.rename(state, path, name,
+                                 _folder_for(film, path, name)):
+                    renamed += 1
     if renamed:
         log("Named %d extra(s) after what they are" % renamed)
     return renamed

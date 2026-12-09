@@ -33,6 +33,7 @@ import re
 from medialib.cli import ingest_movies as rules
 from medialib.lib import (
     filmrecord,
+    phaselog,
     plexnames,
     ramscratch,
     safety,
@@ -43,6 +44,8 @@ from medialib.lib.runlog import log
 
 # The on/off setting that turns the join off.
 JOIN_VARIABLE = "joinFilmParts"
+
+PHASE = "joining split films' parts"
 
 # How far the joined film's length may stray from the parts' together, per
 # part: mkvmerge runs each part on from the last timestamp of the one before,
@@ -362,15 +365,17 @@ def join_split_films(root: str) -> int:
     """Every split film's parts under ``root`` joined into one file, where
     they can be appended cleanly. How many films were joined."""
     if not enabled():
-        log("Phase: joining split films' parts - SKIPPED (%s is off)"
-            % JOIN_VARIABLE)
+        phaselog.omitted(PHASE, JOIN_VARIABLE + "=off", log)
         return 0
-    log("Phase: joining split films' parts")
+    # Found before the phase is said, so a library with no split film in it
+    # hears that there was nothing to join rather than that it is joining.
+    found = [(directory, film)
+             for directory in [root] + rules._folders_below(root)
+             if not rules.is_bonus_folder(directory)
+             for film in split_films_in(directory)]
     joined = 0
-    for directory in [root] + rules._folders_below(root):
-        if rules.is_bonus_folder(directory):
-            continue
-        for stem, parts, why in split_films_in(directory):
+    with phaselog.Phase(PHASE, found, log):
+        for directory, (stem, parts, why) in found:
             if why:
                 place = "./" + os.path.relpath(
                     os.path.join(directory, stem + ".mkv"),

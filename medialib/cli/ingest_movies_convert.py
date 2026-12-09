@@ -32,6 +32,7 @@ from medialib.lib import (
     codecs,
     durationcheck,
     filmrecord,
+    phaselog,
     plexnames,
     ramscratch,
     resolutions,
@@ -59,6 +60,11 @@ VERY_GENEROUS_FACTOR = 4
 
 # The transfer characteristics that make a stream HDR, as ffprobe names them.
 _HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
+
+
+# What the run calls the phase, and the option that asks for it.
+PHASE = "converting the remuxes"
+OPTION = "-r"
 
 
 def named_remuxes(root: str) -> set:
@@ -202,9 +208,14 @@ def convert_remuxes(root: str, named: set, ram_root: str, script_dir: str,
     what an earlier one did not finish.
     """
     remuxes = remuxes_in(root, named, log, films, converted)
-    if not remuxes:
-        log("  No remux to convert")
-        return 0
+    with phaselog.Phase(PHASE, remuxes, log):
+        return _convert(root, remuxes, ram_root, script_dir, log) \
+            if remuxes else 0
+
+
+def _convert(root: str, remuxes: list, ram_root: str, script_dir: str,
+             log) -> int:
+    """:func:`convert_remuxes` over the remuxes it found."""
     for movie, _target, reason in remuxes:
         log("  A remux (%s): ./%s" % (reason, os.path.relpath(movie, root)))
 

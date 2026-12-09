@@ -33,6 +33,7 @@ from medialib.lib import (
     donelog,
     episodes,
     languages,
+    phaselog,
     plexnames,
     runlog,
     safety,
@@ -113,7 +114,8 @@ def _move(source: str, destination: str) -> None:
     try:
         os.rename(source, destination)
     except OSError:
-        pass
+        return
+    phaselog.worked()
 
 
 def move_subs(directory: str) -> None:

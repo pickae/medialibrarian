@@ -38,6 +38,7 @@ from medialib.lib import (
     dvdcompare,
     filmrecord,
     llmroster,
+    phaselog,
     plexnames,
     runlog,
     safety,
@@ -100,14 +101,16 @@ def _commentary_names(roots: list, names: list, write: bool, lookup,
     """
     proposal_reasons: list[ailistproposals.Reason] = []
     for root, name in zip(roots, names, strict=True):
-        log('Phase: naming numbered commentary tracks in "%s"' % root
-            + ("" if write else " - DRY RUN, nothing will be renamed"))
-        _commentary_names_in(root, name, write, lookup, fragments_file,
-                             script_dir, queued,
-                             proposal_reasons=proposal_reasons,
-                             site=site, usage=usage,
-                             film_tags=film_tags, whisper=whisper,
-                             whisper_provider=whisper_provider)
+        with phaselog.Phase(
+                'naming numbered commentary tracks in "%s"' % root
+                + ("" if write else " - DRY RUN, nothing will be renamed"),
+                log=log):
+            _commentary_names_in(root, name, write, lookup, fragments_file,
+                                 script_dir, queued,
+                                 proposal_reasons=proposal_reasons,
+                                 site=site, usage=usage,
+                                 film_tags=film_tags, whisper=whisper,
+                                 whisper_provider=whisper_provider)
         safety.exit_if_aborted()
     if proposal_reasons:
         ailistproposals.propose(proposal_reasons, script_dir,

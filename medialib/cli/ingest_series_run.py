@@ -46,6 +46,7 @@ from medialib.lib import (
     languages,
     librarymatch,
     mediaserver,
+    phaselog,
     plexcompare,
     plexnames,
     ramscratch,
@@ -73,6 +74,8 @@ from medialib.lib.runlog import log
 # Every file this command leaves behind about a run, under logs/ in the
 # medialib data directory, as ingest-movies' are.
 LOGS = "ingest-series"
+
+SPLIT_PHASE = "splitting the files holding several episodes"
 UNMATCHED_LIST = os.path.join(LOGS, "ingest-series-unmatched-%s.tsv")
 AMBIGUOUS_LIST = os.path.join(LOGS, "ingest-series-ambiguous-%s.txt")
 RENAMES_LIST = os.path.join(LOGS, "ingest-series-renames-%s.txt")
@@ -338,37 +341,40 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     episode into Matroska as part of the one copy it makes: the episodes are
     left as they are, and only the rest is muxed, once the layout is done."""
     if "junk" in omit:
-        log("Phase: cleaning up junk files - OMITTED (-o junk)")
+        phaselog.omitted(movierun.JUNK_PHASE, "-o junk", log)
     else:
-        log("Phase: cleaning up junk files")
-        layoutphase.cleanup(root)
+        with phaselog.Phase(movierun.JUNK_PHASE, log=log):
+            layoutphase.cleanup(root)
     seriesdiscs.rip_discs(state, root)
     if not remux_ahead:
-        log("Phase: muxing non-Matroska videos into Matroska")
-        muxphase.mkv_mux(root)
+        with phaselog.Phase("muxing non-Matroska videos into Matroska",
+                            log=log):
+            muxphase.mkv_mux(root)
     named = (convertphase.named_remuxes(root)
              if getattr(state, "convert_remuxes", False) else set())
-    log("Phase: normalising file extensions to lower case")
-    safety.lower_case_extensions(root, state.skips)
-    log("Phase: sorting loose episodes and season packs into their shows")
-    rules.loose_episodes_into_shows(root, state.skips)
-    rules.season_packs_into_shows(root, state.skips)
-    for path in rules.not_shows_in(root):
-        log("WARNING: %s is not taken for a show - no season folder or "
-            "episode token it can read - and every show phase passes it "
-            "over" % os.path.basename(path))
-    log("Phase: sorting episodes into season folders")
-    for show in rules.shows_in(root):
-        rules.season_folders_named(show, state.skips)
-        rules.episodes_into_seasons(show, state.skips)
+    with phaselog.Phase("normalising file extensions to lower case", log=log):
+        safety.lower_case_extensions(root, state.skips)
+    with phaselog.Phase("sorting loose episodes and season packs into their "
+                        "shows", log=log):
+        rules.loose_episodes_into_shows(root, state.skips)
+        rules.season_packs_into_shows(root, state.skips)
+        for path in rules.not_shows_in(root):
+            log("WARNING: %s is not taken for a show - no season folder or "
+                "episode token it can read - and every show phase passes it "
+                "over" % os.path.basename(path))
+    with phaselog.Phase("sorting episodes into season folders", log=log):
+        for show in rules.shows_in(root):
+            rules.season_folders_named(show, state.skips)
+            rules.episodes_into_seasons(show, state.skips)
     # Before the sorting reads the extras' names to put each in its folder.
     seriesextras.name_extras(state, root)
-    log("Phase: sorting extras into the folders the servers read")
-    for show in rules.shows_in(root):
-        rules.extras_sorted(show, state.skips)
-    log("Phase: moving subtitles beside their episodes")
-    for show in rules.shows_in(root):
-        rules.subtitles_beside(show, state.skips)
+    with phaselog.Phase("sorting extras into the folders the servers read",
+                        log=log):
+        for show in rules.shows_in(root):
+            rules.extras_sorted(show, state.skips)
+    with phaselog.Phase("moving subtitles beside their episodes", log=log):
+        for show in rules.shows_in(root):
+            rules.subtitles_beside(show, state.skips)
     if remux_ahead:
         movierun.mux_all_but_main(state, root)
     return named
@@ -494,8 +500,10 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
             "TheTVDB")
     tmdbclient.remember_answers()
     tvdbclient.remember_answers()
-    say("Phase: naming shows and episodes (Plex/Jellyfin naming)"
-        + ("" if write else " - DRY RUN, nothing will be renamed"))
+    phase = phaselog.Phase(
+        "naming shows and episodes (Plex/Jellyfin naming)"
+        + ("" if write else " - DRY RUN, nothing will be renamed"),
+        log=say).start()
     tagged: dict = {}
     seen: set = set()
     unmatched_all: list = []
@@ -512,6 +520,7 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
     finally:
         tmdbclient.remember_answers(False)
         tvdbclient.remember_answers(False)
+        phase.end()
     duplicates = ["%s\n    %s" % (tag, "\n    ".join(folders))
                   for tag, folders in sorted(tagged.items())
                   if len(folders) > 1]
@@ -724,9 +733,8 @@ def _split_only(program: str, script_dir: str, roots: list,
     safety.trap_run_abort()
     state = movierun.Run(script_dir=script_dir, ram_root=ram_root)
     for root, name in zip(roots, names, strict=True):
-        log('Phase: splitting the files holding several episodes in "%s"'
-            % root)
-        _split_phase(state, root, name, script_dir)
+        with phaselog.Phase('%s in "%s"' % (SPLIT_PHASE, root), log=log):
+            _split_phase(state, root, name, script_dir)
     return 0
 
 
@@ -777,9 +785,11 @@ def _names_only(roots: list, names: list, write: bool,
     try:
         ingest_only.abort_trap_dir("ingestSeriesNames.", scratch_dirs)
         for root, name in zip(roots, names, strict=True):
-            say('Phase: naming numbered commentary tracks in "%s"' % root
-                + ("" if write else " - DRY RUN, nothing will be renamed"))
-            _names_in(None, root, name, write, script_dir, usage, whisper)
+            with phaselog.Phase(
+                    '%s in "%s"' % (movierun.NAMING_PHASE, root)
+                    + ("" if write else " - DRY RUN, nothing will be renamed"),
+                    log=say):
+                _names_in(None, root, name, write, script_dir, usage, whisper)
             safety.exit_if_aborted()
     finally:
         for directory in scratch_dirs:
@@ -834,14 +844,17 @@ def row_fits_for(episode: str, existing):
 
 
 def _chapter_phase(root: str, meter_file: str = "") -> None:
-    log('Phase: looking up chapters for the episodes in "%s"' % root)
-    outcome = chapterdb.add_chapters(
-        root, log, meter_file=meter_file,
-        movies=rules.all_episode_files(root), title_of=show_title,
-        row_fits_for=row_fits_for)
-    ingest_only.report_chapters({verdict: len(found)
-                                 for verdict, found in outcome.items()},
-                                item_singular="episode", log=log)
+    movies = rules.all_episode_files(root)
+    with phaselog.Phase('looking up chapters for the episodes in "%s"' % root,
+                        movies, log):
+        if not movies:
+            return
+        outcome = chapterdb.add_chapters(
+            root, log, meter_file=meter_file, movies=movies,
+            title_of=show_title, row_fits_for=row_fits_for)
+        ingest_only.report_chapters({verdict: len(found)
+                                     for verdict, found in outcome.items()},
+                                    item_singular="episode", log=log)
 
 
 # --- the carry-over from the media server's copy ----------------------------------
@@ -1444,28 +1457,33 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         state.carry = start_carry(state, root)
 
     if "roles" in omit:
-        log("Phase: refreshing mkv tags and track flags - subtitle roles "
-            "OMITTED (-o roles)")
-    else:
-        log("Phase: refreshing mkv tags and track flags")
-    muxphase.update_tags(root, roles="roles" not in omit,
-                         original_of=state.known_original_language,
-                         remux_ahead=True)
+        phaselog.omitted("measuring the subtitle roles", "-o roles", log)
+    with phaselog.Phase("refreshing mkv tags and track flags", log=log):
+        muxphase.update_tags(root, roles="roles" not in omit,
+                             original_of=state.known_original_language,
+                             remux_ahead=True)
     if "junk" not in omit:
         layoutphase.cleanup(root)
 
+    listening = "listening for commentaries the files do not flag"
     if subtitle_work and "commentary" not in omit:
-        log("Phase: listening for commentaries the files do not flag")
-        movierun._detect_commentaries(state, root)
+        with phaselog.Phase(listening, log=log):
+            movierun._detect_commentaries(state, root)
+    elif subtitle_work:
+        phaselog.omitted(listening, "-o commentary", log)
+    else:
+        phaselog.missing(listening, movierun.NO_SUBTITLE_TOOLS, log)
 
+    carrying = ("settling what each episode carries over from the media "
+                "server's copy")
     if state.carry is not None:
-        log("Phase: settling what each episode carries over from the media "
-            "server's copy")
-        state.carry.settle(state.carry_keeps, state.carry_names,
-                           subtitle_work)
+        with phaselog.Phase(carrying, log=log):
+            state.carry.settle(state.carry_keeps, state.carry_names,
+                               subtitle_work)
     elif "plex" in omit:
-        log("Phase: settling what each episode carries over from the media "
-            "server's copy - OMITTED (-o plex)")
+        phaselog.omitted(carrying, "-o plex", log)
+    else:
+        phaselog.missing(carrying, "curl is not installed", log)
 
     locks = lanes.FilmLocks()
     row = console.LaneRow((trackmodel.lossless_audio_target(), "whisper",
@@ -1481,64 +1499,71 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         run_console.hide()
     movierun.mux_what_is_left(root)
 
-    if state.ai and "split" not in omit:
-        log("Phase: splitting the files holding several episodes")
-        _split_phase(state, root, name, state.script_dir)
-    elif "split" not in omit:
-        log("Phase: splitting the files holding several episodes - SKIPPED "
-            "(needs -A); each keeps its range name")
+    if "split" in omit:
+        phaselog.omitted(SPLIT_PHASE, "-o split", log)
+    elif state.ai:
+        with phaselog.Phase(SPLIT_PHASE, log=log):
+            _split_phase(state, root, name, state.script_dir)
+    else:
+        # Each file keeps its range name.
+        phaselog.not_opted_in(SPLIT_PHASE, "-A", log)
 
+    naming = "naming shows and episodes (Plex/Jellyfin naming)"
     if "tagging" in omit:
-        log("Phase: naming shows and episodes - OMITTED (-o tagging)")
+        phaselog.omitted(naming, "-o tagging", log)
     elif not (os.environ.get("tmdbApiKey") or tvdbclient.available()):
-        log("Phase: naming shows and episodes - SKIPPED (neither tmdbApiKey "
-            "nor tvdbApiKey is set)")
+        phaselog.missing(naming, "neither tmdbApiKey nor tvdbApiKey is set",
+                         log)
     else:
-        log("Phase: naming shows and episodes (Plex/Jellyfin naming)")
-        lists = tag_shows(root, True, log, state.skips, shows=state.shows)
-        _write_tag_lists(state.script_dir, name, root, lists, state.skips,
-                         True, False, log)
+        with phaselog.Phase(naming, log=log):
+            lists = tag_shows(root, True, log, state.skips, shows=state.shows)
+            _write_tag_lists(state.script_dir, name, root, lists, state.skips,
+                             True, False, log)
 
-    if subtitle_work and "subtitles" not in omit:
-        log("Phase: downloading missing subtitles")
-        subtitlefiles.download_subs(
-            root, subtitlefiles.providers_to_ask(),
-            movierules.MAX_SYNC_OFFSET, movierules.MAX_SYNC_QUALITY_OFFSET,
-            state.ffsubsync_quality, log, wanted=state.subtitle_languages)
-    elif "subtitles" in omit:
-        log("Phase: downloading missing subtitles - OMITTED (-o subtitles)")
+    if "subtitles" in omit:
+        phaselog.omitted(movierun.DOWNLOAD_PHASE, "-o subtitles", log)
+    elif subtitle_work:
+        with phaselog.Phase(movierun.DOWNLOAD_PHASE, log=log):
+            subtitlefiles.download_subs(
+                root, subtitlefiles.providers_to_ask(),
+                movierules.MAX_SYNC_OFFSET, movierules.MAX_SYNC_QUALITY_OFFSET,
+                state.ffsubsync_quality, log, wanted=state.subtitle_languages)
     else:
-        log("Phase: downloading missing subtitles - SKIPPED (no "
-            "ffsubsync/pipx, see the warning at startup)")
+        phaselog.missing(movierun.DOWNLOAD_PHASE, movierun.NO_SUBTITLE_TOOLS,
+                         log)
 
     if "commentary" in omit:
-        log("Phase: naming numbered commentary tracks - OMITTED "
-            "(-o commentary)")
+        phaselog.omitted(movierun.NAMING_PHASE, "-o commentary", log)
     else:
-        log("Phase: naming numbered commentary tracks")
-        _names_in(state.whisper or None, root, name, True, state.script_dir,
-                  state.commentary_names_usage)
+        with phaselog.Phase(movierun.NAMING_PHASE, log=log):
+            _names_in(state.whisper or None, root, name, True,
+                      state.script_dir, state.commentary_names_usage)
+    chapters = "looking up chapters"
     if "chapters" in omit:
-        log("Phase: looking up chapters - OMITTED (-o chapters)")
+        phaselog.omitted(chapters, "-o chapters", log)
     elif not movierun._has_tool("curl"):
-        log("Phase: looking up chapters - SKIPPED (curl is not installed)")
+        phaselog.missing(chapters, "curl is not installed", log)
     else:
         _chapter_phase(root, os.path.join(state.ram_root,
                                           "chapterdb-model.jsonl"))
 
+    comparing = "comparing with the media server"
     if "plex" in omit:
-        log("Phase: comparing with the media server - OMITTED (-o plex)")
-    elif movierun._has_tool("curl"):
-        log("Phase: comparing with the media server")
-        compare_roots([root], log)
+        phaselog.omitted(comparing, "-o plex", log)
+    elif not movierun._has_tool("curl"):
+        phaselog.missing(comparing, "curl is not installed", log)
+    else:
+        with phaselog.Phase(comparing, log=log):
+            compare_roots([root], log)
 
     if state.convert_remuxes:
-        log("Phase: converting the remuxes")
         convertphase.convert_remuxes(root, named_remuxes, state.ram_root,
                                      state.script_dir, log,
                                      films=rules.all_episode_files,
                                      converted=converted_stem)
         safety.exit_if_aborted()
+    else:
+        phaselog.not_opted_in(convertphase.PHASE, convertphase.OPTION, log)
 
     if "junk" not in omit:
         layoutphase.cleanup(root)

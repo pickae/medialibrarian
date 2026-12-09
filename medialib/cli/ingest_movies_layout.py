@@ -24,6 +24,7 @@ from medialib.lib import (
     enums,
     languages,
     llmroster,
+    phaselog,
     plexnames,
     releaseyear,
     runlog,
@@ -107,6 +108,7 @@ def cleanup(root: str) -> None:
             dirs.remove(rules.UNWANTED_FOLDER)
             shutil.rmtree(os.path.join(parent, rules.UNWANTED_FOLDER),
                           ignore_errors=True)
+            phaselog.worked()
 
     _remove_empty_below(root)
 
@@ -123,6 +125,7 @@ def _remove_empty_below(root: str) -> None:
             try:
                 if not os.listdir(path):
                     os.rmdir(path)
+                    phaselog.worked()
             except OSError:
                 continue
 
@@ -158,6 +161,7 @@ def movies_into_subfolders(root: str) -> None:
             os.rename(path, target)
         except OSError:
             continue
+        phaselog.worked()
 
 
 def rename_folders(root: str, fragments_file: str, skips) -> int:
@@ -183,6 +187,7 @@ def rename_folders(root: str, fragments_file: str, skips) -> int:
             renamed += 1
         except OSError:
             continue
+        phaselog.worked()
     return renamed
 
 
@@ -208,6 +213,7 @@ def rename_movies(root: str, fragments_file: str, skips) -> int:
                 try:
                     os.rename(movie, new_movie)
                     renamed += 1
+                    phaselog.worked()
                 except OSError:
                     new_movie = movie
 
@@ -348,6 +354,7 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
                     os.rename(folder, target)
                 except OSError:
                     continue
+                phaselog.worked()
                 folder = target
 
         if not folder.endswith("Featurettes"):

@@ -45,6 +45,7 @@ from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.cli.ingest_discs import Source
 from medialib.lib import (
     discimages,
+    phaselog,
     plexnames,
     runlog,
     safety,
@@ -302,15 +303,14 @@ _ROLES = {"main": "the film", "version": "another cut of the film"}
 def rip_discs(state, root: str) -> None:
     """Every disc under ``root`` ripped into its film and extras."""
     sources = discs.find_discs(root)
-    if not sources:
-        return
-    log("Phase: ripping discs")
-    shows = [source for source in sources if discs.is_a_shows_disc(root, source)]
-    for source in shows:
-        log("A show's disc - its name or folder names a season - left for "
-            "ingest-series: " + source.path)
-    sources = [source for source in sources if source not in shows]
-    for group in groups(root, sources):
-        if safety.abort_requested():
-            return
-        rip_group(state, root, group)
+    with phaselog.Phase("ripping discs", sources, log):
+        shows = [source for source in sources
+                 if discs.is_a_shows_disc(root, source)]
+        for source in shows:
+            log("A show's disc - its name or folder names a season - left for "
+                "ingest-series: " + source.path)
+        sources = [source for source in sources if source not in shows]
+        for group in groups(root, sources):
+            if safety.abort_requested():
+                return
+            rip_group(state, root, group)

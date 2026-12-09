@@ -50,7 +50,7 @@ import sys
 import threading
 import time
 
-from medialib.lib import errorlog, runcontext, runlog, safety
+from medialib.lib import errorlog, phaselog, runcontext, runlog, safety
 
 # How often a wait with nothing to wake it looks at the abort flag.
 _POLL_SECONDS = 0.5
@@ -328,9 +328,13 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
     wake_read, wake_write = os.pipe()
     os.set_blocking(wake_read, False)
 
+    # The producer's walk is the work of the phase that started the queue.
+    phases = phaselog.open_phases()
+
     def feed() -> None:
         nonlocal order, done, failure
         try:
+            phaselog.adopt(phases)
             while True:
                 with room:
                     while len(heap) >= buffer and not safety.abort_requested():
@@ -582,10 +586,12 @@ def ahead(producer, buffer: int = 2, log=None, discard=None):
     done = False
     stopping = False
     failure: BaseException | None = None
+    phases = phaselog.open_phases()
 
     def feed() -> None:
         nonlocal done, failure
         try:
+            phaselog.adopt(phases)
             while True:
                 with room:
                     while (len(held) >= buffer and not stopping
