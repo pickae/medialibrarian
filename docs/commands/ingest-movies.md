@@ -607,9 +607,10 @@ call, so the film is remuxed once and only one output exists at a time:
 | Commentary audio | moved below the other audio tracks |
 | Commentary transcripts | appended, each tagged with its own language |
 | The **original** flag | set on the soundtracks and full subtitles in the film's original language (TMDb's, when the file has a soundtrack in it) and cleared on every other audio and subtitle track, commentaries, audio descriptions and forced or SDH subtitles included. The track-flag refresh sets it the same way once the folder carries its id; with no original language known it is left as the file has it. Jellyfin shows it; Plex is not known to read it |
-| Dual-layer Dolby Vision profile 7 | **normalised to single-layer profile 8.1**, so DV survives on hardware that cannot read the enhancement layer. Metadata only — the video is **never re-encoded**. Needs `dovi_tool` |
+| Dual-layer Dolby Vision profile 7 | **normalised to single-layer profile 8.1**, so DV survives on hardware that cannot read the enhancement layer. HDR10+ in the base layer is kept next to it, so a player that has only HDR10+ still gets it. Metadata only — the video is **never re-encoded**. Needs `dovi_tool` |
 | A Dolby Vision level that overstates the video, whatever the profile | **corrected**, in the container metadata only: a player refuses a file that asks for more than its hardware has |
 | Profile 5, profile 8.x, HDR10, HDR10+ and SDR | left untouched |
+| An attached image (cover art, a thumbnail) | **deleted**, in place and with or without a remux: players that read it as a second video stream give up on direct play — the Plex app on Android TV falls back to a transcode that loses Dolby Vision and Atmos. Fonts and other attachments are kept |
 | A Dolby Vision claim the video does not back up | **dropped**, so the file stops lying about itself (below) |
 
 What the container reports is only a claim, so every DV file's stream is probed
@@ -618,8 +619,8 @@ file reporting what its bitstream really is. A file whose RPU is really there is
 only checked, never rewritten, and a copy that came out less HDR than the source
 is thrown away and the original left alone.
 
-The original is preserved as `<name> - old.mkv`, so nothing is lost and a rerun
-is a no-op — which is also what makes the Dolby Vision work a one-time job per
+The original is preserved as `<name> - old.mkv`, so nothing is lost but an
+attached image, which is deleted before the remux, and a rerun is a no-op — which is also what makes the Dolby Vision work a one-time job per
 film: a film that already has its `(old)` backup is not remuxed again. Once the
 copy has stood the checks, [`-O backups`](#dropping-the-old-backups) drops that
 backup.
