@@ -17,7 +17,7 @@ import os
 import subprocess
 import threading
 
-from medialib.lib import politepacing
+from medialib.lib import webqueue
 
 __all__ = ["BASE", "available", "remember_answers", "reset", "search_series",
            "series_extended", "series_episodes", "SEASON_TYPES"]
@@ -32,8 +32,9 @@ SEASON_TYPES = ("default", "dvd", "absolute")
 # hundred, and a daily show runs to thousands.
 MAX_PAGES = 40
 
-# TheTVDB publishes no rate; this is TMDb's pace, which is polite to anyone.
-_PACER = politepacing.Pacer(0.1)
+# TheTVDB publishes no rate; its row in medialib/config/sitepaces.tsv gives it TMDb's
+# pace, which is polite to anyone.
+_PACER = webqueue.Pacer()
 
 _ANSWERS: dict | None = None
 _LOCK = threading.Lock()
@@ -57,7 +58,7 @@ def reset() -> None:
     """Forget the token and the pace: for a test."""
     with _LOCK:
         _TOKEN.clear()
-    _PACER.reset()
+    webqueue.forget()
 
 
 def _config_value(text: str) -> str:
@@ -68,8 +69,9 @@ def _config_value(text: str) -> str:
 
 
 def _curl(lines: list[str]) -> str | None:
-    """One curl call, configured on stdin; the body, or None when it failed."""
-    _PACER.wait()
+    """One curl call, configured on stdin; the body, or None when it failed.
+    Every call is to :data:`BASE`'s host, and waits its turn there."""
+    _PACER.wait(BASE)
     lines = lines + ["fail", "silent", "show-error", "max-time = 30"]
     try:
         proc = subprocess.run(["curl", "--config", "-"],

@@ -42,6 +42,7 @@ from medialib.lib import (
     settings,
     toolcapture,
     tooldeps,
+    webqueue,
     workerpool,
     xheaac,
 )
@@ -336,6 +337,11 @@ class Run:
         if argv is None:
             return
 
+        # The feed's site takes its turn in the request queue first: two feeds
+        # on one podcast host, or a feed right after a page a model read
+        # there, are not asked back to back.
+        _FEED_PACER.wait(fields[5])
+
         # The resolved call for this feed. -p says it and runs nothing; a
         # real run under -v says it too, one line per feed, so the call it
         # actually runs is on the record.
@@ -492,6 +498,12 @@ class Run:
         log("%s: %d feed(s), profile %s, %d at a time"
             % (label, len(rows), profile, jobs))
 
+        # Each site's feeds spread over the whole table, so the feeds running
+        # at once are on different hosts wherever the table allows, and a
+        # host's next feed comes round only after the others had their turn.
+        rows = webqueue.interleave(
+            rows, lambda row: podcastfeeds.split_podcast_row(row)[5])
+
         # This table's stragglers are waited for before the next table in the
         # same lane starts: that is what "one table at a time within a lane"
         # means.
@@ -562,6 +574,12 @@ class Run:
                 jobs = cap
             rows = [line for line in self.rows_of[index] if line]
             self.run_table(profile, jobs, tables[index], rows)
+
+
+# Two feeds on one host start at least the host's pace apart. yt-dlp's own
+# requests within a feed are paced by its sleep options (podcastfeeds), which
+# it keeps to itself.
+_FEED_PACER = webqueue.Pacer()
 
 
 def _feed(state, provider, root, profile, item) -> None:

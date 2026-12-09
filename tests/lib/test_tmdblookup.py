@@ -25,12 +25,12 @@ import pytest
 from medialib.lib import (
     filmfolders,
     imdbdata,
-    politepacing,
     titlematch,
     tmdbclient,
     tmdbidentify,
     tmdblookup,
     tmdbworklists,
+    webqueue,
 )
 from medialib.lib.safety import SkipLog
 
@@ -96,7 +96,7 @@ class TestTheCallItselfKeepsTheKeyOffArgv:
 
         monkeypatch.setattr(subprocess, "run", fake_run)
         monkeypatch.setattr(tmdbclient, "_PACER",
-                            politepacing.Pacer(0))
+                            webqueue.Pacer(0))
         return calls
 
     def test_a_run_that_asks_to_remembers_the_answers(self, monkeypatch):
@@ -1223,30 +1223,30 @@ class TestTheRateLimit:
         tmdbclient.reset_rate_limit()
         ticks = [0.0]
         slept = []
-        monkeypatch.setattr(politepacing.time, "monotonic", lambda: ticks[0])
+        monkeypatch.setattr(webqueue.time, "time", lambda: ticks[0])
 
         def fake_sleep(seconds):
             slept.append(seconds)
             ticks[0] += seconds
-        monkeypatch.setattr(politepacing.time, "sleep", fake_sleep)
+        monkeypatch.setattr(webqueue.time, "sleep", fake_sleep)
         monkeypatch.setattr(subprocess, "run",
                             lambda *a, **k: _Done())
         for _call in range(3):
-            tmdbclient._curl("https://example.invalid", [])
+            tmdbclient._curl(_BASE + "/search/movie", [])
         # the first goes straight out, each one after it waits its slot
-        assert slept == [1.0 / tmdbclient.MAX_REQUESTS_PER_SECOND] * 2
+        assert slept == [pytest.approx(0.1)] * 2
 
     def test_a_caller_that_took_its_time_waits_for_nothing(self, monkeypatch):
         tmdbclient.reset_rate_limit()
         ticks = [0.0]
         slept = []
-        monkeypatch.setattr(politepacing.time, "monotonic", lambda: ticks[0])
-        monkeypatch.setattr(politepacing.time, "sleep", slept.append)
+        monkeypatch.setattr(webqueue.time, "time", lambda: ticks[0])
+        monkeypatch.setattr(webqueue.time, "sleep", slept.append)
         monkeypatch.setattr(subprocess, "run",
                             lambda *a, **k: _Done())
-        tmdbclient._curl("https://example.invalid", [])
+        tmdbclient._curl(_BASE + "/search/movie", [])
         ticks[0] = 5.0
-        tmdbclient._curl("https://example.invalid", [])
+        tmdbclient._curl(_BASE + "/search/movie", [])
         assert slept == []
 
 

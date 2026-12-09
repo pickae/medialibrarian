@@ -29,6 +29,11 @@ is read - and made hidden when it starts, for the case that the run is killed
 before it can be removed - or a user opening the harness for real would find
 it buried in hundreds of chapter or cover requests.
 
+The pages a session fetches are its model's to choose, and it is told nothing
+of the request queue (:mod:`webqueue`) the code's own requests wait in. Each
+fetch is recorded there as the harness reports it, so a request the run sends
+to the same site soon after waits out its gap from the model's.
+
 What the session did - the prompt, the tools it called, the pages it fetched,
 the answer - is what a run's author needs to judge it, so each session is
 exported into the run's own folder under `logs/llm/` (:func:`session_dir`)
@@ -45,11 +50,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import NamedTuple
 
 from medialib import commands
-from medialib.lib import errorlog, runlog
+from medialib.lib import errorlog, runlog, webqueue
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
            "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
@@ -258,8 +264,64 @@ def _opencode(work: str, model: str, timeout: float,
     if model:
         argv += ["--model", model]
     argv.append(_MESSAGE)
-    return subprocess.run(argv, cwd=work, capture_output=True, timeout=timeout,
-                          stdin=subprocess.DEVNULL)
+    return _run_reporting(argv, work, timeout, _record_fetch)
+
+
+def _run_reporting(argv: list[str], cwd: str, timeout: float,
+                   on_line) -> subprocess.CompletedProcess:
+    """``subprocess.run(argv, capture_output=True, timeout=timeout)``, with
+    each line of the output handed to ``on_line`` as it is written rather than
+    once the process is done. TimeoutExpired, with the output so far, as
+    ``run`` raises it."""
+    process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out: list[bytes] = []
+    err: list[bytes] = []
+
+    def pump_out() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            out.append(line)
+            try:
+                on_line(line)
+            except Exception:  # noqa: BLE001 - a log is no reason to stop
+                pass
+
+    def pump_err() -> None:
+        assert process.stderr is not None
+        err.append(process.stderr.read())
+
+    readers = [threading.Thread(target=pump_out, daemon=True),
+               threading.Thread(target=pump_err, daemon=True)]
+    for reader in readers:
+        reader.start()
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        for reader in readers:
+            reader.join(5)
+        raise subprocess.TimeoutExpired(argv, timeout, output=b"".join(out),
+                                        stderr=b"".join(err)) from None
+    for reader in readers:
+        reader.join()
+    return subprocess.CompletedProcess(argv, process.returncode,
+                                       b"".join(out), b"".join(err))
+
+
+def _record_fetch(line: bytes) -> None:
+    """A page the session's model fetched, recorded in the request queue."""
+    for event in _events(line):
+        part = event.get("part")
+        if (event.get("type") != "tool_use" or not isinstance(part, dict)
+                or part.get("tool") != "webfetch"):
+            continue
+        state = part.get("state")
+        given = state.get("input") if isinstance(state, dict) else None
+        url = given.get("url") if isinstance(given, dict) else None
+        if isinstance(url, str) and url:
+            webqueue.record(url)
 
 
 def _events(output: bytes):

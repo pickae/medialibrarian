@@ -43,6 +43,7 @@ from medialib.lib import (
     tmdbidentify,
     toolcapture,
     treewalk,
+    webqueue,
 )
 from medialib.lib.safety import SkipLog
 
@@ -686,6 +687,8 @@ class Provider:
     """The environment variables its login is read from - a user and a
     password, or an API key - every one of which must be set for it to be
     asked."""
+    site: str = ""
+    """The address the helper asks it at, which its calls are paced at."""
 
 
 # In the order they are asked. OpenSubtitles.org first; then
@@ -695,11 +698,18 @@ class Provider:
 # hand over a subtitle, when they were tried.
 PROVIDERS = (
     Provider("opensubtitles", "OpenSubtitles.org",
-             ("openSubtitlesUser", "openSubtitlesPassword")),
+             ("openSubtitlesUser", "openSubtitlesPassword"),
+             "https://api.opensubtitles.org/"),
     Provider("opensubtitlescom", "OpenSubtitles.com",
-             ("openSubtitlesComUser", "openSubtitlesComPassword")),
-    Provider("subdl", "SubDL", ("subDlApiKey",)),
+             ("openSubtitlesComUser", "openSubtitlesComPassword"),
+             "https://api.opensubtitles.com/"),
+    Provider("subdl", "SubDL", ("subDlApiKey",), "https://api.subdl.com/"),
 )
+
+# The helper calls to one provider, at its site's pace. The helper is a
+# process of its own that cannot ask the queue, so each call takes its turn
+# before it starts.
+_PACER = webqueue.Pacer()
 
 # How many of one provider's subtitles are tried for one language before the
 # next provider is asked - a catalogue tends to hold the same cut several times
@@ -749,6 +759,7 @@ def _fetch(file: str, language_code: str, imdb: str, provider: Provider,
 
     A provider's login travels in the environment the helper inherits, where
     argv would show it to every account on the machine."""
+    _PACER.wait(provider.site or provider.name)
     try:
         done = subprocess.run(
             ["pipx", "run", helpers.path_of("subliminal_download.py"),
@@ -771,6 +782,7 @@ def _first_tries(file: str, codes: list, imdb: str,
     and a subliminal start before it asks anything, and the provider is asked
     for every language in the one search. A helper that answers nothing usable
     answers for no language, and each is then tried on its own."""
+    _PACER.wait(provider.site or provider.name)
     try:
         done = subprocess.run(
             ["pipx", "run", helpers.path_of("subliminal_download.py"),

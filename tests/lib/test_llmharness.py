@@ -14,7 +14,7 @@ import os
 
 import pytest
 
-from medialib.lib import llmclient, llmharness
+from medialib.lib import llmclient, llmharness, webqueue
 
 pytestmark = pytest.mark.stubbed
 
@@ -56,7 +56,7 @@ case "$STUB_MODE" in
     exit 1;;
 esac
 echo '{"type":"text","sessionID":"ses_1","part":{"messageID":"m1","type":"text","text":"let me search"}}'
-echo '{"type":"tool_use","sessionID":"ses_1","part":{"messageID":"m1","type":"tool"}}'
+echo '{"type":"tool_use","sessionID":"ses_1","part":{"messageID":"m1","type":"tool","tool":"webfetch","state":{"status":"completed","input":{"url":"https://www.films.example/page"}}}}'
 echo '{"type":"step_finish","sessionID":"ses_1","part":{"messageID":"m1","type":"step-finish","tokens":{"input":100,"output":20,"reasoning":5,"cache":{"read":50,"write":0}}}}'
 echo '{"type":"text","sessionID":"ses_1","part":{"messageID":"m2","type":"text","text":"{\"chapters\": "}}'
 echo '{"type":"text","sessionID":"ses_1","part":{"messageID":"m2","type":"text","text":"[]}"}}'
@@ -124,6 +124,14 @@ class TestAsking:
         config = json.loads((tmp_path / "log.config").read_text())
         assert config["permission"] == {"*": "deny", "websearch": "allow",
                                         "webfetch": "allow"}
+
+    def test_a_page_the_model_fetched_is_recorded_in_the_request_queue(
+            self, opencode):
+        # Told nothing of the queue, the model still leaves its fetches there,
+        # so the code's next request to the site waits out the gap.
+        _ask()
+        assert webqueue.Pacer(5.0).ready_in("https://films.example/") > 4.0
+        assert webqueue.Pacer(5.0).ready_in("https://other.example/") == 0.0
 
     def test_no_directory_is_left_behind(self, opencode, tmp_path):
         _ask()

@@ -16,7 +16,7 @@ import pytest
 from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_run as run
 from medialib.cli import ingest_movies_tracks as trackmodel
-from medialib.lib import chapterdb, dvdcompare, politepacing, tmdblookup
+from medialib.lib import chapterdb, dvdcompare, tmdblookup, webqueue
 from medialib.lib.commentarynames import Disc, Release
 
 pytestmark = pytest.mark.fs
@@ -78,7 +78,7 @@ class TestTheCommentaryNamesAreAskedAhead:
                                    name="Commentary")]
         monkeypatch.setattr(run.rules, "_identify", lambda _movie: tracks)
         monkeypatch.setattr(chapterdb, "existing_chapters", lambda _m: None)
-        monkeypatch.setattr(dvdcompare, "PACER", politepacing.Pacer(0))
+        monkeypatch.setattr(dvdcompare, "PACER", webqueue.Pacer(0))
         asked = []
         monkeypatch.setattr(dvdcompare, "_curl",
                             lambda url, form: asked.append(url) or None)

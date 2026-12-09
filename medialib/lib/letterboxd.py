@@ -36,7 +36,11 @@ import zipfile
 from collections.abc import Sequence
 from typing import NamedTuple
 
+from medialib.lib import webqueue
 from medialib.lib.filmmatch import Film, FilmIndex
+
+# The feeds, one an account, a run's handful, at the site's pace.
+_PACER = webqueue.Pacer()
 
 __all__ = ["Export", "Row", "State", "read_export", "read_feed", "parse_feed",
            "merge", "with_ids_of", "write_import", "write_watchlist", "read_state",
@@ -145,6 +149,7 @@ def read_feed(user: str) -> list[Film]:
 
     OSError when the feed cannot be fetched - no such account, or no network.
     """
+    _PACER.wait(feed_url(user))
     proc = subprocess.run(["curl", "-fsSL", "--max-time", "30", feed_url(user)],
                           capture_output=True)
     if proc.returncode != 0:

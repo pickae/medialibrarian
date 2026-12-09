@@ -11,22 +11,19 @@ import json
 import subprocess
 import threading
 
-from medialib.lib import politepacing
+from medialib.lib import webqueue
 
 # The TMDb endpoint everything is relative to.
 _BASE = "https://api.themoviedb.org/3"
 
 
-# What TMDb asks of a caller: about ten requests a second. One film costs
-# several - the search, an alternative-titles call per candidate, and the
-# external-ids call - so a library goes through them far faster than a person
-# would, and the limit is worth keeping to rather than finding out where the
-# service draws it.
-MAX_REQUESTS_PER_SECOND = 10.0
-
-# Every request to TMDb, spaced to that limit. No jitter: the limit is the
-# service's own, and spacing each call evenly at it IS the rate.
-_PACER = politepacing.Pacer(1.0 / MAX_REQUESTS_PER_SECOND)
+# Every request to TMDb, spaced to what it asks of a caller - about ten
+# requests a second, its row in medialib/config/sitepaces.tsv. One film costs several -
+# the search, an alternative-titles call per candidate, and the external-ids
+# call - so a library goes through them far faster than a person would, and
+# the limit is worth keeping to rather than finding out where the service
+# draws it.
+_PACER = webqueue.Pacer()
 
 
 # The answers of a run that asks TMDb the same questions twice - a full ingest
@@ -49,7 +46,7 @@ def remember_answers(on: bool = True) -> None:
 def reset_rate_limit() -> None:
     """Forget when the last request went out, so the next one goes immediately.
     For a test that would otherwise pay the interval."""
-    _PACER.reset()
+    webqueue.forget()
 
 
 # The escapes a curl config file's double-quoted value has, and all it has.
@@ -73,7 +70,7 @@ def _curl(url: str, params) -> str | None:
     when curl fails (the ``-f`` makes an HTTP error a non-zero exit, which is
     how the caller tells "no answer" from an answer).
 
-    Paced to :data:`MAX_REQUESTS_PER_SECOND` before it goes out, which is where
+    Paced to TMDb's limit before it goes out (:data:`_PACER`), which is where
     the whole module's traffic is metered: every question reaching TMDb is one
     of these calls.
 
@@ -91,7 +88,7 @@ def _curl(url: str, params) -> str | None:
     with _ANSWERS_LOCK:
         if _ANSWERS is not None and question in _ANSWERS:
             return _ANSWERS[question]
-    _PACER.wait()
+    _PACER.wait(url)
     lines = ["url = " + _config_value(url), "get", "fail", "silent",
              "show-error", "max-time = 30"]
     for key, value in params:

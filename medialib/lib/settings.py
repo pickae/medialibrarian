@@ -283,6 +283,13 @@ SETTINGS: tuple[Setting, ...] = (
             "order, by its path", ("concat-audio", "convert-and-concat", "convert-audio",
              "find-covers"),
             "the shipped `medialib/config/coverproviders.tsv`"),
+    Setting("sitePacesTable", "The table of how far apart each website is "
+            "asked - the catalogues, the chapter and disc databases, the cover "
+            "search, the feeds, the subtitle sources - by its path",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "find-covers", "ingest-movies", "ingest-series",
+             "plex-letterboxd-sync", "ytdlp"),
+            "the shipped `medialib/config/sitepaces.tsv`"),
     Setting("contentKindLlm", "Whether a language model classifies a recording "
             "as podcast, audio drama, audiobook, music or classical music "
             "before that online cover "

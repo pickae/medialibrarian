@@ -648,7 +648,9 @@ class TestTheFfmpegTheDownloadsMuxThrough:
 
 class TestSeveralTablesAndWhatMayRunAlongsideWhat:
     """Each table brings its own profile and its own width, and the tables of ONE
-    provider queue behind each other while different providers run together."""
+    provider queue behind each other while different providers run together.
+    The feeds are on hosts of their own, as YouTube's and a podcast host's
+    are: two feeds on one host never start together whatever their tables."""
 
     @pytest.fixture
     def run(self, ytdlp, tmp_path):
@@ -658,11 +660,11 @@ class TestSeveralTablesAndWhatMayRunAlongsideWhat:
         overlaps.write_text("")
         tables = [
             _table(tmp_path / "yt1.tsv", _feed(1, "YT1/a",
-                                               "https://example.test/y1")),
+                                               "https://yt.example.test/y1")),
             _table(tmp_path / "yt2.tsv", _feed(1, "YT2/a",
-                                               "https://example.test/y2")),
+                                               "https://yt.example.test/y2")),
             _table(tmp_path / "rss.tsv", _feed(1, "RSS/a",
-                                               "https://example.test/r1"),
+                                               "https://rss.example.test/r1"),
                    profile="rssAudio"),
         ]
         arguments = []
