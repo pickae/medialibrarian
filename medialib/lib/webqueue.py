@@ -53,7 +53,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple, TypeVar
 
-__all__ = ["RETAIN", "DEFAULT_PACE", "TABLE_VARIABLE", "Pace", "Pacer",
+__all__ = ["RETAIN", "DEFAULT_PACE", "FILE_VARIABLE", "TABLE_VARIABLE", "Pace", "Pacer",
            "host_of", "pace_of", "read_table", "table_path", "record",
            "interleave", "use", "use_memory", "forget"]
 
@@ -63,6 +63,11 @@ __all__ = ["RETAIN", "DEFAULT_PACE", "TABLE_VARIABLE", "Pace", "Pacer",
 RETAIN = 600.0
 
 _FILE_NAME = "webqueue.sqlite"
+
+# Where the queue's file is kept instead of the cache home, when set: the test
+# suite gives each case a file of its own, so the commands it starts neither
+# wait on the machine's real requests nor on another case's.
+FILE_VARIABLE = "WEBQUEUE_FILE"
 
 # The setting naming a table of sites' paces of the user's own, and the table
 # that ships (medialib/config/sitepaces.tsv).
@@ -210,7 +215,8 @@ def _store():
 
 def _open_default():
     from medialib.lib import settings
-    path = os.path.join(settings.cache_home(), _FILE_NAME)
+    path = (os.environ.get(FILE_VARIABLE, "").strip()
+            or os.path.join(settings.cache_home(), _FILE_NAME))
     try:
         return _File(path)
     except (OSError, sqlite3.Error) as error:

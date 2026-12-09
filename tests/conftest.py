@@ -417,9 +417,10 @@ def private_workspace(tmp_path_factory, monkeypatch):
 
     # And a request queue of the case's own, empty: a case neither waits out
     # the gap the one before it left behind, nor the machine's real requests,
-    # nor adds to them.
+    # nor adds to them - in this process, and in the commands it starts.
     from medialib.lib import webqueue
     webqueue.use_memory()
+    monkeypatch.setenv(webqueue.FILE_VARIABLE, str(scratch / "webqueue.sqlite"))
 
     # The module keeps the base it settled on in module state, so clearing the
     # environment alone would leave a previous test's directory in force.
