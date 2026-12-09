@@ -48,6 +48,7 @@ from medialib.cli.ingest_discs import Source
 from medialib.lib import (
     discimages,
     episodes,
+    phaselog,
     plexnames,
     runlog,
     safety,
@@ -334,9 +335,12 @@ def rip_discs(state, root: str) -> None:
     """Every disc under ``root`` ripped into its season's episodes and
     extras."""
     sources = discs.find_discs(root)
-    if not sources:
-        return
-    log("Phase: ripping discs")
+    with phaselog.Phase("ripping discs", sources, log):
+        _rip_found(state, root, sources)
+
+
+def _rip_found(state, root: str, sources: list) -> None:
+    """:func:`rip_discs` over the discs it found."""
     for group in groups(root, sources):
         if safety.abort_requested():
             return

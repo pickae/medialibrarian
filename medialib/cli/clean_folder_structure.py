@@ -33,6 +33,7 @@ from medialib.lib import (
     fixedpoint,
     mtp,
     numbering,
+    phaselog,
     prefixes,
     runlog,
     safety,
@@ -652,26 +653,32 @@ def main(argv: list, program: str = "clean-folder-structure",
         # guarantees each directory still carries its original path when it is
         # reached, because a directory's name only changes when its parent is
         # processed. The input path itself is never renamed.
-        log("Phase 1/2: Cleaning folder names (all levels)")
-        for directory in _directories(input_path, deepest_first=True):
-            rename_siblings_until_stable(directory, "folders", fragments_file,
-                                         skips)
+        with phaselog.Phase("1/2, cleaning folder names (all levels)",
+                            log=log):
+            for directory in _directories(input_path, deepest_first=True):
+                rename_siblings_until_stable(directory, "folders",
+                                             fragments_file, skips)
 
         # Phase 2: the files. The folder structure is stable now, so the order
         # between levels does not matter.
         if number_files:
-            log("Phase 2/2: Numbering files by plurality filetype (all levels)")
-            for directory in _directories(input_path, deepest_first=False):
-                numbering.number_files_in_folder(directory, siblings(directory, "files"))
+            with phaselog.Phase("2/2, numbering files by plurality filetype "
+                                "(all levels)", log=log):
+                for directory in _directories(input_path,
+                                              deepest_first=False):
+                    numbering.number_files_in_folder(
+                        directory, siblings(directory, "files"))
         else:
-            log("Phase 2/2: Cleaning file names (all levels)")
-            # First in this phase, before any per-directory cleaning: it depends
-            # on nothing that follows.
-            if fix_dates:
-                fix_date_prefixes(input_path, skips, date_form)
-            for directory in _directories(input_path, deepest_first=False):
-                rename_siblings_until_stable(directory, "files",
-                                             fragments_file, skips)
+            with phaselog.Phase("2/2, cleaning file names (all levels)",
+                                log=log):
+                # First in this phase, before any per-directory cleaning: it
+                # depends on nothing that follows.
+                if fix_dates:
+                    fix_date_prefixes(input_path, skips, date_form)
+                for directory in _directories(input_path,
+                                              deepest_first=False):
+                    rename_siblings_until_stable(directory, "files",
+                                                 fragments_file, skips)
 
         # The best folder/front/cover image in each folder, renamed to the name
         # the coverName setting gives it - "folder.<ext>" by default, none at

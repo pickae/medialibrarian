@@ -35,6 +35,7 @@ from medialib.lib import (
     languages,
     modelmeter,
     overwrite,
+    phaselog,
     ramscratch,
     runlog,
     safety,
@@ -271,9 +272,12 @@ def roles_only(program: str, roots: list, *, item_label: str = "films",
         return 1
     changed = 0
     for root in roots:
-        log('Phase: measuring the subtitle roles of the %s in "%s"'
-            % (item_label, root))
-        changed += muxphase.update_roles(root)
+        with phaselog.Phase('measuring the subtitle roles of the %s in "%s"'
+                            % (item_label, root), log=log):
+            put_right = muxphase.update_roles(root)
+            if put_right:
+                phaselog.worked()
+        changed += put_right
         safety.exit_if_aborted()
     log("Subtitle roles: %d %s(s) had flags put right"
         % (changed, item_singular))
@@ -307,9 +311,11 @@ def ocr_only(program: str, script_dir: str, roots: list,
                          subtitle_languages=wanted, ocr_usage=usage)
     try:
         for root in roots:
-            log('Phase: reading the picture subtitles of the %s in "%s"'
-                % (item_label, root))
-            for media in items(root):
+            found = items(root)
+            phase = phaselog.Phase(
+                'reading the picture subtitles of the %s in "%s"'
+                % (item_label, root), found, log).start()
+            for media in found:
                 if safety.abort_requested():
                     break
                 tracks = movierules._identify(media)
@@ -318,6 +324,7 @@ def ocr_only(program: str, script_dir: str, roots: list,
                 movierules._object_flags(media, tracks)
                 state.read_image_subtitles(media, os.path.splitext(media)[0],
                                            tracks, log)
+            phase.end(failed=safety.abort_requested())
             safety.exit_if_aborted()
     finally:
         if usage.requests:
@@ -350,16 +357,16 @@ def extras_chapters_only(program: str, script_dir: str, roots: list,
     try:
         for root in roots:
             found = items(root)
-            log('Phase: chaptering the %d extra(s) in "%s"'
-                % (len(found), root))
-            if not found:
-                continue
-            chaptering = lanes.ChapterLane(
-                found, lambda movie, whisper, _root=root:
-                movierun._chapter_extra(state, _root, llm, movie, whisper),
-                log)
-            chaptering.start()
-            chaptering.finish()
+            with phaselog.Phase('chaptering the %d extra(s) in "%s"'
+                                % (len(found), root), found, log):
+                if not found:
+                    continue
+                chaptering = lanes.ChapterLane(
+                    found, lambda movie, whisper, _root=root:
+                    movierun._chapter_extra(state, _root, llm, movie, whisper),
+                    log)
+                chaptering.start()
+                chaptering.finish()
             safety.exit_if_aborted()
     finally:
         ramscratch.run_exit_cleanup()
@@ -379,13 +386,13 @@ def drop_backups(program: str, script_dir: str, roots: list, names: list,
     dropped = 0
     held_back = 0
     for root, name in zip(roots, names, strict=True):
-        say('Phase: checking the "(old)" originals kept beside the improved '
-            'copies in "%s"' % root
-            + ("" if write else " - DRY RUN, nothing will be changed"))
         held: list = []
         candidates = convertphase.drop_candidates([root], items)
-        if not candidates:
-            say("  No (old) original kept beside an improved copy")
+        phase = phaselog.Phase(
+            'checking the "(old)" originals kept beside the improved copies '
+            'in "%s"' % root
+            + ("" if write else " - DRY RUN, nothing will be changed"),
+            candidates, say).start()
         for movie, old in candidates:
             place = "./" + os.path.relpath(old, root)
             reason = convertphase.backup_is_whole(movie, old, kept)
@@ -404,6 +411,7 @@ def drop_backups(program: str, script_dir: str, roots: list, names: list,
                 say("  %s - %s" % (place, "dropped" if write
                                    else "would be dropped"))
                 dropped += 1
+        phase.end()
         write_backup_list(commands.logs_file(script_dir, backups_list % name),
                           root, held, write, log=say)
         safety.exit_if_aborted()
@@ -493,14 +501,17 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
         ads_meter = os.path.join(meter_dir, "subtitleAds.meter")
         with aisubtitleads.metering(ads_meter):
             for root, name in zip(roots, names, strict=True):
-                say('Phase: testing the subtitles already beside the %s in "%s"'
-                    % (item_label, root)
-                    + (" and downloading the missing" if download else "")
-                    + ("" if write else " - DRY RUN, nothing will be changed"))
-                verdicts = subtitlefiles.check_subs(
-                    root, movierules.MAX_SYNC_OFFSET,
-                    movierules.MAX_SYNC_QUALITY_OFFSET, ffsubsync_quality,
-                    write, say, providers or None, done, wanted=wanted)
+                with phaselog.Phase(
+                        'testing the subtitles already beside the %s in "%s"'
+                        % (item_label, root)
+                        + (" and downloading the missing" if download else "")
+                        + ("" if write
+                           else " - DRY RUN, nothing will be changed"),
+                        log=say):
+                    verdicts = subtitlefiles.check_subs(
+                        root, movierules.MAX_SYNC_OFFSET,
+                        movierules.MAX_SYNC_QUALITY_OFFSET, ffsubsync_quality,
+                        write, say, providers or None, done, wanted=wanted)
                 for verdict, found in verdicts.items():
                     totals[verdict] += len(found)
                 movierun._write_subtitle_list(
@@ -584,13 +595,14 @@ def chapters_only(program: str, roots: list, *, movies_of=None, title_of=None,
         safety.trap_run_abort()
         meter_file = os.path.join(scratch, "chapterdb-model.jsonl")
         for root in roots:
-            log('Phase: looking up chapters for the %s in "%s"'
-                % (item_label, root))
             items = movies_of(root) if movies_of is not None else None
-            for verdict, found in queued_chapters(
-                    root, meter_file, movies=items, title_of=title_of,
-                    row_fits_for=row_fits_for, log=log).items():
-                totals[verdict] = totals.get(verdict, 0) + len(found)
+            with phaselog.Phase('looking up chapters for the %s in "%s"'
+                                % (item_label, root),
+                                items, log):
+                for verdict, found in queued_chapters(
+                        root, meter_file, movies=items, title_of=title_of,
+                        row_fits_for=row_fits_for, log=log).items():
+                    totals[verdict] = totals.get(verdict, 0) + len(found)
             safety.exit_if_aborted()
         report_chapters(totals, item_singular=item_singular, log=log)
         spans, tally = modelmeter.gathered(meter_file)

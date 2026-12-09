@@ -565,6 +565,9 @@ class TestTheListsEachFolderLeaves:
         monkeypatch.setattr(run.ailistproposals, "propose",
                             lambda *a, **k: None)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
+        # A key to tag with, and nobody asked ahead with it.
+        monkeypatch.setenv("tmdbApiKey", "k")
+        monkeypatch.setattr(run.lanes.FilmTags, "start", lambda self: None)
 
         def fake_tag(directory, _log, skips, unmatched=None, ambiguous=None,
                      near_misses=None, aliases=None, tagged=None,

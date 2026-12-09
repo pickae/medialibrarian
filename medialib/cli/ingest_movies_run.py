@@ -67,6 +67,7 @@ from medialib.lib import (
     modelmeter,
     modelserver,
     pendingedits,
+    phaselog,
     plexnames,
     ramscratch,
     research,
@@ -98,6 +99,18 @@ CORES_PER_JOB = 4
 # around parentheses induce new double spaces, so a pass can create work for the
 # next; the cap is only there so a rule that oscillates cannot loop forever.
 MAX_RENAME_PASSES = 10
+
+# The phases named at more than one place.
+JUNK_PHASE = "cleaning up junk files"
+CONFORM_PHASE = "conforming mangled movie names to their folders'"
+TAGGING_PHASE = "tagging movies with IMDb ids (Plex/Jellyfin naming)"
+TRANSCRIBE_PHASE = "extracting and transcribing commentary tracks"
+DOWNLOAD_PHASE = "downloading missing subtitles"
+NAMING_PHASE = "naming numbered commentary tracks"
+CHAPTERS_PHASE = "looking up chapters for films without named ones"
+
+# What the subtitle and commentary phases lack without ffsubsync.
+NO_SUBTITLE_TOOLS = "no ffsubsync/pipx, see the warning at startup"
 
 # A commentary transcript of a film running M minutes weighs on the order of a
 # kilobyte per minute - the words a commentator speaks are proportional to the
@@ -1696,12 +1709,13 @@ def _layout_only(program: str, script_dir: str, roots: list,
     """The layout phase on its own for films."""
     def run_root(state, root: str) -> None:
         _lay_out(state, root)
-        log("Phase: moving and renaming pre-existing subtitles")
-        subtitlefiles.move_subs(root)
-        subtitlefiles.rename_subs(root, state.skips)
+        with phaselog.Phase("moving and renaming pre-existing subtitles",
+                            log=log):
+            subtitlefiles.move_subs(root)
+            subtitlefiles.rename_subs(root, state.skips)
         layoutphase.cleanup(root)
-        log("Phase: checking for folders without a movie")
-        check_folders(root)
+        with phaselog.Phase("checking for folders without a movie", log=log):
+            check_folders(root)
 
     return ingest_only.layout_only(
         program, script_dir, roots, run_root, ram_prefix="ingestMovies",
@@ -1736,14 +1750,14 @@ def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
     would stop the rest of the run without it - asked of the pages its
     research fetched while the run did everything else."""
     if "chapters" not in ahead:
-        log("Phase: looking up chapters - SKIPPED (curl is not installed)")
+        phaselog.missing(CHAPTERS_PHASE, "curl is not installed", log)
         return
-    log("Phase: looking up chapters for films without named ones")
-    ahead["chapters"].finish(log)
-    outcome = chapterdb.add_chapters(root, log, ahead["chapter pages"],
-                                     meter_file=meter_file)
-    phasemodes._report_chapters({verdict: len(films)
-                                 for verdict, films in outcome.items()})
+    with phaselog.Phase(CHAPTERS_PHASE, log=log):
+        ahead["chapters"].finish(log)
+        outcome = chapterdb.add_chapters(root, log, ahead["chapter pages"],
+                                         meter_file=meter_file)
+        phasemodes._report_chapters({verdict: len(films)
+                                     for verdict, films in outcome.items()})
     if meter_file:
         spans, tally = modelmeter.gathered(meter_file)
         if tally.requests > 1:
@@ -1807,23 +1821,21 @@ def _plex_phase(root: str, state=None, *,
     """The films as this run leaves them, held up against the Plex library's
     copies of them - last, once the names, tracks and chapters are final, and
     each said with what it carried over from its copy."""
+    name = "comparing with the Plex library"
     if "plex" in getattr(state, "omit_phases", frozenset()):
-        log("Phase: comparing with the Plex library - OMITTED (-o plex)")
+        phaselog.omitted(name, "-o plex", log)
         return
     if not _has_tool("curl"):
-        log("Phase: comparing with the Plex library - SKIPPED (curl is not "
-            "installed)")
+        phaselog.missing(name, "curl is not installed", log)
         return
-    log("Phase: comparing with the Plex library")
     carry = getattr(state, "carry", None)
-    plexphase.compare_roots([root], log,
-                            keeps_for=state.carry_keeps if state else None,
-                            carried=carry.plans if carry is not None else None,
-                            keep_parts=getattr(state, "keep_parts",
-                                               frozenset()),
-                            cut_entries=cut_entries,
-                            cut_suggestions=cut_suggestions,
-                            meter_file=meter_file)
+    with phaselog.Phase(name, log=log):
+        plexphase.compare_roots(
+            [root], log, keeps_for=state.carry_keeps if state else None,
+            carried=carry.plans if carry is not None else None,
+            keep_parts=getattr(state, "keep_parts", frozenset()),
+            cut_entries=cut_entries, cut_suggestions=cut_suggestions,
+            meter_file=meter_file)
 
 
 def _write_subtitle_list(listing: str, root: str, verdicts: dict,
@@ -2355,46 +2367,47 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     they are, and only the rest is muxed - once the layout has said which
     files the main movies are."""
     if "junk" in omit:
-        log("Phase: cleaning up junk files - OMITTED (-o junk)")
+        phaselog.omitted(JUNK_PHASE, "-o junk", log)
     else:
-        log("Phase: cleaning up junk files")
-        layoutphase.cleanup(root)
+        with phaselog.Phase(JUNK_PHASE, log=log):
+            layoutphase.cleanup(root)
     # Before anything looks for films: what a disc image holds is one once
     # it is ripped, and its extras are sorted with the rest below.
     discphase.rip_discs(state, root)
     if not remux_ahead:
-        log("Phase: muxing non-Matroska videos into Matroska")
-        muxphase.mkv_mux(root)
+        with phaselog.Phase("muxing non-Matroska videos into Matroska",
+                            log=log):
+            muxphase.mkv_mux(root)
     # Before the cleaning takes the word out of the names: the films are known
     # again at the end by what the renames keep.
     named_remuxes = (convertphase.named_remuxes(root)
                      if getattr(state, "convert_remuxes", False) else set())
-    log("Phase: sorting loose movies into subfolders")
-    layoutphase.movies_into_subfolders(root)
-    log("Phase: normalising file extensions to lower case")
-    safety.lower_case_extensions(root, state.skips)
+    with phaselog.Phase("sorting loose movies into subfolders", log=log):
+        layoutphase.movies_into_subfolders(root)
+    with phaselog.Phase("normalising file extensions to lower case", log=log):
+        safety.lower_case_extensions(root, state.skips)
     # Before the sorting reads the extras' names to put each in its folder.
     extrasnames.name_extras(state, root)
-    log("Phase: sorting bonus material into Plex folders")
-    layoutphase.extras_into_subfolders(
-        root, state.skips,
-        script_dir=state.script_dir,
-        meter_file=getattr(state, "bonus_meter", ""))
+    with phaselog.Phase("sorting bonus material into Plex folders", log=log):
+        layoutphase.extras_into_subfolders(
+            root, state.skips,
+            script_dir=state.script_dir,
+            meter_file=getattr(state, "bonus_meter", ""))
 
     # Repeated until the names stop changing: some changes around parentheses
     # induce new double spaces, so a pass can create work for the next.
-    log("Phase: cleaning up names")
-    fixedpoint.until_stable(lambda: layoutphase.rename_folders(
-        root, state.fragments_file, state.skips), MAX_RENAME_PASSES)
-    fixedpoint.until_stable(lambda: layoutphase.rename_movies(
-        root, state.fragments_file, state.skips), MAX_RENAME_PASSES)
+    with phaselog.Phase("cleaning up names", log=log):
+        fixedpoint.until_stable(lambda: layoutphase.rename_folders(
+            root, state.fragments_file, state.skips), MAX_RENAME_PASSES)
+        fixedpoint.until_stable(lambda: layoutphase.rename_movies(
+            root, state.fragments_file, state.skips), MAX_RENAME_PASSES)
 
     # Once the names have settled, a movie whose name never got the dot before
     # its mkv can be conformed to the spelling its folder spells it - where the
     # folder already carries the id the file is matched against. Folders that
     # gain their id from the tagging below are conformed again after it.
-    log("Phase: conforming mangled movie names to their folders'")
-    layoutphase.conform_movie_names(root, state.skips)
+    with phaselog.Phase(CONFORM_PHASE, log=log):
+        layoutphase.conform_movie_names(root, state.skips)
     # Once the names have settled, so the parts are read by the names they
     # keep, and before anything works on a film: a split film is one film to
     # every phase after this.
@@ -2408,17 +2421,18 @@ def mux_all_but_main(state, root: str) -> None:
     """Every non-Matroska video muxed into Matroska except the main movies
     (ingest-series' episodes), which the improve remux writes into Matroska
     in the same copy it improves them in."""
-    log("Phase: muxing non-Matroska videos into Matroska, the main movies "
-        "left for the improve remux")
-    muxphase.mkv_mux(root, leave=items_of(state, root))
+    with phaselog.Phase("muxing non-Matroska videos into Matroska, the main "
+                        "movies left for the improve remux", log=log):
+        muxphase.mkv_mux(root, leave=items_of(state, root))
 
 
 def mux_what_is_left(root: str) -> None:
     """Whatever is still not Matroska once the improve remux is done - a film
     it could not read or could not write - muxed on its own, so every phase
     after it finds Matroska."""
-    log("Phase: muxing into Matroska what the improve remux did not")
-    muxphase.mkv_mux(root)
+    with phaselog.Phase("muxing into Matroska what the improve remux did not",
+                        log=log):
+        muxphase.mkv_mux(root)
 
 
 def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
@@ -2450,51 +2464,50 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
             state.ram_root, getattr(state, "keep_parts", frozenset()))
         state.carry.start()
 
-    log("Phase: moving and renaming pre-existing subtitles")
-    subtitlefiles.move_subs(root)
-    subtitlefiles.rename_subs(root, state.skips)
+    with phaselog.Phase("moving and renaming pre-existing subtitles",
+                        log=log):
+        subtitlefiles.move_subs(root)
+        subtitlefiles.rename_subs(root, state.skips)
 
     # The subtitles' roles are measured here, before the remux, the subtitle
     # download and the sidecars' muxing, which all go by a subtitle's flags.
     if "roles" in omit:
-        log("Phase: refreshing mkv tags and track flags - subtitle roles "
-            "OMITTED (-o roles)")
-    else:
-        log("Phase: refreshing mkv tags and track flags")
+        phaselog.omitted("measuring the subtitle roles", "-o roles", log)
     # The original flags from the film's original language where it is known
     # already - by the id the name carries, as on every run after the first;
     # the remux sets them where it is not yet.
-    muxphase.update_tags(root, roles="roles" not in omit,
-                         original_of=state.known_original_language,
-                         remux_ahead=True)
+    with phaselog.Phase("refreshing mkv tags and track flags", log=log):
+        muxphase.update_tags(root, roles="roles" not in omit,
+                             original_of=state.known_original_language,
+                             remux_ahead=True)
     if "junk" not in omit:
         layoutphase.cleanup(root)
 
     # Before anything reads which tracks are commentaries: the transcription,
     # the surround ladder that would drop one as a lesser soundtrack, and the
     # research that asks the disc database about them all go by the flag.
+    listening = "listening for commentaries the files do not flag"
     if subtitle_work and "commentary" not in omit:
-        log("Phase: listening for commentaries the files do not flag")
-        _detect_commentaries(state, root)
+        with phaselog.Phase(listening, log=log):
+            _detect_commentaries(state, root)
     elif subtitle_work:
-        log("Phase: listening for commentaries the files do not flag - "
-            "OMITTED (-o commentary)")
+        phaselog.omitted(listening, "-o commentary", log)
     else:
-        log("Phase: listening for commentaries the files do not flag - "
-            "SKIPPED (no ffsubsync/pipx, see the warning at startup)")
+        phaselog.missing(listening, NO_SUBTITLE_TOOLS, log)
 
     # Once the commentaries are flagged, the carry-over is settled: the names
     # it gives the commentaries are what the transcription names their
     # transcripts after, and its chapters are written before any lane opens
     # the film.
+    carrying = "settling what each film carries over from the Plex library's copy"
     if state.carry is not None:
-        log("Phase: settling what each film carries over from the Plex "
-            "library's copy")
-        state.carry.settle(state.carry_keeps, state.carry_names,
-                           subtitle_work)
+        with phaselog.Phase(carrying, log=log):
+            state.carry.settle(state.carry_keeps, state.carry_names,
+                               subtitle_work)
     elif "plex" in omit:
-        log("Phase: settling what each film carries over from the Plex "
-            "library's copy - OMITTED (-o plex)")
+        phaselog.omitted(carrying, "-o plex", log)
+    else:
+        phaselog.missing(carrying, "curl is not installed", log)
 
     # The names have settled and every film is a Matroska file, which is all
     # the chapter archive and the disc database are asked by: they are asked
@@ -2517,7 +2530,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         if "subtitles" in omit:
             fetching = None
             if subtitle_work:
-                log("Subtitles: not fetched (-o subtitles)")
+                phaselog.omitted("fetching subtitles ahead", "-o subtitles",
+                                 log)
         else:
             fetching = _start_subtitle_lane(state, root, subtitle_work,
                                             locks, row)
@@ -2544,10 +2558,129 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     ambiguous: list = []
     ambiguous_suggestions: dict[str, list[str]] = {}
     if "tagging" in omit:
-        log("Phase: tagging movies with IMDb ids (Plex/Jellyfin naming) - "
-            "OMITTED (-o tagging)")
+        phaselog.omitted(TAGGING_PHASE, "-o tagging", log)
+    elif not os.environ.get("tmdbApiKey"):
+        phaselog.missing(TAGGING_PHASE, "tmdbApiKey is not set", log)
     else:
-        log("Phase: tagging movies with IMDb ids (Plex/Jellyfin naming)")
+        _tagging_phase(state, root, name, proposal_reasons, ambiguous,
+                       ambiguous_suggestions, editions_meter)
+
+    # The tagging gave every folder its id, and a mangled name that the first
+    # pass could not anchor on a tag can now be conformed. The transcription is
+    # already done - what a name still mangled then was left untranscribed and
+    # is reported as such - but the name is right for the phases that follow and
+    # for the next run.
+    with phaselog.Phase(CONFORM_PHASE, log=log):
+        layoutphase.conform_movie_names(root, state.skips)
+    # Asked again, now that the tagging has given the rest of the folders the
+    # title they are looked up by: what was asked before is remembered, so this
+    # is only the films the tagging named.
+    _research_again(ahead, root)
+
+    # After the tagging, so a film is searched for by the id its name now
+    # carries rather than by a title a remake or a namesake also answers to.
+    if subtitle_work:
+        if "subtitles" in omit:
+            phaselog.omitted(DOWNLOAD_PHASE, "-o subtitles", log)
+        else:
+            with phaselog.Phase(DOWNLOAD_PHASE, log=log):
+                done_log = (
+                    donelog.DoneLog(commands.logs_file(
+                        state.script_dir, phasemodes.SUBTITLES_DONE))
+                    if state.ffsubsync_quality != "no" and state.script_dir
+                    else None)
+                extra_kw: dict = {}
+                if done_log is not None:
+                    extra_kw["done"] = done_log
+                    untested = getattr(state, "untested_subtitle_movies", None)
+                    if untested:
+                        extra_kw["skip_record"] = untested
+                subtitlefiles.download_subs(
+                    root, subtitlefiles.providers_to_ask(),
+                    rules.MAX_SYNC_OFFSET, rules.MAX_SYNC_QUALITY_OFFSET,
+                    state.ffsubsync_quality, log,
+                    wanted=getattr(state, "subtitle_languages", None),
+                    **extra_kw)
+    else:
+        phaselog.missing(DOWNLOAD_PHASE, NO_SUBTITLE_TOOLS, log)
+
+    # Last of the work on the films, so the research has had the whole run to
+    # be asked: after the tagging, so a film is named and looked up by the
+    # title TMDb gave its folder; after the transcription, whose transcripts
+    # tell several commentaries apart; and after the remux, whose copy the
+    # names and the chapters are written into in place rather than carried
+    # through another one.
+    if "commentary" in omit:
+        phaselog.omitted(NAMING_PHASE, "-o commentary", log)
+    else:
+        _commentary_name_phase(state, root, name, ahead, proposal_reasons)
+    if "chapters" in omit:
+        phaselog.omitted(CHAPTERS_PHASE, "-o chapters", log)
+    else:
+        ram_root = getattr(state, "ram_root", "")
+        meter_file = (os.path.join(ram_root, "chapterdb-model.jsonl")
+                      if ram_root else "")
+        _chapter_phase(root, ahead, meter_file)
+    cut_entries: list = []
+    cut_suggestions: dict[str, list[str]] = {}
+    _plex_phase(root, state, cut_entries=cut_entries,
+                cut_suggestions=cut_suggestions, meter_file=editions_meter)
+    all_suggestions: dict[str, list[str]] = {
+        folder: list(lines) for folder, lines in ambiguous_suggestions.items()
+    }
+    for folder, lines in cut_suggestions.items():
+        all_suggestions.setdefault(folder, []).extend(lines)
+    if all_suggestions:
+        seen_folders = {entry[0] for entry in ambiguous}
+        report_entries = list(ambiguous) + [
+            entry for entry in cut_entries if entry[0] not in seen_folders
+        ]
+        listing = commands.logs_file(state.script_dir,
+                                     phasemodes.AMBIGUOUS_LIST % name)
+        if tmdbworklists.write_ambiguous_list(
+                listing, report_entries, root, log,
+                suggestions=all_suggestions):
+            log('Ambiguous folder and edition suggestions written to "%s"'
+                % listing)
+    if editions_meter:
+        spans, tally = modelmeter.gathered(editions_meter)
+        if tally.requests:
+            log("Ambiguous-editions model over the run: "
+                + modelmeter.rate_line("all", spans.seconds, tally))
+
+    # Last of all, once each film is the file it will stay: its converted copy
+    # carries its tracks, names and chapters as they are now, and is written
+    # beside it under the name the tagging gave it.
+    if getattr(state, "convert_remuxes", False):
+        convertphase.convert_remuxes(root, named_remuxes, state.ram_root,
+                                     state.script_dir, log)
+        safety.exit_if_aborted()
+    else:
+        phaselog.not_opted_in(convertphase.PHASE, convertphase.OPTION, log)
+
+    if "junk" not in omit:
+        layoutphase.cleanup(root)
+    with phaselog.Phase("checking for folders without a movie", log=log):
+        check_folders(root)
+
+    skips = getattr(state, "skips", None)
+    if skips is not None and skips.skips:
+        proposal_reasons.extend(
+            ailistproposals.reasons_from_skips(skips.skips, root))
+    if proposal_reasons:
+        ailistproposals.propose(proposal_reasons, state.script_dir, log=log)
+
+    safety.print_run_footer()
+    log("Ingest complete: " + root)
+
+
+def _tagging_phase(state, root: str, name: str, proposal_reasons: list,
+                   ambiguous: list, ambiguous_suggestions: dict,
+                   editions_meter: str) -> None:
+    """The full ingest's tagging: every folder given its id, and what could
+    not be settled listed. ``proposal_reasons``, ``ambiguous`` and
+    ``ambiguous_suggestions`` are filled in for the run's end."""
+    with phaselog.Phase(TAGGING_PHASE, log=log):
         tag_unmatched: list = []
         tag_suggestions: dict = {}
         tag_near_misses: list = []
@@ -2625,120 +2758,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                 % modelmeter.rate_line(aitmdb.PURPOSE, id_meter[0].seconds,
                                        id_meter[1]))
         if ambiguous:
-            ambiguous_suggestions = aieditions.suggest_for_ambiguous(
-                ambiguous, log=log, meter_file=editions_meter)
-
-    # The tagging gave every folder its id, and a mangled name that the first
-    # pass could not anchor on a tag can now be conformed. The transcription is
-    # already done - what a name still mangled then was left untranscribed and
-    # is reported as such - but the name is right for the phases that follow and
-    # for the next run.
-    log("Phase: conforming mangled movie names to their folders'")
-    layoutphase.conform_movie_names(root, state.skips)
-
-    # Asked again, now that the tagging has given the rest of the folders the
-    # title they are looked up by: what was asked before is remembered, so this
-    # is only the films the tagging named.
-    _research_again(ahead, root)
-
-    # After the tagging, so a film is searched for by the id its name now
-    # carries rather than by a title a remake or a namesake also answers to.
-    if subtitle_work:
-        if "subtitles" in omit:
-            log("Phase: downloading missing subtitles - OMITTED "
-                "(-o subtitles)")
-        else:
-            log("Phase: downloading missing subtitles")
-            done_log = (
-                donelog.DoneLog(commands.logs_file(
-                    state.script_dir, phasemodes.SUBTITLES_DONE))
-                if state.ffsubsync_quality != "no" and state.script_dir
-                else None)
-            extra_kw: dict = {}
-            if done_log is not None:
-                extra_kw["done"] = done_log
-                untested = getattr(state, "untested_subtitle_movies", None)
-                if untested:
-                    extra_kw["skip_record"] = untested
-            subtitlefiles.download_subs(
-                root, subtitlefiles.providers_to_ask(),
-                rules.MAX_SYNC_OFFSET, rules.MAX_SYNC_QUALITY_OFFSET,
-                state.ffsubsync_quality, log,
-                wanted=getattr(state, "subtitle_languages", None),
-                **extra_kw)
-    else:
-        log("Phase: downloading missing subtitles - SKIPPED (no "
-            "ffsubsync/pipx, see the warning at startup)")
-
-    # Last of the work on the films, so the research has had the whole run to
-    # be asked: after the tagging, so a film is named and looked up by the
-    # title TMDb gave its folder; after the transcription, whose transcripts
-    # tell several commentaries apart; and after the remux, whose copy the
-    # names and the chapters are written into in place rather than carried
-    # through another one.
-    if "commentary" in omit:
-        log("Phase: naming numbered commentary tracks - OMITTED "
-            "(-o commentary)")
-    else:
-        _commentary_name_phase(state, root, name, ahead, proposal_reasons)
-    if "chapters" in omit:
-        log("Phase: looking up chapters for films without named ones - "
-            "OMITTED (-o chapters)")
-    else:
-        ram_root = getattr(state, "ram_root", "")
-        meter_file = (os.path.join(ram_root, "chapterdb-model.jsonl")
-                      if ram_root else "")
-        _chapter_phase(root, ahead, meter_file)
-    cut_entries: list = []
-    cut_suggestions: dict[str, list[str]] = {}
-    _plex_phase(root, state, cut_entries=cut_entries,
-                cut_suggestions=cut_suggestions, meter_file=editions_meter)
-    all_suggestions: dict[str, list[str]] = {
-        folder: list(lines) for folder, lines in ambiguous_suggestions.items()
-    }
-    for folder, lines in cut_suggestions.items():
-        all_suggestions.setdefault(folder, []).extend(lines)
-    if all_suggestions:
-        seen_folders = {entry[0] for entry in ambiguous}
-        report_entries = list(ambiguous) + [
-            entry for entry in cut_entries if entry[0] not in seen_folders
-        ]
-        listing = commands.logs_file(state.script_dir,
-                                     phasemodes.AMBIGUOUS_LIST % name)
-        if tmdbworklists.write_ambiguous_list(
-                listing, report_entries, root, log,
-                suggestions=all_suggestions):
-            log('Ambiguous folder and edition suggestions written to "%s"'
-                % listing)
-    if editions_meter:
-        spans, tally = modelmeter.gathered(editions_meter)
-        if tally.requests:
-            log("Ambiguous-editions model over the run: "
-                + modelmeter.rate_line("all", spans.seconds, tally))
-
-    # Last of all, once each film is the file it will stay: its converted copy
-    # carries its tracks, names and chapters as they are now, and is written
-    # beside it under the name the tagging gave it.
-    if getattr(state, "convert_remuxes", False):
-        log("Phase: converting the remuxes")
-        convertphase.convert_remuxes(root, named_remuxes, state.ram_root,
-                                     state.script_dir, log)
-        safety.exit_if_aborted()
-
-    if "junk" not in omit:
-        layoutphase.cleanup(root)
-    log("Phase: checking for folders without a movie")
-    check_folders(root)
-
-    skips = getattr(state, "skips", None)
-    if skips is not None and skips.skips:
-        proposal_reasons.extend(
-            ailistproposals.reasons_from_skips(skips.skips, root))
-    if proposal_reasons:
-        ailistproposals.propose(proposal_reasons, state.script_dir, log=log)
-
-    safety.print_run_footer()
-    log("Ingest complete: " + root)
+            ambiguous_suggestions.update(aieditions.suggest_for_ambiguous(
+                ambiguous, log=log, meter_file=editions_meter))
 
 
 def _films_in_lanes(state, root: str, subtitle_work: bool, locks,
@@ -2795,10 +2816,19 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
     beside = commentary_work and state.whisper.get("device") == "cuda"
     transcoding = None
     target = trackmodel.lossless_audio_target()
+    transcode = "transcoding lossless audio to %s" % target + (
+        ", beside the commentary transcription (whisper is on the GPU)"
+        if beside else "")
+    # Declared, not lazy: the films are checked by workers, and beside the
+    # transcription on a thread of its own.
+    transcode_phase = None
+    if "audio" in getattr(state, "keep_parts", frozenset()):
+        phaselog.omitted(transcode, "-k audio", log)
+    else:
+        transcode_phase = phaselog.Phase(transcode, items_of(state, root),
+                                         log).start()
     try:
         if beside:
-            log("Phase: transcoding lossless audio to %s, beside the "
-                "commentary transcription (whisper is on the GPU)" % target)
             transcoding = threading.Thread(
                 target=_transcode_lossless, args=(state, root),
                 kwargs={"jobs": _lossless_jobs_beside_whisper(),
@@ -2807,12 +2837,12 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                 name="ingest-lossless", daemon=True)
             transcoding.start()
         else:
-            log("Phase: transcoding lossless audio to %s" % target)
             _transcode_lossless(state, root, on_done=remux.lossless_done,
                                 row=row)
+            transcode_phase = _closed(transcode_phase)
 
         if commentary_work:
-            log("Phase: extracting and transcribing commentary tracks")
+            transcribing = phaselog.Phase(TRANSCRIBE_PHASE, log=log).start()
             jobs = state.whisper["jobs"]
             tracker = _CarryTracker(
                 lanes.TranscriptTracker(remux.transcripts_done, row), carry)
@@ -2844,12 +2874,11 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                     for relative in root_orphans:
                         orphans_out.append(os.path.normpath(
                             os.path.join(root, relative)))
+                _closed(transcribing)
         elif subtitle_work:
-            log("Phase: extracting and transcribing commentary tracks - "
-                "OMITTED (-o commentary)")
+            phaselog.omitted(TRANSCRIBE_PHASE, "-o commentary", log)
         else:
-            log("Phase: extracting and transcribing commentary tracks - "
-                "SKIPPED (no ffsubsync/pipx, see the warning at startup)")
+            phaselog.missing(TRANSCRIBE_PHASE, NO_SUBTITLE_TOOLS, log)
         # Whisper is the chapter lane's from here: the extras it had to leave
         # for want of it are transcribed while the remux goes on.
         if chaptering is not None:
@@ -2859,6 +2888,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
         # would leave a half-written file behind the run that was making it.
         if transcoding is not None:
             transcoding.join()
+        _closed(transcode_phase)
         if carry is not None:
             carry.finish()
         remux.finish()
@@ -2868,9 +2898,16 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
     # "<name> - old.mkv" - every one the remux lane did not get to.
     if fetching is not None:
         fetching.finish()
-    log("Phase: remuxing improved main movie copies")
-    improve_main_movies(state, root, skip=remux.done,
-                        around=lambda movie: _film_held(locks, movie))
+    with phaselog.Phase("remuxing improved main movie copies", log=log):
+        improve_main_movies(state, root, skip=remux.done,
+                            around=lambda movie: _film_held(locks, movie))
+
+
+def _closed(phase):
+    """``phase`` ended, if there is one, and without a word if the run was
+    interrupted. None, for the caller to keep."""
+    if phase is not None:
+        phase.end(failed=safety.abort_requested())
 
 
 class _CarryTracker:
@@ -3040,20 +3077,19 @@ def _commentary_name_phase(state, root: str, name: str, ahead: dict,
     dry run, asked of what the research learnt while the run did everything
     else."""
     if not ahead:
-        log("Phase: naming numbered commentary tracks - SKIPPED (curl is not "
-            "installed)")
+        phaselog.missing(NAMING_PHASE, "curl is not installed", log)
         return
-    log("Phase: naming numbered commentary tracks")
-    ahead["names"].finish(log)
-    _say_what_was_said(ahead)
-    commentarynaming._commentary_names_in(
-        root, name, True, ahead["names"], state.fragments_file,
-        state.script_dir, proposal_reasons=proposal_reasons,
-        site=ahead.get("site"),
-        usage=getattr(state, "commentary_names_usage", None),
-        film_tags=ahead.get("film_tags"),
-        whisper=getattr(state, "whisper", None))
-    _say_what_was_said(ahead)
+    with phaselog.Phase(NAMING_PHASE, log=log):
+        ahead["names"].finish(log)
+        _say_what_was_said(ahead)
+        commentarynaming._commentary_names_in(
+            root, name, True, ahead["names"], state.fragments_file,
+            state.script_dir, proposal_reasons=proposal_reasons,
+            site=ahead.get("site"),
+            usage=getattr(state, "commentary_names_usage", None),
+            film_tags=ahead.get("film_tags"),
+            whisper=getattr(state, "whisper", None))
+        _say_what_was_said(ahead)
 
 
 def _say_what_was_said(ahead: dict) -> None:
@@ -3208,7 +3244,6 @@ def _transcode_lossless(state, root: str, jobs: int | None = None,
     if "audio" in getattr(state, "keep_parts", frozenset()):
         # Lossless audio stays as it is: nothing to encode, so every film is
         # ready for the remux lane at once.
-        log("Keeping lossless audio as it is: nothing to transcode")
         for movie in movies:
             if on_done is not None:
                 on_done(movie)

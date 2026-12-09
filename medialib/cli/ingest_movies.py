@@ -48,6 +48,7 @@ from medialib.lib import (
     languages,
     objectaudio,
     pendingedits,
+    phaselog,
     plexnames,
     releaseyear,
     safety,
@@ -1397,6 +1398,7 @@ def _rename_quiet(source: str, target: str) -> None:
         return
     try:
         os.replace(source, target)
+        phaselog.worked()
         return
     except OSError as error:
         import errno
@@ -1405,7 +1407,8 @@ def _rename_quiet(source: str, target: str) -> None:
     try:
         shutil.move(source, target)
     except (OSError, shutil.Error):
-        pass
+        return
+    phaselog.worked()
 
 
 def _names_in(directory: str) -> list:

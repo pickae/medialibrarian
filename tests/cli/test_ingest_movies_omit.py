@@ -4,8 +4,8 @@ Read once at the run's start: a phase the run will not omit is refused
 with the page, like a bad option, and the phases it leaves out are what
 the run is handed - a bare -o omitting them all, the way a bare -k keeps
 them all. What each omitted phase costs is pinned in TestTheOmittedPhase:
-the phase is not done, and is said so at its place, the way a phase
-skipped for want of its tool is.
+the phase is not done, and under -v it is said so at its place, the way a
+phase skipped for want of its tool is at every verbosity.
 """
 
 from __future__ import annotations
@@ -203,6 +203,8 @@ class TestTheOmittedPhase:
         monkeypatch.setattr(run.plexphase, "compare_roots", note("plex"))
         monkeypatch.setattr(run, "_has_tool", lambda _name: False)
         monkeypatch.delenv("tmdbApiKey", raising=False)
+        # Under -v, where a phase left out is named.
+        monkeypatch.setenv("LOG_VERBOSITY", "verbose")
         lines = []
         monkeypatch.setattr(
             run, "log",
@@ -228,7 +230,10 @@ class TestTheOmittedPhase:
         assert "_detect_commentaries" in seen
         assert "_commentary_name_phase" in seen
         assert "_chapter_phase" in seen
-        assert "tag" in seen
+        # No key to tag with: the phase reached its gate.
+        assert "tag" not in seen
+        assert "tagging movies with IMDb ids (Plex/Jellyfin naming) - " \
+            "SKIPPED (tmdbApiKey is not set)" in " ".join(lines)
         assert "plex" not in seen
         # No curl to compare with: the phase reached its own gate, which is
         # what distinguishes it from being left out.
@@ -236,6 +241,15 @@ class TestTheOmittedPhase:
             "installed)" in " ".join(lines)
         assert lane_calls and lane_calls[0]["commentary_work"] is True
         assert "OMITTED" not in " ".join(lines)
+
+    def test_without_v_an_omitted_phase_is_not_named(self, monkeypatch):
+        def normal(monkeypatch_):
+            monkeypatch_.delenv("LOG_VERBOSITY", raising=False)
+
+        seen, lines, _lane, _research = self._ingested(
+            monkeypatch, omit=frozenset({"junk"}), before=normal)
+        assert "cleanup" not in seen
+        assert "cleaning up junk files" not in " ".join(lines)
 
     def test_omitted_junk_is_left(self, monkeypatch):
         seen, lines, _lane, _research = self._ingested(
@@ -254,7 +268,7 @@ class TestTheOmittedPhase:
         assert "move_subs" in seen
         assert "rename_subs" in seen
         joined = " ".join(lines)
-        assert "Subtitles: not fetched (-o subtitles)" in joined
+        assert "fetching subtitles ahead - OMITTED (-o subtitles)" in joined
         assert "downloading missing subtitles - OMITTED (-o subtitles)" \
             in joined
 
@@ -263,8 +277,8 @@ class TestTheOmittedPhase:
             monkeypatch, omit=frozenset({"roles"}))
         assert "update_tags without roles" in seen
         assert "update_tags" not in seen
-        assert "refreshing mkv tags and track flags - subtitle roles " \
-            "OMITTED (-o roles)" in " ".join(lines)
+        assert "measuring the subtitle roles - OMITTED (-o roles)" \
+            in " ".join(lines)
 
     def test_omitted_commentary_is_not_listened_for_or_transcribed(
             self, monkeypatch):
@@ -405,6 +419,7 @@ class TestTheLanePlacement:
 
     def test_the_omitted_commentary_does_not_move_the_transcode(
             self, monkeypatch, tmp_path):
+        monkeypatch.setenv("LOG_VERBOSITY", "verbose")
         threads = {}
 
         def transcode(state, root, jobs=None, on_done=None,

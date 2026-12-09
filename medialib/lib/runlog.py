@@ -77,11 +77,23 @@ def _keep(text: str, needs: int, stream) -> None:
         _info_keep(text, needs)
 
 
+# Called with nothing before a line reaches the console: what lets a phase
+# hold its own line back until it has something to say
+# (`medialib/lib/phaselog.py`).
+BEFORE_LINE: list = []
+
+
+def _before_line() -> None:
+    for hook in BEFORE_LINE:
+        hook()
+
+
 def _say_line(message: tuple, stream, needs: int) -> None:
     """One line: on the console when the run's verbosity reaches ``needs``,
     and into the info log when its own level does."""
     text = " ".join(str(part) for part in message)
     if verbosity() >= needs:
+        _before_line()
         _write_text(text, stream)
     _keep(text, needs, stream)
 
@@ -120,6 +132,7 @@ def say(text: str, stream=None) -> None:
     changes and which belongs on stdout, nor for an error, which every
     verbosity prints."""
     if verbosity() >= NORMAL:
+        _before_line()
         _emit(text, stream)
     _keep(text, NORMAL, stream)
 

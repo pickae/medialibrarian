@@ -19,6 +19,24 @@ which step is the slow one reads off the output instead of a stopwatch.
 `ingest-movies` and `ingest-music` carry it at the default verbosity too: they
 are the runs a missing minute hides in.
 
+## Phases
+
+The commands that work in phases - `ingest-movies`, `ingest-series` and
+`clean-folder-structure` - open each one with a `Phase:` line, and that line
+says which of four situations the phase is in:
+
+| The phase is | default | `-v` |
+| --- | --- | --- |
+| **left out** — omitted with `-o`, turned off by a setting, or never asked for by its option (`-r`, `-A`) | — | `Phase: … - OMITTED (-o junk)`, `Phase: … - not opted in (-r)` |
+| **missing what it needs** — a tool or a key it was chosen for is not there | `Phase: … - SKIPPED (curl is not installed)` | ✓ |
+| **chosen, with nothing to do** | `Phase: … - nothing to do` | ✓ |
+| **chosen, with work to do** | `Phase: …` | ✓, and `Phase: … - done in 1m02s` at its end |
+
+So a default run names only the phases that did something, or that should
+have and could not. A phase that finds its work as it goes says its line
+when it first has something to say, or first changes a file - not before -
+and one that ends having done neither says `nothing to do`.
+
 ## The tools a command runs
 
 ffmpeg, whisper, yt-dlp and the rest never print while they work: several run at

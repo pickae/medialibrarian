@@ -28,6 +28,7 @@ from medialib.lib import (
     enums,
     episodes,
     languages,
+    phaselog,
     plexnames,
     releaseyear,
     safety,
@@ -401,6 +402,7 @@ def _move(source: str, target: str, skips) -> bool:
         os.rename(source, target)
     except OSError:
         return False
+    phaselog.worked()
     return True
 
 
@@ -417,7 +419,8 @@ def _merge_folder(source: str, target: str, skips) -> None:
     try:
         os.rmdir(source)
     except OSError:
-        pass
+        return
+    phaselog.worked()
 
 
 def _rename_folder(source: str, target: str, skips) -> str:

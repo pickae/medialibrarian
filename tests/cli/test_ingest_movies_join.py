@@ -287,7 +287,23 @@ class TestJoining:
         library.part(FILM + " Part2.mkv")
         assert library.run() == 0
         assert library.calls == []
-        assert any("SKIPPED" in line for line in library.lines)
+        # Turned off is left out, which only -v names.
+        assert not any("joining" in line for line in library.lines)
+
+    def test_under_v_the_setting_is_named(self, library, monkeypatch):
+        monkeypatch.setenv(joinphase.JOIN_VARIABLE, "off")
+        monkeypatch.setenv("LOG_VERBOSITY", "verbose")
+        library.part(FILM + " Part1.mkv")
+        library.part(FILM + " Part2.mkv")
+        assert library.run() == 0
+        assert any("joining split films' parts - OMITTED (joinFilmParts=off)"
+                   in line for line in library.lines)
+
+    def test_nothing_to_join_is_said_so(self, library):
+        library.part(FILM + " Part1.mkv")
+        assert library.run() == 0
+        assert "Phase: joining split films' parts - nothing to do" \
+            in library.lines
 
 
 @pytest.mark.stubbed

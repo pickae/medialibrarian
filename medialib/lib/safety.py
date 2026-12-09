@@ -29,7 +29,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from medialib.lib import errorlog, runcontext, runlog, treewalk
+from medialib.lib import errorlog, phaselog, runcontext, runlog, treewalk
 from medialib.lib.enums import shell_lower
 
 __all__ = [
@@ -284,6 +284,8 @@ def safe_rename(source: str, destination: str, log: SkipLog | None = None) -> bo
     _restore_mtime(destination_parent, destination_parent_at)
     if source_parent != destination_parent:
         _restore_mtime(source_parent, source_parent_at)
+    # A change made is the work of whichever phase made it, said or not.
+    phaselog.worked()
     return True
 
 
@@ -351,6 +353,7 @@ def replace_file(source: str, target: str) -> str:
         except (OSError, shutil.Error):
             pass
         return _reason(error)
+    phaselog.worked()
     return ""
 
 
@@ -869,7 +872,8 @@ def remove_quietly(path: str) -> None:
     try:
         os.remove(path)
     except OSError:
-        pass
+        return
+    phaselog.worked()
 
 
 def report_safety_skips(stream=None) -> None:

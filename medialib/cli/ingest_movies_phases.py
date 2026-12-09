@@ -32,6 +32,7 @@ from medialib.lib import (
     errorlog,
     imdbdata,
     modelmeter,
+    phaselog,
     runlog,
     safety,
     tmdblookup,
@@ -183,8 +184,10 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
 
     long_names = tmdblookup.LongNames()
     imdb = imdbdata.prepare(imdbdata.directory(script_dir), log)
-    log("Phase: tagging movies with IMDb ids (Plex/Jellyfin naming)"
-        + ("" if write else " - DRY RUN, nothing will be renamed"))
+    phase = phaselog.Phase(
+        "tagging movies with IMDb ids (Plex/Jellyfin naming)"
+        + ("" if write else " - DRY RUN, nothing will be renamed"),
+        log=log).start()
     # Every folder's unnamed films together, for the one file -i named. Only
     # that mode collects them: without -i each folder's are written as its own
     # folder is finished.
@@ -285,6 +288,7 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
             ))
 
         year_spans, year_tally = modelmeter.gathered(film_year_meter)
+    phase.end()
     if year_tally.requests > 1:
         log("Undated folder year model: "
             + modelmeter.rate_line(aifilmyear.PURPOSE, year_spans.seconds,

@@ -250,8 +250,8 @@ class TestTheSweep:
         assert run.main(["-wO", "backups", str(tmp_path)], script_dir=str(scripts)) == 0
         capsys.readouterr()
         assert run.main(["-O", "backups", str(tmp_path)], script_dir=str(scripts)) == 0
-        assert "No (old) original kept beside an improved copy" in \
-            capsys.readouterr().err
+        assert "copies in \"%s\" - DRY RUN, nothing will be changed - " \
+            "nothing to do" % tmp_path in capsys.readouterr().err
 
     def test_an_earlier_list_is_removed_where_nothing_is_kept(self, tmp_path,
                                                               monkeypatch,
