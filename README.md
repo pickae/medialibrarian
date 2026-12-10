@@ -31,6 +31,7 @@ apply to it.
 | [`transcribe-audio`](docs/commands/transcribe-audio.md) | Audio and video → whisper transcripts |
 | [`find-covers`](docs/commands/find-covers.md) | Covers looked for online for audio files and albums that lack one or carry a small one, embedded in copies or written as images |
 | [`generate-chapters`](docs/commands/generate-chapters.md) | Chapter marks and titles for spoken word, by a language model reading the transcript |
+| [`cue-to-chapters`](docs/commands/cue-to-chapters.md) | A `.cue` sheet → an OGM chapter file |
 | [`ingest-music`](docs/commands/ingest-music.md) | Ingests a clean lossless FLAC library |
 | [`ytdlp`](docs/commands/ytdlp.md) | Download tables of podcast feeds as audio or video |
 
@@ -59,15 +60,14 @@ apply to it.
 | [`clean-folder-structure`](docs/commands/clean-folder-structure.md) | Apply name cleaners across a folder tree |
 | [`clean-folder-structure-adb`](docs/commands/clean-folder-structure-adb.md) | The same cleaning on a phone over adb, renaming on the device |
 | [`find-fragment-candidates`](docs/commands/find-fragment-candidates.md) | Report the recurring name fragments a library still carries |
-| [`find-gaps`](docs/commands/find-gaps.md) | A tree of what is missing from the numbered, episode and dated runs |
-| [`cue-to-chapters`](docs/commands/cue-to-chapters.md) | A `.cue` sheet → an OGM chapter file |
 
-### Library census
+### Library reports
 
 | Command | Does |
 | --- | --- |
 | [`content-census`](docs/commands/content-census.md) | Census one or more libraries into one CSV per content type |
 | [`content-census-bi`](docs/commands/content-census-bi.md) | Roll those reports up into DuckDB hypercubes and a pivot-table page |
+| [`find-gaps`](docs/commands/find-gaps.md) | A tree of what is missing from the numbered, episode and dated runs |
 
 **Every command prints its arguments, options and defaults with `-h`** (or
 `--help`), which needs none of the media tools installed — so these pages are about
