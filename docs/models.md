@@ -476,3 +476,31 @@ Why some do not send parallel requests:
   their subagents use the lanes.
 - **`track-role`, `commentary-judge`** in `ingest-movies`: asked one film
   after another, beside the run's other steps.
+
+## Sharing a server with an agent session
+
+An interactive agent - OpenCode, or Claude Code on a local model - can use
+the same model server as a medialib `-A` run at the same time, for example
+while it drives that run. Both then share one server, and nothing on the
+medialib side knows about the agent's requests:
+
+- **Leave the agent some lanes.** `jobs` (`llmJobs`) counts only
+  medialib's own requests, its subagents included (Subagents, above). Set
+  it below the server's parallel slots so the interactive session keeps a
+  few: `jobs` 12 on a server with 16 slots, say.
+- **Mind the context per slot.** llama.cpp started with `--parallel N -c T`
+  gives every slot T/N, the agent's included (The context window, above),
+  and an agent session needs far more context than any medialib task.
+  Builds of llama.cpp that list `--kv-unified` (`-kvu`) in
+  `llama-server --help` can share one cache among all slots instead, so a
+  long agent session and many short medialib requests fit together; use it
+  where it is offered. vLLM shares one cache across requests already.
+- **A server medialib found running stays running.** A run never stops a
+  server it did not start, and never unloads a model it found loaded
+  ([`modelserver`](../medialib/lib/modelserver.py)). So the agent's model
+  keeps its VRAM through the steps that want the GPU themselves -
+  transcription with whisper, video encoding - and those steps get less of
+  it.
+- **Everyone gets slower.** More requests at once means fewer tokens a
+  second for each, so the interactive session slows down while a run is
+  busy, and the run slows down while the agent thinks.

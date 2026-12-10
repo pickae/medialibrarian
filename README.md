@@ -192,6 +192,45 @@ the end of the run. A run can be stopped at any point and still reports what it
 did. The full rules, including which commands reach the network, are in
 [File safety](docs/file-safety.md).
 
+## Using with AI agents
+
+The repository ships **agent skills** in [`.agents/skills`](.agents/skills):
+short notes that tell a coding agent with a shell (OpenCode, Claude Code)
+which command fits a request like "untangle this folder", and the safe order
+to run it in - agree on the folder, preview, ask, apply, report. They point
+to these docs and to each command's `-h` rather than repeating them.
+
+**Inside the checkout** nothing needs setting up: OpenCode reads
+`.agents/skills`, and Claude Code reads `.claude/skills`, which links to the
+same skills. (On Windows the links need git's `core.symlinks` and Developer
+Mode; otherwise use WSL2, as for the commands themselves.)
+
+**From anywhere else**, point your tool at the checkout - a link or a config
+entry, never a copy, so a `git pull` updates the skills too. With the
+checkout at `/path/to/medialib`:
+
+- **OpenCode**: add the folder to `~/.config/opencode/opencode.json`:
+
+  ```json
+  { "skills": ["/path/to/medialib/.agents/skills"] }
+  ```
+
+- **Claude Code** reads `~/.claude/skills` (OpenCode does too, so this one
+  also serves both). Link each skill, and run it again when a skill is added:
+
+  ```sh
+  mkdir -p ~/.claude/skills
+  for s in /path/to/medialib/.agents/skills/*/; do
+      ln -s "${s%/}" ~/.claude/skills/
+  done
+  ```
+
+Use one of the two for OpenCode, not both, or it finds every skill twice.
+
+When the agent runs on the same local model server that the commands' `-A`
+uses, the two share it; see
+[Sharing a server with an agent session](docs/models.md#sharing-a-server-with-an-agent-session).
+
 ## License / credits
 
 MIT — see [LICENSE](LICENSE). Use it, change it, ship it; there is no warranty.

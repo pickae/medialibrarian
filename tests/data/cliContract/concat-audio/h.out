@@ -61,3 +61,5 @@ Usage:
     source's cover out; without it ffmpeg does),
     pdftoppm (renders a booklet PDF's first page as the cover; without it the
     embedded cover art is used instead), flock (numbers the progress lines)
+
+AI agents: see README, "Using with AI agents"

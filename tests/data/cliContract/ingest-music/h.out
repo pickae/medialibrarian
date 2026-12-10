@@ -56,3 +56,5 @@ Dependencies:
     download may hold beside an audio CD's image (.bin or .img and its .cue):
     sacd_extract (an SACD), makemkvcon (a Blu-ray) and dvda2track (a PCM
     DVD-Audio disc; an MLP one needs only ffmpeg).
+
+AI agents: see README, "Using with AI agents"

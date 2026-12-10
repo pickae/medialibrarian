@@ -110,3 +110,5 @@ A table says what it is with a "#!profile <name>" line, one of:
     siteVideo       a video site that is neither: no SponsorBlock and no format
                     codes, just the page's video and its poster frame
 A "#!jobs <n>" line overrides how wide that table runs.
+
+AI agents: see README, "Using with AI agents"

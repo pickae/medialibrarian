@@ -58,3 +58,5 @@ Usage:
             Override a setting for this run, over the settings file; repeatable.
             A secret is refused - the settings file is where it goes. The
             settings page lists the names.
+
+AI agents: see README, "Using with AI agents"
