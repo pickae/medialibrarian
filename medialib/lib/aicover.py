@@ -857,12 +857,17 @@ def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
     if subject.why:
         content += ", because of %s" % subject.why
     described = []
-    for number, (_path, item) in enumerate(found, start=1):
+    for number, (path, item) in enumerate(found, start=1):
         said = ", ".join("%s: %s" % (key, " ".join(str(item[key]).split())[:200])
                          for key in ("title", "edition", "language", "page")
                          if item.get(key))
-        described.append("%d. from %s%s" % (
+        # The file's own size: the model is shown it shrunk to LOOK_GEOMETRY,
+        # so it can only tell a blown-up picture from a sharp one of that
+        # size by being told what size it claims to be.
+        width, height = onlinecover.embedded_cover_size(path)
+        described.append("%d. from %s%s%s" % (
             number, urllib.parse.urlsplit(item["url"]).netloc,
+            ", %dx%d pixels" % (width, height) if width and height else "",
             " - " + said if said else ""))
     return (
         "The %d picture(s) above were found on the web as the cover of this "
@@ -877,11 +882,21 @@ def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
         "ones, prefer an audiobook cover over a book's for an audiobook, an "
         "episode's own image over the show's for a podcast, then the sharper "
         "and the larger.\n\n"
+        "Judge each one's size by the detail it really holds, not by its "
+        "pixels: you are shown it shrunk to at most %s, and its size as found "
+        "is given where known. A small picture blown up to a large size is "
+        "fake high resolution - blurry or smeared throughout, where lettering "
+        "and edges should be crisp, or made of a few large blocks of flat "
+        "colour. So is a small picture set in the middle of a large canvas of "
+        "plain colour, a pattern or a blurred copy of itself. Rank such a "
+        "picture by the size it really has, below any sharp one, and answer "
+        "null rather than take one that is clearly fake.\n\n"
         'Answer with JSON only: {"choice": <its number>, "why": "<one '
         'sentence>"}, or {"choice": null, "why": "..."} when none is.' % (
             len(found), "\n".join(described), output_name, content,
             "; ".join(subject.titles) or "(none)",
-            "; ".join(subject.creators) or "(none)"))
+            "; ".join(subject.creators) or "(none)",
+            LOOK_GEOMETRY.split("x")[0] + " pixels"))
 
 
 def _ask_vision(paths: Sequence[str], system: str, user_prompt: str,

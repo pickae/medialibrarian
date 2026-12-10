@@ -160,7 +160,11 @@ Without `-A`, the cover catalogues are asked, and only they. Under `-A` they
 are skipped: a language model that can search the web is asked straight
 away, and a model that can see pictures judges the images it found (the
 `cover-search` and `cover-look` tasks in [docs/models.md](../models.md)).
-The model finds what the catalogues would, and is sooner for not waiting on
+That model is told each image's size as found and ranks it by the detail it
+really holds: a small picture blown up to a large size (blurry throughout,
+or made of a few large blocks of flat colour) or set in the middle of a
+large canvas is fake high resolution, ranked below any sharp image and not
+taken when it is clearly fake. The model finds what the catalogues would, and is sooner for not waiting on
 them first. Where no model can be had for both tasks, the run says why and
 asks the catalogues instead. The same settings switch these steps on and
 off: `coverSearch`, `coverSearchLlm`, `contentKindLlm`. A run with

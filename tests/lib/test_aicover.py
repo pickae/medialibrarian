@@ -255,6 +255,24 @@ class TestTheLook:
         assert modelmeter.gathered(str(meter))[1].requests == 2
         assert sorted(os.listdir(tmp_path)) == ["Ann Mirelle", "meter", "out.jpg"]
 
+    def test_the_model_is_told_each_size_and_to_judge_it(self, tmp_path,
+                                                         monkeypatch):
+        # Told the size it was found at, the model can tell a picture blown
+        # up from a small one from a sharp one, which it is shown shrunk.
+        sizes = iter([(3000, 3000), (0, 0), (1400, 1400)])
+        monkeypatch.setattr(onlinecover, "embedded_cover_size",
+                            lambda path: next(sizes))
+        model = _Model(_THREE, sees=True, look='{"choice": 1}')
+        _cover(tmp_path, model)
+        prompt = model.shown[0][0]
+        assert "1. from a.test, 3000x3000 pixels - title:" in prompt
+        assert "2. from b.test - title:" in prompt
+        assert "3. from c.test, 1400x1400 pixels" in prompt
+        assert "shrunk to at most 1024 pixels" in prompt
+        assert "fake high resolution" in prompt
+        assert "large blocks of flat colour" in prompt
+        assert "middle of a large canvas" in prompt
+
     def test_none_plausible_is_no_cover_and_leaves_nothing(self, tmp_path):
         model = _Model(_THREE, sees=True,
                        look='{"choice": null, "why": "all three are banners"}')
