@@ -19,6 +19,7 @@ The plan therefore fills one run's slots before it considers a second run.
 import os
 import re
 import subprocess
+import sys
 
 from medialib import helpers
 from medialib.lib import settings
@@ -45,11 +46,40 @@ __all__ = [
     "settle_gpu_plan",
     "init_whisper_model",
     "detected_languages",
+    "WHISPERX_COMMAND",
+    "ENGINE_VARIABLE",
+    "ENGINES",
+    "TOKEN_VARIABLE",
+    "DIARIZE_VRAM_MIB",
+    "engine",
+    "diarize_token",
+    "command",
 ]
 
 # How whisper-ctranslate2 is started: through a helper that pins the PyAV its
 # faster-whisper can still open audio with - see the helper for why.
 WHISPER_COMMAND = ("pipx", "run", helpers.path_of("whisper_transcribe.py"))
+
+# How WhisperX is started: through a helper that hands it the diarization
+# token from the settings - see the helper. It runs the same faster-whisper
+# models, aligns each word against the audio, and is what tells speakers
+# apart.
+WHISPERX_COMMAND = ("pipx", "run", helpers.path_of("whisperx_transcribe.py"))
+
+# The setting that picks the engine a transcript WITHOUT speakers is made
+# with; a transcript with speakers is always WhisperX's.
+ENGINE_VARIABLE = "whisperEngine"
+ENGINES = ("whisper-ctranslate2", "whisperx")
+
+# The Hugging Face token pyannote's gated diarization model is fetched with.
+TOKEN_VARIABLE = "huggingFaceToken"
+
+# What a diarizing run adds to the card's bill, in MiB: WhisperX loads the
+# alignment and the diarization models one after the other, after the whisper
+# model is gone, so it is the larger of the two - with the room the plan keeps
+# besides - that a second run beside it would have to find. An estimate, not
+# a measurement like the table below: it errs on the side of one run fewer.
+DIARIZE_VRAM_MIB = 1500
 
 # The most runs at once on a GPU. Two: on a card with room for a third it
 # measured 2% and left no headroom for the desktop, which is a poor trade for
@@ -195,7 +225,8 @@ def job_vram_mib(settled: dict) -> int:
         return 0
     wanted = {settled.get("model"), settled.get("modelMulti")}
     slots = int(settled.get("batchSlots") or 0)
-    costs = [fixed + slots * per_slot
+    extra = int(settled.get("extraMib") or 0)
+    costs = [fixed + extra + slots * per_slot
              for candidate, multi, fixed, per_slot in WHISPER_GPU_MODELS
              if candidate in wanted or multi in wanted]
     return max(costs, default=0)
@@ -304,16 +335,20 @@ def _room_on_the_card(log) -> None:
                               UNLOAD_SETTLE_SECONDS)
 
 
-def init_whisper_model(cores: str, ram_root: str, log) -> dict:
+def init_whisper_model(cores: str, ram_root: str, log,
+                       extra_mib: int = 0) -> dict:
     """Settle the transcription device, compute type, models and plan.
 
     ``cores`` is the CPU core count whisper's thread count is capped against,
     ``ram_root`` the scratch the probe writes its silence into, ``log`` the
-    caller's log - a one-argument callable. The settled values come back as a
+    caller's log - a one-argument callable. ``extra_mib`` is what each run
+    needs on the card beyond the whisper model - :data:`DIARIZE_VRAM_MIB` for
+    a run that tells speakers apart. The settled values come back as a
     dict: ``device``, ``computeType``, ``model`` (the best overall),
     ``modelMulti`` (the best MULTILINGUAL one - English-only models cannot do
     detection or translation), ``threads``, ``jobs`` (how many runs the queue
-    may have going) and ``batchSlots`` (how wide each run decodes).
+    may have going), ``batchSlots`` (how wide each run decodes) and, on the
+    GPU with ``extra_mib`` given, ``extraMib``.
     """
     # whisper's thread count: the core count capped at WHISPER_CPU_THREADS. A
     # core count that cannot be parsed reads as 0.
@@ -347,7 +382,9 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
         fits = False
         for row in WHISPER_GPU_MODELS:
             candidate, candidate_multi, fixed, per_slot = row
-            plan_jobs, plan_slots = settle_gpu_plan(free_vram, fixed, per_slot)
+            plan_jobs, plan_slots = settle_gpu_plan(free_vram,
+                                                    fixed + extra_mib,
+                                                    per_slot)
             if not plan_jobs:
                 continue
             fits = True
@@ -398,7 +435,7 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
         log("Non-English work (detection, foreign transcripts, translations) "
             "runs on {}".format(model_multi))
 
-    return {
+    settled = {
         "device": device,
         "computeType": compute_type,
         "model": model,
@@ -407,6 +444,10 @@ def init_whisper_model(cores: str, ram_root: str, log) -> dict:
         "jobs": jobs,
         "batchSlots": slots,
     }
+    # Said only where it is owed: the CPU has no card to bill.
+    if extra_mib and device == "cuda":
+        settled["extraMib"] = extra_mib
+    return settled
 
 
 # whisper-ctranslate2's own word for a detection, printed to its standard
@@ -427,3 +468,88 @@ def detected_languages(lines) -> list:
         if match:
             found.append((match.group(1), float(match.group(2))))
     return found
+
+
+# The engine settings already warned about, each once a run.
+_UNKNOWN_ENGINES: set = set()
+
+
+def engine() -> str:
+    """The engine a transcript without speakers is made with
+    (:data:`ENGINE_VARIABLE`): one of :data:`ENGINES`, the first where the
+    setting names none of them - which is said once."""
+    chosen = settings.value(ENGINE_VARIABLE).strip().lower()
+    if chosen in ENGINES:
+        return chosen
+    if not chosen:
+        return ENGINES[0]
+    if chosen not in _UNKNOWN_ENGINES:
+        _UNKNOWN_ENGINES.add(chosen)
+        sys.stderr.write("==> WARNING: the %s setting names no engine "
+                         "(%s): %r - %s is used instead\n"
+                         % (ENGINE_VARIABLE, ", ".join(ENGINES), chosen,
+                            ENGINES[0]))
+    return ENGINES[0]
+
+
+def diarize_token() -> str:
+    """The Hugging Face token speakers are told apart with, or "" - without
+    one there is no diarization model to fetch."""
+    return settings.value(TOKEN_VARIABLE).strip()
+
+
+def command(inputs, output_dir: str, *, model: str, plan: dict,
+            output_format: str, task: str = "", language: str = "",
+            cued: bool = False, diarize: bool = False,
+            initial_prompt: str = "", quiet: bool = False) -> list:
+    """The argv of one transcription of ``inputs`` into ``output_dir``: one
+    process, so one load of the model for them all.
+
+    ``plan`` is the settled plan (:func:`init_whisper_model`, or
+    :func:`on_the_cpu`), ``model`` the one of its two models this run uses.
+    ``cued`` asks for subtitle-shaped cues, cut at the words where the run is
+    batched. ``diarize`` tells the speakers apart, which only WhisperX does;
+    otherwise the engine is the :data:`ENGINE_VARIABLE` setting's. ``quiet``
+    keeps the transcript out of what the run prints.
+
+    Both engines name a transcript after its input, the extension dropped, and
+    both pass over an input they cannot transcribe and exit 0 - so what a
+    caller trusts is the file, never the status.
+    """
+    slots = int(plan.get("batchSlots") or 0)
+    head = [*inputs, "--output_dir", output_dir, "--model", model]
+    if task:
+        head += ["--task", task]
+    if language:
+        head += ["--language", language]
+    lines = ["--max_line_width", str(WHISPER_LINE_WIDTH),
+             "--max_line_count", str(WHISPER_LINE_COUNT)]
+    prompt = ["--initial_prompt", initial_prompt] if initial_prompt else []
+    if diarize or engine() == "whisperx":
+        # WhisperX always batches, so a plan with no slots runs one window at
+        # a time. Its lines are cut at the words alignment finds, and a
+        # translation is not aligned - it refuses the line flags outright.
+        argv = [*WHISPERX_COMMAND, *head,
+                "--compute_type", plan["computeType"],
+                "--device", plan["device"],
+                "--threads", str(plan["threads"]),
+                "--batch_size", str(max(slots, 1)), *prompt]
+        if cued and task != "translate":
+            argv += lines
+        if diarize:
+            argv += ["--diarize"]
+        return argv + ["--output_format", output_format,
+                       "--verbose", "False", "--print_progress", "False"]
+    # Nought slots is the unbatched path. The line flags ride with the batch
+    # because batching segments on the voice detection alone, which writes
+    # one cue per speech run.
+    batch = (["--batched", "True", "--batch_size", str(slots)]
+             if slots else [])
+    if slots and cued:
+        batch += ["--word_timestamps", "True", *lines]
+    argv = [*WHISPER_COMMAND, *head,
+            "--compute_type", plan["computeType"],
+            "--vad_filter", "True", *prompt, *batch,
+            "--output_format", output_format, "--device", plan["device"],
+            "--threads", str(plan["threads"])]
+    return argv + (["--verbose", "False"] if quiet else [])

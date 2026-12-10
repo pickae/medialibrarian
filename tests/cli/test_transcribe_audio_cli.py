@@ -62,7 +62,12 @@ for input in "${inputs[@]}"; do
             fi ;;
     esac
     base="${input##*/}"
-    printf 'stub transcript\n' > "$outDir/${base%.*}.$fmt"
+    if [[ " $* " == *" --diarize "* ]]; then
+        printf '[SPEAKER_00]: Hello.\n[SPEAKER_01]: Hi there.\n' \
+            > "$outDir/${base%.*}.$fmt"
+    else
+        printf 'stub transcript\n' > "$outDir/${base%.*}.$fmt"
+    fi
 done
 exit 0
 """
@@ -162,6 +167,44 @@ class TestOneRunOverAMixedTree:
     def test_whisper_is_given_what_it_needs(self, run, argument):
         transcribe, _, _, _ = run
         assert argument in transcribe.whisper_log.read_text()
+
+
+class TestSpeakers:
+    """-d: WhisperX tells the speakers apart, and every line starts with who
+    says it - "Speaker N" without a model to name them."""
+
+    @pytest.fixture
+    def run(self, transcribe, tmp_path):
+        source = tmp_path / "in"
+        (source / "show").mkdir(parents=True)
+        (source / "show" / "talk.mp3").touch()
+        outputs = tmp_path / "out"
+        transcribe.environment["huggingFaceToken"] = "hf_stub_token"
+        log = transcribe.transcribe("-d", source, outputs)
+        return transcribe, outputs, log
+
+    def test_every_line_starts_with_its_speaker(self, run):
+        _, outputs, _ = run
+        assert (outputs / "show" / "talk.txt").read_text().splitlines() == [
+            "Speaker 1: Hello.", "Speaker 2: Hi there."]
+
+    def test_whisperx_is_asked_to_diarize(self, run):
+        transcribe, _, _ = run
+        calls = transcribe.whisper_log.read_text()
+        assert "whisperx_transcribe.py" in calls, calls
+        assert "--diarize" in calls, calls
+
+    def test_the_token_is_not_on_the_command_line(self, run):
+        transcribe, _, _ = run
+        assert "hf_stub_token" not in transcribe.whisper_log.read_text()
+
+    def test_without_a_token_it_is_refused(self, transcribe, tmp_path):
+        source = tmp_path / "in"
+        source.mkdir()
+        (source / "talk.mp3").touch()
+        log = transcribe.transcribe("-d", source, tmp_path / "out", expect=1)
+        assert "huggingFaceToken" in log
+        assert transcribe.whisper_log.read_text() == ""
 
 
 class TestAQuietRun:

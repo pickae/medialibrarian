@@ -1047,6 +1047,27 @@ name either way. Transcripts an older run wrote with a space instead of the
 dot are still found, and the tagging renames them in place — none is
 transcribed again.
 
+### Who says each line
+
+With the `huggingFaceToken` setting set ([requirements](../requirements.md#telling-speakers-apart)),
+a commentary transcript tells its speakers apart: it is made with WhisperX,
+which puts every word down to the voice heard over it, and each cue starts
+with who says it — `Wenna Castellane: We shot this in one night.` Under `-A`
+the `speaker-names` task ([models](../models.md)) names the voices from how
+they introduce themselves and, where the model can search, what it finds out
+about the commentary; a voice it is not sure of is `Speaker 1`, `Speaker 2`, in
+the order they are first heard, and so is every voice without `-A`.
+
+| Situation | Transcript |
+| --- | --- |
+| token set (the default, `commentaryDiarize=on`) | every cue starts with its speaker |
+| no token | as before, without speakers — said once a run |
+| `commentaryDiarize=off` | as before, without speakers |
+| diarization fails for a track (a token the model refuses, say) | that track is transcribed again without speakers, and the rest of the run makes no more attempts |
+
+The GPU is used as for any transcription, the CPU when it fails; a diarizing
+run is budgeted about 1.5 GB more of the card, so fewer may run at once.
+
 ## Commentary names
 
 **`-O names` names numbered commentary tracks.** A rip often calls its commentaries

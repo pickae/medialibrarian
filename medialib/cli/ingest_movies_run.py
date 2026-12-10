@@ -1649,7 +1649,8 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         # it never gets.
         from medialib.lib import whisper as whisper_lib
         whisper = whisper_lib.init_whisper_model(
-            str(runlog.cpu_count()), ram_root, whisper_said.append)
+            str(runlog.cpu_count()), ram_root, whisper_said.append,
+            commentarytranscription.diarize_mib())
 
     state = Run(script_dir=script_dir, ram_root=ram_root, skips=skips,
                 fragments_file=fragments_file, whisper=whisper,

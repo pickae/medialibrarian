@@ -71,7 +71,9 @@ With no options, a run goes through every phase over the folders given:
   commentaries the file does not flag
 - **carries over** from the media server's copy of each episode what the new
   one lacks ([below](#media-server-comparison-and-carry-over-plex))
-- transcodes lossless audio, transcribes commentaries and **remuxes each
+- transcodes lossless audio, transcribes commentaries - each line put down to
+  its speaker, as [ingest-movies does](ingest-movies.md#who-says-each-line) -
+  and **remuxes each
   episode once** into an improved copy, keeping the original as
   `<name> - old.mkv` - with the same track choices `ingest-movies` makes: the
   languages kept are the show's own (the catalogue's original and spoken

@@ -36,6 +36,7 @@ from medialib.lib import (
     aisubtitleads,
     chapterdb,
     clioptions,
+    commentarytranscription,
     console,
     diskturn,
     durationcheck,
@@ -1408,7 +1409,8 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     if subtitle_work:
         from medialib.lib import whisper as whisper_lib
         whisper = whisper_lib.init_whisper_model(
-            str(runlog.cpu_count()), ram_root, whisper_said.append)
+            str(runlog.cpu_count()), ram_root, whisper_said.append,
+            commentarytranscription.diarize_mib())
     shows = Shows()
     state = movierun.Run(
         script_dir=script_dir, ram_root=ram_root, skips=skips,

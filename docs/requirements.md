@@ -39,6 +39,24 @@ unaligned. `ffsubsync` is what decides that and `pipx` is what runs the two
 producers, so missing either skips subtitle downloading *and* commentary
 transcription together, and everything else runs normally.
 
+## Telling speakers apart
+
+`transcribe-audio -d`, and commentary transcription by default, put every line
+down to its speaker with WhisperX and pyannote's
+`pyannote/speaker-diarization-community-1` model. pipx builds WhisperX's
+environment the first time it is used (PyTorch with it: a few GB). The model is
+gated on Hugging Face, so once:
+
+1. make a Hugging Face account, and a read token under Settings, Access Tokens;
+2. accept the conditions on the model's page,
+   `huggingface.co/pyannote/speaker-diarization-community-1`;
+3. put the token in the settings file as `huggingFaceToken=hf_...` - a secret,
+   so the file must be readable by you alone ([settings](settings.md)).
+
+The token is handed to WhisperX in its environment, never on its command line.
+Without it `transcribe-audio -d` is refused and commentaries are transcribed
+without speakers.
+
 ## Keeping them up to date
 
 The tools come from half a dozen places - apt, a snap, pipx venvs, the

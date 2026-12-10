@@ -124,7 +124,7 @@ class TestIngestSeriesOnlyPhases:
         monkeypatch.setattr(safety, "trap_run_abort", lambda: None)
         monkeypatch.setattr(
             "medialib.lib.whisper.init_whisper_model",
-            lambda _cpus, _ram, _log: {"jobs": 1},
+            lambda _cpus, _ram, _log, _extra=0: {"jobs": 1},
         )
         captured: dict = {}
 

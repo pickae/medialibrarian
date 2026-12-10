@@ -21,6 +21,7 @@ import time
 
 from medialib import commands
 from medialib.lib import (
+    aispeakernames,
     clioptions,
     console,
     durationcheck,
@@ -55,6 +56,11 @@ With -l an Opus, FLAC or MP4 audio file also gets a copy in <outputDir> with its
 transcript embedded: as timed lyrics in Opus and FLAC, as a subtitle track in
 .m4a and .m4b. The input is never touched.
 
+With -d every line starts with who says it: the speakers are told apart, and
+under -A a model names them from their introductions and what it can find out
+about the recording - a voice it cannot name is "Speaker N". -d needs the
+huggingFaceToken setting.
+
 The whisper model is picked for this host automatically (the GPU when whisper can
 really run on it, otherwise the CPU), and so is how wide it runs, so there is
 nothing to configure.
@@ -73,6 +79,8 @@ f | <format> | Transcript format: txt, srt, vtt or tsv.
                     Default txt
 l |  | Also write a copy of each Opus, FLAC, .m4a and .m4b input into the
                     output, with its transcript embedded as lyrics.
+d |  | Start every line with who says it: tell the speakers apart, and
+                    under -A name them. Needs huggingFaceToken.
 j | <jobs> | Run up to <jobs> transcriptions in parallel.
                     Default: what the card can hold, or one per
                     4 CPU threads on the CPU
@@ -90,9 +98,9 @@ f | enum:%s | transcript format
 j | posInt | job count
 """ % "\\|".join(FORMATS)
 
-OPT_VARS = "f:fmt j:whisperJobs l:lyrics"
+OPT_VARS = "f:fmt j:whisperJobs l:lyrics d:diarize"
 OPT_COLUMN = 20
-OPT_LONG = "h:help f:format j:jobs l:lyrics"
+OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize"
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -155,7 +163,7 @@ class Run:
     """One transcription run: the settled world its workers inherit."""
 
     def __init__(self, input_dir, output_dir, fmt, model, ram_root,
-                 counter_dir, total, lyrics=False):
+                 counter_dir, total, lyrics=False, diarize=False):
         self.input_dir = input_dir
         self.output_dir = output_dir
         self.fmt = fmt
@@ -167,17 +175,16 @@ class Run:
         self.failed_file = os.path.join(counter_dir, "failed")
         self.total = total
         self.lyrics = lyrics
-        # Nought slots is the unbatched path. Only the cued formats want the
-        # line flags: a transcript that is read has no cues to spoil.
-        slots = model.get("batchSlots", 0)
-        self.batch_args = (["--batched", "True", "--batch_size", str(slots)]
-                           if slots else [])
-        # Lyrics are timed, so the cues are wanted whatever the format is.
-        if slots and (fmt in CUED_FORMATS or lyrics):
-            self.batch_args += [
-                "--word_timestamps", "True",
-                "--max_line_width", str(whisper.WHISPER_LINE_WIDTH),
-                "--max_line_count", str(whisper.WHISPER_LINE_COUNT)]
+        self.diarize = diarize
+        # Only the cued formats want their lines cut at the words: a
+        # transcript that is read has no cues to spoil. Lyrics are timed, so
+        # the cues are wanted whatever the format is.
+        self.cued = fmt in CUED_FORMATS or lyrics
+        # WhisperX is not probed before the run - its PyTorch is not the
+        # probe's ctranslate2 - so a run of it that fails on the GPU is tried
+        # again on the CPU.
+        self.cpu_retry = (model.get("device") == "cuda"
+                          and (diarize or whisper.engine() == "whisperx"))
 
     def report_progress(self, label: str, failed: bool = False) -> None:
         """Increment the shared counter and print one clean progress line.
@@ -271,20 +278,17 @@ class Run:
     def _audio_copy(self, relative: str) -> str:
         return os.path.join(self.output_dir, relative)
 
-    def _whisper(self, inputs: list, output_dir: str) -> list:
+    def _whisper(self, inputs: list, output_dir: str, plan=None) -> list:
         """The whisper command for ``inputs``, transcribed into
-        ``output_dir`` - one process, so one load of the model for them all."""
-        return [*whisper.WHISPER_COMMAND, *inputs,
-                "--output_dir", output_dir,
-                "--model", self.model["modelMulti"],
-                # "all" when lyrics need a timed transcript the format is not.
-                "--output_format",
-                "all" if self.lyrics and self.fmt not in CUED_FORMATS
-                else self.fmt,
-                "--device", self.model["device"],
-                "--compute_type", self.model["computeType"],
-                "--threads", str(self.model["threads"]),
-                "--vad_filter", "True", *self.batch_args]
+        ``output_dir`` - one process, so one load of the model for them all -
+        on the settled plan, or on ``plan`` given."""
+        plan = plan or self.model
+        return whisper.command(
+            inputs, output_dir, model=plan["modelMulti"], plan=plan,
+            # "all" when lyrics need a timed transcript the format is not.
+            output_format=("all" if self.lyrics
+                           and self.fmt not in CUED_FORMATS else self.fmt),
+            cued=self.cued, diarize=self.diarize)
 
     def _whisper_out(self, for_whisper: str, output_dir: str) -> str:
         """Where whisper writes the transcript of ``for_whisper``: named after
@@ -313,8 +317,21 @@ class Run:
             if os.path.exists(staged):
                 os.remove(staged)
 
+    def _name_speakers(self, relative: str, whisper_out: str) -> None:
+        """Every line of a diarized transcript started with its speaker's
+        name, or ``Speaker N`` - and the cues the lyrics are made from, when
+        they are a file of their own, with the same names."""
+        names = aispeakernames.name_speakers(
+            whisper_out, "A recording, transcribed.\nFile: " + relative,
+            log=log)
+        timed = os.path.splitext(whisper_out)[0] + ".srt"
+        if timed != whisper_out and os.path.isfile(timed):
+            aispeakernames.relabel_file(timed, names)
+
     def _keep(self, relative: str, whisper_out: str) -> None:
         out = self._transcript(relative)
+        if self.diarize:
+            self._name_speakers(relative, whisper_out)
         if self.lyrics and _takes_lyrics(relative):
             self._embed(relative, whisper_out)
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
@@ -349,14 +366,24 @@ class Run:
         try:
             log("Transcribing: " + relative)
             whisper_out = self._whisper_out(for_whisper, work)
-            done = toolcapture.run(
-                self._whisper([for_whisper], work),
-                relative, tool="whisper",
-                # The status alone is not the evidence: whisper-ctranslate2
-                # exits 0 after a CUDA out-of-memory error, having written
-                # nothing.
-                verify=lambda: ("" if os.path.isfile(whisper_out)
-                                else "wrote no transcript"))
+
+            def attempt(plan=None, report=True):
+                return toolcapture.run(
+                    self._whisper([for_whisper], work, plan),
+                    relative, tool="whisper", report=report,
+                    # The status alone is not the evidence: whisper exits 0
+                    # after a CUDA out-of-memory error, having written
+                    # nothing.
+                    verify=lambda: ("" if os.path.isfile(whisper_out)
+                                    else "wrote no transcript"))
+
+            done = attempt(report=not self.cpu_retry)
+            if not done.ok and self.cpu_retry and not safety.abort_requested():
+                cpu = whisper.on_the_cpu(self.model)
+                runlog.warn("whisper failed on the GPU, transcribing on the "
+                            "CPU instead (%s): %s"
+                            % (cpu["modelMulti"], relative))
+                done = attempt(cpu)
             if done.ok:
                 detections = self._detections(done)
                 self._say_language(relative, detections[0]
@@ -519,13 +546,22 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
 
     fmt = result.values["fmt"] or "txt"
     lyrics = bool(result.values["lyrics"])
+    diarize = bool(result.values["diarize"])
+    if diarize and not whisper.diarize_token():
+        sys.stderr.write(
+            "\nError: -d tells the speakers apart with a model that is "
+            "fetched with\na Hugging Face token, and the %s setting holds "
+            "none\n(docs/requirements.md says how to get one).\nNothing "
+            "was changed.\n" % whisper.TOKEN_VARIABLE)
+        return 1
     # Nought stands for "not overridden": the settlement that fills it in
     # cannot run until the scratch its probe writes into exists.
     jobs = int(result.values["whisperJobs"] or 0)
 
     runlog.settle_flock()
     try:
-        return _transcribe(program, input_dir, output_dir, fmt, jobs, lyrics)
+        return _transcribe(program, input_dir, output_dir, fmt, jobs, lyrics,
+                           diarize)
     finally:
         # The ffmpeg pin can make the run directory before anything below
         # does, and every refusal after it must hand it back.
@@ -533,7 +569,7 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
 
 
 def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
-                jobs: int, lyrics: bool = False) -> int:
+                jobs: int, lyrics: bool = False, diarize: bool = False) -> int:
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     if tooldeps.require_tools(
@@ -564,7 +600,8 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.add_exit_cleanup([ram_root])
 
     cores = str(runlog.cpu_count())
-    model = whisper.init_whisper_model(cores, ram_root, log)
+    model = whisper.init_whisper_model(
+        cores, ram_root, log, whisper.DIARIZE_VRAM_MIB if diarize else 0)
     jobs = jobs or model["jobs"]
 
     started = time.time()
@@ -591,7 +628,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.add_exit_cleanup([counter_dir])
 
     state = Run(input_dir, output_dir, fmt, model, ram_root, counter_dir,
-                len(tracks), lyrics)
+                len(tracks), lyrics, diarize)
     # The pool is never wider than the work.
     runlog.say("Transcribing %d file(s) on %d worker(s)...\n"
                % (len(tracks), min(int(jobs), len(tracks))))

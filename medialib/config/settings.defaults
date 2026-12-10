@@ -70,6 +70,8 @@ imageGpuTiles=2,2,2
 # The whisper batch slots of one run, on the GPU at most and on the CPU.
 whisperBatchSlots=16
 whisperCpuBatchSlots=4
+# What a transcript without speakers is made with.
+whisperEngine=whisper-ctranslate2
 
 # --- language models
 # How long one item's model steps may take together, in seconds.
