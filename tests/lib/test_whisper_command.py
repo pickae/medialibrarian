@@ -66,14 +66,25 @@ class TestTheDefaultEngine:
 class TestWhisperX:
     def test_speakers_are_always_its(self):
         argv = _command(diarize=True)
-        assert tuple(argv[:3]) == whisper.WHISPERX_COMMAND
+        assert tuple(argv[:len(whisper.WHISPERX_COMMAND)]) == whisper.WHISPERX_COMMAND
         assert "--diarize" in argv
 
     def test_the_setting_picks_it_without_speakers(self, monkeypatch):
         monkeypatch.setenv(whisper.ENGINE_VARIABLE, "whisperx")
         argv = _command()
-        assert tuple(argv[:3]) == whisper.WHISPERX_COMMAND
+        assert tuple(argv[:len(whisper.WHISPERX_COMMAND)]) == whisper.WHISPERX_COMMAND
         assert "--diarize" not in argv
+
+    def test_it_runs_on_a_python_it_installs_on(self):
+        # WhisperX installs on no Python past 3.13; the system one may be newer
+        command = whisper.WHISPERX_COMMAND
+        assert _flag(list(command), "--python") == whisper.WHISPERX_PYTHON
+        assert "--fetch-missing-python" in command
+        with open(command[-1]) as helper:
+            header = helper.read()
+        assert 'requires-python = ">=3.10,<3.14"' in header
+        major, minor = map(int, whisper.WHISPERX_PYTHON.split("."))
+        assert (3, 10) <= (major, minor) < (3, 14)
 
     def test_it_always_batches(self):
         assert _flag(_command(CPU, diarize=True), "--batch_size") == "1"

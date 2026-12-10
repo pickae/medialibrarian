@@ -44,8 +44,11 @@ exit 0
 # 0, which is what the real one does with a file it cannot transcribe.
 _PIPX = r"""
 printf '%s\n' "$*" >> "$WHISPERLOG"
-inputs=()
-for a in "${@:3}"; do [[ "$a" == --* ]] && break; inputs+=("$a"); done
+inputs=(); helper=""
+for a in "$@"; do
+    if [[ -z "$helper" ]]; then [[ "$a" == *.py ]] && helper="$a"; continue; fi
+    [[ "$a" == --* ]] && break; inputs+=("$a")
+done
 outDir=""; fmt="txt"; prev=""
 for a in "$@"; do
     case "$prev" in
@@ -387,8 +390,11 @@ class TestWhisperExitingCleanWithNoTranscript:
 # named and the probability the detection came in at.
 _PIPX_DETECTED = r"""
 printf '%s\n' "$*" >> "$WHISPERLOG"
-inputs=()
-for a in "${@:3}"; do [[ "$a" == --* ]] && break; inputs+=("$a"); done
+inputs=(); helper=""
+for a in "$@"; do
+    if [[ -z "$helper" ]]; then [[ "$a" == *.py ]] && helper="$a"; continue; fi
+    [[ "$a" == --* ]] && break; inputs+=("$a")
+done
 outDir=""; fmt="txt"; prev=""
 for a in "$@"; do
     case "$prev" in

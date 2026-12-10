@@ -46,6 +46,7 @@ __all__ = [
     "settle_gpu_plan",
     "init_whisper_model",
     "detected_languages",
+    "WHISPERX_PYTHON",
     "WHISPERX_COMMAND",
     "ENGINE_VARIABLE",
     "ENGINES",
@@ -63,8 +64,13 @@ WHISPER_COMMAND = ("pipx", "run", helpers.path_of("whisper_transcribe.py"))
 # How WhisperX is started: through a helper that hands it the diarization
 # token from the settings - see the helper. It runs the same faster-whisper
 # models, aligns each word against the audio, and is what tells speakers
-# apart.
-WHISPERX_COMMAND = ("pipx", "run", helpers.path_of("whisperx_transcribe.py"))
+# apart. It is pinned to a Python WhisperX still installs on (see
+# WHISPERX_PYTHON); pipx fetches a standalone build of it where the host has
+# none.
+WHISPERX_PYTHON = "3.13"
+WHISPERX_COMMAND = ("pipx", "run", "--python", WHISPERX_PYTHON,
+                    "--fetch-missing-python",
+                    helpers.path_of("whisperx_transcribe.py"))
 
 # The setting that picks the engine a transcript WITHOUT speakers is made
 # with; a transcript with speakers is always WhisperX's.
