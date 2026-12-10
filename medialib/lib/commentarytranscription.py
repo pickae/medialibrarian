@@ -460,7 +460,7 @@ def diarize() -> bool:
 
 
 def diarize_mib() -> int:
-    """What each commentary transcription needs on the card beyond the
+    """The least each commentary transcription holds on the card whatever its
     whisper model, for :func:`whisper_lib.init_whisper_model`."""
     return whisper_lib.DIARIZE_VRAM_MIB if diarize() else 0
 

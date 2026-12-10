@@ -117,12 +117,38 @@ class TestTheEngineSetting:
 
 
 class TestTheCard:
-    def test_a_diarizing_plan_is_billed_more(self):
+    """A diarizing run's later phases load only after its whisper model is
+    gone: the run holds the larger of the two, never their sum."""
+
+    def test_a_large_model_run_costs_what_it_did(self):
         plain = whisper.job_vram_mib(GPU)
+        assert plain > whisper.DIARIZE_VRAM_MIB
         assert whisper.job_vram_mib(
-            dict(GPU, extraMib=whisper.DIARIZE_VRAM_MIB)) == (
-            plain + whisper.DIARIZE_VRAM_MIB)
+            dict(GPU, floorMib=whisper.DIARIZE_VRAM_MIB)) == plain
+
+    def test_a_small_model_run_costs_the_floor(self):
+        small = dict(GPU, model="base.en", modelMulti="base", batchSlots=1)
+        assert whisper.job_vram_mib(small) < whisper.DIARIZE_VRAM_MIB
+        assert whisper.job_vram_mib(
+            dict(small, floorMib=whisper.DIARIZE_VRAM_MIB)) == (
+            whisper.DIARIZE_VRAM_MIB)
+
+    def test_the_floor_never_narrows_a_large_model_plan(self, monkeypatch):
+        monkeypatch.setattr(whisper, "WHISPER_VRAM_SHARE", 100)
+        fixed, per_slot = 4122, 349
+        assert whisper.settle_gpu_plan("12000", fixed, per_slot,
+                                       whisper.DIARIZE_VRAM_MIB) == (
+            whisper.settle_gpu_plan("12000", fixed, per_slot))
+
+    def test_the_floor_holds_off_a_run_the_card_cannot_hold(self, monkeypatch):
+        monkeypatch.setattr(whisper, "WHISPER_VRAM_SHARE", 100)
+        floor = whisper.DIARIZE_VRAM_MIB
+        # base fits twice over by its own costs, the floor only once
+        free = str(floor * 3 // 2)
+        assert whisper.settle_gpu_plan(free, 907, 56)[0] == 2
+        assert whisper.settle_gpu_plan(free, 907, 56, floor)[0] == 1
+        assert whisper.settle_gpu_plan(str(floor - 1), 907, 56, floor) == (0, 0)
 
     def test_the_cpu_owes_nothing(self):
         assert whisper.job_vram_mib(whisper.on_the_cpu(
-            dict(GPU, extraMib=whisper.DIARIZE_VRAM_MIB))) == 0
+            dict(GPU, floorMib=whisper.DIARIZE_VRAM_MIB))) == 0
