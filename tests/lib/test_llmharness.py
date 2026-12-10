@@ -279,6 +279,9 @@ class TestThroughTheModel:
             "llmUrl": "http://localhost:8080/v1",
             "llmHarness": "opencode",
             "llmHarnessModel": "ninfer/qwen",
+            # Each subagent holds one of the model's jobs, so there must be
+            # lanes to spare for the request to be told of any.
+            "llmJobs": "8",
             "llmSubagents": "4"}).following("check").sharing(8, "the episodes")
         llm.ask("s", "p")
         assert llmharness.LOOKUP_HELPER in opencode.task()
