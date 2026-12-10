@@ -47,6 +47,7 @@ __all__ = [
     "init_whisper_model",
     "detected_languages",
     "WHISPERX_PYTHON",
+    "WHISPERX_GPU_THREADS",
     "WHISPERX_COMMAND",
     "ENGINE_VARIABLE",
     "ENGINES",
@@ -100,6 +101,13 @@ WHISPER_JOBS = 2
 # and 16x and 4x at 16 and 32, the threads spinning instead of working. A CPU
 # is kept busy with more PROCESSES of this width, not with wider ones.
 WHISPER_CPU_THREADS = 4
+
+# The threads of a WhisperX run on the GPU at most. Its decoding is the card's,
+# but its word alignment and the clustering of its speakers run on the CPU,
+# and those do get faster with more threads: one diarized 3-hour track on a
+# 32-thread host took 304 s at 4 threads and 252 s at 16. A GPU plan has few
+# runs, so each is given its share of the cores up to this.
+WHISPERX_GPU_THREADS = 16
 
 # The models a CPU run uses: the English one and the multilingual one.
 CPU_MODEL = "base.en"
@@ -364,7 +372,9 @@ def init_whisper_model(cores: str, ram_root: str, log,
     ``modelMulti`` (the best MULTILINGUAL one - English-only models cannot do
     detection or translation), ``threads``, ``jobs`` (how many runs the queue
     may have going), ``batchSlots`` (how wide each run decodes) and, on the
-    GPU with ``floor_mib`` given, ``floorMib``.
+    GPU, ``whisperxThreads`` (a WhisperX run's threads: its share of the cores,
+    at most :data:`WHISPERX_GPU_THREADS`) and, with ``floor_mib`` given,
+    ``floorMib``.
     """
     # whisper's thread count: the core count capped at WHISPER_CPU_THREADS. A
     # core count that cannot be parsed reads as 0.
@@ -459,9 +469,13 @@ def init_whisper_model(cores: str, ram_root: str, log,
         "jobs": jobs,
         "batchSlots": slots,
     }
-    # Said only where it is owed: the CPU has no card to bill.
-    if floor_mib and device == "cuda":
-        settled["floorMib"] = floor_mib
+    # Said only where it is owed: the CPU has no card to bill, and its runs
+    # already fill the cores at their own width.
+    if device == "cuda":
+        settled["whisperxThreads"] = str(
+            max(min(count // jobs, WHISPERX_GPU_THREADS), 1))
+        if floor_mib:
+            settled["floorMib"] = floor_mib
     return settled
 
 
@@ -513,6 +527,14 @@ def diarize_token() -> str:
     return settings.value(TOKEN_VARIABLE).strip()
 
 
+def _whisperx_threads(plan: dict) -> str:
+    """A WhisperX run's threads: the plan's GPU share where the run is on the
+    GPU, the plan's CPU width otherwise."""
+    if plan.get("device") == "cuda" and plan.get("whisperxThreads"):
+        return str(plan["whisperxThreads"])
+    return str(plan["threads"])
+
+
 def command(inputs, output_dir: str, *, model: str, plan: dict,
             output_format: str, task: str = "", language: str = "",
             cued: bool = False, diarize: bool = False,
@@ -547,7 +569,7 @@ def command(inputs, output_dir: str, *, model: str, plan: dict,
         argv = [*WHISPERX_COMMAND, *head,
                 "--compute_type", plan["computeType"],
                 "--device", plan["device"],
-                "--threads", str(plan["threads"]),
+                "--threads", str(_whisperx_threads(plan)),
                 "--batch_size", str(max(slots, 1)), *prompt]
         if cued and task != "translate":
             argv += lines

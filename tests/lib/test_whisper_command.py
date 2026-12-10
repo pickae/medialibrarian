@@ -86,6 +86,16 @@ class TestWhisperX:
         major, minor = map(int, whisper.WHISPERX_PYTHON.split("."))
         assert (3, 10) <= (major, minor) < (3, 14)
 
+    def test_on_the_gpu_it_takes_its_share_of_the_cores(self):
+        gpu = dict(GPU, whisperxThreads="16")
+        assert _flag(_command(gpu, diarize=True), "--threads") == "16"
+        # whisper-ctranslate2 keeps the CPU width either way
+        assert _flag(_command(gpu), "--threads") == "4"
+
+    def test_on_the_cpu_it_keeps_the_cpu_width(self):
+        moved = whisper.on_the_cpu(dict(GPU, whisperxThreads="16"))
+        assert _flag(_command(moved, diarize=True), "--threads") == "4"
+
     def test_it_always_batches(self):
         assert _flag(_command(CPU, diarize=True), "--batch_size") == "1"
         assert _flag(_command(diarize=True), "--batch_size") == "16"
