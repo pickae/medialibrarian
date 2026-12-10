@@ -429,9 +429,17 @@ def no_args_text(spec: Spec) -> str:
     return page(spec) + "\n"
 
 
+# The last line of every ``-h`` print, and only of that one: the page a refusal
+# or a bare run prints stays the page.
+AGENTS_LINE = 'AI agents: see README, "Using with AI agents"'
+
+
 def help_text(spec: Spec) -> str:
-    """The ``-h`` print, which always leads with the credits."""
-    return f"{spec.credits}\n\n{page(spec)}\n"
+    """The ``-h`` print, which always leads with the credits and ends with
+    :data:`AGENTS_LINE`, a blank line before it."""
+    body = page(spec)
+    gap = "\n" if body.endswith("\n") else "\n\n"
+    return f"{spec.credits}\n\n{body}{gap}{AGENTS_LINE}\n"
 
 
 def missing_dir_text(spec: Spec, directory: str) -> str:

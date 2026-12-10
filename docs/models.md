@@ -195,6 +195,10 @@ goes to that model through opencode, which can fetch web pages:
 - **Each request is a throwaway session**, deleted once its answer is read,
   so opencode's own session list stays yours.
 - **Its permissions are auto-approved** for these requests.
+- **It runs as an agent of its own**, `medialib-lookup`, which may search
+  and fetch the web and do nothing else: no shell, no files, no skills. The
+  rules your own opencode config gives its agents do not reach it, so a
+  lookup cannot start a medialib command again.
 - **The effort goes as the model's variant** (`provider/model#high`); see
   `llmHarnessModel` in the [settings](settings.md) for an effort opencode
   does not define by itself.
@@ -402,6 +406,10 @@ which run at once. It is told it may share a request's items out:
 The model is told the lesser of the task's number and yours. It decides
 whether to use them: a request with only one item reads past it.
 
+The subagents it may start are of one kind, `medialib-lookup-helper`:
+web search and fetch, like the session itself, and no subagents of their own.
+Told nothing, a session may start none.
+
 ## Parallel requests
 
 A model is asked several things at once in three ways:
@@ -476,3 +484,31 @@ Why some do not send parallel requests:
   their subagents use the lanes.
 - **`track-role`, `commentary-judge`** in `ingest-movies`: asked one film
   after another, beside the run's other steps.
+
+## Sharing a server with an agent session
+
+An interactive agent - OpenCode, or Claude Code on a local model - can use
+the same model server as a medialib `-A` run at the same time, for example
+while it drives that run. Both then share one server, and nothing on the
+medialib side knows about the agent's requests:
+
+- **Leave the agent some lanes.** `jobs` (`llmJobs`) counts only
+  medialib's own requests, its subagents included (Subagents, above). Set
+  it below the server's parallel slots so the interactive session keeps a
+  few: `jobs` 12 on a server with 16 slots, say.
+- **Mind the context per slot.** llama.cpp started with `--parallel N -c T`
+  gives every slot T/N, the agent's included (The context window, above),
+  and an agent session needs far more context than any medialib task.
+  Builds of llama.cpp that list `--kv-unified` (`-kvu`) in
+  `llama-server --help` can share one cache among all slots instead, so a
+  long agent session and many short medialib requests fit together; use it
+  where it is offered. vLLM shares one cache across requests already.
+- **A server medialib found running stays running.** A run never stops a
+  server it did not start, and never unloads a model it found loaded
+  ([`modelserver`](../medialib/lib/modelserver.py)). So the agent's model
+  keeps its VRAM through the steps that want the GPU themselves -
+  transcription with whisper, video encoding - and those steps get less of
+  it.
+- **Everyone gets slower.** More requests at once means fewer tokens a
+  second for each, so the interactive session slows down while a run is
+  busy, and the run slows down while the agent thinks.

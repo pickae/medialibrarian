@@ -91,3 +91,5 @@ Usage:
     run does without each, are in docs/requirements.md.
 
     Everything else: docs/commands/ingest-movies.md
+
+AI agents: see README, "Using with AI agents"

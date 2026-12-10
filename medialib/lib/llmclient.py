@@ -811,7 +811,7 @@ class Llm:
                 answer = llmharness.ask_counted(
                     self.harness, self.harness_model, system, prompt,
                     _request_seconds(), llmharness.session_title(self.purpose),
-                    self.effort)
+                    self.effort, subagents=bool(subagents))
                 return answer.text, answer.written, answer.read
             except llmharness.HarnessUnavailable as error:
                 raise _UnavailableError(str(error)) from error

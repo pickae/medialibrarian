@@ -187,3 +187,5 @@ Dependencies:
     frame size are kept in engines/ there.
 
     Which ffmpeg build a run uses is described in docs/requirements.md.
+
+AI agents: see README, "Using with AI agents"
