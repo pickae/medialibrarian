@@ -22,11 +22,6 @@ from the command's `-h`; read it before choosing options.
   (docs/commands/generate-chapters.md#into-the-files-themselves--w).
 - `find-covers` leaves the input alone. Show the user what it found before
   anything is moved back (docs/commands/find-covers.md#what-is-written).
-- When the user wants to know who says what, `transcribe-audio -d` puts each
-  line down to its speaker (docs/commands/transcribe-audio.md#who-says-each-line--d).
-  It is refused without a Hugging Face token in the settings file; the user
-  sets that up themselves (docs/requirements.md#telling-speakers-apart).
-  Naming the voices, not just numbering them, also needs `-A`.
 
 ## Running commands
 
