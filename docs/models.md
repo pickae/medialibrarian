@@ -195,6 +195,10 @@ goes to that model through opencode, which can fetch web pages:
 - **Each request is a throwaway session**, deleted once its answer is read,
   so opencode's own session list stays yours.
 - **Its permissions are auto-approved** for these requests.
+- **It runs as an agent of its own**, `medialib-lookup`, which may search
+  and fetch the web and do nothing else: no shell, no files, no skills. The
+  rules your own opencode config gives its agents do not reach it, so a
+  lookup cannot start a medialib command again.
 - **The effort goes as the model's variant** (`provider/model#high`); see
   `llmHarnessModel` in the [settings](settings.md) for an effort opencode
   does not define by itself.
@@ -401,6 +405,10 @@ which run at once. It is told it may share a request's items out:
 
 The model is told the lesser of the task's number and yours. It decides
 whether to use them: a request with only one item reads past it.
+
+The subagents it may start are of one kind, `medialib-lookup-helper`:
+web search and fetch, like the session itself, and no subagents of their own.
+Told nothing, a session may start none.
 
 ## Parallel requests
 

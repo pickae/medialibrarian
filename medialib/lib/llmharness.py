@@ -1,5 +1,5 @@
 """Asking a model through an agent harness: a program that wraps the model in
-tools - web search and fetch, and no others (:data:`_OPENCODE_CONFIG`) - and
+tools - web search and fetch, and no others (:func:`_opencode_config`) - and
 runs the loop of looking things up that a bare chat server cannot.
 
 A local server behind the openai protocol only ever sees the transcript, so it
@@ -21,7 +21,8 @@ at once. Where the user's setup runs them at no cost worth counting - a local
 server with lanes to spare - and a task's request has parts that can be looked
 into apart, the system prompt says so (:func:`subagent_hint`). Told nothing,
 the model works through a series' episodes one after the other; told, it
-shares them out about half the time.
+shares them out about half the time. The session may then start one kind of
+subagent, as limited as itself (:data:`LOOKUP_HELPER`), and no other.
 
 Every request is one throwaway session. A harness keeps its sessions where its
 own interface lists them, so each one is removed again the moment its answer
@@ -59,7 +60,8 @@ from medialib.lib import errorlog, runlog, webqueue
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
            "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
-           "subagent_hint", "ask", "ask_counted"]
+           "subagent_hint", "ask", "ask_counted", "LOOKUP_AGENT",
+           "LOOKUP_HELPER"]
 
 HARNESS_VARIABLE = "llmHarness"
 MODEL_VARIABLE = "llmHarnessModel"
@@ -148,12 +150,14 @@ def subagent_hint(count: int, parts: str) -> str:
     return ("This setup runs up to %d subagents at once, at no extra cost. "
             "Where this task lists several of %s, they can be looked into apart "
             "once what they share is known: after a first look at that, hand "
-            "them to subagents with your subagent (task) tool, several calls in "
+            "them to subagents with your subagent (task) tool, as the "
+            "%s agent, several calls in "
             "one message so they run at once - each a few of them, with "
             "everything it needs from this task in its prompt, answering in this "
             "task's form - and merge their answers into yours. Their answers "
             "come back to you by themselves; do not wait for them in a loop. "
-            "Nobody can answer questions: decide yourself." % (count, parts))
+            "Nobody can answer questions: decide yourself."
+            % (count, parts, LOOKUP_HELPER))
 
 
 # The variants found missing, so each is said once a run.
@@ -170,23 +174,26 @@ class Answer(NamedTuple):
 
 
 def ask(harness: Harness, model: str, system: str, prompt: str,
-        timeout: float, title: str = SESSION_TITLE, effort: str = "") -> str:
+        timeout: float, title: str = SESSION_TITLE, effort: str = "",
+        subagents: bool = False) -> str:
     """The text ``harness`` answers to ``system`` and ``prompt`` with ``model``
     reasoning at ``effort`` (:func:`model_at`), in a session called ``title``
     that is gone again when this returns. Where the harness has no such
     variant, it is asked again at the model's default, and that is said.
-    HarnessError when it cannot be run, fails, or says nothing."""
+    ``subagents`` lets the session start subagents, for a request whose
+    system prompt carries :func:`subagent_hint`. HarnessError when it cannot
+    be run, fails, or says nothing."""
     return ask_counted(harness, model, system, prompt, timeout, title,
-                       effort).text
+                       effort, subagents).text
 
 
 def ask_counted(harness: Harness, model: str, system: str, prompt: str,
                 timeout: float, title: str = SESSION_TITLE,
-                effort: str = "") -> Answer:
+                effort: str = "", subagents: bool = False) -> Answer:
     """:func:`ask`, with the tokens the session's model wrote and read."""
     asked = model_at(model, effort)
     try:
-        return _ask(harness, asked, system, prompt, timeout, title)
+        return _ask(harness, asked, system, prompt, timeout, title, subagents)
     except _VariantUnavailable:
         if asked == model:
             raise
@@ -198,11 +205,11 @@ def ask_counted(harness: Harness, model: str, system: str, prompt: str,
             "model in opencode.json: \"variants\": {\"%s\": "
             "{\"reasoningEffort\": \"%s\"}}" % (
                 harness.program, effort, model, effort, effort, effort, effort))
-    return _ask(harness, model, system, prompt, timeout, title)
+    return _ask(harness, model, system, prompt, timeout, title, subagents)
 
 
 def _ask(harness: Harness, model: str, system: str, prompt: str,
-         timeout: float, title: str) -> Answer:
+         timeout: float, title: str, subagents: bool = False) -> Answer:
     work = tempfile.mkdtemp(prefix="llmharness.")
     session = ""
     try:
@@ -210,7 +217,7 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
             handle.write("%s\n\n---\n\n%s\n" % (system, prompt))
         try:
             if harness is Harness.OPENCODE:
-                proc = _opencode(work, model, timeout, title)
+                proc = _opencode(work, model, timeout, title, subagents)
                 session = _opencode_session(proc.stdout)
                 if proc.returncode != 0:
                     _raise_session_error(proc.stdout)
@@ -239,27 +246,59 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
 # in, the files beside it - in the task file; given a shell, the model goes
 # looking on the machine instead, running find over the whole disk and
 # unpacking the very file it was told about, and a lookup that takes a minute
-# takes ten.
-_OPENCODE_CONFIG = {"$schema": "https://opencode.ai/config.json",
-                    "permission": {"*": "deny", "websearch": "allow",
-                                   "webfetch": "allow"}}
+# takes ten. Without a shell it can never start one of these commands again
+# either, nor load a skill that would tell it to.
+_WEB_ONLY = {"*": "deny", "websearch": "allow", "webfetch": "allow"}
+
+# The agent a session runs as. opencode adds the rules of every config file
+# it reads - the user's own included - to every agent, and an agent's own
+# rules after them, so only rules that name THIS agent come last: a user's
+# global config that lets its own agents use a shell cannot give one to it.
+LOOKUP_AGENT = "medialib-lookup"
+
+# The one subagent a session may start, when the setup runs subagents
+# (:func:`subagent_hint`): web-only like the session, and unable to start
+# subagents of its own. opencode starts subagents through a tool that
+# ``"*": "deny"`` denies with the rest, so without this a model told of
+# subagents would find it cannot start any.
+LOOKUP_HELPER = "medialib-lookup-helper"
+
+
+def _opencode_config(subagents: bool) -> dict:
+    """The opencode.json a session's folder holds: web search and fetch for
+    every agent, and the session's own agent, which may start
+    :data:`LOOKUP_HELPER` and no other subagent when ``subagents``."""
+    lookup: dict = dict(_WEB_ONLY)
+    agents: dict = {LOOKUP_AGENT: {
+        "mode": "primary",
+        "description": "A medialib lookup: web search and fetch only.",
+        "permission": lookup}}
+    if subagents:
+        lookup["task"] = {"*": "deny", LOOKUP_HELPER: "allow"}
+        agents[LOOKUP_HELPER] = {
+            "mode": "subagent",
+            "description": "Looks up part of a medialib lookup on the web.",
+            "permission": dict(_WEB_ONLY)}
+    return {"$schema": "https://opencode.ai/config.json",
+            "permission": dict(_WEB_ONLY), "agent": agents}
 
 
 def _opencode(work: str, model: str, timeout: float,
-              title: str = SESSION_TITLE):
+              title: str = SESSION_TITLE, subagents: bool = False):
     """One ``opencode run`` in ``work``, as the finished process.
 
     ``--auto`` because a run with nobody to ask turns every permission request
     down, and web fetch is one of them. It approves only what is not denied,
-    and ``work``'s own opencode.json (:data:`_OPENCODE_CONFIG`) denies every
-    tool but web search and fetch. The session is created archived and
-    titled, so a run that dies before :func:`_forget` leaves one that is out
-    of the way and can be told apart."""
+    and ``work``'s own opencode.json (:func:`_opencode_config`) denies every
+    tool but web search and fetch - and starting :data:`LOOKUP_HELPER`, when
+    ``subagents``. The session runs as :data:`LOOKUP_AGENT`. It is created
+    archived and titled, so a run that dies before :func:`_forget` leaves one
+    that is out of the way and can be told apart."""
     with open(os.path.join(work, "opencode.json"), "w",
               encoding="utf-8") as handle:
-        json.dump(_OPENCODE_CONFIG, handle)
+        json.dump(_opencode_config(subagents), handle)
     argv = ["opencode", "run", "--format", "json", "--archived",
-            "--title", title, "--auto",
+            "--title", title, "--auto", "--agent", LOOKUP_AGENT,
             "--file", os.path.join(work, "task.md")]
     if model:
         argv += ["--model", model]

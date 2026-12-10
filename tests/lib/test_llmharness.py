@@ -125,6 +125,36 @@ class TestAsking:
         assert config["permission"] == {"*": "deny", "websearch": "allow",
                                         "webfetch": "allow"}
 
+    def test_the_session_runs_as_its_own_web_only_agent(self, opencode,
+                                                       tmp_path):
+        # opencode adds every config file's rules, the user's global one
+        # included, to every agent, and an agent's own rules after them: only
+        # rules naming this agent come last, so a user's agent rules cannot
+        # give it a shell.
+        _ask()
+        argv = opencode.lines()[0].split()
+        assert argv[argv.index("--agent") + 1] == llmharness.LOOKUP_AGENT
+        agents = json.loads((tmp_path / "log.config").read_text())["agent"]
+        assert list(agents) == [llmharness.LOOKUP_AGENT]
+        assert agents[llmharness.LOOKUP_AGENT]["permission"] == {
+            "*": "deny", "websearch": "allow", "webfetch": "allow"}
+
+    def test_told_of_subagents_it_may_start_only_the_web_only_helper(
+            self, opencode, tmp_path):
+        # opencode starts a subagent through its task tool, which "*": "deny"
+        # denies: a model told of subagents could not start one.
+        llmharness.ask(llmharness.Harness.OPENCODE, "ninfer/qwen", "SYSTEM",
+                       "PROMPT", 20, subagents=True)
+        agents = json.loads((tmp_path / "log.config").read_text())["agent"]
+        lookup = agents[llmharness.LOOKUP_AGENT]["permission"]
+        # The last rule that matches wins, so the allow comes after the deny.
+        assert list(lookup) == ["*", "websearch", "webfetch", "task"]
+        assert lookup["task"] == {"*": "deny", llmharness.LOOKUP_HELPER: "allow"}
+        helper = agents[llmharness.LOOKUP_HELPER]
+        assert helper["mode"] == "subagent"
+        assert helper["permission"] == {"*": "deny", "websearch": "allow",
+                                        "webfetch": "allow"}
+
     def test_a_page_the_model_fetched_is_recorded_in_the_request_queue(
             self, opencode):
         # Told nothing of the queue, the model still leaves its fetches there,
@@ -243,6 +273,22 @@ class TestThroughTheModel:
         assert following.harness is llmharness.Harness.OPENCODE
         assert following.ask("s", "p") == '{"chapters": []}'
         assert "through opencode" in following.describe()
+
+    def test_a_model_told_of_subagents_may_start_them(self, opencode, tmp_path):
+        llm = llmclient.from_environment({
+            "llmUrl": "http://localhost:8080/v1",
+            "llmHarness": "opencode",
+            "llmHarnessModel": "ninfer/qwen",
+            "llmSubagents": "4"}).following("check").sharing(8, "the episodes")
+        llm.ask("s", "p")
+        assert llmharness.LOOKUP_HELPER in opencode.task()
+        agents = json.loads((tmp_path / "log.config").read_text())["agent"]
+        assert llmharness.LOOKUP_HELPER in agents
+
+    def test_a_model_told_nothing_of_subagents_may_not(self, opencode, tmp_path):
+        self._llm().following("check").ask("s", "p")
+        agents = json.loads((tmp_path / "log.config").read_text())["agent"]
+        assert "task" not in agents[llmharness.LOOKUP_AGENT]["permission"]
 
     def test_the_tasks_effort_is_sent_and_said(self, opencode):
         llm = self._llm().following("check the names online").at_effort("low")
