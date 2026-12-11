@@ -269,6 +269,36 @@ SETTINGS: tuple[Setting, ...] = (
             "less free memory is given fewer", _WHISPER),
     Setting("whisperCpuBatchSlots", "The thirty-second windows one whisper "
             "run decodes at once on the CPU", _WHISPER),
+    Setting("whisperEngine", "What a transcript without speakers is made "
+            "with: `whisper-ctranslate2`, or `whisperx` - the same models, "
+            "each word then aligned against the audio, for cues that start "
+            "and end where the words do, at the cost of a larger install "
+            "(PyTorch) and an alignment model per language. A transcript "
+            "that tells its speakers apart is always WhisperX's",
+            ("ingest-movies", "ingest-series", "transcribe-audio")),
+    Setting("huggingFaceToken", "A Hugging Face access token whose account "
+            "accepted the conditions of the `pyannote/speaker-diarization-"
+            "community-1` model: the model that tells a transcript's speakers "
+            "apart is fetched with it (docs/requirements.md). Without it "
+            "`transcribe-audio -d` is refused and commentaries are "
+            "transcribed without speakers",
+            ("ingest-movies", "ingest-series", "transcribe-audio"),
+            "unset - no speakers told apart", secret=True),
+    Setting("commentaryDiarize", "Whether a commentary track's transcript "
+            "tells its speakers apart, each line put down to the voice that "
+            "says it - named where the `speaker-names` task can tell who it "
+            "is, `Speaker N` otherwise. Needs `huggingFaceToken` and a GPU; "
+            "a transcript that cannot be made this way, or is made on the "
+            "CPU, is made without speakers: `on` or `off`",
+            ("ingest-movies", "ingest-series"), "on"),
+    Setting("speakerNamesLlm", "Whether the voices of a transcript that "
+            "tells its speakers apart are named by a language model (the "
+            "`speaker-names` task, see docs/models.md): it is told the "
+            "recording's file and folder names and sent the transcript's "
+            "first ~10 minutes and a sample of each voice's later lines, and "
+            "may look the recording up on the web. Only a name it is sure of "
+            "is used: `on` or `off`",
+            ("ingest-movies", "ingest-series", "transcribe-audio"), "on"),
     Setting("upscaleHome", "The VapourSynth environment `convert-video -u` upscales "
             "with", ("convert-video",), "`~/vapoursynth`"),
     Setting("upscaleModel", "The upscaling model: a path, or a file name under "

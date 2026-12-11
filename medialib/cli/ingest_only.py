@@ -649,8 +649,9 @@ def commentary_only(program: str, script_dir: str, roots: list, *,
     safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
     safety.trap_run_abort()
     from medialib.lib import whisper as whisper_lib
-    whisper = whisper_lib.init_whisper_model(str(runlog.cpu_count()),
-                                             ram_root, log)
+    whisper = whisper_lib.init_whisper_model(
+        str(runlog.cpu_count()), ram_root, log,
+        commentarytranscription.diarize_mib())
     state_kwargs = {"script_dir": script_dir, "ram_root": ram_root,
                     "skips": safety.RunSkipLog(),
                     "fragments_file": fragments_file,

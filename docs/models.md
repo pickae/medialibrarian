@@ -26,6 +26,9 @@ Several commands ask a language model for something:
   - additions to hand-kept word and extension lists, from logged reasons.
 - **`ingest-movies`, `convert-video`**: a borderline subtitle or audio
   track's role, where the flags, title and measurements could not settle it.
+- **`transcribe-audio -d`, `ingest-movies`, `ingest-series`**: who the voices
+  of a transcript that tells its speakers apart are - a commentary's, or any
+  recording's under `-d`.
 - **`ingest-music`**: the MusicBrainz release of an album beets skipped.
 - **`find-fragment-candidates`**: recurring filename fragments, classified.
 - **`find-gaps`**: web-checked notes on numbered and dated runs.
@@ -275,6 +278,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-identify` | - | web, reasoning | precise |
 | `ambiguous-editions` | web | reasoning | balanced |
 | `commentary-names` | - | reasoning, web | balanced |
+| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced |
 | `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced |
 | `bonus-category` | - | - | light |
 | `track-role` | - | - | light |
@@ -307,7 +311,7 @@ one model can serve them all:
 | --- | --- |
 | none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions`, `disc-extras` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
 Chapters stay at none because thinking made them slower and their titles
 worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
@@ -473,6 +477,7 @@ Every task:
 | `film-identify` | no | no | no | no |
 | `track-role` | no | no | no | no |
 | `commentary-judge` | no | no | no | no |
+| `speaker-names` | no | no | no | `transcribe-audio`, `ingest-movies`, `ingest-series` |
 | `episode-seam` | no | no | no | no |
 
 Why some do not send parallel requests:

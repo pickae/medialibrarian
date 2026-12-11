@@ -17,12 +17,14 @@ import tempfile
 import time
 
 from medialib.lib import (
+    aispeakernames,
     console,
     diskturn,
     errorlog,
     languages,
     plexnames,
     runlog,
+    settings,
     toolcapture,
     treewalk,
 )
@@ -48,6 +50,9 @@ __all__ = [
     "commentary_language",
     "transcribe_commentary",
     "export_commentary",
+    "DIARIZE_VARIABLE",
+    "diarize",
+    "diarize_mib",
 ]
 
 # How long a commentary stem ("<movie> <trackIndex> <trackName>") may get before
@@ -74,6 +79,15 @@ COMMENTARY_DETECT_MIN_PROBABILITY = 0.5
 
 # The pause between landing a finished transcript and aligning it.
 SYNC_SETTLE_SECONDS = 1
+
+# The setting that tells a commentary's speakers apart, on unless set off.
+DIARIZE_VARIABLE = "commentaryDiarize"
+
+# Whether this process has said why it does not, that it does not on the CPU,
+# and whether it found that it cannot (:func:`transcribe_commentary`).
+_DIARIZE_SAID = False
+_DIARIZE_CPU_SAID = False
+_DIARIZE_BROKEN = False
 
 # whisper's "Detected language 'Dutch' with probability 0.987654" line.
 _DETECT = re.compile(r"Detected language '([^']+)' with probability ([0-9.]+)")
@@ -427,19 +441,121 @@ def _renumber_stale_transcripts(file_stem: str, track_id, name: str,
     return kept > 0
 
 
+def diarize() -> bool:
+    """Whether commentaries are transcribed with their speakers told apart
+    and named (:data:`DIARIZE_VARIABLE`): on unless set off, and only with
+    the token the diarization model is fetched with - without one the
+    transcripts are made without speakers, which is said once."""
+    global _DIARIZE_SAID
+    if not settings.switched_on(DIARIZE_VARIABLE) or _DIARIZE_BROKEN:
+        return False
+    if whisper_lib.diarize_token():
+        return True
+    if not _DIARIZE_SAID:
+        _DIARIZE_SAID = True
+        runlog.warn("commentaries are transcribed without their speakers: "
+                    "set %s to tell them apart (docs/requirements.md), or %s"
+                    "=off to say nothing"
+                    % (whisper_lib.TOKEN_VARIABLE, DIARIZE_VARIABLE))
+    return False
+
+
+def diarize_mib() -> int:
+    """The least each commentary transcription holds on the card whatever its
+    whisper model, for :func:`whisper_lib.init_whisper_model`."""
+    return whisper_lib.DIARIZE_VRAM_MIB if diarize() else 0
+
+
+def _about(srt: str) -> str:
+    """What a commentary is, as the speaker-naming model is told it: the
+    film's folder, and the transcript's name - the film, the track's number
+    and the commentary's own name."""
+    folder = os.path.basename(os.path.dirname(os.path.abspath(srt)))
+    return ("An audio commentary track of a film.\nFilm folder: %s\n"
+            "Transcript file: %s" % (folder, os.path.basename(srt)))
+
+
 def _run_whisper(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
-                 model: str, task: str, lang: str) -> bool:
+                 model: str, task: str, lang: str,
+                 diarize: bool = False) -> bool:
     """One whisper run of ``mka`` into ``out_dir`` on the plan ``whisper``
     settles: whether it left its transcript at ``whisper_srt``."""
     return _whisper_attempt(mka, out_dir, whisper_srt, whisper, model, task,
-                            lang) == "made"
+                            lang, diarize) == "made"
+
+
+def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
+                         whisper: dict, english: bool, task: str, lang: str,
+                         srt: str, log, gpu, make_room,
+                         speakers: bool) -> tuple[bool, bool]:
+    """One transcription, wherever it can be made: on the GPU in its turn,
+    once more there if ``make_room`` frees the card, then on the CPU.
+    Whether the transcript is at ``whisper_srt``, and whether it tells its
+    speakers apart.
+
+    The speakers are only told apart on the GPU (:func:`_speakers_here`): a
+    run that fails there with them is made there again without them, and the
+    CPU, should that fail too, makes it without them."""
+    global _DIARIZE_BROKEN
+    model = whisper["model"] if english else whisper["modelMulti"]
+    on_gpu = whisper.get("device") == "cuda"
+    with gpu() if on_gpu else contextlib.nullcontext():
+        attempt = _whisper_attempt(mka, out_dir, whisper_srt, whisper,
+                                   model, task, lang, speakers)
+        if (attempt == "out-of-memory" and on_gpu
+                and make_room is not None and make_room()):
+            log("whisper ran out of GPU memory, trying the GPU again "
+                "now it has the room: {}".format(os.path.basename(srt)))
+            attempt = _whisper_attempt(mka, out_dir, whisper_srt,
+                                       whisper, model, task, lang, speakers)
+        if attempt != "made" and speakers:
+            log("WARNING: telling the speakers apart failed, transcribing "
+                "without them: {}".format(os.path.basename(srt)))
+            failed = attempt
+            speakers = False
+            attempt = _whisper_attempt(mka, out_dir, whisper_srt, whisper,
+                                       model, task, lang, False)
+            # Made without them where it failed with them, not for want of
+            # memory: a token the model refuses fails every run alike, so
+            # this process stops asking - the commentaries are worth more
+            # than their speakers.
+            if attempt == "made" and failed == "failed":
+                _DIARIZE_BROKEN = True
+    made = attempt == "made"
+    if not made and on_gpu:
+        cpu = whisper_lib.on_the_cpu(whisper)
+        cpu_model = cpu["model"] if english else cpu["modelMulti"]
+        log("WARNING: whisper failed on the GPU, transcribing on the "
+            "CPU instead ({}): {}".format(cpu_model, os.path.basename(srt)))
+        made = _run_whisper(mka, out_dir, whisper_srt, cpu, cpu_model,
+                            task, lang, False)
+    return made, made and speakers
+
+
+def _speakers_here(whisper: dict) -> bool:
+    """Whether a commentary transcribed on the plan ``whisper`` tells its
+    speakers apart: with :func:`diarize` on, and only on the GPU - on the CPU
+    telling them apart takes longer than the commentary plays, hours a film,
+    so there it is left out, which is said once."""
+    global _DIARIZE_CPU_SAID
+    if not diarize():
+        return False
+    if whisper.get("device") == "cuda":
+        return True
+    if not _DIARIZE_CPU_SAID:
+        _DIARIZE_CPU_SAID = True
+        runlog.warn("commentaries are transcribed without their speakers "
+                    "on the CPU: telling them apart there takes longer than "
+                    "the commentary plays")
+    return False
 
 
 def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
-                     model: str, task: str, lang: str) -> str:
+                     model: str, task: str, lang: str,
+                     diarize: bool = False) -> str:
     """One whisper run, as :func:`_run_whisper`: "made" when it left its
     transcript, "out-of-memory" when it failed for want of memory, "failed"
-    otherwise.
+    otherwise. ``diarize`` tells the speakers apart (:func:`diarize`).
 
     What whisper prints is kept for the error log: its reason for a failure -
     a model the device could not load, say - goes to its standard output, not
@@ -447,25 +563,11 @@ def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
     that output."""
     # "Hello." is only handed to runs whose OUTPUT is English, where it
     # nudges whisper into punctuated output.
-    prompt_args = (["--initial_prompt", "Hello."]
-                   if task == "translate" or lang == "en" else [])
-    lang_args = ["--language", lang] if lang else []
-    # Nought slots is the unbatched path. The line flags ride with the
-    # batch because batching segments on the voice detection alone, which
-    # writes one cue per speech run.
-    slots = whisper.get("batchSlots", 0)
-    batch_args = (["--batched", "True", "--batch_size", str(slots),
-                   "--word_timestamps", "True",
-                   "--max_line_width", str(whisper_lib.WHISPER_LINE_WIDTH),
-                   "--max_line_count", str(whisper_lib.WHISPER_LINE_COUNT)]
-                  if slots else [])
-    argv = [*whisper_lib.WHISPER_COMMAND, mka,
-            "--output_dir", out_dir, "--model", model,
-            "--task", task, *lang_args,
-            "--compute_type", whisper["computeType"],
-            "--vad_filter", "True", *prompt_args, *batch_args,
-            "--output_format", "srt", "--device", whisper["device"],
-            "--threads", whisper["threads"], "--verbose", "False"]
+    argv = whisper_lib.command(
+        [mka], out_dir, model=model, plan=whisper, output_format="srt",
+        task=task, language=lang, cued=True, diarize=diarize, quiet=True,
+        initial_prompt=("Hello." if task == "translate" or lang == "en"
+                        else ""))
     skipped = "the commentary was not transcribed on the {}".format(
         "GPU" if whisper["device"] == "cuda" else "CPU")
     try:
@@ -510,6 +612,11 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     still in that turn, where ``make_room`` - a callable, given - frees the
     card and says it now has the room. A GPU run that still fails, or fails
     otherwise, is run again on the CPU, outside that turn.
+
+    With :func:`diarize` on, every line of the transcript is put down to its
+    speaker, named where :mod:`aispeakernames` can tell who it is; a
+    transcript that cannot be made that way, or is made on the CPU, is made
+    without them.
     """
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
@@ -535,26 +642,12 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
         mka_name = os.path.basename(mka)
         whisper_srt = os.path.join(out_dir, _strip_last_ext(mka_name) + ".srt")
         try:
-            on_gpu = whisper.get("device") == "cuda"
-            with gpu() if on_gpu else contextlib.nullcontext():
-                attempt = _whisper_attempt(mka, out_dir, whisper_srt, whisper,
-                                           model, task, lang)
-                if (attempt == "out-of-memory" and on_gpu
-                        and make_room is not None and make_room()):
-                    log("whisper ran out of GPU memory, trying the GPU again "
-                        "now it has the room: {}".format(
-                            os.path.basename(srt)))
-                    attempt = _whisper_attempt(mka, out_dir, whisper_srt,
-                                               whisper, model, task, lang)
-            made = attempt == "made"
-            if not made and on_gpu:
-                cpu = whisper_lib.on_the_cpu(whisper)
-                cpu_model = cpu["model"] if english else cpu["modelMulti"]
-                log("WARNING: whisper failed on the GPU, transcribing on the "
-                    "CPU instead ({}): {}".format(cpu_model,
-                                                  os.path.basename(srt)))
-                made = _run_whisper(mka, out_dir, whisper_srt, cpu, cpu_model,
-                                    task, lang)
+            made, speakers = _transcribe_anywhere(
+                mka, out_dir, whisper_srt, whisper, english, task, lang, srt,
+                log, gpu, make_room, _speakers_here(whisper))
+            if speakers:
+                aispeakernames.name_speakers(whisper_srt, _about(srt),
+                                             log=log)
             srt_dir = os.path.dirname(srt)
             if made and srt_dir:
                 os.makedirs(srt_dir, exist_ok=True)

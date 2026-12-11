@@ -83,9 +83,10 @@ PIPX_VENVS = ("medialibrarian", "ffsubsync", "yt-dlp", "yt-dlp-nightly", "uv",
 # beets venv (pipx inject beets python3-discogs-client), updated with it.
 EXTRA_APT_PACKAGES = ("python3-discogs-client",)
 
-# The two helpers started through ``pipx run``: the module that marks their
+# The helpers started through ``pipx run``: the module that marks their
 # cached environment, and the PyPI name of the package it belongs to.
 PIPX_RUN_PACKAGES = {"whisper_ctranslate2": "whisper-ctranslate2",
+                     "whisperx": "whisperx",
                      "subliminal": "subliminal"}
 
 # The cargo-installed tools the commands use.

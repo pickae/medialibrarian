@@ -63,7 +63,8 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "FILM_IDENTIFY", "AMBIGUOUS_EDITIONS",
-           "COMMENTARY_NAMES", "DISC_EXTRAS", "BONUS_CATEGORY", "TRACK_ROLE",
+           "COMMENTARY_NAMES", "SPEAKER_NAMES", "DISC_EXTRAS",
+           "BONUS_CATEGORY", "TRACK_ROLE",
            "COMMENTARY_JUDGE", "SUBTITLE_ADS", "CURATED_LISTS", "Roster",
            "RosterError", "load", "require", "optional", "chapters_task",
            "batch_size"]
@@ -266,6 +267,11 @@ COMMENTARY_NAMES = Task(
                                base_tokens=_SEARCH_TOKENS), effort="low",
     # each track's speakers are looked up apart, once the film's are known
     subagents=8, parts="the commentary tracks")
+SPEAKER_NAMES = Task(
+    "speaker-names",
+    "name the voices of a transcript that tells its speakers apart, from "
+    "their introductions and what is known about the recording",
+    prefers=("web", "reasoning"), effort="medium")
 DISC_EXTRAS = Task("disc-extras", "name a disc image's extras and other cuts "
                    "from their running times, looking the release up on the "
                    "web", requires=("web",), prefers=("reasoning",),
@@ -308,7 +314,8 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       COMIC_CONTENTS,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,
                                       FILM_IDENTIFY, AMBIGUOUS_EDITIONS,
-                                      COMMENTARY_NAMES, DISC_EXTRAS, BONUS_CATEGORY,
+                                      COMMENTARY_NAMES, SPEAKER_NAMES,
+                                      DISC_EXTRAS, BONUS_CATEGORY,
                                       TRACK_ROLE, COMMENTARY_JUDGE,
                                       SUBTITLE_ADS, CURATED_LISTS,
                                       EPISODE_SEAM)}
