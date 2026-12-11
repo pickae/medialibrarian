@@ -335,17 +335,34 @@ def online_book_cover(input_path: str, seconds: float, stereo: bool,
     ordered = sorted(tracks, key=version_key)
     subject = onlinecover.book_subject(input_path, ordered, seconds, stereo,
                                        meter_file=model_meter, root=root)
+    return online_cover_for(subject, input_path, os.path.basename(ram_base),
+                            ordered, ram_base, stereo=stereo,
+                            model_meter=model_meter, cover_meta=cover_meta,
+                            catalogues=catalogues)
+
+
+def online_cover_for(subject: onlinecover.Subject, input_path: str,
+                     output_name: str, tracks: Sequence[str], ram_base: str,
+                     *, stereo: bool = False, model_meter: str = "",
+                     cover_meta: dict[str, str] | None = None,
+                     catalogues: bool = True,
+                     probe: Callable[[str], dict] = onlinecover.probe_tags
+                     ) -> str:
+    """A cover found online for the book ``subject`` tells of, as
+    :func:`online_book_cover` looks for one: the catalogues first, unless
+    not <catalogues>, then a model. <input_path> is the folder the model is
+    shown, <tracks> the files whose tags (read by <probe>) it is told, and
+    <output_name> what the book is written out as."""
     subject.catalogues_tried = catalogues
-    image = (onlinecover.book_cover(input_path, ordered, seconds,
+    image = (onlinecover.book_cover(input_path, tracks, subject.seconds,
                                     f"{ram_base}.online", stereo=stereo,
                                     subject=subject)
              if catalogues else "")
     if not image:
         image = aicover.book_cover(
-            input_path, os.path.basename(ram_base),
-            ordered, seconds,
+            input_path, output_name, tracks, subject.seconds,
             f"{ram_base}.model", stereo=stereo, subject=subject,
-            meter_file=model_meter, found_meta=cover_meta)
+            meter_file=model_meter, found_meta=cover_meta, probe=probe)
     return image
 
 

@@ -34,8 +34,11 @@ Several commands ask a language model for something:
 - **`find-gaps`**: web-checked notes on numbered and dated runs.
 - **`plex-letterboxd-sync`**: match suggestions, report only, for unmatched
   or ambiguous Letterboxd entries.
-- **`read-library`**: an e-book's language where its metadata and text
-  disagree, or neither is sure.
+- **`read-library`**:
+  - an e-book's language where its metadata and text disagree, or neither
+    is sure;
+  - whether an audiobook's cover is fit to keep, and a cover where it has
+    none or an unfit one.
 - **`ingest-books -d`**: whether an e-book image is the book's or
   advertising.
 - **`convert-comics`**:
@@ -448,7 +451,7 @@ Every task:
 
 | Task | Batching | Parallel requests | Subagents | Side by side, a file a worker |
 | --- | --- | --- | --- | --- |
-| `cover-search` | yes | no | yes | `concat-audio`, `convert-audio` |
+| `cover-search` | yes | no | yes | `concat-audio`, `convert-audio`, `read-library` |
 | `gaps-check` | yes | no | yes | no |
 | `letterboxd-match` | yes | no | yes | no |
 | `commentary-names` | yes | yes, items shared out | yes | no |
@@ -464,7 +467,7 @@ Every task:
 | `curated-lists` | one request of up to 120 logged reasons | no | no | no |
 | `ambiguous-editions` | one request per folder | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
-| `cover-look` | no | no | no | `concat-audio`, `convert-audio` |
+| `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | no | no | no | `concat-audio` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |

@@ -101,7 +101,7 @@ class TestTheAnnouncedVramPerBook:
     def _first_line(monkeypatch):
         said = []
         monkeypatch.setattr(read_library.runlog, "say", said.append)
-        run = read_library.Run(total=3, opus_bitrate=0)
+        run = read_library.Run(total=3, opus_bitrate=0, cover_catalogues=True)
         read_library._announce(run, 2, "", "cuda", "", "")
         return said[0]
 
@@ -113,3 +113,194 @@ class TestTheAnnouncedVramPerBook:
     def test_set_it_names_the_setting(self, monkeypatch):
         monkeypatch.setenv("narrationVramPerBookGB", "8")
         assert "(cuda, 8 GB of free VRAM each)" in self._first_line(monkeypatch)
+
+
+class _Notes:
+    """The counters' notes, as the run would print them."""
+
+    def __init__(self):
+        self.lines = []
+
+    def note(self, line):
+        self.lines.append(line)
+
+
+class TestTheAudiobooksCover:
+    """Each audiobook's cover is judged as find-covers -j judges one, and a
+    missing or unfit one is looked for the way find-covers looks - in the
+    audiobook both of the book's files are made from."""
+
+    @pytest.fixture
+    def cover(self, tmp_path, monkeypatch):
+        from medialib.lib import (
+            covercheck,
+            llmroster,
+            mutagentags,
+            onlinecover,
+            thumbnails,
+        )
+        (tmp_path / "in" / "Author").mkdir(parents=True)
+        (tmp_path / "in" / "Author" / "Story.epub").write_text("book")
+        produced = tmp_path / "work" / "Story.m4b"
+        produced.parent.mkdir()
+        produced.write_text("audio")
+        state = {"carried": "", "sizes": {}, "verdict": (True, ""),
+                 "found": "", "lookers": ["looker"], "embedded": [],
+                 "removed": [], "searched": [], "judged": []}
+
+        def carried(_source, scratch):
+            if not state["carried"]:
+                return ""
+            path = os.path.join(scratch, "tempCover.jpg")
+            with open(path, "w") as handle:
+                handle.write("carried")
+            return path
+
+        def size(path):
+            with open(path) as handle:
+                return state["sizes"].get(handle.read(), (1000, 1000))
+
+        def judge_cover(_path, name, _subject, **_kwargs):
+            state["judged"].append(name)
+            return state["verdict"]
+
+        def search(subject, folder, name, tracks, ram_base, **kwargs):
+            state["searched"].append((subject.title, subject.content, folder,
+                                      kwargs["catalogues"]))
+            if not state["found"]:
+                return ""
+            path = ram_base + ".jpg"
+            with open(path, "w") as handle:
+                handle.write(state["found"])
+            return path
+
+        def embed(_track, target, image, *_args, **_kwargs):
+            with open(image) as handle:
+                state["embedded"].append((target, handle.read()))
+            return 0
+
+        def remove(path):
+            state["removed"].append(path)
+            return 0
+
+        monkeypatch.setattr(covercheck, "carried_cover", carried)
+        monkeypatch.setattr(covercheck, "image_size", size)
+        monkeypatch.setattr(covercheck.aicover, "judge_cover", judge_cover)
+        monkeypatch.setattr(llmroster, "optional",
+                            lambda _task: (state["lookers"], "none"))
+        monkeypatch.setattr(thumbnails, "online_cover_for", search)
+        monkeypatch.setattr(thumbnails, "embed_cover_file", embed)
+        monkeypatch.setattr(mutagentags, "remove_cover", remove)
+        monkeypatch.setattr(onlinecover, "has_embedded_cover",
+                            lambda _path: False)
+        monkeypatch.setattr(onlinecover, "probe_tags",
+                            lambda _path: {"title": "The Story",
+                                           "artist": "An Author"})
+        monkeypatch.setattr(onlinecover, "media_seconds", lambda _path: 36000)
+        state["produced"] = str(produced)
+        state["in"] = str(tmp_path / "in")
+        state["scratch"] = str(tmp_path / "work" / "cover")
+        return state
+
+    @staticmethod
+    def _settled(state, name="Story.m4b"):
+        notes = _Notes()
+        run = read_library.Run(in_path=state["in"], counters=notes,
+                               cover_meter="", cover_catalogues=True)
+        produced = state["produced"]
+        if name != "Story.m4b":
+            produced = os.path.join(os.path.dirname(produced), name)
+        run.settle_cover("Story.epub", os.path.join("Author", "Story.epub"),
+                         produced, state["scratch"])
+        return notes.lines
+
+    def test_a_fit_cover_is_kept_and_nothing_is_looked_for(self, cover):
+        cover["carried"] = "yes"
+        assert self._settled(cover) == []
+        assert cover["judged"] == ["Story"]
+        assert cover["searched"] == []
+        assert cover["embedded"] == cover["removed"] == []
+
+    def test_a_missing_cover_is_looked_for_and_embedded(self, cover):
+        cover["found"] = "found"
+        notes = self._settled(cover)
+        assert cover["embedded"] == [(cover["produced"], "found")]
+        assert notes == ["Story.epub: a cover found online is embedded"]
+
+    def test_it_is_looked_for_as_an_audiobook_by_its_tags(self, cover):
+        self._settled(cover)
+        title, content, folder, catalogues = cover["searched"][0]
+        assert (title, content, catalogues) == ("The Story", "audiobook", True)
+        assert folder == os.path.join(cover["in"], "Author")
+
+    def test_a_small_cover_is_kept_when_only_a_smaller_one_is_found(
+            self, cover):
+        cover["carried"] = "yes"
+        cover["found"] = "found"
+        cover["sizes"] = {"carried": (400, 400), "found": (300, 300)}
+        notes = self._settled(cover)
+        assert cover["judged"] == []
+        assert cover["embedded"] == cover["removed"] == []
+        assert notes[-1].endswith("keeps its small cover, no larger one was "
+                                  "found")
+
+    def test_a_small_cover_gives_way_to_a_larger_one(self, cover):
+        cover["carried"] = "yes"
+        cover["found"] = "found"
+        cover["sizes"] = {"carried": (400, 400)}
+        self._settled(cover)
+        assert cover["embedded"] == [(cover["produced"], "found")]
+
+    def test_an_unfit_cover_nothing_replaces_is_taken_out(self, cover):
+        cover["carried"] = "yes"
+        cover["verdict"] = (False, "an author photo")
+        notes = self._settled(cover)
+        assert cover["removed"] == [cover["produced"]]
+        assert "an author photo" in notes[0]
+        assert notes[-1].endswith("its unfit cover is taken out, and no "
+                                  "other was found")
+
+    def test_without_a_model_that_sees_only_the_size_is_judged(self, cover):
+        cover["carried"] = "yes"
+        cover["lookers"] = []
+        cover["verdict"] = (False, "never asked")
+        assert self._settled(cover) == []
+        assert cover["judged"] == []
+
+    def test_a_format_that_carries_no_cover_is_left_alone(self, cover):
+        assert self._settled(cover, "Story.wav") == []
+        assert cover["searched"] == []
+
+
+class TestTheAnnouncedCovers:
+    """The opening lines say how the books' covers are judged and looked
+    for."""
+
+    @pytest.fixture
+    def roster(self, monkeypatch):
+        from medialib.lib import llmroster, onlinecover, runcontext
+        state = {"lookers": [], "ai": ""}
+        monkeypatch.setattr(llmroster, "optional",
+                            lambda _task: (state["lookers"], "no vision model"))
+        monkeypatch.setattr(runcontext, "get",
+                            lambda _name, default="": state["ai"])
+        monkeypatch.setattr(onlinecover, "enabled", lambda: True)
+        return state
+
+    def test_without_a_by_size_in_the_catalogues(self, roster):
+        assert read_library._covers_line(True, "") == (
+            "judged by size; the catalogues are asked for a missing or unfit "
+            "one")
+
+    def test_under_a_on_sight_by_a_model(self, roster):
+        roster["ai"], roster["lookers"] = "1", ["looker"]
+        assert read_library._covers_line(False, "") == (
+            "judged by size and on sight; a model searches for a missing or "
+            "unfit one")
+
+    def test_under_a_without_a_model_it_says_why(self, roster):
+        roster["ai"] = "1"
+        assert read_library._covers_line(True, "no model searches") == (
+            "judged by size only (no vision model); the catalogues are asked "
+            "for a missing or unfit one (no model searches straight away: "
+            "no model searches)")
