@@ -140,7 +140,9 @@ and year where the names give them - never another performance of the same \
 work, whose cover is a different record.
 4. High resolution: the largest version a site offers (at least 500 pixels \
 on the short side where there is one), square or portrait, without \
-watermarks, stickers, borders or a store's overlay.
+watermarks, stickers, borders or a store's overlay. Not a placeholder \
+a site makes up when it has no cover - the title in a plain font on a plain \
+background, with no artwork.
 5. Any image format: jpg, png, webp and avif are all converted later.
 
 Each address must be the image file itself - one a plain HTTP GET downloads \
@@ -891,6 +893,15 @@ def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
         "plain colour, a pattern or a blurred copy of itself. Rank such a "
         "picture by the size it really has, below any sharp one, and answer "
         "null rather than take one that is clearly fake.\n\n"
+        "A picture that only stands in for missing art is no cover either: "
+        "the title, the author or the show set in a plain font on a uniform "
+        "or plainly graded background, with no artwork, the way a store, a "
+        "library catalogue or a podcast host makes one up when it has no "
+        "cover. Do not take such a placeholder, even where it carries this "
+        "recording's title. Pass it over only when it is clearly made up by "
+        "a computer, though: a cover whose own design is lettering - "
+        "styled type, a publisher's or label's logo, a deliberate layout or "
+        "texture - is the original art and judged like any other.\n\n"
         'Answer with JSON only: {"choice": <its number>, "why": "<one '
         'sentence>"}, or {"choice": null, "why": "..."} when none is.' % (
             len(found), "\n".join(described), output_name, content,
