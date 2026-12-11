@@ -14,6 +14,7 @@ import pytest
 from medialib.cli import find_covers
 from medialib.lib import (
     coverattempts,
+    covercheck,
     mutagentags,
     onlinecover,
     runlog,
@@ -580,7 +581,7 @@ class TestFound:
                 handle.write(b"JPEG")
             return 0
 
-        monkeypatch.setattr(find_covers.toolcapture, "run", convert)
+        monkeypatch.setattr(covercheck.toolcapture, "run", convert)
         _touch(tmp_path, "in/Show/Episode.mp3", "in/Show/Other.mp3")
         run = _run(tmp_path, sidecar=True)
         scratch = tmp_path / "scratch"
@@ -1028,24 +1029,24 @@ class TestModelStraightAway:
         return models
 
     def test_under_a_with_both_models(self, roster):
-        assert find_covers.model_straight_away() == (True, "")
+        assert covercheck.model_straight_away() == (True, "")
 
     def test_not_without_a(self, roster, monkeypatch):
         from medialib.lib import runcontext
         monkeypatch.setattr(runcontext, "get", lambda name: "")
-        assert find_covers.model_straight_away() == (False, "")
+        assert covercheck.model_straight_away() == (False, "")
 
     def test_not_without_a_model_that_looks(self, roster):
         from medialib.lib import llmroster
         roster[llmroster.COVER_LOOK] = []
-        straight, why = find_covers.model_straight_away()
+        straight, why = covercheck.model_straight_away()
         assert not straight
         assert why.startswith("none for ")
 
     def test_not_with_the_setting_off(self, roster, monkeypatch):
         from medialib.lib import aicover
         monkeypatch.setattr(aicover, "enabled", lambda: False)
-        assert find_covers.model_straight_away() == (
+        assert covercheck.model_straight_away() == (
             False, "the coverSearchLlm setting is off")
 
 
@@ -1291,7 +1292,8 @@ class TestJudge:
         monkeypatch.setattr(onlinecover, "has_embedded_cover", carries)
         monkeypatch.setattr(find_covers, "carried_cover", carried)
         monkeypatch.setattr(find_covers, "image_size", size)
-        monkeypatch.setattr(find_covers.aicover, "judge_cover", judge_cover)
+        monkeypatch.setattr(covercheck, "image_size", size)
+        monkeypatch.setattr(covercheck.aicover, "judge_cover", judge_cover)
         monkeypatch.setattr(mutagentags, "remove_cover", lambda _path: 0)
         monkeypatch.setattr(find_covers.Run, "subject_of",
                             lambda self, what: None)

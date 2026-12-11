@@ -81,11 +81,10 @@ from dataclasses import dataclass, field
 
 from medialib import commands
 from medialib.lib import (
-    aicover,
     clioptions,
     coverattempts,
+    covercheck,
     enums,
-    imagecodecs,
     imagemagick,
     imagesizes,
     llmroster,
@@ -93,15 +92,23 @@ from medialib.lib import (
     mutagentags,
     onlinecover,
     ramscratch,
-    runcontext,
     runlog,
     safety,
     settings,
     thumbnails,
-    toolcapture,
     tooldeps,
     workerpool,
 )
+from medialib.lib.covercheck import (
+    DEFAULT_MIN_MEGAPIXELS,
+    carried_cover,
+    image_size,
+    model_straight_away,
+    settled_image,
+)
+from medialib.lib.covercheck import figure as _figure
+from medialib.lib.covercheck import pixels as _pixels
+from medialib.lib.covercheck import shown as _shown
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.runlog import log
 from medialib.lib.versionsort import version_key
@@ -167,10 +174,6 @@ OPT_LONG = ("f:failed-only h:help i:ignore-folder-covers j:judge "
             "l:min-length m:min-megapixels n:dry-run s:sidecar t:per-track "
             "z:min-size")
 
-# A cover with fewer megapixels than this is looked to be replaced, and one
-# found with fewer is not written: 500x500 and up is kept.
-DEFAULT_MIN_MEGAPIXELS = 0.25
-
 # The words an image's name holds when it is a folder's cover - the converters'
 # own cover-name words, the back cover and the inlay left out.
 COVER_WORDS = ("cover", "folder", "front", "albumart")
@@ -212,10 +215,6 @@ _TRACK_NAME = re.compile(
 _EPISODE_DATE = re.compile(
     r"^\s*(?:19|20)\d{2}([-_. ]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])"
     r"(?!\d)")
-
-# The image formats a cover written beside the files keeps; any other is
-# turned into a JPEG first.
-_KEPT_IMAGE_SUFFIXES = {".jpg": ".jpg", ".jpeg": ".jpg", ".png": ".png"}
 
 # The prefix of a file written before it takes the output name, so an
 # interrupted run never leaves a half-written file under it.
@@ -445,33 +444,6 @@ def are_episodes(names: list[str]) -> bool:
     if len(names) < ALBUM_MIN_TRACKS:
         return False
     return 2 * sum(1 for name in names if is_episode_name(name)) > len(names)
-
-
-def image_size(path: str) -> tuple[int, int]:
-    """An image file's (width, height), or (0, 0) when it cannot be read."""
-    try:
-        done = subprocess.run(
-            imagemagick.identify_argv(["-ping", "-format", "%w %h\\n",
-                                       imagecodecs.coder_prefixed(path)]),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-    except OSError:
-        return 0, 0
-    if done.returncode != 0:
-        return 0, 0
-    return onlinecover.largest_size(done.stdout.decode("utf-8", "replace"))
-
-
-def _pixels(size: tuple[int, int]) -> int:
-    return size[0] * size[1]
-
-
-def _shown(size: tuple[int, int]) -> str:
-    return "%dx%d" % size
-
-
-def _figure(value: float) -> str:
-    return "%g" % value
 
 
 def is_book(source: str) -> bool:
@@ -1283,20 +1255,15 @@ class Run:
                         "kept" % held.what)
             self.tally.unjudged += 1
             return
-        why = self.unworthy(held.what, picture)
-        if why:
-            why = "the cover, " + why
-        elif self.judge_lookers:
-            fit, said = aicover.judge_cover(
-                picture, _stem(held.what) if held.what else
-                os.path.basename(self.input_dir), self.subject_of(held.what),
-                lookers=self.judge_lookers, meter_file=self.model_meter)
-            if fit is False:
-                why = "a model that sees finds it unfit" + (
-                    ": " + said if said else "")
-            elif fit is None:
-                runlog.detail("    %s: not judged on sight, %s"
-                              % (held.label, said))
+        verdict = covercheck.judge(
+            picture, _stem(held.what) if held.what else
+            os.path.basename(self.input_dir),
+            lambda: self.subject_of(held.what), min_pixels=self.min_pixels,
+            lookers=self.judge_lookers, meter_file=self.model_meter)
+        why = verdict.why
+        if verdict.unseen:
+            runlog.detail("    %s: not judged on sight, %s"
+                          % (held.label, verdict.unseen))
         if not why:
             self.tally.kept += 1
             runlog.detail("    %s: kept" % held.label)
@@ -1348,53 +1315,6 @@ class Run:
         log("    Took the cover out of a copy in %s"
             % os.path.relpath(copy, self.output_dir))
         self.tally.stripped.append(relative)
-
-
-def carried_cover(source: str, scratch: str) -> str:
-    """The cover ``source`` carries, drawn out into ``scratch`` under the
-    extension of its kind, or "" when none could be."""
-    thumbnails.extract_source_cover(source, scratch)
-    drawn = os.path.join(scratch, "tempCover.jpg")
-    if not os.path.isfile(drawn) or os.path.getsize(drawn) == 0:
-        return ""
-    kind = onlinecover.image_kind(drawn)
-    if kind and kind != "jpg":
-        named = os.path.join(scratch, "tempCover." + kind)
-        os.replace(drawn, named)
-        return named
-    return drawn
-
-
-def settled_image(image: str, scratch: str, keep_png: bool,
-                  stem: str = "found") -> str:
-    """``image`` moved to ``scratch`` as found.jpg (or ``stem``.jpg) - or,
-    with ``keep_png``, as a .png for a PNG - turned into a JPEG first where
-    it is neither; "" when that fails."""
-    kept = _KEPT_IMAGE_SUFFIXES.get(_suffix(image))
-    if kept and (kept == ".jpg" or keep_png):
-        found = os.path.join(scratch, stem + kept)
-        os.replace(image, found)
-        return found
-    found = os.path.join(scratch, stem + ".jpg")
-    toolcapture.run(imagemagick.convert_argv(
-        ["-quiet", imagecodecs.coder_prefixed(image), found]),
-        warning="the cover found was not converted to a JPEG")
-    return found if os.path.isfile(found) else ""
-
-
-def model_straight_away() -> tuple[bool, str]:
-    """Whether a model searches for every cover straight away, the
-    catalogues not asked first: under -A, where one can search and one can
-    look. Else why not - "" without -A."""
-    if not runcontext.get(runcontext.AI_VARIABLE):
-        return False, ""
-    if not aicover.enabled():
-        return False, "the %s setting is off" % aicover.SWITCH_VARIABLE
-    for task in (llmroster.COVER_SEARCH, llmroster.COVER_LOOK):
-        models, why = llmroster.optional(task)
-        if not models:
-            return False, why
-    return True, ""
 
 
 def report(run: Run, looked_for: list[str]) -> None:
