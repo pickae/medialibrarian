@@ -459,6 +459,43 @@ class TestStoppedForTheGPU:
             server.stop()
 
 
+class TestTheRunsEnd:
+    """A worker ends without its exit hooks, so the server it started is the
+    run's to stop: the process that owns the run stops it as the run ends; a
+    command run inside another leaves the outer run its servers."""
+
+    @pytest.fixture
+    def worker_server(self, gpu, serve, tmp_path, monkeypatch):
+        import subprocess
+
+        from medialib.lib import safety
+        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
+            monkeypatch.delenv(name, raising=False)
+        safety.init_abort_flag(str(tmp_path / "abortRequested"))
+        port = _port()
+        url = "http://127.0.0.1:%d" % port
+        started = subprocess.Popen(serve(port).split(), start_new_session=True)
+        assert _until(lambda: modelserver.answering(url))
+        modelserver._note_started(url, started.pid)
+        yield started
+        if started.poll() is None:
+            started.kill()
+            started.wait()
+        modelserver._forget_started()
+
+    def test_the_owner_stops_a_server_a_worker_started(self, worker_server):
+        modelserver._end_run_servers()
+        worker_server.wait(timeout=10)
+        assert modelserver._started_elsewhere(set()) == {}
+
+    def test_a_command_run_inside_leaves_it(self, worker_server):
+        from medialib.lib import runcontext
+        runcontext.settle("ABORT_FLAG_OWNER", "1")   # another process's run
+        modelserver._end_run_servers()
+        time.sleep(0.5)
+        assert worker_server.poll() is None
+
+
 class TestTheAddress:
     @pytest.mark.parametrize("url", ["127.0.0.1:8082",
                                      "http://127.0.0.1:8082/v1",

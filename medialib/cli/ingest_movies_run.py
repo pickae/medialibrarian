@@ -3117,7 +3117,8 @@ def _transcribe_one(state, record: str, lane: str = "") -> None:
                 record, state.whisper, rules.MAX_WHISPER_SYNC_OFFSET,
                 state.ffsubsync_quality, state.ram_root, log,
                 gpu=lambda: _whisper_turn(state),
-                make_room=lambda: _room_for_whisper(state))
+                make_room=lambda: _room_for_whisper(state),
+                llm_turn=lambda: _gpu_claim(state, "llm", _llm_vram_mib()))
         except gputurn.GateAborted:
             return
 

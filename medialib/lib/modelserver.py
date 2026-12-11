@@ -472,9 +472,22 @@ def _started_elsewhere(mine: set[int]) -> dict[str, int]:
             pid = int(figure)
         except ValueError:
             continue
-        if base and pid > 0 and pid not in mine and _alive(pid):
+        if base and pid > 0 and pid not in mine and _leads_group(pid):
             found[base] = pid
     return found
+
+
+def _leads_group(pid: int) -> bool:
+    """Whether ``pid`` is alive and still leads its own process group, as a
+    server started here does - not a later process that took its number.
+    Never on a system without process groups (Windows), where none could be
+    signalled."""
+    if not hasattr(os, "getpgid"):
+        return False
+    try:
+        return _alive(pid) and os.getpgid(pid) == pid
+    except OSError:
+        return False
 
 
 def _say_stopped(log: Callable[[str], None] | None, base: str,
@@ -538,14 +551,22 @@ def _forget_started() -> None:
                     os.remove(os.path.join(directory, name))
 
 
-def _forget_at_exit() -> None:
-    """The run's notes of its servers removed as it ends, by the process that
-    owns the run (or one no run was settled in), or by any once the run is
-    interrupted, since the whole run is stopping."""
+def _end_run_servers() -> None:
+    """As the run ends - in the process that owns it (or one no run was
+    settled in), or in any once the run is interrupted, since the whole run is
+    stopping - every server another of its processes started is stopped: a
+    worker ends without its exit hooks, so a server it started would outlive
+    the run. Then the run's notes of its servers are removed. A command run
+    inside another leaves the outer run its servers."""
     owner = runcontext.get("ABORT_FLAG_OWNER")
-    if runcontext.interrupted() or not owner or owner == str(os.getpid()):
-        _forget_started()
+    if not (runcontext.interrupted() or not owner
+            or owner == str(os.getpid())):
+        return
+    for _base, pid in sorted(_started_elsewhere(set()).items()):
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+    _forget_started()
 
 
 atexit.register(stop_all)
-atexit.register(_forget_at_exit)
+atexit.register(_end_run_servers)

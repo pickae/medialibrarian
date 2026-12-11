@@ -597,7 +597,8 @@ def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
 def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
                           quality: str, ram_root: str, log,
                           gpu=contextlib.nullcontext,
-                          make_room=None) -> None:
+                          make_room=None,
+                          llm_turn=contextlib.nullcontext) -> None:
     """One queued transcription - a worker entry point.
 
     ``record`` is a whole queue record whose five ``\\x1f`` separated fields are
@@ -616,7 +617,9 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     With :func:`diarize` on, every line of the transcript is put down to its
     speaker, named where :mod:`aispeakernames` can tell who it is; a
     transcript that cannot be made that way, or is made on the CPU, is made
-    without them.
+    without them. The naming is held in ``llm_turn``, the language model's
+    turn on the card, so whisper in another worker neither starts beside it
+    nor stops the model's server under it.
     """
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
@@ -646,8 +649,9 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
                 mka, out_dir, whisper_srt, whisper, english, task, lang, srt,
                 log, gpu, make_room, _speakers_here(whisper))
             if speakers:
-                aispeakernames.name_speakers(whisper_srt, _about(srt),
-                                             log=log)
+                with llm_turn():
+                    aispeakernames.name_speakers(whisper_srt, _about(srt),
+                                                 log=log)
             srt_dir = os.path.dirname(srt)
             if made and srt_dir:
                 os.makedirs(srt_dir, exist_ok=True)
