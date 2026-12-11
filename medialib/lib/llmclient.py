@@ -808,6 +808,8 @@ class Llm:
                 return answer.text, answer.written, answer.read
             except llmharness.HarnessUnavailable as error:
                 raise _UnavailableError(str(error)) from error
+            except llmharness.HarnessTimeout as error:
+                raise _PermanentLlmError(str(error)) from error
             except llmharness.HarnessError as error:
                 raise LlmError(str(error)) from error
         # Plain text calls keep their original 3-argument shape so callers and

@@ -638,9 +638,15 @@ MAX_EPISODE_IMAGES = 3
 SERIES_SYSTEM = """You find cover images for a personal audio library. You can \
 search the web and read pages. You are given what is known about a series of \
 episodes - a podcast, a show, a series of recordings - and a numbered list of \
-its episodes that have no image yet. The episodes are of the same show, so \
-the same sites and pages will serve most of them: find the show's pages \
-once, then each episode's own page or image from there.
+its episodes that have no image yet. They were taken for one show's \
+episodes because they lie in one folder and look alike. Mostly they are, \
+and then the same sites and pages will serve most of them: find the show's \
+pages once, then each episode's own page or image from there. But the folder \
+may also just collect separate works - books, albums or recordings by \
+different makers, with no show in common. Settle that first, from their \
+titles and makers and a quick look: where no show or series turns up that \
+holds them, do not keep searching for one - find each one's own cover as a \
+work of its own, by its title and maker, and give "show": [].
 
 For each episode, give the images that are THIS episode's own image - the \
 same title, the same date or number. A wrong image is worse than none: give \
@@ -719,7 +725,7 @@ def series_prompt(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
             "the show's own site and feed, its pages on the podcast "
             "directories and video sites, other spellings"),
         "## The show's artwork\n\n%s" % (
-            "Wanted too: give it under \"show\"." if want_show else
+            "Wanted too, where there is a show: give it under \"show\"." if want_show else
             "Not wanted: the show already has it. Give \"show\": []."),
     ]
     return "\n\n".join(sections) + "\n"

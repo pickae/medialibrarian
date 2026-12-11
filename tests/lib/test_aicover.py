@@ -505,6 +505,7 @@ class TestSeriesCovers:
         assert len(model.asked) == 1
         system, prompt = model.asked[0]
         assert system == aicover.SERIES_SYSTEM
+        assert "separate works" in system
         assert ("1. 20240101 Part 1.opus - title: Flying in Winter; "
                 "date: 2024-01-01") in prompt
         assert "2. 20240102 Part 2.opus" in prompt

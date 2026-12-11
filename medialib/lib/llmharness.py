@@ -93,6 +93,12 @@ class HarnessUnavailable(HarnessError):
     queue is full."""
 
 
+class HarnessTimeout(HarnessError):
+    """The session did not answer within its time. Not asked again: a session
+    searches and reads for as long as it is let, so a second one would most
+    likely run out of time the same way, at the same cost."""
+
+
 class _VariantUnavailable(HarnessError):
     """The harness has no variant of the model by the name it was asked for."""
 
@@ -229,7 +235,7 @@ def _ask(harness: Harness, model: str, system: str, prompt: str,
             raise HarnessError("no way to run %s" % harness.value)
         except subprocess.TimeoutExpired as error:
             session = _opencode_session(error.stdout or b"") or session
-            raise HarnessError("%s did not answer within %d seconds"
+            raise HarnessTimeout("%s did not answer within %d seconds"
                                % (harness.program, timeout)) from error
         except OSError as error:
             raise HarnessError("%s could not be started: %s"

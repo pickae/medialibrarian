@@ -104,7 +104,10 @@ A series is looked for **as a whole**, not episode by episode:
   see Batching in [models.md](../models.md)), together
   with the series' artwork where that is still missing. The model visits
   the show's pages once and answers which image belongs to which episode,
-  and which is the series'. Each episode's images are then judged on sight
+  and which is the series'. It is told the files may instead be separate
+  works that only share a folder (books by different authors, say): where
+  it finds no show that holds them, it looks for each one's own cover and
+  gives no series artwork. Each episode's images are then judged on sight
   separately, as for any other file. A model can be wrong about which
   image is whose.
 
