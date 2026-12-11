@@ -273,6 +273,18 @@ class TestTheLook:
         assert "large blocks of flat colour" in prompt
         assert "middle of a large canvas" in prompt
 
+    def test_the_model_is_told_to_pass_over_made_up_title_cards(self,
+                                                              tmp_path):
+        # A site with no cover makes one up from the title on a plain
+        # background; that is no cover, but lettering by design still is.
+        model = _Model(_THREE, sees=True, look='{"choice": 1}')
+        _cover(tmp_path, model)
+        prompt = model.shown[0][0]
+        assert "plain font on a uniform" in prompt
+        assert "Do not take such a placeholder" in prompt
+        assert "clearly made up by a computer" in prompt
+        assert "is the original art" in prompt
+
     def test_none_plausible_is_no_cover_and_leaves_nothing(self, tmp_path):
         model = _Model(_THREE, sees=True,
                        look='{"choice": null, "why": "all three are banners"}')
