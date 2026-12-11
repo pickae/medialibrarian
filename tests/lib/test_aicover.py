@@ -655,3 +655,61 @@ class TestFolderCoverLook:
         assert picked == ""
         assert modelmeter.gathered(str(meter))[1].requests == 0
 
+
+
+class TestJudgingACoverThereIs:
+    """A cover a recording already has is shown to a model that sees, by the
+    rules a cover found on the web is taken by, and kept or not."""
+
+    SUBJECT = onlinecover.Subject(["The Quiet Orchard"], ["Ann Mirelle"], [],
+                                  5 * 3600, "audiobook")
+
+    def _judge(self, tmp_path, look, sees=True, **kwargs):
+        picture = tmp_path / "cover.jpg"
+        picture.write_bytes(_JPEG)
+        model = _Model("", can_search=False, sees=sees, look=look)
+        verdict = aicover.judge_cover(str(picture), "The Quiet Orchard",
+                                      self.SUBJECT, lookers=[model],
+                                      prepare=_as_is, **kwargs)
+        return verdict, model
+
+    def test_one_the_model_takes_is_kept(self, tmp_path):
+        (fit, why), model = self._judge(
+            tmp_path, '{"choice": 1, "why": "the title is on it"}')
+        assert (fit, why) == (True, "the title is on it")
+        prompt, pictures = model.shown[0]
+        assert pictures == [_JPEG]
+        assert "kept with this recording as its cover" in prompt
+        assert "1. from" not in prompt
+        # The rules of a cover found: its art, its real detail, no canvas.
+        assert "fake high resolution" in prompt
+        assert "middle of a large canvas" in prompt
+
+    def test_one_it_does_not_is_unfit(self, tmp_path):
+        (fit, why), _model = self._judge(
+            tmp_path, '{"choice": null, "why": "a blurry blow-up"}')
+        assert (fit, why) == (False, "a blurry blow-up")
+
+    @pytest.mark.parametrize("look", ["I cannot tell", '{"choice": 2}',
+                                      '{"choice": true}'])
+    def test_an_answer_that_is_no_verdict_judges_nothing(self, tmp_path,
+                                                         look):
+        (fit, _why), _model = self._judge(tmp_path, look)
+        assert fit is None
+
+    def test_a_model_that_does_not_see_judges_nothing(self, tmp_path):
+        (fit, _why), model = self._judge(tmp_path, '{"choice": null}',
+                                         sees=False)
+        assert fit is None
+        assert model.shown == []
+
+    def test_no_model_judges_nothing(self, tmp_path):
+        picture = tmp_path / "cover.jpg"
+        picture.write_bytes(_JPEG)
+        assert aicover.judge_cover(str(picture), "x", self.SUBJECT,
+                                   lookers=[])[0] is None
+
+    def test_the_look_is_counted_for_the_run(self, tmp_path):
+        meter = tmp_path / "meter"
+        self._judge(tmp_path, '{"choice": 1}', meter_file=str(meter))
+        assert modelmeter.gathered(str(meter))[1].requests == 1

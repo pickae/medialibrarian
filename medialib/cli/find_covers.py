@@ -55,6 +55,15 @@ catalogues were asked or a model as well, and the sites that were tried. It
 is kept up to date as the run goes, so it holds what an interrupted run got
 through. A rerun looks for those again unless -k leaves them alone, which
 carries on where the last run stopped; -f looks for them and nothing else.
+
+Under -j nothing is looked for: the covers the input has are judged by the
+rules one found is held to - under -m megapixels it is too small, and under
+-A a model that sees judges it as it judges one found, by whether it is this
+recording's cover art and by the detail it really holds. A cover embedded
+that is found unfit is taken out of a copy of the file, written at its
+relative path under <outputDir>; a cover image found unfit - an album's or a
+series' folder.jpg, an image named after a file - is listed, since the input
+is only read and a mirrored tree cannot take a file away.
 """
 
 from __future__ import annotations
@@ -104,8 +113,9 @@ USAGE_HEAD = """Usage:
     outputDir     where what is found is written, at the same relative path:
                   a copy of the file with the cover embedded, or the cover as
                   an image - folder.jpg for an album, one named after the
-                  file under -s. Created if missing, and refused if it lies
-                  inside inputDir.
+                  file under -s; under -j, a copy of the file with its
+                  unfit cover taken out. Created if missing, and refused if
+                  it lies inside inputDir.
 Options:"""
 
 CREDITS_LINE = "look online for the covers audio files lack"
@@ -117,6 +127,10 @@ h |  | Print this help page.
 i |  | Also look for a file or album whose folder holds a cover
                     image (folder.jpg, cover.png, an image sharing its name,
                     ...), rather than taking that image as its cover.
+j |  | Judge the covers the files and albums have rather than
+                    look for any: one under -m, or one a model that sees
+                    finds unfit (under -A), is taken out of a copy of its
+                    file; an unfit cover image is only listed.
 k |  | Leave alone what the fail log lists, carrying on where
                     the last run stopped rather than looking for those again.
 l | <minutes> | Leave alone a file shorter than this; an album is not
@@ -144,10 +158,12 @@ m | nonNegNum | megapixel threshold
 z | nonNegNum | minimum size
 """
 
-OPT_VARS = ("f:failedOnly i:ignoreFolderCovers k:skipFailed l:minMinutes "
+OPT_VARS = ("f:failedOnly i:ignoreFolderCovers j:judge k:skipFailed "
+            "l:minMinutes "
             "m:minMegapixels n:dryRun s:sidecar t:perTrack z:minMegabytes")
 OPT_COLUMN = 20
-OPT_LONG = ("f:failed-only h:help i:ignore-folder-covers k:skip-failed "
+OPT_LONG = ("f:failed-only h:help i:ignore-folder-covers j:judge "
+            "k:skip-failed "
             "l:min-length m:min-megapixels n:dry-run s:sidecar t:per-track "
             "z:min-size")
 
@@ -490,6 +506,13 @@ class Tally:
     below_minimum: int = 0
     done_before: int = 0
     failed_before: int = 0
+    # Under -j: the covers kept, those taken out of a copy, those that could
+    # not be, the unfit cover images with why, and those not judged.
+    kept: int = 0
+    stripped: list[str] = field(default_factory=list)
+    unstripped: list[str] = field(default_factory=list)
+    unfit_images: list[tuple[str, str]] = field(default_factory=list)
+    unjudged: int = 0
 
 
 @dataclass
@@ -654,6 +677,22 @@ class FailLog:
 
 
 @dataclass
+class Held:
+    """A cover the input has, to be judged under -j: the cover of ``what`` -
+    a folder or a file, under the input - kept as the image ``image`` there,
+    or, where that is "", carried by the file itself."""
+
+    what: str
+    image: str = ""
+
+    @property
+    def label(self) -> str:
+        return "%s (%s)" % (self.what or ".",
+                            os.path.basename(self.image) if self.image
+                            else "embedded")
+
+
+@dataclass
 class Run:
     input_dir: str
     output_dir: str
@@ -687,6 +726,9 @@ class Run:
     episode_folders: dict[str, bool] = field(default_factory=dict)
     # Where what no cover was written for is listed; None keeps no list.
     fails: FailLog | None = None
+    # Under -j, the models that may judge a cover on sight; none judges
+    # only its size.
+    judge_lookers: list = field(default_factory=list)
 
     def copy_of(self, relative: str) -> str:
         """Where the copy of one input file or folder is written."""
@@ -1177,6 +1219,151 @@ class Run:
         log("    Embedded in %s" % os.path.relpath(copy, self.output_dir))
         self.tally.embedded.append(relative)
 
+    # --- judging the covers there are (-j) --------------------------------------
+
+    def held_covers(self, relatives: list[str]) -> list[Held]:
+        """The covers the input has, folder by folder: each folder's cover
+        image, then each file's image named after it and the cover it
+        carries - counting why not where a file's is not judged."""
+        held: list[Held] = []
+        for folder, files in by_folder(relatives).items():
+            beside = album_cover(os.path.join(self.input_dir, folder))
+            if beside:
+                held.append(Held(folder, os.path.relpath(beside,
+                                                         self.input_dir)))
+            for relative in files:
+                held.extend(self.held_by(relative, beside))
+        return held
+
+    def held_by(self, relative: str, folder_image: str) -> list[Held]:
+        """The covers of the file ``relative`` to be judged: the image named
+        after it, unless it is ``folder_image``, and the one it carries."""
+        source = os.path.join(self.input_dir, relative)
+        why = self.below_minimum(source)
+        if why:
+            self.tally.below_minimum += 1
+            runlog.detail("    %s: %s" % (relative, why))
+            return []
+        held: list[Held] = []
+        own = own_image(source)
+        if own and own != folder_image:
+            held.append(Held(relative, os.path.relpath(own, self.input_dir)))
+        if not onlinecover.has_embedded_cover(source):
+            return held
+        if os.path.exists(self.copy_of(relative)):
+            self.tally.done_before += 1
+            runlog.detail("    %s: in the output already" % relative)
+        elif not relative.lower().endswith(mutagentags.COVER_SUFFIXES):
+            self.tally.cannot_carry += 1
+            runlog.detail("    %s: the cover a %s carries cannot be taken out"
+                          % (relative, _suffix(relative)))
+        else:
+            held.append(Held(relative))
+        return held
+
+    def judge(self, held: Held) -> None:
+        """One cover judged, and taken out of a copy of its file - or listed,
+        for an image - where it is unfit."""
+        scratch, status = ramscratch.ram_scratch_dir("findCovers")
+        if status != 0 or not scratch:
+            runlog.error("no scratch directory for %s" % held.label)
+            self.tally.unjudged += 1
+            return
+        try:
+            self._judge_in(held, scratch)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def _judge_in(self, held: Held, scratch: str) -> None:
+        source = os.path.join(self.input_dir, held.what)
+        picture = (os.path.join(self.input_dir, held.image) if held.image
+                   else carried_cover(source, scratch))
+        if not picture:
+            runlog.warn("%s: the cover it carries could not be read, so it is "
+                        "kept" % held.what)
+            self.tally.unjudged += 1
+            return
+        why = self.unworthy(held.what, picture)
+        if why:
+            why = "the cover, " + why
+        elif self.judge_lookers:
+            fit, said = aicover.judge_cover(
+                picture, _stem(held.what) if held.what else
+                os.path.basename(self.input_dir), self.subject_of(held.what),
+                lookers=self.judge_lookers, meter_file=self.model_meter)
+            if fit is False:
+                why = "a model that sees finds it unfit" + (
+                    ": " + said if said else "")
+            elif fit is None:
+                runlog.detail("    %s: not judged on sight, %s"
+                              % (held.label, said))
+        if not why:
+            self.tally.kept += 1
+            runlog.detail("    %s: kept" % held.label)
+            return
+        log("    %s: %s" % (held.label, why))
+        if held.image:
+            self.tally.unfit_images.append((held.image, why))
+            return
+        self._strip(held.what, source)
+
+    def subject_of(self, what: str) -> onlinecover.Subject:
+        """What the folder or file ``what`` is judged as: a folder, and a
+        file that is the only audio in its own, as a book by the folder's
+        name and its tracks' tags; any other file as a track."""
+        path = os.path.normpath(os.path.join(self.input_dir, what))
+        folder = path if os.path.isdir(path) else os.path.dirname(path)
+        if os.path.isdir(path) or is_book(path):
+            tracks = [os.path.join(folder, name) for name in sorted(
+                os.listdir(folder), key=version_key)
+                if _suffix(name) in onlinecover.AUDIO_SUFFIXES
+                and os.path.isfile(os.path.join(folder, name))]
+            seconds = sum(onlinecover.media_seconds(t) for t in tracks)
+            stereo = bool(tracks) and onlinecover.media_channels(tracks[0]) >= 2
+            return onlinecover.book_subject(folder, tracks, seconds, stereo,
+                                            meter_file=self.model_meter,
+                                            root=self.input_dir)
+        return onlinecover.track_subject(
+            path, onlinecover.media_seconds(path),
+            onlinecover.media_channels(path) >= 2,
+            meter_file=self.model_meter, root=self.input_dir)
+
+    def _strip(self, relative: str, source: str) -> None:
+        """A copy of ``source`` without the cover it carries written at
+        ``relative`` in the output."""
+        copy = self.copy_of(relative)
+        os.makedirs(os.path.dirname(copy), exist_ok=True)
+        partial = os.path.join(os.path.dirname(copy),
+                               PARTIAL_PREFIX + os.path.basename(copy))
+        safety.remove_at_exit(partial)
+        shutil.copy2(source, partial)
+        if (mutagentags.remove_cover(partial) != 0
+                or onlinecover.has_embedded_cover(partial)):
+            safety.remove_quietly(partial)
+            runlog.warn("%s: the cover could not be taken out" % relative)
+            self.tally.unstripped.append(relative)
+            return
+        shutil.copystat(source, partial)
+        os.replace(partial, copy)
+        log("    Took the cover out of a copy in %s"
+            % os.path.relpath(copy, self.output_dir))
+        self.tally.stripped.append(relative)
+
+
+def carried_cover(source: str, scratch: str) -> str:
+    """The cover ``source`` carries, drawn out into ``scratch`` under the
+    extension of its kind, or "" when none could be."""
+    thumbnails.extract_source_cover(source, scratch)
+    drawn = os.path.join(scratch, "tempCover.jpg")
+    if not os.path.isfile(drawn) or os.path.getsize(drawn) == 0:
+        return ""
+    kind = onlinecover.image_kind(drawn)
+    if kind and kind != "jpg":
+        named = os.path.join(scratch, "tempCover." + kind)
+        os.replace(drawn, named)
+        return named
+    return drawn
+
 
 def settled_image(image: str, scratch: str, keep_png: bool,
                   stem: str = "found") -> str:
@@ -1273,6 +1460,60 @@ def report(run: Run, looked_for: list[str]) -> None:
                       % (len(run.fails.entries), run.fails.path))
 
 
+def report_judged(run: Run, held: list[Held]) -> None:
+    tally = run.tally
+    spans, models = modelmeter.gathered(run.model_meter)
+    if models.requests > 1:
+        log("Cover model over the run: "
+            + modelmeter.rate_line("all", spans.seconds, models))
+    if tally.unfit_images:
+        log("Unfit cover images, left in the input to remove:")
+        for image, why in tally.unfit_images:
+            log("  %s: %s" % (image, why))
+    if tally.unstripped:
+        log("An unfit cover that could not be taken out of:")
+        for relative in tally.unstripped:
+            log("  " + relative)
+    skipped = []
+    if tally.below_minimum:
+        skipped.append("%d are under the minimum length or size"
+                       % tally.below_minimum)
+    if tally.done_before:
+        skipped.append("%d are in the output already" % tally.done_before)
+    if tally.cannot_carry:
+        skipped.append("%d carry one that cannot be taken out"
+                       % tally.cannot_carry)
+    judged = ["%d kept" % tally.kept,
+              "%d taken out of a copy" % len(tally.stripped),
+              "%d unfit image(s) listed" % len(tally.unfit_images)]
+    if tally.unstripped:
+        judged.append("%d not taken out" % len(tally.unstripped))
+    if tally.unjudged:
+        judged.append("%d not read" % tally.unjudged)
+    runlog.result("Judged %d cover(s): %s%s."
+                  % (len(held), ", ".join(judged),
+                     ("; skipped: " + ", ".join(skipped)) if skipped else ""))
+    if tally.stripped:
+        runlog.result('Written to "%s"' % run.output_dir)
+
+
+def _judge_run(run: Run, relatives: list[str], dry_run: bool) -> int:
+    log('Checking %d audio file(s) in "%s" for the covers they have'
+        % (len(relatives), run.input_dir))
+    held = run.held_covers(relatives)
+    if dry_run:
+        for one in held:
+            runlog.result(one.label)
+        runlog.result("%d cover(s) would be judged." % len(held))
+        return 0
+    for index, one in enumerate(held, start=1):
+        safety.exit_if_aborted()
+        log("[%d/%d] %s" % (index, len(held), one.label))
+        run.judge(one)
+    report_judged(run, held)
+    return 0
+
+
 def cli(argv: list | None = None) -> int:
     settings.load()
     runlog.start_run(argv)
@@ -1305,6 +1546,13 @@ def main(argv: list, program: str = "find-covers",
             declaration, "-f looks for nothing but what -k leaves alone: "
             "give one of them")
         return 1
+    judge = "j" in result.given
+    beside_the_point = [letter for letter in "fikst" if letter in result.given]
+    if judge and beside_the_point:
+        clioptions.refuse_usage(
+            declaration, "-j judges the covers there are and looks for none: "
+            "-%s has nothing to do with it" % beside_the_point[0])
+        return 1
 
     input_arg, output_arg = result.positionals
     if not os.path.isdir(input_arg):
@@ -1314,13 +1562,14 @@ def main(argv: list, program: str = "find-covers",
     output_dir = os.path.realpath(output_arg)
     if safety.require_separate_output(input_dir, output_dir):
         return 1
-    straight_away, why_not = model_straight_away()
-    if not straight_away and not onlinecover.enabled():
+    straight_away, why_not = (False, "") if judge else model_straight_away()
+    if not judge and not straight_away and not onlinecover.enabled():
         runlog.error("the coverSearch setting is off, so there is nothing to "
                      "look with. Nothing was changed.", kind="usage")
         return 1
     if tooldeps.require_tools(program,
-                              ("ffprobe", imagemagick.CONVERT_SPEC)):
+                              ("ffprobe", imagemagick.CONVERT_SPEC)
+                              + (("ffmpeg",) if judge else ())):
         return 1
 
     relatives = audio_files(input_dir)
@@ -1353,8 +1602,16 @@ def main(argv: list, program: str = "find-covers",
                   min_seconds=minutes * 60,
                   min_bytes=round(megabytes * 1_000_000),
                   catalogues=not straight_away,
-                  fails=FailLog.for_input(script_dir or commands.script_dir(),
-                                          input_dir, readonly=dry_run))
+                  fails=None if judge else FailLog.for_input(
+                      script_dir or commands.script_dir(), input_dir,
+                      readonly=dry_run))
+        if judge:
+            lookers, why_none = llmroster.optional(llmroster.COVER_LOOK)
+            run.judge_lookers = lookers
+            if not lookers:
+                log("Only the covers' size is judged: no model looks at them, "
+                    "since %s" % why_none)
+            return _judge_run(run, relatives, dry_run)
         if straight_away:
             log("A model searches for every cover; the catalogues are not "
                 "asked")

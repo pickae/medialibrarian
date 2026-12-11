@@ -1252,3 +1252,160 @@ class TestCoverAttempts:
         assert trail["a"].models == trail["b"].models == ["m (timed out)"]
         assert trail[""].no_model == "off"
         assert not trail[""].asked_a_model
+
+
+class TestJudge:
+    """Under -j the covers there are are judged by the rules one found is
+    held to, and an unfit one embedded is taken out of a copy."""
+
+    @pytest.fixture
+    def held(self, tmp_path, monkeypatch):
+        """Files that carry a cover where ``carrying`` says, of the size
+        ``sizes`` gives by path, the input's images read the same way."""
+        state = {"carrying": set(), "sizes": {}, "judged": [],
+                 "verdict": (True, "")}
+        input_dir = str(tmp_path / "in")
+
+        def carries(path):
+            relative = os.path.relpath(path, input_dir)
+            return relative in state["carrying"]
+
+        def carried(source, scratch):
+            drawn = os.path.join(scratch, "tempCover.jpg")
+            with open(drawn, "w") as handle:
+                handle.write(os.path.relpath(source, input_dir))
+            return drawn
+
+        def size(path):
+            if path.startswith(input_dir):
+                key = os.path.relpath(path, input_dir)
+            else:
+                with open(path) as handle:
+                    key = handle.read()
+            return state["sizes"].get(key, (1000, 1000))
+
+        def judge_cover(path, name, subject, **_kwargs):
+            state["judged"].append(name)
+            return state["verdict"]
+
+        monkeypatch.setattr(onlinecover, "has_embedded_cover", carries)
+        monkeypatch.setattr(find_covers, "carried_cover", carried)
+        monkeypatch.setattr(find_covers, "image_size", size)
+        monkeypatch.setattr(find_covers.aicover, "judge_cover", judge_cover)
+        monkeypatch.setattr(mutagentags, "remove_cover", lambda _path: 0)
+        monkeypatch.setattr(find_covers.Run, "subject_of",
+                            lambda self, what: None)
+
+        def scratch_dir(_name):
+            scratch = tmp_path / "scratch"
+            scratch.mkdir(exist_ok=True)
+            return str(scratch), 0
+
+        monkeypatch.setattr(find_covers.ramscratch, "ram_scratch_dir",
+                            scratch_dir)
+        return state
+
+    def _judged(self, tmp_path, lookers=(), **options):
+        run = _run(tmp_path, min_pixels=QUARTER_MP, **options)
+        run.judge_lookers = list(lookers)
+        relatives = find_covers.audio_files(str(tmp_path / "in"))
+        for one in run.held_covers(relatives):
+            run.judge(one)
+        return run
+
+    def test_every_cover_there_is_is_judged(self, tmp_path, held):
+        _touch(tmp_path, "in/Album/01 One.mp3", "in/Album/02 Two.mp3",
+               "in/Album/folder.jpg", "in/Album/02 Two.png",
+               "in/Odd/odd.wav", "in/Done/done.mp3", "out/Done/done.mp3")
+        held["carrying"] = {os.path.join("Album", "01 One.mp3"),
+                            os.path.join("Odd", "odd.wav"),
+                            os.path.join("Done", "done.mp3")}
+        run = _run(tmp_path)
+        found = run.held_covers(find_covers.audio_files(str(tmp_path / "in")))
+        assert [one.label for one in found] == [
+            "Album (folder.jpg)", os.path.join("Album", "01 One.mp3")
+            + " (embedded)", os.path.join("Album", "02 Two.mp3")
+            + " (02 Two.png)"]
+        assert (run.tally.cannot_carry, run.tally.done_before) == (1, 1)
+
+    def test_a_small_embedded_cover_is_taken_out_of_a_copy(self, tmp_path,
+                                                           held):
+        _touch(tmp_path, "in/a/small.mp3", "in/b/large.mp3", data=b"audio")
+        os.utime(tmp_path / "in/a/small.mp3", (1_000_000, 1_000_000))
+        held["carrying"] = {os.path.join("a", "small.mp3"),
+                            os.path.join("b", "large.mp3")}
+        held["sizes"] = {os.path.join("a", "small.mp3"): (300, 300)}
+        run = self._judged(tmp_path)
+        copy = tmp_path / "out/a/small.mp3"
+        assert copy.read_bytes() == b"audio"
+        assert copy.stat().st_mtime == 1_000_000
+        assert not (tmp_path / "out/b").exists()
+        assert run.tally.stripped == [os.path.join("a", "small.mp3")]
+        assert run.tally.kept == 1
+        assert os.listdir(tmp_path / "out/a") == ["small.mp3"]
+
+    def test_a_small_cover_image_is_listed_and_nothing_written(
+            self, tmp_path, held):
+        _touch(tmp_path, "in/Book/book.mp3", "in/Book/cover.jpg")
+        held["sizes"] = {os.path.join("Book", "cover.jpg"): (200, 200)}
+        run = self._judged(tmp_path)
+        assert run.tally.unfit_images == [(
+            os.path.join("Book", "cover.jpg"),
+            "the cover, 200x200, is under 0.25 megapixels")]
+        assert os.listdir(tmp_path / "out") == []
+
+    def test_a_model_that_sees_judges_what_is_large_enough(self, tmp_path,
+                                                           held):
+        _touch(tmp_path, "in/a/blown.mp3", "in/b/small.mp3")
+        held["carrying"] = {os.path.join("a", "blown.mp3"),
+                            os.path.join("b", "small.mp3")}
+        held["sizes"] = {os.path.join("b", "small.mp3"): (100, 100)}
+        held["verdict"] = (False, "a small picture on a large canvas")
+        run = self._judged(tmp_path, lookers=["looker"])
+        # The small one is unfit by its size alone; the model is not asked.
+        assert held["judged"] == ["blown"]
+        assert sorted(run.tally.stripped) == [os.path.join("a", "blown.mp3"),
+                                              os.path.join("b", "small.mp3")]
+
+    def test_a_model_that_cannot_say_keeps_the_cover(self, tmp_path, held):
+        _touch(tmp_path, "in/a/track.mp3")
+        held["carrying"] = {os.path.join("a", "track.mp3")}
+        held["verdict"] = (None, "no vision model answered")
+        run = self._judged(tmp_path, lookers=["looker"])
+        assert (run.tally.kept, run.tally.stripped) == (1, [])
+
+    def test_without_a_model_only_the_size_is_judged(self, tmp_path, held):
+        _touch(tmp_path, "in/a/track.mp3")
+        held["carrying"] = {os.path.join("a", "track.mp3")}
+        self._judged(tmp_path)
+        assert held["judged"] == []
+
+    def test_a_copy_the_cover_would_not_leave_is_not_written(
+            self, tmp_path, held, monkeypatch):
+        _touch(tmp_path, "in/a/track.mp3")
+        held["carrying"] = {os.path.join("a", "track.mp3")}
+        held["sizes"] = {os.path.join("a", "track.mp3"): (10, 10)}
+        monkeypatch.setattr(mutagentags, "remove_cover", lambda _path: 1)
+        run = self._judged(tmp_path)
+        assert run.tally.unstripped == [os.path.join("a", "track.mp3")]
+        assert os.listdir(tmp_path / "out/a") == []
+
+    def test_a_dry_run_lists_what_would_be_judged(self, tmp_path, held,
+                                                  monkeypatch):
+        _touch(tmp_path, "in/a/track.mp3", "in/a/folder.jpg")
+        lines: list = []
+        monkeypatch.setattr(find_covers, "log", lines.append)
+        monkeypatch.setattr(runlog, "result", lines.append)
+        run = _run(tmp_path)
+        monkeypatch.setattr(run, "judge", pytest.fail)
+        find_covers._judge_run(
+            run, find_covers.audio_files(str(tmp_path / "in")), True)
+        assert lines[1:] == ["a (folder.jpg)", "1 cover(s) would be judged."]
+
+    @pytest.mark.parametrize("letter", ["f", "i", "k", "s", "t"])
+    def test_what_has_to_do_with_looking_is_refused(self, tmp_path, letter,
+                                                    capsys):
+        (tmp_path / "in").mkdir()
+        assert find_covers.main(["-j", "-" + letter, str(tmp_path / "in"),
+                                 str(tmp_path / "out")]) == 1
+        assert "-%s has nothing to do with it" % letter in capsys.readouterr().err

@@ -21,7 +21,7 @@ import sys
 
 import pytest
 
-from medialib.lib import mutagentags
+from medialib.lib import mutagentags, onlinecover
 
 pytestmark = [
     pytest.mark.media,
@@ -83,8 +83,10 @@ def audio(tmp_path):
     standing in for one the pipeline has just produced."""
     def make(name):
         path = tmp_path / name
-        codec = ["-c:a", "libopus", "-b:a", "64k"] if name.endswith(".opus") \
-            else ["-c:a", "aac"]
+        codec = (["-c:a", "libopus", "-b:a", "64k"] if name.endswith(".opus")
+                 else ["-c:a", "flac"] if name.endswith(".flac")
+                 else ["-c:a", "libmp3lame"] if name.endswith(".mp3")
+                 else ["-c:a", "aac"])
         subprocess.run(
             ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", "lavfi",
              "-i", "sine=frequency=440:duration=3", *codec, str(path)],
@@ -179,6 +181,30 @@ class TestTheMP4CoverGoesIn:
         # the cover is the JPEG itself: MP4Cover is the bytes, tagged
         assert covr[0] == cover.read_bytes()
         assert covr[0].imageformat == MP4Cover.FORMAT_JPEG
+
+
+class TestTheCoverComesOut:
+    """What judging a cover unfit takes out of a copy: every picture, from
+    wherever the format keeps it, and nothing else."""
+
+    @pytest.mark.parametrize("name", ["art.opus", "art.m4a", "art.flac",
+                                      "art.mp3"])
+    def test_every_format_that_takes_one_gives_it_up(self, audio, cover,
+                                                     name):
+        target = audio(name)
+        assert mutagentags.embed_cover(str(target), str(cover)) == 0
+        assert onlinecover.has_embedded_cover(str(target))
+        assert mutagentags.remove_cover(str(target)) == 0
+        assert not onlinecover.has_embedded_cover(str(target))
+
+    def test_one_without_a_cover_is_left_as_it_was(self, audio):
+        target = audio("art.opus")
+        before = target.read_bytes()
+        assert mutagentags.remove_cover(str(target)) == 0
+        assert target.read_bytes() == before
+
+    def test_a_file_that_is_not_there_is_a_status(self, tmp_path):
+        assert mutagentags.remove_cover(str(tmp_path / "gone.opus")) == 1
 
 
 class TestTheStatusIsAStatus:
