@@ -37,8 +37,10 @@ marker=""; outTemplate=""; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 for a in "$@"; do
     if [[ "$a" == *"/fails" ]]; then
@@ -64,8 +66,10 @@ marker=""; outTemplate=""; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 label="${outTemplate#"$LIBRARY/"}"; label="${label%%/*}"
 printf '%s start %s\n' "$label" "$(date +%s%N)" >> "$OVERLAP_LOG"
@@ -82,8 +86,10 @@ marker=""; outTemplate=""; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 episode="${outTemplate%/*}/e.opus"
 mkdir -p "${episode%/*}"; printf 'x' > "$episode"
@@ -101,8 +107,10 @@ marker=""; outTemplate=""; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 label="${outTemplate%/*}"
 printf '%s\n' "${label##*/}" >> "$RAN_LOG"
@@ -135,8 +143,10 @@ for a in "$@"; do
     [[ "$prev" == "--extractor-args" && "$a" == "generic:impersonate" ]] && impersonate=1
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 label="${outTemplate%/*}"
 if [[ "$label" == *cloudflare* && "$impersonate" == 0 ]]; then
@@ -166,9 +176,11 @@ marker=""; outTemplate=""; video=0; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     [[ "$a" == "--merge-output-format" ]] && video=1
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 folder="${outTemplate%/*}"
 mkdir -p "$folder"
@@ -225,8 +237,10 @@ marker=""; outTemplate=""; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 episode="${outTemplate%/*}/episode$n.opus"
 mkdir -p "${episode%/*}"
@@ -318,6 +332,24 @@ def _option(argv, flag):
         if argument == flag:
             return argv[index + 1]
     return None
+
+
+def _paths(argv):
+    """Each ``-P <kind>:<path>`` of a recorded argv, by kind."""
+    found = {}
+    for index, argument in enumerate(argv[:-1]):
+        if argument == "-P":
+            kind, _, path = argv[index + 1].partition(":")
+            found[kind] = path
+    return found
+
+
+def _output(argv):
+    """Where a recorded call writes its episode: the -o template, under the
+    home path when one is given."""
+    template = _option(argv, "-o") or ""
+    home = _paths(argv).get("home")
+    return f"{home}/{template}" if home else template
 
 
 class TestARunOverATable:
@@ -434,8 +466,15 @@ class TestTheArgvAFeedIsCalledWith:
         return ytdlp
 
     def test_the_output_template_arrives_as_one_argument(self, run):
-        assert _option(run.argv(1), "-o") == str(
+        assert _output(run.argv(1)) == str(
             run.library / "AI/latent space/%(upload_date)s %(title)s.%(ext)s")
+
+    def test_the_pieces_are_written_in_the_run_s_scratch(self, run):
+        # The test scratch base is a named ramScratchBase, which is trusted
+        # to be a RAM disk; the directory is gone once the feed is done.
+        temp = _paths(run.argv(1))["temp"]
+        assert temp.startswith(os.environ["ramScratchBase"])
+        assert not os.path.exists(temp)
 
     def test_the_url_is_the_last_argument(self, run):
         assert run.argv(1)[-1] == "https://example.test/latent"
@@ -450,7 +489,7 @@ class TestTheArgvAFeedIsCalledWith:
         assert run.library.is_dir()
 
     def test_a_feeds_own_name_template_is_not_the_default(self, run):
-        assert _option(run.argv(2), "-o") == str(
+        assert _output(run.argv(2)) == str(
             run.library / "Misc/Some Host/%(title)s.%(ext)s")
 
 
@@ -839,7 +878,7 @@ class TestTheCloudflareChallenge:
         found = []
         for call in sorted(ytdlp.calls.glob("call*")):
             argv = call.read_text().splitlines()
-            if folder in (_option(argv, "-o") or ""):
+            if folder in _output(argv):
                 found.append(argv)
         return found
 

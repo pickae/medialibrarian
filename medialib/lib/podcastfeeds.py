@@ -83,6 +83,11 @@ PODCAST_DEFAULT_PLAYLIST_END = 20
 
 PODCAST_UNLIMITED_PLAYLIST_END = 0
 
+# The room in RAM a feed's downloads must find before they are put there, by
+# what the profile fetches. A video episode lands as two streams plus the file
+# they are merged into, so it needs several times its own size while it lasts.
+PODCAST_RAM_NEED_BYTES = {"audio": 1 << 30, "video": 8 << 30}
+
 PODCAST_COLUMNS = ("active", "subdir", "nameTemplate", "playlistEnd", "extraArgs",
                    "url")
 
@@ -600,7 +605,8 @@ def podcast_call(output_root: str, archive_file: str, subdir: str,
                  date_before: str = "",
                  sponsorblock: str | None = None,
                  ffmpeg_location: str = "",
-                 transcripts: Sequence[str] = ()) -> list[str] | None:
+                 transcripts: Sequence[str] = (),
+                 temp_dir: str = "") -> list[str] | None:
     """The complete argv for one feed, or None when the profile is unknown.
 
     ``sponsorblock`` carries the caller's settled answer as three states: None
@@ -615,6 +621,12 @@ def podcast_call(output_root: str, archive_file: str, subdir: str,
 
     ``transcripts`` are the languages the user speaks, given when each
     episode's captions are to be fetched with it - see feedtranscripts.
+
+    ``temp_dir`` is where yt-dlp writes the fragments, the separate streams and
+    the thumbnail it works from, "" to write them beside the episode. Only the
+    finished file is moved to the output root. yt-dlp joins the temp path onto
+    the output template, and an absolute template would leave the temp path
+    out, so with one the output root is given as the home path instead.
     """
     output_root = output_root.removesuffix("/")
     subdir = subdir.removesuffix("/")
@@ -628,7 +640,12 @@ def podcast_call(output_root: str, archive_file: str, subdir: str,
         return None
 
     call: list[str] = list(ytdlp_command)
-    call += ["-o", f"{output_root}/{subdir}/{template}"]
+    if temp_dir:
+        call += ["-P", f"home:{output_root}/{subdir}",
+                 "-P", f"temp:{temp_dir}",
+                 "-o", template]
+    else:
+        call += ["-o", f"{output_root}/{subdir}/{template}"]
     # The unlimited row asks for no --playlist-end at all rather than for a very
     # large one.
     if playlist_end != str(PODCAST_UNLIMITED_PLAYLIST_END):

@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -260,6 +261,10 @@ def _take_dir_lock(path: str) -> None:
             return
 
 
+# Whether a feed's intermediate files are written in RAM: on unless set off.
+RAM_DOWNLOADS_VARIABLE = "podcastRamDownloads"
+
+
 class Run:
     """The settled world one run works in: what was asked for, where things go,
     and the scratch its processes speak back through."""
@@ -308,6 +313,34 @@ class Run:
         return ()
 
     # --- one feed ---------------------------------------------------------
+    def download_scratch(self, profile: str) -> str:
+        """A fresh directory in RAM for one feed's intermediate files, or ""
+        to leave them beside the episodes.
+
+        Only a real RAM filesystem, or a ``ramScratchBase`` the user named,
+        is used: a scratch base that fell back to an ordinary temporary
+        directory would turn one write into a write and a copy across disks.
+        A feed that would not find room for its kind of download is left on
+        disk too, rather than fail halfway when the RAM fills up.
+        """
+        if not settings.switched_on(RAM_DOWNLOADS_VARIABLE):
+            return ""
+        base = ramscratch.ram_base()
+        if not base:
+            return ""
+        if (ramscratch.filesystem_type(base) not in ("tmpfs", "ramfs")
+                and not os.environ.get("ramScratchBase", "")):
+            return ""
+        need = podcastfeeds.PODCAST_RAM_NEED_BYTES.get(
+            podcastfeeds.podcast_profile_media(profile), 0)
+        free = ramscratch.ram_dir_free_bytes(base)
+        if free is None or free < need:
+            return ""
+        try:
+            return tempfile.mkdtemp(prefix="download.", dir=base)
+        except OSError:
+            return ""
+
     def run_feed(self, index: int, podcast: str, row: str, provider: str,
                  root: str, profile: str) -> None:
         """Make one feed's call and record its outcome where the parent reads
@@ -322,6 +355,7 @@ class Run:
             return
 
         fields = podcastfeeds.split_podcast_row(row)
+        temp_dir = self.download_scratch(profile)
         # active, subdir, nameTemplate, playlistEnd, extraArgs, url - the
         # column order the table is written in.
         argv = podcastfeeds.podcast_call(
@@ -333,8 +367,11 @@ class Run:
             date_before=runcontext.get("PODCAST_DATE_BEFORE", ""),
             sponsorblock=runcontext.get("PODCAST_SPONSORBLOCK", None),
             ffmpeg_location=self.ffmpeg_location,
-            transcripts=self.transcripts_for(profile))
+            transcripts=self.transcripts_for(profile),
+            temp_dir=_native_path(temp_dir, self.platform) if temp_dir else "")
         if argv is None:
+            if temp_dir:
+                shutil.rmtree(temp_dir, ignore_errors=True)
             return
 
         # The feed's site takes its turn in the request queue first: two feeds
@@ -371,6 +408,10 @@ class Run:
                                                                 self.platform)))
             status, _, output = self._download(retry, manifest, podcast,
                                                block_flag, provider)
+        # What a failed or interrupted download left there goes now, so the
+        # next feed finds the room; the run's own cleanup catches the rest.
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
         # A feed the reader cut short did not fail - it was stopped, and saying
         # otherwise would put it in the list of feeds to go and look at.

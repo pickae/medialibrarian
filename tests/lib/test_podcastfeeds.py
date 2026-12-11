@@ -1206,3 +1206,18 @@ def test_measured_bytes_stand_for_episodes_renamed_since(tmp_path):
     pf.record_manifest_bytes(str(manifests / "feed1"))
     (tmp_path / "one.opus").rename(tmp_path / "renamed.opus")
     assert pf.podcast_download_stats(str(manifests)) == (1, 10)
+
+
+def test_a_temp_dir_moves_the_output_root_to_the_home_path():
+    # yt-dlp joins the temp path onto the output template, and an absolute
+    # template would drop it: the root goes to home: and the template stays
+    # relative.
+    call = _call(temp_dir="/dev/shm/run/download.x")
+    assert call[1:7] == ["-P", "home:/library/AI/latent space",
+                         "-P", "temp:/dev/shm/run/download.x",
+                         "-o", pf.PODCAST_DEFAULT_TEMPLATE]
+    assert call.count("-o") == 1
+
+
+def test_no_temp_dir_keeps_the_whole_path_in_the_template():
+    assert "-P" not in _call()
