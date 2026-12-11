@@ -104,6 +104,29 @@ def test_the_transcription_is_handed_this_run_s_settings(monkeypatch):
     assert handed["quality"] == "no"
 
 
+def test_naming_the_speakers_holds_the_language_model_s_turn(monkeypatch,
+                                                            tmp_path):
+    """While a worker asks the model who speaks, whisper in another worker
+    sees a claim of another kind on the card: it neither starts beside it
+    nor stops the model's server under the request."""
+    real = inspect.signature(
+        run_module.commentarytranscription.transcribe_commentary)
+    seen = []
+    monkeypatch.setattr(run_module.commentarytranscription,
+                        "transcribe_commentary",
+                        lambda *a, **k: seen.append(real.bind(*a, **k).arguments))
+    gate = run_module.gputurn.Gate(str(tmp_path / "gpuTurns"))
+    state = run_module.Run(script_dir="", ram_root="/ram", skips=None,
+                           fragments_file="", whisper={"model": "m"},
+                           whisper_said=[], ffsubsync_quality="no",
+                           gpu_gate=gate)
+    run_module._drain_commentary(state, iter([("one", 0)]), 1)
+    [handed] = seen
+    with handed["llm_turn"]():
+        assert gate.others_active("whisper")
+    assert not gate.others_active("whisper")
+
+
 def test_an_abort_stops_the_drain_where_it_is(monkeypatch):
     seen = []
     monkeypatch.setattr(run_module.commentarytranscription,
