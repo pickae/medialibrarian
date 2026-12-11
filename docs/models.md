@@ -509,11 +509,12 @@ medialib side knows about the agent's requests:
   long agent session and many short medialib requests fit together; use it
   where it is offered. vLLM shares one cache across requests already.
 - **A server medialib found running stays running.** A run never stops a
-  server it did not start, and never unloads a model it found loaded
-  ([`modelserver`](../medialib/lib/modelserver.py)). So the agent's model
-  keeps its VRAM through the steps that want the GPU themselves -
-  transcription with whisper, video encoding - and those steps get less of
-  it.
+  server it did not start, nor asks it to let go of a model - even one the
+  run's own requests made it load
+  ([`modelserver`](../medialib/lib/modelserver.py)). So the model keeps its
+  VRAM through the steps that want the GPU themselves - transcription with
+  whisper, video encoding - and those steps get less of it. A server the run
+  started itself is stopped for them, and started again when next asked for.
 - **Everyone gets slower.** More requests at once means fewer tokens a
   second for each, so the interactive session slows down while a run is
   busy, and the run slows down while the agent thinks.

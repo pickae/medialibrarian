@@ -209,11 +209,11 @@ class TestWhisperTurn:
 
     def _unloads(self, monkeypatch):
         asked = []
-        monkeypatch.setattr(run_module.modelserver, "unload_noted",
+        monkeypatch.setattr(run_module.modelserver, "stop_started",
                             lambda log, why: asked.append(why) or [])
         return asked
 
-    def test_alone_on_the_card_it_unloads_the_run_s_model(self, monkeypatch,
+    def test_alone_on_the_card_it_stops_the_run_s_server(self, monkeypatch,
                                                           tmp_path):
         asked = self._unloads(monkeypatch)
         state = self._state(tmp_path, self.GPU_PLAN)
@@ -239,8 +239,8 @@ class TestWhisperTurn:
 
     def test_after_an_unload_it_waits_for_the_memory(self, monkeypatch,
                                                      tmp_path):
-        monkeypatch.setattr(run_module.modelserver, "unload_noted",
-                            lambda log, why: [("http://x", "big")])
+        monkeypatch.setattr(run_module.modelserver, "stop_started",
+                            lambda log, why: ["http://x"])
         frees = iter([100, 200, 999999])
         monkeypatch.setattr(run_module.gputurn, "free_vram_mib",
                             lambda: next(frees))
