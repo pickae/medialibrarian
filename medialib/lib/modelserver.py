@@ -479,7 +479,11 @@ def _started_elsewhere(mine: set[int]) -> dict[str, int]:
 
 def _leads_group(pid: int) -> bool:
     """Whether ``pid`` is alive and still leads its own process group, as a
-    server started here does - not a later process that took its number."""
+    server started here does - not a later process that took its number.
+    Never on a system without process groups (Windows), where none could be
+    signalled."""
+    if not hasattr(os, "getpgid"):
+        return False
     try:
         return _alive(pid) and os.getpgid(pid) == pid
     except OSError:
