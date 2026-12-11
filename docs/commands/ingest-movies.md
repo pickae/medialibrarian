@@ -1064,9 +1064,10 @@ the order they are first heard, and so is every voice without `-A`.
 | no token | as before, without speakers — said once a run |
 | `commentaryDiarize=off` | as before, without speakers |
 | diarization fails for a track (a token the model refuses, say) | that track is transcribed again without speakers, and the rest of the run makes no more attempts |
+| transcribed on the CPU (no usable GPU, or the GPU run failed) | without speakers — telling them apart there takes longer than the commentary plays; said once a run |
 
-The GPU is used as for any transcription, the CPU when it fails; a diarizing
-run is budgeted about 1.5 GB more of the card, so fewer may run at once.
+Speakers are told apart on the GPU only; a diarizing run holds at least
+about 3.5 GB of the card, so on a small card fewer may run at once.
 
 ## Commentary names
 

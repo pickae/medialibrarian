@@ -63,7 +63,8 @@ every voice without `-A` or with `speakerNamesLlm=off`.
 | --- | --- |
 | **Needs** | the `huggingFaceToken` setting ([requirements](../requirements.md#telling-speakers-apart)); without it `-d` is refused before anything is made |
 | **Formats** | every one: in `txt` the line, in `srt`/`vtt` the cue, in `tsv` the text column starts with the name; with `-l` the embedded lyrics carry the names too |
-| **GPU** | used when whisper can run on it, with about 1.5 GB more of the card set aside per run; a run that fails there is tried again on the CPU |
+| **GPU** | used when whisper can run on it, each run holding at least about 3.5 GB of the card; a run that fails there is tried again on the CPU |
+| **CPU** | works, but telling the speakers apart there takes longer than the audio plays - hours for a feature-length recording - which is said when the run starts |
 | **Reruns** | a transcript already present is kept as it is, so `-d` over a finished folder changes nothing - delete the transcripts to redo them |
 
 ## Embedding the transcript (`-l`)

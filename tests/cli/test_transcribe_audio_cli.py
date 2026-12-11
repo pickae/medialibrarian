@@ -201,6 +201,10 @@ class TestSpeakers:
         transcribe, _, _ = run
         assert "hf_stub_token" not in transcribe.whisper_log.read_text()
 
+    def test_on_the_cpu_it_says_how_slow_that_is(self, run):
+        _, _, log = run
+        assert "-d runs on the CPU" in log, log
+
     def test_without_a_token_it_is_refused(self, transcribe, tmp_path):
         source = tmp_path / "in"
         source.mkdir()

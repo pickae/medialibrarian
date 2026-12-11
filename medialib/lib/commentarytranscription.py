@@ -83,9 +83,10 @@ SYNC_SETTLE_SECONDS = 1
 # The setting that tells a commentary's speakers apart, on unless set off.
 DIARIZE_VARIABLE = "commentaryDiarize"
 
-# Whether this process has said why it does not, and whether it found that it
-# cannot (:func:`transcribe_commentary`).
+# Whether this process has said why it does not, that it does not on the CPU,
+# and whether it found that it cannot (:func:`transcribe_commentary`).
 _DIARIZE_SAID = False
+_DIARIZE_CPU_SAID = False
 _DIARIZE_BROKEN = False
 
 # whisper's "Detected language 'Dutch' with probability 0.987654" line.
@@ -486,10 +487,16 @@ def _run_whisper(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
 def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
                          whisper: dict, english: bool, task: str, lang: str,
                          srt: str, log, gpu, make_room,
-                         speakers: bool) -> bool:
+                         speakers: bool) -> tuple[bool, bool]:
     """One transcription, wherever it can be made: on the GPU in its turn,
     once more there if ``make_room`` frees the card, then on the CPU.
-    Whether the transcript is at ``whisper_srt``."""
+    Whether the transcript is at ``whisper_srt``, and whether it tells its
+    speakers apart.
+
+    The speakers are only told apart on the GPU (:func:`_speakers_here`): a
+    run that fails there with them is made there again without them, and the
+    CPU, should that fail too, makes it without them."""
+    global _DIARIZE_BROKEN
     model = whisper["model"] if english else whisper["modelMulti"]
     on_gpu = whisper.get("device") == "cuda"
     with gpu() if on_gpu else contextlib.nullcontext():
@@ -501,6 +508,19 @@ def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
                 "now it has the room: {}".format(os.path.basename(srt)))
             attempt = _whisper_attempt(mka, out_dir, whisper_srt,
                                        whisper, model, task, lang, speakers)
+        if attempt != "made" and speakers:
+            log("WARNING: telling the speakers apart failed, transcribing "
+                "without them: {}".format(os.path.basename(srt)))
+            failed = attempt
+            speakers = False
+            attempt = _whisper_attempt(mka, out_dir, whisper_srt, whisper,
+                                       model, task, lang, False)
+            # Made without them where it failed with them, not for want of
+            # memory: a token the model refuses fails every run alike, so
+            # this process stops asking - the commentaries are worth more
+            # than their speakers.
+            if attempt == "made" and failed == "failed":
+                _DIARIZE_BROKEN = True
     made = attempt == "made"
     if not made and on_gpu:
         cpu = whisper_lib.on_the_cpu(whisper)
@@ -508,8 +528,26 @@ def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
         log("WARNING: whisper failed on the GPU, transcribing on the "
             "CPU instead ({}): {}".format(cpu_model, os.path.basename(srt)))
         made = _run_whisper(mka, out_dir, whisper_srt, cpu, cpu_model,
-                            task, lang, speakers)
-    return made
+                            task, lang, False)
+    return made, made and speakers
+
+
+def _speakers_here(whisper: dict) -> bool:
+    """Whether a commentary transcribed on the plan ``whisper`` tells its
+    speakers apart: with :func:`diarize` on, and only on the GPU - on the CPU
+    telling them apart takes longer than the commentary plays, hours a film,
+    so there it is left out, which is said once."""
+    global _DIARIZE_CPU_SAID
+    if not diarize():
+        return False
+    if whisper.get("device") == "cuda":
+        return True
+    if not _DIARIZE_CPU_SAID:
+        _DIARIZE_CPU_SAID = True
+        runlog.warn("commentaries are transcribed without their speakers "
+                    "on the CPU: telling them apart there takes longer than "
+                    "the commentary plays")
+    return False
 
 
 def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
@@ -577,9 +615,9 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
 
     With :func:`diarize` on, every line of the transcript is put down to its
     speaker, named where :mod:`aispeakernames` can tell who it is; a
-    transcript that cannot be made that way is made without them.
+    transcript that cannot be made that way, or is made on the CPU, is made
+    without them.
     """
-    global _DIARIZE_BROKEN
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
     lang = fields[3] if len(fields) > 3 else ""
@@ -604,23 +642,10 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
         mka_name = os.path.basename(mka)
         whisper_srt = os.path.join(out_dir, _strip_last_ext(mka_name) + ".srt")
         try:
-            speakers = diarize()
-            made = _transcribe_anywhere(mka, out_dir, whisper_srt, whisper,
-                                        english, task, lang, srt, log, gpu,
-                                        make_room, speakers)
-            if not made and speakers:
-                log("WARNING: telling the speakers apart failed, "
-                    "transcribing without them: {}".format(
-                        os.path.basename(srt)))
-                made = _transcribe_anywhere(mka, out_dir, whisper_srt,
-                                            whisper, english, task, lang,
-                                            srt, log, gpu, make_room, False)
-                # Made without them where it failed with them: a token the
-                # model refuses fails every run alike, so this process stops
-                # asking - the commentaries are worth more than their
-                # speakers.
-                _DIARIZE_BROKEN = _DIARIZE_BROKEN or made
-            elif made and speakers:
+            made, speakers = _transcribe_anywhere(
+                mka, out_dir, whisper_srt, whisper, english, task, lang, srt,
+                log, gpu, make_room, _speakers_here(whisper))
+            if speakers:
                 aispeakernames.name_speakers(whisper_srt, _about(srt),
                                              log=log)
             srt_dir = os.path.dirname(srt)

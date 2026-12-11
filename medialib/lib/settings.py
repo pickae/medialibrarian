@@ -287,9 +287,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("commentaryDiarize", "Whether a commentary track's transcript "
             "tells its speakers apart, each line put down to the voice that "
             "says it - named where the `speaker-names` task can tell who it "
-            "is, `Speaker N` otherwise. Needs `huggingFaceToken`; a "
-            "transcript that cannot be made this way is made without "
-            "speakers: `on` or `off`",
+            "is, `Speaker N` otherwise. Needs `huggingFaceToken` and a GPU; "
+            "a transcript that cannot be made this way, or is made on the "
+            "CPU, is made without speakers: `on` or `off`",
             ("ingest-movies", "ingest-series"), "on"),
     Setting("speakerNamesLlm", "Whether the voices of a transcript that "
             "tells its speakers apart are named by a language model (the "
