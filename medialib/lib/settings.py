@@ -711,7 +711,9 @@ SETTINGS: tuple[Setting, ...] = (
             "spends minutes before its first word; `llmItemSeconds` can cut it "
             "shorter", _AI_CHAPTERS),
     Setting("llmRetries", "How many times a request that got no usable answer "
-            "is sent again, waiting longer before each", _AI_CHAPTERS),
+            "is sent again, waiting longer before each; not one through an "
+            "agent harness that ran out of `llmRequestSeconds`",
+            _AI_CHAPTERS),
     Setting("llmMaxSearches", "How many web searches one request to Claude "
             "may make, where its task may search; each is paid for",
             _AI_CHAPTERS),

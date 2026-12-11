@@ -919,3 +919,32 @@ class TestAtOnce:
         assert llmclient.at_once(
             [[1], [2]], lambda b: seen.append(b[0]) or b[0], 1) == [1, 2]
         assert seen == [1, 2]
+
+
+class TestHarnessTimeout:
+    """A harness session that ran out of time is not started over."""
+
+    def _asked(self, monkeypatch, error: Exception) -> list:
+        calls: list = []
+
+        def session(*_a, **_k):
+            calls.append(1)
+            raise error
+
+        monkeypatch.setattr(llmclient.llmharness, "ask_counted", session)
+        monkeypatch.setattr(llmclient, "RETRY_WAIT_SECONDS", 0)
+        llm = _lanes_model(1, harness=llmclient.llmharness.Harness.OPENCODE,
+                           harness_model="p/m")
+        with pytest.raises(llmclient.LlmError, match="broke|within"):
+            llm.ask("S", "P")
+        return calls
+
+    def test_a_timed_out_session_is_asked_once(self, monkeypatch):
+        calls = self._asked(monkeypatch, llmclient.llmharness.HarnessTimeout(
+            "opencode did not answer within 900 seconds"))
+        assert len(calls) == 1
+
+    def test_another_failure_is_still_asked_again(self, monkeypatch):
+        calls = self._asked(monkeypatch,
+                            llmclient.llmharness.HarnessError("it broke"))
+        assert len(calls) == llmclient.retry_count() + 1
