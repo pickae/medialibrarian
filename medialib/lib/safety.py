@@ -538,10 +538,10 @@ def init_abort_flag(path: str | None = None) -> str:
     runcontext.settle("ABORT_FLAG", path)
     runcontext.settle("ABORT_FLAG_OWNER", str(os.getpid()))
     atexit.register(release_abort_flag)
-    # The models the run's setup made a server load are named in a file after
-    # this flag, where a worker that needs the GPU they sit on finds them.
+    # The servers the run started before this flag are named in a file after
+    # it, where its other processes - and commands run inside it - find them.
     from medialib.lib import modelserver
-    modelserver.share_noted()
+    modelserver.share_started()
     return path
 
 

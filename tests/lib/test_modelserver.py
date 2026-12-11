@@ -316,10 +316,10 @@ def _until(check, seconds=10.0):
     return True
 
 
-class TestAServerThatCannotUnload:
-    """The stand-in cannot say what it holds, as vLLM or llama.cpp's server:
-    one the run started is stopped for whisper and started again when the run
-    next asks for it; one the run found running is left."""
+class TestStoppedForTheGPU:
+    """Whatever it holds, a server the run started - in any of its processes,
+    or a command run inside it - is stopped for whisper and started again when
+    the run next asks for it; one the run found running is left."""
 
     @pytest.fixture(autouse=True)
     def fresh_run(self):
@@ -337,9 +337,9 @@ class TestAServerThatCannotUnload:
         try:
             assert server.acquire(print)
             server.release()
-            assert modelserver.unload_noted(
+            assert modelserver.stop_started(
                 lines.append, "so whisper has the GPU") == [
-                    (modelserver.root(server.url), "")]
+                    modelserver.root(server.url)]
             assert not modelserver.answering(server.url)
             assert lines[0].startswith(
                 "Stopping the model server for %s, so whisper has the GPU"
@@ -382,7 +382,7 @@ class TestAServerThatCannotUnload:
         server = _server("http://127.0.0.1:%d" % port, serve(port))
         with modelserver.held_for_run([server], print, watch=0.1):
             assert modelserver.stop_started() == [
-                (modelserver.root(server.url), "")]
+                modelserver.root(server.url)]
             time.sleep(0.5)
             assert not modelserver.answering(server.url)
             assert server.acquire(print)
@@ -405,7 +405,7 @@ class TestAServerThatCannotUnload:
         try:
             assert _until(lambda: modelserver.answering(url))
             modelserver._note_started(url, elsewhere.pid)
-            assert modelserver.stop_started() == [(url, "")]
+            assert modelserver.stop_started() == [url]
             elsewhere.wait(timeout=10)
             # The process that started it sees it is to stay down.
             assert modelserver._parked(url)
@@ -416,20 +416,47 @@ class TestAServerThatCannotUnload:
                 elsewhere.kill()
                 elsewhere.wait()
 
-    def test_a_server_that_can_unload_is_not_stopped(
-            self, holder, tmp_path, monkeypatch):
+    def test_a_command_run_inside_the_run_stops_the_outer_ones_server(
+            self, gpu, serve, tmp_path, monkeypatch):
+        """ingest-movies started the server; transcribe-audio, run inside it,
+        inherits its abort flag and stops that server for whisper."""
+        import subprocess
+
         from medialib.lib import safety
         for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
             monkeypatch.delenv(name, raising=False)
         safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        sleeper = subprocess_sleeper()
+        port = _port()
+        url = "http://127.0.0.1:%d" % port
+        outer = subprocess.Popen(serve(port).split(), start_new_session=True)
         try:
-            modelserver._note_started(holder.url, sleeper.pid)
-            assert modelserver.stop_started() == []
-            assert sleeper.poll() is None
+            assert _until(lambda: modelserver.answering(url))
+            modelserver._note_started(url, outer.pid)
+            # The inner command: same flag, another process owns the run.
+            monkeypatch.setenv("ABORT_FLAG_OWNER", "1")
+            assert safety.init_abort_flag() == str(tmp_path / "abortRequested")
+            assert modelserver.stop_started() == [url]
+            outer.wait(timeout=10)
         finally:
-            sleeper.kill()
-            sleeper.wait()
+            if outer.poll() is None:
+                outer.kill()
+                outer.wait()
+
+    def test_one_started_before_the_run_had_its_flag_is_named_after_it(
+            self, gpu, serve, tmp_path, monkeypatch):
+        from medialib.lib import safety
+        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
+            monkeypatch.delenv(name, raising=False)
+        port = _port()
+        server = _server("http://127.0.0.1:%d" % port, serve(port))
+        try:
+            assert server.acquire(print)
+            server.release()
+            safety.init_abort_flag(str(tmp_path / "abortRequested"))
+            assert modelserver._started_elsewhere(set()) == {
+                modelserver.root(server.url): server._process.pid}
+        finally:
+            server.stop()
 
 
 class TestTheAddress:
@@ -442,259 +469,3 @@ class TestTheAddress:
     def test_a_silent_one_lists_nothing(self):
         assert modelserver.served_model("http://127.0.0.1:%d" % _port()) \
             is None
-
-
-# --- the models a run made a server load -----------------------------------------
-
-# The real one, before the suite's fixture stands it in with a no-op.
-_note_request = modelserver.note_request
-
-
-class _Holder:
-    """A model server in this process that loads what it is asked for: the
-    ninfer switcher (/health, /unload) or Ollama (/api/ps, keep_alive 0)."""
-
-    def __init__(self, kind):
-        import http.server
-        import json
-        import threading
-        self.kind = kind
-        self.held: set = set()
-        self.unloaded: list = []
-        self.running = 0
-        holder = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def _send(self, code, obj):
-                payload = json.dumps(obj).encode()
-                self.send_response(code)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def do_GET(self):
-                if kind == "switcher" and self.path == "/health":
-                    current = next(iter(holder.held), None)
-                    return self._send(200, {"status": "ok", "current": current})
-                if kind == "switcher" and self.path == "/metrics":
-                    payload = ("# HELP ninfer_requests_running\n"
-                               "ninfer_requests_running %d\n"
-                               % holder.running).encode()
-                    self.send_response(200)
-                    self.send_header("Content-Length", str(len(payload)))
-                    self.end_headers()
-                    self.wfile.write(payload)
-                    return None
-                if kind == "ollama" and self.path == "/api/ps":
-                    return self._send(200, {"models": [
-                        {"name": name, "model": name} for name in holder.held]})
-                if self.path == "/v1/models":
-                    return self._send(200, {"data": [{"id": "m"}]})
-                self._send(404, {})
-
-            def do_POST(self):
-                body = json.loads(self.rfile.read(
-                    int(self.headers.get("Content-Length") or 0)) or b"{}")
-                if kind == "switcher" and self.path == "/unload" \
-                        or kind == "ollama" and self.path == "/api/generate" \
-                        and body.get("keep_alive") == 0:
-                    holder.held.discard(body["model"])
-                    holder.unloaded.append(body["model"])
-                    return self._send(200, {"status": "unloaded"})
-                self._send(404, {})
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = "http://127.0.0.1:%d/v1" % self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-
-
-@pytest.fixture(params=["switcher", "ollama"])
-def holder(request):
-    made = _Holder(request.param)
-    yield made
-    made.close()
-
-
-class TestWhatARunLoaded:
-    def test_a_model_the_server_did_not_hold_is_unloaded_after_an_interrupt(
-            self, holder):
-        _note_request(holder.url, "big")
-        holder.held.add("big:latest" if holder.kind == "ollama" else "big")
-        modelserver.eject_loaded()
-        assert holder.unloaded == ["big"]
-
-    def test_one_the_server_held_already_is_left(self, holder):
-        holder.held.add("big")
-        _note_request(holder.url, "big")
-        modelserver.eject_loaded()
-        assert holder.unloaded == []
-        assert holder.held == {"big"}
-
-    def test_one_the_server_has_let_go_since_is_not_asked_again(self, holder):
-        _note_request(holder.url, "big")
-        modelserver.eject_loaded()
-        assert holder.unloaded == []
-
-    def test_a_server_that_cannot_say_what_it_holds_is_left_alone(self):
-        _note_request("http://127.0.0.1:%d/v1" % _port(), "big")
-        assert modelserver._loaded_here == set()
-
-    def test_unloading_mid_run_keeps_the_notes_for_the_end(self, holder):
-        """Whisper unloads the run's model to have the GPU; a later request
-        loads it again, and the run's end still unloads it."""
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        said = []
-        done = modelserver.unload_noted(said.append, "so whisper has the GPU")
-        assert done == [(modelserver.root(holder.url), "big")]
-        assert holder.unloaded == ["big"]
-        assert said and said[0].endswith(", so whisper has the GPU")
-        holder.held.add("big")
-        modelserver.eject_loaded()
-        assert holder.unloaded == ["big", "big"]
-
-    def test_unloading_mid_run_leaves_a_model_the_server_held_already(
-            self, holder):
-        holder.held.add("big")
-        _note_request(holder.url, "big")
-        assert modelserver.unload_noted() == []
-        assert holder.unloaded == []
-
-    def test_unloading_mid_run_leaves_an_idle_model_the_run_never_asked_for(
-            self, holder):
-        """Another program's model is not the run's to unload, however idle
-        it sits and whatever server holds it."""
-        holder.held.add("theirs")
-        said: list = []
-        assert modelserver.unload_noted(said.append) == []
-        assert holder.unloaded == []
-        assert said == []
-
-    def test_a_command_inside_another_run_unloads_the_outer_run_s_models(
-            self, holder, tmp_path, monkeypatch):
-        """The outer run loads a model, then runs a command whose whisper
-        needs the GPU: the inner command unloads the outer run's model."""
-        from medialib.lib import runcontext, safety
-        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
-            monkeypatch.delenv(name, raising=False)
-        safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        # The inner command: the outer run's flag, a process of its own.
-        modelserver._loaded_here.clear()
-        runcontext.settle("ABORT_FLAG_OWNER", str(os.getpid() + 99999))
-        assert safety.init_abort_flag() == str(tmp_path / "abortRequested")
-        assert modelserver.unload_noted() == [
-            (modelserver.root(holder.url), "big")]
-        assert holder.unloaded == ["big"]
-        # The outer run's end still unloads it once asked for again.
-        assert os.path.exists(modelserver._shared_file())
-
-    def test_unloading_mid_run_reads_the_workers_notes_and_leaves_them(
-            self, holder, tmp_path):
-        from medialib.lib import safety
-        safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        modelserver._loaded_here.clear()
-        assert modelserver.unload_noted() != []
-        assert os.path.exists(modelserver._shared_file())
-
-    def test_a_model_noted_before_the_flag_reaches_the_workers(
-            self, holder, tmp_path, monkeypatch):
-        """The run's setup probes its model before it settles the abort flag:
-        a worker's whisper turn must still find it to unload."""
-        from medialib.lib import safety
-        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
-            monkeypatch.delenv(name, raising=False)
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        modelserver._loaded_here.clear()     # a worker knows only the file
-        assert modelserver.unload_noted() == [
-            (modelserver.root(holder.url), "big")]
-
-    def test_the_workers_notes_reach_the_process_that_ends_the_run(
-            self, holder, tmp_path):
-        from medialib.lib import runcontext, safety
-        safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        # Another process's note: only the shared file carries it.
-        modelserver._loaded_here.clear()
-        assert os.path.exists(modelserver._shared_file())
-        runcontext.request_abort()
-        modelserver._eject_at_exit()
-        assert holder.unloaded == ["big"]
-        assert not os.path.exists(modelserver._shared_file())
-
-    def test_the_workers_notes_outlive_the_scratch_handed_back_first(
-            self, holder, tmp_path):
-        import shutil
-
-        from medialib.lib import runcontext, safety
-        scratch = tmp_path / "scratch"
-        scratch.mkdir()
-        safety.init_abort_flag(str(scratch / "abortRequested"))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        modelserver._loaded_here.clear()
-        runcontext.request_abort()
-        # The command's own cleanup, before the exit hooks.
-        shutil.rmtree(scratch)
-        modelserver._eject_at_exit()
-        assert holder.unloaded == ["big"]
-
-    def test_a_run_that_finishes_unloads_its_models_too(self, holder, tmp_path):
-        # A switching server never lets an idle model go by itself.
-        from medialib.lib import safety
-        safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        modelserver._loaded_here.clear()     # a worker's note
-        modelserver._eject_at_exit()
-        assert holder.unloaded == ["big"]
-        assert not os.path.exists(modelserver._shared_file())
-
-    def test_a_command_finishing_inside_another_run_leaves_its_models(
-            self, holder, tmp_path, monkeypatch):
-        from medialib.lib import runcontext, safety
-        # settle() hands the run down through the environment: put it back.
-        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
-            monkeypatch.delenv(name, raising=False)
-        safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        runcontext.settle("ABORT_FLAG_OWNER", str(os.getpid() + 99999))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        modelserver._eject_at_exit()
-        assert holder.unloaded == []
-        # Its note is left for the run that owns it.
-        assert os.path.exists(modelserver._shared_file())
-
-    def test_a_process_no_run_was_settled_in_unloads_what_it_loaded(
-            self, holder, monkeypatch):
-        for name in ("ABORT_FLAG", "ABORT_FLAG_OWNER"):
-            monkeypatch.delenv(name, raising=False)
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        modelserver._eject_at_exit()
-        assert holder.unloaded == ["big"]
-
-    def test_the_flag_gone_at_exit_still_counts_as_interrupted(
-            self, holder, tmp_path):
-        from medialib.lib import runcontext, safety
-        flag = safety.init_abort_flag(str(tmp_path / "abortRequested"))
-        _note_request(holder.url, "big")
-        holder.held.add("big")
-        open(flag, "w").close()     # a worker's interrupt, not this process's
-        safety.release_abort_flag()
-        assert runcontext.interrupted()
-        modelserver._eject_at_exit()
-        assert holder.unloaded == ["big"]

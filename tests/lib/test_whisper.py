@@ -395,9 +395,9 @@ class TestSettlement:
         from medialib.lib import gputurn, modelserver
         order = []
         monkeypatch.setattr(
-            modelserver, "unload_noted",
+            modelserver, "stop_started",
             lambda log, why: order.append(("unload", why))
-            or [("http://localhost:8080", "big")])
+            or ["http://localhost:8080"])
         monkeypatch.setattr(gputurn, "wait_for_vram",
                             lambda need, seconds: order.append(("wait", need)))
         logs = []
@@ -410,7 +410,7 @@ class TestSettlement:
     def test_nothing_unloaded_is_nothing_waited_for(self, w, monkeypatch):
         from medialib.lib import gputurn, modelserver
         waited = []
-        monkeypatch.setattr(modelserver, "unload_noted",
+        monkeypatch.setattr(modelserver, "stop_started",
                             lambda log, why: [])
         monkeypatch.setattr(gputurn, "wait_for_vram",
                             lambda need, seconds: waited.append(need))
@@ -421,7 +421,7 @@ class TestSettlement:
     def test_a_host_with_no_gpu_unloads_nothing(self, w, monkeypatch):
         from medialib.lib import modelserver
         asked = []
-        monkeypatch.setattr(modelserver, "unload_noted",
+        monkeypatch.setattr(modelserver, "stop_started",
                             lambda *a, **k: asked.append(a) or [])
         self._run(w, [], "8")
         assert asked == []

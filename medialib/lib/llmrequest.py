@@ -49,7 +49,7 @@ class _PermanentLlmError(LlmError):
 class RunInterruptedError(_PermanentLlmError):
     """The run was interrupted: no request goes out after that, so a step a
     thread is still finishing cannot load a model again once the run has
-    unloaded it (:func:`modelserver.eject_loaded`)."""
+    stopped its servers."""
 
 
 class OutOfTimeError(LlmError):
