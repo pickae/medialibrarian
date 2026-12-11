@@ -7,8 +7,9 @@ Usage:
     outputDir     where what is found is written, at the same relative path:
                   a copy of the file with the cover embedded, or the cover as
                   an image - folder.jpg for an album, one named after the
-                  file under -s. Created if missing, and refused if it lies
-                  inside inputDir.
+                  file under -s; under -j, a copy of the file with its
+                  unfit cover taken out. Created if missing, and refused if
+                  it lies inside inputDir.
 Options:
     -f, --failed-only
                     Look only for what the fail log lists, the files and
@@ -18,6 +19,10 @@ Options:
                     Also look for a file or album whose folder holds a cover
                     image (folder.jpg, cover.png, an image sharing its name,
                     ...), rather than taking that image as its cover.
+    -j, --judge     Judge the covers the files and albums have rather than
+                    look for any: one under -m, or one a model that sees
+                    finds unfit (under -A), is taken out of a copy of its
+                    file; an unfit cover image is only listed.
     -k, --skip-failed
                     Leave alone what the fail log lists, carrying on where
                     the last run stopped rather than looking for those again.
