@@ -530,6 +530,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("ytdlp", "The yt-dlp a download runs with, instead of the one found: "
             "a command name on PATH or a path. `YTDLP` is accepted too",
             ("ytdlp",), "unset - the one found, printed at the start of the run"),
+    Setting("podcastRamDownloads", "Whether yt-dlp writes a feed's fragments, "
+            "separate streams and thumbnails in RAM and moves only the finished "
+            "episode to the output root: `on` or `off`. A feed is left on disk "
+            "anyway when there is no RAM filesystem, or when it has less room "
+            "than the download may need (1 GiB for audio, 8 GiB for video)",
+            ("ytdlp",), "on"),
     Setting("skipYtdlpUpgrade", "Set to 1 and a nightly yt-dlp is not brought up "
             "to date before the fetch. `SKIP_YTDLP_UPGRADE` is accepted too",
             ("ytdlp",),

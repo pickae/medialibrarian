@@ -29,8 +29,10 @@ marker=""; outTemplate=""; prev=""
 for a in "$@"; do
     [[ "$prev" == "--print" ]] && marker="${a#after_move:}"
     [[ "$prev" == "-o" ]] && outTemplate="$a"
+    [[ "$prev" == "-P" && "$a" == home:* ]] && home="${a#home:}"
     prev="$a"
 done
+[[ -n "$home" ]] && outTemplate="$home/$outTemplate"
 marker="${marker%\%(filepath)s}"
 episode="${outTemplate%/*}/20260101 An episode.opus"
 mkdir -p "${episode%/*}"
