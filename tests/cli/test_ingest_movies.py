@@ -64,6 +64,8 @@ class TestRename:
     @pytest.mark.parametrize("raw,expected", [
         ("Some Movie 1999", "Some Movie (1999)"),
         ("Some.Movie.2018", "Some Movie (2018)"),
+        ("Some Movie-2004", "Some Movie (2004)"),
+        ("Some Movie-Sequel 2002", "Some Movie-Sequel (2002)"),
     ])
     def test_a_trailing_year_is_parenthesised(self, raw, expected):
         assert layoutphase.rename(raw) == expected
