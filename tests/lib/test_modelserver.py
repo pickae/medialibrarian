@@ -168,6 +168,36 @@ class TestAServerNotRunning:
         assert not server.started_here
         assert lines[-1].startswith("  WARNING: the model server for ")
 
+    def test_two_started_at_once_both_use_the_one_that_came_up(
+            self, gpu, serve):
+        # Two workers of a run ask at the same moment: each starts the
+        # server, one of them cannot have the address and ends at once.
+        import threading
+        port = _port()
+        url = "http://127.0.0.1:%d" % port
+        first, second = (_server(url, serve(port, "0.3")) for _ in range(2))
+        got: dict = {}
+        threads = [threading.Thread(target=lambda s=s: got.__setitem__(
+            s, s.acquire(print))) for s in (first, second)]
+        try:
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            assert got == {first: True, second: True}
+        finally:
+            first.stop()
+            second.stop()
+        assert not modelserver.answering(url)
+
+    def test_one_that_ends_with_nothing_at_its_address_is_given_up_at_once(
+            self, gpu, monkeypatch):
+        monkeypatch.setenv("llmServerStartSeconds", "30")
+        server = _server("http://127.0.0.1:%d" % _port(), "false")
+        began = time.monotonic()
+        assert not server.acquire(print)
+        assert time.monotonic() - began < 5
+
     def test_the_run_s_end_stops_what_it_started(self, gpu, serve):
         port = _port()
         server = _server("http://127.0.0.1:%d" % port, serve(port))

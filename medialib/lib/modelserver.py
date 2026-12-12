@@ -47,10 +47,12 @@ import json
 import os
 import shlex
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 
@@ -119,6 +121,17 @@ def served_model(url: str):
 
 def answering(url: str) -> bool:
     return served_model(url) is not None
+
+
+def _listened_at(url: str) -> bool:
+    """Whether anything takes connections at ``url``'s address."""
+    parts = urllib.parse.urlsplit(root(url))
+    try:
+        with socket.create_connection((parts.hostname or "localhost",
+                                       parts.port or 80), timeout=2):
+            return True
+    except (OSError, ValueError):
+        return False
 
 
 def _alive(pid: int) -> bool:
@@ -285,9 +298,18 @@ class Server:
     def _wait(self, log: Callable[[str], None]) -> bool:
         deadline = time.monotonic() + settings.number(START_SECONDS_VARIABLE)
         while time.monotonic() < deadline:
-            if self._process is None or self._process.poll() is not None:
+            exited = self._process is None or self._process.poll() is not None
+            # One that ended may have lost the address to the same server,
+            # started at the same moment by another process of the run.
+            if exited and not _listened_at(self.url):
                 break
             if answering(self.url):
+                if exited:
+                    log("  The model server for %s was started by another "
+                        "process at the same moment; using that one"
+                        % self.url)
+                    self._stop()
+                    return True
                 self._answered = True
                 return True
             time.sleep(_POLL)
