@@ -94,6 +94,19 @@ class TestRelabel:
         assert "3000\t5000\tTamsin Voller: Hi." in out
 
 
+    def test_every_voice_named_the_same_person_loses_its_labels(self):
+        out = aispeakernames.relabel(SRT, {"SPEAKER_00": "Oriel Pask",
+                                           "SPEAKER_01": "Oriel Pask"})
+        assert "00:00:01,000 --> 00:00:03,000\nHello there." in out
+        assert "\nHi.\n" in out
+        assert "Oriel Pask" not in out and "[SPEAKER" not in out
+
+    def test_a_single_voice_loses_its_label(self):
+        out = aispeakernames.relabel("[SPEAKER_00]: Hello.\n"
+                                     "[SPEAKER_00]: Again.\n", {})
+        assert out == "Hello.\nAgain.\n"
+
+
 class TestTheGuard:
     LABELS = ["SPEAKER_00", "SPEAKER_01"]
 
@@ -189,6 +202,18 @@ class TestNameSpeakers:
         aispeakernames.name_speakers(str(path), "", models=[],
                                      log=lambda _: None)
         assert path.read_bytes() == b"Just one voice.\n"
+
+    def test_a_single_voice_asks_no_model_and_loses_its_label(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setenv(aispeakernames.SWITCH_VARIABLE, "on")
+        path = tmp_path / "ep1.txt"
+        path.write_bytes(b"[SPEAKER_00]: Hello.\n[SPEAKER_00]: Again.\n")
+        model = _model()
+        asked = _answering(monkeypatch, model)
+        aispeakernames.name_speakers(str(path), "", models=[model],
+                                     log=lambda _: None)
+        assert asked == []
+        assert path.read_bytes() == b"Hello.\nAgain.\n"
 
     def test_another_format_of_the_run_takes_the_same_names(self, tmp_path):
         path = tmp_path / "ep1.srt"

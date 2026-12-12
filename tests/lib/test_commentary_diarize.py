@@ -7,8 +7,9 @@ without one they are transcribed as before and that is said once, not once a
 track; the setting turns it off; a diarizing run is billed for the card; the
 speakers are told apart on the GPU only - on the CPU they are left out, which
 is said once, and a GPU run that fails with them is made without them before
-the CPU is tried; and `transcribe-audio -d` with no token is refused before
-anything is made.
+the CPU is tried; a commentary named for one person is transcribed without
+telling speakers apart; and `transcribe-audio -d` with no token is refused
+before anything is made.
 """
 
 import pytest
@@ -144,3 +145,52 @@ def test_transcribe_audio_d_without_a_token_is_refused(tmp_path, capsys):
     assert whisper.TOKEN_VARIABLE in error
     assert "Nothing was changed" in error
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("name, one", [
+    ("Film (1999) {imdb-tt0000001}.4 Commentary by film historian Jane Doe",
+     True),
+    ("Film.2 Audio commentary by Dr. Jane Doe", True),
+    ("Film.2 Commentary by director Jane Doe and writer John Roe", False),
+    ("Film.2 Commentary by Jane Doe & John Roe", False),
+    ("Film.2 Commentary by Jane Doe, John Roe", False),
+    ("Film.2 Commentary by Jane Doe with John Roe", False),
+    ("Film.2 Commentary by the cast", False),
+    ("Film.2 Commentary by the filmmakers", False),
+    ("Film.2 Commentary with director Jane Doe", False),
+    ("Film.2 Commentary", False),
+    ("Film.2 Director's commentary", False),
+])
+def test_a_commentary_named_for_one_person_is_taken_for_one(name, one):
+    assert ct._one_person("/films/Film/%s.en.srt" % name) is one
+
+
+def _speakers_asked(monkeypatch, tmp_path, name):
+    """What ``transcribe_commentary`` asks ``_transcribe_anywhere`` for, with
+    speakers told apart, for a commentary output named ``name``."""
+    asked = []
+
+    def anywhere(*args):
+        asked.append(args[-1])
+        return False, False
+
+    monkeypatch.setattr(ct, "_speakers_here", lambda plan: True)
+    monkeypatch.setattr(ct, "_transcribe_anywhere", anywhere)
+    srt = str(tmp_path / ("%s.en.srt" % name))
+    ct.transcribe_commentary(
+        "\x1f".join([str(tmp_path / "a.mka"), srt, "transcribe", "en", srt]),
+        GPU, "10", "no", str(tmp_path), lambda line: None)
+    return asked
+
+
+def test_one_named_speaker_is_transcribed_without_telling_them_apart(
+        monkeypatch, tmp_path):
+    assert _speakers_asked(
+        monkeypatch, tmp_path,
+        "Film.4 Commentary by film historian Jane Doe") == [False]
+
+
+def test_several_named_speakers_are_told_apart(monkeypatch, tmp_path):
+    assert _speakers_asked(
+        monkeypatch, tmp_path,
+        "Film.2 Commentary by Jane Doe and John Roe") == [True]

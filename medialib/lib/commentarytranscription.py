@@ -466,6 +466,30 @@ def diarize_mib() -> int:
     return whisper_lib.DIARIZE_VRAM_MIB if diarize() else 0
 
 
+# A commentary named for the one person who speaks in it: "Commentary by film
+# historian Jane Doe". Anything that may name more - "and", a list, "with", a
+# group such as the cast - or names no one is not taken for one.
+_ONE_PERSON = re.compile(
+    r"^(?:audio\s+|feature\s+)?commentary\s+(?:by|from)\s+\S", re.I)
+_SEVERAL = re.compile(
+    r"\band\b|&|,|\+|/|\bwith\b|\bplus\b|\b(?:cast|crew|filmmakers|"
+    r"team|members|panel|guests|friends|others|participants|writers|"
+    r"producers|directors|actors|stars|critics|historians|scholars|experts|"
+    r"editors|creators)\b", re.I)
+# A commentary output's track number and name, after the film's own name.
+_TRACK_NAME = re.compile(r"\.[0-9]+ (\S.*)$", re.S)
+
+
+def _one_person(srt: str) -> bool:
+    """Whether the commentary transcribed into ``srt`` is named for a single
+    speaker (:data:`_ONE_PERSON`): its speakers are then not told apart."""
+    found = _TRACK_NAME.search(_named_part(os.path.basename(srt)))
+    if not found:
+        return False
+    name = found.group(1).strip()
+    return bool(_ONE_PERSON.match(name)) and not _SEVERAL.search(name)
+
+
 def _about(srt: str) -> str:
     """What a commentary is, as the speaker-naming model is told it: the
     film's folder, and the transcript's name - the film, the track's number
@@ -615,7 +639,8 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     otherwise, is run again on the CPU, outside that turn.
 
     With :func:`diarize` on, every line of the transcript is put down to its
-    speaker, named where :mod:`aispeakernames` can tell who it is; a
+    speaker, named where :mod:`aispeakernames` can tell who it is - unless
+    the commentary is named for one person (:func:`_one_person`); a
     transcript that cannot be made that way, or is made on the CPU, is made
     without them. The naming is held in ``llm_turn``, the language model's
     turn on the card, so whisper in another worker neither starts beside it
@@ -644,10 +669,15 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
         out_dir = tempfile.mkdtemp(prefix="whisper.", dir=ram_root)
         mka_name = os.path.basename(mka)
         whisper_srt = os.path.join(out_dir, _strip_last_ext(mka_name) + ".srt")
+        speakers = _speakers_here(whisper)
+        if speakers and _one_person(srt):
+            log("  one speaker, by its name: transcribed without telling "
+                "speakers apart")
+            speakers = False
         try:
             made, speakers = _transcribe_anywhere(
                 mka, out_dir, whisper_srt, whisper, english, task, lang, srt,
-                log, gpu, make_room, _speakers_here(whisper))
+                log, gpu, make_room, speakers)
             if speakers:
                 with llm_turn():
                     aispeakernames.name_speakers(whisper_srt, _about(srt),

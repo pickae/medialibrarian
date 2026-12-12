@@ -14,7 +14,9 @@ can search may look the recording up: a commentary's participants are usually
 listed somewhere, and what a voice talks about - writing the script, playing a
 part - tells which of them it is. Only a name the model is sure of is used; any
 other voice is written ``Speaker N``, numbered in the order the voices are
-first heard, and so is every voice when no model is asked.
+first heard, and so is every voice when no model is asked. A transcript that
+comes out with a single name - one voice, or every voice named the same
+person - has its labels taken off.
 
 The task in the roster (:mod:`medialib.lib.llmroster`) is
 :data:`llmroster.SPEAKER_NAMES`, which prefers web search and reasoning. The
@@ -217,15 +219,14 @@ def parse_answer(answer: str, wanted: Sequence[str]) -> dict[str, str]:
 def relabel(text: str, names: dict[str, str]) -> str:
     """The transcript with every ``[SPEAKER_NN]: `` turned into the voice's
     name, or ``Speaker N`` for a voice without one - numbered from 1 in the
-    order the voices are first heard."""
-    order = {label: number for number, label in enumerate(labels(text),
-                                                            start=1)}
-
-    def named(match: re.Match) -> str:
-        label = match.group(1)
-        return "%s: " % (names.get(label) or "Speaker %d" % order[label])
-
-    return _LABEL.sub(named, text)
+    order the voices are first heard. Where that leaves a single name - one
+    voice heard, or every voice named the same person - the labels are taken
+    off instead: they would say nothing."""
+    called = {label: names.get(label) or "Speaker %d" % number
+              for number, label in enumerate(labels(text), start=1)}
+    if len(set(called.values())) == 1:
+        return _LABEL.sub("", text)
+    return _LABEL.sub(lambda match: "%s: " % called[match.group(1)], text)
 
 
 def _ask(system: str, request: str, *,
@@ -265,8 +266,9 @@ def name_speakers(path: str, about: str, *,
     the model is told it.
 
     The model is asked only when the :data:`SWITCH_VARIABLE` setting is on
-    and the run has one (-A). Returns the names it gave, by label. A
-    transcript with no labels - one voice heard, or none - is left as it is.
+    and the run has one (-A), and only where more than one voice is heard:
+    a single voice has its labels taken off (:func:`relabel`). Returns the
+    names it gave, by label. A transcript with no labels is left as it is.
     """
     try:
         with open(path, encoding="utf-8") as handle:
@@ -277,7 +279,9 @@ def name_speakers(path: str, about: str, *,
     if not heard:
         return {}
     names: dict[str, str] = {}
-    if settings.switched_on(SWITCH_VARIABLE):
+    if len(heard) == 1:
+        pass
+    elif settings.switched_on(SWITCH_VARIABLE):
         answer, answered_by = _ask(SYSTEM, speaker_prompt(text, about),
                                    models=models, log=log)
         if answer:
