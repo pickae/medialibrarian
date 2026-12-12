@@ -57,7 +57,9 @@ opening and a sample of each voice's lines, and names each voice from how it
 introduces itself or is addressed and, where the model can search, from what it
 finds out about the recording. Only a name it is sure of is used; any other
 voice is `Speaker N`, numbered in the order the voices are first heard, and so is
-every voice without `-A` or with `speakerNamesLlm=off`.
+every voice without `-A` or with `speakerNamesLlm=off`. A transcript that comes
+out with a single name — one voice heard, or every voice named the same
+person — has no names on its lines: they would say nothing.
 
 | | |
 | --- | --- |

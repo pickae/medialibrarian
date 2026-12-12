@@ -1061,6 +1061,8 @@ the order they are first heard, and so is every voice without `-A`.
 | Situation | Transcript |
 | --- | --- |
 | token set (the default, `commentaryDiarize=on`) | every cue starts with its speaker |
+| the track is named for one person (`Commentary by film historian Jane Doe` — no "and", list, "with" or group such as the cast) | transcribed without telling speakers apart, which is quicker |
+| every voice comes out as the same name (one voice heard, or each named the same person) | without speakers — the labels would say nothing |
 | no token | as before, without speakers — said once a run |
 | `commentaryDiarize=off` | as before, without speakers |
 | diarization fails for a track (a token the model refuses, say) | that track is transcribed again without speakers, and the rest of the run makes no more attempts |
