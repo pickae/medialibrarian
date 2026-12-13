@@ -226,6 +226,13 @@ SETTINGS: tuple[Setting, ...] = (
             "convert-audio takes the disk its input is on to read, in "
             "weighing whether cutting its long files into chunks pays",
             _CONVERT_AUDIO, tuning=True),
+    Setting("audioChunkMinSeconds", "The shortest chunk, in seconds of audio, "
+            "convert-audio cuts a long file into - fewer chunks than cores "
+            "once they would be shorter, none for a file too short for two; "
+            "0 sets no floor", _CONVERT_AUDIO, tuning=True),
+    Setting("audioChunkMinSavingSeconds", "How many seconds cutting long "
+            "files into chunks has to be expected to save convert-audio's "
+            "run before it cuts any", _CONVERT_AUDIO, tuning=True),
     Setting("musicRamBase", "ingest-music's scratch, ahead of `ramScratchBase`",
             ("ingest-music",), "`ramScratchBase`"),
     Setting("readLibraryRamBase", "read-library's scratch, ahead of `ramScratchBase`",

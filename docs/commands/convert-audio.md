@@ -19,7 +19,7 @@ With no options, a run:
 
 - writes **Opus at 46 kbps**, keeping the source's channel count (`-e`, `-b`, `-m`, `-a`)
 - re-encodes only what is at or above 90 kbps (50 kbps in a mono run; `-T`), or in a format not worth keeping, and **leaves smaller files out of the output** ([below](#what-gets-re-encoded); `-c` copies them)
-- **splits files longer than 10000 s** into chunks that encode in parallel (`-s`)
+- **splits long files** into chunks that encode in parallel, when that finishes the run sooner ([below](#what-gets-re-encoded))
 - carries chapters and cover art over, and copies images across ([below](#cover-art))
 - writes a transcript found beside a source into its output ([below](#transcripts)), and a chapter file found beside it ([below](#a-chapter-file-beside-a-source))
 - **lower-cases file extensions in the input**, and renames `.jpeg` to `.jpg`
@@ -42,6 +42,12 @@ are transparently re-joined, with the original's metadata re-attached. Whether a
 run splits anything, and which files, it decides for itself from the file sizes:
 it splits only when that is expected to finish the whole run sooner than
 encoding every file whole, and prints what it expects to gain when it does.
+A file is cut into one chunk per encoder while each chunk would hold at least a
+minute of audio, into fewer once it would not, and not at all when it is too
+short for two; and nothing is cut unless the run is expected to finish at least
+10 seconds sooner. So an album of songs is always encoded one song per encoder.
+Both floors are the `audioChunkMinSeconds` and `audioChunkMinSavingSeconds`
+[settings](../settings.md).
 
 ## The re-encode threshold (`-T`)
 

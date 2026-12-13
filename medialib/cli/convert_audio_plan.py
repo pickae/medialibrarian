@@ -22,6 +22,7 @@ from medialib.lib import (
     runlog,
     safety,
     segments,
+    settings,
     toolcapture,
     workerpool,
     xheaac,
@@ -151,6 +152,13 @@ class Planner:
             handle.write(str(duration))
         return True
 
+    def _pieces(self, duration: object) -> str:
+        """The chunks a candidate of <duration> seconds is cut into: one per
+        worker, but none shorter than the audioChunkMinSeconds setting."""
+        return segments.chunk_count(
+            duration, self.jobs,
+            settings.number(segments.MIN_CHUNK_VARIABLE))
+
     def window_jobs(self, tracks: list) -> tuple:
         """The candidates' interior cuts, as one flat queue of window probes."""
         state = self.state
@@ -161,12 +169,12 @@ class Planner:
                 continue
             with open(base + ".meta") as handle:
                 duration = formatting.awk_number(handle.read())
-            plan = segments.seg_plan(duration, self.jobs)
+            plan = segments.seg_plan(duration, self._pieces(duration))
             fields = plan.split() if plan else []
             count = int(fields[0]) if plan else 0
             if count < 2:
-                # A candidate is longer than the threshold so this should not
-                # happen, but a file that would not split stays whole.
+                # Too short for two chunks of the shortest length worth
+                # cutting, or for any split at all: it stays whole.
                 _write_jobs(base, [track])
                 safety.remove_quietly(base + ".meta")
                 continue
@@ -285,7 +293,8 @@ class Planner:
         except OSError:
             pass
 
-        interior = segments.select_boundaries(midpoints, duration, self.jobs)
+        interior = segments.select_boundaries(midpoints, duration,
+                                              self._pieces(duration))
         bounds = [formatting.awk_number(point)
                   for point in ["0"] + list(interior) + [duration]]
         total = len(bounds) - 1

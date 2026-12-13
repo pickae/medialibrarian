@@ -54,6 +54,23 @@ class TestTheChunkPlan:
         assert segments.seg_plan("3600", "07") == "7 514.285714 257.142857"
 
 
+class TestTheChunkCount:
+    def test_a_long_file_gets_one_chunk_per_core(self):
+        assert segments.chunk_count("3600", "32", 60) == "32"
+
+    def test_a_shorter_one_gets_as_many_as_fit_the_floor(self):
+        assert segments.chunk_count("600", "32", 60) == "10"
+
+    def test_a_song_is_left_whole(self):
+        """Three minutes cut thirty-two ways would be six-second slivers."""
+        count = segments.chunk_count("180", "32", 100)
+        assert count == "1"
+        assert segments.seg_plan("180", count) is None
+
+    def test_no_floor_leaves_the_core_count_as_it_is(self):
+        assert segments.chunk_count("10", "2.9", 0) == "2.9"
+
+
 class TestChoosingTheBoundaries:
     def test_a_boundary_moves_to_the_nearest_silence(self):
         assert segments.select_boundaries(["905.5", "890.0"], "3600", "4")[0] == "905.500"

@@ -65,6 +65,10 @@ ramScratchMinFreeBytes=1073741824
 comicsReadAheadBytes=8589934592
 # How fast the disk convert-audio reads from is taken to be, in bytes a second.
 audioChunkDiskBytesPerSecond=120000000
+# The shortest chunk convert-audio cuts a long file into, in seconds of audio.
+audioChunkMinSeconds=60
+# What cutting files into chunks must be expected to save a run, in seconds.
+audioChunkMinSavingSeconds=10
 # The av1gpu tiling, tuned for a 170-SM card.
 imageGpuTiles=2,2,2
 # The whisper batch slots of one run, on the GPU at most and on the CPU.
