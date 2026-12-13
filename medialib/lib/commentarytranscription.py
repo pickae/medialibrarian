@@ -25,6 +25,7 @@ from medialib.lib import (
     plexnames,
     runlog,
     settings,
+    speakersubtitles,
     toolcapture,
     treewalk,
 )
@@ -304,7 +305,8 @@ def _existing_outputs(prefix) -> list:
     except OSError:
         return []
     return [os.path.join(directory, name) for name in names
-            if name.startswith(start) and name.endswith((".opus", ".srt"))]
+            if name.startswith(start) and name.endswith(
+                (".opus",) + speakersubtitles.TRANSCRIPT_EXTENSIONS)]
 
 
 def _has_existing_output(prefix) -> bool:
@@ -327,11 +329,11 @@ def _size_of(path: str) -> int:
 
 def _remove_sidecars(prefix) -> None:
     """The track's transcripts, gone: the too-small sidecars a -a run discards
-    before re-transcribing. Only the .srt is removed - the .opus this phase never
-    writes to disk would belong to a run that did the opus pass, and is left
-    alone."""
+    before re-transcribing. Only the .srt and its .ass copy with speakers are
+    removed - the .opus this phase never writes to disk would belong to a run
+    that did the opus pass, and is left alone."""
     for path in _existing_outputs(prefix):
-        if path.endswith(".srt"):
+        if speakersubtitles.is_transcript_name(path):
             try:
                 os.remove(path)
             except OSError:
@@ -351,7 +353,8 @@ _LANGUAGE_SUFFIX = re.compile(r"^\.[A-Za-z]{2,3}$")
 
 def _named_part(tail: str) -> str:
     """The name a commentary output was named for, with whatever the
-    transcription hung on the end taken off: the ".srt", and the language code
+    transcription hung on the end taken off: the ".srt" (or ".ass"), and the
+    language code
     an aligned transcript carries between the name and it. A transcript an
     older version wrote carries no language at all, and its name is the whole
     of what is left of it."""
@@ -400,7 +403,7 @@ def _renumber_stale_transcripts(file_stem: str, track_id, name: str,
         if not (entry.startswith(tuple(
                 stem_base + separator
                 for separator in plexnames.COMMENTARY_SEPARATORS))
-                and entry.endswith(".srt")):
+                and speakersubtitles.is_transcript_name(entry)):
             continue
         tail = _STALE_TAIL.match(entry[len(stem_base) + 1:])
         if not tail or int(tail.group(1)) == track_id:
@@ -642,9 +645,12 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     speaker, named where :mod:`aispeakernames` can tell who it is - unless
     the commentary is named for one person (:func:`_one_person`); a
     transcript that cannot be made that way, or is made on the CPU, is made
-    without them. The naming is held in ``llm_turn``, the language model's
-    turn on the card, so whisper in another worker neither starts beside it
-    nor stops the model's server under it.
+    without them. Once synced, a transcript with more than one voice is
+    written twice (:mod:`speakersubtitles`): an ``.ass`` beside the srt with
+    each speaker's name above what they say, and the srt itself without the
+    names. The naming is held in ``llm_turn``, the language model's turn on
+    the card, so whisper in another worker neither starts beside it nor
+    stops the model's server under it.
     """
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
@@ -678,10 +684,11 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
             made, speakers = _transcribe_anywhere(
                 mka, out_dir, whisper_srt, whisper, english, task, lang, srt,
                 log, gpu, make_room, speakers)
+            called: dict = {}
             if speakers:
                 with llm_turn():
-                    aispeakernames.name_speakers(whisper_srt, _about(srt),
-                                                 log=log)
+                    called = aispeakernames.voices(whisper_srt, _about(srt),
+                                                   log=log)
             srt_dir = os.path.dirname(srt)
             if made and srt_dir:
                 os.makedirs(srt_dir, exist_ok=True)
@@ -707,6 +714,10 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
                     log("WARNING: transcript sync rejected as low-quality, "
                         "discarding: {}".format(os.path.basename(srt)))
                     os.remove(srt)
+                elif speakers:
+                    # Labelled through the sync - it reads the audio, not
+                    # the words - and only then written both ways.
+                    speakersubtitles.write_speaker_copies(srt, called)
             else:
                 log("WARNING: transcription failed: {}".format(
                     os.path.basename(srt)))
@@ -760,7 +771,8 @@ def _collect_orphans(file: str, names, comments, types, orphans: list) -> None:
         return
     for entry in entries:
         if not (entry.startswith(start)
-                and entry.endswith((".srt", ".opus"))):
+                and entry.endswith(
+                    (".opus",) + speakersubtitles.TRANSCRIPT_EXTENSIONS)):
             continue
         tail = _STALE_TAIL.match(entry[len(start):])
         if not tail or int(tail.group(1)) in commentary_numbers:

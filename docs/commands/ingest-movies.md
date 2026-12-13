@@ -605,7 +605,7 @@ call, so the film is remuxed once and only one output exists at a time:
 | Excessive audio and image-subtitle tracks | dropped: everything not in a kept language - the `keepLanguages` setting, a comma list of ISO 639-1 codes, `en` by default - or the film's own language. That is TMDb's original language (with `tmdbApiKey` set), asked by the id the folder carries or the tagging would give it, and the first audio track's as well when TMDb lists it as spoken in the film or lists no spoken languages - TMDb has some films' original language wrong, and some films are made in several. With no answer, or no soundtrack in the original language, it is the first audio track's alone. Chinese varieties (Cantonese, Mandarin, ...) count as one language, as do the written Norwegians, Serbo-Croatian, Arabic, Persian and Malay, since discs tag them unevenly. Commentary **audio** is exempt from the excessive-language rule, so a foreign-language commentary is never dropped from the film its subtitles were just made for |
 | Downloaded subtitles (`<name>.xx.srt`) that passed the sync test, and the ones read off a picture subtitle, with their `.forced.srt` and `.sdh.srt` siblings | muxed in, placed after the other subtitles and before the commentary ones, a forced one flagged forced and an SDH one flagged for the hearing impaired — unless the film already carries a text subtitle of that language and role. A plain `.xx.srt` that reads as SDH goes in flagged SDH. A picture subtitle, or a text one of another role, doesn't count, so the sidecar goes in beside it. The `.srt` stays beside the film |
 | Commentary audio | moved below the other audio tracks |
-| Commentary transcripts | appended, each tagged with its own language |
+| Commentary transcripts | appended, each tagged with its own language; one that tells its speakers apart goes in twice under the same title, the `.ass` with the names first and the plain `.srt` after it — a film already carrying one of the two gets only the other |
 | The **original** flag | set on the soundtracks and full subtitles in the film's original language (TMDb's, when the file has a soundtrack in it) and cleared on every other audio and subtitle track, commentaries, audio descriptions and forced or SDH subtitles included. The track-flag refresh sets it the same way once the folder carries its id; with no original language known it is left as the file has it. Jellyfin shows it; Plex is not known to read it |
 | Dual-layer Dolby Vision profile 7 | **normalised to single-layer profile 8.1**, so DV survives on hardware that cannot read the enhancement layer. HDR10+ in the base layer is kept next to it, so a player that has only HDR10+ still gets it. Metadata only — the video is **never re-encoded**. Needs `dovi_tool` |
 | A Dolby Vision level that overstates the video, whatever the profile | **corrected**, in the container metadata only: a player refuses a file that asks for more than its hardware has |
@@ -1051,16 +1051,26 @@ transcribed again.
 
 With the `huggingFaceToken` setting set ([requirements](../requirements.md#telling-speakers-apart)),
 a commentary transcript tells its speakers apart: it is made with WhisperX,
-which puts every word down to the voice heard over it, and each cue starts
-with who says it — `Wenna Castellane: We shot this in one night.` Under `-A`
-the `speaker-names` task ([models](../models.md)) names the voices from how
-they introduce themselves and, where the model can search, what it finds out
-about the commentary; a voice it is not sure of is `Speaker 1`, `Speaker 2`, in
-the order they are first heard, and so is every voice without `-A`.
+which puts every word down to the voice heard over it. Under `-A` the
+`speaker-names` task ([models](../models.md)) names the voices from how they
+introduce themselves and, where the model can search, what it finds out about
+the commentary; a voice it is not sure of is `Speaker 1`, `Speaker 2`, in the
+order they are first heard, and so is every voice without `-A`.
+
+Such a transcript is written twice, under the same name:
+
+- `<film>.<track> <track name>.<language>.ass` — each speaker's name in a
+  smaller, faded grey line above what they say;
+- `<film>.<track> <track name>.<language>.srt` — the same cues without the
+  names, for players that show no ASS.
+
+Both are made from one transcription; the `.srt` is the `.ass` with the names
+taken off. A transcript an older run wrote with `Name: ` at the start of every
+cue is left as it is.
 
 | Situation | Transcript |
 | --- | --- |
-| token set (the default, `commentaryDiarize=on`) | every cue starts with its speaker |
+| token set (the default, `commentaryDiarize=on`) | an `.ass` with the speakers' names and a plain `.srt` |
 | the track is named for one person (`Commentary by film historian Jane Doe` — no "and", list, "with" or group such as the cast) | transcribed without telling speakers apart, which is quicker |
 | every voice comes out as the same name (one voice heard, or each named the same person) | without speakers — the labels would say nothing |
 | no token | as before, without speakers — said once a run |
