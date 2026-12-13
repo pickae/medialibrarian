@@ -155,6 +155,9 @@ such as `cover.jpg` or `folder.jpg` is copied across but **not** embedded: an
 album's tracks would each carry their own copy of it, and for music
 `ingest-music` already leaves the folder image players read.
 
+A video's picture is never taken as its cover, so its soundtrack starts out
+with none, and is looked for online like any other track.
+
 A track with no cover is looked for **online** only when it is the odd one out:
 
 | Searched | Not searched |

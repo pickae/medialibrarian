@@ -1379,14 +1379,14 @@ class Run:
             self._say_chapters(relative, source)
             # Cover art often lives ONLY inside the source, so it is pulled from
             # there; a sidecar image sharing the track name overrides it below.
-            # Skipped for a video, whose "video stream" is not cover art.
+            # Not from a video, whose "video stream" is not cover art - but a
+            # video's soundtrack is looked for online all the same.
             if not video:
                 thumbnails.extract_source_cover(source, tmp_dir)
-                if not os.path.isfile(os.path.join(tmp_dir, "tempCover.jpg")):
-                    cover_origin = "an online search"
-                self._online_cover(relative, source, tmp_dir,
-                                   _seconds(input_duration_raw),
-                                   mono, channels)
+            if not os.path.isfile(os.path.join(tmp_dir, "tempCover.jpg")):
+                cover_origin = "an online search"
+            self._online_cover(relative, source, tmp_dir,
+                               _seconds(input_duration_raw), mono, channels)
             cover_target = out
         elif self.copy:
             copied = os.path.join(self.output_dir, self.out_relative(relative))
@@ -1564,16 +1564,16 @@ class Run:
             chapters.attach_chapters(source, stage, tmp_dir, self.script_dir)
             self._say_chapters(relative, source)
             # A video source's "video stream" is not cover art, so it is not
-            # pulled in - a sidecar image still applies, the same rule a
-            # whole-file encode follows.
+            # pulled in - the online search and a sidecar image still apply,
+            # the same rule a whole-file encode follows.
             cover_origin = "the source's own art"
             if not is_video_file(relative):
                 thumbnails.extract_source_cover(source, tmp_dir)
-                if not os.path.isfile(os.path.join(tmp_dir, "tempCover.jpg")):
-                    cover_origin = "an online search"
-                # A split file is never adaptive, so the run's own -m is
-                # what decides its channels: no mono passed.
-                self._online_cover(relative, source, tmp_dir)
+            if not os.path.isfile(os.path.join(tmp_dir, "tempCover.jpg")):
+                cover_origin = "an online search"
+            # A split file is never adaptive, so the run's own -m is what
+            # decides its channels: no mono passed.
+            self._online_cover(relative, source, tmp_dir)
             thumbnails.apply_cover(relative, stage, thumbnails.cover_threshold(),
                                    thumbnails.cover_quality(), self.cover_resolution,
                                    self.input_dir, self.output_dir, tmp_dir,
