@@ -106,6 +106,19 @@ layout that moves albums moves every album beets can match, not just the new
 ones. Only the albums in that run's download folder take their rip logs and
 scans along. For older albums, those files stay in the old folder.
 
+## When beets falls short
+
+Before any work starts, the run asks beets to load the config's plugins. Beets
+carries on without a plugin it cannot load, so the run warns about each one and
+names the Python module it lacks. For example, the lyrics plugin needs
+`langdetect` (`apt install python3-langdetect`).
+
+If beets stops the import partway, for example because MusicBrainz is down or
+refuses requests, the run logs an `ERROR:` line with beets' reason and adds a
+`Beets import: stopped` row to the closing stats. The rest of the run still
+happens, but it exits with status 1. Albums beets had not reached keep the tags
+they came with. Run the ingest again once MusicBrainz answers.
+
 ## Beets reports
 
 After the import, the run asks beets three questions and logs the answers,
