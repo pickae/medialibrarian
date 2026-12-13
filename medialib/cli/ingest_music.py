@@ -23,6 +23,7 @@ called what this script called it. Three things survive that.
 Without all three the library doubles on every run.
 """
 
+import collections
 import os
 import re
 import shutil
@@ -122,6 +123,9 @@ Dependencies:
 LOSSLESS_SOURCE_EXTENSIONS = enums.LOSSLESS_AUDIO_EXTENSIONS + ("dsf", "dff")
 DSD_CODECS = ("dsd_lsbf", "dsd_msbf", "dsd_lsbf_planar", "dsd_msbf_planar")
 DSD_KEPT_RATE = 176400
+# How many of beets' last lines on stderr are kept, for the reason an import
+# that stopped gives.
+TEED_LINES = 200
 
 # Cover-image conversion: only images of at least this size are re-encoded to
 # AVIF (smaller ones are copied unchanged), and the AVIF encode settings. The
@@ -679,6 +683,9 @@ class Run:
     model_meter: str
     beets_summary: aimusic.Summary | None
     beets_reports: beetsextras.Reports | None
+    # Why beets stopped the import before it was done, or "" when it was not
+    # stopped.
+    beets_failed: str
     # The run's clocks, each unset until the phase it times has begun.
     run_start: float
     run_end: float | None
@@ -1412,6 +1419,8 @@ def footer(state) -> None:
         _stat_row_if_any("  still unmatched", beets_summary.still_skipped)
         _stat_row_if_any("  duplicates", beets_summary.duplicate_skips)
         _stat_row_if_any("  imported as-is", beets_summary.asis)
+    if getattr(state, "beets_failed", ""):
+        _stat_row("Beets import", "stopped, the rest untagged")
     beets_reports = getattr(state, "beets_reports", None)
     if beets_reports:
         _stat_row_if_any("Albums missing tracks", beets_reports.missing)
@@ -1567,6 +1576,8 @@ def _settle_and_ingest(program: str, script_dir: str, download_dir: str,
     if tooldeps.require_tools(program, tools):
         return 1
     runlog.warn_uncounted_progress()
+    if not offline:
+        _warn_unloadable_plugins(beets_config)
 
     # Unlike the other wrappers this one ingests a whole download folder rather
     # than one file type, so any file at all is something to do. Only a folder
@@ -1630,7 +1641,7 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
         ingested_sources=os.path.join(counter_dir, "ingestedSources"),
         ingested_pairs=os.path.join(counter_dir, "ingestedPairs"),
         model_meter=os.path.join(counter_dir, "musicModel.meter"),
-        beets_summary=None, beets_reports=None,
+        beets_summary=None, beets_reports=None, beets_failed="",
         run_start=run_start, run_end=None,
         encode_start=None, encode_end=None)
     safety.set_run_footer(lambda: footer(state))
@@ -1736,9 +1747,12 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
         # beets writes "added" in local time to the second; the reports look
         # for what this run added from here on.
         since = time.strftime("%Y-%m-%dT%H:%M:%S")
-        _run_in(ingest_dir, ["beet", "-c", beets_config, *options,
-                             "import", musiclayout.import_flags(layout),
-                             "-l", beets_log, "."])
+        status, output = _run_in_teed(
+            ingest_dir, ["beet", "-c", beets_config, *options,
+                         "import", musiclayout.import_flags(layout),
+                         "-l", beets_log, "."])
+        if status != 0:
+            _report_import_failure(state, status, output)
         state.beets_summary = aimusic.resolve_skipped(
             ingest_dir, beets_config, beets_log, beets_offset,
             meter_file=state.model_meter, run_beet=_run_in,
@@ -1771,7 +1785,8 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
 
     state.run_end = time.time()
     safety.print_run_footer()
-    return workerpool.exit_status(1 if durationcheck.failures() else 0)
+    return workerpool.exit_status(
+        1 if durationcheck.failures() or state.beets_failed else 0)
 
 
 def _read_library_folders(state: Run, download_dir: str, ingest_dir: str,
@@ -2134,6 +2149,52 @@ def _run_in(directory: str, argv: list) -> int:
         return subprocess.run(argv, cwd=directory).returncode
     except OSError:
         return 127
+
+
+def _run_in_teed(directory: str, argv: list) -> tuple[int, str]:
+    """Runs <argv> in <directory> with its output on the console as it comes,
+    and gives back its exit status and the last of what it wrote to stderr -
+    where beets says why it stopped."""
+    tail: collections.deque = collections.deque(maxlen=TEED_LINES)
+    try:
+        child = subprocess.Popen(argv, cwd=directory, stderr=subprocess.PIPE,
+                                 text=True, errors="replace")
+    except OSError:
+        return 127, ""
+    assert child.stderr is not None
+    for line in child.stderr:
+        sys.stderr.write(line)
+        sys.stderr.flush()
+        tail.append(line)
+    return child.wait(), "".join(tail)
+
+
+def _warn_unloadable_plugins(beets_config: str) -> None:
+    """A warning for each plugin of <beets_config> beets cannot load: beets
+    runs on without it, so what it would have added is missing from every
+    album, and nothing else would say so."""
+    for plugin, module in beetsextras.unloadable_plugins(
+            ["beet", "-c", beets_config], os.getcwd()):
+        if module:
+            runlog.warn("beets cannot load its %s plugin, the Python module "
+                        "%s is missing - install it for the Python beets "
+                        "runs on: %s"
+                        % (plugin, module, tooldeps.module_hint(module)))
+        else:
+            runlog.warn("beets cannot load its %s plugin - `beet -c %s "
+                        "version` says why" % (plugin, beets_config))
+
+
+def _report_import_failure(state: Run, status: int, output: str) -> None:
+    """The import stopped before it was done: what was not reached keeps the
+    tags it came with, and the run says so and fails."""
+    reason = beetsextras.import_failure(output) or "exit status %d" % status
+    state.beets_failed = reason
+    runlog.error("beets stopped the import: %s" % reason, kind="tool-failed")
+    runlog.error_continued(
+        "  The music it had not reached keeps the tags it came with. Run "
+        "ingest-music again once that is fixed - a MusicBrainz that is down "
+        "or busy is usually back within the hour.")
 
 
 def _run_child(command: str, argv: list, script_dir: str) -> int:
