@@ -36,6 +36,7 @@ from medialib.lib import (
     plexnames,
     releaseyear,
     seriesfolders,
+    speakersubtitles,
     subtiming,
 )
 
@@ -672,8 +673,9 @@ def timing_of(new, old) -> tuple:
 
 def transcripts_beside(library: str):
     """What finds a commentary's transcripts beside the library's copy at
-    ``library``: ``(srt, two-letter language)`` for each, by the track number
-    the transcription named them after."""
+    ``library``: ``(srt, two-letter language)`` for each - the ``.ass`` with
+    its speakers as well as the ``.srt`` - by the track number the
+    transcription named them after."""
     directory = os.path.dirname(library)
     stem = os.path.splitext(os.path.basename(library))[0]
     try:
@@ -685,15 +687,17 @@ def transcripts_beside(library: str):
         prefix = commentarytranscription.commentary_prefixes(stem, audio.track)
         best: dict = {}
         for name in names:
-            if not (name.startswith(prefix) and name.endswith(".srt")):
+            if not (name.startswith(prefix)
+                    and speakersubtitles.is_transcript_name(name)):
                 continue
-            language = name[:-len(".srt")].rpartition(".")[2]
+            language = os.path.splitext(name)[0].rpartition(".")[2]
             if len(language) != 2 or not language.isalpha():
                 continue
-            if len(name) >= len(best.get(language, "")):
-                best[language] = name
+            key = (language, speakersubtitles.form_of_path(name))
+            if len(name) >= len(best.get(key, "")):
+                best[key] = name
         return tuple((os.path.join(directory, name), language)
-                     for language, name in sorted(best.items()))
+                     for (language, _form), name in sorted(best.items()))
     return find
 
 

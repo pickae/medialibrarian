@@ -694,8 +694,9 @@ class Run:
             extra += ["--sync", "%d:%s" % (within, item.sync)]
             if item.is_transcript:
                 title = audio.name or "Commentary"
-                if sum(1 for other in carried if other.is_transcript
-                       and other.carried == item.carried) > 1:
+                if len({other.language for other in carried
+                        if other.is_transcript
+                        and other.carried == item.carried}) > 1:
                     title = "%s (%s)" % (title, item.language.upper())
                 extra += ["--language", "0:" + item.language, "--track-name",
                           "0:" + title, "--commentary-flag", "0:1",
@@ -961,8 +962,9 @@ class Run:
                 name.replace("/", "").replace("&", "and"), self.fragments_file)
             stem = commentarytranscription.commentary_stem(
                 base, audio_at[id(item.carried)], name)
-            extracts.append("%d:%s.%s.srt" % (position[slot], stem,
-                                               item.language))
+            extracts.append("%d:%s.%s%s" % (position[slot], stem,
+                                             item.language,
+                                             os.path.splitext(item.path)[1]))
         if extracts:
             failure = rules._run_capture(["mkvextract", movie, "tracks"]
                                          + extracts)

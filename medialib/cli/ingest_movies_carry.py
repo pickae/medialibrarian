@@ -46,6 +46,7 @@ from medialib.lib import (
     plexcompare,
     plexnames,
     safety,
+    speakersubtitles,
     subtiming,
     toolcapture,
 )
@@ -489,8 +490,9 @@ class LibraryCarry:
             found = carried.transcripts
             if not found and ram_root:
                 staged = self.staged_for(ram_root, movie, carried.audio)
-                found = tuple((path, path[:-len(".srt")].rpartition(".")[2])
-                              for path in _srts_beginning(staged))
+                found = tuple(
+                    (path, os.path.splitext(path)[0].rpartition(".")[2])
+                    for path in _srts_beginning(staged))
             for srt, language in found:
                 inputs.append(Input(srt, 0, sync, carried, language))
         return inputs
@@ -506,7 +508,8 @@ def _srts_beginning(staged: str) -> list:
     except OSError:
         return []
     return [os.path.join(directory, name) for name in names
-            if name.startswith(prefix + ".") and name.endswith(".srt")]
+            if name.startswith(prefix + ".")
+            and speakersubtitles.is_transcript_name(name)]
 
 
 def _read_films(server) -> tuple:
