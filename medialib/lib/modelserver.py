@@ -43,6 +43,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 import shlex
@@ -110,7 +111,8 @@ def served_model(url: str):
         with urllib.request.urlopen(root(url) + "/v1/models",
                                     timeout=10) as reply:
             listing = json.loads(reply.read().decode("utf-8", "replace"))
-    except (OSError, ValueError):
+    # HTTPException: a server going down mid-reply (headers sent, body cut).
+    except (OSError, ValueError, http.client.HTTPException):
         return None
     try:
         return [str(entry.get("id") or "") for entry in listing.get("data")

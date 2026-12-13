@@ -12,6 +12,7 @@ is not to be had.
 import os
 import socket
 import sys
+import threading
 import time
 
 import pytest
@@ -46,10 +47,23 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 """
 
 
+# Each xdist worker's stand-ins listen in a block of ports of its own, below
+# the kernel's ephemeral range: a port taken from bind(0) and let go is free
+# for another worker to draw too until the stand-in binds it, and then one
+# worker's test stops the server another's is using.
+_WORKER = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").lstrip("gw") or 0)
+_PORTS = iter(range(10000 + 200 * _WORKER, 10200 + 200 * _WORKER))
+
+
 def _port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+    for port in _PORTS:
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError("this worker has used up its ports")
 
 
 @pytest.fixture()
@@ -536,3 +550,25 @@ class TestTheAddress:
     def test_a_silent_one_lists_nothing(self):
         assert modelserver.served_model("http://127.0.0.1:%d" % _port()) \
             is None
+
+    def test_one_cut_off_mid_reply_is_not_answering(self):
+        # Headers promising a body, then the connection closed: a server
+        # stopped or restarted while it replies.
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def cut_off():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(b"HTTP/1.1 200 OK\r\n"
+                                   b"Content-Length: 32\r\n\r\n")
+        replier = threading.Thread(target=cut_off, daemon=True)
+        replier.start()
+        try:
+            assert not modelserver.answering(
+                "http://127.0.0.1:%d" % listener.getsockname()[1])
+        finally:
+            replier.join(5)
+            listener.close()
