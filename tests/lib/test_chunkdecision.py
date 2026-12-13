@@ -144,6 +144,45 @@ class TestABusyMachine:
         assert len(hours) - 1 not in asked
 
 
+class TestTheFloors:
+    """Cutting is weighed in seconds of wall clock, and on a loaded machine
+    the simulation can favour a cut by a fraction of one. Two floors keep a
+    run from planning, cutting and joining for nothing."""
+
+    # An album of ten songs, two to four minutes each, as 16-bit FLAC.
+    SONGS = (172, 206, 164, 190, 225, 223, 183, 178, 99, 192)
+
+    def _album(self, background):
+        songs = self.SONGS
+        return _decide([("flac", s * 1_040_000 // 8) for s in songs],
+                       bitrate=120,
+                       probe=lambda i: ("flac", 2, 1_040_000, songs[i]),
+                       background=background)
+
+    @pytest.mark.parametrize("background", [0.0, 12.0, 28.0])
+    def test_an_album_of_songs_is_never_cut(self, background):
+        """Each song is too short for two minute-long chunks, however busy
+        the machine is."""
+        assert self._album(background).chunked == frozenset()
+
+    def test_without_the_length_floor_a_busy_machine_cut_them(self,
+                                                          monkeypatch):
+        """What the floor stops: a fraction of a second, which is also under
+        the least saving worth a cut."""
+        monkeypatch.setenv("audioChunkMinSeconds", "0")
+        monkeypatch.setenv("audioChunkMinSavingSeconds", "0")
+        decision = self._album(28.0)
+        assert decision.chunked
+        assert decision.whole - decision.expected < 10
+        monkeypatch.setenv("audioChunkMinSavingSeconds", "10")
+        assert self._album(28.0).chunked == frozenset()
+
+    def test_a_long_book_still_clears_both(self):
+        decision = _decide([("flac", 2 * GB)])
+        assert decision.chunked == {0}
+        assert decision.whole - decision.expected >= 10
+
+
 class TestWhatTheBytesSay:
     def test_a_tree_already_in_opus_is_not_cut(self):
         """Nearly every Opus file is under the threshold and is kept as it is,

@@ -22,7 +22,9 @@ from collections.abc import Iterable
 from medialib.lib.formatting import awk_number
 
 __all__ = [
+    "MIN_CHUNK_VARIABLE",
     "SEEK_COPY_JOBS",
+    "chunk_count",
     "chunk_dir_for",
     "plan_file_for",
     "seg_plan",
@@ -36,6 +38,12 @@ __all__ = [
 # the limit. A long book is most of a GB, and an HDD reading a few files at
 # once seeks between them instead of streaming.
 SEEK_COPY_JOBS = 4
+
+# The setting naming the shortest chunk worth cutting, in seconds of audio. A
+# file is cut into one chunk per core only while each would be at least this
+# long, and into fewer once it is not: a three-minute song cut thirty-two ways
+# is a join of six-second slivers for no gain.
+MIN_CHUNK_VARIABLE = "audioChunkMinSeconds"
 
 
 def _md5(text: str) -> str:
@@ -75,6 +83,19 @@ def seg_plan(duration: object, jobs: object) -> str | None:
         return None
     segment = awk_number(duration) / count
     return f"{int(count)} {segment:.6f} {segment / 2:.6f}"
+
+
+def chunk_count(duration: object, jobs: object, least: float) -> str:
+    """How many chunks a file of ``duration`` seconds is cut into, as the
+    ``jobs`` the two passes below read: one per core, ``jobs`` itself while
+    every chunk would be at least ``least`` seconds long, and otherwise as many
+    as fit that long, which below two leaves the file whole. A ``least`` of
+    zero sets no floor.
+    """
+    count = awk_number(jobs)
+    if least > 0:
+        count = min(count, float(int(awk_number(duration) // least)))
+    return "%g" % count
 
 
 def _first_field(line: str) -> str:

@@ -127,7 +127,8 @@ SECONDS = 20
 
 # A run decides for itself which files to cut, and no file this short would
 # ever be worth it. The run is handed a decision that cuts every track, planted
-# as a sitecustomize so the real command is otherwise untouched.
+# as a sitecustomize so the real command is otherwise untouched, and no floor on
+# how short a chunk may be.
 _CUT_EVERYTHING = """
 from medialib.lib import chunkdecision
 
@@ -175,7 +176,8 @@ def converted(tmp_path_factory):
                              ["-c:a", "libopus", "-b:a", "128k"])
 
     done = blackbox.run("convert-audio", "-e", "xheaac", source, out, cwd=tmp,
-                        env=dict(os.environ, PYTHONPATH=str(site)),
+                        env=dict(os.environ, PYTHONPATH=str(site),
+                                 audioChunkMinSeconds="0"),
                         timeout=1800)
     return {"source": source, "out": out, "done": done,
             "made": {"chaptered": chaptered, "aac": aac, "opus": opus}}

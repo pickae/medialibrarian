@@ -26,6 +26,14 @@ question at a time rather than over every possible schedule:
    the decision not to chunk at all; moving it down to take in a few more files
    is what a tail of a few similar leftovers asks for.
 
+Two floors keep the trade from being made for nothing. A file is cut into one
+chunk per core only while each chunk would hold at least a minute of audio
+(segments.MIN_CHUNK_VARIABLE), into fewer once it would not, and not at all
+when two would not fit: an album of three-minute songs is never cut into
+slivers. And a cut has to be expected to save a set number of seconds
+(MIN_SAVING_VARIABLE): a simulated gain of a fraction of a second, which a
+loaded machine can produce, is no reason to plan, cut and join anything.
+
 The decision starts from what is known before a single probe: a file's byte size
 and extension. The census of what real spoken-word trees hold - at
 which rate, in which codec, with how many channels - turns bytes into the
@@ -205,6 +213,9 @@ SKIP_COST = 0.10
 SEEK_IDLE = 1.3e-4
 SEEK_LOADED = 6.0e-4
 DISK_SPEED_VARIABLE = "audioChunkDiskBytesPerSecond"
+# The setting naming the least a run's chunking has to be expected to save, in
+# seconds of wall clock, before any file is cut.
+MIN_SAVING_VARIABLE = "audioChunkMinSavingSeconds"
 # The silence search: seconds one worker spends decoding one second of audio,
 # on an idle machine; and how much longer it takes beside a full queue. FLAC
 # is from a half-hour file only, and E-AC-3 was not measured at all - it is
@@ -405,6 +416,7 @@ class _Run:
         self.background = background
         self.sizes, self.kinds = sizes, kinds
         self.disk_speed = settings.number(DISK_SPEED_VARIABLE, least=1.0)
+        self.least = settings.number(segments.MIN_CHUNK_VARIABLE)
         count = len(sizes)
         order = sorted(range(count), key=lambda i: -sizes[i])
         self.seconds = [sizes[i] * kinds[i].seconds for i in range(count)]
@@ -438,7 +450,15 @@ class _Run:
         return longest >= rest * (1 - 1e-9)
 
     def chunked_at(self, cutoff):
-        return frozenset(i for i in self.discrete if self.seconds[i] > cutoff)
+        return frozenset(i for i in self.discrete
+                         if self.seconds[i] > max(cutoff, 2 * self.least))
+
+    def pieces(self, seconds):
+        """The chunks a file of <seconds> is cut into: one per worker, but
+        none shorter than the least worth cutting."""
+        if self.least <= 0:
+            return self.workers
+        return min(self.workers, int(seconds // self.least))
 
     def expected(self, chunked):
         return sum(self._one(chunked, draw)
@@ -455,10 +475,15 @@ class _Run:
             elif i in chunked:
                 candidates.append((size, size * seconds, size * search,
                                    self.kinds[i].copied))
-                pieces += [(size / workers, size * cost / workers
+                count = self.pieces(size * seconds)
+                if count < 2:
+                    # Planned, and found too short to cut after all.
+                    pieces.append((size, size * cost + JOB_OVERHEAD))
+                    continue
+                pieces += [(size / count, size * cost / count
                             + JOB_OVERHEAD
                             + CHUNK_OPEN_PER_SECOND * size * seconds)] \
-                    * workers
+                    * count
             else:
                 whole.append((size, size * cost + JOB_OVERHEAD))
         if not chunked:
@@ -663,6 +688,6 @@ def _decide(tracks, kinds, workers, threads, background=0.0):
                         walk(START_CUTOFF, start, 1 / STEP)],
                        key=lambda found: found[1])
     chunked = run.chunked_at(cutoff)
-    if not chunked or best >= whole:
+    if not chunked or whole - best < settings.number(MIN_SAVING_VARIABLE):
         return Decision(frozenset(), whole, whole)
     return Decision(chunked, best, whole)

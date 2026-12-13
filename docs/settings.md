@@ -176,6 +176,8 @@ built and tested with.
 | Setting | What it does | Default | Read by |
 | --- | --- | --- | --- |
 | `audioChunkDiskBytesPerSecond` | How fast, in bytes a second, convert-audio takes the disk its input is on to read, in weighing whether cutting its long files into chunks pays | 120000000 | `convert-and-concat`, `convert-audio`, `ingest-music`, `read-library`, `ytdlp` |
+| `audioChunkMinSavingSeconds` | How many seconds cutting long files into chunks has to be expected to save convert-audio's run before it cuts any | 10 | `convert-and-concat`, `convert-audio`, `ingest-music`, `read-library`, `ytdlp` |
+| `audioChunkMinSeconds` | The shortest chunk, in seconds of audio, convert-audio cuts a long file into - fewer chunks than cores once they would be shorter, none for a file too short for two; 0 sets no floor | 60 | `convert-and-concat`, `convert-audio`, `ingest-music`, `read-library`, `ytdlp` |
 | `chapterDbSite` | The chapter database's address | `https://chapterdb.plex.tv` | `ingest-movies` |
 | `comicPdfCache` | Where those vision verdicts for PDFs are cached, keyed by each file's path, size and modification time | `comic-pdf-verdicts.json` in the cache directory | `content-census`, `convert-comics` |
 | `dvdCompareSite` | The disc database's address | `http://www.dvdcompare.net/comparisons/` | `ingest-movies` |
