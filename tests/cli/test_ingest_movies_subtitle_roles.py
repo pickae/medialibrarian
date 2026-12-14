@@ -300,6 +300,17 @@ class TestADownloadedSdhSidecar:
         assert lines == ["  English sdh subtitle already a text track in the "
                          "file, not muxing the sidecar: Film (2006).en.srt"]
 
+    def test_an_ass_beside_it_is_muxed_first(self, tmp_path):
+        base = self._sidecar(tmp_path, PLAIN_SRT)
+        with open(base + ".en.ass", "w") as handle:
+            handle.write("[Script Info]\n")
+        lines = []
+        assert rules.gather_downloaded_subtitles(base, [], say=lines.append) \
+            == [(base + ".en.ass", "en", "full"),
+                (base + ".en.srt", "en", "full")]
+        assert lines[-1] == ("  Muxing its ASS copy beside it: "
+                             "Film (2006).en.ass")
+
     def test_its_name_stays_what_the_download_looks_for(self, tmp_path):
         base = self._sidecar(tmp_path, SDH_SRT)
         rules.gather_downloaded_subtitles(base, [], say=print)

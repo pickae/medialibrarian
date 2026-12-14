@@ -136,7 +136,8 @@ def _remove_empty_below(root: str) -> None:
 
 def movies_into_subfolders(root: str) -> None:
     """``moviesIntoSubfolders``: a movie that arrived as a loose file gets a
-    folder of its own, which is the layout Plex wants.
+    folder of its own, which is the layout Plex wants, and its sidecars
+    (:func:`plexnames.sidecar_names`) go into it with it.
 
     Named for the FILM and not for the file: a file says which cut it is and
     which of a split film's halves it is, and a folder holds every cut and both
@@ -166,6 +167,11 @@ def movies_into_subfolders(root: str) -> None:
         except OSError:
             continue
         phaselog.worked()
+        for other in plexnames.sidecar_names(
+                sorted(rules._names_in(root)), name):
+            if os.path.isfile(os.path.join(root, other)):
+                safety.safe_rename(os.path.join(root, other),
+                                   os.path.join(folder, other))
 
 
 def rename_folders(root: str, fragments_file: str, skips) -> int:

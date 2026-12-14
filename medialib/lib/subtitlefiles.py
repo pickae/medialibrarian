@@ -39,6 +39,7 @@ from medialib.lib import (
     safety,
     seriesfolders,
     settings,
+    speakersubtitles,
     subtitleads,
     subtitletracks,
     tmdbidentify,
@@ -655,6 +656,16 @@ def _to_subrip(srt: str, language_code: str,
         sub_codec = probe.stdout.decode("utf-8", "replace").rstrip("\n")
     except OSError:
         sub_codec = ""
+    if sub_codec in ("ass", "ssa") and srt.lower().endswith(".srt"):
+        ass = speakersubtitles.ass_path(srt)
+        if not os.path.lexists(ass):
+            try:
+                os.replace(srt, ass)
+            except OSError:
+                pass
+            else:
+                _srt_from_ass(srt, language_code, log)
+                return
     if sub_codec and sub_codec != "subrip":
         log(_said(language_code,
                   "converting from {} to SubRip".format(sub_codec)))
@@ -676,6 +687,73 @@ def _to_subrip(srt: str, language_code: str,
                 os.remove(converted)
             except OSError:
                 pass
+
+
+def _srt_from_ass(srt: str, language_code: str,
+                  log: Callable[[str], None]) -> bool:
+    """The plain SubRip ``srt`` written from the ASS subtitle beside it
+    (:func:`speakersubtitles.ass_path`), where there is that ASS and no
+    ``srt`` yet - a provider's subtitle that came as ASS, which is kept for
+    the players that show it. Whether ``srt`` was written."""
+    ass = speakersubtitles.ass_path(srt)
+    if os.path.lexists(srt) or not os.path.isfile(ass):
+        return False
+    try:
+        with open(ass, encoding="utf-8-sig", errors="replace") as handle:
+            text = speakersubtitles.subrip_text(handle.read())
+    except OSError:
+        return False
+    if not text:
+        return False
+    staged = srt + ".part"
+    try:
+        with open(staged, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        os.replace(staged, srt)
+    except OSError:
+        safety.remove_quietly(staged)
+        return False
+    log(_said(language_code, "an ASS subtitle - its plain SubRip copy "
+              "written beside it"))
+    return True
+
+
+def _drop_ass(srt: str) -> None:
+    """The ASS copy beside ``srt`` deleted, the way ``srt`` itself was."""
+    safety.remove_quietly(speakersubtitles.ass_path(srt))
+
+
+def _follow_srt(srt: str, language_code: str, max_offset: str,
+                log: Callable[[str], None]) -> None:
+    """The ASS copy beside a kept ``srt`` brought into line with it: an event
+    none of whose lines the srt still says - an advert taken out of it - is
+    dropped, and the rest synced to the srt, which is in step with the film.
+    One that cannot be synced is deleted, the srt kept."""
+    ass = speakersubtitles.ass_path(srt)
+    if not os.path.isfile(ass):
+        return
+    try:
+        with open(srt, encoding="utf-8", errors="replace") as handle:
+            said: set = set()
+            for _start, _end, words in speakersubtitles.cues(handle.read()):
+                said |= speakersubtitles.said_lines(words)
+        with open(ass, encoding="utf-8-sig", errors="replace") as handle:
+            text, dropped = speakersubtitles.without_unsaid(handle.read(),
+                                                            said)
+    except OSError:
+        return
+    if dropped:
+        try:
+            with open(ass + ".part", "w", encoding="utf-8",
+                      newline="") as handle:
+                handle.write(text)
+            os.replace(ass + ".part", ass)
+        except OSError:
+            safety.remove_quietly(ass + ".part")
+    if sync_subtitle(srt, ass, max_offset, max_offset, "no") != 0:
+        safety.remove_quietly(ass)
+        log(_said(language_code, "WARNING: its ASS copy could not be synced "
+                  "to it - thrown out, the SubRip kept"))
 
 
 @dataclass(frozen=True)
@@ -901,6 +979,7 @@ def download_srt(file: str, language_code: str, providers: tuple,
             else:
                 status, subtitle_id = _fetch(file, language_code, imdb,
                                              provider, thrown)
+                _srt_from_ass(srt, language_code, log)
             already_there = status == _ALREADY_THERE
             if already_there or not os.path.isfile(srt):
                 break
@@ -938,6 +1017,7 @@ def _keep_download(file: str, srt: str, language_code: str, provider: Provider,
     if status == 0:
         log(_said(language_code, "{}, {} - synced and kept".format(
             source, _alignment("in step", measured))))
+        _follow_srt(srt, language_code, max_sync_offset, log)
         return True
     if status == 1:
         log(_said(language_code, "WARNING: {}, but could not be synced - "
@@ -949,6 +1029,7 @@ def _keep_download(file: str, srt: str, language_code: str, provider: Provider,
         os.remove(srt)
     except OSError:
         pass
+    _drop_ass(srt)
     return False
 
 
@@ -1008,6 +1089,10 @@ def _check_existing(movie: str, wanted: tuple, max_sync_offset: str,
                     verdicts: dict | None = None) -> int:
     """Check pre-existing sidecars beside ``movie`` in ``wanted`` languages.
     Returns the number of sidecars that could not be tested."""
+    if write:
+        _pair_unpaired_ass(movie, wanted, max_sync_offset,
+                           max_sync_quality_offset, ffsubsync_quality, log,
+                           timing)
     sidecars = [(_sidecar(movie, row.code2), row.code2)
                 for row in wanted]
     sidecars = [(srt, code) for srt, code in sidecars
@@ -1026,6 +1111,22 @@ def _check_existing(movie: str, wanted: tuple, max_sync_offset: str,
             if verdict == "untested":
                 untested += 1
     return untested
+
+
+def _pair_unpaired_ass(movie: str, wanted: tuple, max_sync_offset: str,
+                       max_sync_quality_offset: str, ffsubsync_quality: str,
+                       log: Callable[[str], None],
+                       timing: TimingReference) -> None:
+    """An ASS subtitle beside ``movie`` in a ``wanted`` language that has no
+    plain SubRip beside it - left by a run that kept the ASS alone - given
+    one, which is then tested the way a sidecar already there is
+    (:func:`check_srt`), the ASS with it."""
+    for row in wanted:
+        srt = _sidecar(movie, row.code2)
+        if _srt_from_ass(srt, row.code2, log):
+            check_srt(movie, srt, row.code2, max_sync_offset,
+                      max_sync_quality_offset, ffsubsync_quality, True, log,
+                      timing)
 
 
 def download_subs(directory: str, providers: tuple,
@@ -1085,6 +1186,9 @@ def _download_missing(movie: str, providers: tuple,
     the setting's default, where a run does not say."""
     if wanted is None:
         wanted = languages.spoken_languages()
+    _pair_unpaired_ass(movie, wanted, max_sync_offset,
+                       max_sync_quality_offset, ffsubsync_quality, log,
+                       timing)
     missing = [row.code2 for row in wanted
                if not os.path.isfile(_sidecar(movie, row.code2))]
     if not missing or not providers:
@@ -1099,6 +1203,9 @@ def _download_missing(movie: str, providers: tuple,
         # on its own as if the call had never been made.
         if code not in firsts:
             safety.remove_quietly(_sidecar(movie, code))
+            _drop_ass(_sidecar(movie, code))
+        elif firsts[code][0] == 0:
+            _srt_from_ass(_sidecar(movie, code), code, log)
     # The first tries saved are converted and cleaned of adverts together,
     # so a language model asks about them in one request.
     saved = [(_sidecar(movie, code), code) for code in missing
@@ -1221,10 +1328,13 @@ def check_srt(file: str, srt: str, language_code: str, max_sync_offset: str,
                 os.remove(srt)
             except OSError:
                 pass
+            _drop_ass(srt)
         return "discarded"
     log(_said(language_code, "{} - {}".format(
         _alignment("in step", measured),
         "synced and kept" if write else "would be kept")))
+    if write:
+        _follow_srt(srt, language_code, max_sync_offset, log)
     return "kept"
 
 
