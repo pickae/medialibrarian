@@ -163,3 +163,46 @@ class TestTheMux:
 
     def test_a_film_with_both_gets_neither(self, tmp_path):
         assert self._gather(tmp_path, ["S_TEXT/ASS", "S_TEXT/UTF8"]) == []
+
+
+DOWNLOADED_ASS = """\ufeff[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize
+Style: Default,Arial,64
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,not shown
+Dialogue: 0,0:00:04.50,0:00:06.00,Default,,0,0,0,,{\\an8}{\\i1}Later{\\i0}, then
+Dialogue: 0,0:00:01.00,0:00:02.25,Default,,0,0,0,,First line,\\Nsecond line
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}
+"""
+
+
+class TestADownloadedAss:
+    """A subtitle downloaded as ASS, made into its plain SubRip copy."""
+
+    def test_every_event_that_says_something_is_a_cue_in_order(self):
+        assert subs.subrip_text(DOWNLOADED_ASS) == (
+            "1\n00:00:01,000 --> 00:00:02,250\nFirst line,\nsecond line\n\n"
+            "2\n00:00:04,500 --> 00:00:06,000\n<i>Later</i>, then\n\n")
+
+    def test_the_fields_are_read_in_the_order_its_format_line_gives(self):
+        text = ("[Events]\nFormat: Start, End, Text\n"
+                "Dialogue: 0:00:01.00,0:00:02.00,Hello, you\n")
+        assert subs.ass_cues(text) == [(1000, 2000, "Hello, you")]
+
+    def test_an_italic_left_open_is_closed(self):
+        text = ("[Events]\nFormat: Start, End, Text\n"
+                "Dialogue: 0:00:01.00,0:00:02.00,{\\i1}Hello\n")
+        assert subs.ass_cues(text)[0][2] == "<i>Hello</i>"
+
+    def test_the_events_its_srt_no_longer_says_are_dropped(self):
+        said = subs.said_lines("<i>Later</i>, then")
+        text, dropped = subs.without_unsaid(DOWNLOADED_ASS, said)
+        assert dropped == 1
+        assert "First line" not in text
+        assert "Later" in text and "{\\p1}" in text and "Comment:" in text
+        assert text.startswith("[Script Info]")

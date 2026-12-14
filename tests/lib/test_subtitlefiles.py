@@ -93,6 +93,16 @@ _THREE_CUES = ("1\n00:00:01,000 --> 00:00:03,000\nSubtitles by someone\n\n"
                "3\n01:30:00,000 --> 01:30:02,000\nwww.example.org\n")
 
 
+# The same three cues as a downloaded ASS.
+_ASS = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize\nStyle: Default,Arial,64\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, "
+        "MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Subtitles by someone\n"
+        "Dialogue: 0,0:01:00.00,0:01:02.00,Default,,0,0,0,,{\\i0}Hello.\n"
+        "Dialogue: 0,1:30:00.00,1:30:02.00,Default,,0,0,0,,www.example.org\n")
+
+
 def _fake_subcleaner(w, says=""):
     """A subcleaner on the stub PATH that records its call the way the stubs
     do, prints ``says`` and leaves only the middle cue of the subtitle."""
@@ -858,6 +868,85 @@ class TestDownloadSrt:
                                    "yes", logs.append)
         assert not any(a[0] == "ffmpeg" for a in have_calls())
         assert (tree / "Movie.en.srt").is_file()
+
+    def test_an_ass_download_is_kept_beside_its_srt(self, w, monkeypatch):
+        tree = _tree(w)
+        monkeypatch.chdir(tree)
+        have_calls, tree = self._setup(
+            w, tree, pipx_write="Movie.en.ass", ffprobe="subrip",
+            ffsubsync_rc="0 0", ffsubsync_log=_GOOD_LOG)
+        w.say("pipx", _ASS)
+        logs = []
+        subtitlefiles.download_srt("Movie.mkv", "en", _ORG, "600", "60",
+                                   "yes", logs.append)
+        assert logs == [
+            "  English: an ASS subtitle - its plain SubRip copy written "
+            "beside it",
+            "  English: downloaded from OpenSubtitles.org, in step with the "
+            "audio (shifted +5.0 s) - synced and kept"]
+        assert (tree / "Movie.en.srt").read_text() == (
+            "1\n00:00:01,000 --> 00:00:03,000\nSubtitles by someone\n\n"
+            "2\n00:01:00,000 --> 00:01:02,000\nHello.\n\n"
+            "3\n01:30:00,000 --> 01:30:02,000\nwww.example.org\n\n")
+        assert (tree / "Movie.en.ass").is_file()
+        # the srt to the film, then the ASS to the srt
+        film, ass = [argv for argv in have_calls() if argv[0] == "ffsubsync"]
+        assert film[1:6] == ["Movie.mkv", "-i", "Movie.en.srt", "-o",
+                             "Movie.en.srt"]
+        assert ass[1:6] == ["Movie.en.srt", "-i", "Movie.en.ass", "-o",
+                            "Movie.en.ass"]
+
+    def test_the_adverts_go_from_the_ass_too(self, w, monkeypatch):
+        tree = _tree(w)
+        monkeypatch.chdir(tree)
+        self._setup(w, tree, pipx_write="Movie.en.ass", ffprobe="subrip",
+                    ffsubsync_rc="0 0", ffsubsync_log=_GOOD_LOG)
+        w.say("pipx", _ASS)
+        _fake_subcleaner(w)
+        subtitlefiles.download_srt("Movie.mkv", "en", _ORG, "600", "60",
+                                   "yes", lambda _line: None)
+        ass = (tree / "Movie.en.ass").read_text()
+        assert "Hello." in ass and "Subtitles by" not in ass
+        assert "[V4+ Styles]" in ass
+
+    def test_an_ass_thrown_out_goes_with_its_srt(self, w, monkeypatch):
+        tree = _tree(w)
+        monkeypatch.chdir(tree)
+        self._setup(w, tree, pipx_write="Movie.en.ass", ffprobe="subrip",
+                    ffsubsync_rc="1")
+        w.say("pipx", _ASS)
+        subtitlefiles.download_srt("Movie.mkv", "en", _ORG, "600", "60",
+                                   "yes", lambda _line: None)
+        assert not (tree / "Movie.en.srt").exists()
+        assert not (tree / "Movie.en.ass").exists()
+
+    def test_an_ass_that_cannot_follow_its_srt_goes_alone(self, w,
+                                                          monkeypatch):
+        tree = _tree(w)
+        monkeypatch.chdir(tree)
+        self._setup(w, tree, pipx_write="Movie.en.ass", ffprobe="subrip",
+                    ffsubsync_rc="0 1", ffsubsync_log=_GOOD_LOG)
+        w.say("pipx", _ASS)
+        logs = []
+        subtitlefiles.download_srt("Movie.mkv", "en", _ORG, "600", "60",
+                                   "yes", logs.append)
+        assert logs[-1] == ("  English: WARNING: its ASS copy could not be "
+                            "synced to it - thrown out, the SubRip kept")
+        assert (tree / "Movie.en.srt").is_file()
+        assert not (tree / "Movie.en.ass").exists()
+
+    def test_an_ass_labelled_srt_is_kept_as_the_ass_it_is(self, w,
+                                                          monkeypatch):
+        tree = _tree(w)
+        monkeypatch.chdir(tree)
+        self._setup(w, tree, pipx_write="Movie.en.srt", ffprobe="ass",
+                    ffsubsync_rc="0 0", ffsubsync_log=_GOOD_LOG)
+        w.say("pipx", _ASS)
+        subtitlefiles.download_srt("Movie.mkv", "en", _ORG, "600", "60",
+                                   "yes", lambda _line: None)
+        assert (tree / "Movie.en.ass").read_text() == _ASS
+        assert (tree / "Movie.en.srt").read_text().startswith(
+            "1\n00:00:01,000 --> ")
 
     def test_without_ffmpeg_the_converted_file_is_not_left(self, w, monkeypatch):
         tree = _tree(w)

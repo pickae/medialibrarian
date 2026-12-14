@@ -23,7 +23,7 @@ given (one level deep, not the whole tree):
 - **rips discs** - a DVD's, a Blu-ray's or a 4K Blu-ray's `.iso`, or its `VIDEO_TS` or `BDMV` folder - into the film and its extras, keeping the disc, naming the extras from the disc, dvdcompare.net's listing or, with `-A`, a web search ([details](#disc-images))
 - **deletes release junk**: files with the `movieJunkExtensions` suffixes (`txt nfo exe doc sfv` by default - an empty setting deletes none), samples, `.mkv`s under 1000 KiB, folders named `.unwanted` (qBittorrent's skipped files), and folders left empty
 - **remuxes non-Matroska video** (avi, mp4, mov, …) into `.mkv`, deleting the source
-- sorts loose films into a folder each, with extras where Plex looks for them (by keyword first, and optionally by a light language model for unmatched extras — `bonusCategoryLlm=off` skips the model)
+- sorts loose films into a folder each, their subtitles and transcripts going with them, with extras where Plex looks for them (by keyword first, and optionally by a light language model for unmatched extras — `bonusCategoryLlm=off` skips the model)
 - cleans folder, film and subtitle names
 - **joins a split film's parts**: `Your Film (2020) Part1.mkv` and `… Part2.mkv` become one `Your Film (2020).mkv` ([details](#split-films))
 - **transcodes lossless audio to Opus** — or FLAC, the `losslessAudioTarget` setting — leaving lossy tracks as they are
@@ -389,6 +389,14 @@ up to two subtitles from each source and five in all, every one put to the same
 test whichever source it came from. A thrown-away subtitle is not offered again
 in that run, but nothing remembers it past the run.
 
+A source can hand over an ASS subtitle rather than SubRip. It is kept as
+`<name>.xx.ass`, and a plain `<name>.xx.srt` is written from it for the players
+that show no ASS. The `.srt` goes through the test; the `.ass` follows its
+verdict. When the `.srt` is kept, the `.ass` loses the cues the advert cleaning
+took out of the `.srt` and is synced to it. When the `.srt` is thrown away, the
+`.ass` goes too. An `.ass` that an older run left without its `.srt` gets one
+and is tested the same way.
+
 Before it is tested, a downloaded subtitle has its adverts taken out — the cues
 a catalogue or an uploader adds before the film starts or after it ends — by
 [subcleaner](https://github.com/KBlixt/subcleaner). It is optional, and not
@@ -603,7 +611,7 @@ call, so the film is remuxed once and only one output exists at a time:
 | --- | --- |
 | Lossless audio converted to the target codec | the `losslessAudioTarget` setting: `opus`, the default, at a per-channel target bitrate, or `flac`, which takes the channels as they are, up to eight of them. A track the target cannot take stays lossless. A TrueHD Atmos bed loses its objects either way, since both carry the discrete bed. The conversion is swapped in place, keeping index, language, name and flags; it is encoded into RAM and never written beside the film, and a run cut short encodes it again next time |
 | Excessive audio and image-subtitle tracks | dropped: everything not in a kept language - the `keepLanguages` setting, a comma list of ISO 639-1 codes, `en` by default - or the film's own language. That is TMDb's original language (with `tmdbApiKey` set), asked by the id the folder carries or the tagging would give it, and the first audio track's as well when TMDb lists it as spoken in the film or lists no spoken languages - TMDb has some films' original language wrong, and some films are made in several. With no answer, or no soundtrack in the original language, it is the first audio track's alone. Chinese varieties (Cantonese, Mandarin, ...) count as one language, as do the written Norwegians, Serbo-Croatian, Arabic, Persian and Malay, since discs tag them unevenly. Commentary **audio** is exempt from the excessive-language rule, so a foreign-language commentary is never dropped from the film its subtitles were just made for |
-| Downloaded subtitles (`<name>.xx.srt`) that passed the sync test, and the ones read off a picture subtitle, with their `.forced.srt` and `.sdh.srt` siblings | muxed in, placed after the other subtitles and before the commentary ones, a forced one flagged forced and an SDH one flagged for the hearing impaired — unless the film already carries a text subtitle of that language and role. A plain `.xx.srt` that reads as SDH goes in flagged SDH. A picture subtitle, or a text one of another role, doesn't count, so the sidecar goes in beside it. The `.srt` stays beside the film |
+| Downloaded subtitles (`<name>.xx.srt`) that passed the sync test, and the ones read off a picture subtitle, with their `.forced.srt` and `.sdh.srt` siblings | muxed in (one downloaded as ASS twice, the `.ass` first and its `.srt` after it), placed after the other subtitles and before the commentary ones, a forced one flagged forced and an SDH one flagged for the hearing impaired — unless the film already carries a text subtitle of that language and role. A plain `.xx.srt` that reads as SDH goes in flagged SDH. A picture subtitle, or a text one of another role, doesn't count, so the sidecar goes in beside it. The `.srt` stays beside the film |
 | Commentary audio | moved below the other audio tracks |
 | Commentary transcripts | appended, each tagged with its own language; one that tells its speakers apart goes in twice under the same title, the `.ass` with the names first and the plain `.srt` after it — a film already carrying one of the two gets only the other |
 | The **original** flag | set on the soundtracks and full subtitles in the film's original language (TMDb's, when the file has a soundtrack in it) and cleared on every other audio and subtitle track, commentaries, audio descriptions and forced or SDH subtitles included. The track-flag refresh sets it the same way once the folder carries its id; with no original language known it is left as the file has it. Jellyfin shows it; Plex is not known to read it |

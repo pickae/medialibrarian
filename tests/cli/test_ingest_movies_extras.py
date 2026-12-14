@@ -67,6 +67,18 @@ class TestMoviesIntoSubfolders:
         layoutphase.movies_into_subfolders(str(tmp_path))
         assert (tmp_path / "A Film (2020)" / "A Film (2020).mkv").is_file()
 
+    def test_its_sidecars_go_with_it(self, tmp_path):
+        for name in ("A Film (2020).mkv", "A Film (2020).en.ass",
+                     "A Film (2020).en.srt", "A Film (2020) 2 Commentary.srt",
+                     "A Film (2020) Extended.mkv"):
+            _write(str(tmp_path / name), "m")
+        layoutphase.movies_into_subfolders(str(tmp_path))
+        assert sorted(os.listdir(str(tmp_path / "A Film (2020)"))) == [
+            "A Film (2020) 2 Commentary.srt", "A Film (2020) Extended.mkv",
+            "A Film (2020).en.ass", "A Film (2020).en.srt",
+            "A Film (2020).mkv"]
+        assert sorted(os.listdir(str(tmp_path))) == ["A Film (2020)"]
+
     def test_the_content_survives_the_move(self, tmp_path):
         _write(str(tmp_path / "A Film (2020).mkv"), "content")
         layoutphase.movies_into_subfolders(str(tmp_path))

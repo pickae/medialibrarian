@@ -44,6 +44,20 @@ class TestShowsAndSeasons:
         rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
         assert _files(tmp_path) == ["Moss Harbour/Moss.Harbour.S01E02.mkv"]
 
+    def test_a_loose_episodes_sidecars_go_with_it(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour - S01E02 - The Tide.mkv",
+               "Moss Harbour - S01E02 - The Tide.en.ass",
+               "Moss Harbour - S01E02 - The Tide.en.srt",
+               "Moss Harbour - S01E02 - The Tide.1 Commentary.en.srt",
+               "Moss Harbour - S01E02 - The Tide Extended.en.srt")
+        rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
+        assert _files(tmp_path) == [
+            "Moss Harbour - S01E02 - The Tide Extended.en.srt",
+            "Moss Harbour/Moss Harbour - S01E02 - The Tide.1 Commentary.en.srt",
+            "Moss Harbour/Moss Harbour - S01E02 - The Tide.en.ass",
+            "Moss Harbour/Moss Harbour - S01E02 - The Tide.en.srt",
+            "Moss Harbour/Moss Harbour - S01E02 - The Tide.mkv"]
+
     def test_a_season_pack_becomes_its_shows_season(self, tmp_path):
         _touch(tmp_path, "Moss.Harbour.S02.1080p/Moss.Harbour.S02E01.mkv",
                "Moss Harbour/Season 01/Moss.Harbour.S01E01.mkv")

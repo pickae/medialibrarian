@@ -1172,6 +1172,10 @@ def gather_downloaded_subtitles(base: str, tracks: list, say=None) -> list:
     subtitle is left out, the two would only be the same subtitle twice; a
     picture subtitle, or a text one of another role, is a different thing,
     and the sidecar goes in beside it. The sidecar itself stays where it is.
+
+    A subtitle downloaded as ASS is two sidecars, the ``.ass`` and the plain
+    ``.srt`` made from it (:func:`speakersubtitles.ass_path`): both are
+    muxed, the ASS first, the way a transcript with its speakers is.
     """
     say = say or log
     found = []
@@ -1200,6 +1204,12 @@ def gather_downloaded_subtitles(base: str, tracks: list, say=None) -> list:
                 say("  Muxing the %s%s subtitle sidecar: %s"
                     % (row.sub_word, "" if role == "full" else " " + role,
                        os.path.basename(srt)))
+            ass = speakersubtitles.ass_path(srt)
+            if not os.path.islink(ass) and os.path.isfile(ass) \
+                    and _size_of(ass):
+                say("  Muxing its ASS copy beside it: %s"
+                    % os.path.basename(ass))
+                found.append((ass, row.code2, role))
             found.append((srt, row.code2, role))
     return found
 
