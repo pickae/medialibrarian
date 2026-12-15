@@ -9,7 +9,7 @@ tidied, its names cleaned - and converts the episodes a few at a time. What it
 did is left in the scratch too, for the summary to read back
 (`medialib/cli/ytdlp_report.py`). With -A the episodes it converts are checked
 for host-read ads, and so are the downloads of an eligible feed that is not
-converted at all.
+converted at all - those SponsorBlock answered for excepted.
 """
 
 import os
@@ -21,6 +21,7 @@ from medialib.lib import (
     aipodcastads,
     downloadcleanup,
     feedtranscripts,
+    mobilenames,
     podcastfeeds,
     runlog,
     safety,
@@ -120,6 +121,8 @@ class LibraryQueue:
         episodes = podcastfeeds.manifest_paths(manifest)
         # Measured now: the names are about to change under the manifest.
         podcastfeeds.record_manifest_bytes(manifest)
+        answers = podcastfeeds.sponsorblock_answers(manifest)
+        kept = {episode: episode for episode in episodes}
         spoken = state.transcripts_for(profile)
         for episode in episodes if spoken else ():
             choice = feedtranscripts.choose(episode, spoken)
@@ -128,13 +131,16 @@ class LibraryQueue:
         if state.options["cleanUp"]:
             files = sidecars = remuxed = 0
             for episode in episodes:
-                _where, removed, was_remuxed = downloadcleanup.clean_downloaded_file(
+                kept[episode], removed, was_remuxed = downloadcleanup.clean_downloaded_file(
                     episode, keep_transcript=bool(spoken))
                 files += 1
                 sidecars += removed
                 remuxed += 1 if was_remuxed else 0
             _write(os.path.join(state.status_dir, TIDIED + feed),
                    "%d %d %d\n" % (files, remuxed, sidecars))
+        _track_answers(state.status_dir, {
+            kept[episode]: answers[episode]
+            for episode in episodes if episode in answers})
         self.waiting.setdefault(kind, []).append((subdir, len(episodes)))
 
     def _convert(self, kind: str) -> None:
@@ -161,8 +167,9 @@ class LibraryQueue:
         if env is None:
             log(heading)
         profile = _kind_profile(self.ingest, kind)
-        check_ads = (aipodcastads.enabled() and aipodcastads.eligible_profile(profile)
-                     and bool(present))
+        answers = _library_answers(state.status_dir, staging, present,
+                                   self.ingest["root"])
+        check_ads = bool(present) and _may_need_check(profile, answers)
         out_dirs = [os.path.join(self.ingest["root"], subdir) for subdir in present]
         before_ads = _snapshot_files(out_dirs) if check_ads else {}
         only = [argument for subdir in present for argument in ("-O", subdir)]
@@ -182,7 +189,7 @@ class LibraryQueue:
                 else "converted", round(time.monotonic() - started)))
         if check_ads and converted_ok and not safety.abort_requested():
             _process_ad_reads_for_files(
-                state, _new_or_changed(before_ads, out_dirs), profile)
+                state, _new_or_changed(before_ads, out_dirs), profile, answers)
         if failures:
             _write(os.path.join(state.status_dir, LIBRARY_FAILED + str(self.batch)),
                    "".join(failure + "\n" for failure in failures))
@@ -194,6 +201,63 @@ TIDIED = "tidied."
 LIBRARY_FAILED = "libraryFailed."
 AD_READS_METER = "podcastAds.meter"
 AD_READS_DONE = "podcastAds.done"
+# What SponsorBlock answered for the downloads the library copy took, each
+# known by its file identity: the one thing that outlasts the renaming.
+SPONSORBLOCK_TRACKED = "sponsorblock.tracked"
+
+
+def _file_identity(path: str) -> str:
+    try:
+        found = os.stat(path)
+    except OSError:
+        return ""
+    return "%d:%d" % (found.st_dev, found.st_ino)
+
+
+def _track_answers(status_dir: str, answers: dict[str, bool]) -> None:
+    """Keep each download's SponsorBlock answer, before its name is cleaned."""
+    lines = ["%s %d\n" % (identity, answered) for identity, answered in
+             ((_file_identity(path), answered) for path, answered in answers.items())
+             if identity]
+    if lines:
+        with open(os.path.join(status_dir, SPONSORBLOCK_TRACKED), "a",
+                  encoding="utf-8") as handle:
+            handle.writelines(lines)
+
+
+def _library_answers(status_dir: str, staging: str, subdirs,
+                     root: str) -> dict[str, bool]:
+    """The SponsorBlock answers of the downloads in ``subdirs`` of a staging
+    folder, by the path, less its extension, their conversion gets under
+    ``root``. Read once the names are cleaned."""
+    try:
+        with open(os.path.join(status_dir, SPONSORBLOCK_TRACKED),
+                  encoding="utf-8") as handle:
+            tracked = dict(line.split() for line in handle)
+    except OSError:
+        return {}
+    answers: dict[str, bool] = {}
+    for subdir in subdirs:
+        for parent, _dirs, files in os.walk(os.path.join(staging, subdir)):
+            for name in files:
+                path = os.path.join(parent, name)
+                answer = tracked.get(_file_identity(path))
+                if answer is None:
+                    continue
+                stem, extension = os.path.splitext(os.path.relpath(path, staging))
+                # convert-audio folds the extension in where two tracks share
+                # a stem, and respells the path for a phone under -m.
+                for made in (stem, "%s-%s" % (stem, extension[1:])):
+                    for spelled in (made, mobilenames.mobile_path(made)):
+                        answers[os.path.abspath(os.path.join(root, spelled))] = \
+                            answer == "1"
+    return answers
+
+
+def _may_need_check(profile: str, answers: dict[str, bool]) -> bool:
+    """Whether any episode of a profile can still have ads to be found."""
+    return aipodcastads.enabled() and (
+        aipodcastads.eligible_profile(profile) or False in answers.values())
 
 
 def _kind_profile(ingest: dict, kind: str) -> str:
@@ -251,9 +315,12 @@ def _record_ad_checked(status_dir: str, path: str) -> None:
         pass
 
 
-def _process_ad_reads_for_files(state, files, profile: str) -> None:
-    """Run podcast ad-read detection on each eligible episode not yet checked."""
-    if not files or not aipodcastads.enabled() or not aipodcastads.eligible_profile(profile):
+def _process_ad_reads_for_files(state, files, profile: str,
+                                answers: dict[str, bool] | None = None) -> None:
+    """Run podcast ad-read detection on each eligible episode not yet checked.
+    ``answers`` are the SponsorBlock answers, by path less its extension."""
+    answers = answers or {}
+    if not files or not _may_need_check(profile, answers):
         return
     meter_file = os.path.join(state.status_dir, AD_READS_METER) if state.status_dir else ""
     done = _ad_checked_set(state.status_dir)
@@ -263,11 +330,17 @@ def _process_ad_reads_for_files(state, files, profile: str) -> None:
         full = os.path.abspath(path)
         if full in done or not os.path.isfile(full):
             continue
+        answered = answers.get(os.path.splitext(full)[0])
+        if not aipodcastads.needs_check(profile, answered):
+            runlog.detail("    %s: left to SponsorBlock, skipping ad-read pass"
+                          % os.path.basename(full))
+            continue
         # One episode's check that breaks is said and left for the next run,
         # and never stops the library copy that called it.
         try:
             aipodcastads.process_episode(
-                full, profile, meter_file=meter_file, tmp_dir=state.status_dir)
+                full, profile, sponsorblock=answered, meter_file=meter_file,
+                tmp_dir=state.status_dir)
         except Exception as error:
             log("WARNING: the ad-read check of %s failed and is left for the "
                 "next run: %s" % (os.path.basename(full),
@@ -279,7 +352,8 @@ def _process_ad_reads_for_files(state, files, profile: str) -> None:
 
 def _process_non_ingested_ad_reads(state) -> None:
     """Check downloaded episodes of eligible non-ingested feeds (such as
-    rssVideo, siteVideo, or rssAudio without -i) that carry a transcript."""
+    rssVideo, siteVideo, or rssAudio without -i) that carry a transcript, and
+    of any feed whose SponsorBlock lookup failed."""
     if (not state.native_manifest_dir or not state.status_dir
             or not aipodcastads.enabled()):
         return
@@ -294,13 +368,15 @@ def _process_non_ingested_ad_reads(state) -> None:
                 profile = handle.read().strip()
         except OSError:
             continue
-        if profile in state.staging_for_profile or not aipodcastads.eligible_profile(profile):
+        if profile in state.staging_for_profile:
             continue
         manifest = os.path.join(state.manifest_dir, name)
+        answers = {os.path.splitext(os.path.abspath(path))[0]: answered
+                   for path, answered
+                   in podcastfeeds.sponsorblock_answers(manifest).items()}
         episodes = [path for path in podcastfeeds.manifest_paths(manifest)
                     if os.path.isfile(path)]
-        if episodes:
-            _process_ad_reads_for_files(state, episodes, profile)
+        _process_ad_reads_for_files(state, episodes, profile, answers)
 
 
 def _quiet_child_environment() -> dict | None:
@@ -362,7 +438,8 @@ def _build_library(state, ingest):
         log("Converting %s into %s (%s)" % (staging, ingest["root"],
                                             ingest["args"][kind]))
         profile = _kind_profile(ingest, kind)
-        check_ads = aipodcastads.enabled() and aipodcastads.eligible_profile(profile)
+        answers = _library_answers(state.status_dir, staging, [""], ingest["root"])
+        check_ads = _may_need_check(profile, answers)
         before_ads = _snapshot_files([ingest["root"]]) if check_ads else {}
         if commands.run_command(
                 "convert-audio",
@@ -372,7 +449,8 @@ def _build_library(state, ingest):
             failures.append(kind + " audio")
         elif check_ads and not safety.abort_requested():
             _process_ad_reads_for_files(
-                state, _new_or_changed(before_ads, [ingest["root"]]), profile)
+                state, _new_or_changed(before_ads, [ingest["root"]]), profile,
+                answers)
     if failures:
         log("The library copy did not finish: " + " ".join(failures))
     elif ingested > 0:

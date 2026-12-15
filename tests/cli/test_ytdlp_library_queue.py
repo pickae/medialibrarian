@@ -226,3 +226,56 @@ class TestTheOption:
         assert state.transcripts_for("youtubeAudio") == ("de",)
         assert state.transcripts_for("rssAudio") == ()
         assert state.transcripts_for("youtubeVideo") == ()
+
+
+class TestTheSponsorBlockAnswers:
+    """An episode's answer follows it through the cleaning of its name and its
+    conversion, so only those SponsorBlock failed on are checked for ads."""
+
+    @pytest.fixture
+    def checked(self, library, tmp_path, monkeypatch):
+        """The library's two commands as they act on files: every name gains a
+        word, and each download is converted."""
+        seen: list = []
+        root = tmp_path / "Ingested"
+
+        def run_command(command, argv, script_dir="", **_kwargs):
+            library.calls.append([command, *argv])
+            if command in library.failing:
+                return types.SimpleNamespace(returncode=1)
+            for path in sorted(library.staging.rglob("*.opus")):
+                if command == "clean-folder-structure":
+                    if not path.name.startswith("Clean"):
+                        path.rename(path.with_name("Clean " + path.name))
+                else:
+                    out = root / path.relative_to(library.staging).with_suffix(".m4a")
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    if not out.exists():
+                        out.write_text("made")
+            return types.SimpleNamespace(returncode=0)
+
+        monkeypatch.setattr(ytdlp_library.commands, "run_command", run_command)
+        monkeypatch.setattr(ytdlp_library.aipodcastads, "enabled", lambda: True)
+        monkeypatch.setattr(
+            ytdlp_library.aipodcastads, "process_episode",
+            lambda path, profile, **kwargs: seen.append(
+                (os.path.basename(path), profile, kwargs["sponsorblock"])))
+        paths = library.feed("A", 3)
+        (library.manifests / ".feed1.sponsorblock").write_text(
+            "1%s\n0%s\n" % (paths[0], paths[1]), encoding="utf-8")
+        return seen
+
+    EXPECTED = [("Clean 20260102 Episode.m4a", "youtubeAudio", False)]
+
+    def test_only_the_failed_lookup_is_checked(self, library, checked):
+        library.drain()
+        assert checked == self.EXPECTED
+
+    def test_a_batch_that_failed_is_checked_by_the_last_pass(self, library, checked):
+        library.failing.add("convert-audio")
+        library.drain()
+        assert checked == []
+        library.failing.clear()
+        ytdlp_library._build_library(library.state, {
+            **library.state.ingest, "kinds": ["Music"], "carried": [], "base": ""})
+        assert checked == self.EXPECTED

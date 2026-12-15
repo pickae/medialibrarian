@@ -1,8 +1,9 @@
 """Finding host-read ads, sponsor reads and self-promotion in RSS and site
 podcasts, where yt-dlp's SponsorBlock does not reach.
 
-YouTube profiles already carry SponsorBlock; ``rss*`` and ``site*`` feeds keep
-whatever ads the show baked into its enclosure. When an episode has a
+YouTube profiles already carry SponsorBlock, and only an episode whose lookup
+failed is looked at here; ``rss*`` and ``site*`` feeds keep whatever ads the
+show baked into its enclosure. When an episode has a
 transcript - from ``ytdlp -i -A`` (embedded inside the converted audio) or a
 sidecar beside the download - a language model (:data:`llmroster.PODCAST_ADS`)
 reads the timestamped transcript and lists the ``{start, end, kind}`` stretches
@@ -59,6 +60,7 @@ __all__ = [
     "enabled",
     "cut_enabled",
     "eligible_profile",
+    "needs_check",
     "parse_timestamp_ms",
     "normalize_kind",
     "parse_spans",
@@ -183,6 +185,13 @@ def cut_enabled() -> bool:
 def eligible_profile(profile: str) -> bool:
     """True for non-SponsorBlock profiles (``rss*`` and ``site*``)."""
     return podcastfeeds.podcast_profile_provider(profile) in ("rss", "site")
+
+
+def needs_check(profile: str, sponsorblock: bool | None) -> bool:
+    """Whether an episode still has its ads to be found. ``sponsorblock`` is
+    whether its SponsorBlock lookup was answered, None where none was made and
+    the profile decides."""
+    return eligible_profile(profile) if sponsorblock is None else not sponsorblock
 
 
 # --- parsing and validating model spans -------------------------------------
@@ -881,6 +890,7 @@ def process_episode(
     media_path: str,
     profile: str,
     *,
+    sponsorblock: bool | None = None,
     source_path: str = "",
     transcript_path: str = "",
     models: Sequence[llmclient.Llm] | None = None,
@@ -898,8 +908,8 @@ def process_episode(
     ``"failed"``.
     """
     name = os.path.basename(media_path)
-    if not eligible_profile(profile):
-        _detail("    %s: profile %s uses SponsorBlock, skipping ad-read pass" % (name, profile))
+    if not needs_check(profile, sponsorblock):
+        _detail("    %s: left to SponsorBlock, skipping ad-read pass" % name)
         return "skipped"
     if not enabled():
         _detail("    %s: %s is off" % (name, SWITCH_VARIABLE))

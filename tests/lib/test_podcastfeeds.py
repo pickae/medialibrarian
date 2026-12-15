@@ -496,6 +496,27 @@ def test_a_feed_s_own_no_sponsorblock_is_a_different_option():
     assert "--no-sponsorblock" in call
 
 
+def _site_call(extra, **kwargs):
+    return pf.podcast_call("/library", "a.log", "x", "", "", extra, "https://u",
+                           ytdlp_command=["yt-dlp"], profile="siteVideo", **kwargs)
+
+
+@pytest.mark.parametrize("extra", [
+    "--sponsorblock-remove all", "--sponsorblock-mark=all"])
+def test_a_call_asking_for_sponsorblock_reports_where_it_ran(extra):
+    for call in (_site_call(extra), _call()):
+        asked = call.index("after_move:__sponsorblock__"
+                           "%(sponsorblock_chapters&1|0)s%(filepath)s")
+        assert call[asked - 1] == "--print"
+
+
+def test_no_other_row_reports_sponsorblock():
+    for call in (_call(sponsorblock=""), _site_call(""),
+                 _site_call("--sponsorblock-remove all --no-sponsorblock"),
+                 _site_call("--sponsorblock-remove all", sponsorblock="")):
+        assert not any(pf.PODCAST_SPONSORBLOCK_MARKER in arg for arg in call)
+
+
 # --- one line per episode ---------------------------------------------------------
 
 def _episode_line(tmp_path, name, size):
@@ -527,6 +548,20 @@ def test_the_episode_lines_are_kept_in_the_info_log(tmp_path, capsys):
         kept = handle.read()
     assert "[   1] ok   AI/x | ep1.opus | 10 B\n" in kept
     assert "[   2] FAIL AI/x | Video unavailable | -\n" in kept
+
+
+def test_sponsorblock_s_answers_are_kept_and_none_is_an_episode(
+        tmp_path, capsys):
+    manifest = str(tmp_path / "feed1")
+    assert pf.sponsorblock_answers(manifest) == {}
+    pf.report_episodes(
+        "__sponsorblock__1/l/1 done.mkv\n__sponsorblock__0/l/failed.mkv\n",
+        str(tmp_path / "counter"), manifest, "AI/x")
+    assert capsys.readouterr().err == ""
+    assert pf.sponsorblock_answers(manifest) == {
+        "/l/1 done.mkv": True, "/l/failed.mkv": False}
+    assert pf.podcast_download_stats(str(tmp_path)) == (0, 0)
+    assert pf.manifest_paths(manifest) == []
 
 
 def test_the_numbering_carries_on_across_feeds(tmp_path, capsys):

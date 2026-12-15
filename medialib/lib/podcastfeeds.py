@@ -54,6 +54,7 @@ __all__ = [
     "podcast_impersonate_dependency_warning",
     "PODCAST_IMPERSONATE_ARGS",
     "podcast_download_stats",
+    "sponsorblock_answers",
     "render_call",
     "quote_posix",
     "quote_powershell",
@@ -63,6 +64,14 @@ __all__ = [
 # The marker no path can start with, prefixed to the finished file's path in the
 # --print answer the run reads its episodes from.
 PODCAST_EPISODE_MARKER = "__episode__"
+
+# The same for what became of an episode's SponsorBlock lookup: 1 or 0, then
+# the path. yt-dlp sets sponsorblock_chapters only when it was answered - to
+# an empty list when nobody marked anything - and leaves it unset when the
+# lookup failed or the site is not one SponsorBlock covers.
+PODCAST_SPONSORBLOCK_MARKER = "__sponsorblock__"
+_SPONSORBLOCK_PRINT = ("after_move:" + PODCAST_SPONSORBLOCK_MARKER
+                       + "%(sponsorblock_chapters&1|0)s%(filepath)s")
 
 # How many RSS feeds are fetched at once by default.
 PODCAST_RSS_JOBS = 10
@@ -128,6 +137,8 @@ _PODCAST_RSS_PACING = (
     "--sleep-interval", "1",
     "--max-sleep-interval", "3",
 )
+
+_SPONSORBLOCK_ARGS = ("--sponsorblock-remove", "--sponsorblock-mark")
 
 _PODCAST_YOUTUBE_AUDIO = ("--sponsorblock-remove", "all", "-x",
                           "-f", "251/140/bestaudio/best")
@@ -649,16 +660,22 @@ def podcast_call(output_root: str, archive_file: str, subdir: str,
     # turns a title's curly quote into a byte UTF-8 cannot read and drops a
     # fullwidth "?" altogether - the path then names no file, and it counts 0 B.
     call += ["--download-archive", archive_file,
-             "--encoding", "utf-8",
-             "--print", f"after_move:{PODCAST_EPISODE_MARKER}%(filepath)s"]
+             "--encoding", "utf-8"]
+    # A feed that turns SponsorBlock off wants its sponsor reads, so it is
+    # not one whose lookups failed.
+    own_args = extra_args.split()
+    if (sponsorblock != "" and "--no-sponsorblock" not in own_args
+            and any(arg.split("=", 1)[0] in _SPONSORBLOCK_ARGS
+                    for arg in [*profile_args, *own_args])):
+        call += ["--print", _SPONSORBLOCK_PRINT]
+    call += ["--print", f"after_move:{PODCAST_EPISODE_MARKER}%(filepath)s"]
     # Its warnings are kept with the rest of what it says, and are shown only
     # if the feed fails; -v has it say a great deal more for the same purpose.
     call += toolcapture.pick([], ["--no-quiet", "--verbose"])
 
     # Whitespace-split on purpose: the column holds yt-dlp arguments, not a
     # shell command line.
-    if extra_args:
-        call += extra_args.split()
+    call += own_args
 
     if sponsorblock is not None and sponsorblock == "":
         clean: list[str] = []
@@ -667,7 +684,7 @@ def podcast_call(output_root: str, archive_file: str, subdir: str,
             if skip_value:
                 skip_value = False
                 continue
-            if arg in ("--sponsorblock-remove", "--sponsorblock-mark"):
+            if arg in _SPONSORBLOCK_ARGS:
                 skip_value = True
                 continue
             clean.append(arg)
@@ -861,6 +878,11 @@ def report_episodes(stream: str, counter_file: str, manifest_file: str,
                 _dir_locked(_emit_line, f"{counter_file}.lockdir",
                             counter_file, "ok", podcast, episode,
                             fmt_bytes(size))
+        elif line.startswith(PODCAST_SPONSORBLOCK_MARKER):
+            answer = line[len(PODCAST_SPONSORBLOCK_MARKER):]
+            with open(_sponsorblock_file(manifest_file), "a",
+                      encoding="utf-8") as handle:
+                handle.write(f"{answer}\n")
         elif line.startswith("ERROR:"):
             if output is not None:
                 output.feed(line + "\n")
@@ -961,6 +983,18 @@ def manifest_paths(manifest: str) -> list[str]:
     # A final line without its newline is read too.
     return [line[:-1] if line.endswith("\r") else line
             for line in content.split("\n") if line.rstrip("\r")]
+
+
+def _sponsorblock_file(manifest: str) -> str:
+    folder, name = os.path.split(manifest)
+    return os.path.join(folder, "." + name + ".sponsorblock")
+
+
+def sponsorblock_answers(manifest: str) -> dict[str, bool]:
+    """Whether SponsorBlock answered for each of the manifest's episodes it
+    was asked about; an episode it was not asked about is not in it."""
+    return {line[1:]: line[0] == "1"
+            for line in manifest_paths(_sponsorblock_file(manifest))}
 
 
 def _bytes_file(manifest: str) -> str:

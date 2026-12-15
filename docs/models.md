@@ -4,7 +4,8 @@ Several commands ask a language model for something:
 
 - **Chapters from a transcript**: `generate-chapters`, `convert-audio -A`,
   `convert-video -A`, `ingest-movies`, `ytdlp`.
-- **`ytdlp`**: host-read ads in RSS and site podcasts.
+- **`ytdlp`**: host-read ads in RSS and site podcasts, and in YouTube episodes
+  whose SponsorBlock lookup failed.
 - **`convert-video -A`**: a video's encoding profile from sampled frames.
 - **`concat-audio`, `convert-audio`**:
   - what kind of audio a recording is, before an online cover search;

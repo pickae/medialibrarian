@@ -72,7 +72,7 @@ def _announce(state, tables, feed_count, ingest, native_output) -> None:
                 mode = ("cut out (%s=on)" % aipodcastads.CUT_VARIABLE
                         if aipodcastads.cut_enabled()
                         else "marked as skippable chapters")
-                log("RSS/site podcast ad reads: " + mode)
+                log("Ad reads SponsorBlock did not cover: " + mode)
         if ingest["notIngested"]:
             log("Not converted, downloaded straight to %s: %s"
                 % (native_output, " ".join(ingest["notIngested"])))
@@ -240,7 +240,8 @@ def _tidy_up(state) -> None:
     if state.native_manifest_dir:
         for name in sorted(os.listdir(state.manifest_dir), key=os.fsencode):
             manifest = os.path.join(state.manifest_dir, name)
-            if not os.path.isfile(manifest):
+            # A hidden file is what is kept beside a manifest, not one.
+            if name.startswith(".") or not os.path.isfile(manifest):
                 continue
             # A feed the library copy tidied during the run, before it
             # renamed its episodes: counted, and not looked for again.

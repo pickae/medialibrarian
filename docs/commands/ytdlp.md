@@ -244,6 +244,19 @@ episode, or a sidecar or embedded subtitle track — `ytdlp -A` asks the
 `podcast-ads` model ([language models](../models.md)) to locate those
 stretches.
 
+Where SponsorBlock was asked, its answer decides for each episode, whichever
+table the feed is in:
+
+| SponsorBlock | Checked by the model |
+| --- | --- |
+| answered, also when it knew of no segments | no |
+| the lookup failed | yes, when the episode has a transcript |
+| turned off by the feed (`--no-sponsorblock`) | as its profile: no for YouTube, yes for the rest |
+
+A YouTube feed kept in an RSS or site table asks for it in its `extraArgs`
+(`--sponsorblock-remove all`). With `-i` the answer is known for the length of
+the run: an episode first converted by a later run is treated as its profile is.
+
 Under `-A`, by default (`podcastAdsLlm=on`, `podcastAdsCut=off`), every validated stretch
 is merged into the episode's chapters as `[Sponsor]`, `[Ad]` or `[Self-promo]`
 so any player can skip it without losing real chapters or re-encoding the file.
