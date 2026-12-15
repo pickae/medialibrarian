@@ -44,8 +44,11 @@ exit 0
 # 0, which is what the real one does with a file it cannot transcribe.
 _PIPX = r"""
 printf '%s\n' "$*" >> "$WHISPERLOG"
-inputs=()
-for a in "${@:3}"; do [[ "$a" == --* ]] && break; inputs+=("$a"); done
+inputs=(); helper=""
+for a in "$@"; do
+    if [[ -z "$helper" ]]; then [[ "$a" == *.py ]] && helper="$a"; continue; fi
+    [[ "$a" == --* ]] && break; inputs+=("$a")
+done
 outDir=""; fmt="txt"; prev=""
 for a in "$@"; do
     case "$prev" in
@@ -197,6 +200,10 @@ class TestSpeakers:
     def test_the_token_is_not_on_the_command_line(self, run):
         transcribe, _, _ = run
         assert "hf_stub_token" not in transcribe.whisper_log.read_text()
+
+    def test_on_the_cpu_it_says_how_slow_that_is(self, run):
+        _, _, log = run
+        assert "-d runs on the CPU" in log, log
 
     def test_without_a_token_it_is_refused(self, transcribe, tmp_path):
         source = tmp_path / "in"
@@ -387,8 +394,11 @@ class TestWhisperExitingCleanWithNoTranscript:
 # named and the probability the detection came in at.
 _PIPX_DETECTED = r"""
 printf '%s\n' "$*" >> "$WHISPERLOG"
-inputs=()
-for a in "${@:3}"; do [[ "$a" == --* ]] && break; inputs+=("$a"); done
+inputs=(); helper=""
+for a in "$@"; do
+    if [[ -z "$helper" ]]; then [[ "$a" == *.py ]] && helper="$a"; continue; fi
+    [[ "$a" == --* ]] && break; inputs+=("$a")
+done
 outDir=""; fmt="txt"; prev=""
 for a in "$@"; do
     case "$prev" in

@@ -1192,6 +1192,56 @@ def _beet_calls(log_file, command: str = "import") -> list[list[str]]:
     return [call for call in calls if command in call]
 
 
+# A beets whose import gives up the way it does when MusicBrainz does not
+# answer: an "Error:" line on stderr and exit status 1.
+_BEET_IMPORT_STOPS = """case " $* " in
+*" import "*)
+    echo 'musicbrainzngs.musicbrainz.NetworkError: HTTP Error 503' >&2
+    echo 'Error: MusicBrainz not reachable in get release by ID' >&2
+    exit 1;;
+esac
+"""
+
+# A beets that cannot load its lyrics plugin, as it says so at every start.
+_BEET_NO_LYRICS = """echo '** error loading plugin lyrics' >&2
+echo 'Traceback (most recent call last):' >&2
+echo "ModuleNotFoundError: No module named 'langdetect'" >&2
+"""
+
+
+class TestWhatBeetsSays:
+    """beets carries on without a plugin it cannot load, and an import it
+    stops is otherwise only its own lines scrolling past: the run says both."""
+
+    def test_an_import_beets_stops_fails_the_run_and_says_why(self,
+                                                             keep_music):
+        keep_music.with_tool("beet", _BEET_IMPORT_STOPS)
+        done = keep_music.ingest()
+        log = done.stdout + done.stderr
+        assert done.returncode == 1, log
+        assert ("ERROR: beets stopped the import: MusicBrainz not reachable "
+                "in get release by ID") in log, log
+        assert re.search(r"^Beets import: +stopped, the rest untagged$", log,
+                         re.MULTILINE), log
+        # The rest of the run still happens: the Opus copies are made.
+        assert "Creating 120 kbps Opus copies" in log, log
+
+    def test_a_plugin_beets_cannot_load_is_warned_about(self, keep_music):
+        keep_music.with_tool("beet", _BEET_NO_LYRICS)
+        done = keep_music.ingest()
+        log = done.stdout + done.stderr
+        assert done.returncode == 0, log
+        assert ("WARNING: beets cannot load its lyrics plugin, the Python "
+                "module langdetect is missing") in log, log
+
+    def test_a_beets_that_loads_everything_says_nothing(self, keep_music):
+        done = keep_music.ingest()
+        log = done.stdout + done.stderr
+        assert done.returncode == 0, log
+        assert "beets cannot load" not in log, log
+        assert "beets stopped" not in log, log
+
+
 class TestTheBeetsConfig:
     """The tagging phase's config: the shipped file by default, another with
     -c or the beetsConfig setting - the option winning where both name one -

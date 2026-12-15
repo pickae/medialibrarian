@@ -56,7 +56,8 @@ With no options, a run goes through every phase over the folders given:
 - **rips a season's discs** into its episodes and extras, keeping the disc
   ([below](#discs))
 - remuxes non-Matroska video into `.mkv`
-- **lays the shows out**: a loose episode goes into a folder for its show, a
+- **lays the shows out**: a loose episode goes into a folder for its show with
+  the subtitles and transcripts named after it, a
   season pack (`Show.S02.1080p…`) becomes that show's `Season 02`; `S1`,
   `Staffel 1`, `Series 2` folders are renamed `Season 01`/`02` (merged where two
   name one season); loose episodes go into the season folder their token names
@@ -83,7 +84,9 @@ With no options, a run goes through every phase over the folders given:
 - with `-A`, splits a file holding several episodes ([below](#splitting-a-multi-episode-file-split))
 - **names each show and episode** ([below](#identifying-a-show))
 - downloads, syncs and tests the missing subtitles, searched for by the show's
-  IMDb id with the season and episode
+  IMDb id with the season and episode; one that comes as ASS is kept with a
+  plain `.srt` made from it, as in
+  [ingest-movies](ingest-movies.md#subtitles)
 - names numbered commentaries ([below](#commentary-names-names)) and gives the
   episodes their disc's chapters ([below](#chapters-chapters))
 - compares each episode with the media server's copy

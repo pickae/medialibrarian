@@ -31,18 +31,24 @@ from medialib.lib import (
     booktext,
     clioptions,
     console,
+    covercheck,
     enums,
     ffmpegselect,
     formatting,
     imagemagick,
+    imagesizes,
     llmclient,
+    llmroster,
     modelmeter,
+    mutagentags,
+    onlinecover,
     ramscratch,
     runcontext,
     runlog,
     safety,
     settings,
     statusline,
+    thumbnails,
     toolcapture,
     tooldeps,
     voicesamples,
@@ -123,6 +129,11 @@ DEFAULT_OPUS_BITRATE = 36
 # two seconds for a number that moves by a percent every few minutes - so the
 # answer is cached for a minute and the row redraws the cached one in between.
 BOOK_PROGRESS_INTERVAL = 60
+
+# Each audiobook's cover is held to what find-covers holds one to: a cover
+# smaller than this is looked to be replaced, and one found smaller is not
+# embedded.
+MIN_COVER_PIXELS = round(covercheck.DEFAULT_MIN_MEGAPIXELS * 1_000_000)
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -370,6 +381,11 @@ class Run:
     narration_language: str
     narration_engine: str
     language_meter: str
+    # What the models asked about the covers cost, and whether the catalogues
+    # are asked for a cover before a model is: not when one searches straight
+    # away under -A.
+    cover_meter: str
+    cover_catalogues: bool
     # The run's clocks, the end unset until the run has one.
     run_start: float
     run_start_epoch: int
@@ -587,6 +603,12 @@ class Run:
                 return
 
             narrated_seconds = booknarration._media_duration(produced)
+            # A cover check that breaks leaves the book with the cover the
+            # engine gave it, rather than unread.
+            self.counters.mark_book_active(number, "=cover")
+            with llmclient.guarded("the cover check for %s" % base, log):
+                self.settle_cover(base, relative, produced,
+                                  os.path.join(work, "cover"))
             lossless = ""
             if self.keep_lossless:
                 # The lossless file, if the engine left a master behind: finished
@@ -623,6 +645,108 @@ class Run:
             # what this run produces.
             booknarration.narration_drop_session(narration_log)
             shutil.rmtree(work, ignore_errors=True)
+
+    # --- the audiobook's cover ------------------------------------------------
+
+    def settle_cover(self, base: str, relative: str, produced: str,
+                     scratch: str) -> None:
+        """The cover the audiobook ``produced`` carries judged by the rules
+        find-covers -j holds a cover to, and where it has none or an unfit
+        one, a better one looked for the way find-covers looks: embedded in
+        ``produced``, which both of the book's files are made from. An unfit
+        cover nothing replaces is taken out; one only too small is kept."""
+        if not produced.lower().endswith(mutagentags.COVER_SUFFIXES):
+            runlog.detail("    %s: a %s carries no cover this run can judge"
+                          % (base, os.path.splitext(produced)[1]))
+            return
+        try:
+            os.makedirs(scratch, exist_ok=True)
+        except OSError:
+            return
+        name = os.path.splitext(base)[0]
+        known: list[onlinecover.Subject] = []
+
+        def subject() -> onlinecover.Subject:
+            if not known:
+                known.append(self.cover_subject(relative, produced))
+            return known[0]
+
+        held = covercheck.carried_cover(produced, scratch)
+        verdict = None
+        if held:
+            lookers, _why = llmroster.optional(llmroster.COVER_LOOK)
+            verdict = covercheck.judge(held, name, subject,
+                                       min_pixels=MIN_COVER_PIXELS,
+                                       lookers=lookers,
+                                       meter_file=self.cover_meter)
+            if verdict.unseen:
+                runlog.detail("    %s: its cover not judged on sight, %s"
+                              % (base, verdict.unseen))
+            if not verdict.why:
+                runlog.detail("    %s: its cover is kept" % base)
+                return
+            self.counters.note("%s: %s - looking for another"
+                               % (base, verdict.why))
+        small = covercheck.image_size(held) if verdict and verdict.small \
+            else (0, 0)
+
+        image = thumbnails.online_cover_for(
+            subject(), os.path.dirname(os.path.join(self.in_path, relative)),
+            name, [os.path.join(self.in_path, relative)],
+            os.path.join(scratch, "search"), model_meter=self.cover_meter,
+            catalogues=self.cover_catalogues,
+            probe=lambda _path: onlinecover.probe_tags(produced))
+        found = covercheck.settled_image(image, scratch, keep_png=False) \
+            if image else ""
+        if found:
+            size = covercheck.image_size(found)
+            why = covercheck.under_minimum(size, MIN_COVER_PIXELS)
+            if not why and small != (0, 0) \
+                    and covercheck.pixels(size) <= covercheck.pixels(small):
+                why = "%s, is no larger than its own %s" % (
+                    covercheck.shown(size), covercheck.shown(small))
+            if not why and thumbnails.embed_cover_file(
+                    base, produced, found, os.path.join(scratch, "cover.jpg"),
+                    thumbnails.cover_threshold(), thumbnails.cover_quality(),
+                    imagesizes.geometry(imagesizes.DEFAULT_TIER) or "",
+                    origin="an online search") == 0:
+                self.counters.note("%s: a cover found online is embedded"
+                                   % base)
+                return
+            runlog.detail("    %s: the cover found, %s" % (
+                base, why or "could not be embedded"))
+        if verdict is None:
+            self.counters.note("%s: has no cover, and none was found" % base)
+        elif verdict.small:
+            self.counters.note("%s: keeps its small cover, no larger one was "
+                               "found" % base)
+        elif (mutagentags.remove_cover(produced) == 0
+              and not onlinecover.has_embedded_cover(produced)):
+            self.counters.note("%s: its unfit cover is taken out, and no other "
+                               "was found" % base)
+        else:
+            self.counters.note("%s: its unfit cover could not be taken out"
+                               % base)
+
+    def cover_subject(self, relative: str,
+                      produced: str) -> onlinecover.Subject:
+        """What the audiobook read from the e-book ``relative`` is looked for
+        as: an audiobook, by the book's file name and the tags the engine
+        gave ``produced``, the folders it lies in as its possible author."""
+        source = os.path.join(self.in_path, relative)
+        tags = onlinecover.probe_tags(produced)
+        folders = onlinecover.folders_below(self.in_path,
+                                            os.path.dirname(source))
+        subject = onlinecover.subject_for(
+            os.path.splitext(os.path.basename(relative))[0],
+            onlinecover.media_seconds(produced),
+            tag_titles=[tags.get("title", ""), tags.get("album", "")],
+            tag_creators=[tags.get("artist", ""), tags.get("album_artist", ""),
+                          tags.get("composer", "")],
+            guessed_creators=list(reversed(folders or [])))
+        subject.content, subject.why = "audiobook", "read aloud from an e-book"
+        subject.folders = folders
+        return subject
 
     def _publish(self, number: int, base: str, relative: str, lossless: str,
                  opus: str, narrated_seconds: str, opus_log: str = "") -> None:
@@ -707,12 +831,14 @@ def footer(state: Run) -> None:
         if total_seconds > 0:
             runlog.say("Real-time speedup: %sx\n" % formatting.fmt_ratio(
                 "%.6f" % (audio_seconds / total_seconds)))
-    meter_file = getattr(state, "language_meter", "")
-    if meter_file:
-        spans, tally = modelmeter.gathered(meter_file)
-        if tally.requests > 1:
-            runlog.say("Language model:    %s\n"
-                       % modelmeter.rate_line("all", spans.seconds, tally))
+    for label, meter_file in (
+            ("Language model:    ", getattr(state, "language_meter", "")),
+            ("Cover model:       ", getattr(state, "cover_meter", ""))):
+        if meter_file:
+            spans, tally = modelmeter.gathered(meter_file)
+            if tally.requests > 1:
+                runlog.say("%s%s\n" % (label, modelmeter.rate_line(
+                    "all", spans.seconds, tally)))
 
     sys.stderr.flush()
     safety.report_safety_skips()
@@ -818,9 +944,10 @@ def _settle_and_read(result, program: str, script_dir: str, in_path: str,
                      resume_extensions: list) -> int:
     # The external tools THIS script drives. The narration's own belong to the
     # checkout and are settled by the narration library below.
-    tools = ["ffmpeg", "ffprobe"]
+    # ImageMagick sizes up and recompresses each book's cover as well.
+    tools = ["ffmpeg", "ffprobe", imagemagick.CONVERT_SPEC]
     if opus_bitrate != 0:
-        tools += ["rsync", imagemagick.CONVERT_SPEC, "python3"]
+        tools += ["rsync", "python3"]
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     if tooldeps.require_tools(program, tools):
@@ -1004,6 +1131,7 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
 
     total = len(scan)
     counters = Counters(counter_dir, total)
+    straight_away, why_not = covercheck.model_straight_away()
     state = Run(
         in_path=in_path, out_path=out_path, temp_path=temp_path,
         script_dir=script_dir, counters=counters, total=total,
@@ -1013,6 +1141,8 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
         run_marker=run_marker, narration_language=narration_language,
         narration_engine=narration_engine,
         language_meter=os.path.join(counter_dir, "language.meter"),
+        cover_meter=os.path.join(counter_dir, "cover.meter"),
+        cover_catalogues=not straight_away,
         run_start=run_start,
         run_start_epoch=int(run_start), run_end=None,
     )
@@ -1033,7 +1163,8 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
     with open(os.path.join(counter_dir, "duration"), "w") as handle:
         handle.write("0\n")
 
-    _announce(state, jobs, jobs_from, device, voice_map, voice_sample)
+    _announce(state, jobs, jobs_from, device, voice_map, voice_sample,
+              why_not)
 
     # The row is pinned whenever the engine's own output stays in its log, at
     # every job count - its progress is read from the tail of that very log.
@@ -1112,7 +1243,8 @@ def _order_the_queue(state: Run, scan: list, total: int) -> list:
 
 
 def _announce(state: Run, jobs: int, jobs_from: str, device: str,
-              voice_map: str, voice_sample: str) -> None:
+              voice_map: str, voice_sample: str,
+              no_model_why: str = "") -> None:
     line = "Reading %d book(s), %d at a time" % (state.total, jobs)
     if jobs_from == "-j":
         line += " (-j)"
@@ -1140,7 +1272,30 @@ def _announce(state: Run, jobs: int, jobs_from: str, device: str,
                    "it\n" % state.opus_bitrate)
     else:
         runlog.say("Output: %d kbps mono Opus\n" % state.opus_bitrate)
+    runlog.say("Covers: %s\n" % _covers_line(state.cover_catalogues,
+                                               no_model_why))
     runlog.say("\n")
+
+
+def _covers_line(catalogues: bool, no_model_why: str) -> str:
+    """How each book's cover is judged and looked for, as the run opens.
+    ``no_model_why`` is why no model searches straight away under -A."""
+    lookers, why_not_seen = llmroster.optional(llmroster.COVER_LOOK)
+    if lookers:
+        judged = "judged by size and on sight"
+    elif runcontext.get(runcontext.AI_VARIABLE):
+        judged = "judged by size only (%s)" % why_not_seen
+    else:
+        judged = "judged by size"
+    if not catalogues:
+        searched = "a model searches for a missing or unfit one"
+    elif not onlinecover.enabled():
+        searched = "none is looked for, since the coverSearch setting is off"
+    else:
+        searched = "the catalogues are asked for a missing or unfit one"
+        if no_model_why:
+            searched += " (no model searches straight away: %s)" % no_model_why
+    return "%s; %s" % (judged, searched)
 
 
 def _settle_mkvtoolnix(opus_wanted: bool) -> None:

@@ -13,7 +13,7 @@ driven headless.
 | **Writes** | `<outputDir>/opus/…` and `<outputDir>/flac/…`, each mirroring the book's name and sub-folder |
 | **Input** | never modified |
 | **Reruns** | resume: a book is either fully in the library or not in it at all, so an interrupted run costs at most the book it was reading |
-| **Network** | none of its own unless the run is given `-A` and a hosted [language model](../models.md) is configured for uncertain book languages (`bookLanguageLlm`) — whatever the checkout fetches for itself is the checkout's |
+| **Network** | the cover catalogues, for a book whose cover is missing or unfit (`coverSearch`); under `-A`, the [language model](../models.md)'s server instead, and for uncertain book languages (`bookLanguageLlm`) — whatever the checkout fetches for itself is the checkout's |
 
 ## Default behavior
 
@@ -22,6 +22,8 @@ With no options, a run:
 - reads each book with the `xtts` engine in its own voice, on the GPU when there is one (`-V`, `-d`)
 - **picks each book's language** from its metadata, then its text, falling back to English (`-l`)
 - writes a 36 kbps mono Opus **and** a lossless FLAC of every book (`-b`, `-o`; [below](#the-two-libraries))
+- judges each audiobook's cover, and looks online for one where it has none
+  or an unfit one ([below](#the-cover))
 - reads as many books at once as the free VRAM holds, longest first (`-j`)
 - skips a book that is already in the library
 
@@ -59,6 +61,39 @@ it.
 `<out>/flac` on the archive disk, synced or backed up independently of each
 other. The folder is the extension itself, so a book whose lossless copy could
 only be the engine's own `.m4b` lands in `<out>/m4b` rather than among the FLACs.
+
+## The cover
+
+**Each audiobook's cover is checked once it is read**, before the Opus and
+the FLAC are made from it, so both carry the same one. The engine gives it
+the e-book's own cover where the e-book has one. That cover is judged by the
+rules [`find-covers -j`](find-covers.md#judging-the-covers-there-are--j)
+judges a cover by:
+
+- **Size:** a cover under 0.25 megapixels (smaller than 500×500) is too small.
+- **On sight, under `-A`:** a model that can see pictures (the `cover-look`
+  task) is asked whether it is this book's cover art, and whether it really
+  holds the detail its size claims. Without one, only the size is judged.
+
+Where the audiobook has no cover, or one judged unfit, one is looked for
+the way [`find-covers`](find-covers.md#the-search) looks for a book's:
+in the cover catalogues without `-A`, and under `-A` by a model that
+searches the web straight away, where one can search and one can look.
+It is looked for as an audiobook, by the e-book's file name, the title and
+author the engine tagged it with, and the folders it lies in.
+
+| What it had | What was found | What it gets |
+| --- | --- | --- |
+| a fit cover | (not looked for) | its own |
+| none, too small, or unfit | a cover of 0.25 megapixels or more, larger than a small one it had | the cover found |
+| too small | nothing larger | its own small cover |
+| unfit on sight | nothing | no cover |
+| none | nothing | no cover |
+
+The cover found is recompressed the way `convert-audio` recompresses one
+(`coverRecompressBytes`, `coverJpegQuality`). `coverSearch=off` turns the
+catalogues off; the judging still runs. A check that breaks leaves the book
+the cover the engine gave it, and the book is still written.
 
 ## Language and voice
 

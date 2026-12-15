@@ -14,7 +14,9 @@ can search may look the recording up: a commentary's participants are usually
 listed somewhere, and what a voice talks about - writing the script, playing a
 part - tells which of them it is. Only a name the model is sure of is used; any
 other voice is written ``Speaker N``, numbered in the order the voices are
-first heard, and so is every voice when no model is asked.
+first heard, and so is every voice when no model is asked. A transcript that
+comes out with a single name - one voice, or every voice named the same
+person - has its labels taken off.
 
 The task in the roster (:mod:`medialib.lib.llmroster`) is
 :data:`llmroster.SPEAKER_NAMES`, which prefers web search and reasoning. The
@@ -36,11 +38,14 @@ __all__ = [
     "OPENING_CHARS",
     "SAMPLE_LINES",
     "MAX_NAME_CHARS",
+    "LABEL",
     "labels",
+    "called",
     "speaker_prompt",
     "parse_answer",
     "relabel",
     "relabel_file",
+    "voices",
     "name_speakers",
 ]
 
@@ -63,7 +68,7 @@ SAMPLE_LINES = 12
 MAX_NAME_CHARS = 60
 
 # A speaker label as WhisperX writes it in front of a line.
-_LABEL = re.compile(r"\[(SPEAKER_\d+)\]:[ \t]?")
+LABEL = re.compile(r"\[(SPEAKER_\d+)\]:[ \t]?")
 
 # What a name may not be: a label of its own, or a number dressed as one.
 _GENERIC = re.compile(r"^(speaker|voice|narrator|unknown|person)[\s_\d]*$",
@@ -110,7 +115,7 @@ def labels(text: str) -> list[str]:
     """The speaker labels in a transcript, in the order they are first
     heard."""
     found: list[str] = []
-    for match in _LABEL.finditer(text):
+    for match in LABEL.finditer(text):
         if match.group(1) not in found:
             found.append(match.group(1))
     return found
@@ -122,7 +127,7 @@ def _spoken(text: str) -> list[tuple[str, str]]:
     not what the model needs."""
     lines = []
     for line in text.splitlines():
-        match = _LABEL.search(line)
+        match = LABEL.search(line)
         if match:
             words = line[match.end():].strip()
             if words:
@@ -217,15 +222,21 @@ def parse_answer(answer: str, wanted: Sequence[str]) -> dict[str, str]:
 def relabel(text: str, names: dict[str, str]) -> str:
     """The transcript with every ``[SPEAKER_NN]: `` turned into the voice's
     name, or ``Speaker N`` for a voice without one - numbered from 1 in the
-    order the voices are first heard."""
-    order = {label: number for number, label in enumerate(labels(text),
-                                                            start=1)}
+    order the voices are first heard. Where that leaves a single name - one
+    voice heard, or every voice named the same person - the labels are taken
+    off instead: they would say nothing."""
+    named = called(text, names)
+    if len(set(named.values())) == 1:
+        return LABEL.sub("", text)
+    return LABEL.sub(lambda match: "%s: " % named[match.group(1)], text)
 
-    def named(match: re.Match) -> str:
-        label = match.group(1)
-        return "%s: " % (names.get(label) or "Speaker %d" % order[label])
 
-    return _LABEL.sub(named, text)
+def called(text: str, names: dict[str, str]) -> dict[str, str]:
+    """What every voice of the transcript is called, by label: its name in
+    ``names``, or ``Speaker N`` - numbered from 1 in the order the voices are
+    first heard."""
+    return {label: names.get(label) or "Speaker %d" % number
+            for number, label in enumerate(labels(text), start=1)}
 
 
 def _ask(system: str, request: str, *,
@@ -257,38 +268,64 @@ def _ask(system: str, request: str, *,
     return "", ""
 
 
-def name_speakers(path: str, about: str, *,
-                  models: Sequence[llmclient.Llm] | None = None,
-                  log: Callable[[str], None] = _log) -> dict[str, str]:
-    """Put a name - or ``Speaker N`` - in front of every labelled line of the
-    transcript at ``path``, in place. ``about`` is what the recording is, as
-    the model is told it.
+def voices(path: str, about: str, *,
+           models: Sequence[llmclient.Llm] | None = None,
+           log: Callable[[str], None] = _log) -> dict[str, str]:
+    """What every voice of the transcript at ``path`` is called, by label
+    (:func:`called`), the file left as it is. ``about`` is what the recording
+    is, as the model is told it.
 
     The model is asked only when the :data:`SWITCH_VARIABLE` setting is on
-    and the run has one (-A). Returns the names it gave, by label. A
-    transcript with no labels - one voice heard, or none - is left as it is.
+    and the run has one (-A), and only where more than one voice is heard.
+    A transcript with no labels has no voices.
     """
     try:
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
     except OSError:
         return {}
+    return called(text, _model_names(text, path, about, models, log))
+
+
+def _model_names(text: str, path: str, about: str,
+                 models: Sequence[llmclient.Llm] | None,
+                 log: Callable[[str], None]) -> dict[str, str]:
+    """The names the model is sure of, by label - see :func:`voices`."""
     heard = labels(text)
-    if not heard:
+    if len(heard) < 2:
         return {}
-    names: dict[str, str] = {}
-    if settings.switched_on(SWITCH_VARIABLE):
-        answer, answered_by = _ask(SYSTEM, speaker_prompt(text, about),
-                                   models=models, log=log)
-        if answer:
-            names = parse_answer(answer, heard)
-            _detail("  %s named %d of %d voices%s: %s"
-                    % (answered_by, len(names), len(heard),
-                       (" (%s)" % ", ".join(names.values())) if names else "",
-                       os.path.basename(path)))
-    else:
+    if not settings.switched_on(SWITCH_VARIABLE):
         _detail("  No model asked who the speakers are: the %s setting is "
                 "off" % SWITCH_VARIABLE)
+        return {}
+    answer, answered_by = _ask(SYSTEM, speaker_prompt(text, about),
+                               models=models, log=log)
+    if not answer:
+        return {}
+    names = parse_answer(answer, heard)
+    _detail("  %s named %d of %d voices%s: %s"
+            % (answered_by, len(names), len(heard),
+               (" (%s)" % ", ".join(names.values())) if names else "",
+               os.path.basename(path)))
+    return names
+
+
+def name_speakers(path: str, about: str, *,
+                  models: Sequence[llmclient.Llm] | None = None,
+                  log: Callable[[str], None] = _log) -> dict[str, str]:
+    """Put a name - or ``Speaker N`` - in front of every labelled line of the
+    transcript at ``path``, in place, as :func:`voices` names them; a single
+    voice has its labels taken off (:func:`relabel`). Returns the names the
+    model gave, by label. A transcript with no labels is left as it is.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return {}
+    if not labels(text):
+        return {}
+    names = _model_names(text, path, about, models, log)
     _write(path, relabel(text, names))
     return names
 

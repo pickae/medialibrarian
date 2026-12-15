@@ -121,6 +121,7 @@ the two systems and is worked out at run time:
 | **which nightly** | a nightly winner is brought up to date before anything is fetched, through the install's own upgrade path | `skipYtdlpUpgrade=1` (`SKIP_YTDLP_UPGRADE` is accepted too); a preview (`-p`) never upgrades |
 | **which ffmpeg** | the [ladder](../requirements.md#which-ffmpeg-a-run-uses) is walked past any build that will not run, and the winner named to yt-dlp | a feed's own `--ffmpeg-location` |
 | **which paths** | under Git Bash or Cygwin the output and archive paths are translated to their drive-letter form, since a native `yt-dlp.exe` does not know where the emulated root is mounted | — |
+| **where the pieces go** | the fragments, the separate audio and video streams and the thumbnail yt-dlp works from are written in RAM, and only the finished episode is moved to `<outputPath>` — one write to the disk per episode instead of several. A feed stays on disk when there is no RAM filesystem (Windows, macOS, unless `ramScratchBase` names a RAM disk) or less room than its download may need: 1 GiB for an audio table, 8 GiB for a video one | `podcastRamDownloads=off` |
 | **which quoting** | `-p` prints the calls instead of running them, quoted for the shell of the host it is printed on | `-s windows` / `-s linux` prints the *other* machine's calls from the same table |
 
 - **Why a nightly.** An extractor a site broke is fixed in a nightly weeks before

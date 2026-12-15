@@ -104,6 +104,38 @@ def test_the_transcription_is_handed_this_run_s_settings(monkeypatch):
     assert handed["quality"] == "no"
 
 
+def test_naming_the_speakers_holds_the_language_model_s_turn(monkeypatch):
+    """While a worker asks the model who speaks, it holds an llm claim on the
+    run's GPU gate - a kind whisper in another worker waits for rather than
+    starting beside it or stopping the model's server under the request
+    (the gate's own rules: tests/lib/test_gputurn.py)."""
+    import contextlib
+
+    real = inspect.signature(
+        run_module.commentarytranscription.transcribe_commentary)
+    seen = []
+    monkeypatch.setattr(run_module.commentarytranscription,
+                        "transcribe_commentary",
+                        lambda *a, **k: seen.append(real.bind(*a, **k).arguments))
+    claims = []
+
+    class Gate:
+        @contextlib.contextmanager
+        def claim(self, kind, need, abort, say):
+            claims.append(kind)
+            yield
+
+    state = run_module.Run(script_dir="", ram_root="/ram", skips=None,
+                           fragments_file="", whisper={"model": "m"},
+                           whisper_said=[], ffsubsync_quality="no",
+                           gpu_gate=Gate())
+    run_module._transcribe_one(state, "one")
+    [handed] = seen
+    with handed["llm_turn"]():
+        pass
+    assert claims == ["llm"]
+
+
 def test_an_abort_stops_the_drain_where_it_is(monkeypatch):
     seen = []
     monkeypatch.setattr(run_module.commentarytranscription,
@@ -209,11 +241,11 @@ class TestWhisperTurn:
 
     def _unloads(self, monkeypatch):
         asked = []
-        monkeypatch.setattr(run_module.modelserver, "unload_noted",
+        monkeypatch.setattr(run_module.modelserver, "stop_started",
                             lambda log, why: asked.append(why) or [])
         return asked
 
-    def test_alone_on_the_card_it_unloads_the_run_s_model(self, monkeypatch,
+    def test_alone_on_the_card_it_stops_the_run_s_server(self, monkeypatch,
                                                           tmp_path):
         asked = self._unloads(monkeypatch)
         state = self._state(tmp_path, self.GPU_PLAN)
@@ -239,8 +271,8 @@ class TestWhisperTurn:
 
     def test_after_an_unload_it_waits_for_the_memory(self, monkeypatch,
                                                      tmp_path):
-        monkeypatch.setattr(run_module.modelserver, "unload_noted",
-                            lambda log, why: [("http://x", "big")])
+        monkeypatch.setattr(run_module.modelserver, "stop_started",
+                            lambda log, why: ["http://x"])
         frees = iter([100, 200, 999999])
         monkeypatch.setattr(run_module.gputurn, "free_vram_mib",
                             lambda: next(frees))

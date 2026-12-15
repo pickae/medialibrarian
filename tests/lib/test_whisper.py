@@ -276,7 +276,8 @@ class TestSettlement:
         assert answer == {"device": "cuda", "computeType": "float16",
                           "model": "large-v3", "modelMulti": "large-v3",
                           "threads": "4", "jobs": 2,
-                          "batchSlots": whisper.batch_slots()}
+                          "batchSlots": whisper.batch_slots(),
+                          "whisperxThreads": "4"}
         assert logs == [
             "GPU found with 30800 MiB free, looking for the best whisper model "
             "it can run ...",
@@ -298,6 +299,20 @@ class TestSettlement:
             install=("nvidia-smi", "ffmpeg", "pipx"))
         assert answer["model"] == "large-v3"
         assert (answer["jobs"], answer["batchSlots"]) == (1, 16)
+
+    @pytest.mark.parametrize("cores, free, threads", [
+        ("32", "30800", "16"),   # two runs, sixteen cores each
+        ("64", "30800", "16"),   # capped
+        ("8", "14900", "8"),     # one run, all of them
+    ])
+    def test_a_whisperx_run_gets_its_share_of_the_cores(self, w, cores, free,
+                                                        threads):
+        answer, _ = self._run(
+            w, [], cores, nvidia=_nvidia_stdout(free),
+            ffmpeg="0 0 0 0 0 0", pipx="0 0 0 0 0 0",
+            install=("nvidia-smi", "ffmpeg", "pipx"))
+        assert answer["whisperxThreads"] == threads
+        assert answer["threads"] == "4"
 
     def test_a_card_that_cannot_fill_even_one_narrows_the_batch(self, w):
         logs = []
@@ -380,9 +395,9 @@ class TestSettlement:
         from medialib.lib import gputurn, modelserver
         order = []
         monkeypatch.setattr(
-            modelserver, "unload_noted",
+            modelserver, "stop_started",
             lambda log, why: order.append(("unload", why))
-            or [("http://localhost:8080", "big")])
+            or ["http://localhost:8080"])
         monkeypatch.setattr(gputurn, "wait_for_vram",
                             lambda need, seconds: order.append(("wait", need)))
         logs = []
@@ -395,7 +410,7 @@ class TestSettlement:
     def test_nothing_unloaded_is_nothing_waited_for(self, w, monkeypatch):
         from medialib.lib import gputurn, modelserver
         waited = []
-        monkeypatch.setattr(modelserver, "unload_noted",
+        monkeypatch.setattr(modelserver, "stop_started",
                             lambda log, why: [])
         monkeypatch.setattr(gputurn, "wait_for_vram",
                             lambda need, seconds: waited.append(need))
@@ -406,7 +421,7 @@ class TestSettlement:
     def test_a_host_with_no_gpu_unloads_nothing(self, w, monkeypatch):
         from medialib.lib import modelserver
         asked = []
-        monkeypatch.setattr(modelserver, "unload_noted",
+        monkeypatch.setattr(modelserver, "stop_started",
                             lambda *a, **k: asked.append(a) or [])
         self._run(w, [], "8")
         assert asked == []

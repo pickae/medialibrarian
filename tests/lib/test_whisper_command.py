@@ -66,14 +66,35 @@ class TestTheDefaultEngine:
 class TestWhisperX:
     def test_speakers_are_always_its(self):
         argv = _command(diarize=True)
-        assert tuple(argv[:3]) == whisper.WHISPERX_COMMAND
+        assert tuple(argv[:len(whisper.WHISPERX_COMMAND)]) == whisper.WHISPERX_COMMAND
         assert "--diarize" in argv
 
     def test_the_setting_picks_it_without_speakers(self, monkeypatch):
         monkeypatch.setenv(whisper.ENGINE_VARIABLE, "whisperx")
         argv = _command()
-        assert tuple(argv[:3]) == whisper.WHISPERX_COMMAND
+        assert tuple(argv[:len(whisper.WHISPERX_COMMAND)]) == whisper.WHISPERX_COMMAND
         assert "--diarize" not in argv
+
+    def test_it_runs_on_a_python_it_installs_on(self):
+        # WhisperX installs on no Python past 3.13; the system one may be newer
+        command = whisper.WHISPERX_COMMAND
+        assert _flag(list(command), "--python") == whisper.WHISPERX_PYTHON
+        assert "--fetch-missing-python" in command
+        with open(command[-1]) as helper:
+            header = helper.read()
+        assert 'requires-python = ">=3.10,<3.14"' in header
+        major, minor = map(int, whisper.WHISPERX_PYTHON.split("."))
+        assert (3, 10) <= (major, minor) < (3, 14)
+
+    def test_on_the_gpu_it_takes_its_share_of_the_cores(self):
+        gpu = dict(GPU, whisperxThreads="16")
+        assert _flag(_command(gpu, diarize=True), "--threads") == "16"
+        # whisper-ctranslate2 keeps the CPU width either way
+        assert _flag(_command(gpu), "--threads") == "4"
+
+    def test_on_the_cpu_it_keeps_the_cpu_width(self):
+        moved = whisper.on_the_cpu(dict(GPU, whisperxThreads="16"))
+        assert _flag(_command(moved, diarize=True), "--threads") == "4"
 
     def test_it_always_batches(self):
         assert _flag(_command(CPU, diarize=True), "--batch_size") == "1"
@@ -106,12 +127,38 @@ class TestTheEngineSetting:
 
 
 class TestTheCard:
-    def test_a_diarizing_plan_is_billed_more(self):
+    """A diarizing run's later phases load only after its whisper model is
+    gone: the run holds the larger of the two, never their sum."""
+
+    def test_a_large_model_run_costs_what_it_did(self):
         plain = whisper.job_vram_mib(GPU)
+        assert plain > whisper.DIARIZE_VRAM_MIB
         assert whisper.job_vram_mib(
-            dict(GPU, extraMib=whisper.DIARIZE_VRAM_MIB)) == (
-            plain + whisper.DIARIZE_VRAM_MIB)
+            dict(GPU, floorMib=whisper.DIARIZE_VRAM_MIB)) == plain
+
+    def test_a_small_model_run_costs_the_floor(self):
+        small = dict(GPU, model="base.en", modelMulti="base", batchSlots=1)
+        assert whisper.job_vram_mib(small) < whisper.DIARIZE_VRAM_MIB
+        assert whisper.job_vram_mib(
+            dict(small, floorMib=whisper.DIARIZE_VRAM_MIB)) == (
+            whisper.DIARIZE_VRAM_MIB)
+
+    def test_the_floor_never_narrows_a_large_model_plan(self, monkeypatch):
+        monkeypatch.setattr(whisper, "WHISPER_VRAM_SHARE", 100)
+        fixed, per_slot = 4122, 349
+        assert whisper.settle_gpu_plan("12000", fixed, per_slot,
+                                       whisper.DIARIZE_VRAM_MIB) == (
+            whisper.settle_gpu_plan("12000", fixed, per_slot))
+
+    def test_the_floor_holds_off_a_run_the_card_cannot_hold(self, monkeypatch):
+        monkeypatch.setattr(whisper, "WHISPER_VRAM_SHARE", 100)
+        floor = whisper.DIARIZE_VRAM_MIB
+        # base fits twice over by its own costs, the floor only once
+        free = str(floor * 3 // 2)
+        assert whisper.settle_gpu_plan(free, 907, 56)[0] == 2
+        assert whisper.settle_gpu_plan(free, 907, 56, floor)[0] == 1
+        assert whisper.settle_gpu_plan(str(floor - 1), 907, 56, floor) == (0, 0)
 
     def test_the_cpu_owes_nothing(self):
         assert whisper.job_vram_mib(whisper.on_the_cpu(
-            dict(GPU, extraMib=whisper.DIARIZE_VRAM_MIB))) == 0
+            dict(GPU, floorMib=whisper.DIARIZE_VRAM_MIB))) == 0

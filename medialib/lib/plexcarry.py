@@ -51,7 +51,8 @@ class Carried(NamedTuple):
     ``stretch`` that it is put to the new copy's speed while it does.
     ``transcripts`` are the commentary's
     transcripts beside the library's copy, as ``(srt, two-letter language)``
-    - none for a commentary whisper is to transcribe."""
+    - an ``.ass`` with its speakers beside its ``.srt`` among them - none for
+    a commentary whisper is to transcribe."""
 
     audio: Audio
     kind: str

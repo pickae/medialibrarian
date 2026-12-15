@@ -442,9 +442,9 @@ def _rename_folder(source: str, target: str, skips) -> str:
 
 
 def loose_episodes_into_shows(root: str, skips) -> int:
-    """A loose episode file directly under a library folder put in a folder
-    for its show, named for what its name says the show is. Answers how many
-    were moved."""
+    """A loose episode file directly under a library folder - and its
+    sidecars - put in a folder for its show, named for what its name says
+    the show is. Answers how many were moved."""
     if is_one_show(root):
         return 0
     moved = 0
@@ -456,10 +456,21 @@ def loose_episodes_into_shows(root: str, skips) -> int:
         title, year = show_title_of(name)
         if not title:
             continue
-        target = os.path.join(root, show_folder_name(title, year), name)
-        if _move(path, target, skips):
+        folder = os.path.join(root, show_folder_name(title, year))
+        if _move(path, os.path.join(folder, name), skips):
             moved += 1
+            _move_sidecars(root, name, folder, skips)
     return moved
+
+
+def _move_sidecars(folder: str, video: str, target: str, skips) -> None:
+    """The sidecars in ``folder`` of the video named ``video``
+    (:func:`plexnames.sidecar_names`) moved into ``target`` after it."""
+    for other in plexnames.sidecar_names(sorted(movies._names_in(folder)),
+                                         video):
+        if os.path.isfile(os.path.join(folder, other)):
+            _move(os.path.join(folder, other), os.path.join(target, other),
+                  skips)
 
 
 def season_packs_into_shows(root: str, skips) -> int:

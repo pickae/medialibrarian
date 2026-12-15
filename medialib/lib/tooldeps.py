@@ -32,6 +32,7 @@ __all__ = [
     "tool_note",
     "require_tools",
     "require_python_module",
+    "module_hint",
     "require_declared_packages",
     "preflight_skipped",
     "settle_mkvtoolnix",
@@ -375,6 +376,11 @@ def _module_hint(module: str, platform: str | None = None) -> str:
     if hostos.is_macos(platform):
         return "pip install {}".format(module)
     return "apt install python3-{}  (or: pip install {})".format(module, module)
+
+
+def module_hint(module: str, platform: str | None = None) -> str:
+    """How to install the Python package <module> on this host."""
+    return _module_hint(module, platform)
 
 
 def require_python_module(module: str, what: str, role: str = "used by this script", *,

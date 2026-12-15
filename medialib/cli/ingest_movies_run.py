@@ -694,8 +694,9 @@ class Run:
             extra += ["--sync", "%d:%s" % (within, item.sync)]
             if item.is_transcript:
                 title = audio.name or "Commentary"
-                if sum(1 for other in carried if other.is_transcript
-                       and other.carried == item.carried) > 1:
+                if len({other.language for other in carried
+                        if other.is_transcript
+                        and other.carried == item.carried}) > 1:
                     title = "%s (%s)" % (title, item.language.upper())
                 extra += ["--language", "0:" + item.language, "--track-name",
                           "0:" + title, "--commentary-flag", "0:1",
@@ -961,8 +962,9 @@ class Run:
                 name.replace("/", "").replace("&", "and"), self.fragments_file)
             stem = commentarytranscription.commentary_stem(
                 base, audio_at[id(item.carried)], name)
-            extracts.append("%d:%s.%s.srt" % (position[slot], stem,
-                                               item.language))
+            extracts.append("%d:%s.%s%s" % (position[slot], stem,
+                                             item.language,
+                                             os.path.splitext(item.path)[1]))
         if extracts:
             failure = rules._run_capture(["mkvextract", movie, "tracks"]
                                          + extracts)
@@ -3117,29 +3119,30 @@ def _transcribe_one(state, record: str, lane: str = "") -> None:
                 record, state.whisper, rules.MAX_WHISPER_SYNC_OFFSET,
                 state.ffsubsync_quality, state.ram_root, log,
                 gpu=lambda: _whisper_turn(state),
-                make_room=lambda: _room_for_whisper(state))
+                make_room=lambda: _room_for_whisper(state),
+                llm_turn=lambda: _gpu_claim(state, "llm", _llm_vram_mib()))
         except gputurn.GateAborted:
             return
 
 
-# How long whisper waits for the card to show the memory a model it had
-# unloaded gave back.
+# How long whisper waits for the card to show the memory a model server it
+# stopped gave back.
 _UNLOAD_SETTLE_SECONDS = 30
 
 
 @contextlib.contextmanager
 def _whisper_turn(state):
-    """Whisper's turn on the GPU. A model this run made a local server load
-    still sits on the card when nothing else of the run is using it - the
-    track tagging and chapter work leave it loaded - so it is unloaded first,
-    and whisper waits for its memory to come back."""
+    """Whisper's turn on the GPU. A model server this run started still sits
+    on the card when nothing else of the run is using it - the track tagging
+    and chapter work leave it up - so it is stopped first, and whisper waits
+    for its memory to come back. One the run found running is left."""
     from medialib.lib import whisper as whisper_lib
 
     need = whisper_lib.job_vram_mib(state.whisper)
     with _gpu_claim(state, "whisper", need):
         gate = getattr(state, "gpu_gate", None)
         if need and gate is not None and not gate.others_active("whisper"):
-            if modelserver.unload_noted(log, "so whisper has the GPU"):
+            if modelserver.stop_started(log, "so whisper has the GPU"):
                 _wait_for_vram(need)
         yield
 
@@ -3150,8 +3153,8 @@ _OUT_OF_MEMORY_WAIT_SECONDS = 180
 
 
 def _room_for_whisper(state) -> bool:
-    """After a whisper run ran out of GPU memory, inside its turn: unload what
-    this run made a server load, unless a model is answering beside it, and
+    """After a whisper run ran out of GPU memory, inside its turn: stop the
+    model servers this run started, unless a model is answering beside it, and
     wait for the room - whether the card has it. Memory held by work outside
     the run may come back in that time, or not."""
     from medialib.lib import whisper as whisper_lib
@@ -3159,7 +3162,7 @@ def _room_for_whisper(state) -> bool:
     need = whisper_lib.job_vram_mib(state.whisper)
     gate = getattr(state, "gpu_gate", None)
     if gate is None or not gate.others_active("whisper"):
-        modelserver.unload_noted(log, "so whisper has the GPU")
+        modelserver.stop_started(log, "so whisper has the GPU")
     return _wait_for_vram(need, _OUT_OF_MEMORY_WAIT_SECONDS)
 
 

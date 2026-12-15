@@ -104,3 +104,54 @@ class TestReports:
         reports, _asked, logged = self._run({"missing": "x: 3\n"}, status=1)
         assert reports == beetsextras.Reports()
         assert any("exited with status 1" in line for line in logged)
+
+
+_TWO_FAILED = """** error loading plugin lyrics
+Traceback (most recent call last):
+  File "/usr/share/beets/beets/plugins.py", line 445, in _get_plugin
+ModuleNotFoundError: No module named 'langdetect'
+
+The above exception was the direct cause of the following exception:
+
+beets.plugins.PluginImportError: Could not import plugin lyrics
+** error loading plugin lyrics
+ModuleNotFoundError: No module named 'langdetect'
+** error loading plugin chroma
+ModuleNotFoundError: No module named 'acoustid.compat'
+** error loading plugin broken
+SyntaxError: invalid syntax
+beets version 2.5.1
+"""
+
+
+class TestThePluginsBeetsCannotLoad:
+    def test_each_is_named_once_with_its_missing_module(self):
+        assert beetsextras.plugins_not_loaded(_TWO_FAILED) == [
+            ("lyrics", "langdetect"), ("chroma", "acoustid"), ("broken", "")]
+
+    def test_a_clean_start_names_none(self):
+        assert beetsextras.plugins_not_loaded("beets version 2.5.1\n") == []
+
+    def test_they_are_asked_of_beet_version_with_its_config(self):
+        asked = []
+
+        def capture(directory, argv):
+            asked.append((directory, list(argv)))
+            return 0, _TWO_FAILED
+
+        found = beetsextras.unloadable_plugins(["beet", "-c", "x.yaml"],
+                                               "/here", capture=capture)
+        assert asked == [("/here", ["beet", "-c", "x.yaml", "version"])]
+        assert found[0] == ("lyrics", "langdetect")
+
+
+class TestWhyAnImportStopped:
+    def test_the_last_error_line_is_the_reason(self):
+        output = ("musicbrainz: Requesting MusicBrainz release 1\n"
+                  "musicbrainzngs.musicbrainz.NetworkError: HTTP Error 503\n"
+                  "Error: MusicBrainz not reachable in get release by ID\n")
+        assert beetsextras.import_failure(output) == (
+            "MusicBrainz not reachable in get release by ID")
+
+    def test_no_error_line_is_no_reason(self):
+        assert beetsextras.import_failure("Traceback\nKeyError: 1\n") == ""

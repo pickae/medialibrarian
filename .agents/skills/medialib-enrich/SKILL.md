@@ -13,7 +13,7 @@ from the command's `-h`; read it before choosing options.
 | `transcribe-audio` | audio or video needs transcripts | docs/commands/transcribe-audio.md, `-h` |
 | `generate-chapters` | spoken audio or video needs chapter marks worked out from what is said; asks a language model by itself | docs/commands/generate-chapters.md, `-h` |
 | `cue-to-chapters` | one `.cue` sheet is to become a chapter file; takes no options, run it bare for its usage | docs/commands/cue-to-chapters.md |
-| `find-covers` | albums or audio files have no cover, or a small one; results land in a separate tree to check | docs/commands/find-covers.md, `-h` |
+| `find-covers` | albums or audio files have no cover, or a small one; or, with `-j`, the covers they have are to be checked and the unfit ones dropped; results land in a separate tree to check | docs/commands/find-covers.md, `-h` |
 
 ## Before a run
 
@@ -22,6 +22,9 @@ from the command's `-h`; read it before choosing options.
   (docs/commands/generate-chapters.md#into-the-files-themselves--w).
 - `find-covers` leaves the input alone. Show the user what it found before
   anything is moved back (docs/commands/find-covers.md#what-is-written).
+  Under `-j`, the unfit cover images it lists are still in the input: show
+  them to the user rather than deleting them
+  (docs/commands/find-covers.md#judging-the-covers-there-are--j).
 
 ## Running commands
 

@@ -25,6 +25,7 @@ from medialib.lib import (
     plexnames,
     runlog,
     settings,
+    speakersubtitles,
     toolcapture,
     treewalk,
 )
@@ -83,9 +84,10 @@ SYNC_SETTLE_SECONDS = 1
 # The setting that tells a commentary's speakers apart, on unless set off.
 DIARIZE_VARIABLE = "commentaryDiarize"
 
-# Whether this process has said why it does not, and whether it found that it
-# cannot (:func:`transcribe_commentary`).
+# Whether this process has said why it does not, that it does not on the CPU,
+# and whether it found that it cannot (:func:`transcribe_commentary`).
 _DIARIZE_SAID = False
+_DIARIZE_CPU_SAID = False
 _DIARIZE_BROKEN = False
 
 # whisper's "Detected language 'Dutch' with probability 0.987654" line.
@@ -303,7 +305,8 @@ def _existing_outputs(prefix) -> list:
     except OSError:
         return []
     return [os.path.join(directory, name) for name in names
-            if name.startswith(start) and name.endswith((".opus", ".srt"))]
+            if name.startswith(start) and name.endswith(
+                (".opus",) + speakersubtitles.TRANSCRIPT_EXTENSIONS)]
 
 
 def _has_existing_output(prefix) -> bool:
@@ -326,11 +329,11 @@ def _size_of(path: str) -> int:
 
 def _remove_sidecars(prefix) -> None:
     """The track's transcripts, gone: the too-small sidecars a -a run discards
-    before re-transcribing. Only the .srt is removed - the .opus this phase never
-    writes to disk would belong to a run that did the opus pass, and is left
-    alone."""
+    before re-transcribing. Only the .srt and its .ass copy with speakers are
+    removed - the .opus this phase never writes to disk would belong to a run
+    that did the opus pass, and is left alone."""
     for path in _existing_outputs(prefix):
-        if path.endswith(".srt"):
+        if speakersubtitles.is_transcript_name(path):
             try:
                 os.remove(path)
             except OSError:
@@ -350,7 +353,8 @@ _LANGUAGE_SUFFIX = re.compile(r"^\.[A-Za-z]{2,3}$")
 
 def _named_part(tail: str) -> str:
     """The name a commentary output was named for, with whatever the
-    transcription hung on the end taken off: the ".srt", and the language code
+    transcription hung on the end taken off: the ".srt" (or ".ass"), and the
+    language code
     an aligned transcript carries between the name and it. A transcript an
     older version wrote carries no language at all, and its name is the whole
     of what is left of it."""
@@ -399,7 +403,7 @@ def _renumber_stale_transcripts(file_stem: str, track_id, name: str,
         if not (entry.startswith(tuple(
                 stem_base + separator
                 for separator in plexnames.COMMENTARY_SEPARATORS))
-                and entry.endswith(".srt")):
+                and speakersubtitles.is_transcript_name(entry)):
             continue
         tail = _STALE_TAIL.match(entry[len(stem_base) + 1:])
         if not tail or int(tail.group(1)) == track_id:
@@ -460,9 +464,33 @@ def diarize() -> bool:
 
 
 def diarize_mib() -> int:
-    """What each commentary transcription needs on the card beyond the
+    """The least each commentary transcription holds on the card whatever its
     whisper model, for :func:`whisper_lib.init_whisper_model`."""
     return whisper_lib.DIARIZE_VRAM_MIB if diarize() else 0
+
+
+# A commentary named for the one person who speaks in it: "Commentary by film
+# historian Jane Doe". Anything that may name more - "and", a list, "with", a
+# group such as the cast - or names no one is not taken for one.
+_ONE_PERSON = re.compile(
+    r"^(?:audio\s+|feature\s+)?commentary\s+(?:by|from)\s+\S", re.I)
+_SEVERAL = re.compile(
+    r"\band\b|&|,|\+|/|\bwith\b|\bplus\b|\b(?:cast|crew|filmmakers|"
+    r"team|members|panel|guests|friends|others|participants|writers|"
+    r"producers|directors|actors|stars|critics|historians|scholars|experts|"
+    r"editors|creators)\b", re.I)
+# A commentary output's track number and name, after the film's own name.
+_TRACK_NAME = re.compile(r"\.[0-9]+ (\S.*)$", re.S)
+
+
+def _one_person(srt: str) -> bool:
+    """Whether the commentary transcribed into ``srt`` is named for a single
+    speaker (:data:`_ONE_PERSON`): its speakers are then not told apart."""
+    found = _TRACK_NAME.search(_named_part(os.path.basename(srt)))
+    if not found:
+        return False
+    name = found.group(1).strip()
+    return bool(_ONE_PERSON.match(name)) and not _SEVERAL.search(name)
 
 
 def _about(srt: str) -> str:
@@ -486,10 +514,16 @@ def _run_whisper(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
 def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
                          whisper: dict, english: bool, task: str, lang: str,
                          srt: str, log, gpu, make_room,
-                         speakers: bool) -> bool:
+                         speakers: bool) -> tuple[bool, bool]:
     """One transcription, wherever it can be made: on the GPU in its turn,
     once more there if ``make_room`` frees the card, then on the CPU.
-    Whether the transcript is at ``whisper_srt``."""
+    Whether the transcript is at ``whisper_srt``, and whether it tells its
+    speakers apart.
+
+    The speakers are only told apart on the GPU (:func:`_speakers_here`): a
+    run that fails there with them is made there again without them, and the
+    CPU, should that fail too, makes it without them."""
+    global _DIARIZE_BROKEN
     model = whisper["model"] if english else whisper["modelMulti"]
     on_gpu = whisper.get("device") == "cuda"
     with gpu() if on_gpu else contextlib.nullcontext():
@@ -501,6 +535,19 @@ def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
                 "now it has the room: {}".format(os.path.basename(srt)))
             attempt = _whisper_attempt(mka, out_dir, whisper_srt,
                                        whisper, model, task, lang, speakers)
+        if attempt != "made" and speakers:
+            log("WARNING: telling the speakers apart failed, transcribing "
+                "without them: {}".format(os.path.basename(srt)))
+            failed = attempt
+            speakers = False
+            attempt = _whisper_attempt(mka, out_dir, whisper_srt, whisper,
+                                       model, task, lang, False)
+            # Made without them where it failed with them, not for want of
+            # memory: a token the model refuses fails every run alike, so
+            # this process stops asking - the commentaries are worth more
+            # than their speakers.
+            if attempt == "made" and failed == "failed":
+                _DIARIZE_BROKEN = True
     made = attempt == "made"
     if not made and on_gpu:
         cpu = whisper_lib.on_the_cpu(whisper)
@@ -508,8 +555,26 @@ def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
         log("WARNING: whisper failed on the GPU, transcribing on the "
             "CPU instead ({}): {}".format(cpu_model, os.path.basename(srt)))
         made = _run_whisper(mka, out_dir, whisper_srt, cpu, cpu_model,
-                            task, lang, speakers)
-    return made
+                            task, lang, False)
+    return made, made and speakers
+
+
+def _speakers_here(whisper: dict) -> bool:
+    """Whether a commentary transcribed on the plan ``whisper`` tells its
+    speakers apart: with :func:`diarize` on, and only on the GPU - on the CPU
+    telling them apart takes longer than the commentary plays, hours a film,
+    so there it is left out, which is said once."""
+    global _DIARIZE_CPU_SAID
+    if not diarize():
+        return False
+    if whisper.get("device") == "cuda":
+        return True
+    if not _DIARIZE_CPU_SAID:
+        _DIARIZE_CPU_SAID = True
+        runlog.warn("commentaries are transcribed without their speakers "
+                    "on the CPU: telling them apart there takes longer than "
+                    "the commentary plays")
+    return False
 
 
 def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
@@ -559,7 +624,8 @@ def _whisper_attempt(mka: str, out_dir: str, whisper_srt: str, whisper: dict,
 def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
                           quality: str, ram_root: str, log,
                           gpu=contextlib.nullcontext,
-                          make_room=None) -> None:
+                          make_room=None,
+                          llm_turn=contextlib.nullcontext) -> None:
     """One queued transcription - a worker entry point.
 
     ``record`` is a whole queue record whose five ``\\x1f`` separated fields are
@@ -576,10 +642,16 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
     otherwise, is run again on the CPU, outside that turn.
 
     With :func:`diarize` on, every line of the transcript is put down to its
-    speaker, named where :mod:`aispeakernames` can tell who it is; a
-    transcript that cannot be made that way is made without them.
+    speaker, named where :mod:`aispeakernames` can tell who it is - unless
+    the commentary is named for one person (:func:`_one_person`); a
+    transcript that cannot be made that way, or is made on the CPU, is made
+    without them. Once synced, a transcript with more than one voice is
+    written twice (:mod:`speakersubtitles`): an ``.ass`` beside the srt with
+    each speaker's name above what they say, and the srt itself without the
+    names. The naming is held in ``llm_turn``, the language model's turn on
+    the card, so whisper in another worker neither starts beside it nor
+    stops the model's server under it.
     """
-    global _DIARIZE_BROKEN
     fields = record.split("\x1f")
     mka, srt, task = fields[0], fields[1], fields[2]
     lang = fields[3] if len(fields) > 3 else ""
@@ -603,26 +675,20 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
         out_dir = tempfile.mkdtemp(prefix="whisper.", dir=ram_root)
         mka_name = os.path.basename(mka)
         whisper_srt = os.path.join(out_dir, _strip_last_ext(mka_name) + ".srt")
+        speakers = _speakers_here(whisper)
+        if speakers and _one_person(srt):
+            log("  one speaker, by its name: transcribed without telling "
+                "speakers apart")
+            speakers = False
         try:
-            speakers = diarize()
-            made = _transcribe_anywhere(mka, out_dir, whisper_srt, whisper,
-                                        english, task, lang, srt, log, gpu,
-                                        make_room, speakers)
-            if not made and speakers:
-                log("WARNING: telling the speakers apart failed, "
-                    "transcribing without them: {}".format(
-                        os.path.basename(srt)))
-                made = _transcribe_anywhere(mka, out_dir, whisper_srt,
-                                            whisper, english, task, lang,
-                                            srt, log, gpu, make_room, False)
-                # Made without them where it failed with them: a token the
-                # model refuses fails every run alike, so this process stops
-                # asking - the commentaries are worth more than their
-                # speakers.
-                _DIARIZE_BROKEN = _DIARIZE_BROKEN or made
-            elif made and speakers:
-                aispeakernames.name_speakers(whisper_srt, _about(srt),
-                                             log=log)
+            made, speakers = _transcribe_anywhere(
+                mka, out_dir, whisper_srt, whisper, english, task, lang, srt,
+                log, gpu, make_room, speakers)
+            called: dict = {}
+            if speakers:
+                with llm_turn():
+                    called = aispeakernames.voices(whisper_srt, _about(srt),
+                                                   log=log)
             srt_dir = os.path.dirname(srt)
             if made and srt_dir:
                 os.makedirs(srt_dir, exist_ok=True)
@@ -648,6 +714,10 @@ def transcribe_commentary(record: str, whisper: dict, max_sync_offset: str,
                     log("WARNING: transcript sync rejected as low-quality, "
                         "discarding: {}".format(os.path.basename(srt)))
                     os.remove(srt)
+                elif speakers:
+                    # Labelled through the sync - it reads the audio, not
+                    # the words - and only then written both ways.
+                    speakersubtitles.write_speaker_copies(srt, called)
             else:
                 log("WARNING: transcription failed: {}".format(
                     os.path.basename(srt)))
@@ -701,7 +771,8 @@ def _collect_orphans(file: str, names, comments, types, orphans: list) -> None:
         return
     for entry in entries:
         if not (entry.startswith(start)
-                and entry.endswith((".srt", ".opus"))):
+                and entry.endswith(
+                    (".opus",) + speakersubtitles.TRANSCRIPT_EXTENSIONS)):
             continue
         tail = _STALE_TAIL.match(entry[len(start):])
         if not tail or int(tail.group(1)) in commentary_numbers:

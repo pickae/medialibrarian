@@ -176,7 +176,7 @@ class TestAsking:
 
     def test_a_timeout_still_deletes_the_session(self, opencode, monkeypatch):
         monkeypatch.setenv("STUB_MODE", "hang")
-        with pytest.raises(llmharness.HarnessError, match="did not answer"):
+        with pytest.raises(llmharness.HarnessTimeout, match="did not answer"):
             _ask(timeout=1)
         assert opencode.lines()[-1] == "delete ses_1"
 

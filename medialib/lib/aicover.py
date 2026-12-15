@@ -44,6 +44,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from medialib.lib import (
     coverattempts,
@@ -63,7 +64,7 @@ from medialib.lib.enums import shell_lower
 __all__ = ["SWITCH_VARIABLE", "LOOK_SWITCH_VARIABLE", "PURPOSE", "enabled",
            "look_enabled", "account", "prompt", "track_prompt", "look_prompt",
            "folder_look_prompt", "book_cover", "track_cover",
-           "choose_folder_cover",
+           "choose_folder_cover", "judge_cover",
            "candidates"]
 
 # Whether the model is asked at all: on unless set to off.
@@ -95,6 +96,15 @@ LOOK_SYSTEM = ("You judge cover images for a personal audio library. You are "
                "shown pictures found on the web for one recording and say "
                "which, if any, is that recording's cover. A wrong cover is "
                "worse than none.")
+
+JUDGE_SYSTEM = ("You judge cover images for a personal audio library. You are "
+                "shown the picture one recording already carries as its cover "
+                "and say whether it is that recording's cover, fit to keep. A "
+                "wrong cover is worse than none.")
+
+# How a cover a recording already has is told to the model, in place of
+# where one found on the web was found.
+HELD_AS = "kept with this recording as its cover"
 
 FOLDER_LOOK_SYSTEM = (
     "You pick the front cover among image files found in an audio recording's "
@@ -140,7 +150,9 @@ and year where the names give them - never another performance of the same \
 work, whose cover is a different record.
 4. High resolution: the largest version a site offers (at least 500 pixels \
 on the short side where there is one), square or portrait, without \
-watermarks, stickers, borders or a store's overlay.
+watermarks, stickers, borders or a store's overlay. Not a placeholder \
+a site makes up when it has no cover - the title in a plain font on a plain \
+background, with no artwork.
 5. Any image format: jpg, png, webp and avif are all converted later.
 
 Each address must be the image file itself - one a plain HTTP GET downloads \
@@ -636,9 +648,15 @@ MAX_EPISODE_IMAGES = 3
 SERIES_SYSTEM = """You find cover images for a personal audio library. You can \
 search the web and read pages. You are given what is known about a series of \
 episodes - a podcast, a show, a series of recordings - and a numbered list of \
-its episodes that have no image yet. The episodes are of the same show, so \
-the same sites and pages will serve most of them: find the show's pages \
-once, then each episode's own page or image from there.
+its episodes that have no image yet. They were taken for one show's \
+episodes because they lie in one folder and look alike. Mostly they are, \
+and then the same sites and pages will serve most of them: find the show's \
+pages once, then each episode's own page or image from there. But the folder \
+may also just collect separate works - books, albums or recordings by \
+different makers, with no show in common. Settle that first, from their \
+titles and makers and a quick look: where no show or series turns up that \
+holds them, do not keep searching for one - find each one's own cover as a \
+work of its own, by its title and maker, and give "show": [].
 
 For each episode, give the images that are THIS episode's own image - the \
 same title, the same date or number. A wrong image is worse than none: give \
@@ -717,7 +735,7 @@ def series_prompt(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
             "the show's own site and feed, its pages on the podcast "
             "directories and video sites, other spellings"),
         "## The show's artwork\n\n%s" % (
-            "Wanted too: give it under \"show\"." if want_show else
+            "Wanted too, where there is a show: give it under \"show\"." if want_show else
             "Not wanted: the show already has it. Give \"show\": []."),
     ]
     return "\n\n".join(sections) + "\n"
@@ -851,8 +869,12 @@ def _downloaded_at_once(wanted: dict[int, tuple[list[dict], str]],
 
 
 def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
-                subject: onlinecover.Subject) -> str:
-    """What a model that sees is told about the pictures it is shown."""
+                subject: onlinecover.Subject,
+                found_as: str = "found on the web as the cover of this "
+                                "recording") -> str:
+    """What a model that sees is told about the pictures it is shown, which
+    were ``found_as``. A picture with no address is said to be from
+    nowhere."""
     content = _CONTENT.get(subject.content, subject.content)
     if subject.why:
         content += ", because of %s" % subject.why
@@ -865,13 +887,13 @@ def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
         # so it can only tell a blown-up picture from a sharp one of that
         # size by being told what size it claims to be.
         width, height = onlinecover.embedded_cover_size(path)
-        described.append("%d. from %s%s%s" % (
-            number, urllib.parse.urlsplit(item["url"]).netloc,
+        site = urllib.parse.urlsplit(str(item.get("url") or "")).netloc
+        described.append("%d.%s%s%s" % (
+            number, " from " + site if site else "",
             ", %dx%d pixels" % (width, height) if width and height else "",
             " - " + said if said else ""))
     return (
-        "The %d picture(s) above were found on the web as the cover of this "
-        "recording, in this order:\n%s\n\n"
+        "The %d picture(s) above were %s, in this order:\n%s\n\n"
         "The recording is written out as: %s\n"
         "It is, provisionally and not certainly: %s.\n"
         "Titles it may go by: %s\nWho may have made it: %s\n\n"
@@ -891,9 +913,18 @@ def look_prompt(found: Sequence[tuple[str, dict]], output_name: str,
         "plain colour, a pattern or a blurred copy of itself. Rank such a "
         "picture by the size it really has, below any sharp one, and answer "
         "null rather than take one that is clearly fake.\n\n"
+        "A picture that only stands in for missing art is no cover either: "
+        "the title, the author or the show set in a plain font on a uniform "
+        "or plainly graded background, with no artwork, the way a store, a "
+        "library catalogue or a podcast host makes one up when it has no "
+        "cover. Do not take such a placeholder, even where it carries this "
+        "recording's title. Pass it over only when it is clearly made up by "
+        "a computer, though: a cover whose own design is lettering - "
+        "styled type, a publisher's or label's logo, a deliberate layout or "
+        "texture - is the original art and judged like any other.\n\n"
         'Answer with JSON only: {"choice": <its number>, "why": "<one '
         'sentence>"}, or {"choice": null, "why": "..."} when none is.' % (
-            len(found), "\n".join(described), output_name, content,
+            len(found), found_as, "\n".join(described), output_name, content,
             "; ".join(subject.titles) or "(none)",
             "; ".join(subject.creators) or "(none)",
             LOOK_GEOMETRY.split("x")[0] + " pixels"))
@@ -964,16 +995,14 @@ def _look(lookers: Sequence[llmclient.Llm] | None,
         prepare, scratch_dir)
     if not answer:
         return (None, "no vision model answered") if require_look else (0, "")
-    verdict = llmclient.longest_json(answer)
-    if not isinstance(verdict, dict) or "choice" not in verdict:
+    readable, choice, why = _read_choice(answer)
+    if not readable:
         if require_look:
             _log("    The look at the candidates gave no answer: no cover taken")
             return None, "the look gave no answer"
         _log("    The look at the candidates gave no answer: the search's "
              "first is taken")
         return 0, ""
-    why = " ".join(str(verdict.get("why") or "").split())
-    choice = verdict.get("choice")
     if choice is None:
         return None, why
     if (isinstance(choice, int) and not isinstance(choice, bool)
@@ -986,6 +1015,47 @@ def _look(lookers: Sequence[llmclient.Llm] | None,
     _log("    The look at the candidates chose %r, which is none of them: the "
          "search's first is taken" % (choice,))
     return 0, ""
+
+
+def _read_choice(answer: str) -> tuple[bool, Any, str]:
+    """A look's ``answer`` read: whether it is one at all, the choice it
+    made as it made it - None for none - and its why."""
+    verdict = llmclient.longest_json(answer)
+    if not isinstance(verdict, dict) or "choice" not in verdict:
+        return False, None, ""
+    return (True, verdict.get("choice"),
+            " ".join(str(verdict.get("why") or "").split()))
+
+
+def judge_cover(path: str, output_name: str, subject: onlinecover.Subject, *,
+                lookers: Sequence[llmclient.Llm] | None = None,
+                meter_file: str = "",
+                prepare: Callable[[str, str], str] | None = None
+                ) -> tuple[bool | None, str]:
+    """Whether the cover at ``path`` a recording already has is fit to
+    keep, judged on sight by the rules a cover found on the web is taken by
+    (:func:`look_prompt`): this recording's cover art, its size the detail
+    it really holds - no picture blown up, none set on a large blank canvas.
+    True when the first of ``lookers`` that sees takes it, False when it
+    does not, None when none could say; and why."""
+    if lookers is not None and not lookers:
+        return None, "no vision model is available"
+    answer = _ask_vision(
+        [path], JUDGE_SYSTEM,
+        look_prompt([(path, {})], output_name, subject, found_as=HELD_AS),
+        lookers, meter_file, prepare or _for_looking, os.path.dirname(path),
+        none_label="The cover not looked at",
+        fail_label="The cover not looked at")
+    if not answer:
+        return None, "no vision model answered"
+    readable, choice, why = _read_choice(answer)
+    if not readable:
+        return None, "the look gave no answer"
+    if choice is None:
+        return False, why
+    if choice == 1 and not isinstance(choice, bool):
+        return True, why
+    return None, "the look chose %r, which is not the picture" % (choice,)
 
 
 def folder_look_prompt(input_path: str, images: Sequence[str]) -> str:

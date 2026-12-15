@@ -64,7 +64,7 @@ class TestThePhaseRunsAndNothingElse:
 
         settled = {}
 
-        def fake_init(cores, ram_root, log, extra_mib=0):
+        def fake_init(cores, ram_root, log, floor_mib=0):
             settled["cores"] = cores
             settled["ram_root"] = ram_root
             return {"device": "cpu", "computeType": "int8",
@@ -293,7 +293,7 @@ class TestTheOrphanReport:
                             lambda status: status)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
 
-        def fake_init(cores, ram_root, log, extra_mib=0):
+        def fake_init(cores, ram_root, log, floor_mib=0):
             return {"device": "cpu", "computeType": "int8",
                     "model": "base.en", "modelMulti": "base", "threads": "4",
                     "jobs": whisper_lib.WHISPER_JOBS, "batchSlots": 0}
@@ -392,7 +392,7 @@ class TestTheUnfixedReport:
                             lambda status: status)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
 
-        def fake_init(cores, ram_root, log, extra_mib=0):
+        def fake_init(cores, ram_root, log, floor_mib=0):
             return {"device": "cpu", "computeType": "int8",
                     "model": "base.en", "modelMulti": "base", "threads": "4",
                     "jobs": whisper_lib.WHISPER_JOBS, "batchSlots": 0}

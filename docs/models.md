@@ -35,8 +35,11 @@ Several commands ask a language model for something:
 - **`find-gaps`**: web-checked notes on numbered and dated runs.
 - **`plex-letterboxd-sync`**: match suggestions, report only, for unmatched
   or ambiguous Letterboxd entries.
-- **`read-library`**: an e-book's language where its metadata and text
-  disagree, or neither is sure.
+- **`read-library`**:
+  - an e-book's language where its metadata and text disagree, or neither
+    is sure;
+  - whether an audiobook's cover is fit to keep, and a cover where it has
+    none or an unfit one.
 - **`ingest-books -d`**: whether an e-book image is the book's or
   advertising.
 - **`convert-comics`**:
@@ -449,7 +452,7 @@ Every task:
 
 | Task | Batching | Parallel requests | Subagents | Side by side, a file a worker |
 | --- | --- | --- | --- | --- |
-| `cover-search` | yes | no | yes | `concat-audio`, `convert-audio` |
+| `cover-search` | yes | no | yes | `concat-audio`, `convert-audio`, `read-library` |
 | `gaps-check` | yes | no | yes | no |
 | `letterboxd-match` | yes | no | yes | no |
 | `commentary-names` | yes | yes, items shared out | yes | no |
@@ -465,7 +468,7 @@ Every task:
 | `curated-lists` | one request of up to 120 logged reasons | no | no | no |
 | `ambiguous-editions` | one request per folder | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
-| `cover-look` | no | no | no | `concat-audio`, `convert-audio` |
+| `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | no | no | no | `concat-audio` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |
@@ -510,11 +513,12 @@ medialib side knows about the agent's requests:
   long agent session and many short medialib requests fit together; use it
   where it is offered. vLLM shares one cache across requests already.
 - **A server medialib found running stays running.** A run never stops a
-  server it did not start, and never unloads a model it found loaded
-  ([`modelserver`](../medialib/lib/modelserver.py)). So the agent's model
-  keeps its VRAM through the steps that want the GPU themselves -
-  transcription with whisper, video encoding - and those steps get less of
-  it.
+  server it did not start, nor asks it to let go of a model - even one the
+  run's own requests made it load
+  ([`modelserver`](../medialib/lib/modelserver.py)). So the model keeps its
+  VRAM through the steps that want the GPU themselves - transcription with
+  whisper, video encoding - and those steps get less of it. A server the run
+  started itself is stopped for them, and started again when next asked for.
 - **Everyone gets slower.** More requests at once means fewer tokens a
   second for each, so the interactive session slows down while a run is
   busy, and the run slows down while the agent thinks.

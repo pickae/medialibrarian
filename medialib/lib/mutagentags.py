@@ -36,7 +36,8 @@ from collections.abc import Mapping, Sequence
 
 __all__ = ["BOOK_TAG_FIELDS", "CLASSICAL_TAG_FIELDS", "COVER_SUFFIXES", "VORBIS_SUFFIXES",
            "MP4_SUFFIXES", "MUSIC_TAG_FIELDS", "embed_chapters", "embed_cover",
-           "fill_book_tags", "has_tag", "read_book_tags", "set_tag"]
+           "fill_book_tags", "has_tag", "read_book_tags", "remove_cover",
+           "set_tag"]
 
 # The containers whose metadata is MP4's rather than a Vorbis comment's: a cover
 # is a `covr` atom, and chapters are a track this module cannot write at all.
@@ -221,6 +222,50 @@ def embed_cover(audio: str, cover: str) -> int:
         opus["METADATA_BLOCK_PICTURE"] = base64.b64encode(
             picture.write()).decode("ascii")
         opus.save()
+        return 0
+    except Exception:
+        return 1
+
+
+def remove_cover(audio: str) -> int:
+    """Take every cover out of <audio>, wherever :func:`embed_cover` would
+    have put one: the ID3 APIC frames, the MP4 `covr` atom, the FLAC
+    PICTURE blocks, or the METADATA_BLOCK_PICTURE comment."""
+    try:
+        if audio.lower().endswith(MP3_SUFFIXES):
+            from mutagen.id3 import ID3, ID3NoHeaderError
+
+            try:
+                id3 = ID3(audio)
+            except ID3NoHeaderError:
+                return 0
+            id3.delall("APIC")
+            id3.save(audio)
+            return 0
+
+        if audio.lower().endswith(MP4_SUFFIXES):
+            from mutagen.mp4 import MP4
+
+            mp4 = MP4(audio)
+            if mp4.tags is not None and "covr" in mp4.tags:
+                del mp4.tags["covr"]
+                mp4.save()
+            return 0
+
+        if audio.lower().endswith(".flac"):
+            from mutagen.flac import FLAC
+
+            handle = FLAC(audio)
+            handle.clear_pictures()
+            if "METADATA_BLOCK_PICTURE" in handle:
+                del handle["METADATA_BLOCK_PICTURE"]
+            handle.save()
+            return 0
+
+        opus = _open(audio)
+        if "METADATA_BLOCK_PICTURE" in opus:
+            del opus["METADATA_BLOCK_PICTURE"]
+            opus.save()
         return 0
     except Exception:
         return 1

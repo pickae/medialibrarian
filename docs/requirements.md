@@ -44,7 +44,9 @@ transcription together, and everything else runs normally.
 `transcribe-audio -d`, and commentary transcription by default, put every line
 down to its speaker with WhisperX and pyannote's
 `pyannote/speaker-diarization-community-1` model. pipx builds WhisperX's
-environment the first time it is used (PyTorch with it: a few GB). The model is
+environment the first time it is used (PyTorch with it: a few GB), on Python
+3.13 - WhisperX installs on nothing newer - which pipx downloads a standalone
+build of if the host has no `python3.13`. The model is
 gated on Hugging Face, so once:
 
 1. make a Hugging Face account, and a read token under Settings, Access Tokens;

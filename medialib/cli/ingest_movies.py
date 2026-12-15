@@ -52,6 +52,7 @@ from medialib.lib import (
     plexnames,
     releaseyear,
     safety,
+    speakersubtitles,
     subtitleocr,
     subtitletracks,
     toolcapture,
@@ -729,6 +730,11 @@ def gather_commentary_transcripts(base: str, tracks: list,
     """``gatherCommentaryTranscripts``: the transcripts to append as commentary
     subtitle tracks, as (srt, language, title) triples.
 
+    A transcript that tells its speakers apart is two files, the ``.ass``
+    with their names and the plain ``.srt`` (:mod:`speakersubtitles`): both
+    are appended, under the same title, the ASS first. Which of the two a
+    track in the file already is, its codec says.
+
     A transcript the movie already carries as a subtitle track is left out, or
     every run would pile another identical track on top of what the last one
     left - and only that one: the commentaries the file is missing are appended
@@ -766,25 +772,30 @@ def gather_commentary_transcripts(base: str, tracks: list,
         best: dict = {}
         for candidate in sorted(_names_in(directory)):
             if not (candidate.startswith(prefix)
-                    and candidate.endswith(".srt")):
+                    and speakersubtitles.is_transcript_name(candidate)):
                 continue
-            suffix = candidate[:-len(".srt")].rpartition(".")[2]
+            form = speakersubtitles.form_of_path(candidate)
+            suffix = os.path.splitext(candidate)[0].rpartition(".")[2]
             # One written by an older version carries no language suffix at
             # all; those were always English.
             language = suffix if _TWO_LETTER.match(suffix) else "eng"
-            if len(candidate) >= len(best.get(language, "")):
-                best[language] = candidate
+            if len(candidate) >= len(best.get((language, form), "")):
+                best[(language, form)] = candidate
+        # By language, and within one the ASS first: "ass" sorts before "srt".
         transcripts = [(os.path.join(directory, name), language)
-                       for language, name in sorted(best.items())]
+                       for (language, _form), name in sorted(best.items())]
+        spoken_in = {language for _path, language in transcripts}
 
         for srt, language in transcripts:
             title = _source_title(track)
-            if len(transcripts) > 1:
+            if len(spoken_in) > 1:
                 title = "%s (%s)" % (title, language.upper())
-            already = _already_a_subtitle(tracks, title, language, siblings)
+            form = speakersubtitles.form_of_path(srt)
+            already = _already_a_subtitle(tracks, title, language, siblings,
+                                          form)
             if already is None:
                 # Nothing to match this one on but the count.
-                already = _take_unplaced(unplaced, language)
+                already = _take_unplaced(unplaced, language, form)
             if already:
                 say("  Commentary transcript already a subtitle track in the "
                     "file, not appending it again: " + title)
@@ -832,27 +843,31 @@ def _is_transcript_subtitle(track) -> bool:
             and track.subtitle_form == "text")
 
 
-def _take_unplaced(unplaced: list, language: str) -> bool:
+def _take_unplaced(unplaced: list, language: str, form: str = "srt") -> bool:
     """Whether one of the file's commentary subtitles that says of which
     commentary it is nothing stands for this transcript - and, where it does,
     spends it, so the next such commentary of the film is matched against what
-    is left rather than against the same track again."""
+    is left rather than against the same track again. ``form`` is the
+    transcript's :func:`speakersubtitles.form_of_path`, which the track's
+    codec has to match."""
     for track in unplaced:
-        if languages.same_language_tag(track.language, language):
+        if (languages.same_language_tag(track.language, language)
+                and speakersubtitles.form_of_codec(track.codec) == form):
             unplaced.remove(track)
             return True
     return False
 
 
 def _already_a_subtitle(tracks: list, title: str, language: str,
-                        siblings: list):
+                        siblings: list, form: str = "srt"):
     """Whether this transcript is already a subtitle track of the film, or None
     for a title that cannot answer the question.
 
-    The track has to be a commentary subtitle of the same language, and to name
-    the same commentary - see :func:`_same_commentary`. A title that does not
-    say which of the film's commentaries it is of answers nothing at all, and
-    says so.
+    The track has to be a commentary subtitle of the same language and the
+    same ``form`` - an ASS with speakers or a plain srt, by its codec - and to
+    name the same commentary - see :func:`_same_commentary`. A title that does
+    not say which of the film's commentaries it is of answers nothing at all,
+    and says so.
     """
     if not _identifies_one(title, siblings):
         return None
@@ -860,6 +875,8 @@ def _already_a_subtitle(tracks: list, title: str, language: str,
         if not _is_transcript_subtitle(track):
             continue
         if not languages.same_language_tag(track.language, language):
+            continue
+        if speakersubtitles.form_of_codec(track.codec) != form:
             continue
         if _same_commentary(track.name, title, siblings):
             return True
@@ -1155,6 +1172,10 @@ def gather_downloaded_subtitles(base: str, tracks: list, say=None) -> list:
     subtitle is left out, the two would only be the same subtitle twice; a
     picture subtitle, or a text one of another role, is a different thing,
     and the sidecar goes in beside it. The sidecar itself stays where it is.
+
+    A subtitle downloaded as ASS is two sidecars, the ``.ass`` and the plain
+    ``.srt`` made from it (:func:`speakersubtitles.ass_path`): both are
+    muxed, the ASS first, the way a transcript with its speakers is.
     """
     say = say or log
     found = []
@@ -1183,6 +1204,12 @@ def gather_downloaded_subtitles(base: str, tracks: list, say=None) -> list:
                 say("  Muxing the %s%s subtitle sidecar: %s"
                     % (row.sub_word, "" if role == "full" else " " + role,
                        os.path.basename(srt)))
+            ass = speakersubtitles.ass_path(srt)
+            if not os.path.islink(ass) and os.path.isfile(ass) \
+                    and _size_of(ass):
+                say("  Muxing its ASS copy beside it: %s"
+                    % os.path.basename(ass))
+                found.append((ass, row.code2, role))
             found.append((srt, row.code2, role))
     return found
 

@@ -328,16 +328,13 @@ class TestTheRequest:
     def test_nothing_is_asked_once_the_run_is_interrupted(
             self, curl, monkeypatch):
         # A thread still finishing its step after Ctrl+C must not load the
-        # model the run's exit has just unloaded.
-        from medialib.lib import modelserver, runcontext
+        # model again on a server the run's exit has just stopped.
+        from medialib.lib import runcontext
         calls = self._counted(monkeypatch)
-        noted: list = []
-        monkeypatch.setattr(modelserver, "note_request",
-                            lambda url, model: noted.append(model))
         runcontext.note_interrupted()
         with pytest.raises(llmclient.RunInterruptedError):
             llmclient.from_environment(_LOCAL).ask("s", "u")
-        assert (calls, noted) == ([], [])
+        assert calls == []
 
     def test_a_hosted_apis_rate_limit_is_waited_out(self, curl, monkeypatch):
         calls = self._counted(monkeypatch)
@@ -767,30 +764,6 @@ def test_where_files_cannot_be_locked_a_process_keeps_its_own_slots(
         pass
 
 
-class TestALocalRequestIsNoted:
-    """Before a local model is asked, the server is looked at for whether this
-    run makes it load the model (`medialib/lib/modelserver.py`)."""
-
-    def _noted(self, monkeypatch, llm):
-        from medialib.lib import modelserver
-        seen = []
-        monkeypatch.setattr(modelserver, "note_request",
-                            lambda url, model: seen.append((url, model)))
-        monkeypatch.setattr(llmproviders, "_ask_openai",
-                            lambda *args, **kwargs: ("ok", 1))
-        llm.ask("s", "p")
-        return seen
-
-    def test_a_local_model_is_noted(self, monkeypatch):
-        llm = llmclient.Llm("openai", "http://127.0.0.1:8080/v1", "big")
-        assert self._noted(monkeypatch, llm) == [("http://127.0.0.1:8080/v1", "big")]
-
-    def test_a_hosted_one_is_not(self, monkeypatch):
-        llm = llmclient.Llm("openai", "https://api.example.com/v1", "big",
-                            local=False)
-        assert self._noted(monkeypatch, llm) == []
-
-
 @pytest.mark.parametrize("effort, sent", [
     ("", "medium"), ("none", "low"), ("minimal", "low"), ("low", "low"),
     ("high", "high")])
@@ -946,3 +919,32 @@ class TestAtOnce:
         assert llmclient.at_once(
             [[1], [2]], lambda b: seen.append(b[0]) or b[0], 1) == [1, 2]
         assert seen == [1, 2]
+
+
+class TestHarnessTimeout:
+    """A harness session that ran out of time is not started over."""
+
+    def _asked(self, monkeypatch, error: Exception) -> list:
+        calls: list = []
+
+        def session(*_a, **_k):
+            calls.append(1)
+            raise error
+
+        monkeypatch.setattr(llmclient.llmharness, "ask_counted", session)
+        monkeypatch.setattr(llmclient, "RETRY_WAIT_SECONDS", 0)
+        llm = _lanes_model(1, harness=llmclient.llmharness.Harness.OPENCODE,
+                           harness_model="p/m")
+        with pytest.raises(llmclient.LlmError, match="broke|within"):
+            llm.ask("S", "P")
+        return calls
+
+    def test_a_timed_out_session_is_asked_once(self, monkeypatch):
+        calls = self._asked(monkeypatch, llmclient.llmharness.HarnessTimeout(
+            "opencode did not answer within 900 seconds"))
+        assert len(calls) == 1
+
+    def test_another_failure_is_still_asked_again(self, monkeypatch):
+        calls = self._asked(monkeypatch,
+                            llmclient.llmharness.HarnessError("it broke"))
+        assert len(calls) == llmclient.retry_count() + 1

@@ -46,6 +46,8 @@ __all__ = [
     "settle_gpu_plan",
     "init_whisper_model",
     "detected_languages",
+    "WHISPERX_PYTHON",
+    "WHISPERX_GPU_THREADS",
     "WHISPERX_COMMAND",
     "ENGINE_VARIABLE",
     "ENGINES",
@@ -63,8 +65,13 @@ WHISPER_COMMAND = ("pipx", "run", helpers.path_of("whisper_transcribe.py"))
 # How WhisperX is started: through a helper that hands it the diarization
 # token from the settings - see the helper. It runs the same faster-whisper
 # models, aligns each word against the audio, and is what tells speakers
-# apart.
-WHISPERX_COMMAND = ("pipx", "run", helpers.path_of("whisperx_transcribe.py"))
+# apart. It is pinned to a Python WhisperX still installs on (see
+# WHISPERX_PYTHON); pipx fetches a standalone build of it where the host has
+# none.
+WHISPERX_PYTHON = "3.13"
+WHISPERX_COMMAND = ("pipx", "run", "--python", WHISPERX_PYTHON,
+                    "--fetch-missing-python",
+                    helpers.path_of("whisperx_transcribe.py"))
 
 # The setting that picks the engine a transcript WITHOUT speakers is made
 # with; a transcript with speakers is always WhisperX's.
@@ -74,12 +81,14 @@ ENGINES = ("whisper-ctranslate2", "whisperx")
 # The Hugging Face token pyannote's gated diarization model is fetched with.
 TOKEN_VARIABLE = "huggingFaceToken"
 
-# What a diarizing run adds to the card's bill, in MiB: WhisperX loads the
-# alignment and the diarization models one after the other, after the whisper
-# model is gone, so it is the larger of the two - with the room the plan keeps
-# besides - that a second run beside it would have to find. An estimate, not
-# a measurement like the table below: it errs on the side of one run fewer.
-DIARIZE_VRAM_MIB = 1500
+# The least a diarizing run holds on the card, in MiB, whatever its whisper
+# model: WhisperX frees the whisper model before it loads the alignment model,
+# and that before it loads the diarization model, so a run's peak is the
+# largest of the three phases, never their sum. Measured on an RTX 5090 as the
+# run's own process: alignment 1.8 GiB for English (wav2vec2 base) and 3.0 GiB
+# for a language with a large alignment model (Dutch), diarization 3.0 GiB -
+# rounded up for room. It outweighs only the smaller whisper models' runs.
+DIARIZE_VRAM_MIB = 3500
 
 # The most runs at once on a GPU. Two: on a card with room for a third it
 # measured 2% and left no headroom for the desktop, which is a poor trade for
@@ -92,6 +101,13 @@ WHISPER_JOBS = 2
 # and 16x and 4x at 16 and 32, the threads spinning instead of working. A CPU
 # is kept busy with more PROCESSES of this width, not with wider ones.
 WHISPER_CPU_THREADS = 4
+
+# The threads of a WhisperX run on the GPU at most. Its decoding is the card's,
+# but its word alignment and the clustering of its speakers run on the CPU,
+# and those do get faster with more threads: one diarized 3-hour track on a
+# 32-thread host took 304 s at 4 threads and 252 s at 16. A GPU plan has few
+# runs, so each is given its share of the cores up to this.
+WHISPERX_GPU_THREADS = 16
 
 # The models a CPU run uses: the English one and the multilingual one.
 CPU_MODEL = "base.en"
@@ -220,13 +236,14 @@ def whisper_works(device: str, compute_type: str, model: str,
 def job_vram_mib(settled: dict) -> int:
     """The GPU memory in MiB one transcription run of the settled plan needs:
     the model's weights and context, and its batch slots, on the dearer of the
-    two models the plan may use. 0 for a plan that is not on the GPU."""
+    two models the plan may use - or the plan's ``floorMib``, where that is
+    more. 0 for a plan that is not on the GPU."""
     if settled.get("device") != "cuda":
         return 0
     wanted = {settled.get("model"), settled.get("modelMulti")}
     slots = int(settled.get("batchSlots") or 0)
-    extra = int(settled.get("extraMib") or 0)
-    costs = [fixed + extra + slots * per_slot
+    floor = int(settled.get("floorMib") or 0)
+    costs = [max(fixed + slots * per_slot, floor)
              for candidate, multi, fixed, per_slot in WHISPER_GPU_MODELS
              if candidate in wanted or multi in wanted]
     return max(costs, default=0)
@@ -265,11 +282,14 @@ def on_the_cpu(settled: dict) -> dict:
             "batchSlots": cpu_batch_slots()}
 
 
-def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int) -> tuple:
+def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int,
+                    floor: int = 0) -> tuple:
     """How many runs at once, and how many batch slots each, this card affords.
 
     ``free_vram`` is nvidia-smi's free figure in MiB, ``fixed`` and
-    ``per_slot`` the model's two costs from :data:`WHISPER_GPU_MODELS`. Comes
+    ``per_slot`` the model's two costs from :data:`WHISPER_GPU_MODELS`, and
+    ``floor`` the least each run holds whatever its slots
+    (:data:`DIARIZE_VRAM_MIB` for a diarizing run). Comes
     back as ``(jobs, slots)``, and as ``(0, 0)`` for a card that cannot hold
     even the narrowest batched run - the caller's signal to try a smaller
     model.
@@ -295,11 +315,15 @@ def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int) -> tuple:
     most = batch_slots()
     worthwhile = max(most // 2, WHISPER_BATCH_MIN_SLOTS)
     for jobs in range(WHISPER_JOBS, 1, -1):
+        if usable // jobs < floor:
+            continue
         slots = (usable // jobs - fixed) // per_slot
         if slots >= most:
             return (jobs, most)
         if slots >= worthwhile:
             return (jobs, slots)
+    if usable < floor:
+        return (0, 0)
     slots = (usable - fixed) // per_slot
     if slots >= most:
         return (1, most)
@@ -322,33 +346,34 @@ def _narrowest_mib(row: tuple) -> int:
 
 
 def _room_on_the_card(log) -> None:
-    """Before whisper measures the card: the models this run - or the run
-    around it - made a local server load, unloaded
-    (:func:`modelserver.unload_noted`), and the memory they gave back waited
-    for - a model of the run's left on the card would send whisper to the
-    CPU. A model the run found loaded is left, and whisper makes do with
-    what remains."""
+    """Before whisper measures the card: the model servers this run - or the
+    run around it - started, stopped (:func:`modelserver.stop_started`), and
+    the memory they gave back waited for - a model of the run's left on the
+    card would send whisper to the CPU. A server the run found running is
+    left, and whisper makes do with what remains."""
     from medialib.lib import gputurn, modelserver
 
-    if modelserver.unload_noted(log, "so whisper has the GPU"):
+    if modelserver.stop_started(log, "so whisper has the GPU"):
         gputurn.wait_for_vram(_narrowest_mib(WHISPER_GPU_MODELS[0]),
                               UNLOAD_SETTLE_SECONDS)
 
 
 def init_whisper_model(cores: str, ram_root: str, log,
-                       extra_mib: int = 0) -> dict:
+                       floor_mib: int = 0) -> dict:
     """Settle the transcription device, compute type, models and plan.
 
     ``cores`` is the CPU core count whisper's thread count is capped against,
     ``ram_root`` the scratch the probe writes its silence into, ``log`` the
-    caller's log - a one-argument callable. ``extra_mib`` is what each run
-    needs on the card beyond the whisper model - :data:`DIARIZE_VRAM_MIB` for
-    a run that tells speakers apart. The settled values come back as a
+    caller's log - a one-argument callable. ``floor_mib`` is the least each
+    run holds on the card whatever its whisper model - :data:`DIARIZE_VRAM_MIB`
+    for a run that tells speakers apart. The settled values come back as a
     dict: ``device``, ``computeType``, ``model`` (the best overall),
     ``modelMulti`` (the best MULTILINGUAL one - English-only models cannot do
     detection or translation), ``threads``, ``jobs`` (how many runs the queue
     may have going), ``batchSlots`` (how wide each run decodes) and, on the
-    GPU with ``extra_mib`` given, ``extraMib``.
+    GPU, ``whisperxThreads`` (a WhisperX run's threads: its share of the cores,
+    at most :data:`WHISPERX_GPU_THREADS`) and, with ``floor_mib`` given,
+    ``floorMib``.
     """
     # whisper's thread count: the core count capped at WHISPER_CPU_THREADS. A
     # core count that cannot be parsed reads as 0.
@@ -382,9 +407,8 @@ def init_whisper_model(cores: str, ram_root: str, log,
         fits = False
         for row in WHISPER_GPU_MODELS:
             candidate, candidate_multi, fixed, per_slot = row
-            plan_jobs, plan_slots = settle_gpu_plan(free_vram,
-                                                    fixed + extra_mib,
-                                                    per_slot)
+            plan_jobs, plan_slots = settle_gpu_plan(free_vram, fixed,
+                                                    per_slot, floor_mib)
             if not plan_jobs:
                 continue
             fits = True
@@ -444,9 +468,13 @@ def init_whisper_model(cores: str, ram_root: str, log,
         "jobs": jobs,
         "batchSlots": slots,
     }
-    # Said only where it is owed: the CPU has no card to bill.
-    if extra_mib and device == "cuda":
-        settled["extraMib"] = extra_mib
+    # Said only where it is owed: the CPU has no card to bill, and its runs
+    # already fill the cores at their own width.
+    if device == "cuda":
+        settled["whisperxThreads"] = str(
+            max(min(count // jobs, WHISPERX_GPU_THREADS), 1))
+        if floor_mib:
+            settled["floorMib"] = floor_mib
     return settled
 
 
@@ -498,6 +526,14 @@ def diarize_token() -> str:
     return settings.value(TOKEN_VARIABLE).strip()
 
 
+def _whisperx_threads(plan: dict) -> str:
+    """A WhisperX run's threads: the plan's GPU share where the run is on the
+    GPU, the plan's CPU width otherwise."""
+    if plan.get("device") == "cuda" and plan.get("whisperxThreads"):
+        return str(plan["whisperxThreads"])
+    return str(plan["threads"])
+
+
 def command(inputs, output_dir: str, *, model: str, plan: dict,
             output_format: str, task: str = "", language: str = "",
             cued: bool = False, diarize: bool = False,
@@ -532,7 +568,7 @@ def command(inputs, output_dir: str, *, model: str, plan: dict,
         argv = [*WHISPERX_COMMAND, *head,
                 "--compute_type", plan["computeType"],
                 "--device", plan["device"],
-                "--threads", str(plan["threads"]),
+                "--threads", str(_whisperx_threads(plan)),
                 "--batch_size", str(max(slots, 1)), *prompt]
         if cued and task != "translate":
             argv += lines

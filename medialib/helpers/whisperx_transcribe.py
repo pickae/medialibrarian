@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.10,<3.14"
 # dependencies = ["whisperx"]
 # ///
 """WhisperX, run with the CUDA libraries its ctranslate2 was built against and
@@ -18,6 +18,10 @@ token whose account accepted the model's conditions. The token is read from
 the ``huggingFaceToken`` setting, which the caller's environment already
 carries, and handed on as ``HF_TOKEN`` - never on the command line, where a
 failed run's kept argv would print it into the error log.
+
+WhisperX supports no Python past 3.13: on a newer one pip falls back to an old
+release whose pinned ctranslate2 has no wheel, and the install fails. The
+caller therefore starts this helper with ``pipx run --python 3.13``.
 
 torch brings NVIDIA's cuBLAS wheel with it; it is loaded before ctranslate2
 asks for it by name, for the same reason whisper_transcribe.py loads it.

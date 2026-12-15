@@ -381,8 +381,11 @@ class Run:
             if not done.ok and self.cpu_retry and not safety.abort_requested():
                 cpu = whisper.on_the_cpu(self.model)
                 runlog.warn("whisper failed on the GPU, transcribing on the "
-                            "CPU instead (%s): %s"
-                            % (cpu["modelMulti"], relative))
+                            "CPU instead (%s%s): %s"
+                            % (cpu["modelMulti"],
+                               ", which tells the speakers apart slower "
+                               "than the audio plays" if self.diarize
+                               else "", relative))
                 done = attempt(cpu)
             if done.ok:
                 detections = self._detections(done)
@@ -603,6 +606,9 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     model = whisper.init_whisper_model(
         cores, ram_root, log, whisper.DIARIZE_VRAM_MIB if diarize else 0)
     jobs = jobs or model["jobs"]
+    if diarize and model.get("device") != "cuda":
+        runlog.warn("-d runs on the CPU: telling the speakers apart there "
+                    "takes longer than the audio plays")
 
     started = time.time()
 

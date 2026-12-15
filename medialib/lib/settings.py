@@ -226,6 +226,13 @@ SETTINGS: tuple[Setting, ...] = (
             "convert-audio takes the disk its input is on to read, in "
             "weighing whether cutting its long files into chunks pays",
             _CONVERT_AUDIO, tuning=True),
+    Setting("audioChunkMinSeconds", "The shortest chunk, in seconds of audio, "
+            "convert-audio cuts a long file into - fewer chunks than cores "
+            "once they would be shorter, none for a file too short for two; "
+            "0 sets no floor", _CONVERT_AUDIO, tuning=True),
+    Setting("audioChunkMinSavingSeconds", "How many seconds cutting long "
+            "files into chunks has to be expected to save convert-audio's "
+            "run before it cuts any", _CONVERT_AUDIO, tuning=True),
     Setting("musicRamBase", "ingest-music's scratch, ahead of `ramScratchBase`",
             ("ingest-music",), "`ramScratchBase`"),
     Setting("readLibraryRamBase", "read-library's scratch, ahead of `ramScratchBase`",
@@ -287,9 +294,11 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("commentaryDiarize", "Whether a commentary track's transcript "
             "tells its speakers apart, each line put down to the voice that "
             "says it - named where the `speaker-names` task can tell who it "
-            "is, `Speaker N` otherwise. Needs `huggingFaceToken`; a "
-            "transcript that cannot be made this way is made without "
-            "speakers: `on` or `off`",
+            "is, `Speaker N` otherwise - written as an `.ass` with each "
+            "name above the line, beside a plain `.srt` without them. Needs "
+            "`huggingFaceToken` and a GPU; "
+            "a transcript that cannot be made this way, or is made on the "
+            "CPU, is made without speakers: `on` or `off`",
             ("ingest-movies", "ingest-series"), "on"),
     Setting("speakerNamesLlm", "Whether the voices of a transcript that "
             "tells its speakers apart are named by a language model (the "
@@ -305,20 +314,21 @@ SETTINGS: tuple[Setting, ...] = (
             "`<upscaleHome>/models`", ("convert-video",), "`2xLiveActionV1_SPAN_490000.onnx`"),
     Setting("coverSearch", "Whether a cover nothing local supplied is looked for "
             "online - for a book always, for a converted track only when it is a "
-            "long or dated one among tracks that carry covers, and by find-covers "
-            "for every file it looks at: `on` or `off`",
+            "long or dated one among tracks that carry covers, by find-covers "
+            "for every file it looks at, and by read-library for an audiobook "
+            "whose cover is missing or unfit: `on` or `off`",
             ("concat-audio", "convert-and-concat", "convert-audio",
-             "find-covers"), "on"),
+             "find-covers", "read-library"), "on"),
     Setting("coverSearchTable", "The table of where that search looks, in what "
             "order, by its path", ("concat-audio", "convert-and-concat", "convert-audio",
-             "find-covers"),
+             "find-covers", "read-library"),
             "the shipped `medialib/config/coverproviders.tsv`"),
     Setting("sitePacesTable", "The table of how far apart each website is "
             "asked - the catalogues, the chapter and disc databases, the cover "
             "search, the feeds, the subtitle sources - by its path",
             ("concat-audio", "convert-and-concat", "convert-audio",
              "find-covers", "ingest-movies", "ingest-series",
-             "plex-letterboxd-sync", "ytdlp"),
+             "plex-letterboxd-sync", "read-library", "ytdlp"),
             "the shipped `medialib/config/sitepaces.tsv`"),
     Setting("contentKindLlm", "Whether a language model classifies a recording "
             "as podcast, audio drama, audiobook, music or classical music "
@@ -338,7 +348,7 @@ SETTINGS: tuple[Setting, ...] = (
             "`llmHarness` - and for a converted track a vision model "
             "(`cover-look`) must also accept the image: `on` or `off`",
             ("concat-audio", "convert-and-concat", "convert-audio",
-             "find-covers"), "on"),
+             "find-covers", "read-library"), "on"),
     Setting("findCoversEpisodeMinutes", "How long, in minutes, a file named "
             "like an album's track runs at most to be one: when the first and "
             "the last file of a folder both run longer, each is an episode, "
@@ -529,6 +539,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("ytdlp", "The yt-dlp a download runs with, instead of the one found: "
             "a command name on PATH or a path. `YTDLP` is accepted too",
             ("ytdlp",), "unset - the one found, printed at the start of the run"),
+    Setting("podcastRamDownloads", "Whether yt-dlp writes a feed's fragments, "
+            "separate streams and thumbnails in RAM and moves only the finished "
+            "episode to the output root: `on` or `off`. A feed is left on disk "
+            "anyway when there is no RAM filesystem, or when it has less room "
+            "than the download may need (1 GiB for audio, 8 GiB for video)",
+            ("ytdlp",), "on"),
     Setting("skipYtdlpUpgrade", "Set to 1 and a nightly yt-dlp is not brought up "
             "to date before the fetch. `SKIP_YTDLP_UPGRADE` is accepted too",
             ("ytdlp",),
@@ -711,7 +727,9 @@ SETTINGS: tuple[Setting, ...] = (
             "spends minutes before its first word; `llmItemSeconds` can cut it "
             "shorter", _AI_CHAPTERS),
     Setting("llmRetries", "How many times a request that got no usable answer "
-            "is sent again, waiting longer before each", _AI_CHAPTERS),
+            "is sent again, waiting longer before each; not one through an "
+            "agent harness that ran out of `llmRequestSeconds`",
+            _AI_CHAPTERS),
     Setting("llmMaxSearches", "How many web searches one request to Claude "
             "may make, where its task may search; each is paid for",
             _AI_CHAPTERS),

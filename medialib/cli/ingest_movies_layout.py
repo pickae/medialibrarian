@@ -41,8 +41,9 @@ def rename(name: str, fragments_file: str = "") -> str:
 
     The generic first pass is the shared cleaner; everything after it is this
     script's own - dots and underscores to spaces, an empty bracket pair dropped,
-    whitespace collapsed, and a trailing year put in parentheses - only one a
-    film can have: "The Movie 2099" keeps its number as part of the title.
+    whitespace collapsed, and a trailing year put in parentheses with any dash
+    before it dropped - only one a film can have: "The Movie 2099" keeps its
+    number as part of the title.
     """
     # Separate any directory part so the cleaner only sees the actual name, then
     # recombine, so the movie-specific rules below act on a full path.
@@ -78,7 +79,10 @@ def rename(name: str, fragments_file: str = "") -> str:
 
     trailing = name[-4:]
     if _YEAR.search(trailing) and releaseyear.plausible(trailing):
-        name = name[:-4] + "(" + trailing + ")"
+        # A dash that only separated the year from the title ("Title-2004")
+        # gives way to the space the parentheses are set off by.
+        head = re.sub(r"\s*-\s*$", " ", name[:-4])
+        name = head + "(" + trailing + ")"
     return name + " " + tags if tags else name
 
 
@@ -132,7 +136,8 @@ def _remove_empty_below(root: str) -> None:
 
 def movies_into_subfolders(root: str) -> None:
     """``moviesIntoSubfolders``: a movie that arrived as a loose file gets a
-    folder of its own, which is the layout Plex wants.
+    folder of its own, which is the layout Plex wants, and its sidecars
+    (:func:`plexnames.sidecar_names`) go into it with it.
 
     Named for the FILM and not for the file: a file says which cut it is and
     which of a split film's halves it is, and a folder holds every cut and both
@@ -162,6 +167,11 @@ def movies_into_subfolders(root: str) -> None:
         except OSError:
             continue
         phaselog.worked()
+        for other in plexnames.sidecar_names(
+                sorted(rules._names_in(root)), name):
+            if os.path.isfile(os.path.join(root, other)):
+                safety.safe_rename(os.path.join(root, other),
+                                   os.path.join(folder, other))
 
 
 def rename_folders(root: str, fragments_file: str, skips) -> int:

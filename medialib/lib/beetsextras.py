@@ -9,6 +9,12 @@ the import is done.
 
 The reports only read. They change no file and no tag.
 
+Two things are also read off what beets prints. Before the import, which of
+the config's plugins beets cannot load: beets runs on without one, so a plugin
+whose Python module is missing is otherwise lost without a word. And after an
+import that stops, the reason it gives - a MusicBrainz that does not answer
+ends the import with an "Error:" line and tags nothing after it.
+
 Discogs needs a token. Without one, beets stops the import to ask for a
 Discogs login, which a quiet run cannot answer. So the shipped configs leave
 the plugin out, and a run with the ``discogsToken`` setting runs with a copy of
@@ -16,13 +22,15 @@ its config that adds it.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 __all__ = ["DISCOGS_VARIABLE", "Reports", "with_discogs", "write_run_config",
-           "report_argvs", "run_reports"]
+           "report_argvs", "run_reports", "plugins_not_loaded",
+           "unloadable_plugins", "import_failure"]
 
 # The setting holding the Discogs user token.
 DISCOGS_VARIABLE = "discogsToken"
@@ -147,3 +155,55 @@ def run_reports(beet: Sequence[str], library_dir: str, since: str,
             for line in found:
                 log("    " + line)
     return Reports(**counts)
+
+
+_NOT_LOADED = re.compile(r"^\*\* error loading plugin (\S+)")
+_NO_MODULE = re.compile(r"^ModuleNotFoundError: No module named '([^']+)'")
+
+
+def plugins_not_loaded(output: str) -> list[tuple[str, str]]:
+    """``(plugin, module)`` for each plugin beets says it could not load, in
+    the order it said so: the Python module whose absence stopped it, or ""
+    when the reason is something else. beets says each one twice."""
+    found: dict[str, str] = {}
+    plugin = None
+    for line in output.splitlines():
+        start = _NOT_LOADED.match(line)
+        if start:
+            plugin = start.group(1)
+            found.setdefault(plugin, "")
+            continue
+        missing = _NO_MODULE.match(line)
+        if missing and plugin and not found[plugin]:
+            found[plugin] = missing.group(1).split(".")[0]
+    return list(found.items())
+
+
+def _capture_all(directory: str, argv: Sequence[str]) -> tuple[int, str]:
+    try:
+        done = subprocess.run(list(argv), cwd=directory, capture_output=True,
+                              text=True, errors="replace",
+                              stdin=subprocess.DEVNULL)
+    except OSError:
+        return 127, ""
+    return done.returncode, done.stdout + done.stderr
+
+
+def unloadable_plugins(beet: Sequence[str], directory: str, *,
+                       capture: Capture = _capture_all
+                       ) -> list[tuple[str, str]]:
+    """The plugins <beet> - the command and its config options - cannot load,
+    as :func:`plugins_not_loaded` gives them. ``beet version`` loads every
+    plugin and touches nothing else."""
+    _status, output = capture(directory, [*beet, "version"])
+    return plugins_not_loaded(output)
+
+
+def import_failure(output: str) -> str:
+    """The reason an import that stopped gives: its last "Error:" line,
+    without the prefix, or "" when it gave none."""
+    reason = ""
+    for line in output.splitlines():
+        if line.startswith("Error:"):
+            reason = line[len("Error:"):].strip()
+    return reason

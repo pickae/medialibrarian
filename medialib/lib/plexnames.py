@@ -200,6 +200,23 @@ def video_stem(name: str) -> str:
     return name.rpartition(".")[0] if is_video_name(name) else name
 
 
+def sidecar_names(names, video: str) -> list[str]:
+    """The sidecars among ``names`` that go with the video named ``video``:
+    what is not a video and is named ``<its stem>.…`` - its subtitles and
+    transcripts - or ``<its stem> <track>…``, a transcript an older run
+    named. They go where it goes."""
+    stem = video_stem(video)
+    found = []
+    for name in names:
+        if name == video or is_video_name(name) or not name.startswith(stem):
+            continue
+        rest = name[len(stem):]
+        if rest.startswith(".") or (rest.startswith(LEGACY_COMMENTARY_SEPARATOR)
+                                    and rest[1:2].isdigit()):
+            found.append(name)
+    return found
+
+
 def old_name_for(movie: str) -> str:
     """The name the improve remux keeps ``movie``'s original under: " - old"
     after its stem, its own extension after that."""
