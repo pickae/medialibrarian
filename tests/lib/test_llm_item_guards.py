@@ -122,6 +122,30 @@ class TestYtdlpAdReads:
         assert ytdlp_library._ad_checked_set(str(tmp_path)) == {str(second)}
 
 
+    @pytest.mark.parametrize("profile", ["siteVideo", "youtubeVideo"])
+    def test_only_the_episode_sponsorblock_failed_on_is_checked(
+            self, monkeypatch, tmp_path, profile):
+        manifests, status = tmp_path / "manifests", tmp_path / "status"
+        manifests.mkdir()
+        status.mkdir()
+        done, failed = tmp_path / "done.mkv", tmp_path / "failed.mkv"
+        for path in (done, failed):
+            path.write_text("")
+        (status / "1.profile").write_text(profile + "\n")
+        ytdlp_library.podcastfeeds.report_episodes(
+            "".join("__sponsorblock__%d%s\n__episode__%s\n" % (ran, path, path)
+                    for ran, path in ((1, done), (0, failed))),
+            str(tmp_path / "counter"), str(manifests / "feed1"), "Some Show")
+        asked: list = []
+        monkeypatch.setattr(ytdlp_library.aipodcastads, "enabled", lambda: True)
+        monkeypatch.setattr(ytdlp_library.aipodcastads, "process_episode",
+                            lambda path, *_a, **_k: asked.append(path))
+        ytdlp_library._process_non_ingested_ad_reads(types.SimpleNamespace(
+            status_dir=str(status), manifest_dir=str(manifests),
+            native_manifest_dir=str(manifests), staging_for_profile={}))
+        assert asked == [str(failed)]
+
+
 class TestHoldingForARun:
     def test_without_a_model_nothing_is_held_or_made(self, tmp_path):
         slots = tmp_path / "slots"

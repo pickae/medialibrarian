@@ -76,6 +76,11 @@ def test_profile_eligibility():
     assert aipodcastads.eligible_profile("siteVideo")
     assert not aipodcastads.eligible_profile("youtubeAudio")
     assert not aipodcastads.eligible_profile("youtubeVideo")
+    for profile in ("youtubeAudio", "siteVideo"):
+        assert aipodcastads.needs_check(profile, False)
+        assert not aipodcastads.needs_check(profile, True)
+    assert aipodcastads.needs_check("siteVideo", None)
+    assert not aipodcastads.needs_check("youtubeAudio", None)
 
 
 def test_switches_default_and_overrides(monkeypatch):
