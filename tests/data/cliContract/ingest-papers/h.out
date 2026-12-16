@@ -12,6 +12,11 @@ Options:
     -c, --collection <name>
           File the papers added into this collection, made where
           there is none. Default: the zoteroCollection setting.
+    -d, --discover <n>
+          Before ingesting, download into <inputDir> up to <n>
+          open-access papers closest to the library's citation graph
+          (or to -c's collection, where it exists): prerequisites
+          cited by many of its papers and follow-ups citing them.
     -a, --all
           Take every PDF in the folder for a paper. By default one
           that reads like no paper - an invoice, a letter - is not
