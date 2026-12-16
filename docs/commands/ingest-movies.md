@@ -508,8 +508,17 @@ ready, and one that fails or reads nothing hands the subtitle to the next:
 | 4 | `paddle` on the CPU, the GPU hidden from it | a hundred-odd, at about a second a line | `paddleocr` |
 
 `paddleocr` installs with `pipx install --python python3.12 paddleocr`, then
-`pipx inject paddleocr "paddlepaddle<3.3"` (3.3 fails on the CPU), or a CUDA
-build of paddlepaddle for the GPU. A GPU too full for paddle after all is one
+`pipx inject paddleocr "paddlepaddle<3.3"` (3.3 fails on the CPU). For the
+GPU, a CUDA build takes its place - here for CUDA 12.9, about 8 GB installed:
+
+```bash
+pipx runpip paddleocr uninstall -y paddlepaddle
+pipx runpip paddleocr install "paddlepaddle-gpu==3.2.2" \
+  --index-url https://www.paddlepaddle.org.cn/packages/stable/cu129/ \
+  --extra-index-url https://pypi.org/simple
+```
+
+A GPU too full for paddle after all is one
 more failure the next engine answers, so the run never stops over it. A
 language tesseract has no data for is said once. `subtitleOcrEngines` names
 other engines or another order.

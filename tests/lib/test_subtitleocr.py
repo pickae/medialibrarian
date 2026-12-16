@@ -22,6 +22,7 @@ from medialib.lib import (
     llmproviders,
     llmroster,
     llmtraits,
+    ocrengines,
     runcontext,
     subtitleocr,
     subtitletracks,
@@ -69,8 +70,8 @@ def bin_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(path))
     monkeypatch.delenv("subtitleOcrEngines", raising=False)
     monkeypatch.setattr(subtitleocr, "_said", set())
-    monkeypatch.setattr(subtitleocr, "_tesseract_languages", None)
-    monkeypatch.setattr(subtitleocr, "paddle_on_gpu", lambda: False)
+    monkeypatch.setattr(ocrengines, "_tesseract_languages", None)
+    monkeypatch.setattr(ocrengines, "paddle_on_gpu", lambda: False)
     monkeypatch.setattr(llmclient, "_servers", {})
     llmroster.forget()
     llmtraits.forget()
@@ -150,7 +151,7 @@ class TestTheEngines:
         llmroster.forget()
         llmtraits.forget()
         monkeypatch.setattr(llmtraits, "_server_json", lambda *a, **k: None)
-        monkeypatch.setattr(subtitleocr, "paddle_on_gpu",
+        monkeypatch.setattr(ocrengines, "paddle_on_gpu",
                             lambda: self.gpu[0])
 
     def test_without_a_gpu_tesseract_then_paddle_on_the_cpu(self):
@@ -204,19 +205,19 @@ class TestTheEngines:
 @pytest.mark.pure
 class TestTheGpu:
     def test_paddle_goes_there_with_cuda_and_room(self, monkeypatch):
-        monkeypatch.setattr(subtitleocr, "_paddle_has_cuda", lambda: True)
-        monkeypatch.setattr(subtitleocr.modelserver, "free_vram", lambda: 3000)
-        assert subtitleocr.paddle_on_gpu()
+        monkeypatch.setattr(ocrengines, "paddle_has_cuda", lambda: True)
+        monkeypatch.setattr(ocrengines.modelserver, "free_vram", lambda: 3000)
+        assert ocrengines.paddle_on_gpu()
 
     def test_not_on_a_card_another_program_fills(self, monkeypatch):
-        monkeypatch.setattr(subtitleocr, "_paddle_has_cuda", lambda: True)
-        monkeypatch.setattr(subtitleocr.modelserver, "free_vram", lambda: 1500)
-        assert not subtitleocr.paddle_on_gpu()
+        monkeypatch.setattr(ocrengines, "paddle_has_cuda", lambda: True)
+        monkeypatch.setattr(ocrengines.modelserver, "free_vram", lambda: 1500)
+        assert not ocrengines.paddle_on_gpu()
 
     def test_nor_without_cuda(self, monkeypatch):
-        monkeypatch.setattr(subtitleocr, "_paddle_has_cuda", lambda: False)
-        monkeypatch.setattr(subtitleocr.modelserver, "free_vram", lambda: 30000)
-        assert not subtitleocr.paddle_on_gpu()
+        monkeypatch.setattr(ocrengines, "paddle_has_cuda", lambda: False)
+        monkeypatch.setattr(ocrengines.modelserver, "free_vram", lambda: 30000)
+        assert not ocrengines.paddle_on_gpu()
 
 
 @pytest.mark.stubbed
@@ -248,18 +249,18 @@ class TestReading:
         def card_turn(job, need, log):
             turns.append((job, need))
             yield
-        monkeypatch.setattr(subtitleocr.modelserver, "card_turn", card_turn)
-        monkeypatch.setattr(subtitleocr, "paddle_on_gpu", lambda: True)
+        monkeypatch.setattr(ocrengines.modelserver, "card_turn", card_turn)
+        monkeypatch.setattr(ocrengines, "paddle_on_gpu", lambda: True)
         _engines(bin_dir, tesseract="fail", paddle="ok")
         engine, _srt, _logs = _read(bin_dir, tmp_path)
         assert engine == "paddle"
-        assert turns == [(gpu.OCR, subtitleocr.PADDLE_GPU_MIB)]
+        assert turns == [(gpu.OCR, ocrengines.PADDLE_GPU_MIB)]
 
     def test_a_gpu_too_full_after_all_is_one_more_failure(
             self, bin_dir, tmp_path, monkeypatch):
         """paddle on the GPU fails, tesseract has no French, and paddle on
         the CPU reads it."""
-        monkeypatch.setattr(subtitleocr, "paddle_on_gpu", lambda: True)
+        monkeypatch.setattr(ocrengines, "paddle_on_gpu", lambda: True)
         _engines(bin_dir, tesseract_languages=("eng",), paddle="fail")
         (bin_dir / "seconv").write_text(_SECONV.replace(
             'case "$(cat', '[ "${CUDA_VISIBLE_DEVICES-x}" = "" ] && engine=paddlecpu\ncase "$(cat'))
@@ -283,7 +284,7 @@ class TestReading:
                                                    monkeypatch):
         """A GPU too full for paddle is a failed paddle, and the CPU's
         tesseract reads the subtitle instead."""
-        monkeypatch.setattr(subtitleocr, "paddle_on_gpu", lambda: True)
+        monkeypatch.setattr(ocrengines, "paddle_on_gpu", lambda: True)
         _engines(bin_dir, paddle="fail", tesseract="ok")
         engine, srt, _logs = _read(bin_dir, tmp_path)
         assert engine == "tesseract"
@@ -716,7 +717,7 @@ class TestVisionRosterAndFallback:
         llmtraits.forget()
         monkeypatch.setattr(llmtraits, "_server_json", lambda *a, **k: None)
         monkeypatch.setattr(subtitleocr, "_said", set())
-        monkeypatch.setattr(subtitleocr, "paddle_on_gpu", lambda: False)
+        monkeypatch.setattr(ocrengines, "paddle_on_gpu", lambda: False)
 
     def _make_lines(self, tmp_path):
         lines = []

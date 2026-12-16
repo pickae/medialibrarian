@@ -700,21 +700,23 @@ class TestReferenceListAndNewPhases:
 
     def test_ocr_phase_replaces_raw_scan_and_keeps_annotated(self, world,
                                                              monkeypatch):
-        monkeypatch.setattr(ingest_papers.tooldeps, "tool_present",
-                            lambda name: name == "ocrmypdf")
+        titles = []
 
-        def fake_ocr(_src, dest):
+        def fake_ocr(_src, dest, title):
+            titles.append(title)
             with open(dest, "wb") as handle:
                 handle.write(b"%PDF-1.7\nocr\n")
-            return True
+            return "tesseract"
 
-        monkeypatch.setattr(paperpdf, "ocr_pdf", fake_ocr)
+        monkeypatch.setattr(ingest_papers.pdfocr, "missing_tools", list)
+        monkeypatch.setattr(ingest_papers.pdfocr, "add_text_layer", fake_ocr)
         _item_with_pdf(world, world.holds(b"raw", kind=Kind.SCAN,
                                           version=1))
         world.phase("ocr")
         item, = world.items()
         assert len(item.pdfs) == 1
         assert item.pdfs[0].filename == "old.pdf"
+        assert titles == [item.title]
 
     def test_retracted_phase_tags_and_reports(self, world):
         world.zotero.add("AAAA2222", "journalArticle", title=TITLE,

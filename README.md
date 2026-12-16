@@ -130,7 +130,7 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
 - Per-tool external dependencies (see each command's `-h` output). Across the set:
   `ffmpeg`, `mkvtoolnix`, `dovi_tool`, `hdr10plus_tool`, `mediainfo`, `ImageMagick`, `rsync`,
   `yt-dlp`, `fdupes`, `unrar`/`unzip`/`7z`/`tar`/`zstd`, `zip`, poppler-utils (`pdftoppm`,
-  `pdfinfo`, `pdfimages`, `pdftotext`),
+  `pdfinfo`, `pdfimages`, `pdffonts`, `pdftotext`), `qpdf`,
   `whisper-ctranslate2`, `ffsubsync`, `tree`, `beets`, Calibre's `ebook-convert`,
   Ghostscript (`gs`), `duckdb`, [subcleaner](https://github.com/KBlixt/subcleaner),
   Subtitle Edit's [`seconv`](https://github.com/SubtitleEdit/subtitleedit/releases),
@@ -148,7 +148,9 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
   a disc to rip (an `.iso`, or a `VIDEO_TS` or `BDMV` folder); MakeMKV is not in any distribution (see
   [`ingest-movies`](docs/commands/ingest-movies.md#disc-images)).
 - `ingest-papers` needs a Zotero library on this machine, and `tesseract` only
-  to read scans without text.
+  to read scans without text; `-O ocr` also needs `qpdf`, and reads better with
+  a vision model or `paddleocr` (see
+  [`ingest-papers`](docs/commands/ingest-papers.md#searchable-scans--o-ocr)).
 - `convert-audio -o xheaac` additionally needs
   [exhale](https://gitlab.com/ecodis/exhale), which ffmpeg cannot stand in for:
   it decodes the codec but does not encode it. No distribution packages exhale,

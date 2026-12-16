@@ -44,7 +44,9 @@ Several commands ask a language model for something:
   advertising.
 - **`ingest-papers`**:
   - the title and authors read off a page that OCR or the rules got wrong;
-  - which paper a PDF is, where no catalogue knew it.
+  - which paper a PDF is, where no catalogue knew it;
+  - the text of scanned PDFs, for a searchable text layer, with their headings
+    and a description of their figures (`-O ocr`).
 - **`convert-comics`**:
   - whether a small comic page is worth keeping;
   - where a long comic's books or chapters start and what they are called.
@@ -265,6 +267,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `cover-look` (picking among web results or unnamed folder images) | vision | - | light |
 | `contents-search` | web | reasoning | balanced |
 | `subtitle-ocr` | vision | local, cheap | light |
+| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`) | vision | local, cheap | light |
+| `pdf-structure` (its headings and figures) | vision | local, cheap | light |
 | `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light |
 | `music-search` | web | reasoning | balanced |
 | `podcast-ads` | - | reasoning | balanced |
@@ -306,7 +310,7 @@ A task's models, best first:
 
 1. those without what it **needs** are left out, and those whose `context`
    you gave is smaller than the task's window: 16,000 tokens, or 4,096 for
-   `subtitle-ocr`, whose requests are small. A window you did not give is
+   `subtitle-ocr` and `pdf-ocr`, whose requests are small. A window you did not give is
    found out from the server and not held against a model;
 2. those with more of what it **prefers** come first;
 3. then its **lean**: `light` takes the cheapest, fastest, smallest first;
@@ -320,7 +324,7 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
+| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection` |
 | medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
@@ -373,6 +377,8 @@ items share what the model has to work out first. Each has a
 | `cover-search` | the episodes of one series (`find-covers -A`) | `coverSearchBatch` | 20 |
 | `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | `findGapsBatch` | 25 |
 | `subtitle-ocr` | a subtitle's line pictures | `subtitleOcrBatch` | 16 |
+| `pdf-ocr` | the printed lines of a scanned PDF's pages | `pdfOcrBatch` | 32 |
+| `pdf-structure` | the lines of a scanned PDF that could be headings | `pdfStructureBatch` | 60 |
 | `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
@@ -467,6 +473,8 @@ Every task:
 | `subtitle-ads` | yes | yes, items shared out | no | no |
 | `bonus-category` | yes | yes, items shared out | no | no |
 | `subtitle-ocr` | yes | yes, full batches | no | no |
+| `pdf-ocr` | yes | yes, full batches of several pages | no | no |
+| `pdf-structure` | headings yes, a figure a request | yes | no | no |
 | `book-image-check` | yes | no: vision | no | `ingest-books` |
 | `comic-page-check` | yes | no: vision | no | `convert-comics` |
 | `fragment-classify` | one request of up to 200 fragments | no | yes | no |
@@ -496,8 +504,8 @@ Every task:
 Why some do not send parallel requests:
 
 - **`book-image-check`, `comic-page-check`**: whole pictures fill a vision
-  model's budget before its window. `subtitle-ocr`'s pictures are single
-  lines, so it does.
+  model's budget before its window. `subtitle-ocr`'s and `pdf-ocr`'s
+  pictures are single lines, so they do.
 - **`cover-search`, `gaps-check`, `letterboxd-match`**: through a harness,
   their subagents use the lanes.
 - **`track-role`, `commentary-judge`** in `ingest-movies`: asked one film
@@ -523,7 +531,7 @@ medialib side knows about the agent's requests:
   where it is offered. vLLM shares one cache across requests already.
 - **The model and the other GPU work take turns.** Whisper, the av1gpu image
   encoder (`convert-images`, `convert-comics`), NVENC and the upscaler
-  (`convert-video`), paddle OCR of picture subtitles and book narration
+  (`convert-video`), paddle OCR of picture subtitles and scanned PDFs, and book narration
   (`read-library`) each take the card in turn with the model
   ([`gpu`](../medialib/lib/gpu.py)), across every medialib command running
   on the machine. Work that fits in what the model leaves free runs beside it

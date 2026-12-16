@@ -131,12 +131,83 @@ given.
 | `names` | names every PDF after its record; an item with several PDFs is left alone |
 | `folders` | files unfiled items (items in no collection) into the existing collection(s) they naturally fit into, from the folder structure and what is already in them; needs `-A` (`paper-collection`), skipped by `-O all` without `-A` |
 | `pdfs` | downloads open-access PDFs (arXiv, OpenAlex, Unpaywall) for items that have none |
-| `ocr` | runs `ocrmypdf` on scanned PDFs without a text layer and replaces them (keeping annotated scans beside the new file) |
+| `ocr` | puts a [searchable text layer](#searchable-scans--o-ocr) into scanned PDFs without one and replaces them (keeping annotated scans beside the new file) |
 | `retracted` | checks items with identifiers for retractions and tags retracted items `retracted` |
 | `tags` | adds subject tags from OpenAlex and Crossref as automatic Zotero tags |
 
 A document that cites a merged item keeps working: the item that stays records
 which one it replaced, as Zotero's own merge does.
+
+### Searchable scans (`-O ocr`)
+
+A scan gets its text laid over its pages unseen, each word where it is
+printed, so it can be searched, selected and copied from. Pages scanned
+sideways or upside down are turned (this needs tesseract's `osd` data). Pages
+that have text already are left alone, and so is a PDF with a digital
+signature, which any change would break.
+
+Each engine is tried where it is ready, and one that fails or reads nothing
+hands the PDF to the next:
+
+| Order | Engine | Needs |
+| --- | --- | --- |
+| 1 | `vision`: tesseract finds the lines, a vision model reads them | `-A`, a vision model in the [model roster](../models.md) for the `pdf-ocr` task (local and cheap preferred, light lean), and `tesseract` |
+| 2 | `paddle` (PP-OCR) on the GPU | `paddleocr` with a CUDA build of paddle, and 2 GiB free on the card |
+| 3 | `tesseract` on the CPU | `tesseract`, with data for the languages: `apt install tesseract-ocr-deu` for German |
+| 4 | `paddle` on the CPU, the GPU hidden from it | `paddleocr` |
+
+A line the model gives no answer for, or an answer nothing like what tesseract
+is sure of, keeps tesseract's text. `pdfOcrEngines` names other engines or
+another order, `pdfOcrLanguages` the languages tesseract looks for. All of them
+need `qpdf` 11 or newer and poppler-utils; the phase is skipped without them,
+and without both `tesseract` and `paddleocr`.
+[`ingest-movies`](ingest-movies.md) says how to install `paddleocr`.
+
+Measured on a 16-page, 400 dpi German newsletter in two columns, with an RTX
+5090; the letters wrong are of three pages transcribed by hand, in the finished
+PDF, upper and lower case counted as the same:
+
+| Engine | 16 pages | Letters wrong |
+| --- | --- | --- |
+| `vision`, a 35B-A3B model | 36 s with the server's start, 15 s of it reading | 0.3-0.4% |
+| `paddle` on the GPU | 60 s | 0.4-0.6% |
+| `paddle` on the CPU | about 20 s a page | as on the GPU |
+| `tesseract` | 21 s | 1.1% |
+
+One document says little about others: where paddle reads yours better, put it
+first with `pdfOcrEngines=paddle,vision,tesseract`.
+
+The copy also gets what a digital PDF has. `pdfOcrExtras` names the ones
+wanted, or `none`:
+
+| Extra | What it does |
+| --- | --- |
+| `bookmarks` | an outline of the headings, for the reader's side panel |
+| `links` | a printed table of contents, DOIs, web and mail addresses can be clicked |
+| `pagenumbers` | the reader shows the printed page numbers, so "go to page 117" finds it |
+| `tags` | headings, paragraphs and figures are marked for screen readers, and running heads as decoration |
+| `archive` | the PDF says it keeps to PDF/A-2b and PDF/UA-1, only where [`verapdf`](https://verapdf.org) is installed and confirms both; a publisher's cover page without its fonts is enough to fail |
+
+Under `-A` the model also picks the headings and describes the figures (the
+`pdf-structure` task). Without it, numbered, usual ("Abstract", "References")
+and large-print headings are found by rule. veraPDF checks what a machine can;
+whether the reading order and the descriptions make sense, it cannot.
+
+`pdfOcrPictures` says how the page images are stored. Sizes are of the same 16
+pages, 18.0 MB before:
+
+| Value | What happens to a page image | 16 pages | Needs |
+| --- | --- | --- | --- |
+| `keep` | nothing | 18.0 MB | |
+| `lossless` | every pixel the same: JBIG2 for black and white, JPEGs packed closer | 15.8 MB | `jbig2`, `jpegtran` |
+| `jpeg2000` (default) | greys and colours as JPEG 2000, the same to the eye at reading size; black and white as `lossless` | 10.1 MB | `opj_compress` as well |
+| `layers` | print as sharp JBIG2 over a background at a third of the resolution; photographs, and print on them, are blurred | 2.1 MB | `jbig2`, ImageMagick |
+
+Most scanned papers are black and white, so they keep every pixel by default
+too; 58 of them took a third less space that way (95 to 65 MB). An image that
+would not get smaller, or whose tool is missing, stays as it is; without
+`opj_compress`, `jpeg2000` does what `lossless` does.
+JBIG2 is used without its symbol mode, which can swap one digit for another.
 
 ## How it reaches Zotero
 
@@ -166,6 +237,8 @@ time Zotero syncs.
 | `zoteroUrl`, `zoteroApiKey` | the running Zotero's address, and a key to change it with |
 | `zoteroCollection` | the collection new papers go into (`-c` for one run) |
 | `paperFileName`, `paperTitleLength` | [how a PDF is named](#names-and-dates) |
+| `pdfOcrEngines`, `pdfOcrLanguages` | [what reads a scan](#searchable-scans--o-ocr), and in which languages |
+| `pdfOcrExtras`, `pdfOcrPictures` | [what else a scan gets](#searchable-scans--o-ocr), and how its page images are stored |
 | `sitePacesTable` | a table of your own for how far apart each catalogue is asked |
 | `paperLookup` | `off`: nothing is looked up online |
 | `paperContactEmail` | an address sent with the lookups; unset, none is sent |

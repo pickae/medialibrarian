@@ -37,10 +37,11 @@ Options:
           come out since), dates (one format), duplicates (merge
           them), names (the PDFs' file names), folders (file
           unfiled items into collections; needs -A), pdfs (download
-          missing open-access PDFs), ocr (embed searchable text in
-          scanned PDFs with ocrmypdf), retracted (check for
-          retractions and tag them) and tags (add catalogue subject
-          tags). A dry run unless -w is given.
+          missing open-access PDFs), ocr (embed searchable text,
+          bookmarks and links in scanned PDFs, read by a vision
+          model with -A), retracted (check for retractions and
+          tag them) and tags (add catalogue subject tags). A dry
+          run unless -w is given.
     -w, --write
           With -O: carry out what the dry run only prints.
     -A, --ai

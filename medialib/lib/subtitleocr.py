@@ -13,7 +13,8 @@ in one pass: seconv handed the film itself holds the whole of it in memory.
 A film may carry its subtitles in any language, so an engine that reads them
 all is preferred wherever the machine can run it at speed. Unless the
 ``subtitleOcrEngines`` setting names the engines and their order, they are
-tried, each where it is ready and the next one where it fails:
+tried, each where it is ready and the next one where it fails
+(:mod:`medialib.lib.ocrengines`):
 
 1. ``vision``, a vision model from the roster's ``subtitle-ocr`` task
    (:mod:`medialib.lib.llmroster`) - any language. Each model in the ladder
@@ -25,8 +26,8 @@ tried, each where it is ready and the next one where it fails:
    :func:`group_size`) and
    held to the model's ``jobs`` concurrency;
 2. ``paddle`` (PP-OCR, a hundred-odd languages) on the GPU, where its install
-   has CUDA and the card has :data:`PADDLE_GPU_MIB` free - asked afresh for
-   each subtitle, since another program may hold the card;
+   has CUDA and the card has room - asked afresh for each subtitle, since
+   another program may hold the card;
 3. ``tesseract`` on the CPU, fast and good, but only in the languages it has
    data installed for;
 4. ``paddle`` on the CPU, with the GPU hidden from it: any language, but about
@@ -46,7 +47,6 @@ It is optional: without seconv a film keeps its picture subtitles as they are.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -62,20 +62,18 @@ from medialib.lib import (
     llmclient,
     llmroster,
     modelmeter,
-    modelserver,
+    ocrengines,
     pendingedits,
     subtitletracks,
     toolcapture,
     tooldeps,
 )
 
-__all__ = ["TOOL", "ENGINES", "Usage", "available", "engines",
+__all__ = ["TOOL", "Usage", "available", "engines",
            "extract", "group_size", "recognise"]
 
 TOOL = "seconv"
-
-# Every engine this step knows: ``vision`` is asked here, the rest by seconv.
-ENGINES = ("vision", "paddle", "tesseract")
+ENGINES_VARIABLE = "subtitleOcrEngines"
 
 # How a subtitle's pictures are batched into vision requests: the
 # subtitle-ocr task's batching (:data:`medialib.lib.llmroster.SUBTITLE_OCR`),
@@ -118,10 +116,6 @@ _VISION_GROUP_PROMPT = ("These {count} images are consecutive subtitles from "
                         "one per image, in order, and nothing else; an image "
                         "that holds no text is an empty string.")
 
-# The free VRAM, in MiB, paddle is tried on the GPU with: its detection and
-# recognition models take about 1.5 GiB between them.
-PADDLE_GPU_MIB = 2048
-
 # What an engine needs beside seconv: the program seconv starts for it.
 _ENGINE_TOOL = {"paddle": "paddleocr", "tesseract": "tesseract"}
 
@@ -131,10 +125,6 @@ _ENGINE_TOOL = {"paddle": "paddleocr", "tesseract": "tesseract"}
 _EXTRACTED = {"s_hdmv/pgs": ".sup", "s_vobsub": ".sub"}
 _READ_FROM = {".sup": ".sup", ".sub": ".idx"}
 
-# The languages tesseract has data for, and whether paddle's install has CUDA,
-# asked once a run.
-_tesseract_languages: set | None = None
-_paddle_cuda: bool | None = None
 # The engines already said to be unusable, so a run says it once each.
 _said: set = set()
 
@@ -183,54 +173,9 @@ def available() -> bool:
 
 
 def engines(environ=None) -> tuple:
-    """The engines to try, in order, as (engine, device): device is "cpu"
-    for an engine to keep off the GPU, "" for one left to choose.
-
-    The ``subtitleOcrEngines`` setting's names, the ones this step knows, in
-    its order; or, without it, the order the module says. ``vision`` only
-    where the roster has a model for :data:`llmroster.SUBTITLE_OCR`."""
-    environ = os.environ if environ is None else environ
-    has_vision = bool(llmroster.optional(llmroster.SUBTITLE_OCR, environ)[0])
-    named = (environ.get("subtitleOcrEngines") or "").replace(",", " ").split()
-    if named:
-        chosen = [enums.shell_lower(name) for name in named]
-        return tuple((name, "") for name in dict.fromkeys(chosen)
-                     if name in ENGINES and (name != "vision" or has_vision))
-    order = [("vision", "")] if has_vision else []
-    if paddle_on_gpu():
-        order.append(("paddle", ""))
-    order.append(("tesseract", ""))
-    order.append(("paddle", "cpu"))
-    return tuple(order)
-
-
-def paddle_on_gpu() -> bool:
-    """Whether paddle can read on the GPU now: its install has CUDA, and the
-    card has :data:`PADDLE_GPU_MIB` free."""
-    return _paddle_has_cuda() and modelserver.free_vram() >= PADDLE_GPU_MIB
-
-
-def _paddle_has_cuda() -> bool:
-    """Whether the Python paddleocr runs in has a paddle built with CUDA:
-    asked of the interpreter its script names."""
-    global _paddle_cuda
-    if _paddle_cuda is None:
-        _paddle_cuda = False
-        script = shutil.which("paddleocr")
-        try:
-            with open(script or "", "rb") as handle:
-                first = handle.readline().decode("utf-8", "replace")
-            if first.startswith("#!"):
-                done = subprocess.run(
-                    [first[2:].strip(), "-c",
-                     "import paddle; "
-                     "print(paddle.device.is_compiled_with_cuda())"],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    text=True, timeout=120)
-                _paddle_cuda = done.stdout.strip().endswith("True")
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return _paddle_cuda
+    """The engines to try, in order (:func:`ocrengines.order`): those the
+    ``subtitleOcrEngines`` setting names, or the order the module says."""
+    return ocrengines.order(ENGINES_VARIABLE, llmroster.SUBTITLE_OCR, environ)
 
 
 def readable(codec: str) -> bool:
@@ -299,7 +244,7 @@ def _ready(engine: str, row, log: Callable[[str], None]) -> bool:
         _say_once(engine, log, "%s not installed, %s OCR is not tried"
                   % (tool, engine))
         return False
-    if engine == "tesseract" and row.code3 not in _tesseract_has():
+    if engine == "tesseract" and row.code3 not in ocrengines.tesseract_languages():
         _say_once("tesseract " + row.code3, log,
                   "tesseract has no %s data (%s), it is not tried for %s"
                   % (row.sub_word, "apt install tesseract-ocr-" + row.code3,
@@ -312,21 +257,6 @@ def _say_once(key: str, log: Callable[[str], None], line: str) -> None:
     if key not in _said:
         _said.add(key)
         log("  WARNING: " + line)
-
-
-def _tesseract_has() -> set:
-    global _tesseract_languages
-    if _tesseract_languages is None:
-        try:
-            done = subprocess.run(["tesseract", "--list-langs"],
-                                  stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, text=True,
-                                  errors="replace")
-            _tesseract_languages = {line.strip()
-                                    for line in done.stdout.splitlines()[1:]}
-        except OSError:
-            _tesseract_languages = set()
-    return _tesseract_languages
 
 
 def _command(image: str, engine: str, row, out: str) -> list:
@@ -409,23 +339,6 @@ def _line_height(lines: list) -> int:
     return heights[len(heights) // 4] if heights else 0
 
 
-def _vision_options(llm: llmclient.Llm) -> dict | None:
-    """Per-request options for subtitle OCR on the openai protocol:
-    deterministic on local servers, and without thinking there when the task
-    asks for none (its effort, llmroster.SUBTITLE_OCR, goes as
-    ``reasoning_effort``; this is the switch the servers that ignore it
-    read) - with any option configured on ``llm`` taking precedence."""
-    if llm.api != "openai":
-        return None
-    options: dict = {}
-    if llm.local:
-        options = {"temperature": 0}
-        if llm.effort == "none":
-            options["chat_template_kwargs"] = {"enable_thinking": False}
-    options.update(llm.options)
-    return options or None
-
-
 def _read_group(llm: llmclient.Llm, row, group: list, line_height: int,
                 options: dict | None, usage: Usage) -> list[str | None]:
     """The text of each picture of ``group``, in order - None for one the
@@ -506,7 +419,7 @@ def _read_with(llm: llmclient.Llm, lines: list, row, out: str,
         return ""
     line_height = _line_height(lines)
     groups = llmbatch.split(lines, llmroster.batch_size(llmroster.SUBTITLE_OCR, llm))
-    options = _vision_options(llm)
+    options = ocrengines.vision_options(llm)
     usage = Usage() if usage is None else usage
     with usage.spans.timing():
         texts = [text for found in llmclient.at_once(
@@ -572,19 +485,14 @@ def recognise(image: str, row, srt: str,
                     written = _read_by_vision(image, row, out, environ, log,
                                               usage)
                 else:
-                    # Paddle on the GPU reads in the card's turn, so no model
-                    # is loaded onto it meanwhile; the CPU's waits for nothing.
-                    with (modelserver.card_turn(gpu.OCR, PADDLE_GPU_MIB, log)
-                          if engine == "paddle" and device != "cpu"
-                          else contextlib.nullcontext()):
+                    with ocrengines.card_turn(engine, device, log):
                         done = toolcapture.watched(
                             _command(image, engine, row, out),
                             announce=False,
                             skipped="the next OCR engine is tried",
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             text=True, errors="replace",
-                            env=dict(os.environ, CUDA_VISIBLE_DEVICES="")
-                            if device == "cpu" else None)
+                            env=ocrengines.environment(device))
                     written = (_written(done.stdout, out)
                                if done.returncode == 0 else "")
             except OSError:
@@ -593,13 +501,9 @@ def recognise(image: str, row, srt: str,
                 return ""
             if written and subtitletracks.cue_texts(written):
                 shutil.move(written, srt)
-                return _engine_said(engine, device)
+                return ocrengines.said(engine, device)
             log("  %s OCR read nothing of the %s subtitle, trying the next "
-                "engine" % (_engine_said(engine, device), row.sub_word))
+                "engine" % (ocrengines.said(engine, device), row.sub_word))
         finally:
             shutil.rmtree(out, ignore_errors=True)
     return ""
-
-
-def _engine_said(engine: str, device: str) -> str:
-    return engine + " (CPU)" if device == "cpu" else engine

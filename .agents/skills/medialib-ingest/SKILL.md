@@ -14,7 +14,7 @@ from the command's `-h`; read it before choosing options.
 | `ingest-series` | the same for TV shows, with season folders and episode titles; works in place | docs/commands/ingest-series.md, `-h` |
 | `ingest-music` | downloaded music or audio discs go into a lossless library plus portable copies | docs/commands/ingest-music.md, `-h` |
 | `ingest-books` | a folder of e-books becomes a uniform epub/pdf library | docs/commands/ingest-books.md, `-h` |
-| `ingest-papers` | a folder of PDFs goes into Zotero, or the Zotero library itself is to be cleaned (`-O`) | docs/commands/ingest-papers.md, `-h` |
+| `ingest-papers` | a folder of PDFs goes into Zotero, or the Zotero library itself is to be cleaned, or its scans made searchable (`-O`) | docs/commands/ingest-papers.md, `-h` |
 | `ytdlp` | new podcast episodes are to be fetched from the feed tables | docs/commands/ytdlp.md, `-h` |
 
 ## Workflow for `ingest-movies` and `ingest-series` (in place)

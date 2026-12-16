@@ -42,6 +42,7 @@ from medialib.lib import (
     paperpdf,
     papers,
     papersources,
+    pdfocr,
     phaselog,
     ramscratch,
     runcontext,
@@ -89,10 +90,11 @@ O | <phases> | Run these phases over the library instead of ingesting
           come out since), dates (one format), duplicates (merge
           them), names (the PDFs' file names), folders (file
           unfiled items into collections; needs -A), pdfs (download
-          missing open-access PDFs), ocr (embed searchable text in
-          scanned PDFs with ocrmypdf), retracted (check for
-          retractions and tag them) and tags (add catalogue subject
-          tags). A dry run unless -w is given.
+          missing open-access PDFs), ocr (embed searchable text,
+          bookmarks and links in scanned PDFs, read by a vision
+          model with -A), retracted (check for retractions and
+          tag them) and tags (add catalogue subject tags). A dry
+          run unless -w is given.
 w |  | With -O: carry out what the dry run only prints.
 """
 
@@ -778,8 +780,8 @@ class Run:
             "tags": self.tags,
         }
         label = name if self.writing else "%s (dry run: -w carries it out)" % name
-        if name == "ocr" and not tooldeps.tool_present("ocrmypdf"):
-            phaselog.missing(name, "ocrmypdf is not installed")
+        if name == "ocr" and (tools := pdfocr.missing_tools()):
+            phaselog.missing(name, "not installed: " + ", ".join(tools))
             return
         if name == "folders" and not runcontext.get(runcontext.AI_VARIABLE):
             phaselog.missing(name, "needs -A")
@@ -975,8 +977,8 @@ class Run:
         return count
 
     def ocr(self) -> int:
-        """Add a searchable text layer to scanned PDFs in the library using
-        ocrmypdf."""
+        """Add a searchable text layer to scanned PDFs in the library
+        (:mod:`medialib.lib.pdfocr`)."""
         candidates: list[tuple[Item, Attachment, str]] = []
         for item in self.library.items:
             if len(item.pdfs) != 1:
@@ -1007,11 +1009,12 @@ class Run:
                 continue
             with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
                 dest = os.path.join(folder, target)
-                if not paperpdf.ocr_pdf(path, dest):
-                    runlog.detail('  "%s": ocrmypdf failed' % item.title)
+                engine = pdfocr.add_text_layer(path, dest, title=item.title)
+                if not engine:
+                    runlog.log('  "%s": no text could be read' % item.title)
                     continue
                 if self.change(
-                        '"%s": OCR %s' % (item.title, target),
+                        '"%s": OCR %s, read by %s' % (item.title, target, engine),
                         partial(self.store.attach, item, dest, target)):
                     count += 1
                     if attachment.annotated:

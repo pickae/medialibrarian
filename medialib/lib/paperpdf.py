@@ -26,8 +26,7 @@ from xml.etree import ElementTree
 from medialib.lib import papers, pdfprobe, toolcapture
 from medialib.lib.papers import Edition, Kind
 
-__all__ = ["OPENING_PAGES", "Facts", "Line", "md5_of", "ocr", "ocr_pdf",
-           "pictures", "read"]
+__all__ = ["OPENING_PAGES", "Facts", "Line", "md5_of", "ocr", "pictures", "read"]
 
 # How many pages are read for clues: a cover sheet a repository put in front,
 # the title page, and the one after it.
@@ -120,18 +119,6 @@ def _watched(argv: list[str]) -> str:
     if done.returncode != 0 or not done.stdout:
         return ""
     return done.stdout.decode("utf-8", "replace")
-
-
-def _watched_status(argv: list[str]) -> int:
-    """Run a tool with failures recorded in the error log, and return its exit
-    status (127 when it cannot be started or times out)."""
-    try:
-        done = toolcapture.watched(argv, announce=False,
-                                   stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return 127
-    return done.returncode
 
 
 def md5_of(path: str) -> str:
@@ -366,24 +353,6 @@ def ocr(path: str, scratch: str, pages: int = 2, languages: str = "eng",
             texts.append("\n".join(line.text for line in lines))
     text = "\n".join(texts)
     return (text, printed) if _legible(text) else ("", [])
-
-
-def ocr_pdf(src: str, dest: str, languages: str = "eng",
-            run: Callable[[list[str]], int] | None = None) -> bool:
-    """Add a text layer to ``src`` and write it to ``dest`` with ``ocrmypdf``.
-
-    Returns ``True`` only when ``ocrmypdf`` exited 0 and wrote a non-empty
-    file at ``dest``.
-    """
-    argv = ["ocrmypdf", "--skip-text", "--quiet", "-l", languages,
-            "--", src, dest]
-    status = _watched_status(argv) if run is None else run(argv)
-    if status != 0:
-        return False
-    try:
-        return os.path.isfile(dest) and os.path.getsize(dest) > 0
-    except OSError:
-        return False
 
 
 def _recognised(table: str) -> tuple[list[Line], float]:

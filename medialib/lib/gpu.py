@@ -3,9 +3,9 @@
 A JOB is any other work medialib puts on the card, named by its kind: a
 whisper process (:data:`WHISPER`), an av1gpu call (:data:`AV1GPU`), a video
 encode on NVENC (:data:`NVENC`) or through the upscaler (:data:`UPSCALE`),
-picture-subtitle OCR (:data:`OCR`), a book being narrated (:data:`NARRATION`). The
-model and the jobs take turns, as either can fill the card. Everything that
-uses it holds a CLAIM of its kind while it does:
+OCR of picture subtitles and scanned PDFs (:data:`OCR`), a book being narrated
+(:data:`NARRATION`). The model and the jobs take turns, as either can fill the
+card. Everything that uses it holds a CLAIM of its kind while it does:
 
 - every request to a model served from this machine, and the start of its
   server (:meth:`medialib.lib.llmclient.Llm.ask`,

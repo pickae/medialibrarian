@@ -57,7 +57,9 @@ from medialib.lib import llmbatch, llmclient, llmtraits, runcontext, runlog, set
 
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
-           "CONTENTS_SEARCH", "SUBTITLE_OCR", "VIDEO_PROFILE", "MUSIC_SEARCH",
+           "CONTENTS_SEARCH", "SUBTITLE_OCR", "PDF_OCR", "PDF_STRUCTURE",
+           "VIDEO_PROFILE",
+           "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
            "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
@@ -81,6 +83,8 @@ LEANS = ("light", "balanced", "precise")
 COVER_SEARCH_BATCH_VARIABLE = "coverSearchBatch"
 GAPS_CHECK_BATCH_VARIABLE = "findGapsBatch"
 SUBTITLE_OCR_BATCH_VARIABLE = "subtitleOcrBatch"
+PDF_OCR_BATCH_VARIABLE = "pdfOcrBatch"
+PDF_STRUCTURE_BATCH_VARIABLE = "pdfStructureBatch"
 LETTERBOXD_MATCH_BATCH_VARIABLE = "letterboxdMatchBatch"
 BOOK_IMAGE_CHECK_BATCH_VARIABLE = "bookJunkImagesBatch"
 COMIC_PAGE_CHECK_BATCH_VARIABLE = "comicEmptyPageBatch"
@@ -171,6 +175,21 @@ SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
                     batching=llmbatch.Batching(SUBTITLE_OCR_BATCH_VARIABLE,
                                                item_tokens=192, answer_tokens=64,
                                                base_tokens=0))
+PDF_OCR = Task("pdf-ocr", "read the lines of a PDF's scanned pages into text",
+               requires=("vision",), prefers=("local", "cheap"), lean="light",
+               effort="none", window=4096,
+               # a line as wide as the page and its text back
+               batching=llmbatch.Batching(PDF_OCR_BATCH_VARIABLE,
+                                          item_tokens=170, answer_tokens=60,
+                                          base_tokens=250))
+PDF_STRUCTURE = Task(
+    "pdf-structure", "tell a scanned PDF's headings from its text, and "
+    "describe its figures for those who cannot see them",
+    # the same model as pdf-ocr's, so that none has to be loaded in between
+    requires=("vision",), prefers=("local", "cheap"), lean="light",
+    effort="none", window=4096,
+    batching=llmbatch.Batching(PDF_STRUCTURE_BATCH_VARIABLE, item_tokens=40,
+                               answer_tokens=8, base_tokens=400))
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
     "encoding profile", requires=("vision",), lean="light", effort="none")
@@ -327,7 +346,9 @@ CURATED_LISTS = Task("curated-lists", "propose additions to hand-kept word "
 TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       CHAPTERDB_CHOOSE, COVER_SEARCH,
                                       COVER_LOOK, CONTENTS_SEARCH,
-                                      SUBTITLE_OCR, VIDEO_PROFILE, MUSIC_SEARCH,
+                                      SUBTITLE_OCR, PDF_OCR, PDF_STRUCTURE,
+                                      VIDEO_PROFILE,
+                                      MUSIC_SEARCH,
                                       PODCAST_ADS, FRAGMENT_CLASSIFY, GAPS_CHECK,
                                       LETTERBOXD_MATCH, BOOK_LANGUAGE,
                                       BOOK_IMAGE_CHECK, ERROR_TRIAGE,

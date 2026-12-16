@@ -1,0 +1,267 @@
+"""A PDF's objects, read and changed through ``qpdf``.
+
+``qpdf`` writes out a PDF's objects as JSON and takes changed and new ones back
+the same way, so a step can add bookmarks, text or tags to a PDF while every
+object it does not touch - a page's pictures above all - is carried over as it
+is.
+
+A value is what qpdf's JSON (version 2) holds: numbers, booleans, None, lists
+and dictionaries as they are, a name as ``"/Name"``, text as ``"u:text"`` and a
+reference to another object as ``"12 0 R"``. Takes qpdf 11 or newer.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from typing import Any, NamedTuple
+
+from medialib.lib import toolcapture
+
+__all__ = ["Document", "Page", "PdfError", "text"]
+
+_REFERENCE = re.compile(r"\d+ \d+ R")
+# What a page takes from the page tree above it where it says nothing itself.
+_INHERITED = ("/Resources", "/MediaBox", "/CropBox", "/Rotate")
+_LETTER = (0.0, 0.0, 612.0, 792.0)
+
+
+class PdfError(Exception):
+    """A PDF could not be read or written; the message says why."""
+
+
+def text(value: str) -> str:
+    """``value`` as a PDF text string."""
+    return "u:" + value
+
+
+class Page(NamedTuple):
+    """A page: its object's reference, its visible part as (left, bottom,
+    right, top) in points, and how far it is turned clockwise to be shown."""
+
+    ref: str
+    crop: tuple[float, float, float, float]
+    turned: int
+
+    def matrix(self, scale: float = 1.0) -> tuple[float, ...]:
+        """The PDF matrix from a place on the page as it is shown, measured
+        from its bottom left in units of ``scale`` points, to the page's own
+        coordinates."""
+        left, bottom, right, top = self.crop
+        if self.turned == 90:
+            return 0.0, scale, -scale, 0.0, right, bottom
+        if self.turned == 180:
+            return -scale, 0.0, 0.0, -scale, right, top
+        if self.turned == 270:
+            return 0.0, -scale, scale, 0.0, left, top
+        return scale, 0.0, 0.0, scale, left, bottom
+
+    def placed(self, left: float, bottom: float, right: float,
+               top: float) -> list[float]:
+        """A rectangle on the page as it is shown, in points from its bottom
+        left, in the page's own coordinates."""
+        a, b, c, d, e, f = self.matrix()
+        across = sorted((a * left + c * bottom + e, a * right + c * top + e))
+        up = sorted((b * left + d * bottom + f, b * right + d * top + f))
+        return [round(v, 3) for v in (across[0], up[0], across[1], up[1])]
+
+
+class Document:
+    """The objects of the PDF at ``path``, and the changes to be written."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        try:
+            done = toolcapture.watched(
+                ["qpdf", "--json=2", "--json-key=qpdf",
+                 "--json-stream-data=none", path],
+                announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE)
+            objects = json.loads(done.stdout)["qpdf"][1]
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            raise PdfError("qpdf could not read it (version 11 or newer is "
+                           "needed)") from error
+        self._objects: dict[str, Any] = {
+            key.removeprefix("obj:"): held for key, held in objects.items()}
+        self._changed: set[str] = set()
+        self._last = max((int(ref.split()[0]) for ref in self._objects
+                          if ref != "trailer"), default=0)
+        self.pages = list(self._walk())
+        if not self.pages:
+            raise PdfError("it has no pages")
+
+    def resolved(self, value: Any) -> Any:
+        """The value itself, where ``value`` refers to an object; a stream's
+        is its dictionary."""
+        seen = 0
+        while isinstance(value, str) and _REFERENCE.fullmatch(value):
+            held = self._objects.get(value, {})
+            value = held["stream"].get("dict") if "stream" in held \
+                else held.get("value")
+            seen += 1
+            if seen > 50:
+                return None
+        return value
+
+    def stored(self, ref: str, raw: bool = False) -> bytes | None:
+        """The data of a stream as the file has it, unpacked, or just as it is
+        stored with ``raw``; None where it cannot be had."""
+        number, generation, _r = ref.split()
+        done = toolcapture.watched(
+            ["qpdf", "--show-object=%s,%s" % (number, generation),
+             "--raw-stream-data" if raw else "--filtered-stream-data", self.path],
+            announce=False, ok=(0, 2, 3), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE)
+        return done.stdout if done.returncode in (0, 3) and done.stdout else None
+
+    def streams(self) -> Iterator[tuple[str, dict]]:
+        """Each stream's reference and dictionary."""
+        for ref, held in list(self._objects.items()):
+            if "stream" in held:
+                yield ref, held["stream"].get("dict") or {}
+
+    @property
+    def root(self) -> str:
+        """The catalogue's reference."""
+        root = self._objects["trailer"]["value"].get("/Root")
+        if not isinstance(root, str):
+            raise PdfError("it has no catalogue")
+        return root
+
+    def catalogue(self) -> dict:
+        return dict(self.resolved(self.root) or {})
+
+    def information(self) -> dict:
+        """The document information: title, author and so on."""
+        return dict(self.resolved(
+            self._objects["trailer"]["value"].get("/Info")) or {})
+
+    def tell(self, entries: dict) -> None:
+        """Add ``entries`` to the document information."""
+        trailer = dict(self._objects["trailer"]["value"])
+        held = trailer.get("/Info")
+        told = {**self.information(), **entries}
+        if isinstance(held, str) and held in self._objects:
+            self.put(held, told)
+        else:
+            trailer["/Info"] = self.add(told)
+            self._objects["trailer"] = {"value": trailer}
+            self._changed.add("trailer")
+
+    def update(self, ref: str, entries: dict) -> None:
+        """Set ``entries`` in the dictionary at ``ref``."""
+        self.put(ref, {**(self.resolved(ref) or {}), **entries})
+
+    def put(self, ref: str, value: Any) -> None:
+        self._objects[ref] = {"value": value}
+        self._changed.add(ref)
+
+    def add(self, value: Any = None) -> str:
+        """A new object's reference; its value may be :meth:`put` later."""
+        self._last += 1
+        ref = "%d 0 R" % self._last
+        self.put(ref, value)
+        return ref
+
+    def add_stream(self, data: bytes, entries: dict | None = None,
+                   ref: str = "") -> str:
+        """A stream of ``data``, as its ``/Filter`` in ``entries`` has it
+        encoded, or plain without one; in the place of ``ref``'s with one."""
+        ref = ref or self.add()
+        self._objects[ref] = {"stream": {
+            "dict": entries or {}, "data": base64.b64encode(data).decode("ascii")}}
+        self._changed.add(ref)
+        return ref
+
+    def write(self, dest: str) -> None:
+        """Write the PDF with its changes to ``dest``, ordered so that a
+        reader on the web can show a page before it has the whole file."""
+        changes = {key if key == "trailer" else "obj:" + key: self._objects[key]
+                   for key in self._changed}
+        try:
+            with tempfile.TemporaryDirectory(
+                    dir=os.path.dirname(dest) or ".") as folder:
+                told = os.path.join(folder, "changes.json")
+                with open(told, "w", encoding="utf-8") as handle:
+                    json.dump({"version": 2, "qpdf": [{"jsonversion": 2}, changes]},
+                              handle)
+                whole = os.path.join(folder, "whole.pdf")
+                # Two passes: told to do both at once, qpdf can write hint
+                # tables that do not match. Without object streams, and with
+                # a line end before each endstream, as PDF/A asks for.
+                for argv in (
+                        [self.path, "--update-from-json=" + told, whole],
+                        ["--linearize", "--newline-before-endstream", whole, dest]):
+                    done = toolcapture.watched(
+                        ["qpdf", "--object-streams=disable", "--min-version=1.7",
+                         *argv],
+                        announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL)
+                    if done.returncode not in (0, 3):
+                        raise PdfError("qpdf could not write it")
+        except (OSError, PdfError) as error:
+            _remove(dest)
+            raise PdfError(str(error)) from error
+        if not os.path.isfile(dest) or not os.path.getsize(dest):
+            _remove(dest)
+            raise PdfError("qpdf wrote nothing")
+
+    def turn(self, number: int, degrees: int) -> None:
+        """Show the page ``number``, from 1, turned ``degrees`` further
+        clockwise."""
+        page = self.pages[number - 1]
+        page = page._replace(turned=(page.turned + degrees) % 360)
+        self.pages[number - 1] = page
+        self.update(page.ref, {"/Rotate": page.turned})
+
+    def page_values(self, page: Page) -> dict:
+        """The page's dictionary, with what it inherits."""
+        return dict(self._pages[page.ref])
+
+    def _walk(self) -> Iterator[Page]:
+        self._pages: dict[str, dict] = {}
+        waiting: list[tuple[Any, dict]] = [(self.catalogue().get("/Pages"), {})]
+        seen: set[str] = set()
+        while waiting:
+            ref, above = waiting.pop()
+            node = self.resolved(ref)
+            if not isinstance(node, dict) or not isinstance(ref, str) \
+                    or ref in seen:
+                continue
+            seen.add(ref)
+            whole = {**above, **node}
+            if "/Kids" in node:
+                passed = {name: whole[name] for name in _INHERITED if name in whole}
+                waiting += [(kid, passed) for kid in
+                            reversed(self.resolved(node["/Kids"]) or [])]
+                continue
+            self._pages[ref] = whole
+            media = self._box(whole.get("/MediaBox")) or _LETTER
+            crop = self._box(whole.get("/CropBox")) or media
+            seen_part = (max(media[0], crop[0]), max(media[1], crop[1]),
+                         min(media[2], crop[2]), min(media[3], crop[3]))
+            if seen_part[0] >= seen_part[2] or seen_part[1] >= seen_part[3]:
+                seen_part = media
+            turned = self.resolved(whole.get("/Rotate")) or 0
+            yield Page(ref, seen_part,
+                       int(turned) % 360 if isinstance(turned, (int, float)) else 0)
+
+    def _box(self, value: Any) -> tuple[float, float, float, float] | None:
+        corners = [self.resolved(corner) for corner in self.resolved(value) or []]
+        if len(corners) != 4 or not all(
+                isinstance(corner, (int, float)) for corner in corners):
+            return None
+        x0, y0, x1, y1 = map(float, corners)
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass

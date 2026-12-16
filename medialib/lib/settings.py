@@ -161,6 +161,29 @@ SETTINGS: tuple[Setting, ...] = (
             "in English when it is not. A comma list of ISO 639-1 codes, in the "
             "order to fetch them; track names are also read in the names these "
             "languages give each other", ("ingest-movies", "ingest-series", "ytdlp")),
+    Setting("pdfOcrEngines", "The OCR engines a scanned PDF is given a text "
+            "layer with: a comma list of `vision`, `paddle` and `tesseract`, "
+            "tried in the order named until one reads the PDF",
+            ("ingest-papers",),
+            "under `-A` a vision model from the roster's `pdf-ocr` task where "
+            "there is one (docs/models.md), paddle on the GPU where it fits, "
+            "tesseract, then paddle on the CPU"),
+    Setting("pdfOcrLanguages", "The languages tesseract looks for in a scanned "
+            "PDF, by its data files' names, e.g. `eng+deu`; fewer are faster",
+            ("ingest-papers",), "every one tesseract has data for"),
+    Setting("pdfOcrExtras", "What a scanned PDF is given beside its text: a "
+            "comma list of `bookmarks`, `links` (the contents, web addresses "
+            "and DOIs), `pagenumbers` (the printed ones) and `tags` (the "
+            "structure a screen reader goes by, with figures described under "
+            "`-A`) and `archive` (the claim to PDF/A and PDF/UA, made where "
+            "`verapdf` is installed and confirms it), or `none`",
+            ("ingest-papers",), "all of them"),
+    Setting("pdfOcrPictures", "How the pages of a scanned PDF are stored when "
+            "it is given its text: `keep` them as they are, `lossless` "
+            "(smaller, every pixel the same), `jpeg2000` (about half the size "
+            "for grey and colour, the same at reading size; black and white "
+            "stays `lossless`) or `layers` (a fraction of the size: sharp "
+            "print over a coarser background)", ("ingest-papers",)),
     Setting("subtitleOcrEngines", "The OCR engines ingest-movies reads a film's "
             "picture subtitles with: a comma list of `vision`, `paddle` and "
             "`tesseract`, tried in the order named until one reads the "
@@ -740,6 +763,13 @@ SETTINGS: tuple[Setting, ...] = (
             "request reads (the `subtitle-ocr` task) - fewer for a model with "
             "a smaller context window: the default fills a 4,096-token one "
             "(docs/models.md, Batching)", ("ingest-movies", "ingest-series")),
+    Setting("pdfOcrBatch", "The most printed lines of a scanned PDF one "
+            "vision request reads (the `pdf-ocr` task) - fewer for a model "
+            "with a smaller context window (docs/models.md, Batching)",
+            ("ingest-papers",)),
+    Setting("pdfStructureBatch", "The most lines of a scanned PDF one request "
+            "tells the headings among (the `pdf-structure` task)",
+            ("ingest-papers",)),
     Setting("letterboxdMatchBatch", "The most unmatched or ambiguous "
             "Letterboxd entries one language-model request suggests matches "
             "for (the `letterboxd-match` task); fewer for a model with a "
