@@ -9,6 +9,7 @@ stand-in medialib/lib/av1gpu.py is tested with.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -253,6 +254,57 @@ def test_the_cpu_decides_the_trim_of_a_card_page_it_takes(lane_run):
     assert outputs == {"trim1.jpg": "CPU trimmed", "p1.jpg": "CPU"}
     assert sorted(asked) == ["blank.jpg.avif", "trim1.jpg.avif"]
     assert (lane.trimmed, lane.blank) == (1, 1)
+
+
+def test_grayscale_and_colour_pages_are_encoded_in_separate_gpu_chunks(
+        tmp_path, monkeypatch):
+    """Colour covers and greyscale interior pages go to separate av1gpu calls,
+    passing --colorspace Gray only for the greyscale chunk."""
+    calls = []
+
+    def fake_encode(encoder, items, workdir, quality, preset, chroma="420",
+                    depth=10, extra=(), report=None):
+        calls.append((sorted(os.path.basename(i[0]) for i in items),
+                      tuple(extra)))
+        for _src, dst, *_rest in items:
+            with open(dst, "w") as handle:
+                handle.write("GPU")
+        return list(range(len(items))), 0
+
+    monkeypatch.setattr(gpulane.av1gpu, "encode_chunk", fake_encode)
+    root = tmp_path / "lane"
+    root.mkdir()
+    finished = []
+    logs = []
+    lane = gpulane.Lane("av1gpu", str(root), 60, "turbo", "444",
+                        finished.append, 1, logs.append,
+                        trim=("--trim",))
+    folder = lane.folder()
+    entries = [
+        {"input": str(tmp_path / "01_cover.jpg"),
+         "output": str(tmp_path / "01_cover.avif"),
+         "page": "01_cover.jpg", "pixels": 1_000_000, "trim": True,
+         "cpu": ["true"]},
+        {"input": str(tmp_path / "02_page.jpg"),
+         "output": str(tmp_path / "02_page.avif"),
+         "page": "02_page.jpg", "pixels": 1_000_000, "trim": True,
+         "grayscale": True, "cpu": ["true"]},
+        {"input": str(tmp_path / "03_page.jpg"),
+         "output": str(tmp_path / "03_page.avif"),
+         "page": "03_page.jpg", "pixels": 1_000_000, "trim": True,
+         "grayscale": True, "cpu": ["true"]},
+    ]
+    with open(f"{folder}/{gpulane.MANIFEST}", "w") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry) + "\n")
+    open(f"{folder}/{gpulane.READY}", "w").close()
+    lane.expect(folder, "book")
+    _close(lane)
+    assert finished == ["book"]
+    by_extra = {extra: pages for pages, extra in calls}
+    assert by_extra[("--trim",)] == ["01_cover.jpg"]
+    assert by_extra[("--trim", "--colorspace", "Gray")] == [
+        "02_page.jpg", "03_page.jpg"]
 
 
 def test_an_encoder_that_cannot_start_sends_it_all_to_the_cpu(lane_run):

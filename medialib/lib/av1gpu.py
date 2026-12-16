@@ -85,6 +85,8 @@ __all__ = [
     "takes_probe",
     "encode_chunk",
     "identify",
+    "supports_identify_chroma",
+    "identify_chroma",
 ]
 
 # The setting naming the encoder, by name on PATH or by path. Set to nothing,
@@ -457,6 +459,40 @@ def identify(encoder: str, paths: list, extra=()) -> dict:
         if isinstance(entry, dict) and isinstance(entry.get("file"), str):
             found[entry["file"]] = entry
     return found
+
+
+_IDENTIFY_CHROMA_FLAG = "--identify-chroma"
+_IDENTIFY_CHROMA_SUPPORT: dict[str, bool] = {}
+
+
+def supports_identify_chroma(encoder: str) -> bool:
+    """Whether <encoder> advertises ``--identify-chroma`` in its ``--help``
+    output, cached per binary path."""
+    if not encoder:
+        return False
+    cached = _IDENTIFY_CHROMA_SUPPORT.get(encoder)
+    if cached is not None:
+        return cached
+    try:
+        done = subprocess.run(
+            [encoder, "--help"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False)
+        supported = (_IDENTIFY_CHROMA_FLAG
+                     in done.stdout.decode("utf-8", "replace"))
+    except OSError:
+        supported = False
+    _IDENTIFY_CHROMA_SUPPORT[encoder] = supported
+    return supported
+
+
+def identify_chroma(encoder: str, paths: list) -> dict:
+    """Measure chroma on the card via ``--identify --identify-chroma`` when
+    <encoder> supports it; otherwise return ``{}`` so callers fall back to CPU
+    detection without spawning a batch call."""
+    if not encoder or not paths or not supports_identify_chroma(encoder):
+        return {}
+    return identify(encoder, paths, extra=(_IDENTIFY_CHROMA_FLAG,))
 
 
 def _report_unwritten(argv: list, status: int, said, items,
