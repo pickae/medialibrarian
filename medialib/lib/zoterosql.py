@@ -364,6 +364,27 @@ class Database:
             self._touch(db, item_id)
         item.collections = sorted({*item.collections, *keys})
 
+    def tag(self, item: Item, tags: Iterable[tuple[str, int]]) -> None:
+        known = {name for name, _kind in item.tags}
+        added: list[tuple[str, int]] = []
+        for name, kind in tags:
+            if name and name not in known:
+                known.add(name)
+                added.append((name, kind))
+        if not added:
+            return
+        with self._changing() as db:
+            item_id = self._id(db, item.key)
+            for name, kind in added:
+                db.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)",
+                           (name,))
+                db.execute(
+                    "INSERT OR IGNORE INTO itemTags (itemID, tagID, type) "
+                    "SELECT ?, tagID, ? FROM tags WHERE name = ?",
+                    (item_id, kind, name))
+            self._touch(db, item_id)
+        item.tags = [*item.tags, *added]
+
     def attach(self, item: Item, source: str, filename: str) -> Attachment:
         folder = ""
         try:
