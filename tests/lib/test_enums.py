@@ -104,6 +104,12 @@ class TestTheListsThemselves:
         # .zip is a folder of tracks.
         assert set(enums.COMIC_EXTENSIONS) & {"cbz", "cbr", "cb7"}
 
+    def test_every_comic_extension_has_a_plain_archive_equivalent(self):
+        plain = enums.COMIC_ARCHIVE_EQUIVALENTS.values()
+        # ACE is unpacked for a comic, and for nothing else.
+        assert set(plain) - {"ace"} <= set(enums.ARCHIVE_EXTENSIONS)
+        assert len(set(plain)) == len(enums.COMIC_EXTENSIONS)
+
     def test_every_image_codec_is_named_by_its_own_extension(self):
         # Unlike the audio and video codec lists, these double as extensions,
         # so one list names both the format written and the output's suffix.

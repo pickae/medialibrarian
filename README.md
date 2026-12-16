@@ -51,7 +51,7 @@ apply to it.
 | [`ingest-books`](docs/commands/ingest-books.md) | E-books → clean, uniform epub/pdf library |
 | [`ingest-papers`](docs/commands/ingest-papers.md) | Folder of PDFs → Zotero library: identified, named, no duplicates |
 | [`read-library`](docs/commands/read-library.md) | E-books → audiobooks (Opus + lossless), read aloud by a TTS engine |
-| [`convert-comics`](docs/commands/convert-comics.md) | `.cbr`/`.cbz`/`.cb7` and comic PDFs → `.cbz` of AVIF pages |
+| [`convert-comics`](docs/commands/convert-comics.md) | `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba`, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` of page images and comic PDFs → `.cbz` of AVIF pages |
 | [`convert-images`](docs/commands/convert-images.md) | Batch image → AVIF / WebP / JPEG XL (or back to JPEG) |
 
 ### Names and folder structure
