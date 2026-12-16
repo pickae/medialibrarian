@@ -29,7 +29,6 @@ from medialib.lib import (
     safety,
     tooldeps,
 )
-from medialib.lib.runlog import log
 
 # What the measurement is made on: crops rather than whole pictures, because the
 # grid is a few thousand encodes and a crop scores in a second where a 15 MP
@@ -78,7 +77,7 @@ def _calibrate(declaration, program, result, input_dir, output_dir) -> int:
     if imagemagick.require_format(program, rules.CHROMA_FORMAT,
                                   skip_preflight=skip_preflight):
         return 1
-    encoder = av1gpu.binary(log)
+    encoder = av1gpu.binary()
     if not encoder:
         sys.stderr.write("\nCannot calibrate: there is no GPU encoder to "
                          "calibrate (%s is not on PATH, or %s is empty).\n"

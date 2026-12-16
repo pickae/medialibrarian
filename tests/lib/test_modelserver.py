@@ -586,7 +586,7 @@ class TestAnotherCommandsModel:
             lines, came = [], threading.Event()
 
             def whisper():
-                with modelserver.whispers_turn(None, lines.append):
+                with modelserver.card_turn(turns.WHISPER, None, lines.append):
                     came.set()
             threading.Thread(target=whisper, daemon=True).start()
             return lines, came
@@ -633,7 +633,7 @@ class TestAnotherCommandsModel:
         monkeypatch.setattr(modelserver.runcontext, "interrupted",
                             lambda: True)
         with pytest.raises(turns.TurnAborted), \
-                modelserver.whispers_turn(None, lambda line: None):
+                modelserver.card_turn(turns.WHISPER, None, lambda line: None):
             pass
         assert server.current == "vision-35b"
 

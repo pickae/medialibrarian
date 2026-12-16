@@ -46,6 +46,7 @@ It is optional: without seconv a film keeps its picture subtitles as they are.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -56,6 +57,7 @@ from collections.abc import Callable, Iterable, Sequence
 
 from medialib.lib import (
     enums,
+    gpu,
     llmbatch,
     llmclient,
     llmroster,
@@ -570,17 +572,24 @@ def recognise(image: str, row, srt: str,
                     written = _read_by_vision(image, row, out, environ, log,
                                               usage)
                 else:
-                    done = toolcapture.watched(
-                        _command(image, engine, row, out),
-                        announce=False,
-                        skipped="the next OCR engine is tried",
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                        text=True, errors="replace",
-                        env=dict(os.environ, CUDA_VISIBLE_DEVICES="")
-                        if device == "cpu" else None)
+                    # Paddle on the GPU reads in the card's turn, so no model
+                    # is loaded onto it meanwhile; the CPU's waits for nothing.
+                    with (modelserver.card_turn(gpu.OCR, PADDLE_GPU_MIB, log)
+                          if engine == "paddle" and device != "cpu"
+                          else contextlib.nullcontext()):
+                        done = toolcapture.watched(
+                            _command(image, engine, row, out),
+                            announce=False,
+                            skipped="the next OCR engine is tried",
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            text=True, errors="replace",
+                            env=dict(os.environ, CUDA_VISIBLE_DEVICES="")
+                            if device == "cpu" else None)
                     written = (_written(done.stdout, out)
                                if done.returncode == 0 else "")
             except OSError:
+                return ""
+            except gpu.TurnAborted:
                 return ""
             if written and subtitletracks.cue_texts(written):
                 shutil.move(written, srt)

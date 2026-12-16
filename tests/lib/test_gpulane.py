@@ -450,3 +450,233 @@ def test_a_lane_thread_that_dies_does_not_hang_the_close(tmp_path,
     assert lane.failed
     assert any("lane-watch stopped" in line for line in said)
     assert lane.wait_for_room() == ""
+
+
+def _entered_within(turn, seconds):
+    """Whether a thread entering <turn> gets in within <seconds>, and the
+    thread with an event that lets it leave."""
+    entered, leave = threading.Event(), threading.Event()
+
+    def take():
+        with turn():
+            entered.set()
+            leave.wait(30)
+
+    thread = threading.Thread(target=take, daemon=True)
+    thread.start()
+    return entered.wait(seconds), entered, leave, thread
+
+
+def test_the_model_waits_until_the_card_has_nothing_queued_or_running(
+        tmp_path):
+    """Every switch between the model and the card reloads the model, so the
+    model is asked only once the card has run dry."""
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None)
+    try:
+        lane.broken = False
+        with lane.room:
+            lane.pending.append(("book", {"pixels": 1}))
+        got_in, entered, leave, thread = _entered_within(lane.model_turn, 0.5)
+        assert not got_in
+        with lane.room:
+            lane.pending.clear()
+            lane.running = 1
+            lane.room.notify_all()
+        assert not entered.wait(0.5)
+        with lane.room:
+            lane.running = 0
+            lane.room.notify_all()
+        assert entered.wait(5)
+        assert lane.models_active == 1
+        leave.set()
+        thread.join(5)
+        assert lane.models_active == 0
+    finally:
+        lane.broken = True
+        _close(lane)
+
+
+def test_a_card_that_failed_keeps_no_model_waiting(tmp_path):
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None)
+    try:
+        with lane.room:
+            lane.pending.append(("book", {"pixels": 1}))
+        got_in, _entered, leave, thread = _entered_within(lane.model_turn, 5)
+        assert got_in
+        leave.set()
+        thread.join(5)
+    finally:
+        with lane.room:
+            lane.pending.clear()
+        _close(lane)
+
+
+@_STUB_RUNS
+def test_the_card_takes_no_chunk_while_the_model_is_asked(tmp_path):
+    """The pages sorted while the model has the card wait for its turn to
+    end, and are then encoded."""
+    tool = tmp_path / "av1gpu"
+    tool.write_text(_ENCODER)
+    tool.chmod(0o755)
+    root = tmp_path / "lane"
+    root.mkdir()
+    finished: list = []
+    lane = gpulane.Lane(str(tool), str(root), 60, "turbo", "444",
+                        finished.append, 1, lambda line: None)
+    source, output = tmp_path / "p1.jpg", tmp_path / "p1.jpg.avif"
+    source.write_text("p1")
+    with lane.model_turn():
+        folder = lane.folder()
+        lane.expect(folder, "book")
+        with open(f"{folder}/{gpulane.MANIFEST}", "w") as manifest:
+            manifest.write(json.dumps({
+                "input": str(source), "output": str(output),
+                "pixels": 1_000_000,
+                "cpu": ["sh", "-c", 'echo CPU > "$0"', str(output)]}) + "\n")
+        open(f"{folder}/{gpulane.READY}", "w").close()
+        deadline = time.time() + 10
+        while not lane.pending and time.time() < deadline:
+            time.sleep(0.05)
+        assert lane.pending
+        time.sleep(0.5)
+        assert not output.exists() and lane.calls == 0
+    _close(lane)
+    assert finished == ["book"]
+    assert output.read_text().strip() == "GPU"
+
+
+def test_the_card_s_own_measuring_goes_to_the_cpu_while_the_model_has_it(
+        tmp_path):
+    """The crop review's measuring is part of the card's turn: it never waits
+    for the model, it measures on the CPU instead - and the model waits for
+    it to finish."""
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None)
+    try:
+        lane.broken = False
+        lane.model_phase = True
+        with lane.card_turn() as free:
+            assert not free
+        lane.model_phase = False
+        assert lane.side_jobs == 0
+        lane.models_waiting = 1          # a model waiting does not stop it
+        with lane.card_turn() as free:
+            assert free
+        lane.models_waiting = 0
+        with lane.card_turn() as free:
+            assert free and lane.side_jobs == 1
+            got_in, entered, leave, thread = _entered_within(
+                lane.model_turn, 0.5)
+            assert not got_in
+        assert entered.wait(5)
+        leave.set()
+        thread.join(5)
+        lane.broken = True
+        with lane.card_turn() as free:
+            assert not free
+    finally:
+        lane.broken = True
+        _close(lane)
+
+
+def test_a_call_takes_every_waiting_page_of_its_kind_not_just_a_run(tmp_path):
+    """The pages the crop review recropped are not trimmed on the card; with
+    them scattered through the queue, a call that stopped at each made calls
+    of a page or two, each paying the encoder's start-up."""
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None)
+    try:
+        lane.broken = False
+        kinds = [True, True, False, True, False, True]
+        with lane.room:
+            for at, trim in enumerate(kinds):
+                lane.pending.append(("book", {"pixels": 1, "trim": trim,
+                                              "n": at}))
+            lane.pending_pixels = len(kinds)
+        chunk = lane._take()
+        assert [entry["n"] for _book, entry in chunk] == [0, 1, 3, 5]
+        assert [entry["n"] for _book, entry in lane.pending] == [2, 4]
+        assert lane.pending_pixels == 2
+    finally:
+        with lane.room:
+            lane.pending.clear()
+            lane.running = 0
+        lane.broken = True
+        _close(lane)
+
+
+def test_the_model_s_turn_lasts_while_a_book_for_it_is_prepared(tmp_path):
+    """A crop review still to come joins the model's turn: the card waits
+    for it, and books are unpacked as far as RAM allows meanwhile, not just
+    until the card has its queue's worth."""
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None)
+    try:
+        lane.broken = False
+        lane._ram_free = lambda: gpulane.RAM_RESERVE + 1
+        lane.pending_pixels = gpulane.QUEUED_CHUNKS * lane.budget
+        assert not lane.has_room()
+        lane.preparing()
+        lane.measured()
+        with lane.model_turn():
+            assert lane.model_phase and lane.has_room()
+        assert lane.model_phase          # the book being prepared will ask
+        with lane.card_turn() as free:
+            assert not free
+        with lane.model_turn():          # its review: no wait
+            pass
+        lane.prepared()
+        assert not lane.model_phase and not lane.has_room()
+    finally:
+        lane.pending_pixels = 0
+        lane.broken = True
+        _close(lane)
+
+
+def test_the_model_waits_until_every_book_handed_over_is_measured(tmp_path):
+    """A book measured once the model has the card is measured on the CPU,
+    so the model's turn waits for the books still being measured."""
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None)
+    try:
+        lane.broken = False
+        lane.preparing()
+        got_in, entered, leave, thread = _entered_within(lane.model_turn, 0.5)
+        assert not got_in
+        with lane.card_turn() as free:
+            assert free                  # measured on the card meanwhile
+        lane.measured()
+        assert entered.wait(5)
+        leave.set()
+        thread.join(5)
+        assert lane.model_phase          # its review is still to come
+        lane.prepared()
+        assert not lane.model_phase
+    finally:
+        lane.broken = True
+        _close(lane)
+
+
+def test_a_model_beside_the_card_takes_no_turns(tmp_path):
+    """A model not on the card, or fitting beside the encoder, is asked at
+    once whatever the card is doing, and the card's measuring is never sent
+    to the CPU for it."""
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 1, lambda line: None, turns=False)
+    try:
+        lane.broken = False
+        with lane.room:
+            lane.running = 1
+        got_in, _entered, leave, thread = _entered_within(lane.model_turn, 5)
+        assert got_in and not lane.model_phase
+        with lane.card_turn() as free:
+            assert free
+        leave.set()
+        thread.join(5)
+    finally:
+        with lane.room:
+            lane.running = 0
+        lane.broken = True
+        _close(lane)

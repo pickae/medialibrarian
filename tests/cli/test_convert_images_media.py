@@ -343,7 +343,7 @@ class TestTheCornerProbeAgainstImageMagick:
         page = tmp_path / "page.png"
         subprocess.run(imagemagick.convert_argv(
             ["-size", "8x8", "xc:" + colour, str(page)]), check=True)
-        found = ci.Run._identify_corner(None, str(page))
+        found = ci.box_and_corners(str(page), "10%", 8, 8)[1]
         assert found is not None
         assert (found[1] >= ci.LIGHTNESS_THRESHOLD) is margin
 
@@ -351,7 +351,7 @@ class TestTheCornerProbeAgainstImageMagick:
         page = tmp_path / "page.png"
         subprocess.run(imagemagick.convert_argv(
             ["-size", "8x8", "xc:#f5ecd7", str(page)]), check=True)
-        colour = ci.Run._identify_corner(None, str(page))[0]
+        colour = ci.box_and_corners(str(page), "10%", 8, 8)[1][0]
         bordered = subprocess.run(imagemagick.convert_argv(
             [str(page), "-bordercolor", colour, "-border", "1",
              "-format", "%[pixel:p{0,0}]", "info:"]),
@@ -360,8 +360,8 @@ class TestTheCornerProbeAgainstImageMagick:
 
 
 class TestTheBoxAndCornersInOneCall:
-    """The lane's single decode answers what the trim box and the corner probe
-    each answered on their own, for a page in each colour model."""
+    """The measuring call answers what the trim box and the corner probe
+    each answer on their own, for a page in each colour model."""
 
     @pytest.mark.parametrize("colorspace", ["sRGB", "Gray", "CMYK"])
     def test_same_answers_as_two_calls(self, tmp_path, colorspace):
@@ -372,20 +372,30 @@ class TestTheBoxAndCornersInOneCall:
              str(page)]), check=True)
         run = ci.Run.__new__(ci.Run)
         run.options = {"fuzzCommand": "10%"}
-        box, corners = run._box_and_corners(str(page))
+        box, corners = run._box_and_corners(str(page), 200, 300)
         alone = subprocess.run(imagemagick.identify_argv(
             ["-fuzz", "10%", "-format", "%@", str(page)]),
             stdout=subprocess.PIPE, check=True).stdout.decode()
-        assert box == ci._parse_box(alone)
-        assert box is not None and box[2:] != (0, 0)
-        assert corners == ci.Run._identify_corner(None, str(page))
+        # Within the plain trim's box - the specks left out of it, and a
+        # CMYK JPEG's ringing measured in sRGB as the corners are - and
+        # around the drawn rectangle to within a cell of the speck mask.
+        plain = ci._parse_box(alone)
+        assert box is not None and plain is not None
+        width, height, left, top = box
+        assert plain[2] <= left <= 20 and plain[3] <= top <= 30
+        assert 171 <= left + width <= plain[2] + plain[0]
+        assert 261 <= top + height <= plain[3] + plain[1]
+        alone = subprocess.run(imagemagick.convert_argv(
+            [str(page), "-colorspace", "sRGB", "-format", ci._CORNER_FORMAT,
+             "info:"]), stdout=subprocess.PIPE, check=True).stdout.decode()
+        assert corners == ci._parse_corners(alone)
 
     def test_an_unreadable_page_answers_nothing(self, tmp_path):
         page = tmp_path / "page.jpg"
         page.write_bytes(b"not a picture")
         run = ci.Run.__new__(ci.Run)
         run.options = {"fuzzCommand": "10%"}
-        assert run._box_and_corners(str(page)) == (None, None)
+        assert run._box_and_corners(str(page), 200, 300) == (None, None)
 
 
 def test_the_environment_really_is_the_one_being_claimed():
@@ -393,3 +403,39 @@ def test_the_environment_really_is_the_one_being_claimed():
     ran against no tool at all."""
     assert _MODES, "collected without a readable -list format"
     assert os.environ.get("SKIP_TOOL_PREFLIGHT", "") == "" or _WRITABLE
+
+
+class TestTheTrimLeavesSpecksOut:
+    """A dust speck in a paper margin does not hold the trim out, as it does
+    not on the card (--trim-specks); a page of nothing but specks is blank."""
+
+    def _page(self, tmp_path, *draws):
+        page = tmp_path / "page.png"
+        subprocess.run(imagemagick.convert_argv(
+            ["-size", "1000x1500", "xc:white", "-fill", "black",
+             *[arg for draw in draws for arg in ("-draw", draw)],
+             str(page)]), check=True)
+        return str(page)
+
+    def test_a_speck_in_the_margin_is_left_out(self, tmp_path):
+        page = self._page(tmp_path, "rectangle 100,150 899,1349",
+                          "rectangle 20,20 21,21")
+        box, _corners = ci.box_and_corners(page, "10%", 1000, 1500)
+        assert box is not None
+        width, height, left, top = box
+        assert 96 <= left <= 100 and 146 <= top <= 150
+        assert left + width == 900 and top + height == 1350
+
+    def test_a_page_of_specks_alone_is_blank(self, tmp_path):
+        page = self._page(tmp_path, "rectangle 20,20 21,21",
+                          "rectangle 900,1400 901,1401")
+        box, corners = ci.box_and_corners(page, "10%", 1000, 1500)
+        assert box is not None
+        verdict = ci.trim_verdict(1000, 1500, box[:2], lambda: corners)[0]
+        assert verdict == "blank"
+
+    def test_a_page_number_is_kept(self, tmp_path):
+        page = self._page(tmp_path, "rectangle 100,150 899,1349",
+                          "rectangle 495,1420 504,1439")
+        box, _corners = ci.box_and_corners(page, "10%", 1000, 1500)
+        assert box is not None and box[3] + box[1] == 1440

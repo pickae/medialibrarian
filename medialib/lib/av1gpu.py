@@ -11,9 +11,10 @@ ImageMagick call, only a faster road for the images it can carry:
   older av1gpu drops it;
 - it reads JPEG on the GPU, PNG and WebP on the CPU (on
   :data:`DECODE_THREADS` threads), and nothing else;
-- it crops and shrinks on the card after the decode (since av1gpu 0.7.0), with
-  ImageMagick's ``-crop`` and ``-resize 'WxH>'`` geometry and filter, so a page
-  the CPU would have trimmed or resized is still the card's.
+- it crops and shrinks on the card after the decode, with ImageMagick's
+  ``-crop`` and ``-resize 'WxH>'`` geometry and filter, and decides a scan's
+  trim there too - dust specks in the margin left out - so a page the CPU
+  would have trimmed or resized is still the card's.
 
 So the caller decides per image, and everything it does not take - and
 everything it was given and did not write - goes to ImageMagick.
@@ -42,6 +43,11 @@ converting many small folders at once, say: their images have to be gathered
 into one caller's chunks, since a call per folder would pay the 2 s per folder,
 and several at once would only share the card.
 
+Every call takes the card in its turn (:func:`medialib.lib.modelserver.card_turn`,
+kind :data:`medialib.lib.gpu.AV1GPU`, :data:`NEED_MIB` of it): a language model
+on the card is cleared off first where the call does not fit beside it, and a
+whisper run or a model request already there is waited for.
+
 Batch mode names every output after its input's BASE name, in one flat folder,
 so two `cover.jpg` in different folders would land on each other. Each input is
 therefore handed over as a numbered symlink, and the number maps the output back
@@ -50,12 +56,16 @@ to the image it belongs to.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 
-from medialib.lib import errorlog, runlog, safety, settings, toolcapture, tooldeps
+from medialib.lib import errorlog, gpu, modelserver, runlog, safety, settings, toolcapture, tooldeps
 
 __all__ = [
     "PRESETS",
@@ -64,8 +74,6 @@ __all__ = [
     "EXTENSIONS",
     "CHUNK_MEGAPIXELS",
     "MAX_PIXELS",
-    "transforms",
-    "trims",
     "fitted_size",
     "max_size",
     "DECODE_THREADS_VARIABLE",
@@ -76,6 +84,7 @@ __all__ = [
     "PROBE_FORMAT",
     "takes_probe",
     "encode_chunk",
+    "identify",
 ]
 
 # The setting naming the encoder, by name on PATH or by path. Set to nothing,
@@ -99,15 +108,6 @@ CHUNK_MEGAPIXELS = 24000
 MAX_PIXELS = 100_000_000
 MAX_MEGAPIXELS = "100"
 
-# What an av1gpu that crops and resizes lists in its --help; one older than
-# that (0.7.0) is not used at all.
-_TRANSFORM_OPTION = "--max-input-mp"
-# What an av1gpu that trims on the card (0.11.0 or newer) says in its --help:
-# --trim with the conditions convert-images puts on a trim, of which this is
-# the last added.
-_TRIM_OPTION = "--trim-lightness"
-_help: dict[str, bytes] = {}
-
 # The CPU threads av1gpu decodes PNG and WebP on, in place of its own 4, unless
 # the environment already names a number. On 40 comic pages of 2035x2960 at
 # 4:4:4 10-bit, turbo, on an RTX 5090 (av1gpu cbea9b8): 55-57 MP/s with 4,
@@ -116,46 +116,27 @@ _help: dict[str, bytes] = {}
 DECODE_THREADS_VARIABLE = "GP_FALLBACK_WORKERS"
 DECODE_THREADS = 8
 
-def binary(log=None) -> str:
+
+# What one call takes of the card, in MiB: the ~6 GB measured above.
+NEED_MIB = 6144
+
+
+@contextlib.contextmanager
+def _turn():
+    """The card's turn for one call (see the module); gpu.TurnAborted when
+    the run is told to stop while it waits."""
+    with modelserver.card_turn(gpu.AV1GPU, NEED_MIB, runlog.log):
+        yield
+
+
+def binary() -> str:
     """The encoder to run, or ``""`` when this host has none - or was told not
-    to use one, or has one too old to crop and resize, which <log> is told."""
+    to use one."""
     name = os.environ.get(ENCODER_VARIABLE, DEFAULT_BINARY)
     if not name:
         return ""
     name = os.path.expanduser(name)
-    if not tooldeps.tool_present(name):
-        return ""
-    if not transforms(name):
-        if log:
-            log("WARNING: %s predates av1gpu 0.7.0 and cannot crop or resize "
-                "- encoding on the CPU; update it to use the card." % name)
-        return ""
-    return name
-
-
-def _help_text(encoder: str) -> bytes:
-    """<encoder>'s --help, asked once."""
-    if encoder not in _help:
-        try:
-            answer = subprocess.run([encoder, "--help"], capture_output=True,
-                                    timeout=30)
-            _help[encoder] = answer.stdout + answer.stderr
-        except (OSError, subprocess.SubprocessError):
-            _help[encoder] = b""
-    return _help[encoder]
-
-
-def transforms(encoder: str) -> bool:
-    """Whether <encoder> crops and resizes, from its --help; asked once."""
-    return _TRANSFORM_OPTION.encode() in _help_text(encoder)
-
-
-def trims(encoder: str) -> bool:
-    """Whether <encoder> decides a trim on the card - finds the margin, and
-    keeps or skips the page by the conditions it is given - from its --help.
-    One that cannot is still given every page it takes with the crop measured
-    on the CPU."""
-    return _TRIM_OPTION.encode() in _help_text(encoder)
+    return name if tooldeps.tool_present(name) else ""
 
 
 # av1gpu encodes images below 1 MP with a preset of their own, `base` by
@@ -347,7 +328,9 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
     and its conditions. An image the trim found blank is not written and not a
     failure: its index goes into ``report["blank"]``, the number of images the
     card trimmed into ``report["trimmed"]``, and what the call found blank about
-    each skipped image into ``report["blank_lines"]``, when there is a <report>.
+    each skipped image into ``report["blank_lines"]``, when there is a <report>,
+    and how long the call waited for its turn on the GPU and then ran, in
+    seconds, into ``report["waited"]`` and ``report["seconds"]``.
 
     Returns the indices into <items> whose destination was written, and the
     encoder's exit status. A destination is only written once the encoder has
@@ -392,12 +375,24 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
             "--max-mp", MAX_MEGAPIXELS, "--max-input-mp", MAX_MEGAPIXELS,
             *extra]
     said = _Listener()
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, env=environment)
-    assert process.stdout is not None
-    said.drain(process.stdout)
-    status = process.wait()
+    asked = time.monotonic()
+    started = asked
+    try:
+        with _turn():
+            started = time.monotonic()
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT,
+                                       env=environment)
+            assert process.stdout is not None
+            said.drain(process.stdout)
+            status = process.wait()
+        if report is not None:
+            report["waited"] = started - asked
+            report["seconds"] = time.monotonic() - started
+    except gpu.TurnAborted:
+        # Stopped before its turn came: nothing was started, nothing written.
+        return [], -2
     if status < 0:
         _report_unwritten(argv, status, said, items, set())
         return [], status
@@ -428,6 +423,40 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
         done.append(index)
     _report_unwritten(argv, status, said, items, set(done) | blank)
     return done, status
+
+
+def identify(encoder: str, paths: list, extra=()) -> dict:
+    """What the card measures of each image in <paths> without encoding it
+    (``--identify``), with <extra> - the trim and its conditions - by path:
+    av1gpu's own JSON line, read as a dict. An image it did not answer for is
+    left out, and the whole of it when the call fails; the caller measures
+    those itself. One call for all of them: a few seconds for a thousand
+    pages."""
+    if not paths:
+        return {}
+    with tempfile.NamedTemporaryFile("w", suffix=".list") as listing:
+        listing.write("".join(path + "\n" for path in paths))
+        listing.flush()
+        environment = dict(os.environ)
+        environment.setdefault(DECODE_THREADS_VARIABLE, str(DECODE_THREADS))
+        try:
+            with _turn():
+                answer = subprocess.run(
+                    [encoder, "--batch", listing.name, "--identify",
+                     "--max-input-mp", MAX_MEGAPIXELS, *extra],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, env=environment, check=False)
+        except (OSError, gpu.TurnAborted):
+            return {}
+    found = {}
+    for line in answer.stdout.decode("utf-8", "surrogateescape").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("file"), str):
+            found[entry["file"]] = entry
+    return found
 
 
 def _report_unwritten(argv: list, status: int, said, items,

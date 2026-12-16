@@ -1,9 +1,10 @@
 """Tests for medialib.lib.gpu - whose turn it is on the GPU.
 
-What is pinned: the two kinds never run together, in one process or in
-several, unless the settings say both fit; whisper goes first, but not for
-ever; a process that died holds nothing; a run told to stop stops waiting;
-and a claim is never taken inside the other kind's.
+What is pinned: the model and a job never run together, in one process or in
+several, unless the settings say both fit; jobs of any kind share the card
+where they fit and wait where they do not; jobs go first, but not for ever;
+a process that died holds nothing; a run told to stop stops waiting; and a
+claim is never taken inside the other kind's.
 """
 
 import os
@@ -115,6 +116,72 @@ class TestTheTwoKinds:
         running.end()
         assert settling.runs(5)
         assert not hold(gpu.WHISPER, 9000).runs()
+
+
+class TestJobsOfAnyKind:
+    def test_any_kind_but_the_models_is_a_job(self):
+        assert gpu.is_job(gpu.WHISPER) and gpu.is_job(gpu.AV1GPU)
+        assert not gpu.is_job(gpu.MODEL)
+
+    @pytest.mark.parametrize("first, then", [(gpu.MODEL, gpu.AV1GPU),
+                                             (gpu.AV1GPU, gpu.MODEL)])
+    def test_the_model_and_an_encoder_take_turns(self, hold, first, then):
+        need = {gpu.MODEL: None, gpu.AV1GPU: 6000}
+        holder = hold(first, need[first])
+        assert holder.runs(5)
+        waiting = hold(then, need[then])
+        assert not waiting.runs()
+        holder.end()
+        assert waiting.runs(5)
+
+    def test_jobs_of_two_kinds_share_it_where_they_fit(self, hold):
+        assert hold(gpu.WHISPER, 8000).runs(5)
+        assert hold(gpu.AV1GPU, 6000).runs(5)
+
+    def test_a_job_that_does_not_fit_beside_another_waits(self, hold):
+        holder = hold(gpu.WHISPER, CARD - gpu.DESKTOP_MIB - 1000)
+        assert holder.runs(5)
+        waiting = hold(gpu.AV1GPU, 6000)
+        assert not waiting.runs()
+        holder.end()
+        assert waiting.runs(5)
+
+    def test_one_that_takes_the_card_alone_is_waited_for(self, hold):
+        holder = hold(gpu.AV1GPU, 6000)
+        assert holder.runs(5)
+        waiting = hold(gpu.WHISPER)
+        assert not waiting.runs()
+        holder.end()
+        assert waiting.runs(5)
+
+    def test_the_held_job_is_named(self):
+        assert gpu.held_job() == ""
+        with gpu.claim(gpu.AV1GPU, 6000):
+            assert gpu.held_job() == gpu.AV1GPU
+        with gpu.claim(gpu.MODEL):
+            assert gpu.held_job() == ""
+
+    def test_a_waiting_job_of_any_kind_is_wanted(self, hold):
+        assert not gpu.job_wanted()
+        holder = hold(gpu.AV1GPU, 6000)
+        assert holder.runs(5)
+        assert gpu.job_wanted()
+
+    def test_a_waiting_request_names_the_jobs_it_waits_for(self, hold):
+        assert hold(gpu.AV1GPU, 6000).runs(5)
+        lines = []
+        waiting = threading.Thread(target=lambda: _claim_briefly(lines),
+                                   daemon=True)
+        waiting.start()
+        deadline = time.time() + 5
+        while not lines and time.time() < deadline:
+            time.sleep(0.01)
+        assert lines == ["Waiting for the GPU: av1gpu is using it"]
+
+
+def _claim_briefly(lines):
+    with gpu.claim(gpu.MODEL, None, say=lines.append):
+        pass
 
 
 class TestBothOnTheCard:

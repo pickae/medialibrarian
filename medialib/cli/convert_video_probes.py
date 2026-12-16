@@ -22,6 +22,22 @@ from medialib.lib import enums
 INTEL_PCI_VENDOR = "0x8086"
 
 
+# What a one-frame NVENC test encode takes of the card, in MiB.
+PROBE_MIB = 256
+
+
+def _run_on_card(argv: list):
+    """:func:`_run` in the card's turn for NVENC (:mod:`medialib.lib.gpu`): a
+    full card would fail the test and pass for no NVENC at all."""
+    from medialib.lib import gpu, modelserver
+    from medialib.lib.runlog import log
+    try:
+        with modelserver.card_turn(gpu.NVENC, PROBE_MIB, log):
+            return _run(argv)
+    except gpu.TurnAborted:
+        return _run(["false"])
+
+
 def _run(argv: list, capture: bool = False):
     try:
         return subprocess.run(argv, stdin=subprocess.DEVNULL,
@@ -406,9 +422,10 @@ def pq_source_to_convert(settings) -> bool:
 def nvenc_works(encoder: str) -> bool:
     """True when a one-frame test encode succeeds: GPU present, driver up, that
     codec's NVENC block available."""
-    return _run(["ffmpeg", "-hide_banner", "-v", "error", "-f", "lavfi",
-                 "-i", "color=c=black:s=256x256:r=5:d=1", "-c:v", encoder,
-                 "-pix_fmt", "p010le", "-f", "null", "-"]).returncode == 0
+    return _run_on_card(
+        ["ffmpeg", "-hide_banner", "-v", "error", "-f", "lavfi",
+         "-i", "color=c=black:s=256x256:r=5:d=1", "-c:v", encoder,
+         "-pix_fmt", "p010le", "-f", "null", "-"]).returncode == 0
 
 
 def nvenc_tune_works(encoder: str, tune: str) -> bool:
@@ -419,10 +436,11 @@ def nvenc_tune_works(encoder: str, tune: str) -> bool:
     the driver and the GPU generation at once - and only an actual encode has all
     three in play.
     """
-    return _run(["ffmpeg", "-hide_banner", "-v", "error", "-f", "lavfi",
-                 "-i", "color=c=black:s=256x256:r=5:d=1", "-c:v", encoder,
-                 "-pix_fmt", "p010le", "-preset", "p7", "-tune", tune,
-                 "-f", "null", "-"]).returncode == 0
+    return _run_on_card(
+        ["ffmpeg", "-hide_banner", "-v", "error", "-f", "lavfi",
+         "-i", "color=c=black:s=256x256:r=5:d=1", "-c:v", encoder,
+         "-pix_fmt", "p010le", "-preset", "p7", "-tune", tune,
+         "-f", "null", "-"]).returncode == 0
 
 
 def vaapi_works(node: str) -> bool:

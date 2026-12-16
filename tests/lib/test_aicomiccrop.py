@@ -201,6 +201,79 @@ class TestConvertComics:
             "page.jpg": [900, 1300, 10, 20]}
         assert bumped == {"pagesRecropped": 1}
 
+    def test_with_a_card_the_pages_it_reads_are_measured_there(self, tmp_path,
+                                                               monkeypatch):
+        """The card's --identify measures the JPEG, PNG and WebP pages, specks
+        left out; only the others are decoded on the CPU."""
+        book = tmp_path / "book"
+        book.mkdir()
+        for name in ("a.jpg", "b.png", "c.tif"):
+            (book / name).write_bytes(b"x")
+        asked = {}
+
+        def identify(encoder, paths, extra=()):
+            asked["paths"], asked["extra"] = sorted(paths), list(extra)
+            return {path: {"width": W, "height": H, "trim": {
+                "verdict": "cut", "box": "900x1300+50+100",
+                "keep": "920x1320+40+90", "corners": [
+                    {"rgb": [255, 255, 255], "lightness": 100}] * 4}}
+                for path in paths if path.endswith(".jpg")}
+
+        monkeypatch.setattr(cc.av1gpu, "identify", identify)
+        on_cpu = []
+        monkeypatch.setattr(cc, "_crop_page", lambda path, root, fuzz: (
+            on_cpu.append(path) or (path, Page(
+                path.rpartition("/")[2], W, H, (0, 0, W, H), None, "white"))))
+        reviewed = {}
+        monkeypatch.setattr(aicomiccrop, "review_book",
+                            lambda pages, **_k: reviewed.setdefault(
+                                "pages", dict(pages)) and {})
+        state = cc.Run(crop_review=True, keep_pages=False, fuzz=10,
+                       crop_meter="", card="av1gpu")
+        assert state._review_crops(str(book), "book.cbz") == ""
+        assert asked["paths"] == [str(book / "a.jpg"), str(book / "b.png")]
+        assert "--trim-specks" in asked["extra"]
+        assert sorted(on_cpu) == [str(book / "b.png"), str(book / "c.tif")]
+        page = reviewed["pages"][str(book / "a.jpg")]
+        assert page == Page("a.jpg", W, H, (40, 90, 960, 1410),
+                            (50, 100, 950, 1400), "srgb(255,255,255)")
+
+    def test_under_the_lane_the_review_takes_the_model_s_turn(self, tmp_path,
+                                                              monkeypatch):
+        """With the lane's card, the review waits for the model's turn, and
+        the pages are measured on the CPU while the model has the card."""
+        book = tmp_path / "book"
+        book.mkdir()
+        (book / "a.jpg").write_bytes(b"x")
+        events = []
+
+        class Lane:
+            @contextlib.contextmanager
+            def model_turn(self):
+                events.append("model in")
+                yield
+                events.append("model out")
+
+            @contextlib.contextmanager
+            def card_turn(self):
+                yield False
+
+        monkeypatch.setattr(cc.av1gpu, "identify",
+                            lambda *_a: pytest.fail("measured on the card"))
+        monkeypatch.setattr(cc, "_crop_page", lambda path, root, fuzz: (
+            events.append("cpu") or (path, Page(
+                "a.jpg", W, H, (0, 0, W, H), None, "white"))))
+        monkeypatch.setattr(aicomiccrop, "review_book",
+                            lambda pages, **_k: events.append("review") or {})
+        state = cc.Run(crop_review=True, keep_pages=False, fuzz=10,
+                       crop_meter="", card="av1gpu", lane=Lane())
+        assert state._review_crops(str(book), "book.cbz") == ""
+        assert events == ["cpu", "model in", "review", "model out"]
+
+    def test_a_page_the_card_found_blank_is_left_out(self):
+        assert cc._card_page("/b/x.jpg", "/b", {
+            "width": W, "height": H, "trim": {"verdict": "blank"}}) is None
+
     def test_without_the_review_nothing_is_measured(self, tmp_path,
                                                     monkeypatch):
         monkeypatch.setattr(cc, "_crop_page", lambda *_a: pytest.fail("measured"))
