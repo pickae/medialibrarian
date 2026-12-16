@@ -589,7 +589,7 @@ class TestTheListsEachFolderLeaves:
         monkeypatch.setattr(run.tmdblookup, "tag_plex_ids", fake_tag)
         state = run.Run(script_dir=str(script), ram_root="",
                         skips=safety.RunSkipLog(), fragments_file="",
-                        whisper={"jobs": 1}, whisper_said=[],
+                        whisper={"jobs": 1},
                         ffsubsync_quality="yes",
                         long_names=tmdblookup.LongNames(),
                         unfixed_movies=[], commentary_orphans=[],

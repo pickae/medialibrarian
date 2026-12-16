@@ -11,7 +11,7 @@ import pytest
 
 from medialib.lib import whisper
 
-pytestmark = pytest.mark.pure
+pytestmark = [pytest.mark.pure, pytest.mark.usefixtures("whispers_turn")]
 
 GPU = {"device": "cuda", "computeType": "float16", "model": "large-v3",
        "modelMulti": "large-v3", "threads": "4", "jobs": 2, "batchSlots": 16}

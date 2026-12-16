@@ -126,6 +126,7 @@ class TestJudge:
         assert cd.judge(film, quiet).kind == cd.UNSURE
 
 
+@pytest.mark.usefixtures("cleared_card")
 class TestProbe:
     WHISPER = {"device": "cuda", "computeType": "float16",
                "model": "distil-large-v3.5", "modelMulti": "large-v3-turbo",
@@ -135,6 +136,7 @@ class TestProbe:
         calls = []
 
         def run(argv, **_kwargs):
+            assert cd.gpu.held(cd.gpu.WHISPER)
             calls.append(argv)
             return SimpleNamespace(returncode=returncode, stdout=stdout,
                                    stderr=stderr)

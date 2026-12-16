@@ -400,18 +400,13 @@ def _triage_at_exit() -> None:
         path = current_file()
         if not os.path.isfile(path):
             return
-        # An atexit hook registered during exit does not run, so if triage
-        # lazily loads modelserver and starts an on-demand server, stop it
-        # explicitly before the process leaves.
-        had_server = "medialib.lib.modelserver" in sys.modules
-        from medialib.lib import aierrorlog
+        from medialib.lib import aierrorlog, modelserver
         try:
             aierrorlog.triage_file(path)
         finally:
-            if not had_server:
-                server = sys.modules.get("medialib.lib.modelserver")
-                if server is not None:
-                    server.stop_all()
+            # A hook registered during exit does not run, and one registered
+            # earlier may have: what triage loaded is let go of here.
+            modelserver.finish_run()
     except Exception:
         pass
 

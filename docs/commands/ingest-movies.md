@@ -1296,11 +1296,14 @@ transcribed waits until the commentary transcription is finished, and is then
 transcribed while the remux goes on. All of it is finished before the tagging
 renames anything.
 
-**The GPU is shared only where it has room.** A model served from this machine
-or its network (a `llmUrl` that is local) runs beside the commentary
-transcription only when nvidia-smi shows free memory for it. Set the
-`llmVramGB` [setting](../settings.md) to what it needs; unset, the
-model takes the whole card and never runs beside whisper. A server the run
+**The model and whisper take turns on the GPU.** A model served from this
+machine is unloaded while whisper transcribes, and loaded again for the next
+request. A model another medialib command is using stays: the run waits for
+that command to end, and says so. When the run ends, however it ends, a model
+it loaded is unloaded
+([Sharing a server](../models.md#sharing-a-server-with-an-agent-session)). On
+a card with room for both, set the `llmVramGB` [setting](../settings.md) to
+what the model needs, and they run side by side. A server the run
 starts itself (`llmServe`, see
 [Language models](../models.md#several-servers-one-card)) is started
 only with that room; without it, the next server listed is asked. A hosted

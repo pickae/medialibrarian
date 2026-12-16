@@ -214,7 +214,7 @@ class TestTheOmittedPhase:
         state = run.Run(script_dir="", ram_root="", skips=None,
                         fragments_file="",
                         whisper={"jobs": 1},
-                        whisper_said=[], ffsubsync_quality="yes",
+                        ffsubsync_quality="yes",
                         long_names=tmdblookup.LongNames(),
                         unfixed_movies=[], omit_phases=omit)
         run._ingest(state, "/x", subtitle_work, "x")
@@ -466,6 +466,7 @@ class TestTheLanePlacement:
         state = run.Run(whisper={"device": "cuda", "jobs": 1},
                         ram_root=str(tmp_path), fragments_file="",
                         ffsubsync_quality="no", unfixed_movies=[])
+        monkeypatch.setattr(run.gpu, "card_mib", lambda: 32000)
         # No subtitle work, but the commentary runs: the transcode still
         # goes beside it.
         run._films_in_lanes(state, str(tmp_path), False, lanes.FilmLocks(),

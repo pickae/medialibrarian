@@ -337,6 +337,7 @@ class TestTheQueue:
     def test_it_follows_the_local_trait(self, monkeypatch, entry, jobs):
         monkeypatch.setattr(llmclient.socket, "getaddrinfo",
                             lambda host, port: [(0, 0, 0, "", ("93.184.216.34", 0))])
+        monkeypatch.setattr(llmclient.modelserver, "kind", lambda url: "")
         llm = llmclient.build(entry, "m")
         assert llm.jobs == jobs
         assert (llm._slots is None) == (jobs == 0)

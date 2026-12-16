@@ -81,6 +81,8 @@ class TestTheServer:
         assert (traits.vision, traits.tools) == (False, True)
 
     def test_ollama_says_its_capabilities_size_and_experts(self, monkeypatch):
+        from medialib.lib import modelserver
+        monkeypatch.setattr(modelserver, "kind", lambda url: "ollama")
         self._server(monkeypatch, {"/api/show": {
             "capabilities": ["completion", "vision", "thinking"],
             "details": {"parameter_size": "30.5B"},
@@ -97,6 +99,16 @@ class TestTheServer:
         runcontext.note_interrupted()
         _named("my-own-name")
         assert not any(url.endswith("/api/show") for url in asked)
+
+    def test_a_switcher_is_not_made_to_load_the_model(self, monkeypatch):
+        """Any POST naming a model is a request to load it there."""
+        from medialib.lib import modelserver
+        asked = []
+        monkeypatch.setattr(llmtraits, "_server_json",
+                            lambda url, key, body=None: asked.append(body))
+        monkeypatch.setattr(modelserver, "kind", lambda url: "switcher")
+        _named("my-own-name")
+        assert asked and not any(asked)
 
     def test_a_hosted_api_is_not_asked(self, monkeypatch):
         monkeypatch.setattr(llmtraits, "_server_json",

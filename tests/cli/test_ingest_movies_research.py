@@ -27,7 +27,7 @@ FILM = "Nordwind (1998) {imdb-tt0000001}"
 def _state(tmp_path):
     return run.Run(script_dir=str(tmp_path / "script"), ram_root="",
                    skips=None, fragments_file="", whisper={},
-                   whisper_said=[], ffsubsync_quality="no",
+                   ffsubsync_quality="no",
                    long_names=tmdblookup.LongNames(), unfixed_movies=[])
 
 

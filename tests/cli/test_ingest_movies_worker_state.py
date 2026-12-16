@@ -24,7 +24,7 @@ def test_the_whisper_lane_s_work_pickles_with_the_run_s_model_usages():
     ocr.spans.add(0.0, 2.0)
     state = run_module.Run(
         script_dir="", ram_root="", skips=None, fragments_file="",
-        whisper={"jobs": 1}, whisper_said=[], ocr_usage=ocr,
+        whisper={"jobs": 1}, ocr_usage=ocr,
         commentary_judge_usage=aicommentary.Usage(),
         commentary_names_usage=aicommentarynames.Usage(),
         extras_llm=llmclient.Llm(api="openai", url="http://127.0.0.1:1",

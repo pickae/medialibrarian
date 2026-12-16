@@ -45,6 +45,7 @@ from medialib.lib import (
     tooldeps,
     workerpool,
 )
+from medialib.lib import whisper as whisper_lib
 
 # The workers carrying out what a paced lookup has prepared. One is plenty: a
 # rename or a chapter write takes a moment, the lookup seconds a film. The
@@ -159,7 +160,6 @@ def lazy_whisper_provider(ram_prefix: str, scratch_dirs: list[str], *,
     def provider() -> dict:
         whisper = settled[0]
         if whisper is None:
-            from medialib.lib import whisper as whisper_lib
             ramscratch.init_ram_base()
             scratch, status = ramscratch.ram_scratch_dir(ram_prefix)
             if status == 0 and scratch:
@@ -648,20 +648,16 @@ def commentary_only(program: str, script_dir: str, roots: list, *,
     ramscratch.add_exit_cleanup([ram_root])
     safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
     safety.trap_run_abort()
-    from medialib.lib import whisper as whisper_lib
-    whisper = whisper_lib.init_whisper_model(
-        str(runlog.cpu_count()), ram_root, log,
-        commentarytranscription.diarize_mib())
+    whisper = commentarytranscription.whisper_plan(ram_root)
     state_kwargs = {"script_dir": script_dir, "ram_root": ram_root,
                     "skips": safety.RunSkipLog(),
                     "fragments_file": fragments_file,
-                    "whisper": whisper, "whisper_said": [],
+                    "whisper": whisper,
                     "ffsubsync_quality": ffsubsync_quality,
                     "long_names": tmdblookup.LongNames()}
     if items is not None:
         state_kwargs["items"] = items
     state = movierun.Run(**state_kwargs)
-    jobs = whisper["jobs"]
     clean_name = rename_fn or (lambda name: name)
     orphans: list[str] = []
     unfixed: list[str] = []
@@ -679,7 +675,7 @@ def commentary_only(program: str, script_dir: str, roots: list, *,
                 clean_name, trackmodel.audio_stream_index, state.ram_root,
                 state.whisper, log,
                 lambda producer: movierun._drain_commentary(
-                    state, producer, jobs),
+                    state, producer),
                 movierules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
                 lambda prefix, movie, _durations=durations:
                 movierun._sidecar_too_small(prefix, movie, _durations),
@@ -694,6 +690,7 @@ def commentary_only(program: str, script_dir: str, roots: list, *,
                     os.path.join(root, relative)))
             safety.exit_if_aborted()
     finally:
+        whisper_lib.report_fallbacks(ram_root)
         ramscratch.run_exit_cleanup()
     write_path_list(
         script_dir, orphans_list, orphans,

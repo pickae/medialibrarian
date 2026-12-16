@@ -538,10 +538,10 @@ def init_abort_flag(path: str | None = None) -> str:
     runcontext.settle("ABORT_FLAG", path)
     runcontext.settle("ABORT_FLAG_OWNER", str(os.getpid()))
     atexit.register(release_abort_flag)
-    # The servers the run started before this flag are named in a file after
-    # it, where its other processes - and commands run inside it - find them.
+    # What any process of the run puts on the GPU is this one's to let go of,
+    # also where it asks no model itself and only a command it starts does.
     from medialib.lib import modelserver
-    modelserver.share_started()
+    atexit.register(modelserver.finish_run)
     return path
 
 

@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -459,19 +457,16 @@ class TestExitHook:
         errorlog._triage_at_exit()
         assert seen == []
 
-    def test_triage_at_exit_stops_lazily_loaded_modelserver(self, monkeypatch, tmp_path):
+    def test_what_triage_loads_is_let_go_of_after_it(self, monkeypatch,
+                                                      tmp_path):
+        from medialib.lib import modelserver
         monkeypatch.setenv("errorTriageLlm", "on")
         errorlog.settle_run(["convert-audio", "/lib"])
         _write_sample_log(tmp_path)
-
-        stopped: list[bool] = []
-        fake_server = SimpleNamespace(stop_all=lambda: stopped.append(True))
-
-        def load_server(_path):
-            monkeypatch.setitem(sys.modules, "medialib.lib.modelserver", fake_server)
-            return []
-
-        monkeypatch.delitem(sys.modules, "medialib.lib.modelserver", raising=False)
-        monkeypatch.setattr(aierrorlog, "triage_file", load_server)
+        order: list = []
+        monkeypatch.setattr(aierrorlog, "triage_file",
+                            lambda path: order.append("triage"))
+        monkeypatch.setattr(modelserver, "finish_run",
+                            lambda: order.append("finish"))
         errorlog._triage_at_exit()
-        assert stopped == [True]
+        assert order == ["triage", "finish"]

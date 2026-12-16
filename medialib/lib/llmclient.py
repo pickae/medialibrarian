@@ -80,6 +80,7 @@ from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
 from medialib.lib import (
+    gpu,
     llmharness,
     llmproviders,
     llmtraits,
@@ -101,6 +102,7 @@ from medialib.lib.llmrequest import (
     _request_seconds,
     _seconds_left,
     _UnavailableError,
+    give_back,
     time_limit,
 )
 from medialib.lib.modelmeter import Tally
@@ -557,6 +559,7 @@ class Llm:
                 server = _server(url, self.serve, self.serve_mib)
                 if not server.acquire(log, until=_deadline()):
                     continue
+                _serving[modelserver.root(url)] = server
             try:
                 listing = _listing(url, self.key)
                 if listing is None:
@@ -672,7 +675,7 @@ class Llm:
                 raise _out_of_time()
             try:
                 with self._slots_for(self.shared[0] if self.harness else 0) \
-                        as subagents:
+                        as subagents, self._turn_on_the_card():
                     started = time.monotonic()
                     outcome = self._ask_once(
                         system, prompt, pictures, numbered=numbered,
@@ -782,6 +785,38 @@ class Llm:
                     except LlmError:
                         pass
         return checked
+
+    @contextlib.contextmanager
+    def _turn_on_the_card(self) -> Iterator[None]:
+        """The GPU's turn for one request to a model served from this machine
+        (:mod:`medialib.lib.gpu`), with its server up: whisper's turn before
+        it may have stopped one a run started. What was waited for is not
+        taken off the step's :func:`time_limit`. Nothing for a model
+        elsewhere."""
+        if self.api != "openai" or not self.local \
+                or not modelserver.on_this_machine(self.url):
+            yield
+            return
+        # Without a command to start it with, the server is waited for: the
+        # run that holds it brings it back (modelserver.held_for_run).
+        server = _serving.get(modelserver.root(self.url)) \
+            or modelserver.Server(self.url)
+        while True:
+            try:
+                with gpu.claim(gpu.MODEL, gpu.model_mib(),
+                               runcontext.interrupted, runlog.log) as waited:
+                    give_back(waited)
+                    if not modelserver.was_evicted(self.url):
+                        modelserver.note_asked(self.url, self.model)
+                        yield
+                        return
+            except gpu.TurnAborted:
+                raise RunInterruptedError(
+                    "the run was interrupted, %s is not asked"
+                    % (self.model or self.url)) from None
+            if not server.bring_up(runlog.detail, until=_deadline()):
+                raise _UnavailableError("the model server at %s could not be "
+                                        "started again" % self.url)
 
     def _ask_once(
         self, system: str, prompt: str,
@@ -957,6 +992,10 @@ def build(entry: dict, name: str, settings: bool = False) -> Llm:
                harnesses=harnesses, harness_model=harness_model,
                subagents=_positive(entry, "subagents", 0, said),
                said=declared, name=name)
+
+
+# The server each address a request goes to is started by, where one is.
+_serving: dict[str, modelserver.Server] = {}
 
 
 def _server(url: str, command: str, need_mib: int) -> modelserver.Server:

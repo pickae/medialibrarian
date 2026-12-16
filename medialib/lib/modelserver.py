@@ -1,13 +1,13 @@
-"""A model server a run starts for itself when it needs one, and stops again.
+"""The model servers on this machine: started when a run needs one, cleared off
+the GPU when whisper does, and let go of when the run ends.
 
 A local model server holds most of a GPU, so the one a step would rather use
 is often not running - another holds the card - and a run should neither make
-the user start it beforehand nor leave it holding the card afterwards. A
+the user start it beforehand nor leave a model on the card afterwards. A
 :class:`Server` is an address and, optionally, the command that starts the
 server there:
 
-- answering already, it is used, and left as it was found - it is not this
-  run's to stop;
+- answering already, it is used;
 - not answering, it is started - in a process group of its own, its output
   kept in a log beside the run's scratch - where the GPU has the room it needs
   free, and used once it answers;
@@ -26,16 +26,26 @@ starts it again when it goes down, and stops at the end only what it started.
 A worker of such a run never starts or stops a server itself: it uses one that
 answers, and waits for the run to bring back one that does not.
 
-Work of the run that needs the GPU - whisper - stops every server the run
-started (:func:`stop_started`), wherever in the run it is: a worker, or a
-command run inside another, finds the outer run's servers in a file named after
-its abort flag. Whatever such a server holds is the run's, so nothing is
-tracked model by model. A stopped server stays down until the run next asks for
-it, when it is started again. A server the run found running is never stopped,
-nor asked to let a model go, whoever loaded it: the work that needs the GPU
-makes do with what is free. The file is kept in the temporary directory rather
-than beside the flag: a run's scratch, the flag with it, is handed back before
-the exit hooks run.
+Whisper takes the card in its turn (:func:`whispers_turn`), and then every
+model that sits on it goes (:func:`clear_card`) - but never one that another
+medialib command is using: whisper waits for that command to end, outside its
+turn, so that the command can go on asking. A command that wants the card for
+whisper itself has no such hold on it, or two of them would wait for each
+other. Another program's request - an interactive session's - is waited for,
+never cut off. A server that loads the model a request names (:data:`KINDS`)
+is asked to let it go and loads it again for the next request. One that cannot
+is stopped where a medialib run started it, and started again once a request
+wants it; where none did, it is left, and whisper makes do with the rest of
+the card.
+
+When a run ends (:func:`finish_run`), the servers it started are stopped and
+the models its requests made another server load are let go of, or left to the
+last run still using them. A model that was there before the run's first
+request stays. A run that is killed cannot do that itself, so a small process
+of its own outlives it for as long as it takes (:func:`_watch_over`).
+
+What was started and loaded is kept with the GPU's claims, for the whole
+machine: whichever process finds it knows which run it belongs to.
 """
 
 from __future__ import annotations
@@ -50,17 +60,21 @@ import shlex
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 
-from medialib.lib import runcontext, settings
+from medialib.lib import gpu, runcontext, settings
 
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
-           "held_for_run", "OWNER_VARIABLE", "stop_started", "share_started"]
+           "held_for_run", "OWNER_VARIABLE", "on_this_machine", "kind",
+           "holding", "unload", "clear_card", "whispers_turn", "was_evicted",
+           "note_asked", "finish_run"]
 
 # The process that holds the run's servers (:func:`held_for_run`), by its pid,
 # handed to the workers and the commands it starts.
@@ -85,14 +99,7 @@ _started_lock = threading.Lock()
 
 def free_vram() -> int:
     """The first GPU's free memory in MiB, 0 without one to ask."""
-    try:
-        done = subprocess.run(["nvidia-smi", "--query-gpu=memory.free",
-                               "--format=csv,noheader,nounits"],
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True)
-        return int((done.stdout or "0").split()[0])
-    except (OSError, ValueError, IndexError):
-        return 0
+    return gpu.free_mib() or 0
 
 
 def root(url: str) -> str:
@@ -136,19 +143,6 @@ def _listened_at(url: str) -> bool:
         return False
 
 
-def _alive(pid: int) -> bool:
-    # On Windows os.kill ends the process rather than asking after it.
-    if os.name == "nt":
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
 def _owner() -> int:
     """The live process, other than this one, that holds the run's servers;
     0 where there is none."""
@@ -156,7 +150,7 @@ def _owner() -> int:
         pid = int(runcontext.get(OWNER_VARIABLE) or 0)
     except ValueError:
         return 0
-    return pid if pid > 0 and pid != os.getpid() and _alive(pid) else 0
+    return pid if pid > 0 and pid != os.getpid() and gpu.is_running(pid) else 0
 
 
 def _end(process: subprocess.Popen | None) -> None:
@@ -191,9 +185,6 @@ class Server:
         self._timer: threading.Timer | None = None
         self._answered = False
         self._misses = 0
-        # Held for the whole run by :func:`held_for_run`: that use is not a
-        # request in flight.
-        self._held = False
 
     @property
     def started_here(self) -> bool:
@@ -206,8 +197,7 @@ class Server:
         :meth:`release`. In a worker of a run that holds its servers, only
         whether it answers, waiting for the run to bring it back - until
         ``until``, a time.monotonic() reading, where that comes sooner."""
-        # Asked for again: a server stopped to free the GPU may come back.
-        _unpark(self.url)
+        _want_again(self.url)
         owner = _owner()
         if owner:
             return self._await(owner, until)
@@ -223,8 +213,18 @@ class Server:
                     self._stop()
                 if not self._start(log):
                     return False
+            _back_up(self.url)
             self._users += 1
             return True
+
+    def bring_up(self, log: Callable[[str], None],
+                 until: float | None = None) -> bool:
+        """Whether the server answers, after starting it where it does not:
+        for a request to one that was stopped so whisper had the card."""
+        if not self.acquire(log, until):
+            return False
+        self.release()
+        return True
 
     def release(self) -> None:
         """The use :meth:`acquire` began is over: a server started here is
@@ -243,8 +243,9 @@ class Server:
             deadline = min(deadline, until)
         while True:
             if answering(self.url):
+                _back_up(self.url)
                 return True
-            if time.monotonic() >= deadline or not _alive(owner):
+            if time.monotonic() >= deadline or not gpu.is_running(owner):
                 return False
             time.sleep(_POLL)
 
@@ -252,9 +253,12 @@ class Server:
         """Started again where it has stopped answering: at once when the
         process started here is gone, after :data:`_WATCH_MISSES` looks in a
         row otherwise. A server found running that went away is started here
-        as one would be that was never running."""
+        as one would be that was never running. One stopped for whisper is
+        left down until a request wants it, and no server is started while
+        whisper has the card or waits for it."""
         with self._lock:
-            if answering(self.url) or _parked(self.url):
+            if answering(self.url) or gpu.wanted(gpu.WHISPER) \
+                    or was_evicted(self.url, unwanted=True):
                 self._misses = 0
                 return
             self._misses += 1
@@ -273,6 +277,15 @@ class Server:
             return self._wait(log)
         if not self.command:
             return False
+        try:
+            # Starting it may load its model, so it waits for whisper.
+            with gpu.claim(gpu.MODEL, gpu.model_mib(), runcontext.interrupted,
+                           log):
+                return self._start_on_card(log)
+        except gpu.TurnAborted:
+            return False
+
+    def _start_on_card(self, log: Callable[[str], None]) -> bool:
         free = free_vram()
         if free < self.need_mib:
             return False
@@ -330,10 +343,6 @@ class Server:
         self._answered = False
         _end(process)
 
-    def _busy(self) -> bool:
-        """Whether a request of this process is using the server now."""
-        return self._users > (1 if self._held else 0)
-
     def stop(self) -> None:
         """A server started here stopped now; one found running is left."""
         with self._lock:
@@ -369,8 +378,6 @@ def held_for_run(servers: Iterable[Server], log: Callable[[str], None],
         return
     unique = list({id(server): server for server in servers}.values())
     answered = [server for server in unique if server.acquire(log)]
-    for server in answered:
-        server._held = True
     had = runcontext.get(OWNER_VARIABLE, None)
     runcontext.settle(OWNER_VARIABLE, str(os.getpid()))
     done = threading.Event()
@@ -395,202 +402,518 @@ def held_for_run(servers: Iterable[Server], log: Callable[[str], None],
         for server in unique:
             with server._lock:
                 server._users = 0
-                server._held = False
             server.stop()
 
 
-def _run_file(what: str) -> str:
-    """The file every process of the run shares about ``what``, named after
-    the run's abort flag; "" before the run has one."""
-    flag = runcontext.abort_flag()
-    if not flag:
-        return ""
-    digest = hashlib.sha1(flag.encode("utf-8")).hexdigest()[:16]
-    return os.path.join(tempfile.gettempdir(),
-                        "medialib-%s.%s" % (what, digest))
+# --- what is kept for the whole machine ------------------------------------------
+
+# The servers started by medialib, and the servers whose model a run's
+# requests loaded, as records beside the GPU's claims (gpu.keep_record).
+_STARTED = "server."
+_LOADED = "loaded."
 
 
-# --- the servers a run started, stopped for the GPU ------------------------------
-
-# The servers stopped to free the GPU, by address: not started again until the
-# run asks for them. Every process of the run sees them as files named after
-# its abort flag; a process without one keeps them here.
-_parked_here: set[str] = set()
-_parked_lock = threading.Lock()
+def _digest(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
-def _parked_marker(url: str) -> str:
-    prefix = _run_file("parked")
-    if not prefix:
-        return ""
-    return prefix + "." + hashlib.sha1(
-        root(url).encode("utf-8")).hexdigest()[:12]
+def _run_pid() -> int:
+    """The process that owns this run: the outermost command, for a worker
+    and for a command run inside another."""
+    try:
+        pid = int(runcontext.get("ABORT_FLAG_OWNER") or 0)
+    except ValueError:
+        pid = 0
+    return pid if pid > 0 and gpu.is_running(pid) else os.getpid()
 
 
-def _park(url: str) -> None:
-    with _parked_lock:
-        _parked_here.add(root(url))
-    marker = _parked_marker(url)
-    if marker:
-        with contextlib.suppress(OSError), open(marker, "w", encoding="utf-8"):
-            pass
+def _of_run(url: str) -> dict:
+    from medialib import commands
+    pid = _run_pid()
+    return {"url": root(url), "run": pid, "run_stamp": gpu.process_stamp(pid),
+            "command": commands.current_program()}
 
 
-def _unpark(url: str) -> None:
-    with _parked_lock:
-        _parked_here.discard(root(url))
-    marker = _parked_marker(url)
-    if marker:
-        with contextlib.suppress(OSError):
-            os.remove(marker)
+def _is_mine(entry: dict) -> bool:
+    return entry["run"] == _run_pid() \
+        and entry["run_stamp"] == gpu.process_stamp(entry["run"])
 
 
-def _parked(url: str) -> bool:
-    """Whether the server at ``url`` was stopped to free the GPU and the run
-    has not asked for it since."""
-    with _parked_lock:
-        if root(url) in _parked_here:
-            return True
-    marker = _parked_marker(url)
-    return bool(marker) and os.path.exists(marker)
+def _run_is_over(entry: dict) -> bool:
+    return not gpu.is_running(entry["run"], entry["run_stamp"])
+
+
+# The servers stopped so whisper had the card, that no request has brought
+# back: every process asking one has to know it is down on purpose.
+_EVICTED = "evicted."
+
+
+def was_evicted(url: str, unwanted: bool = False) -> bool:
+    """Whether the server at ``url`` was stopped for whisper and is not back;
+    with ``unwanted``, only while no request has asked for it either."""
+    found = gpu.records(_EVICTED + _digest(root(url)))
+    return any(not (unwanted and entry["wanted"]) for entry in found.values())
+
+
+def _want_again(url: str) -> None:
+    if was_evicted(url, unwanted=True):
+        gpu.keep_record(_EVICTED + _digest(root(url)), {"wanted": True})
+
+
+def _back_up(url: str) -> None:
+    if was_evicted(url):
+        gpu.keep_record(_EVICTED + _digest(root(url)), None)
 
 
 def _note_started(url: str, pid: int) -> None:
-    """A server this process started, by its address and its process group,
-    named for the run's other processes."""
-    path = _run_file("servers")
-    if not path:
-        return
-    with contextlib.suppress(OSError), \
-            open(path, "a", encoding="utf-8") as handle:
-        handle.write("%s\t%d\n" % (root(url), pid))
+    """A server this process started, by its address and process group."""
+    gpu.keep_record("%s%d" % (_STARTED, pid),
+                    {**_of_run(url), "pid": pid,
+                     "stamp": gpu.process_stamp(pid)})
+    _watch_over()
 
 
-def share_started() -> None:
-    """Call once the run's abort flag is settled: the servers this process
-    started before it was are named in the file after it too, so the run's
-    other processes - its workers, and commands run inside it - find them."""
-    with _started_lock:
-        here = list(_started)
-    for server in here:
-        process = server._process
-        if process is not None and process.poll() is None:
-            _note_started(server.url, process.pid)
-
-
-def _started_elsewhere(mine: set[int]) -> dict[str, int]:
-    """The live servers another process of the run started, as their
-    process group by address; ``mine`` are this process's own."""
-    path = _run_file("servers")
-    found: dict[str, int] = {}
-    if not path:
-        return found
-    try:
-        with open(path, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except OSError:
-        return found
-    for line in lines:
-        base, _tab, figure = line.partition("\t")
-        try:
-            pid = int(figure)
-        except ValueError:
-            continue
-        if base and pid > 0 and pid not in mine and _leads_group(pid):
-            found[base] = pid
+def _started_servers() -> dict[str, dict]:
+    """The live servers any medialib run started; the records of ended ones
+    are removed."""
+    found = {}
+    for name, entry in gpu.records(_STARTED).items():
+        if _leads_group(entry["pid"], entry["stamp"]):
+            found[name] = entry
+        else:
+            gpu.keep_record(name, None)
     return found
 
 
-def _leads_group(pid: int) -> bool:
-    """Whether ``pid`` is alive and still leads its own process group, as a
-    server started here does - not a later process that took its number.
-    Never on a system without process groups (Windows), where none could be
-    signalled."""
+def _leads_group(pid: int, stamp: str) -> bool:
+    """Whether ``pid`` still leads its own process group, as a server started
+    here does. Never on a system without process groups (Windows), where none
+    could be signalled."""
     if not hasattr(os, "getpgid"):
         return False
     try:
-        return _alive(pid) and os.getpgid(pid) == pid
+        return gpu.is_running(pid, stamp) and os.getpgid(pid) == pid
     except OSError:
         return False
 
 
-def _say_stopped(log: Callable[[str], None] | None, base: str,
-                 why: str) -> None:
-    if log is not None:
-        log("Stopping the model server for %s%s: this run started it; it "
-            "is started again when next asked for"
-            % (base, why and ", " + why))
-
-
-def stop_started(log: Callable[[str], None] | None = None,
-                 why: str = "") -> list[str]:
-    """Every server this run started, stopped now for work that needs the GPU
-    it sits on - see the module. One a request of this process is using is
-    left; a server the run found running is never stopped. Each stays down
-    until the run asks for it again (:meth:`Server.acquire`). The addresses
-    stopped come back."""
-    with _started_lock:
-        here = list(_started)
-    mine: set[int] = set()
-    done: list[str] = []
-    for server in here:
-        process = server._process
-        if process is None or process.poll() is not None:
-            continue
-        mine.add(process.pid)
-        base = root(server.url)
-        with server._lock:
-            if server._busy() or server._process is not process:
-                continue
-            _park(base)
-            _end(process)
-        _say_stopped(log, base, why)
-        done.append(base)
-    for base, pid in sorted(_started_elsewhere(mine).items()):
-        _park(base)
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            _unpark(base)
-            continue
-        _say_stopped(log, base, why)
-        done.append(base)
-    return done
-
-
-def _forget_started() -> None:
-    """The files naming the run's servers and the ones it stopped, removed:
-    the run is over."""
-    path = _run_file("servers")
-    if not path:
-        return
+def _end_group(entry: dict) -> None:
+    """A server started by any process, stopped: asked first, killed after
+    :data:`_STOP_GRACE` seconds."""
+    pid = entry["pid"]
+    deadline = time.monotonic() + _STOP_GRACE
     with contextlib.suppress(OSError):
-        os.remove(path)
-    prefix = os.path.basename(_run_file("parked")) + "."
-    directory = os.path.dirname(path)
-    with contextlib.suppress(OSError):
-        for name in os.listdir(directory):
-            if name.startswith(prefix):
-                with contextlib.suppress(OSError):
-                    os.remove(os.path.join(directory, name))
+        os.killpg(pid, signal.SIGTERM)
+        while _leads_group(pid, entry["stamp"]):
+            # One of this process's own is a zombie until it is waited for.
+            with contextlib.suppress(OSError):
+                if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    break
+            if time.monotonic() >= deadline:
+                os.killpg(pid, signal.SIGKILL)
+                break
+            time.sleep(0.1)
 
 
-def _end_run_servers() -> None:
-    """As the run ends - in the process that owns it (or one no run was
-    settled in), or in any once the run is interrupted, since the whole run is
-    stopping - every server another of its processes started is stopped: a
-    worker ends without its exit hooks, so a server it started would outlive
-    the run. Then the run's notes of its servers are removed. A command run
-    inside another leaves the outer run its servers."""
-    owner = runcontext.get("ABORT_FLAG_OWNER")
-    if not (runcontext.interrupted() or not owner
-            or owner == str(os.getpid())):
+# --- the models servers hold -----------------------------------------------------
+
+# The servers that load the model a request names and can be asked to let it
+# go: a switcher in llama-swap's manner, whose /health names the model it
+# holds ("current") and which takes POST /unload; and Ollama.
+KINDS = ("switcher", "ollama")
+# Where each says what it holds.
+_HELD_AT = {"switcher": "/health", "ollama": "/api/ps"}
+
+_PROBE_TIMEOUT = 5
+# How often a server that is there but does not answer is asked what it holds.
+_HOLDING_TRIES = 5
+# A switcher answers once the model's process has ended.
+_UNLOAD_TIMEOUT = 90
+
+# How long whisper waits for a model another program is using.
+BUSY_SECONDS = 600
+
+_kinds: dict[str, str] = {}
+
+
+def on_this_machine(url: str) -> bool:
+    """Whether the server at ``url`` is this machine's, and so on its card."""
+    host = (urllib.parse.urlsplit(root(url)).hostname or "").lower()
+    return host in ("localhost", "::1", "0.0.0.0", socket.gethostname().lower()) \
+        or host.startswith("127.")
+
+
+def _json_at(url: str, payload: dict | None = None,
+             timeout: float = _PROBE_TIMEOUT):
+    """What ``url`` answers, as JSON: {} for an answer that is none, a refusal
+    among them, and None for no answer at all."""
+    request = urllib.request.Request(
+        url, data=None if payload is None else json.dumps(payload).encode())
+    if payload is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return json.loads(reply.read().decode("utf-8", "replace") or "{}")
+    except (urllib.error.HTTPError, ValueError):
+        return {}
+    except (OSError, http.client.HTTPException):
+        return None
+
+
+def _held_in(sort: str, answer) -> list[str] | None:
+    """The models ``answer``, to the question :data:`_HELD_AT` asks a ``sort``
+    of server, says it holds; None where it is not that sort's answer."""
+    if not isinstance(answer, dict):
+        return None
+    if sort == "switcher":
+        if "current" not in answer:
+            return None
+        return [str(answer["current"])] if answer["current"] else []
+    if not isinstance(answer.get("models"), list):
+        return None
+    return [str(entry.get("name") or entry.get("model"))
+            for entry in answer["models"] if isinstance(entry, dict)]
+
+
+def _held_by(sort: str, base: str) -> list[str] | None:
+    return _held_in(sort, _json_at(base + _HELD_AT[sort]))
+
+
+def kind(url: str) -> str | None:
+    """Which of :data:`KINDS` the server at ``url`` is, "" for another, and
+    None where it did not say: it is asked again the next time, as a busy
+    switcher taken for another server would keep its model for good."""
+    base = root(url)
+    if base not in _kinds:
+        silent = False
+        for sort in KINDS:
+            answer = _json_at(base + _HELD_AT[sort])
+            silent = silent or answer is None
+            if _held_in(sort, answer) is not None:
+                _kinds[base] = sort
+                break
+        else:
+            if silent:
+                return None
+            _kinds[base] = ""
+    return _kinds[base]
+
+
+def holding(url: str) -> list[str] | None:
+    """The models the server at ``url`` holds in memory now; None where it
+    cannot say."""
+    sort = kind(url)
+    if not sort:
+        return None
+    held = _held_by(sort, root(url))
+    for _ in range(_HOLDING_TRIES - 1):
+        # No answer from one that is there is no answer yet, not "nothing".
+        if held is not None or not _listened_at(url):
+            break
+        time.sleep(_POLL)
+        held = _held_by(sort, root(url))
+    return held
+
+
+def unload(url: str, model: str) -> None:
+    """Ask the server at ``url`` to let ``model`` go. It does once no request
+    is running on it."""
+    if kind(url) == "switcher":
+        _json_at(root(url) + "/unload", {"model": model}, _UNLOAD_TIMEOUT)
+    elif kind(url) == "ollama":
+        _json_at(root(url) + "/api/generate",
+                 {"model": model, "keep_alive": 0}, _UNLOAD_TIMEOUT)
+
+
+def _addresses() -> list[str]:
+    """Every model server on this machine the settings name, or a run
+    started."""
+    from medialib.lib import llmroster
+    from medialib.lib.llmrequest import LlmError
+
+    found = [entry["url"] for entry in _started_servers().values()]
+    try:
+        models = llmroster.load().models
+    except LlmError:
+        models = []
+    for llm in models:
+        if llm.api == "openai" and llm.local:
+            found += [root(url) for url in (llm.url, *llm.fallbacks)
+                      if on_this_machine(url)]
+    return list(dict.fromkeys(found))
+
+
+def clear_card(log: Callable[[str], None], need_mib: int | None = None) -> None:
+    """Every model off the GPU, for whisper, in whisper's turn - see the
+    module. Returns once the card shows the memory, or with what it has where
+    another program went on using a model for :data:`BUSY_SECONDS`.
+    Nothing goes where both fit (:func:`_both_fit`)."""
+    gpu.require(gpu.WHISPER)
+    if _both_fit(need_mib):
         return
-    for _base, pid in sorted(_started_elsewhere(set()).items()):
-        with contextlib.suppress(OSError):
-            os.killpg(pid, signal.SIGTERM)
-    _forget_started()
+    cleared = False
+    # A run killed while its model was loading: no server names that one yet.
+    if any(entry["loaded"] and _run_is_over(entry)
+           for entry in gpu.records(_LOADED).values()):
+        log("Unloading what an ended run left on the GPU")
+        cleared = True
+        deadline = time.monotonic() + BUSY_SECONDS
+        while not _let_go(_run_is_over) and time.monotonic() < deadline:
+            if runcontext.interrupted():
+                raise gpu.TurnAborted(gpu.WHISPER)
+    for entry in _started_servers().values():
+        if kind(entry["url"]):
+            continue
+        log("Stopping the model server at %s, so whisper has the GPU"
+            % entry["url"])
+        gpu.keep_record(_EVICTED + _digest(entry["url"]), {"wanted": False})
+        _end_group(entry)
+        cleared = True
+    for url in _addresses():
+        deadline = time.monotonic() + BUSY_SECONDS
+        said = waiting = False
+        while held := holding(url):
+            if not said:
+                log("Unloading %s from %s, so whisper has the GPU"
+                    % (", ".join(held), url))
+                said = cleared = True
+            elif not waiting:
+                waiting = True
+                log("Waiting for another program's requests to %s to end"
+                    % ", ".join(held))
+            if runcontext.interrupted():
+                raise gpu.TurnAborted(gpu.WHISPER)
+            if time.monotonic() >= deadline:
+                log("WARNING: %s at %s is still in use after %d minutes, "
+                    "whisper makes do with the rest of the GPU"
+                    % (", ".join(held), url, BUSY_SECONDS // 60))
+                break
+            for model in held:
+                unload(url, model)
+            if holding(url):
+                time.sleep(_POLL)
+    if cleared:
+        _await_memory()
 
 
-atexit.register(stop_all)
-atexit.register(_end_run_servers)
+def _await_memory(seconds: float = 15.0) -> None:
+    """Wait until the card's free memory has stopped rising: it shows a moment
+    after the process that held it is gone."""
+    deadline = time.monotonic() + seconds
+    before = gpu.free_mib()
+    while before is not None and time.monotonic() < deadline:
+        time.sleep(1)
+        now = gpu.free_mib()
+        if now is None or now <= before + 64:
+            return
+        before = now
+
+
+# The runs that want the card for whisper, by thread.
+_WANTING = "wanting."
+
+
+def _both_fit(need_mib: int | None) -> bool:
+    """Whether the settings say the model fits beside whisper
+    (:func:`gpu.model_mib`) and the card has what whisper needs free as it
+    is: ``need_mib``, or None for all that the model leaves."""
+    model = gpu.model_mib()
+    if model is None:
+        return False
+    if need_mib is None:
+        need_mib = (gpu.card_mib() or 0) - gpu.DESKTOP_MIB - model
+    return (gpu.free_mib() or 0) >= need_mib
+
+
+def _used_by_others() -> list[str]:
+    """The other medialib commands that are using a model on the card, by
+    name - see the module for the ones that do not count."""
+    wanting = {(entry["run"], entry["run_stamp"])
+               for entry in gpu.records(_WANTING).values()
+               if gpu.is_running(entry["pid"], entry["stamp"])}
+
+    def counts(entry: dict) -> bool:
+        return not _is_mine(entry) and not _run_is_over(entry) \
+            and (entry["run"], entry["run_stamp"]) not in wanting
+
+    found = [entry["command"] for entry in _started_servers().values()
+             if counts(entry) and not kind(entry["url"])]
+    found += [entry["command"] for entry in gpu.records(_LOADED).values()
+              if counts(entry) and holding(entry["url"])]
+    return list(dict.fromkeys(found))
+
+
+@contextlib.contextmanager
+def whispers_turn(need_mib: int | None,
+                  log: Callable[[str], None]) -> Iterator[None]:
+    """Whisper's turn on the card, with the models off it: what a whisper
+    process runs in. ``need_mib`` is what it takes of the card, None for all
+    of it. gpu.TurnAborted when the run is told to stop while it waits."""
+    if gpu.held(gpu.WHISPER):
+        with gpu.claim(gpu.WHISPER, need_mib):
+            yield
+        return
+    name = "%s%d.%d" % (_WANTING, os.getpid(), threading.get_ident())
+    gpu.keep_record(name, {**_of_run(""), "pid": os.getpid(),
+                           "stamp": gpu.process_stamp(os.getpid())})
+    try:
+        said = False
+        while True:
+            while not _both_fit(need_mib) and (others := _used_by_others()):
+                if not said:
+                    said = True
+                    log("Waiting for %s to end before whisper takes the GPU: "
+                        "it is using the model there" % ", ".join(others))
+                if runcontext.interrupted():
+                    raise gpu.TurnAborted(gpu.WHISPER)
+                time.sleep(_POLL)
+            with gpu.claim(gpu.WHISPER, need_mib, runcontext.interrupted, log):
+                # One may have begun while the turn was waited for; none can
+                # now.
+                if _both_fit(need_mib) or not _used_by_others():
+                    clear_card(log, need_mib)
+                    yield
+                    return
+    finally:
+        gpu.keep_record(name, None)
+
+
+def note_asked(url: str, model: str = "") -> None:
+    """Call in the model's turn, before a request for ``model`` to the
+    server at ``url``:
+    this run is using the model there. Where the request is what loads it, it
+    is also this run's to let go of (:func:`finish_run`) - as is one another
+    medialib run loaded, since that run leaves it to the last one using it."""
+    base = root(url)
+    name = "%s%s.%d" % (_LOADED, _digest(base), _run_pid())
+    kept = gpu.records(_LOADED + _digest(base))
+    mine = kept.get(name)
+    if mine is not None and not _is_mine(mine):
+        mine = None
+    if mine is not None and mine["loaded"]:
+        return
+    loads = any(entry["loaded"] for entry in kept.values()) \
+        or holding(base) == []
+    if mine is None or loads:
+        gpu.keep_record(name, {**_of_run(base), "loaded": loads,
+                               "model": model})
+    _watch_over()
+
+
+def finish_run() -> None:
+    """The run is over: the servers it started are stopped, and the models it
+    loaded let go of where no other run still uses them. In the process that
+    owns the run, or in any once it is interrupted; a command run inside
+    another, or a worker, leaves them to it."""
+    if _run_pid() != os.getpid() and not runcontext.interrupted():
+        return
+    stop_all()
+    # Interrupted in a request, the model may still be on its way to the card:
+    # the process that watches over the run sees to that one.
+    interrupted = runcontext.interrupted()
+    _let_go(lambda entry: _is_mine(entry) or _run_is_over(entry),
+            lambda url, model: interrupted)
+
+
+def _loading(url: str, model: str) -> bool:
+    """Whether the server at ``url`` was still loading ``model``, for a
+    request whose run is gone: a switcher names no model while it loads one,
+    and answers an unload once the load has ended."""
+    if not model or kind(url) != "switcher":
+        return False
+    time.sleep(_POLL)
+    answer = _json_at(root(url) + "/unload", {"model": model}, _UNLOAD_TIMEOUT)
+    if answer is None:
+        return _listened_at(url)
+    return isinstance(answer, dict) \
+        and answer.get("status") in ("unloaded", "pending")
+
+
+def _let_go(over: Callable[[dict], bool],
+            loading: Callable[[str, str], bool] = _loading) -> bool:
+    """What the runs that are ``over`` started and loaded, stopped and
+    unloaded - what a killed one left behind among it. False where a request
+    still running keeps a model, or ``loading`` says one may yet come: its
+    record stays, for the next to try."""
+    for name, entry in _started_servers().items():
+        if over(entry):
+            _end_group(entry)
+            gpu.keep_record(name, None)
+    kept = gpu.records(_LOADED)
+    ended = {name: entry for name, entry in kept.items() if over(entry)}
+    all_gone = True
+    for url in dict.fromkeys(entry["url"] for entry in ended.values()):
+        here = {name: entry for name, entry in kept.items()
+                if entry["url"] == url}
+        gone = True
+        left = [entry for name, entry in here.items()
+                if name in ended and entry["loaded"]]
+        if left:
+            heirs = {name: entry for name, entry in here.items()
+                     if name not in ended}
+            for name, entry in heirs.items():
+                gpu.keep_record(name, {**entry, "loaded": True})
+            if not heirs:
+                for model in holding(url) or []:
+                    print("Unloading %s from %s: %s run loaded it"
+                          % (model, url, "this" if any(map(_is_mine, left))
+                             else "an ended"), file=sys.stderr)
+                    unload(url, model)
+                gone = not holding(url) \
+                    and not loading(url, left[0]["model"])
+        if gone:
+            for name in here:
+                if name in ended:
+                    gpu.keep_record(name, None)
+        all_gone = all_gone and gone
+    return all_gone
+
+
+# The process that watches over a run, by the run's.
+_WATCHING = "watching."
+
+
+def _watch_over() -> None:
+    """Have what this run puts on the card let go of where :func:`finish_run`
+    does not get to it - the run is killed, or a request outlives it - by one
+    process of its own session, which waits for the run to be gone."""
+    pid = _run_pid()
+    name = "%s%d" % (_WATCHING, pid)
+    if any(gpu.is_running(entry["pid"], entry["stamp"])
+           for found, entry in gpu.records(name).items() if found == name):
+        return
+    package = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    path = os.pathsep.join(filter(None, (package,
+                                         os.environ.get("PYTHONPATH", ""))))
+    with contextlib.suppress(OSError):
+        watcher = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from medialib.lib import modelserver;"
+             "modelserver._after(int(sys.argv[1]), sys.argv[2])",
+             str(pid), gpu.process_stamp(pid)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True, cwd=package,
+            env={**os.environ, "PYTHONPATH": path})
+        # It outlives this process by design, and is nobody's to wait for.
+        watcher.returncode = 0
+        gpu.keep_record(name, {"pid": watcher.pid,
+                               "stamp": gpu.process_stamp(watcher.pid)})
+
+
+def _after(pid: int, stamp: str) -> None:
+    """What the process :func:`_watch_over` starts does."""
+    atexit.unregister(finish_run)
+    while gpu.is_running(pid, stamp):
+        time.sleep(_POLL)
+    deadline = time.monotonic() + BUSY_SECONDS
+    while not _let_go(_run_is_over) and time.monotonic() < deadline:
+        time.sleep(_POLL)
+    for kept in (_WANTING, _WATCHING):
+        for name, entry in gpu.records(kept).items():
+            if entry["pid"] == os.getpid() \
+                    or not gpu.is_running(entry["pid"], entry["stamp"]):
+                gpu.keep_record(name, None)
+
+
+atexit.register(finish_run)

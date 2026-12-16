@@ -110,54 +110,6 @@ class TestOneExtra:
         assert list((work[1] / "ram").iterdir()) == []
 
 
-class TestTheGpu:
-    """A model on this machine's card takes its turn on it; a hosted one
-    does not."""
-
-    def _llm(self, url):
-        return llmclient.Llm(api="openai", url=url, model="m")
-
-    def _run(self, work, monkeypatch, url):
-        state, root, *_ = work
-        claims: list = []
-
-        class Gate:
-            def claim(self, kind, need, abort, say):
-                claims.append((kind, need))
-                import contextlib
-                return contextlib.nullcontext()
-
-        state.gpu_gate = Gate()
-        monkeypatch.setenv("llmVramGB", "12")
-
-        def chapter(*_a, gpu, **_k):
-            with gpu():
-                pass
-            return None
-
-        monkeypatch.setattr(chapterwork, "chapter", chapter)
-        movie = str(root / "The Movie (1999)" / "Featurettes" / "A.mkv")
-        run._chapter_extra(state, str(root), self._llm(url), movie, True)
-        return claims
-
-    def test_a_local_model_claims_the_gpu(self, work, monkeypatch):
-        assert self._run(work, monkeypatch, "http://localhost:11434/v1") == [
-            ("llm", 12 * 1024)]
-
-    def test_a_hosted_model_does_not(self, work, monkeypatch):
-        assert self._run(work, monkeypatch, "") == []
-
-    def test_unset_it_needs_the_whole_card(self, monkeypatch):
-        monkeypatch.delenv("llmVramGB", raising=False)
-        assert run._llm_vram_mib() is None
-
-    def test_whisper_on_the_cpu_holds_no_claim(self, work):
-        state = work[0]
-        state.gpu_gate = object()
-        with run._gpu_claim(state, "whisper", 0):
-            pass
-
-
 class TestTheLane:
     """Subtitle-read extras go at once; transcribed ones wait for whisper."""
 

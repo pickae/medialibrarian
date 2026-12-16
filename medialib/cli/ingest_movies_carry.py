@@ -30,6 +30,7 @@ import hashlib
 import os
 import subprocess
 import threading
+from collections.abc import Mapping
 from typing import NamedTuple
 
 from medialib.cli import ingest_movies as rules
@@ -389,7 +390,7 @@ class LibraryCarry:
 
     # --- the whisper lane's part -------------------------------------------
 
-    def transcription_records(self, ram_root: str, whisper: dict, log):
+    def transcription_records(self, ram_root: str, whisper: Mapping, log):
         """The transcriptions of the carried commentaries with no transcript
         beside the library's copy, as the whisper lane takes them: the track
         extracted into the scratch, its language heard, and a record queued
