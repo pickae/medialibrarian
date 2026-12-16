@@ -135,6 +135,7 @@ no command reads is warned about.
 | `openSubtitlesComUser` (secret) | OpenSubtitles.com login - a separate service, asked second | unset | `ingest-movies`, `ingest-series` |
 | `openSubtitlesPassword` (secret) | OpenSubtitles.org password | unset | `ingest-movies`, `ingest-series` |
 | `openSubtitlesUser` (secret) | OpenSubtitles.org login; with `openSubtitlesPassword`, subtitles are looked for there first | unset | `ingest-movies`, `ingest-series` |
+| `paperCollectionBatch` | The most papers one language-model request files into Zotero collections at once (the `paper-collection` task); fewer for a model with a smaller context window (docs/models.md, Batching) | 20 | `ingest-papers` |
 | `paperCollectionLlm` | Whether, under `-A`, a language model picks existing Zotero collections that each new or unfiled paper naturally fits into from the folder names and what is already in them (the `paper-collection` task, see docs/models.md): `on` or `off` | on | `ingest-papers` |
 | `paperContactEmail` | An address sent along with those lookups, which Crossref and DataCite answer faster for; they can write to it when a run misbehaves | unset - none is sent | `ingest-papers` |
 | `paperDateLlm` | Whether `-O dates -A` asks a web-searching language model directly for missing publication dates and for missing months and days on partial dates (the `paper-date` task, see docs/models.md): `on` or `off` | on | `ingest-papers` |

@@ -92,6 +92,7 @@ comicChapterBatch=8
 commentaryNamesBatch=4
 bonusCategoryBatch=30
 subtitleAdsBatch=8
+paperCollectionBatch=20
 # How long one request may take, in seconds, and how often it is sent again.
 llmRequestSeconds=900
 llmRetries=2

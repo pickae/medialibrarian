@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from medialib.lib import aipaper, llmclient
+from medialib.lib import aipaper, llmclient, llmroster
 from medialib.lib.papers import Creator, Paper
 from medialib.lib.papersources import Kept
 from medialib.lib.zotero import Collection, Item, Library
@@ -41,6 +41,9 @@ class _Model:
 
     def searching(self, _purpose):
         return self
+
+    def lanes(self):
+        return 1
 
     def ask(self, _system, user, _tally, images=()):
         self.asked.append(user)
@@ -231,6 +234,69 @@ class TestChoosingCollections:
         monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
         assert aipaper.choose_collections(
             self.PAPER, Library([]), models=[model]) == []
+        assert not model.asked
+
+    PAPER_ML = Paper("Sparse Attention", [Creator("Ada", "Lin")], "2024",
+                     "conferencePaper", abstract="Fast transformers.")
+
+    def test_collection_batch_prompt_lists_folders_once(self):
+        _folders, listing = aipaper.folder_listing(self._library())
+        text = aipaper.collection_batch_prompt(
+            [(self.PAPER, ""), (self.PAPER_ML, "opening words")], listing)
+        assert "1. Title: Slow Tides" in text
+        assert "2. Title: Sparse Attention" in text
+        assert text.count("## Zotero folders and what is already in them") == 1
+        assert text.count("Oceanography / Tides") == 1
+
+    def test_parse_collections_batch(self):
+        folders = [("C3", "Machine Learning"), ("C1", "Oceanography"),
+                   ("C2", "Oceanography / Tides")]
+        answer = json.dumps({"items": [
+            {"paper": 1, "folders": [3, 99], "confidence": "high"},
+            {"paper": 2, "folders": ["Machine Learning"], "confidence": "medium"},
+            {"paper": 3, "folders": ["Machine Learning"], "confidence": "high"},
+            {"paper": 0, "folders": [1], "confidence": "high"},
+            {"paper": 9, "folders": [1], "confidence": "high"},
+            {"paper": True, "folders": [1], "confidence": "high"},
+        ]})
+        assert aipaper.parse_collections_batch(answer, 4, folders) == [
+            ["C2"], [], ["C3"], []]
+        assert aipaper.parse_collections_batch("not json", 2, folders) is None
+        assert aipaper.parse_collections_batch('{"items": {}}', 2, folders) is None
+
+    def test_choose_collections_batch_batches_and_caches(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
+        monkeypatch.setenv(llmroster.PAPER_COLLECTION_BATCH_VARIABLE, "10")
+        model = _Model(json.dumps({"items": [
+            {"paper": 1, "folders": [3], "confidence": "high"},
+            {"paper": 2, "folders": [1], "confidence": "high"},
+        ]}))
+        kept = Kept(str(tmp_path))
+        lib = self._library()
+        items = [(self.PAPER, ""), (self.PAPER_ML, "")]
+        first = aipaper.choose_collections_batch(
+            items, lib, models=[model], kept=kept, log=lambda _l: None)
+        second = aipaper.choose_collections_batch(
+            items, lib, models=[model], kept=kept, log=lambda _l: None)
+        assert first == [["C2"], ["C3"]]
+        assert second == [["C2"], ["C3"]]
+        assert len(model.asked) == 1
+        assert aipaper.choose_collections(
+            self.PAPER, lib, models=[model], kept=kept,
+            log=lambda _l: None) == ["C2"]
+        assert len(model.asked) == 1
+
+    def test_choose_collections_batch_empty_or_disabled(self, monkeypatch):
+        model = _Model('{"items": []}')
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
+        assert aipaper.choose_collections_batch(
+            [], self._library(), models=[model]) == []
+        assert aipaper.choose_collections_batch(
+            [(self.PAPER, "")], Library([]), models=[model]) == [[]]
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "off")
+        assert aipaper.choose_collections_batch(
+            [(self.PAPER, ""), (self.PAPER_ML, "")], self._library(),
+            models=[model]) == [[], []]
         assert not model.asked
 
 
