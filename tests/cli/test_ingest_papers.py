@@ -48,12 +48,25 @@ class Catalogue:
         self.asked += 1
         return next((one for one in self.known if one.doi == doi), None)
 
+    def pmid(self, pmid):
+        self.asked += 1
+        return next((one for one in self.known
+                     if one.fields.get("extra", "").endswith(pmid)), None)
+
     def search(self, _title, _creators, fits):
         self.asked += 1
         return next((one for one in self.known if fits(one)), None)
 
     def published(self, _paper):
         return self.out
+
+    def oa_pdf_urls(self, paper):
+        return ("https://example.org/%s.pdf" % (paper.doi or "paper"),)
+
+    def download_pdf(self, _url, dest):
+        with open(dest, "wb") as handle:
+            handle.write(b"%PDF-1.7\ncontent\n")
+        return True
 
 
 class World:
@@ -412,12 +425,13 @@ class TestFolderMatching:
                             lambda _task: ([Model()], ""))
         asked = []
 
-        def fake_choose(paper, library, **_kw):
-            asked.append((paper.title, library.collection_paths()))
-            return list(chosen)
+        def fake_choose_batch(items, library, **_kw):
+            for paper, _excerpt in items:
+                asked.append((paper.title, library.collection_paths()))
+            return [list(chosen) for _ in items]
 
-        monkeypatch.setattr(ingest_papers.aipaper, "choose_collections",
-                            fake_choose)
+        monkeypatch.setattr(ingest_papers.aipaper, "choose_collections_batch",
+                            fake_choose_batch)
         return asked
 
     def test_new_paper_is_filed_into_matching_folder_with_ai(
@@ -514,11 +528,13 @@ class TestDateCompletionPhase:
         }
         assert catalogue.asked == 4
 
-    def test_with_ai_goes_directly_to_ai_search_missing_before_partial(
+    def test_with_ai_asks_catalogues_first_then_ai_for_unresolved(
             self, world, monkeypatch):
         world.zotero.add("AAAA2222", title="Partial One", date="2021",
                          creators=[VOSS])
         world.zotero.add("BBBB2222", title="Missing One", creators=[VOSS])
+        world.zotero.add("CCCC2222", title=TITLE, date="2022",
+                         creators=[VOSS], DOI="10.1234/tide")
 
         class Model:
             def lanes(self):
@@ -536,10 +552,13 @@ class TestDateCompletionPhase:
         monkeypatch.setattr(ingest_papers.aipaper, "find_date", fake_find_date)
         catalogue = Catalogue(PUBLISHED)
         world.phase("dates", catalogue)
-        assert catalogue.asked == 0
+        assert catalogue.asked >= 1
+        # PUBLISHED resolved CCCC2222 (2022 -> 2022-03) via catalogue, so AI
+        # was only called for the two unresolved items, missing before partial.
         assert order == [("Missing One", ""), ("Partial One", "2021")]
         dates = {item.key: item.date for item in world.items()}
-        assert dates == {"AAAA2222": "2021-09-08", "BBBB2222": "2020-04-12"}
+        assert dates == {"AAAA2222": "2021-09-08", "BBBB2222": "2020-04-12",
+                         "CCCC2222": "2022-03"}
 
 
 class TestFoldersPhase:
@@ -573,12 +592,13 @@ class TestFoldersPhase:
             else ([], "off"))
         asked = []
 
-        def fake_choose(paper, library, **_kw):
-            asked.append(paper.title)
-            return list(picked)
+        def fake_choose_batch(items, _library, **_kw):
+            for paper, _excerpt in items:
+                asked.append(paper.title)
+            return [list(picked) for _ in items]
 
-        monkeypatch.setattr(ingest_papers.aipaper, "choose_collections",
-                            fake_choose)
+        monkeypatch.setattr(ingest_papers.aipaper, "choose_collections_batch",
+                            fake_choose_batch)
         return asked
 
     def test_files_unfiled_items_only_and_skips_already_filed(
@@ -628,3 +648,92 @@ def test_what_is_stored_by_the_name_rule_needs_no_second_rename(world):
     assert name == papers.file_name(TITLE, [Creator("Ilse", "Voss")], "2021")
     world.phase("names")
     assert world.names() == [name]
+
+
+class TestMoveUsedAndOverrides:
+    def test_move_used_moves_ingested_and_keeps_unmatched(self, world,
+                                                          tmp_path):
+        done = tmp_path / "done"
+        world.put("known.pdf", world.holds(b"v2", version=2))
+        world.put("mystery.pdf", b"unreadable")
+        report = world.ingest(Catalogue(PREPRINT), move_used=str(done))
+        assert len(report.added) == 1 and len(report.unknown) == 1
+        assert not (world.folder / "known.pdf").exists()
+        assert (done / "known.pdf").read_bytes() == b"v2"
+        assert (world.folder / "mystery.pdf").exists()
+
+    def test_overrides_writes_unmatched_and_resolves_on_rerun(self, world,
+                                                              tmp_path):
+        tsv = tmp_path / "overrides.tsv"
+        world.put("scan.pdf", b"unreadable")
+        report = world.ingest(Catalogue(PUBLISHED), overrides=str(tsv))
+        assert len(report.unknown) == 1
+        assert "scan.pdf\t\t" in tsv.read_text(encoding="utf-8")
+
+        tsv.write_text("# path\tidentifier\treason\nscan.pdf\t10.1234/tide\t\n",
+                       encoding="utf-8")
+        report2 = world.ingest(Catalogue(PUBLISHED), overrides=str(tsv))
+        assert len(report2.added) == 1
+        assert world.items()[0].doi == "10.1234/tide"
+
+
+class TestReferenceListAndNewPhases:
+    def test_ingest_list_adds_reference_and_attaches_oa_pdf(self, world,
+                                                            tmp_path):
+        bib = tmp_path / "refs.bib"
+        bib.write_text(
+            "@article{voss2022,\n  title={The Slow Turning of the Tides},\n"
+            "  doi={10.1234/tide}\n}\n", encoding="utf-8")
+        run = world._start(Catalogue(PUBLISHED))
+        run.ingest_list(str(bib))
+        assert len(run.report.added) == 1
+        item, = world.items()
+        assert item.doi == "10.1234/tide"
+        assert len(item.pdfs) == 1
+
+    def test_pdfs_phase_downloads_missing_oa_pdf(self, world):
+        world.zotero.add("AAAA2222", "journalArticle", title=TITLE,
+                         date="2022-03", DOI="10.1234/tide", creators=[VOSS])
+        world.phase("pdfs", Catalogue(PUBLISHED))
+        item, = world.items()
+        assert len(item.pdfs) == 1
+
+    def test_ocr_phase_replaces_raw_scan_and_keeps_annotated(self, world,
+                                                             monkeypatch):
+        monkeypatch.setattr(ingest_papers.tooldeps, "tool_present",
+                            lambda name: name == "ocrmypdf")
+
+        def fake_ocr(_src, dest):
+            with open(dest, "wb") as handle:
+                handle.write(b"%PDF-1.7\nocr\n")
+            return True
+
+        monkeypatch.setattr(paperpdf, "ocr_pdf", fake_ocr)
+        _item_with_pdf(world, world.holds(b"raw", kind=Kind.SCAN,
+                                          version=1))
+        world.phase("ocr")
+        item, = world.items()
+        assert len(item.pdfs) == 1
+        assert item.pdfs[0].filename == "old.pdf"
+
+    def test_retracted_phase_tags_and_reports(self, world):
+        world.zotero.add("AAAA2222", "journalArticle", title=TITLE,
+                         date="2022-03", DOI="10.1234/tide", creators=[VOSS])
+        gone = Paper(**{**vars(PUBLISHED), "retracted": True})
+        report = world.phase("retracted", Catalogue(gone))
+        assert report.retracted == [TITLE]
+        item, = world.items()
+        assert ("retracted", 1) in item.tags
+
+    def test_tags_phase_adds_catalogue_tags_without_duplicates(self, world):
+        world.zotero.add("AAAA2222", "journalArticle", title=TITLE,
+                         date="2022-03", DOI="10.1234/tide", creators=[VOSS])
+        tagged = Paper(**{**vars(PUBLISHED),
+                          "tags": ["Oceanography", "Tides"]})
+        world.phase("tags", Catalogue(tagged))
+        item, = world.items()
+        assert sorted(t for t, _ in item.tags) == ["Oceanography", "Tides"]
+        # Second run is a no-op
+        world.phase("tags", Catalogue(tagged))
+        item, = world.items()
+        assert sorted(t for t, _ in item.tags) == ["Oceanography", "Tides"]

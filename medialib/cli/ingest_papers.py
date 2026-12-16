@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
@@ -33,17 +34,21 @@ from medialib import commands
 from medialib.lib import (
     aipaper,
     clioptions,
+    console,
     llmclient,
     llmroster,
     papergraph,
+    paperlist,
     paperpdf,
     papers,
     papersources,
+    phaselog,
     ramscratch,
     runcontext,
     runlog,
     safety,
     settings,
+    statusline,
     tooldeps,
     zotero,
 )
@@ -52,12 +57,12 @@ from medialib.lib.papers import Edition, Kind, Paper
 from medialib.lib.zotero import Attachment, Item, Library, ZoteroError
 
 USAGE_HEAD = """Usage:
-    {program} [options] <inputDir>
+    {program} [options] <input>...
     {program} -O <phases> [-w] [options]
 Options:"""
 
 PHASES = ("identify", "metadata", "published", "dates", "duplicates", "names",
-          "folders")
+          "folders", "pdfs", "ocr", "retracted", "tags")
 
 OPT_SPEC = """
 h |  | Print this help page.
@@ -65,27 +70,37 @@ p |  | Preview an ingest: look everything up and say what would be
           added, replaced and left out, and change nothing.
 c | <name> | File the papers added into this collection, made where
           there is none. Default: the zoteroCollection setting.
-d | <n> | Before ingesting, download into <inputDir> up to <n>
-          open-access papers closest to the library's citation graph
+d | <n> | Before ingesting, download into the first input folder up to
+          <n> open-access papers closest to the library's citation graph
           (or to -c's collection, where it exists): prerequisites
           cited by many of its papers and follow-ups citing them.
 a |  | Take every PDF in the folder for a paper. By default one
           that reads like no paper - an invoice, a letter - is not
           looked up, so nothing about it goes online.
-O | <phases> | Run these phases over the library instead of ingesting a
-          folder, comma-separated, in the order typed, or all:
+j | <jobs> | Cap how many PDFs are read and looked up in parallel.
+m | <dir> | Move PDFs that were added, improved or already in the
+          library into <dir> instead of leaving them in place.
+i | <file> | Read manual identifier overrides (path<TAB>identifier)
+          from <file>, and write still-unmatched PDFs back to it.
+O | <phases> | Run these phases over the library instead of ingesting
+          inputs, comma-separated, in the order typed, or all:
           identify (PDFs standing without a record), metadata
           (fill in what is missing), published (preprints that have
           come out since), dates (one format), duplicates (merge
-          them), names (the PDFs' file names) and folders (file
-          unfiled items into collections; needs -A). A dry run
-          unless -w is given.
+          them), names (the PDFs' file names), folders (file
+          unfiled items into collections; needs -A), pdfs (download
+          missing open-access PDFs), ocr (embed searchable text in
+          scanned PDFs with ocrmypdf), retracted (check for
+          retractions and tag them) and tags (add catalogue subject
+          tags). A dry run unless -w is given.
 w |  | With -O: carry out what the dry run only prints.
 """
 
-OPT_VARS = ("p:preview c:collection d:discover a:everyPdf O:onlyPhases w:write")
+OPT_VARS = ("p:preview c:collection d:discover a:everyPdf j:jobs m:moveUsed "
+            "i:overrides O:onlyPhases w:write")
 OPT_COLUMN = 10
-OPT_LONG = ("h:help p:preview c:collection d:discover a:all O:only w:write")
+OPT_LONG = ("h:help p:preview c:collection d:discover a:all j:jobs "
+            "m:move-used i:overrides O:only w:write")
 
 COLLECTION_VARIABLE = "zoteroCollection"
 
@@ -158,7 +173,8 @@ class Run:
     def __init__(self, store: zotero.Store, library: Library,
                  sources: papersources.Sources | None, scratch: str, *,
                  writing: bool, every_pdf: bool = False,
-                 collection: str = "") -> None:
+                 collection: str = "", jobs: int = 0,
+                 move_used: str = "", overrides: str = "") -> None:
         self.store = store
         self.library = library
         self.sources = sources
@@ -166,7 +182,46 @@ class Run:
         self.writing = writing
         self.every_pdf = every_pdf
         self.collection = collection
+        self.jobs = jobs
+        self.move_used = move_used
+        self.overrides = overrides
         self.report = Report()
+        self._used_paths: list[tuple[str, str]] = []
+
+    def _read_workers(self) -> int:
+        return self.jobs if self.jobs > 0 else runlog.cpu_count()
+
+    def _lookup_workers(self) -> int:
+        return min(self.jobs, _SIDE_BY_SIDE) if self.jobs > 0 else _SIDE_BY_SIDE
+
+    def _ocr_workers(self) -> int:
+        default = max(1, runlog.cpu_count() // 4)
+        return min(self.jobs, default) if self.jobs > 0 else default
+
+    @staticmethod
+    def _progress_map(label: str, items: Sequence, fn: Callable,
+                      workers: int) -> list:
+        """Map ``fn`` across ``items`` on a thread pool with a status row."""
+        total = len(items)
+        if total == 0:
+            return []
+        done = [0]
+        con = console.Console()
+        con.activate()
+        con.show(lambda: "%s %d/%d" % (label, done[0], total))
+
+        def step(item):
+            try:
+                return fn(item)
+            finally:
+                done[0] += 1
+                con.tick()
+
+        try:
+            with ThreadPoolExecutor(max(1, workers)) as pool:
+                return list(pool.map(step, items))
+        finally:
+            con.hide()
 
     def change(self, text: str, work: Callable[[], object]) -> bool:
         """Say a change and make it - or only say it, in a dry run. Whether it
@@ -305,22 +360,54 @@ class Run:
             paper = replace(guess, doi="", arxiv="")
         return Found(facts, self._latest(paper)) if paper else found
 
-    def identify_all(self, paths: Iterable[str]) -> list[Found]:
+    def _resolve_entry(self, entry: paperlist.Entry) -> Paper | None:
+        """Look up an explicit identifier or title entry from a list or
+        override file."""
+        if self.sources is None:
+            return None
+        paper = None
+        if entry.doi:
+            paper = self.sources.doi(entry.doi)
+        if paper is None and entry.arxiv:
+            paper = self.sources.arxiv(entry.arxiv)
+        if paper is None and entry.pmid:
+            paper = self.sources.pmid(entry.pmid)
+        if paper is None and entry.title:
+            paper = self.sources.search(
+                entry.title, [],
+                lambda one: papers.same_title(one.title, entry.title))
+        return self._latest(paper) if paper is not None else None
+
+    def identify_all(self, paths: Iterable[str], *,
+                     overrides: dict[str, paperlist.Entry] | None = None
+                     ) -> list[Found]:
         """Every PDF read and looked up side by side, the scans with OCR; then
         - under -A - the rest shown to a vision model, and what that leaves put
         to one that searches the web."""
-        with ThreadPoolExecutor(runlog.cpu_count()) as pool:
-            read = list(pool.map(paperpdf.read, paths))
+        path_list = list(paths)
+        read = self._progress_map(
+            "Reading PDFs", path_list, paperpdf.read, self._read_workers())
         safety.exit_if_aborted()
         if self.sources is not None:
             self.sources.warm(facts.arxiv for facts in read)
+        override_map = overrides or {}
+
+        def identify_one(one: Found) -> Found:
+            entry = override_map.get(one.facts.path)
+            if entry is not None:
+                paper = self._resolve_entry(entry)
+                if paper is not None:
+                    return Found(one.facts, paper)
+                return Found(one.facts, why="override identifier not found")
+            return self.identify(one.facts)
+
         found = self._retry([Found(facts) for facts in read],
-                            lambda one: self.identify(one.facts),
-                            _SIDE_BY_SIDE)
+                            identify_one, self._lookup_workers(),
+                            label="Looking up papers")
         if tooldeps.tool_present("tesseract"):
             # tesseract takes four cores a page by itself.
-            found = self._retry(found, self.read_scan,
-                                max(1, runlog.cpu_count() // 4))
+            found = self._retry(found, self.read_scan, self._ocr_workers(),
+                                label="Reading scans")
         if runcontext.get(runcontext.AI_VARIABLE):
             for task, ask in ((llmroster.PAPER_READ, self.show_model),
                               (llmroster.PAPER_IDENTIFY, self.ask_model)):
@@ -340,12 +427,16 @@ class Run:
         with llmclient.time_limit(llmroster.item_seconds() * 2):
             return ask(found)
 
-    @staticmethod
-    def _retry(found: list[Found], ask: Callable[[Found], Found],
-               lanes: int) -> list[Found]:
+    @classmethod
+    def _retry(cls, found: list[Found], ask: Callable[[Found], Found],
+               lanes: int, *, label: str = "") -> list[Found]:
         """``found`` with ``ask`` put to each PDF not identified yet."""
         open_ = [at for at, one in enumerate(found) if one.paper is None]
-        answers = llmclient.at_once([found[at] for at in open_], ask, lanes)
+        if not open_:
+            return found
+        todo = [found[at] for at in open_]
+        answers = (cls._progress_map(label, todo, ask, lanes)
+                   if label else llmclient.at_once(todo, ask, lanes))
         safety.exit_if_aborted()
         for at, one in zip(open_, answers, strict=True):
             found[at] = one
@@ -356,6 +447,18 @@ class Run:
     def ingest(self, root: str, paths: list[str]) -> None:
         def name(path: str) -> str:
             return os.path.relpath(path, root)
+
+        override_by_rel = (paperlist.read_overrides(self.overrides)
+                           if self.overrides and os.path.isfile(self.overrides)
+                           else {})
+        override_by_path: dict[str, paperlist.Entry] = {}
+        for path in paths:
+            rel = name(path)
+            entry = (override_by_rel.get(rel)
+                     or override_by_rel.get(rel.replace("\\", "/"))
+                     or override_by_rel.get(os.path.basename(path)))
+            if entry is not None:
+                override_by_path[path] = entry
 
         stored = self._stored_by_size()
         fresh: list[str] = []
@@ -368,9 +471,11 @@ class Run:
             if twin is not None:
                 self.report.unused.append('%s: the same file as "%s"' % (
                     name(path), twin.title))
+                self._used_paths.append((root, path))
             elif md5 in seen:
                 self.report.unused.append("%s: the same file as %s" % (
                     name(path), name(seen[md5])))
+                self._used_paths.append((root, path))
             else:
                 seen[md5] = path
                 fresh.append(path)
@@ -380,10 +485,12 @@ class Run:
         # library is changed once.
         batch = Library([])
         best: dict[str, Found] = {}
-        for found in self.identify_all(fresh):
+        unmatched: list[tuple[str, str]] = []
+        for found in self.identify_all(fresh, overrides=override_by_path):
             if found.paper is None:
-                self.report.unknown.append("%s: %s" % (
-                    name(found.facts.path), found.why))
+                rel = name(found.facts.path)
+                self.report.unknown.append("%s: %s" % (rel, found.why))
+                unmatched.append((rel, found.why))
                 continue
             if found.paper.retracted:
                 self.report.retracted.append(found.paper.title)
@@ -404,9 +511,110 @@ class Run:
                 why = "another file here is better"
             self.report.unused.append("%s: %s (%s)" % (
                 name(loser.facts.path), why, found.paper.title))
+            self._used_paths.append((root, loser.facts.path))
         self.choose_folders(list(best.values()))
         for found in best.values():
-            self._place(found, name(found.facts.path))
+            if self._place(found, name(found.facts.path)):
+                self._used_paths.append((root, found.facts.path))
+        if self.overrides and unmatched:
+            paperlist.write_unmatched(self.overrides, unmatched)
+            runlog.log("Wrote %d unmatched PDF(s) to %s" % (
+                len(unmatched), self.overrides))
+        if self.writing and self.move_used:
+            self._move_used_files()
+
+    def _move_used_files(self) -> None:
+        moved = 0
+        for root, path in self._used_paths:
+            if not os.path.isfile(path):
+                continue
+            rel = os.path.relpath(path, root)
+            dest = os.path.join(self.move_used, rel)
+            os.makedirs(os.path.dirname(dest) or self.move_used, exist_ok=True)
+            if os.path.exists(dest):
+                stem, ext = os.path.splitext(dest)
+                n = 2
+                while os.path.exists("%s-%d%s" % (stem, n, ext)):
+                    n += 1
+                dest = "%s-%d%s" % (stem, n, ext)
+            shutil.move(path, dest)
+            moved += 1
+        self._used_paths.clear()
+        if moved:
+            runlog.log("Moved %d used PDF(s) to %s" % (moved, self.move_used))
+
+    def ingest_list(self, list_path: str) -> None:
+        """Ingest references from a .bib, .ris, or .txt identifier list,
+        downloading open-access PDFs where available."""
+        entries = paperlist.read_list(list_path)
+        runlog.log("%s: %d reference(s) to look up" % (
+            os.path.basename(list_path), len(entries)))
+        if not entries:
+            return
+        if self.sources is None:
+            runlog.error("Ingesting reference lists needs the paperLookup "
+                         "setting on.")
+            return
+        self.sources.warm(entry.arxiv for entry in entries if entry.arxiv)
+        resolved = self._progress_map(
+            "Looking up references", entries, self._resolve_entry,
+            self._lookup_workers())
+        safety.exit_if_aborted()
+        fresh: list[Found] = []
+        for entry, paper in zip(entries, resolved, strict=True):
+            label = entry.doi or entry.arxiv or entry.pmid or entry.title or entry.raw
+            if paper is None:
+                self.report.unknown.append("%s: no catalogue knows it" % label)
+                continue
+            if paper.retracted:
+                self.report.retracted.append(paper.title)
+            if self.library.find(paper) is not None:
+                self.report.unused.append('%s: already in the library ("%s")'
+                                          % (label, paper.title))
+                continue
+            fresh.append(Found(Facts(list_path, kind=Kind.DIGITAL), paper))
+        self.choose_folders(fresh)
+        for found in fresh:
+            assert found.paper is not None
+            self._add_reference(found, found.paper)
+
+    def _download_oa_pdf(self, paper: Paper, dest: str) -> bool:
+        """Try open-access PDF URLs for ``paper`` until one yields a real
+        PDF."""
+        if self.sources is None:
+            return False
+        for url in self.sources.oa_pdf_urls(paper):
+            safety.exit_if_aborted()
+            if self.sources.download_pdf(url, dest):
+                return True
+        return False
+
+    def _add_reference(self, found: Found, paper: Paper) -> None:
+        target = papers.file_name(paper.title, paper.creators, paper.date)
+        folders = [self.library.collection_path(key)
+                   for key in found.collections]
+        where = " [%s]" % ", ".join(p for p in folders if p) if any(
+            folders) else ""
+        made: list[Item] = []
+
+        def add() -> None:
+            item = self.store.create(
+                paper.item_type, {**zotero.item_fields(paper),
+                                  "accessDate": _today()},
+                paper.creators, self.collection, found.collections)
+            made.append(item)
+            with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
+                pdf_path = os.path.join(folder, target or "paper.pdf")
+                if self._download_oa_pdf(paper, pdf_path):
+                    self.store.attach(item, pdf_path, target)
+
+        line = "%s -> %s%s" % (paper.doi or paper.arxiv or paper.title,
+                               target or paper.title, where)
+        if self.change(line, add):
+            self.report.added.append(line)
+            if made:
+                self.library.items.append(made[0])
+                self.library.index(made[0])
 
     def choose_folders(self, found: Sequence[Found]) -> None:
         """Under -A, where the library has folders, ask a model which of them
@@ -427,18 +635,14 @@ class Run:
             return
         listing = aipaper.folder_listing(self.library)
         kept = self.sources.kept if self.sources is not None else None
-
-        def pick(one: Found) -> tuple[str, ...]:
-            assert one.paper is not None
-            with llmclient.time_limit(llmroster.item_seconds() * 2):
-                return tuple(aipaper.choose_collections(
-                    one.paper, self.library, excerpt=one.facts.text,
-                    listing=listing, models=models, kept=kept))
-
-        chosen = llmclient.at_once(new_ones, pick, models[0].lanes())
+        batch_items = [(one.paper, one.facts.text) for one in new_ones
+                       if one.paper is not None]
+        chosen = aipaper.choose_collections_batch(
+            batch_items, self.library, listing=listing, models=models,
+            kept=kept)
         safety.exit_if_aborted()
         for one, keys in zip(new_ones, chosen, strict=True):
-            one.collections = keys
+            one.collections = tuple(keys)
 
     @staticmethod
     def _as_item(key: str, paper: Paper) -> Item:
@@ -461,14 +665,15 @@ class Run:
         path = self.store.path_of(attachment) if attachment.filename else ""
         return path if path and os.path.isfile(path) else ""
 
-    def _place(self, found: Found, name: str) -> None:
-        """Put one identified PDF where it belongs, if it belongs at all."""
+    def _place(self, found: Found, name: str) -> bool:
+        """Put one identified PDF where it belongs, if it belongs at all.
+        Returns True when the PDF was added, improved, or already matched in
+        the library (safe to move under -m)."""
         paper = found.paper
         assert paper is not None
         item = self.library.find(paper)
         if item is None:
-            self._add(found, paper, name)
-            return
+            return self._add(found, paper, name)
         present = [(one, self._on_disk(one)) for one in item.pdfs]
         present = [one for one in present if one[1]]
         why = "it had no PDF"
@@ -481,7 +686,7 @@ class Run:
             if not wins:
                 self.report.unused.append('%s: %s ("%s")' % (name, why,
                                                              item.title))
-                return
+                return True
             rival = attachment
         if item.item_type == "preprint" and not paper.preprint:
             self._publish(item, paper)
@@ -493,7 +698,7 @@ class Run:
         line = '"%s": %s (%s)' % (item.title, why, name)
         if not self.change(line, lambda: self.store.attach(
                 item, found.facts.path, target)):
-            return
+            return False
         self.report.improved.append(line)
         # Only where one PDF stood there: of several, which one is the paper
         # and which its supplement is the user's to say.
@@ -504,8 +709,9 @@ class Run:
             else:
                 self.change('"%s" goes to the trash' % rival.filename,
                             partial(self.store.trash, rival))
+        return True
 
-    def _add(self, found: Found, paper: Paper, name: str) -> None:
+    def _add(self, found: Found, paper: Paper, name: str) -> bool:
         target = papers.file_name(paper.title, paper.creators, paper.date)
         made: list[Item] = []
 
@@ -527,10 +733,12 @@ class Run:
             if made:
                 self.library.items.append(made[0])
                 self.library.index(made[0])
-        elif made:
+            return True
+        if made:
             # A record whose PDF could not be stored is not what was asked for.
             self.change('"%s" goes to the trash' % paper.title,
                         partial(self.store.trash, made[0]))
+        return False
 
     def _publish(self, item: Item, paper: Paper) -> bool:
         """Give a preprint's item the published version's record. What only the
@@ -556,13 +764,28 @@ class Run:
     # --- the phases over the library
 
     def phase(self, name: str) -> None:
-        runlog.log("")
-        runlog.log("Phase %s%s" % (name, "" if self.writing
-                                   else " (dry run: -w carries it out)"))
-        count = {"identify": self.loose_pdfs, "metadata": self.metadata,
-                 "published": self.published, "dates": self.dates,
-                 "duplicates": self.duplicates, "names": self.names,
-                 "folders": self.folders}[name]()
+        handlers: dict[str, Callable[[], int]] = {
+            "identify": self.loose_pdfs,
+            "metadata": self.metadata,
+            "published": self.published,
+            "dates": self.dates,
+            "duplicates": self.duplicates,
+            "names": self.names,
+            "folders": self.folders,
+            "pdfs": self.pdfs,
+            "ocr": self.ocr,
+            "retracted": self.retracted,
+            "tags": self.tags,
+        }
+        label = name if self.writing else "%s (dry run: -w carries it out)" % name
+        if name == "ocr" and not tooldeps.tool_present("ocrmypdf"):
+            phaselog.missing(name, "ocrmypdf is not installed")
+            return
+        if name == "folders" and not runcontext.get(runcontext.AI_VARIABLE):
+            phaselog.missing(name, "needs -A")
+            return
+        with phaselog.Phase(label):
+            count = handlers[name]()
         runlog.result("%s: %d %s" % (name, count, "change(s) made"
                                      if self.writing else "change(s) to make"))
 
@@ -596,40 +819,48 @@ class Run:
         return count
 
     def _fill_dates(self, targets: list[tuple[Item, str]]) -> int:
-        """Look up missing or fuller dates for ``targets``. Under -A, goes
-        directly to a web-searching model; otherwise asks the catalogues."""
-        searchers: Sequence[llmclient.Llm] = ()
-        if (runcontext.get(runcontext.AI_VARIABLE)
-                and settings.switched_on(aipaper.DATE_SWITCH_VARIABLE)):
-            searchers, why = llmroster.optional(llmroster.PAPER_DATE)
-            if not searchers:
-                runlog.detail("  %s: %s" % (llmroster.PAPER_DATE.name, why))
-        if searchers:
-            kept = self.sources.kept if self.sources is not None else None
-
-            def ask_ai(target: tuple[Item, str]) -> str:
-                item, current = target
-                with llmclient.time_limit(llmroster.item_seconds() * 2):
-                    return aipaper.find_date(
-                        item, current=current, searchers=searchers, kept=kept)
-
-            found_dates = llmclient.at_once(targets, ask_ai,
-                                            searchers[0].lanes())
-            safety.exit_if_aborted()
-            pairs = list(zip(targets, found_dates, strict=True))
-        elif self.sources is not None:
+        """Look up missing or fuller dates for ``targets``. Asks the catalogues
+        first, and under -A asks a web-searching model for what catalogues
+        could not complete."""
+        resolved: dict[str, str] = {}
+        remaining = list(targets)
+        if self.sources is not None:
             looked = self._looked_up([item for item, _cur in targets],
                                      self._record_of)
-            pairs = [
-                ((item, current),
-                 aipaper.fuller_date(current, paper.date) if paper else "")
-                for (_item, current), (item, paper)
-                in zip(targets, looked, strict=True)
-            ]
-        else:
-            return 0
+            remaining = []
+            for (_item, current), (item, paper) in zip(targets, looked,
+                                                       strict=True):
+                fuller = (aipaper.fuller_date(current, paper.date)
+                          if paper else "")
+                if fuller:
+                    resolved[item.key] = fuller
+                else:
+                    remaining.append((item, current))
+        if (remaining and runcontext.get(runcontext.AI_VARIABLE)
+                and settings.switched_on(aipaper.DATE_SWITCH_VARIABLE)):
+            searchers, why = llmroster.optional(llmroster.PAPER_DATE)
+            if searchers:
+                kept = self.sources.kept if self.sources is not None else None
+
+                def ask_ai(target: tuple[Item, str]) -> str:
+                    item, current = target
+                    with llmclient.time_limit(llmroster.item_seconds() * 2):
+                        return aipaper.find_date(
+                            item, current=current, searchers=searchers,
+                            kept=kept)
+
+                found_dates = llmclient.at_once(remaining, ask_ai,
+                                                searchers[0].lanes())
+                safety.exit_if_aborted()
+                for (item, _current), found in zip(remaining, found_dates,
+                                                   strict=True):
+                    if found:
+                        resolved[item.key] = found
+            else:
+                runlog.detail("  %s: %s" % (llmroster.PAPER_DATE.name, why))
         count = 0
-        for (item, current), found in pairs:
+        for item, current in targets:
+            found = resolved.get(item.key, "")
             if not found:
                 continue
             count += self.change(
@@ -680,22 +911,20 @@ class Run:
         listing = aipaper.folder_listing(self.library)
         kept = self.sources.kept if self.sources is not None else None
         paths = self.library.collection_paths()
-
-        def pick(item: Item) -> list[str]:
-            paper = Paper(
+        batch_items = [
+            (Paper(
                 title=item.title,
                 creators=list(item.creators),
                 date=item.date,
                 item_type=item.item_type,
                 abstract=item.fields.get("abstractNote", ""),
                 fields=dict(item.fields),
-            )
-            with llmclient.time_limit(llmroster.item_seconds()):
-                return aipaper.choose_collections(
-                    paper, self.library, listing=listing, models=models,
-                    kept=kept)
-
-        picked = llmclient.at_once(unfiled, pick, models[0].lanes())
+            ), "")
+            for item in unfiled
+        ]
+        picked = aipaper.choose_collections_batch(
+            batch_items, self.library, listing=listing, models=models,
+            kept=kept)
         safety.exit_if_aborted()
         count = 0
         for item, keys in zip(unfiled, picked, strict=True):
@@ -707,13 +936,137 @@ class Run:
                 partial(self.store.file, item, keys))
         return count
 
+    def pdfs(self) -> int:
+        """Download open-access PDFs for library items that lack one."""
+        assert self.sources is not None
+        missing = [item for item in self.library.items
+                   if item.item_type in _LOOKED_UP and item.title
+                   and not any(self._on_disk(pdf) for pdf in item.pdfs)]
+        runlog.log("%d item(s) lack a PDF" % len(missing))
+        if not missing:
+            return 0
+        urls_by_item = self._progress_map(
+            "Finding open-access PDFs", missing,
+            lambda item: self.sources.oa_pdf_urls(item.paper()),  # type: ignore[union-attr]
+            self._lookup_workers())
+        safety.exit_if_aborted()
+        count = 0
+        for item, urls in zip(missing, urls_by_item, strict=True):
+            if not urls:
+                continue
+            target = (papers.file_name(item.title, item.creators, item.date)
+                      or "paper.pdf")
+            if not self.writing:
+                count += self.change(
+                    '"%s": download %s' % (item.title, target), lambda: None)
+                continue
+            with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
+                dest = os.path.join(folder, target)
+                downloaded = False
+                for url in urls:
+                    safety.exit_if_aborted()
+                    if self.sources.download_pdf(url, dest):
+                        downloaded = True
+                        break
+                if downloaded:
+                    count += self.change(
+                        '"%s": attached %s' % (item.title, target),
+                        partial(self.store.attach, item, dest, target))
+        return count
+
+    def ocr(self) -> int:
+        """Add a searchable text layer to scanned PDFs in the library using
+        ocrmypdf."""
+        candidates: list[tuple[Item, Attachment, str]] = []
+        for item in self.library.items:
+            if len(item.pdfs) != 1:
+                continue
+            attachment = item.pdfs[0]
+            path = self._on_disk(attachment)
+            if path:
+                candidates.append((item, attachment, path))
+        if not candidates:
+            return 0
+        read = self._progress_map(
+            "Checking PDFs", [path for _, _, path in candidates],
+            paperpdf.read, self._read_workers())
+        safety.exit_if_aborted()
+        scans = [(item, att, path)
+                 for (item, att, path), facts in zip(candidates, read,
+                                                     strict=True)
+                 if facts.kind == Kind.SCAN]
+        runlog.log("%d scanned PDF(s) without text" % len(scans))
+        count = 0
+        for item, attachment, path in scans:
+            target = (attachment.filename
+                      or papers.file_name(item.title, item.creators, item.date)
+                      or "paper.pdf")
+            if not self.writing:
+                count += self.change(
+                    '"%s": OCR %s' % (item.title, target), lambda: None)
+                continue
+            with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
+                dest = os.path.join(folder, target)
+                if not paperpdf.ocr_pdf(path, dest):
+                    runlog.detail('  "%s": ocrmypdf failed' % item.title)
+                    continue
+                if self.change(
+                        '"%s": OCR %s' % (item.title, target),
+                        partial(self.store.attach, item, dest, target)):
+                    count += 1
+                    if attachment.annotated:
+                        runlog.log("  the scan it replaces has annotations, "
+                                   "and is kept beside it")
+                    else:
+                        self.change(
+                            '"%s" goes to the trash' % attachment.filename,
+                            partial(self.store.trash, attachment))
+        return count
+
+    def retracted(self) -> int:
+        """Check library items for retractions and tag retracted ones."""
+        eligible = [item for item in self.library.items
+                    if item.item_type in _LOOKED_UP and item.title
+                    and (item.doi or item.arxiv)]
+        runlog.log("%d item(s) to check for retraction" % len(eligible))
+        count = 0
+        for item, paper in self._looked_up(eligible, self._record_of):
+            if paper is None or not paper.retracted:
+                continue
+            self.report.retracted.append(item.title)
+            if any(tag.lower() == "retracted" for tag, _kind in item.tags):
+                continue
+            count += self.change(
+                '"%s": tagged retracted' % item.title,
+                partial(self.store.tag, item, [("retracted", 1)]))
+        return count
+
+    def tags(self) -> int:
+        """Add catalogue subject tags to library items."""
+        eligible = [item for item in self.library.items
+                    if item.item_type in _LOOKED_UP and item.title]
+        runlog.log("%d item(s) to check for subject tags" % len(eligible))
+        count = 0
+        for item, paper in self._looked_up(eligible, self._record_of):
+            if paper is None or not paper.tags:
+                continue
+            known = {tag.lower() for tag, _kind in item.tags}
+            fresh = [(tag, 1) for tag in paper.tags
+                     if tag.lower() not in known]
+            if not fresh:
+                continue
+            count += self.change(
+                '"%s": +%s' % (item.title, ", ".join(t for t, _ in fresh)),
+                partial(self.store.tag, item, fresh))
+        return count
+
     def _looked_up(self, items: list[Item],
                    ask: Callable[[Item], Paper | None]
                    ) -> list[tuple[Item, Paper | None]]:
         assert self.sources is not None
         self.sources.warm(item.arxiv for item in items)
-        with ThreadPoolExecutor(_SIDE_BY_SIDE) as pool:
-            answers = list(pool.map(ask, items))
+        answers = self._progress_map(
+            "Looking up papers", items, ask, self._lookup_workers())
         safety.exit_if_aborted()
         return list(zip(items, answers, strict=True))
 
@@ -949,6 +1302,14 @@ def _phases(text: str) -> list[str]:
     return wanted
 
 
+def _positive_int(flag: str, raw: str) -> int:
+    text = (raw or "").strip()
+    if not text.isdigit() or int(text) < 1:
+        raise clioptions.UsageError(
+            '-%s takes a positive whole number, not "%s".' % (flag, text))
+    return int(text)
+
+
 def main(argv: list, program: str = "ingest-papers",
          script_dir: str = "") -> int:
     declaration = spec(program)
@@ -965,18 +1326,14 @@ def main(argv: list, program: str = "ingest-papers",
             else:
                 raise clioptions.UsageError("The folders phase needs -A.")
         for letter, wants_phases in (("w", True), ("p", False), ("c", False),
-                                     ("d", False)):
+                                     ("d", False), ("m", False), ("i", False)):
             if letter in result.given and only != wants_phases:
                 raise clioptions.UsageError("-%s goes %s -O." % (
                     letter, "with" if wants_phases else "without"))
-        discover_n = 0
-        if "d" in result.given:
-            raw_discover = (result.values["discover"] or "").strip()
-            if not raw_discover.isdigit() or int(raw_discover) < 1:
-                raise clioptions.UsageError(
-                    '-d takes a positive whole number, not "%s".'
-                    % raw_discover)
-            discover_n = int(raw_discover)
+        discover_n = (_positive_int("d", result.values["discover"])
+                      if "d" in result.given else 0)
+        jobs = (_positive_int("j", result.values["jobs"])
+                if "j" in result.given else 0)
     except clioptions.HelpRequested:
         sys.stdout.write(clioptions.help_text(declaration))
         return 0
@@ -984,13 +1341,29 @@ def main(argv: list, program: str = "ingest-papers",
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    if len(result.positionals) != (0 if only else 1):
+    if only and result.positionals:
         sys.stdout.write(clioptions.no_args_text(declaration))
         return 1
-    in_path = "" if only else result.positionals[0].rstrip("/") or "/"
-    if in_path and not os.path.isdir(in_path):
-        clioptions.refuse_missing_dir(declaration, in_path)
+    if not only and not result.positionals:
+        sys.stdout.write(clioptions.no_args_text(declaration))
         return 1
+
+    input_dirs: list[str] = []
+    list_files: list[str] = []
+    for raw in result.positionals:
+        path = raw.rstrip("/\\") or raw
+        if os.path.isdir(path):
+            input_dirs.append(path)
+        elif os.path.isfile(path) and paperlist.is_list_file(path):
+            list_files.append(path)
+        else:
+            clioptions.refuse_missing_dir(declaration, path)
+            return 1
+    if discover_n and not input_dirs:
+        clioptions.refuse_usage(
+            declaration, "-d needs at least one input folder to download into.")
+        return 1
+
     problem = papers.pattern_problem(settings.value(papers.NAME_VARIABLE))
     if problem:
         runlog.error("The %s setting cannot name a file: %s. Nothing was "
@@ -999,14 +1372,18 @@ def main(argv: list, program: str = "ingest-papers",
     writing = "w" in result.given if only else "p" not in result.given
     script_dir = script_dir or commands.script_dir()
 
-    paths = pdfs_under(in_path) if in_path else []
-    if in_path and not paths and not discover_n:
-        return safety.fail_no_relevant_input(in_path, "papers (pdf)")
+    dir_pdfs = [(folder, pdfs_under(folder)) for folder in input_dirs]
+    total_pdfs = sum(len(paths) for _folder, paths in dir_pdfs)
+    if not only and not total_pdfs and not list_files and not discover_n:
+        return safety.fail_no_relevant_input(input_dirs[0], "papers (pdf)")
     if tooldeps.require_tools(program, ["pdfinfo", "pdftotext", "pdfimages",
-                                        "curl"]):
+                                        "pdftoppm"]):
         return 1
+    statusline.init_status_line()
 
     scratch = ""
+    store: zotero.Store | None = None
+    run: Run | None = None
     try:
         ramscratch.init_ram_base()
         scratch, status = ramscratch.ram_scratch_dir("ingestPapers")
@@ -1030,18 +1407,22 @@ def main(argv: list, program: str = "ingest-papers",
         sources = papersources.Sources(
             os.path.join(script_dir, "data", "paperlookup"), runlog.log
         ) if papersources.enabled() else None
-        if sources is None and set(phases) & {"metadata", "published"}:
-            runlog.error("The metadata and published phases need the "
-                         "paperLookup setting on.")
+        needs_lookup = {"metadata", "published", "pdfs", "retracted", "tags"}
+        if sources is None and set(phases) & needs_lookup:
+            runlog.error("The %s phases need the paperLookup setting on."
+                         % ", ".join(sorted(set(phases) & needs_lookup)))
             return 1
-        if sources is None and discover_n:
-            runlog.error("Discovering papers (-d) needs the "
-                         "paperLookup setting on.")
+        if sources is None and (discover_n or list_files):
+            runlog.error("Discovering papers (-d) and reference lists need "
+                         "the paperLookup setting on.")
             return 1
         collection = (result.values["collection"]
                       or settings.value(COLLECTION_VARIABLE))
+        move_used = (result.values["moveUsed"] or "").strip()
+        overrides = (result.values["overrides"] or "").strip()
         run = Run(store, library, sources, scratch, writing=writing,
-                  every_pdf="a" in result.given, collection=collection)
+                  every_pdf="a" in result.given, collection=collection,
+                  jobs=jobs, move_used=move_used, overrides=overrides)
         models = llmroster.run_models((llmroster.PAPER_READ,
                                       llmroster.PAPER_IDENTIFY,
                                       llmroster.PAPER_COLLECTION,
@@ -1053,30 +1434,36 @@ def main(argv: list, program: str = "ingest-papers",
                     run.phase(name)
             else:
                 if discover_n and sources is not None:
+                    first_dir = input_dirs[0]
                     candidates = papergraph.discover(
                         library, sources, discover_n,
                         collection=collection, log=runlog.log)
                     picked = papergraph.download(
-                        candidates, in_path, sources, discover_n,
+                        candidates, first_dir, sources, discover_n,
                         writing=writing, log=runlog.log)
                     for candidate, dest in picked:
                         run.report.downloaded.append(
                             "%s (%s)" % (os.path.basename(dest),
                                          candidate.reason()))
                     if writing:
-                        paths = pdfs_under(in_path)
-                if paths:
-                    run.ingest(in_path, paths)
-                elif discover_n and writing:
-                    runlog.log("No open-access papers were downloaded and "
-                               "%s has no PDFs to ingest." % in_path)
-        run.report.say(not writing)
-        store.close()
+                        dir_pdfs[0] = (first_dir, pdfs_under(first_dir))
+                for folder, paths in dir_pdfs:
+                    if paths:
+                        run.ingest(folder, paths)
+                    elif discover_n and writing and folder == input_dirs[0]:
+                        runlog.log("No open-access papers were downloaded and "
+                                   "%s has no PDFs to ingest." % folder)
+                for list_path in list_files:
+                    run.ingest_list(list_path)
         return 1 if run.report.failed else 0
     except ZoteroError as error:
         runlog.error("%s." % str(error).rstrip("."))
         return 1
     finally:
+        if run is not None:
+            run.report.say(not writing)
+        if store is not None:
+            store.close()
         ramscratch.run_exit_cleanup()
 
 

@@ -3,14 +3,14 @@
 Ingests a folder of PDFs into your Zotero library: each paper under a full
 record, its PDF named one way, and none of them twice.
 
-    ingest-papers [options] <inputDir>
+    ingest-papers [options] <input>...
     ingest-papers -O <phases> [-w] [options]
 
 | At a glance | |
 | --- | --- |
-| **Takes** | a folder of PDFs, sub-folders included; or, with `-O`, the library as it is |
+| **Takes** | one or more folders of PDFs (sub-folders included) or `.bib`/`.ris`/`.txt` reference lists; or, with `-O`, the library as it is |
 | **Writes** | items and PDFs in your Zotero library |
-| **Input** | never modified, unless `-d` downloads new PDFs into it |
+| **Input** | never modified, unless `-d` downloads new PDFs into it or `-m` moves used PDFs out |
 | **Reruns** | a PDF whose paper the library has is listed as not used |
 | **Network** | yes: the catalogues below, and with `-A` language models ([what is sent](../file-safety.md#what-leaves-the-machine)) |
 
@@ -55,14 +55,22 @@ the original. A record only a model found is worth a look: it says what the
 model read on the web, and no catalogue backs it. A wrong DOI in a file's
 metadata, or a DOI the paper merely cites, gets it nowhere.
 
-The catalogues are arXiv, Crossref, DataCite and OpenAlex, and Semantic Scholar
-once `semanticScholarApiKey` is set. Each is asked at the pace it allows, across
-every run on the machine, and while one has to rest the next is asked. Answers,
-a model's included, are kept for 30 days in the [data directory](../../README.md):
-a run after a `-p` asks next to nothing and does what the preview showed. A
-catalogue that keeps refusing is left alone for the rest of the run, and one
-that says for how long is left alone by every other run too. Google Scholar is
-not asked: it forbids it.
+The catalogues are arXiv, Crossref, DataCite, OpenAlex, Europe PMC (for PubMed
+IDs) and Unpaywall (for open-access PDFs when `paperContactEmail` is set), plus
+Semantic Scholar once `semanticScholarApiKey` is set. Each is asked at the pace
+it allows, across every run on the machine, and while one has to rest the next
+is asked. Answers, a model's included, are kept for 30 days in the [data
+directory](../../README.md): a run after a `-p` asks next to nothing and does
+what the preview showed. A catalogue that keeps refusing is left alone for the
+rest of the run, and one that says for how long is left alone by every other run
+too. Google Scholar is not asked: it forbids it.
+
+Unmatched PDFs can be resolved on a rerun with `-i <file>`: the run writes
+still-unmatched PDFs to `<file>` as `path<TAB><TAB>reason`, and on the next run
+reads any DOI, arXiv ID or PMID you filled into the middle column. With
+`-m <dir>`, PDFs that were added, improved or already in the library are moved
+into `<dir>` while unmatched ones stay behind. `-j <jobs>` caps how many PDFs
+are read and looked up in parallel.
 
 ## Which PDF is better
 
@@ -118,10 +126,14 @@ given.
 | `identify` | gives a PDF that stands without a record its record and name, or puts it under the item it belongs to |
 | `metadata` | fills in what an item lacks - abstract, DOI, date, journal; a field that says something is never changed |
 | `published` | gives a preprint that has come out since the published record |
-| `dates` | puts every date in the one format, then fills in missing dates, and after those fills in missing months and days on partial dates (from the catalogues, or directly via a web-searching model under `-A`) |
+| `dates` | puts every date in the one format, then fills in missing dates, and after those fills in missing months and days on partial dates (from the catalogues first, then via a web-searching model under `-A` for what catalogues could not complete) |
 | `duplicates` | merges the items of one paper into the fullest, with their collections, tags and notes, and trashes all but the best of their PDFs |
 | `names` | names every PDF after its record; an item with several PDFs is left alone |
 | `folders` | files unfiled items (items in no collection) into the existing collection(s) they naturally fit into, from the folder structure and what is already in them; needs `-A` (`paper-collection`), skipped by `-O all` without `-A` |
+| `pdfs` | downloads open-access PDFs (arXiv, OpenAlex, Unpaywall) for items that have none |
+| `ocr` | runs `ocrmypdf` on scanned PDFs without a text layer and replaces them (keeping annotated scans beside the new file) |
+| `retracted` | checks items with identifiers for retractions and tags retracted items `retracted` |
+| `tags` | adds subject tags from OpenAlex and Crossref as automatic Zotero tags |
 
 A document that cites a merged item keeps working: the item that stays records
 which one it replaced, as Zotero's own merge does.
@@ -159,6 +171,7 @@ time Zotero syncs.
 | `paperContactEmail` | an address sent with the lookups; unset, none is sent |
 | `openAlexApiKey`, `semanticScholarApiKey` | free keys: more lookups a day, and one catalogue more |
 | `paperReadLlm`, `paperIdentifyLlm`, `paperCollectionLlm`, `paperDateLlm` | `off`: `-A` skips showing pages to a vision model, searching the web to identify a PDF, filing new papers into existing collections, or searching the web for missing/partial dates |
+| `paperCollectionBatch` | how many papers one `paper-collection` request files into Zotero collections at once |
 
 ---
 

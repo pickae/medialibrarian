@@ -1,7 +1,7 @@
-Unknown option: --no-such-option
+unknown option "-Z"
 
 Usage:
-    ingest-papers [options] <inputDir>
+    ingest-papers [options] <input>...
     ingest-papers -O <phases> [-w] [options]
 Options:
     -h, --help
@@ -13,23 +13,34 @@ Options:
           File the papers added into this collection, made where
           there is none. Default: the zoteroCollection setting.
     -d, --discover <n>
-          Before ingesting, download into <inputDir> up to <n>
-          open-access papers closest to the library's citation graph
+          Before ingesting, download into the first input folder up to
+          <n> open-access papers closest to the library's citation graph
           (or to -c's collection, where it exists): prerequisites
           cited by many of its papers and follow-ups citing them.
     -a, --all
           Take every PDF in the folder for a paper. By default one
           that reads like no paper - an invoice, a letter - is not
           looked up, so nothing about it goes online.
+    -j, --jobs <jobs>
+          Cap how many PDFs are read and looked up in parallel.
+    -m, --move-used <dir>
+          Move PDFs that were added, improved or already in the
+          library into <dir> instead of leaving them in place.
+    -i, --overrides <file>
+          Read manual identifier overrides (path<TAB>identifier)
+          from <file>, and write still-unmatched PDFs back to it.
     -O, --only <phases>
-          Run these phases over the library instead of ingesting a
-          folder, comma-separated, in the order typed, or all:
+          Run these phases over the library instead of ingesting
+          inputs, comma-separated, in the order typed, or all:
           identify (PDFs standing without a record), metadata
           (fill in what is missing), published (preprints that have
           come out since), dates (one format), duplicates (merge
-          them), names (the PDFs' file names) and folders (file
-          unfiled items into collections; needs -A). A dry run
-          unless -w is given.
+          them), names (the PDFs' file names), folders (file
+          unfiled items into collections; needs -A), pdfs (download
+          missing open-access PDFs), ocr (embed searchable text in
+          scanned PDFs with ocrmypdf), retracted (check for
+          retractions and tag them) and tags (add catalogue subject
+          tags). A dry run unless -w is given.
     -w, --write
           With -O: carry out what the dry run only prints.
     -A, --ai
