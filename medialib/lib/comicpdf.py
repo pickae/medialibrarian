@@ -15,6 +15,7 @@ from medialib.lib import (
     aicomicpdf,
     llmclient,
     llmroster,
+    pdfprobe,
     runcontext,
     runlog,
     settings,
@@ -36,7 +37,6 @@ _MISSING = 127
 _UNRUNNABLE = 126
 
 _A_NUMBER = re.compile(r"[0-9]+")
-_PAGE = re.compile(r"^Page +[0-9]+ +size:")
 
 
 def _knob(name: str) -> float:
@@ -111,11 +111,11 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
         return "0 0 0", 1
     pages_n = int(pages)
 
-    # The two listings go into one stream in the same order, no newline
-    # between them added or removed.
-    stream = (
-        _capture(["pdfinfo", "-f", "1", "-l", str(pages_n), pdf])
-        + _capture(["pdfimages", "-list", "-f", "1", "-l", str(pages_n), pdf])
+    info_out = _capture(
+        ["pdfinfo", "-f", "1", "-l", str(pages_n), pdf]
+    ).decode("utf-8", "replace")
+    images_out = _capture(
+        ["pdfimages", "-list", "-f", "1", "-l", str(pages_n), pdf]
     ).decode("utf-8", "replace")
 
     min_coverage = _knob("comicPdfMinCoverage")
@@ -125,43 +125,15 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
     fallback_dpi = _knob("comicPdfFallbackDpi")
     max_height = awk_number(max_height_px)
 
-    page_w: dict[int, float] = {}
-    page_h: dict[int, float] = {}
-    tallest = 0.0
+    page_sizes = pdfprobe.parse_page_sizes(info_out)
+    tallest = max((h for _w, h in page_sizes.values()), default=0.0)
     images: dict[int, int] = {}
-    width: dict[int, float] = {}
-    height: dict[int, float] = {}
-    xppi: dict[int, float] = {}
-    yppi: dict[int, float] = {}
-    for line in stream.split("\n"):
-        # pdfinfo -f/-l: "Page    3 size: 1275 x 1650 pts". Per page, because a
-        # scanned book can change page size halfway through.
-        if _PAGE.match(line):
-            fields = line.split()
-            p = int(awk_number(fields[1]))
-            page_w[p] = awk_number(fields[3])
-            page_h[p] = awk_number(fields[5])
-            if page_h[p] > tallest:
-                tallest = page_h[p]
+    last_row: dict[int, pdfprobe.ImageRow] = {}
+    for row in pdfprobe.parse_pdfimages_list(images_out):
+        if row.kind not in ("image", "stencil"):
             continue
-        # pdfimages -list data row. A "smask" row is the alpha channel of the
-        # image above it, not a second image on the page, so only images and
-        # stencils are counted.
-        fields = line.split()
-        if (
-            len(fields) >= 12
-            and _A_NUMBER.fullmatch(fields[0])
-            and _A_NUMBER.fullmatch(fields[1])
-            and fields[2] in ("image", "stencil")
-        ):
-            p = int(awk_number(fields[0]))
-            images[p] = images.get(p, 0) + 1
-            width[p] = awk_number(fields[3])
-            height[p] = awk_number(fields[4])
-            # x-ppi/y-ppi are absent from poppler older than 0.25. Then
-            # coverage cannot be measured and the pixel floor decides alone.
-            xppi[p] = awk_number(fields[12]) if len(fields) >= 14 else 0.0
-            yppi[p] = awk_number(fields[13]) if len(fields) >= 14 else 0.0
+        images[row.page] = images.get(row.page, 0) + 1
+        last_row[row.page] = row
 
     good = 0
     native_dpi = 0.0
@@ -169,24 +141,18 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
         # Exactly one image. Zero is a text page, more is a layout.
         if images.get(p, 0) != 1:
             continue
-        w = width[p]
-        h = height[p]
-        if w < min_pixels or h < min_pixels:
+        row = last_row[p]
+        if row.width < min_pixels or row.height < min_pixels:
             continue
         # Coverage, when the placement is known: the size the image is drawn
         # at, in points, against the size of the page - compared as an AREA,
         # so a sideways image counts the same as an upright one.
-        if (
-            xppi[p] > 0
-            and yppi[p] > 0
-            and page_w.get(p, 0.0) > 0
-            and page_h.get(p, 0.0) > 0
-        ):
-            drawn = (w / xppi[p] * 72) * (h / yppi[p] * 72)
-            if drawn * 100 < page_w[p] * page_h[p] * min_coverage:
+        page_w, page_h = page_sizes.get(p, (0.0, 0.0))
+        if row.x_ppi > 0 and row.y_ppi > 0 and page_w > 0 and page_h > 0:
+            if row.drawn_area_pts * 100 < page_w * page_h * min_coverage:
                 continue
         good += 1
-        ppi = xppi[p] if xppi[p] > yppi[p] else yppi[p]
+        ppi = row.x_ppi if row.x_ppi > row.y_ppi else row.y_ppi
         if ppi > native_dpi:
             native_dpi = ppi
 

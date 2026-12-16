@@ -116,6 +116,20 @@ class TestIdentifiers:
     def test_an_arxiv_number_without_its_version(self, text, arxiv):
         assert papers.normal_arxiv(text) == arxiv
 
+    @pytest.mark.parametrize("text,pmid", [
+        ("PMID: 12345678", "12345678"),
+        ("pmid:12345678.", "12345678"),
+        ("PMID 9876543", "9876543"),
+        ("PubMed ID: 31415926", "31415926"),
+        ("https://pubmed.ncbi.nlm.nih.gov/12345678/", "12345678"),
+        ("http://www.ncbi.nlm.nih.gov/pubmed/12345678", "12345678"),
+        ("12345678", ""),
+        ("PMC12345678", ""),
+        ("PMID: 0", ""),
+        ("", "")])
+    def test_a_pubmed_id_when_labeled_or_in_a_url(self, text, pmid):
+        assert papers.normal_pmid(text) == pmid
+
 
 class TestSamePaper:
     def test_a_title_however_it_is_spelled(self):

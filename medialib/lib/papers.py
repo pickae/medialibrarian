@@ -27,19 +27,20 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from medialib.lib import settings
+from medialib.lib import mobilenames, settings
 
 __all__ = ["LENGTH_VARIABLE", "NAME_VARIABLE", "Creator", "Kind", "Edition", "Paper", "better",
            "file_name", "folded", "guessed", "iso_date", "likeness",
-           "normal_arxiv", "normal_doi", "on_page", "pattern_problem",
-           "same_authors", "same_title", "too_late", "year_of"]
+           "normal_arxiv", "normal_doi", "normal_pmid", "on_page",
+           "pattern_problem", "same_authors", "same_title", "too_late",
+           "year_of"]
 
 NAME_VARIABLE = "paperFileName"
 LENGTH_VARIABLE = "paperTitleLength"
 
-# The longest name a file system takes is 255 bytes, its extension and the
-# number a second file of that name gets included.
-_NAME_BYTES = 240
+# Leave room under the filesystem byte limit for the extension and the number
+# a second file of the same name gets.
+_NAME_BYTES = mobilenames.MAX_NAME_BYTES - 15
 
 _MONTHS = {
     month: number for number, names in enumerate((
@@ -108,6 +109,7 @@ class Paper:
     version: int = 0
     retracted: bool = False
     source: str = ""
+    tags: list[str] = field(default_factory=list)
 
     @property
     def preprint(self) -> bool:
@@ -121,6 +123,13 @@ _ARXIV_DOI = re.compile(r"^10\.48550/arxiv\.(.+)$", re.IGNORECASE)
 _ARXIV = re.compile(
     r"(?<![\d.])(?P<id>\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})"
     r"(?:v(?P<version>\d+))?(?![\d.]*\d)")
+_PMID = re.compile(
+    r"(?:\b(?:pmid|pubmed(?:\s+id)?)\s*[:#]?\s*"
+    r"|pubmed\.ncbi\.nlm\.nih\.gov/"
+    r"|ncbi\.nlm\.nih\.gov/pubmed/)"
+    r"(?P<id>[1-9]\d{0,9})(?!\d)",
+    re.IGNORECASE,
+)
 
 
 def normal_doi(text: str) -> str:
@@ -141,6 +150,13 @@ def normal_arxiv(text: str) -> str:
     text = (text or "").strip()
     doi = _ARXIV_DOI.match(normal_doi(text))
     match = _ARXIV.search(doi.group(1) if doi else text)
+    return match.group("id") if match else ""
+
+
+def normal_pmid(text: str) -> str:
+    """The numeric PubMed identifier in ``text`` when labeled or in a PubMed
+    URL, or ""."""
+    match = _PMID.search(text or "")
     return match.group("id") if match else ""
 
 

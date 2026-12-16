@@ -23,10 +23,11 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 from xml.etree import ElementTree
 
-from medialib.lib import papers
+from medialib.lib import papers, pdfprobe, toolcapture
 from medialib.lib.papers import Edition, Kind
 
-__all__ = ["OPENING_PAGES", "Facts", "Line", "md5_of", "ocr", "pictures", "read"]
+__all__ = ["OPENING_PAGES", "Facts", "Line", "md5_of", "ocr", "ocr_pdf",
+           "pictures", "read"]
 
 # How many pages are read for clues: a cover sheet a repository put in front,
 # the title page, and the one after it.
@@ -105,6 +106,32 @@ def _run(argv: list[str]) -> str:
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else ""
+
+
+def _watched(argv: list[str]) -> str:
+    """Run a tool with failures recorded in the error log, and return its
+    stdout (or "" on failure)."""
+    try:
+        done = toolcapture.watched(argv, announce=False,
+                                   stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if done.returncode != 0 or not done.stdout:
+        return ""
+    return done.stdout.decode("utf-8", "replace")
+
+
+def _watched_status(argv: list[str]) -> int:
+    """Run a tool with failures recorded in the error log, and return its exit
+    status (127 when it cannot be started or times out)."""
+    try:
+        done = toolcapture.watched(argv, announce=False,
+                                   stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return 127
+    return done.returncode
 
 
 def md5_of(path: str) -> str:
@@ -287,23 +314,12 @@ def _kind(path: str, pages: int, run: Callable[[list[str]], str]) -> Kind:
     reach = ["-f", str(first), "-l", str(last)]
     text = run(["pdftotext", "-q", "-enc", "UTF-8", *reach, "--", path, "-"])
     sheets = text.split("\f")[:last - first + 1]
-    sizes = {int(number): float(wide) * float(high)
-             for number, wide, high in re.findall(
-                 r"^Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+)",
-                 run(["pdfinfo", *reach, "--", path]), re.M)}
-    pictured: dict[int, float] = {}
-    for line in run(["pdfimages", "-list", *reach, "--", path]).splitlines():
-        cells = line.split()
-        # page num type width height ... x-ppi y-ppi size ratio
-        if len(cells) < 14 or not cells[0].isdigit() or cells[2] == "smask":
-            continue
-        try:
-            wide = int(cells[3]) / float(cells[12]) * 72
-            high = int(cells[4]) / float(cells[13]) * 72
-        except (ValueError, ZeroDivisionError):
-            continue
-        number = int(cells[0])
-        pictured[number] = pictured.get(number, 0.0) + wide * high
+    page_sizes = pdfprobe.parse_page_sizes(
+        run(["pdfinfo", *reach, "--", path]))
+    sizes = {number: wide * high for number, (wide, high) in page_sizes.items()}
+    pictured = pdfprobe.image_coverage_by_page(
+        pdfprobe.parse_pdfimages_list(
+            run(["pdfimages", "-list", *reach, "--", path])))
 
     scanned = written = 0
     for number in range(first, last + 1):
@@ -321,7 +337,7 @@ def _kind(path: str, pages: int, run: Callable[[list[str]], str]) -> Kind:
 
 
 def pictures(path: str, scratch: str, pages: int = 2, long_edge: int = 1600,
-             run: Callable[[list[str]], str] = _run) -> list[str]:
+             run: Callable[[list[str]], str] = _watched) -> list[str]:
     """A PDF's first pages as JPEGs in ``scratch``, for a model to look at."""
     run(["pdftoppm", "-scale-to", str(long_edge), "-l", str(pages), "-jpeg",
          "--", path, os.path.join(scratch, "look")])
@@ -330,7 +346,7 @@ def pictures(path: str, scratch: str, pages: int = 2, long_edge: int = 1600,
 
 
 def ocr(path: str, scratch: str, pages: int = 2, languages: str = "eng",
-        run: Callable[[list[str]], str] = _run) -> tuple[str, list[Line]]:
+        run: Callable[[list[str]], str] = _watched) -> tuple[str, list[Line]]:
     """The text of a PDF's first pages read off their pictures with tesseract,
     and the lines in the upper part of the first."""
     stem = os.path.join(scratch, "page")
@@ -350,6 +366,24 @@ def ocr(path: str, scratch: str, pages: int = 2, languages: str = "eng",
             texts.append("\n".join(line.text for line in lines))
     text = "\n".join(texts)
     return (text, printed) if _legible(text) else ("", [])
+
+
+def ocr_pdf(src: str, dest: str, languages: str = "eng",
+            run: Callable[[list[str]], int] | None = None) -> bool:
+    """Add a text layer to ``src`` and write it to ``dest`` with ``ocrmypdf``.
+
+    Returns ``True`` only when ``ocrmypdf`` exited 0 and wrote a non-empty
+    file at ``dest``.
+    """
+    argv = ["ocrmypdf", "--skip-text", "--quiet", "-l", languages,
+            "--", src, dest]
+    status = _watched_status(argv) if run is None else run(argv)
+    if status != 0:
+        return False
+    try:
+        return os.path.isfile(dest) and os.path.getsize(dest) > 0
+    except OSError:
+        return False
 
 
 def _recognised(table: str) -> tuple[list[Line], float]:
