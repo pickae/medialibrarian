@@ -173,3 +173,43 @@ class TestWhetherItIsAPaper:
         assert not paperpdf.read("x.pdf", _poppler(
             "Invoice 12\nTotal due: 120 EUR\nPlease pay in 30 days\n" * 5)
         ).paperlike
+
+
+class TestOcrPdf:
+    def test_succeeds_when_ocrmypdf_writes_non_empty_dest(self, tmp_path):
+        src = str(tmp_path / "in.pdf")
+        dest = tmp_path / "out.pdf"
+        seen: list[list[str]] = []
+
+        def run(argv: list[str]) -> int:
+            seen.append(argv)
+            dest.write_bytes(b"%PDF-1.4\n")
+            return 0
+
+        assert paperpdf.ocr_pdf(src, str(dest), languages="eng+deu", run=run)
+        assert seen == [["ocrmypdf", "--skip-text", "--quiet", "-l", "eng+deu",
+                         "--", src, str(dest)]]
+
+    def test_fails_on_non_zero_exit_or_empty_output(self, tmp_path):
+        src = str(tmp_path / "in.pdf")
+        dest = tmp_path / "out.pdf"
+
+        assert not paperpdf.ocr_pdf(src, str(dest), run=lambda _argv: 0)
+
+        dest.write_bytes(b"")
+        assert not paperpdf.ocr_pdf(src, str(dest), run=lambda _argv: 0)
+
+        dest.write_bytes(b"%PDF-1.4\n")
+        assert not paperpdf.ocr_pdf(src, str(dest), run=lambda _argv: 1)
+
+    def test_default_runner_uses_toolcapture_watched(self, tmp_path, monkeypatch):
+        calls: list[list[str]] = []
+
+        def fake_watched(argv, **_kwargs):
+            calls.append(argv)
+            raise FileNotFoundError("ocrmypdf")
+
+        monkeypatch.setattr(paperpdf.toolcapture, "watched", fake_watched)
+        assert not paperpdf.ocr_pdf(str(tmp_path / "a.pdf"), str(tmp_path / "b.pdf"))
+        assert calls and calls[0][0] == "ocrmypdf"
+
