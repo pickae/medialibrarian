@@ -61,8 +61,10 @@ Text, formulas, tables, lists, footnotes, theorems, references and the
 bibliography are source you can edit. Headings, figures and equations keep the
 numbers that are printed, and references to them are links. Running heads and
 page numbers are left out. The look is plain and current: New Computer Modern,
-microtype, booktabs, tables and figures where LaTeX puts them best. It is the
-document's content again, not its page layout: line and page breaks differ.
+microtype, booktabs, tables and figures where LaTeX puts them best, at 10 pt
+(`latexFontSize` sets another size, 8 to 14) on A4 (`latexPaper` sets another
+paper, or `scan` for the scan's own). It is the document's content again, not
+its page layout: line and page breaks differ.
 
 ### How it is checked
 
@@ -74,7 +76,9 @@ So nothing is taken on trust:
 - **Against LaTeX.** Every page is typeset alone. What LaTeX stops at goes back
   to the model, a paragraph at a time. What cannot be put right stands in the
   document as source text, and the run says how many such passages there are.
-- **Figures** are cut where their ink ends, not where the model said.
+- **Figures** are cut where their ink ends, not where the model said, and
+  lines of the page's text beside or over one are left out. They are as wide as
+  in the scan, also on larger paper, and never wider or higher than the page holds.
 
 A page no model could read is given tesseract's text, and the run names it.
 

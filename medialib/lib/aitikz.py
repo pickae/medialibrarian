@@ -71,7 +71,7 @@ shading, and every label where it stands.{caption}
 - Labels are LaTeX, in math mode where they are symbols: \node at (2.1, 3.4)
   {{$\vec{{v}}_A$}};
 - Labels must be as large beside the drawing as in the original and cover nothing. A
-  capital is 0.22 cm high in \small, the size here, 0.17 cm in \scriptsize and 0.12 cm
+  capital is 0.20 cm high in \small, the size here, 0.15 cm in \scriptsize and 0.11 cm
   in \tiny: choose for the tikzpicture with [font=\scriptsize] or the like.
 - Curves: smooth points (plot [smooth] coordinates {{...}}) or Bezier curves written
   with both points: (0,0) .. controls (1,1) and (2,1) .. (3,0).

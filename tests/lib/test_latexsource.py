@@ -182,3 +182,36 @@ class TestPreamble:
         assert r"\usepackage{tikz}" in text and "pdftitle={On Tides Mud}" in text
         plain = latexsource.preamble(book=False)
         assert "{scrartcl}" in plain and "tikz" not in plain
+
+
+@pytest.mark.pure
+def test_a_counter_without_its_star_and_a_mark_written_as_text():
+    assert r"[label=\alph*)]" in latexsource.cleaned(
+        "\\begin{enumerate}[label=\\alph)]\n\\item a\n\\end{enumerate}")
+    assert r"\scan{20,61,768,243}{drawing}" in latexsource.cleaned(
+        r"As shown $\backslash$ scan $\{ 2 0 , 6 1 , 7 6 8 , 2 4 3 \} \{$ drawing $\}$.")
+
+
+@pytest.mark.pure
+def test_the_words_around_the_formulas():
+    assert latexsource.around_displays(
+        "One two:\n\\begin{align}a\\end{align}\n\\[b\\]\nthen three \\caption{four}") == [
+            (["one", "two"], 2, ["then", "three", "four"])]
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("widest,width", [(1.2, r"max width=\linewidth"),
+                                          (0.7, r"max width=0.70\linewidth")])
+def test_how_wide_a_drawing_can_be(widest, width):
+    assert width in latexsource.preamble(book=False, drawings=True, widest=widest)
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("told,heading", [
+    (r"\section{2.1 Study\_of\_waves}", r"\section{2.1 Study of waves}"),
+    (r"\section{\underline{Étude\_des\_ondes}}", r"\section{Étude des ondes}"),
+    (r"\section{The read\_file function}", r"\section{The read\_file function}"),
+    (r"\section{read\_file}", r"\section{read\_file}"),
+    (r"\section{MAX\_SIZE}", r"\section{MAX\_SIZE}")])
+def test_an_underline_read_as_underscores(told, heading):
+    assert heading in latexsource.cleaned(told + "\n\nText.")

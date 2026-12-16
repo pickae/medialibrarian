@@ -115,6 +115,14 @@ def test_a_project_is_typeset(program, tmp_path):
         "\\end{document}\n", encoding="utf-8")
     assert latexbuild.build(found, str(tmp_path), "main") == (True, [])
     assert not (tmp_path / "main.aux").exists()
+    (tmp_path / "wide.tex").write_text(
+        "\\begin{tikzpicture}\\draw (0,0) rectangle (40,50);\\end{tikzpicture}",
+        encoding="utf-8")
+    assert latexbuild.typeset(found, head + "\\newsavebox{\\held}", (
+        "\\makeatletter\\sbox{\\held}{\\drawing{%s/wide}}"
+        "\\ifdim\\wd\\held>\\linewidth\\@latex@error{wide}{}\\fi"
+        "\\ifdim\\ht\\held>\\textheight\\@latex@error{high}{}\\fi" % tmp_path),
+        str(tmp_path)) is None
     drawn = str(tmp_path / "drawn.png")
     assert latexbuild.picture_of(found, head, "\\begin{tikzpicture}\\draw[->] "
                                  "(0,0) -- (2,1);\\end{tikzpicture}",

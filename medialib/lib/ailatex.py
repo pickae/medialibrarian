@@ -57,6 +57,7 @@ from medialib.lib import (
     tooldeps,
 )
 from medialib.lib import languages as languages_
+from medialib.lib.pdftextlayer import Box, Word
 
 __all__ = ["Outcome", "missing_tools", "recreate"]
 
@@ -82,6 +83,18 @@ _PASSAGE_WORDS = 7
 _HEAD = 0.09
 _FOOT = 0.93
 
+# How far in from its edge, as a share of it, a figure may hold text that is
+# not its own.
+_EDGE = 0.12
+# How much of a figure's width a line of text above or below it takes.
+_ACROSS = 0.6
+# The white an edge is let out over: what is between letters, and no more, as
+# a caption can be next that tesseract did not read.
+_APART = 0.006
+# How far from the model's box a figure's frame can be.
+_NEAR = 0.02
+# The white between a figure and a column of text, as a share of the page.
+_GUTTER = 0.012
 # The resolution figures are measured at and cut out at.
 _MEASURE_DPI = 100
 _CUT_DPI = 300
@@ -94,6 +107,10 @@ _PAPER = 4
 # threads are more, so that the model is never left waiting for one of them.
 _CORES = threading.BoundedSemaphore(runlog.jobs_per_core())
 
+# The text's size where the setting names none, in points.
+_SIZE = 10
+# The paper where the setting names none, and those it can name, in mm.
+_SHEET = "a4"
 _PAGE_SIZES = {"a4": (210, 297), "letter": (216, 279), "a5": (148, 210),
                "b5": (176, 250)}
 
@@ -190,13 +207,15 @@ class _Page:
 
 class _Figure(NamedTuple):
     """A picture to cut out: its page, its name in the project, its box in
-    thousandths of the page, its kind, and its caption."""
+    thousandths of the page, its kind, its caption, and the boxes of the
+    others on the page."""
 
     page: _Page
     name: str
     box: tuple[float, float, float, float]
     kind: str
     caption: str
+    others: tuple[tuple[float, float, float, float], ...] = ()
 
 
 def missing_tools() -> list[str]:
@@ -264,6 +283,7 @@ class _Work:
         if not self.pages:
             raise pdfocr.GaveUpError("it has no pages")
         self.lost: list[str] = []
+        self.heads: list[tuple[str, ...]] = []
 
     @property
     def workers(self) -> int:
@@ -275,7 +295,7 @@ class _Work:
         if len(unread) == len(self.pages):
             raise llmclient.LlmError(
                 self.lost[0] if self.lost else "no page was transcribed")
-        heads = _running_heads(self.pages)
+        heads = self.heads = _running_heads(self.pages)
         for page in self.pages:
             page.source = latexsource.without_heads(page.source, heads)
         os.makedirs(os.path.join(self.folder, "figures"), exist_ok=True)
@@ -286,9 +306,11 @@ class _Work:
         redrawn: set[str] = set()
         if drawings:
             redrawn = self._redrawn(drawings, environ)
-        shown = {figure.name: _shown(figure, box, figure.name in redrawn)
+        scanned = self._paper()
+        scale = _PAGE_SIZES[scanned][0] / _PAGE_SIZES[_sheet(environ, scanned)][0]
+        shown = {figure.name: _shown(figure, box, figure.name in redrawn, scale)
                  for figure, box in zip(figures, boxes, strict=True) if box}
-        built = self._assemble(shown, bool(redrawn))
+        built = self._assemble(shown, bool(redrawn), environ, scale)
         return Outcome(len(self.pages), unread,
                        sum(page.unset for page in self.pages),
                        len(redrawn), len(drawings), built)
@@ -448,7 +470,8 @@ class _Work:
                     [stem], ("%s-%d" % (stem, count) for count in itertools.count(2)))
                     if one not in used)
                 used.add(name)
-                found.append(_Figure(page, name, scan.box, scan.kind, caption))
+                found.append(_Figure(page, name, scan.box, scan.kind, caption, tuple(
+                    other.box for other, *_rest in placed if other is not scan)))
                 page.source = latexsource.named(page.source, at, name)
         return found
 
@@ -460,8 +483,8 @@ class _Work:
         stem = os.path.join(self.scratch, figure.name)
         with _CORES:
             picture = self._greys(page, stem)
-            text = _text_boxes(page)
-            box = _fitted(picture, figure.box, text)
+            text = _text_boxes(page, figure, self.heads, picture)
+            box = _fitted(picture, figure.box, text, figure.others, _read(page))
             if not _has_ink(picture, box):
                 # The model missed it: it is where the page has no text.
                 box = _fitted(picture, _without_text(text), text)
@@ -484,6 +507,8 @@ class _Work:
                 stem + ".png",
                 *(["-rotate", str(page.turned)] if page.turned else []),
                 "+repage",
+                *([] if photo else _blanked(text, box, _CUT_DPI, self.sizes[
+                    page.number], page.turned)),
                 *(["-quality", "90"] if photo else _whitened(picture, box)),
                 dest]))
         if not os.path.isfile(dest):
@@ -509,7 +534,8 @@ class _Work:
 
     # --- the project
 
-    def _assemble(self, shown: dict[str, str], drawings: bool) -> bool:
+    def _assemble(self, shown: dict[str, str], drawings: bool, environ,
+                  scale: float) -> bool:
         """Write the project's files and typeset it."""
         text = latexsource.joined([page.source for page in self.pages])
         text, front = latexsource.front_matter(text)
@@ -521,10 +547,10 @@ class _Work:
         language = languages_.code_from_tag(code) if code else ""
         book = r"\chapter" in text
         head = latexsource.preamble(
-            book=book, language=language or "", paper=self._paper(),
+            book=book, language=language or "", paper=_sheet(environ, self._paper()),
             title=front.get("title", "") or self.title,
             author=front.get("author", ""), setup=setup, drawings=drawings,
-            fonts=self.tex.fonts,
+            fonts=self.tex.fonts, size=_font_size(environ), widest=scale,
             babel_file=latexbuild.has_language(self.tex, language or ""))
         _write(os.path.join(self.folder, "preamble.tex"), head)
         inputs = []
@@ -677,23 +703,326 @@ def _as_source(part: str) -> str:
 
 # --- figures
 
-def _text_boxes(page: _Page) -> list[tuple[float, float, float, float]]:
-    """The places of the lines that are text of the page, its captions too,
-    in thousandths of the page."""
-    have = _pairs(latexsource.plain_words(page.source))
-    found = []
+def _text_boxes(page: _Page, figure: _Figure,
+                heads: Sequence[tuple[str, ...]] = (),
+                picture: pdfocr.Greys | None = None
+                ) -> list[tuple[float, float, float, float]]:
+    """Where the page has text that is none of the figure's, its caption too,
+    in thousandths of the page. The ``picture`` of the page shows where its
+    formulas stand, of which tesseract reads little."""
+    parts = [tuple(latexsource.plain_words(part))
+             for part in latexsource.blocks(page.source)]
+    words = latexsource.plain_words(page.source)
+    have, single = _pairs(words), set(words)
+    high = page.height or 1
+    left, top, right, bottom = (
+        side * of / 1000 for side, of in zip(
+            figure.box, (page.width, high, page.width, high), strict=True))
+    caption = _letters(" ".join(latexsource.escaped(figure.caption).split()))
+    found: list[Box] = []
+    unknown: list[tuple[Box, list[str], int]] = []
     for line in page.lines:
-        told = latexsource.words_of(line.text)
-        pairs = list(zip(told, told[1:], strict=False))
-        if (len(pairs) >= 2 and sum(pair in have for pair in pairs)
-                >= 0.6 * len(pairs)) or re.match(
-                    latexsource.CAPTION_START, line.text):
-            box = line.box
-            found.append((box.left / page.width * 1000,
-                          box.top / page.height * 1000,
-                          box.right / page.width * 1000,
-                          box.bottom / page.height * 1000))
+        box, told = line.box, latexsource.words_of(line.text)
+        run = _text_run(line, have, single)
+        if run:
+            found.append(run)
+            continue
+        # A label can read like a word of the text, so away from the edge of
+        # the figure only whole lines of it count.
+        inside = (left + _EDGE * (right - left) < (box.left + box.right) / 2
+                  < right - _EDGE * (right - left)
+                  and top + _EDGE * (bottom - top) < (box.top + box.bottom) / 2
+                  < bottom - _EDGE * (bottom - top))
+        count = len(told)
+        ended = not inside and (count > 1 or len("".join(told)) > 4) and any(
+            part[:count] == tuple(told) or part[-count:] == tuple(told)
+            for part in parts)
+        at_head = not inside and box.bottom < _HEAD * high and (
+            tuple(told) in heads or line.text.strip(" -.").isdigit())
+        if re.match(latexsource.CAPTION_START, line.text) or (
+                caption and _letters(line.text) == caption):
+            found.append(_first_run(line))
+        elif ended or at_head:
+            found.append(box)
+        else:
+            unknown.append((box, told, len(line.words)))
+    # What stands in a column of text goes with it: a formula with words in
+    # it, and the last words of a paragraph.
+    going = True
+    while going:
+        near = [one for one in unknown if any(
+            _follows(one[0], other) if one[2] >= 4
+            and one[0].right - one[0].left > page.width / 4
+            else _ends_below(one[0], other) and any(
+                _ends(part, one[1]) for part in parts) for other in found)]
+        found += [one[0] for one in near]
+        unknown = [one for one in unknown if one not in near]
+        going = bool(near)
+    if picture:
+        found += _formulas(page, found, picture)
+    found.sort(key=lambda box: box.top)
+    # What tesseract did not read between two lines of a column.
+    for at, one in enumerate(list(found)):
+        below = next((other for other in found[at + 1:at + 6]
+                      if other.top >= one.bottom and _follows(other, one)
+                      and _overlap(one, other, across=True)), None)
+        if below:
+            found.append(Box(max(one.left, below.left), one.bottom,
+                             min(one.right, below.right), below.top))
+    boxes = [(box.left / page.width * 1000, box.top / high * 1000,
+              box.right / page.width * 1000, box.bottom / high * 1000)
+             for box in found]
+    if not picture or not page.lines:
+        return boxes
+    heights = sorted(line.box.bottom - line.box.top for line in page.lines)
+    ink = _ink(picture)
+    if _framed(ink, picture.width, picture.height, figure.box):
+        # What is set within the figure's own frame is the figure's.
+        boxes = [box for box in boxes if not (
+            figure.box[0] < (box[0] + box[2]) / 2 < figure.box[2]
+            and figure.box[1] < (box[1] + box[3]) / 2 < figure.box[3])]
+    return [part for box in boxes for part in _beside_strokes(
+        box, ink, picture, int(heights[len(heights) // 2] * picture.height / high))]
+
+
+def _framed(ink: bytearray, wide: int, high: int,
+            box: tuple[float, float, float, float]) -> bool:
+    """Whether a rule runs along each side of the box, near its edge."""
+    left, right = (int(box[at] * wide / 1000) for at in (0, 2))
+    top, bottom = (int(box[at] * high / 1000) for at in (1, 3))
+    near_x, near_y = int(_NEAR * wide), int(_NEAR * high)
+    if right - left < 6 * near_x or bottom - top < 6 * near_y:
+        return False
+
+    def ruled(edge: int, near: int, size: int, start: int, end: int,
+              along: Callable[[int], bytearray]) -> bool:
+        # A scan is never quite straight, so the rule may cross a few rows.
+        band = max(3, (end - start) // 60)
+        rows = [along(at)[start:end]
+                for at in range(max(0, edge - near), min(size, edge + near))]
+        return any(sum(map(any, zip(*rows[at:at + band], strict=True)))
+                   > 0.95 * (end - start)
+                   for at in range(0, max(1, len(rows) - band), 2))
+
+    def across(at: int) -> bytearray:
+        return ink[at * wide:(at + 1) * wide]
+
+    def down(at: int) -> bytearray:
+        return ink[at::wide]
+
+    return (all(ruled(edge, near_y, high, left + near_x, right - near_x, across)
+                for edge in (top, bottom))
+            and all(ruled(edge, near_x, wide, top + near_y, bottom - near_y, down)
+                    for edge in (left, right)))
+
+
+def _beside_strokes(box: tuple[float, float, float, float], ink: bytearray,
+                    picture: pdfocr.Greys, line: int
+                    ) -> list[tuple[float, float, float, float]]:
+    """What of a text's box is left and right of where a stroke runs on out
+    of it, up or down, for more than the height of a ``line``: that is a
+    drawing, which tesseract joined with the text."""
+    wide, high = picture.width, picture.height
+    left, right = int(box[0] * wide / 1000), int(box[2] * wide / 1000) + 1
+    reach = max(6, line * 5 // 4)
+    crossed: list[int] = []
+    for start, end in ((int(box[1] * high / 1000) - reach, int(box[1] * high / 1000) + 3),
+                       (int(box[3] * high / 1000) - 2,
+                        int(box[3] * high / 1000) + reach)):
+        if start < 0 or end > high:
+            continue
+        through = [True] * (right - left)
+        for at in range(start, end):
+            # A scan is never quite straight, so a stroke can sway a little.
+            row = ink[at * wide + left:at * wide + right]
+            through = [was and 1 in row[max(0, x - 1):x + 2]
+                       for x, was in enumerate(through)]
+            if True not in through:
+                break
+        crossed += [left + x for x, was in enumerate(through) if was]
+    if not crossed:
+        return [box]
+    apart = 2 * line
+    west, east = ((min(crossed) - line / 2) * 1000 / wide,
+                  (max(crossed) + line / 2) * 1000 / wide)
+    return [part for part in ((box[0], box[1], west, box[3]),
+                              (east, box[1], box[2], box[3]))
+            if (part[2] - part[0]) * wide / 1000 > apart]
+
+
+def _read(page: _Page) -> list[tuple[float, float, float, float]]:
+    """Where tesseract read more than a letter or two, in thousandths."""
+    return [(line.box.left / page.width * 1000, line.box.top / page.height * 1000,
+             line.box.right / page.width * 1000, line.box.bottom / page.height * 1000)
+            for line in page.lines if len(_letters(line.text)) >= 3]
+
+
+def _first_run(line: pdfocr.Found) -> Box:
+    """A line up to the first wide space in it, after which another begins."""
+    high = line.box.bottom - line.box.top
+    last = next((at for at, (one, other) in enumerate(
+        itertools.pairwise(line.words)) if other.box.left - one.box.right
+        > 2 * high), len(line.words) - 1)
+    return line.box._replace(right=line.words[last].box.right) if line.words \
+        else line.box
+
+
+def _ends(part: Sequence[str], told: Sequence[str]) -> bool:
+    """Whether a passage ends with these words, the first of which can be the
+    rest of one that was parted."""
+    count = len(told)
+    return bool(told) and len(part) >= count \
+        and tuple(part[-count:][1:]) == tuple(told[1:]) \
+        and part[-count].endswith(told[0])
+
+
+def _begins(part: Sequence[str], told: Sequence[str]) -> bool:
+    """Whether a passage begins with these words, the last of which can be
+    the start of one that was parted."""
+    count = len(told)
+    return bool(told) and len(part) >= count \
+        and tuple(part[:count - 1]) == tuple(told[:-1]) \
+        and part[count - 1].startswith(told[-1])
+
+
+def _ends_below(box: Box, other: Box) -> bool:
+    """Whether a line is the next of the paragraph the other stands in."""
+    high = other.bottom - other.top
+    return (-0.3 * high < box.top - other.bottom < high
+            and abs(box.left - other.left) < 3 * high)
+
+
+def _formulas(page: _Page, text: Sequence[Box], picture: pdfocr.Greys
+              ) -> list[Box]:
+    """Where the displayed formulas stand: each next to the line of text the
+    source has before it, or the one after it."""
+    around = latexsource.around_displays(page.source)
+    if not around or not text:
+        return []
+    ink = _ink(picture)
+    across, down = page.width / picture.width, page.height / picture.height
+    lines = [(line.box, latexsource.words_of(line.text)) for line in page.lines]
+    lines = [one for one in lines if any(_overlap(one[0], box) for box in text)]
+    found: list[Box] = []
+    for before, count, after in around:
+        # The line that has the most of the words is the one.
+        way, line = 1, _one_line(lines, before, _ends)
+        if not line:
+            way, line = -1, _one_line(lines, after, _begins)
+        if not line:
+            continue
+        column = [box for box in text if _overlap(box, line, across=True)
+                  and abs(box.top - line.top) < 12 * (line.bottom - line.top)]
+        column.sort(key=lambda box: abs(box.top - line.top))
+        # Beside a figure the column is as wide as the paragraph is.
+        passage = [line]
+        for box in column:
+            if any(0 < abs(box.top - one.top) < 2 * (one.bottom - one.top)
+                   for one in passage) and (box.top < line.top) == (way > 0):
+                passage.append(box)
+        column = passage if len(passage) > 1 else column[:4]
+        left = int(min(box.left for box in column) / across)
+        right = int(max(box.right for box in column) / across)
+        high = max(4, int((line.bottom - line.top) / down))
+        at = int((line.bottom if way > 0 else line.top) / down) + 2 * way
+        for _formula in range(count):
+            span = _band(ink, picture, left, right, at, way, high)
+            if not span:
+                break
+            found.append(Box(int(left * across), int(span[0] * down),
+                             int(right * across), int(span[1] * down)))
+            at = span[1] if way > 0 else span[0] - 1
     return found
+
+
+def _one_line(lines: Sequence[tuple[Box, list[str]]], part: Sequence[str],
+              fits: Callable[[Sequence[str], Sequence[str]], bool]) -> Box | None:
+    """The line whose words fit the passage, the longest; None where two are
+    as long."""
+    found = sorted(((len(told), at) for at, (_box, told) in enumerate(lines)
+                    if fits(part, told)), reverse=True)
+    if not found or (len(found) > 1 and found[0][0] == found[1][0]):
+        return None
+    return lines[found[0][1]][0]
+
+
+def _band(ink: bytearray, picture: pdfocr.Greys, left: int, right: int,
+          at: int, way: int, high: int) -> tuple[int, int] | None:
+    """The next rows with ink from ``at`` on, down or up, as far as they are
+    no higher than a formula; ``high`` is a line's height."""
+    wide = picture.width
+
+    def bare(row: int) -> bool:
+        return not 0 <= row < picture.height \
+            or 1 not in ink[row * wide + left:row * wide + right]
+
+    first = next((row for row in range(at, at + way * 3 * high, way)
+                  if not bare(row)), None)
+    if first is None:
+        return None
+    last, row = first, first
+    while abs(row - last) < 0.5 * high:
+        row += way
+        if not bare(row):
+            last = row
+        if abs(last - first) > 5 * high:
+            return None
+    return min(first, last), max(first, last) + 1
+
+
+def _overlap(box: Box, other: Box, across: bool = False) -> bool:
+    """Whether two boxes share a place, or only some of the page's width."""
+    return box.left < other.right and other.left < box.right and (
+        across or (box.top < other.bottom and other.top < box.bottom))
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[\W_]", "", text).lower()
+
+
+def _text_run(line: pdfocr.Found, have: set[tuple[str, str]], single: set[str]
+              ) -> Box | None:
+    """The part of a line that the page's text holds, which is not all of it
+    where tesseract joined it with a label beside it."""
+    told = [(at, word) for at, one in enumerate(line.words)
+            for word in latexsource.words_of(one.text)]
+    while told and told[0][1] not in single:
+        told = told[1:]
+    while told and told[-1][1] not in single:
+        told = told[:-1]
+    pairs = list(zip(told, told[1:], strict=False))
+    if len(pairs) < 2 or sum((one[1], other[1]) in have
+                             for one, other in pairs) < 0.6 * len(pairs):
+        return None
+    first, last = told[0][0], told[-1][0]
+    heights = sorted(line.words[at].box.bottom - line.words[at].box.top
+                     for at, _word in told)
+    tall = heights[len(heights) // 2]
+    space = 2 * tall
+
+    def near(one: Word, other: Word, new: Word) -> bool:
+        # Strokes of a figure are read as dashes, or as words far too high.
+        return (other.box.left - one.box.right < space
+                and new.box.bottom - new.box.top < 1.8 * tall
+                and re.fullmatch(r"[-–—_=|~]+", new.text) is None)
+
+    while first and near(line.words[first - 1], line.words[first],
+                         line.words[first - 1]):
+        first -= 1
+    while last + 1 < len(line.words) and near(
+            line.words[last], line.words[last + 1], line.words[last + 1]):
+        last += 1
+    boxes = [word.box for word in line.words[first:last + 1]
+             if word.box.bottom - word.box.top < 1.8 * tall]
+    return Box(line.words[first].box.left, min(box.top for box in boxes),
+               line.words[last].box.right, max(box.bottom for box in boxes))
+
+
+def _follows(box: Box, other: Box) -> bool:
+    """Whether a line stands in the same column as the other, the next to it."""
+    high = max(box.bottom - box.top, other.bottom - other.top)
+    return (max(box.top - other.bottom, other.top - box.bottom) < 2 * high
+            and other.left - 2 * high < box.left < other.right)
 
 
 def _paper_and_ink(picture: pdfocr.Greys) -> tuple[int, int]:
@@ -703,15 +1032,22 @@ def _paper_and_ink(picture: pdfocr.Greys) -> tuple[int, int]:
 
 
 def _fitted(picture: pdfocr.Greys, box: tuple[float, float, float, float],
-            text: Sequence[tuple[float, float, float, float]]
+            text: Sequence[tuple[float, float, float, float]],
+            others: Sequence[tuple[float, float, float, float]] = (),
+            read: Sequence[tuple[float, float, float, float]] = ()
             ) -> tuple[float, float, float, float]:
     """A figure's box, which the model gave roughly, with its edges where the
-    ink ends: let out where one runs through ink, drawn in over bare paper,
-    and clear of the lines of text above and below."""
+    ink ends: let out where one runs through ink and drawn in over bare paper,
+    which is what the ``text`` around it counts as. None of the ``others`` on
+    the page is let in, nor any line that was ``read`` and stands outside."""
     wide, high = picture.width, picture.height
-    _paper, dark = _paper_and_ink(picture)
-    ink = picture.pixels.translate(bytes(1 if grey < dark else 0
-                                         for grey in range(256)))
+    ink = _ink(picture)
+    walls = _parted(ink, wide, high, box, others)
+    box = (max(box[0], walls[0]), max(box[1], walls[1]),
+           min(box[2], walls[2]), min(box[3], walls[3]))
+    full = bytes(ink)
+    for one in text:
+        _wipe(ink, wide, high, one)
     left, top, right, bottom = (
         max(0, int(box[0] * wide / 1000) - _PAPER),
         max(0, int(box[1] * high / 1000) - _PAPER),
@@ -719,40 +1055,73 @@ def _fitted(picture: pdfocr.Greys, box: tuple[float, float, float, float],
         min(high, int(box[3] * high / 1000) + _PAPER))
     if right - left < 8 or bottom - top < 8:
         return box
-    beside = sorted(
-        (int(one[1] * high / 1000), int(one[3] * high / 1000) + 1) for one in text
-        if min(right, one[2] * wide / 1000) - max(left, one[0] * wide / 1000)
-        >= 0.3 * (one[2] - one[0]) * wide / 1000)
-    # Only lines at the very edge are cut off, one after the other: text
-    # further in belongs to the figure.
-    ceiling, floor, middle = 0, high, (top + bottom) / 2
-    for upper, lower in beside:
-        if lower < middle and upper - max(top, ceiling) < lower - upper:
-            ceiling = max(ceiling, lower)
-    for upper, lower in reversed(beside):
-        if upper > middle and min(bottom, floor) - lower < lower - upper:
-            floor = min(floor, upper)
-    top, bottom = max(top, ceiling), min(bottom, floor)
 
     def row(at: int) -> int:
         return ink.count(1, at * wide + left, at * wide + right)
 
+    # A line of text right across is where the figure ends, whatever else of it
+    # tesseract did not read: there the cut is made, between ink and ink.
+    ceiling, floor, middle = 0, high, (top + bottom) / 2
+    for one in text:
+        upper, lower = one[1] * high / 1000, one[3] * high / 1000
+        level = [other for other in text
+                 if min(other[3], one[3]) - max(other[1], one[1])
+                 > 0.5 * (one[3] - one[1])]
+        across, reached = 0.0, left * 1.0
+        for other in sorted(level):
+            begun, ended = (min(float(right), max(reached, side * wide / 1000))
+                            for side in (other[0], other[2]))
+            across, reached = across + ended - begun, ended
+        if across < _ACROSS * (right - left):
+            continue
+        near = int(0.6 * (lower - upper)) + 1
+        if upper < middle:
+            ceiling = max(ceiling, next((
+                at for at in range(int(lower) - 1, min(high, int(lower) + near))
+                if not row(at)), 0))
+        else:
+            floor = min(floor, next((
+                at for at in range(min(high - 1, int(upper) + 1),
+                                   max(0, int(upper) - near), -1)
+                if not row(at)), high))
+    if floor - ceiling > 8:
+        top, bottom = max(top, ceiling), min(bottom, floor)
+    else:
+        ceiling, floor = 0, high
+
     def column(at: int) -> int:
         return ink[top * wide + at:bottom * wide:wide].count(1)
 
+    west, east = _without_columns(full, ink, wide, left, top, right, bottom)
+    left, right = max(left, west), min(right, east)
+    west, east = max(west, int(walls[0] * wide / 1000)), min(
+        east, int(walls[2] * wide / 1000))
+    ceiling = max(ceiling, int(walls[1] * high / 1000))
+    floor = min(floor, int(walls[3] * high / 1000))
+
     reach_down, reach_across = int(_REACH * high), int(_REACH * wide)
-    limit = max(ceiling, top - reach_down)
-    while top > limit and row(top):
-        top -= 1
-    limit = min(floor, bottom + reach_down)
-    while bottom < limit and row(bottom - 1):
-        bottom += 1
-    limit = max(0, left - reach_across)
-    while left > limit and column(left):
-        left -= 1
-    limit = min(wide, right + reach_across)
-    while right < limit and column(right - 1):
-        right += 1
+    for one in read:
+        # Its accents and the rule under it stand out of its box.
+        more = 0.5 * (one[3] - one[1])
+        upper, lower = one[1] - more, one[3] + more
+        if one[3] <= box[1]:
+            _wipe(ink, wide, high, (one[0] - more, upper, one[2] + more,
+                                    min(lower, box[1])))
+        elif one[1] >= box[3]:
+            _wipe(ink, wide, high, (one[0] - more, max(upper, box[3]),
+                                    one[2] + more, lower))
+        elif one[2] <= box[0]:
+            _wipe(ink, wide, high, (one[0] - more, upper,
+                                    min(one[2] + more, box[0]), lower))
+        elif one[0] >= box[2]:
+            _wipe(ink, wide, high, (max(one[0] - more, box[2]), upper,
+                                    one[2] + more, lower))
+    top = _out(top, max(ceiling, top - reach_down), row, int(_APART * high))
+    bottom = _out(bottom - 1, min(floor, bottom + reach_down) - 1, row,
+                  int(_APART * high)) + 1
+    left = _out(left, max(west, left - reach_across), column, int(_APART * wide))
+    right = _out(right - 1, min(east, right + reach_across) - 1, column,
+                 int(_APART * wide)) + 1
     while bottom - top > 8 and not row(top):
         top += 1
     while bottom - top > 8 and not row(bottom - 1):
@@ -761,14 +1130,111 @@ def _fitted(picture: pdfocr.Greys, box: tuple[float, float, float, float],
         left += 1
     while right - left > 8 and not column(right - 1):
         right -= 1
-    fitted = (max(0, left - _PAPER) * 1000 / wide,
+    fitted = (max(west, left - _PAPER) * 1000 / wide,
               max(ceiling, top - _PAPER) * 1000 / high,
-              min(wide, right + _PAPER) * 1000 / wide,
+              min(east, right + _PAPER) * 1000 / wide,
               min(floor, bottom + _PAPER) * 1000 / high)
     if (fitted[2] - fitted[0]) * (fitted[3] - fitted[1]) \
-            < 0.3 * (box[2] - box[0]) * (box[3] - box[1]):
+            < 0.1 * (box[2] - box[0]) * (box[3] - box[1]):
         return box
     return fitted
+
+
+def _wipe(ink: bytearray, wide: int, high: int,
+          box: tuple[float, float, float, float]) -> None:
+    """Take the ink out of a box in thousandths of the page."""
+    start, end = (min(wide, max(0, int(side * wide / 1000) + more))
+                  for side, more in ((box[0], -1), (box[2], 2)))
+    for at in range(max(0, int(box[1] * high / 1000) - 1),
+                    min(high, int(box[3] * high / 1000) + 2)):
+        ink[at * wide + start:at * wide + end] = bytes(max(0, end - start))
+
+
+def _out(edge: int, limit: int, ink: Callable[[int], int], apart: int) -> int:
+    """An edge let out to where the ink ends, over as much white as
+    ``apart``."""
+    way = 1 if limit > edge else -1
+    last = edge
+    for at in range(edge, limit + way, way):
+        if ink(at):
+            last = at
+        elif abs(at - last) > apart:
+            break
+    return last
+
+
+def _ink(picture: pdfocr.Greys) -> bytearray:
+    """The picture with 1 where there is ink."""
+    _paper, dark = _paper_and_ink(picture)
+    return bytearray(picture.pixels.translate(
+        bytes(1 if grey < dark else 0 for grey in range(256))))
+
+
+def _without_columns(full: bytes, ink: bytearray, wide: int, left: int,
+                     top: int, right: int, bottom: int) -> tuple[int, int]:
+    """How far to the left and right the figure can reach: up to the white
+    beside a column of text, which is ink in ``full`` that ``ink`` lacks."""
+    parts: list[tuple[int, int, int, int]] = []
+    start, last, told, left_over = -1, -1, 0, 0
+    for at in range(left, right + 1):
+        count = full[top * wide + at:bottom * wide:wide].count(1) if at < right else 0
+        if count:
+            if start < 0:
+                start = at
+            last = at
+            told += count
+            left_over += ink[top * wide + at:bottom * wide:wide].count(1)
+        elif start >= 0 and (at == right or at - last > _GUTTER * wide):
+            parts.append((start, last + 1, told, left_over))
+            start, told, left_over = -1, 0, 0
+    west, east = 0, wide
+    while len(parts) > 1 and parts[0][3] < 0.5 * parts[0][2]:
+        west = (parts[0][1] + parts[1][0]) // 2
+        parts = parts[1:]
+    while len(parts) > 1 and parts[-1][3] < 0.5 * parts[-1][2]:
+        east = (parts[-2][1] + parts[-1][0]) // 2
+        parts = parts[:-1]
+    return west, east
+
+
+def _parted(ink: bytearray, wide: int, high: int,
+            box: tuple[float, float, float, float],
+            others: Sequence[tuple[float, float, float, float]]
+            ) -> tuple[float, float, float, float]:
+    """How far a figure can reach before another begins, each way: the middle
+    of the widest white between the two."""
+    walls = [0.0, 0.0, 1000.0, 1000.0]
+    for other in others:
+        # They stand side by side, or one above the other, whichever way they
+        # are further apart.
+        apart = [abs(box[at] + box[at + 2] - other[at] - other[at + 2])
+                 / max(1.0, box[at + 2] - box[at] + other[at + 2] - other[at])
+                 for at in (0, 1)]
+        way = 0 if apart[0] > apart[1] else 1
+        if apart[way] < 0.3:
+            continue
+        one, two = (box, other) if box[way] + box[way + 2] < other[way] + other[way + 2] \
+            else (other, box)
+        low, upper = sorted((one[way + 2], two[way]))
+        size, span = (wide, high) if way == 0 else (high, wide)
+        low, upper = max(one[way], low - 20), min(two[way + 2], upper + 20)
+        start, end = (int(min(one[1 - way], two[1 - way]) * span / 1000),
+                      int(max(one[3 - way], two[3 - way]) * span / 1000))
+        best, last = (0, 0), int(low * size / 1000)
+        for at in range(last, int(upper * size / 1000) + 1):
+            there = ink[start * wide + at:end * wide:wide] if way == 0 \
+                else ink[at * wide + start:at * wide + end]
+            if 1 in there:
+                last = at + 1
+            elif at + 1 - last > best[1] - best[0]:
+                best = last, at + 1
+        middle = (best[0] + best[1]) / 2 * 1000 / size if best[1] else (
+            low + upper) / 2
+        if one is box:
+            walls[way + 2] = min(walls[way + 2], middle)
+        else:
+            walls[way] = max(walls[way], middle)
+    return walls[0], walls[1], walls[2], walls[3]
 
 
 def _has_ink(picture: pdfocr.Greys, box: tuple[float, float, float, float]
@@ -804,6 +1270,21 @@ def _unturned(box: tuple[float, float, float, float], degrees: int
             270: (1000 - bottom, left, 1000 - top, right)}.get(degrees, box)
 
 
+def _blanked(text: Sequence[tuple[float, float, float, float]],
+             box: tuple[float, float, float, float], dpi: int,
+             size: tuple[float, float], turned: int) -> list[str]:
+    """What paints out the lines of text that reach into a cut-out box."""
+    wide, high = (side / 72 * dpi / 1000
+                  for side in (size if turned % 180 == 0 else size[::-1]))
+    drawn = [word for one in text
+             if one[0] < box[2] and one[2] > box[0]
+             and one[1] < box[3] and one[3] > box[1]
+             for word in ("-draw", "rectangle %d,%d %d,%d" % (
+                 (one[0] - box[0]) * wide - 4, (one[1] - box[1]) * high - 4,
+                 (one[2] - box[0]) * wide + 4, (one[3] - box[1]) * high + 4))]
+    return ["-fill", "white", *drawn] if drawn else []
+
+
 def _whitened(picture: pdfocr.Greys, box: tuple[float, float, float, float]
               ) -> list[str]:
     """What makes the paper of a drawing white and its ink black."""
@@ -823,14 +1304,34 @@ def _whitened(picture: pdfocr.Greys, box: tuple[float, float, float, float]
 
 
 def _shown(figure: _Figure, box: tuple[float, float, float, float],
-           redrawn: bool) -> str:
-    """What stands in the source for a figure, as wide as in the scan."""
+           redrawn: bool, scale: float = 1.0) -> str:
+    """What stands in the source for a figure: as wide as in the scan, and
+    never more than the page holds. ``scale`` is how wide the scan's paper is
+    in that of the document, so that larger paper does not blow it up."""
     if redrawn:
-        return r"\input{figures/%s}" % figure.name
+        return r"\drawing{figures/%s}" % figure.name
     # The text takes about three quarters of the page's width here.
-    share = min(1.0, (box[2] - box[0]) / 750)
-    return r"\includegraphics[width=%.2f\linewidth]{figures/%s}" % (
+    share = min(1.0, (box[2] - box[0]) / 750) * min(1.0, scale)
+    return (r"\includegraphics[width=%.2f\linewidth, height=0.8\textheight, "
+            r"keepaspectratio]{figures/%s}") % (
         share, figure.name)
+
+
+def _sheet(environ, scanned: str) -> str:
+    """The ``latexPaper`` setting's paper; ``scanned`` is what "scan" stands for."""
+    told = (environ.get("latexPaper") or "").strip().lower()
+    if told == "scan":
+        return scanned
+    return told if told in _PAGE_SIZES else _SHEET
+
+
+def _font_size(environ) -> int:
+    """The ``latexFontSize`` setting, in points."""
+    try:
+        size = int(environ.get("latexFontSize") or _SIZE)
+    except ValueError:
+        return _SIZE
+    return size if 8 <= size <= 14 else _SIZE
 
 
 def _write(path: str, text: str) -> None:

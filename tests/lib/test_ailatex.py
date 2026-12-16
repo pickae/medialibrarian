@@ -231,6 +231,156 @@ class TestWhole:
         assert not (tmp_path / "out").exists()
 
 
+def _figure(page: ailatex._Page, box=(100, 300, 600, 700), caption=""
+            ) -> ailatex._Figure:
+    return ailatex._Figure(page, "fig-1", box, "drawing", caption)
+
+
+def _drawn(*ink: tuple[int, int, int, int]) -> pdfocr.Greys:
+    """A page of 200 by 200 with these rectangles of ink."""
+    pixels = bytearray(b"\xff" * 200 * 200)
+    for left, top, right, bottom in ink:
+        for y in range(top, bottom):
+            pixels[y * 200 + left:y * 200 + right] = bytes(right - left)
+    return pdfocr.Greys(200, 200, bytes(pixels))
+
+
+@pytest.mark.pure
+class TestTextAroundAFigure:
+    def _boxes(self, *lines, source="", heads=(), **figure):
+        page = _page(*lines)
+        page.source = source or _LINE
+        return ailatex._text_boxes(page, _figure(page, **figure), heads)
+
+    def test_a_line_beside_it_is_the_page_s(self):
+        assert self._boxes(_line(_LINE, 500)) == [(100, 500, 890, 520)]
+
+    def test_of_a_line_joined_with_a_label_only_the_text(self):
+        line = _line("Q " + _LINE, 500)
+        line.words[0] = Word("Q", Box(10, 500, 30, 520))
+        (left, *_rest), = self._boxes(line)
+        assert left == 180
+
+    def test_a_label_that_reads_like_the_text_stays_within(self):
+        source = "Slow tides\n\nMore."
+        assert self._boxes(_line("slow tides", 500), source=source,
+                           box=(0, 300, 1000, 700)) == []
+        assert len(self._boxes(_line("slow tides", 310), source=source,
+                               box=(0, 300, 1000, 700))) == 1
+
+    def test_its_own_caption_and_a_running_head_are_none_of_it(self):
+        assert len(self._boxes(_line("ex. 4.", 690), caption="ex. 4.")) == 1
+        assert len(self._boxes(_line("plane motion", 20),
+                               heads=[("plane", "motion")])) == 1
+
+    def test_a_formula_between_lines_goes_with_them(self):
+        formula = _line("v = 2 r w", 530)
+        formula = formula._replace(box=Box(100, 530, 700, 550))
+        assert len(self._boxes(_line(_LINE, 500), formula,
+                               box=(0, 520, 1000, 900))) == 3
+
+
+    def test_a_caption_ends_where_a_label_beside_it_begins(self):
+        line = _line("Fig. 3. 1 2 3", 690)
+        words = [Word(word.text, word.box._replace(
+            left=word.box.left + 300, right=word.box.right + 300))
+            if at > 1 else word for at, word in enumerate(line.words)]
+        line = line._replace(words=words, box=line.box._replace(
+            right=words[-1].box.right))
+        (_left, _top, right, _bottom), = self._boxes(line)
+        assert right == line.words[1].box.right
+
+    def test_the_last_words_of_a_paragraph_under_it(self):
+        source = _LINE + " tomorrow evening."
+        assert len(self._boxes(_line(_LINE, 500), _line("evening.", 525),
+                               source=source, box=(0, 300, 1000, 900))) == 3
+
+    def test_a_formula_stands_after_the_words_before_it(self):
+        page = _page(_line(_LINE, 200))
+        page.source = _LINE + "\n\\begin{equation*}\na = b\n\\end{equation*}\nMore."
+        picture = _drawn((60, 48, 90, 52))
+        boxes = ailatex._text_boxes(page, _figure(page), (), picture)
+        assert any(top <= 245 and bottom >= 255 for _l, top, _r, bottom in boxes)
+
+    def test_text_within_the_figure_s_own_frame_is_the_figure_s(self):
+        page = _page(_line(_LINE, 500))
+        page.source = _LINE
+        frame = [(10, 60, 190, 62), (10, 138, 190, 140),
+                 (10, 60, 12, 140), (188, 60, 190, 140)]
+        figure = _figure(page, box=(50, 300, 950, 700))
+        assert not ailatex._text_boxes(page, figure, (), _drawn(*frame))
+        assert ailatex._text_boxes(page, figure, (), _drawn(*frame[:3]))
+
+    def test_a_stroke_that_runs_on_is_no_text(self):
+        page = _page(_line(_LINE, 500))
+        page.source = _LINE
+        picture = _drawn((100, 60, 102, 140))
+        boxes = ailatex._text_boxes(page, _figure(page), (), picture)
+        assert boxes and all(right <= 500 or left >= 510
+                             for left, _t, right, _b in boxes)
+
+
+@pytest.mark.pure
+class TestFitted:
+    _SQUARE = (40, 80, 100, 140)
+
+    def test_text_beside_it_is_left_out(self):
+        picture = _drawn(self._SQUARE, (110, 100, 180, 106))
+        left, top, right, bottom = ailatex._fitted(
+            picture, (150, 350, 900, 750), [(550, 495, 900, 535)])
+        assert right < 550 and left == 180 and (top, bottom) == (380, 720)
+
+    def test_what_is_over_a_whole_line_of_text_is_cut_off(self):
+        # A word tesseract missed, and the line it stands in.
+        picture = _drawn(self._SQUARE, (30, 50, 40, 54), (50, 50, 150, 54))
+        box = ailatex._fitted(picture, (100, 200, 800, 750), [(250, 250, 750, 270)])
+        assert box[1] == 380
+
+    def test_a_column_of_text_goes_though_some_of_it_was_not_read(self):
+        picture = _drawn(self._SQUARE, *(
+            (120, at, 180, at + 4) for at in range(80, 140, 10)))
+        text = [(600, at * 5, 900, at * 5 + 20) for at in range(80, 120, 10)]
+        box = ailatex._fitted(picture, (150, 350, 950, 750), text)
+        assert box[2] < 600
+
+    def test_the_figure_beside_it_is_not_let_in(self):
+        picture = _drawn(self._SQUARE, (120, 80, 180, 140))
+        box = ailatex._fitted(picture, (150, 350, 800, 750), [],
+                              [(600, 400, 900, 700)])
+        assert 490 < box[2] < 600
+
+    def test_a_line_read_outside_it_stays_outside(self):
+        picture = _drawn(self._SQUARE, (40, 140, 100, 146))
+        assert ailatex._fitted(picture, (180, 380, 520, 700), [], [],
+                               [(200, 702, 500, 730)])[3] <= 725
+
+    def test_no_cut_runs_through_the_figure(self):
+        picture = _drawn(self._SQUARE, (60, 50, 62, 80), (70, 50, 150, 54))
+        box = ailatex._fitted(picture, (200, 250, 750, 750), [(350, 250, 750, 270)])
+        assert box[1] <= 250
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("told,size", [("", 10), ("12", 12), ("40", 10), ("x", 10)])
+def test_the_font_s_size(told, size):
+    assert ailatex._font_size({"latexFontSize": told}) == size
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("told,paper", [
+    ("", "a4"), ("Letter", "letter"), ("scan", "a5"), ("x", "a4")])
+def test_the_paper(told, paper):
+    assert ailatex._sheet({"latexPaper": told}, "a5") == paper
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("scale,width", [(1.0, "1.00"), (0.7, "0.70"), (1.4, "1.00")])
+def test_a_figure_does_not_grow_with_the_paper(scale, width):
+    figure = _figure(_page())
+    assert r"width=%s\linewidth" % width in ailatex._shown(
+        figure, (100, 0, 900, 500), False, scale)
+
+
 @pytest.mark.pure
 def test_words_of_a_repair_are_kept():
     assert ailatex._keeps("The mud settles slowly.", r"The \emph{mud} settles slowly.")

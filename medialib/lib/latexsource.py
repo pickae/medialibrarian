@@ -68,6 +68,10 @@ LEVELS = ("part", "chapter", "section", "subsection", "subsubsection",
 SCAN = re.compile(r"\\scan\s*\{\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,"
                   r"\s*([\d.]+)\s*\}\s*(?:\{\s*(\w*)\s*\})?")
 
+_SPELLED_SCAN = re.compile(
+    r"\$?\s*\\(?:text)?backslash(?:\{\})?\s*\$?\s*scan\s*\$?\s*\\?\{([\d\s.,]+)\\?\}"
+    r"\s*\$?\s*\\?\{\s*\$?\s*(\w+)\s*\$?\s*\\?\}\$?")
+
 # What could run a program, read or write a file, or build such a command out
 # of pieces. None of it is ever needed to typeset a page.
 _UNSAFE = re.compile(
@@ -181,7 +185,7 @@ def cleaned(answer: str) -> str:
     text = without_unsafe(text).replace(r"\maketitle", "")
     text = _closed(_displays(_ruled(_mended(text))))
     text = _floated(_headed(_listed(_untagged(_noted_once(text)))))
-    text = _without_contents(text)
+    text = _HEADING.sub(_spaced, _without_contents(text))
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
@@ -190,6 +194,19 @@ _LED = r"(?:\\dotfill|(?:\.[ ~]?){4,}|\\dots\s*\\dots|…\s*…)"
 _ENTRY = re.compile(r"(?:%s|\\hfill)[\s~.{}$]*(?:\d{1,4}|[ivxlc]+)[\s}$\\]*$" % _LED,
                     re.M)
 _HEADING = re.compile(r"\\(?:%s)\*?\s*\{[^\n]*\}" % "|".join(LEVELS))
+
+
+def _spaced(heading: re.Match[str]) -> str:
+    """A heading whose underline was read as underscores between its words.
+    One with a space between words, or that starts as no title does, has a
+    name in it that is spelled so."""
+    title = re.sub(r"\\(?:underline|textbf|textit|emph)\b", "",
+                   heading[0].split("{", 1)[1])
+    words = re.sub(r"^[\s{]*(?:[\dIVX]+[.)]?)*\s*", "", title).strip(" {}")
+    if not re.fullmatch(r"[^\W\d_][^\W\d_A-Z][^\W\d_]*(?:\\?_[^\W\d_]+)+[.:]?", words) \
+            or not words[0].isupper():
+        return heading[0]
+    return re.sub(r"\\?_", " ", heading[0])
 
 
 def _without_contents(text: str) -> str:
@@ -250,6 +267,12 @@ def _mended(text: str) -> str:
     text = re.sub(r"(?:\\(?:q?quad|hfill|hspace\{[^}]*\})\s*)*(?:\$\s*)?\\(?:Box|mdlg\w+|qed)"
                   r"(?![A-Za-z])\s*(?:\$)?(?=\.?\s*(?:\\end\{(?:%s)\*?\}\s*|\\\]\s*)?"
                   r"\\end\{proof\})" % "|".join(_DISPLAYS), "", text)
+    # A list's counter, whose star was left out.
+    text = re.sub(r"(\\begin\{enumerate\}\s*\[[^\]]*?\\(?:alph|Alph|arabic|roman|Roman))"
+                  r"(?![*A-Za-z{])", r"\1*", text)
+    # A picture's mark written as if it were text.
+    text = _SPELLED_SCAN.sub(lambda match: "\\scan{%s}{%s}" % (
+        re.sub(r"\s", "", match[1]), match[2]), text)
     # A digit with a stroke before it is no command.
     text = re.sub(r"(?<!\\)\\(?=\d)", "", text)
     return re.sub(r"(?<![\\$])\$([^$\n]+)\$(?!\$)", lambda match: re.sub(
@@ -487,9 +510,24 @@ def plain_words(text: str) -> list[str]:
     text = re.sub(r"(?<!\\)\$[^$]*\$|\\\(.*?\\\)", " ", text, flags=re.S)
     text = re.sub(r"\\(?:begin|end|label|ref|eqref|cite|bibitem|scan|picture|includegraphics"
                   r"|input|setcounter)\b(?:\[[^\]]*\])?(?:\{[^}]*\})*", " ", text)
-    text = re.sub(r"\\[`'^\"~=.uvHcdbkrt]\{?([A-Za-z])\}?", r"\1", text)
+    text = re.sub(r"\\(?:[`'^\"~=.]|[uvHcdbkrt](?![A-Za-z]))\s*\{?([A-Za-z])\}?",
+                  r"\1", text)
     text = re.sub(r"\\[A-Za-z]+\*?|\\.", " ", text)
     return words_of(text)
+
+
+def around_displays(text: str) -> list[tuple[list[str], int, list[str]]]:
+    """The displayed formulas of a page's source, those one after the other
+    together: the words before them, how many they are, and the words after."""
+    parts = re.split(r"\\begin\{(?:%s)\*?\}.*?\\end\{(?:%s)\*?\}|\\\[.*?\\\]" % (
+        "|".join(_DISPLAYS), "|".join(_DISPLAYS)), text, flags=re.S)
+    words = [plain_words(part) for part in parts]
+    found, start = [], 0
+    for at in range(1, len(parts)):
+        if words[at] or at == len(parts) - 1:
+            found.append((words[start], at - start, words[at]))
+            start = at
+    return found
 
 
 def words_of(text: str) -> list[str]:
@@ -925,14 +963,17 @@ def tongue(language: str) -> str:
 def preamble(*, book: bool, language: str = "", paper: str = "a4",
              title: str = "", author: str = "", setup: str = "",
              drawings: bool = False, fonts: str = "newcm",
-             babel_file: bool = True) -> str:
+             babel_file: bool = True, size: int = 10,
+             widest: float = 1.0) -> str:
     """The document's class, packages and settings. ``language`` is a
     two-letter code; ``fonts`` are New Computer Modern ("newcm"), those
     unicode-math brings ("opentype") or the older ones of pdfLaTeX ("type1"),
-    and ``babel_file`` says babel has a file of its own for the language."""
+    and ``babel_file`` says babel has a file of its own for the language;
+    ``size`` is the text's, in points, and ``widest`` the share of the text's
+    width a drawing can take."""
     lines = [
-        r"\documentclass[11pt, paper=%s, DIV=11, parskip=false%s]{%s}" % (
-            paper, ", twoside=semi, open=any" if book else "",
+        r"\documentclass[fontsize=%dpt, paper=%s, DIV=10, parskip=false%s]{%s}" % (
+            size, paper, ", twoside=semi, open=any" if book else "",
             "scrbook" if book else "scrartcl"),
         "",
         "%% Type%s." % ("" if fonts == "type1" else ": OpenType fonts, so any "
@@ -948,6 +989,7 @@ def preamble(*, book: bool, language: str = "", paper: str = "a4",
         r"\usepackage{enumitem}",
         r"\usepackage{caption, subcaption}",
         r"\captionsetup{font=small, labelfont=bf}",
+        r"\addtokomafont{pageheadfoot}{\small}",
         r"\usepackage{alltt}"]
     if drawings:
         lines += [
@@ -958,7 +1000,12 @@ def preamble(*, book: bool, language: str = "", paper: str = "a4",
             r"positioning, quotes, shapes.geometric}",
             r"\usepackage{pgfplots}",
             r"\pgfplotsset{compat=1.18}",
-            r"\tikzset{>={Latex[length=2mm]}, font=\small}"]
+            r"\tikzset{>={Latex[length=2mm]}, font=\small}",
+            r"\usepackage{adjustbox}",
+            "% A drawing at its own size, or as large as the page holds.",
+            r"\newcommand{\drawing}[1]{\begin{adjustbox}{max width=%s\linewidth, "
+            % ("" if widest >= 1 else "%.2f" % widest) +
+            r"max totalheight=0.8\textheight}\input{#1}\end{adjustbox}}"]
     lines += [
         "",
         "% A theorem, definition or the like under the name and number it is printed with.",

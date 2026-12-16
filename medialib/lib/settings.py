@@ -167,6 +167,11 @@ SETTINGS: tuple[Setting, ...] = (
             "with: a comma list of `lualatex`, `xelatex`, `tectonic` and "
             "`pdflatex`, tried in the order named until one has all it takes",
             ("ocr-document",), "all of them, in this order"),
+    Setting("latexFontSize", "The size of a recreated document's text in points, "
+            "8 to 14", ("ocr-document",), "10"),
+    Setting("latexPaper", "The paper of a recreated document: `a4`, `a5`, `b5`, "
+            "`letter`, or `scan` for the one of these nearest the scan's pages",
+            ("ocr-document",), "a4"),
     Setting("pdfOcrEngines", "The OCR engines a scanned PDF is given a text "
             "layer with: a comma list of `vision`, `paddle` and `tesseract`, "
             "tried in the order named until one reads the PDF",
