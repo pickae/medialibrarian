@@ -127,3 +127,37 @@ def test_a_book_that_fails_still_leaves_the_lane_s_counts_even(tmp_path):
     with pytest.raises(RuntimeError):
         list(cc._prepared_books(state, records))
     assert (lane.ahead, lane.unmeasured) == (0, 0)
+
+
+def test_a_review_the_run_s_ending_cancels_is_counted_out(tmp_path,
+                                                          monkeypatch):
+    """A failure ends the run while a later book's review is still queued:
+    that review never runs, and the book is counted out all the same."""
+    monkeypatch.setattr(cc, "REVIEW_BOOKS", 1)
+    books = ["a.cbz", "b.cbz", "c.cbz"]
+    records = [book + cc.UNIT + book for book in books]
+    state, lane, _events = _state(tmp_path, books)
+    reviewed: list = []
+    pause = threading.Event()
+
+    def everything_measured():
+        for _ in range(200):
+            if lane.unmeasured == 0:
+                return
+            pause.wait(0.02)
+
+    def review(record, pages):
+        everything_measured()
+        if record == records[0]:
+            raise RuntimeError("boom")
+        # Holds the one review thread while the run ends, so the other
+        # book's review is still queued when it is cancelled - b's or c's,
+        # whichever was measured last.
+        pause.wait(0.5)
+        reviewed.append(record)
+
+    state.review_measured = review
+    with pytest.raises(RuntimeError):
+        list(cc._prepared_books(state, records))
+    assert len(reviewed) == 1 and reviewed[0] in records[1:]
+    assert (lane.ahead, lane.unmeasured) == (0, 0)

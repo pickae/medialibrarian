@@ -1345,8 +1345,25 @@ def _prepared_books(state: Run, book_list: list):
         measuring = pool.submit(measure, index, record)
         unpacking.add(measuring)
         done: Future = Future()
-        measuring.add_done_callback(
-            lambda finished: reviews.submit(review, finished, done))
+
+        def measured(finished: Future) -> None:
+            # A book the run's ending cancelled before its measuring or its
+            # review began is still counted out, or the lane would wait for
+            # it.
+            if finished.cancelled():
+                reviewed.measured()
+                reviewed.prepared()
+                done.cancel()
+                return
+            reviews.submit(review, finished, done).add_done_callback(
+                cancelled_review)
+
+        def cancelled_review(ran: Future) -> None:
+            if ran.cancelled():
+                reviewed.prepared()
+                done.cancel()
+
+        measuring.add_done_callback(measured)
         return done
 
     def may_hand_over() -> bool:
