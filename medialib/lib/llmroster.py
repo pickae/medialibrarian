@@ -58,6 +58,7 @@ from medialib.lib import llmbatch, llmclient, llmtraits, runcontext, runlog, set
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
            "CONTENTS_SEARCH", "SUBTITLE_OCR", "PDF_OCR", "PDF_STRUCTURE",
+           "DOCUMENT_LATEX", "DOCUMENT_TIKZ",
            "VIDEO_PROFILE",
            "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
@@ -190,6 +191,15 @@ PDF_STRUCTURE = Task(
     effort="none", window=4096,
     batching=llmbatch.Batching(PDF_STRUCTURE_BATCH_VARIABLE, item_tokens=40,
                                answer_tokens=8, base_tokens=400))
+DOCUMENT_LATEX = Task(
+    "document-latex", "transcribe the pages of a scanned document into LaTeX",
+    # one page to a request (ailatex's measurement): its picture, the
+    # instructions and up to 6,000 tokens back
+    requires=("vision",), lean="precise", effort="none", window=12000)
+DOCUMENT_TIKZ = Task(
+    "document-tikz", "redraw a scanned document's drawings in TikZ, and tell "
+    "whether they match", requires=("vision",), prefers=("reasoning",),
+    lean="precise", effort="low", window=24000)
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
     "encoding profile", requires=("vision",), lean="light", effort="none")
@@ -347,6 +357,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       CHAPTERDB_CHOOSE, COVER_SEARCH,
                                       COVER_LOOK, CONTENTS_SEARCH,
                                       SUBTITLE_OCR, PDF_OCR, PDF_STRUCTURE,
+                                      DOCUMENT_LATEX, DOCUMENT_TIKZ,
                                       VIDEO_PROFILE,
                                       MUSIC_SEARCH,
                                       PODCAST_ADS, FRAGMENT_CLASSIFY, GAPS_CHECK,

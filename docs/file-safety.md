@@ -96,7 +96,7 @@ left behind holding the memory the pause never released.
 
 Every command that takes an **input and an output folder** — `convert-comics`,
 `convert-images`, `convert-audio`, `convert-video`, `concat-audio`,
-`convert-and-concat`, `ingest-books`, `ingest-music` — refuses an output
+`convert-and-concat`, `ingest-books`, `ingest-music`, `ocr-document` — refuses an output
 folder that *is* the input or lies anywhere inside it, before it creates or
 renames anything.
 

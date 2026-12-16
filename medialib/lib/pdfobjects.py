@@ -8,6 +8,10 @@ is.
 A value is what qpdf's JSON (version 2) holds: numbers, booleans, None, lists
 and dictionaries as they are, a name as ``"/Name"``, text as ``"u:text"`` and a
 reference to another object as ``"12 0 R"``. Takes qpdf 11 or newer.
+
+Where a system confines qpdf to some folders - Ubuntu's AppArmor profile knows
+the home and temporary folders, and not the RAM disk scratch files are on - it
+is run over copies in the temporary folder.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -23,21 +28,46 @@ from typing import Any, NamedTuple
 
 from medialib.lib import toolcapture
 
-__all__ = ["Document", "Page", "PdfError", "text"]
+__all__ = ["Document", "Page", "PdfError", "file_of", "text"]
 
 _REFERENCE = re.compile(r"\d+ \d+ R")
 # What a page takes from the page tree above it where it says nothing itself.
 _INHERITED = ("/Resources", "/MediaBox", "/CropBox", "/Rotate")
 _LETTER = (0.0, 0.0, 612.0, 792.0)
+# The file systems qpdf was found to be kept out of.
+_closed: set[int] = set()
 
 
 class PdfError(Exception):
     """A PDF could not be read or written; the message says why."""
 
 
+def _device(path: str) -> int:
+    """The file system ``path`` is on."""
+    try:
+        return os.stat(path).st_dev
+    except OSError:
+        return -1
+
+
 def text(value: str) -> str:
     """``value`` as a PDF text string."""
     return "u:" + value
+
+
+def file_of(objects: list[bytes]) -> bytes:
+    """The objects, numbered from 1, as a PDF file; the first is
+    its catalogue."""
+    out, places = bytearray(b"%PDF-1.7\n"), []
+    for number, body in enumerate(objects, 1):
+        places.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    start = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for place in places:
+        out += b"%010d 00000 n \n" % place
+    return bytes(out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n"
+                 b"%%%%EOF\n" % (len(objects) + 1, start))
 
 
 class Page(NamedTuple):
@@ -76,16 +106,20 @@ class Document:
 
     def __init__(self, path: str) -> None:
         self.path = path
-        try:
-            done = toolcapture.watched(
-                ["qpdf", "--json=2", "--json-key=qpdf",
-                 "--json-stream-data=none", path],
-                announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE)
-            objects = json.loads(done.stdout)["qpdf"][1]
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
-            raise PdfError("qpdf could not read it (version 11 or newer is "
-                           "needed)") from error
+        self._copy: tempfile.TemporaryDirectory | None = None
+        objects = None if _device(path) in _closed else self._read()
+        if objects is None:
+            try:
+                self._copy = tempfile.TemporaryDirectory()
+                self.path = os.path.join(self._copy.name, "source.pdf")
+                shutil.copyfile(path, self.path)
+            except OSError as error:
+                raise PdfError("it could not be read: %s" % error) from error
+            objects = self._read()
+            if objects is None:
+                raise PdfError("qpdf could not read it (version 11 or newer is "
+                               "needed)")
+            _closed.add(_device(path))
         self._objects: dict[str, Any] = {
             key.removeprefix("obj:"): held for key, held in objects.items()}
         self._changed: set[str] = set()
@@ -94,6 +128,18 @@ class Document:
         self.pages = list(self._walk())
         if not self.pages:
             raise PdfError("it has no pages")
+
+    def _read(self) -> dict | None:
+        """The PDF's objects; None where qpdf does not give them."""
+        try:
+            done = toolcapture.watched(
+                ["qpdf", "--json=2", "--json-key=qpdf",
+                 "--json-stream-data=none", self.path],
+                announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE)
+            return json.loads(done.stdout)["qpdf"][1]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            return None
 
     def resolved(self, value: Any) -> Any:
         """The value itself, where ``value`` refers to an object; a stream's
@@ -183,33 +229,44 @@ class Document:
         reader on the web can show a page before it has the whole file."""
         changes = {key if key == "trailer" else "obj:" + key: self._objects[key]
                    for key in self._changed}
+        beside = os.path.dirname(dest) or "."
         try:
-            with tempfile.TemporaryDirectory(
-                    dir=os.path.dirname(dest) or ".") as folder:
-                told = os.path.join(folder, "changes.json")
-                with open(told, "w", encoding="utf-8") as handle:
-                    json.dump({"version": 2, "qpdf": [{"jsonversion": 2}, changes]},
-                              handle)
-                whole = os.path.join(folder, "whole.pdf")
-                # Two passes: told to do both at once, qpdf can write hint
-                # tables that do not match. Without object streams, and with
-                # a line end before each endstream, as PDF/A asks for.
-                for argv in (
-                        [self.path, "--update-from-json=" + told, whole],
-                        ["--linearize", "--newline-before-endstream", whole, dest]):
-                    done = toolcapture.watched(
-                        ["qpdf", "--object-streams=disable", "--min-version=1.7",
-                         *argv],
-                        announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL)
-                    if done.returncode not in (0, 3):
-                        raise PdfError("qpdf could not write it")
+            if _device(beside) in _closed or not self._written(changes, dest, beside):
+                if not self._written(changes, dest, None):
+                    raise PdfError("qpdf could not write it")
+                _closed.add(_device(beside))
         except (OSError, PdfError) as error:
             _remove(dest)
             raise PdfError(str(error)) from error
         if not os.path.isfile(dest) or not os.path.getsize(dest):
             _remove(dest)
             raise PdfError("qpdf wrote nothing")
+
+    def _written(self, changes: dict, dest: str, where: str | None) -> bool:
+        """Whether the PDF with its changes is at ``dest``, made in a folder in
+        ``where``, or with None in the temporary folder."""
+        with tempfile.TemporaryDirectory(dir=where) as folder:
+            told = os.path.join(folder, "changes.json")
+            with open(told, "w", encoding="utf-8") as handle:
+                json.dump({"version": 2, "qpdf": [{"jsonversion": 2}, changes]},
+                          handle)
+            whole, done = (os.path.join(folder, name)
+                           for name in ("whole.pdf", "done.pdf"))
+            # Two passes: told to do both at once, qpdf can write hint tables
+            # that do not match. Without object streams, and with a line end
+            # before each endstream, as PDF/A asks for.
+            for argv in ([self.path, "--update-from-json=" + told, whole],
+                         ["--linearize", "--newline-before-endstream", whole, done]):
+                ran = toolcapture.watched(
+                    ["qpdf", "--object-streams=disable", "--min-version=1.7",
+                     *argv],
+                    announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL)
+                if ran.returncode not in (0, 3):
+                    return False
+            if os.path.isfile(done):
+                shutil.move(done, dest)
+        return True
 
     def turn(self, number: int, degrees: int) -> None:
         """Show the page ``number``, from 1, turned ``degrees`` further

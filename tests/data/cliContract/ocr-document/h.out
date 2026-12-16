@@ -1,0 +1,38 @@
+searchable PDFs and LaTeX from scanned documents
+
+Usage:
+    ocr-document [options] <inputDir> <outputDir>
+
+Each scanned document in <inputDir> gets a searchable PDF in <outputDir>, in
+the same sub-folder structure:
+    <inputDir>/a/report.pdf      ->   <outputDir>/a/report.pdf
+    <inputDir>/a/letter/*.jpg    ->   <outputDir>/a/letter.pdf
+    <inputDir>/a/book.zip        ->   <outputDir>/a/book.pdf
+A document is a PDF, a folder of page images, or an archive of page images or
+PDFs. With -l each gets a folder with its LaTeX project instead:
+    <inputDir>/a/report.pdf      ->   <outputDir>/a/report/main.tex
+                                      <outputDir>/a/report/main.pdf
+
+Options:
+    -h, --help      Print this help page.
+    -l, --latex     Recreate each document in LaTeX: text, formulas, tables,
+                    headings and references as source, figures cut out of
+                    the scan. Needs -A, with a vision model that can read a
+                    page (docs/models.md), and a TeX.
+    -t, --tikz      Redraw the drawings and plots in TikZ as well, where the
+                    result matches the scan; the rest stay pictures.
+                    Includes -l.
+    -f, --force     Make the documents again that are in <outputDir> already,
+                    over what is there.
+    -A, --ai        Let language models help (docs/models.md). Without -A no
+                    step asks one; the commands this one starts are handed it.
+    -v, --verbose   Also say why each item was handled the way it was, and on a
+                    failure print the tool's whole output rather than its last
+                    lines.
+    -q, --quiet     Print errors only - no progress and no warnings.
+    -x, --set <name=value>
+                    Override a setting for this run, over the settings file;
+                    repeatable. A secret is refused - the settings file is where
+                    it goes. The settings page lists the names.
+
+AI agents: see README, "Using with AI agents"

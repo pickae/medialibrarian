@@ -1,0 +1,149 @@
+# `ocr-document`
+
+Makes scanned documents searchable - or, with `-l`, recreates them as LaTeX
+projects, with the drawings redrawn in TikZ if you like.
+
+    ocr-document [options] <inputDir> <outputDir>
+
+| At a glance | |
+| --- | --- |
+| **Takes** | a folder tree of PDFs, folders of page images, and archives of page images or PDFs |
+| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` with a text layer, or with `-l` a folder `<name>/` with a LaTeX project and its PDF |
+| **Input** | never modified |
+| **Reruns** | a document already in the output is skipped (`-f` makes it again) |
+| **Network** | none without `-A`; with it, the language model's server, wherever the settings point: on this machine or a hosted API |
+
+## What counts as a document
+
+| In the input | In the output |
+| --- | --- |
+| `a/report.pdf` | `a/report.pdf` |
+| `a/letter/` with images in it | `a/letter.pdf`, one page an image |
+| `a/book.zip` of images | `a/book.pdf` |
+| `a/box.zip` with one PDF | `a/box.pdf` |
+| `a/box.zip` with several PDFs | `a/box/<name>.pdf` each |
+
+With `-l` each `.pdf` on the right is a folder of that name. Images lying in
+`<inputDir>` itself make one document with that folder's name. Pages are put in
+the order of their numbers, `page 2` before `page 10`. Where two documents
+would get the same name, the second is called `<name>-2`.
+
+Archives are `.zip`, `.rar`, `.7z`, `.tar` and its compressed kinds, and the
+comic book names for them. Images go into the PDF without being compressed
+again where PDF can hold them as they are, such as JPEG.
+
+## Searchable PDFs
+
+The text is laid over the pages unseen, each word where it is printed. The
+engines, the bookmarks, links and tags, and how the page images are stored are
+those of `ingest-papers -O ocr`, with the same settings (`pdfOcrEngines`,
+`pdfOcrLanguages`, `pdfOcrExtras`, `pdfOcrPictures`):
+[Searchable scans](ingest-papers.md#searchable-scans--o-ocr) has them, with what
+each engine gets wrong and how small each storage is.
+
+A PDF that has its text already, or a digital signature, which any change would
+break, is copied as it is.
+
+## LaTeX projects (`-l`)
+
+Needs `-A` with a vision model, and a TeX. Each document becomes a folder:
+
+| File | Holds |
+| --- | --- |
+| `main.tex` | the document, or a book's front matter and its chapters' `\include`s |
+| `preamble.tex` | class, fonts and packages |
+| `chapters/` | a book's chapters, a file each |
+| `figures/` | the figures cut out of the scan, and with `-t` the drawings as `.tex` |
+| `main.pdf` | the document, typeset |
+| `.latexmkrc` | the engine it was made with, so `latexmk` in the folder builds it again |
+
+Text, formulas, tables, lists, footnotes, theorems, references and the
+bibliography are source you can edit. Headings, figures and equations keep the
+numbers that are printed, and references to them are links. Running heads and
+page numbers are left out. The look is plain and current: New Computer Modern,
+microtype, booktabs, tables and figures where LaTeX puts them best, at 10 pt
+(`latexFontSize` sets another size, 8 to 14) on A4 (`latexPaper` sets another
+paper, or `scan` for the scan's own). It is the document's content again, not
+its page layout: line and page breaks differ.
+
+### How it is checked
+
+A model that reads a page can skip a paragraph, and it does so without saying.
+So nothing is taken on trust:
+
+- **Against tesseract.** Lines tesseract read on the page that are not in the
+  model's answer are named to the model, and the page is asked for again.
+- **Against LaTeX.** Every page is typeset alone. What LaTeX stops at goes back
+  to the model, a paragraph at a time. What cannot be put right stands in the
+  document as source text, and the run says how many such passages there are.
+- **Figures** are cut where their ink ends, not where the model said, and
+  lines of the page's text beside or over one are left out. They are as wide as
+  in the scan, also on larger paper, and never wider or higher than the page holds.
+
+A page no model could read is given tesseract's text, and the run names it.
+
+Proofread what matters: these checks find what is missing or broken, not a
+wrong digit in a formula. A second reading by the model was tried and changed
+nothing for the better.
+
+### Drawings in TikZ (`-t`)
+
+Each drawing, diagram or plot is also redrawn as TikZ, typeset, and laid over
+the scan. The model is shown both and corrects what differs, in up to three
+attempts. A drawing is used only where it overlaps the scan well and the model
+finds it right; photographs and the rest stay pictures. The picture of a
+redrawn one stays in `figures/`, so you can compare them or go back to it.
+
+Expect about half of the drawings to come out with a 35B model (48 of 115 in a
+book on mechanics, 15 of 27 in papers): simple diagrams and graphs do, dense or
+hand-drawn ones do not. It is also the slow part: that book, 131 pages, took 13
+minutes with `-t` and under 4 without.
+
+### Which TeX
+
+Any TeX will do: TeX Live, MacTeX, MiKTeX, TinyTeX or Tectonic. The first of
+these that typesets a test page with all that is needed is used:
+
+| Order | Engine | Fonts |
+| --- | --- | --- |
+| 1 | `lualatex` | New Computer Modern, else Latin Modern (OpenType) |
+| 2 | `xelatex` | the same |
+| 3 | `tectonic`, which downloads the packages it needs from the internet on its own | the same |
+| 4 | `pdflatex` | Latin Modern (Type 1); European scripts only |
+
+The `latexEngines` setting names others or another order. What the document
+says never starts a program or writes outside its folder.
+[Requirements](../requirements.md#a-tex-for-ocr-document) says what to install.
+
+### Which model, and how fast
+
+One page goes into a request, and as many requests run at once as the model
+takes (`llmJobs`, or `jobs` in the roster). That holds whatever the model's
+window: several pages to a request were no more exact, half as fast, and pages
+went missing. Several documents are worked on at once, one for every two
+requests and eight at most. Measured on a local 35B-A3B model on an RTX 5090,
+with short papers:
+
+| Requests at once | Pages a minute, reading alone |
+| --- | --- |
+| 1 | 48 |
+| 4 | 137 |
+| 8 | 202 |
+| 16 | 272 |
+
+With the checks, the figures and the typesetting, 81 pages in papers of mostly
+eight took 1½ minutes at 16 requests, eight papers at once. So set `jobs` to
+what your server does best; it is the one number that matters here.
+
+Pages are read without reasoning (the `document-latex` task), which the model
+must be able to switch off or it is slow. Drawings take a low effort
+(`document-tikz`): without it 6 of 27 came out, with it 15.
+
+---
+
+**Options:** `ocr-document -h` lists every option and its default. **Shared
+rules:** [file safety](../file-safety.md) ·
+[stopping a run](../file-safety.md#stopping-a-run) ·
+[missing tools](../requirements.md#missing-tools-are-refused-up-front) ·
+[what a run prints](../output.md) ·
+[settings](../settings.md)

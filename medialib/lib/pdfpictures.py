@@ -39,7 +39,7 @@ from medialib.lib import (
     tooldeps,
 )
 
-__all__ = ["WAYS", "shrink", "shrink_pictures"]
+__all__ = ["WAYS", "jpeg_size", "shrink", "shrink_pictures"]
 
 WAYS = ("keep", "lossless", "jpeg2000", "layers")
 
@@ -336,7 +336,7 @@ def _read_back(coded: _Coded, pixels: str, folder: str) -> str:
     # Its colours are read as plain ones: an ICC profile changes no pixel.
     space = {b"P6": "/DeviceRGB"}.get(_start(pixels), "/DeviceGray")
     with open(path, "wb") as handle:
-        handle.write(_pdf([
+        handle.write(pdfobjects.file_of([
             b"<< /Type /Catalog /Pages 2 0 R >>",
             b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] "
@@ -367,20 +367,6 @@ def _bits(path: str) -> bytes:
 def _start(path: str) -> bytes:
     with open(path, "rb") as handle:
         return handle.read(2)
-
-
-def _pdf(objects: list[bytes]) -> bytes:
-    """The objects, numbered from 1, as a PDF file."""
-    out, places = bytearray(b"%PDF-1.7\n"), []
-    for number, body in enumerate(objects, 1):
-        places.append(len(out))
-        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
-    start = len(out)
-    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
-    for place in places:
-        out += b"%010d 00000 n \n" % place
-    return bytes(out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n"
-                 b"%%%%EOF\n" % (len(objects) + 1, start))
 
 
 # --- the codings
@@ -502,7 +488,7 @@ def _paper(pixels: str) -> float:
 def _layer(entries: dict, path: str) -> _Coded:
     with open(path, "rb") as handle:
         data = handle.read()
-    width, height, channels = _jpeg_size(data)
+    width, height, channels = jpeg_size(data)
     space = entries["/ColorSpace"]
     if channels == 1 and space == "/DeviceRGB":
         space = "/DeviceGray"
@@ -512,7 +498,7 @@ def _layer(entries: dict, path: str) -> _Coded:
         "/Filter": _JPEG})
 
 
-def _jpeg_size(data: bytes) -> tuple[int, int, int]:
+def jpeg_size(data: bytes) -> tuple[int, int, int]:
     """A JPEG's width, height and number of colours."""
     at = 2
     while at + 9 < len(data):

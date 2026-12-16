@@ -77,7 +77,9 @@ from medialib.lib import (
 from medialib.lib import languages as languages_
 from medialib.lib.pdftextlayer import Box, Line, Page, Word
 
-__all__ = ["ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
+__all__ = ["DPI", "Found", "GaveUpError", "Greys", "draw_upright", "is_signed",
+           "languages_told", "lines_on", "read_picture", "turned_picture",
+           "write_png", "ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
            "LANGUAGES_VARIABLE", "PICTURES_VARIABLE", "add_text_layer",
            "missing_tools", "pages_to_read"]
 
@@ -90,7 +92,7 @@ PICTURES_VARIABLE = "pdfOcrPictures"
 EXTRAS = ("bookmarks", "links", "pagenumbers", "tags", "archive")
 
 # What the pages are drawn at: the resolution tesseract is trained on.
-_DPI = 300
+DPI = 300
 
 # A page drawn over by a picture counts as unread with fewer letters than
 # this: a repository's stamp on a scan is not its text.
@@ -195,7 +197,7 @@ _PICTURE_PROMPT = (
     "an empty area, output exactly: " + _NOTHING)
 
 
-class _Found(NamedTuple):
+class Found(NamedTuple):
     """A line as tesseract found it: its place, its words, and how sure it is
     of them in percent. Without words, it is a place that looks like a line."""
 
@@ -208,7 +210,7 @@ class _Found(NamedTuple):
         return " ".join(word.text for word in self.words)
 
 
-class _Picture(NamedTuple):
+class Greys(NamedTuple):
     """A page drawn in greys, a byte a pixel."""
 
     width: int
@@ -216,10 +218,10 @@ class _Picture(NamedTuple):
     pixels: bytes
 
 
-L = TypeVar("L", Line, _Found)
+L = TypeVar("L", Line, Found)
 
 
-class _GaveUpError(Exception):
+class GaveUpError(Exception):
     """An engine cannot read this PDF; the message says why."""
 
 
@@ -256,7 +258,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
     model is asked only under -A."""
     environ = os.environ if environ is None else environ
     name = os.path.basename(src)
-    if _signed(src):
+    if is_signed(src):
         log("  %s is digitally signed, which a text layer would break, so it "
             "is left as it is" % name)
         return ""
@@ -270,7 +272,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
                   if one in EXTRAS] if named else EXTRAS
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest) or ".") as folder:
         scan = _Scan(src, folder, numbers,
-                     languages or _languages(environ), log, environ)
+                     languages or languages_told(environ), log, environ)
         try:
             said, pages = scan.read_by_the_first(ocrengines.order(
                 ENGINES_VARIABLE, llmroster.PDF_OCR, environ))
@@ -306,7 +308,7 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
         # A page without a word on it is a page all the same.
         whole = {number: pages.get(number) or Page(
                      *(scan.found[number][:2] if number in scan.found
-                       else (1, 1)), _DPI, [])
+                       else (1, 1)), DPI, [])
                  for number in scan.numbers}
         found = pdfstructure.study(
             whole, len(document.pages),
@@ -400,7 +402,7 @@ def pages_to_read(path: str) -> list[int]:
                              and not layered(number))]
 
 
-def _signed(path: str) -> bool:
+def is_signed(path: str) -> bool:
     """Whether the PDF holds a digital signature. Its byte range stands in the
     file uncompressed, as it speaks of places in the file."""
     try:
@@ -423,7 +425,7 @@ def _told(argv: list[str]) -> str:
             if done.returncode == 0 and done.stdout else "")
 
 
-def _languages(environ) -> str:
+def languages_told(environ) -> str:
     """The languages tesseract is told: the setting's it has data for, or all
     it has, English first."""
     have = ocrengines.tesseract_languages() - {"osd", "equ", ""}
@@ -442,6 +444,54 @@ def _ready(engine: str, said: str) -> bool:
     return False
 
 
+def draw_upright(src: str, number: int, stem: str,
+                 turned: int | None = None) -> tuple[str, int]:
+    """Draw a page of the PDF ``src`` for tesseract, in greys and upright, at
+    ``stem``.pgm: the file, and how far the page had to be turned clockwise in
+    degrees - ``turned`` where that is known already."""
+    path = stem + ".pgm"
+    _told(["pdftoppm", "-r", str(DPI), "-cropbox", "-gray",
+           "-f", str(number), "-singlefile", "--", src, stem])
+    if not os.path.isfile(path):
+        raise GaveUpError("page %d could not be drawn" % number)
+    if turned is None:
+        turned = _askew(path)
+    if turned:
+        picture = turned_picture(read_picture(path), turned)
+        with open(path, "wb") as handle:
+            handle.write(b"P5\n%d %d\n255\n" % picture[:2] + picture.pixels)
+    return path, turned
+
+
+def _askew(path: str) -> int:
+    """How far the page in ``path`` must be turned clockwise to stand
+    upright, in degrees: 0 unless tesseract is sure."""
+    if "osd" not in ocrengines.tesseract_languages():
+        return 0
+    said = _told(["tesseract", path, "stdout", "--dpi", str(DPI), "--psm", "0"])
+    told = dict(re.findall(r"^(Rotate|Orientation confidence):\s*([\d.]+)",
+                           said, re.M))
+    sure = float(told.get("Orientation confidence", 0)) >= _SURE_OF_UP
+    return int(float(told.get("Rotate", 0))) % 360 if sure else 0
+
+
+def lines_on(path: str, languages: str
+             ) -> tuple[int, int, list[Found], list[Box]]:
+    """What tesseract finds on the page in ``path``: the page's size, its
+    lines in reading order, and the places of its photos and figures.
+    ValueError where it fails."""
+    # One page a core goes further than one page over four.
+    done = toolcapture.watched(
+        ["tesseract", path, "stdout", "--dpi", str(DPI),
+         *(["-l", languages] if languages else []), "tsv"],
+        announce=False, skipped="the next OCR engine is tried",
+        env=dict(os.environ, OMP_THREAD_LIMIT="1"),
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if done.returncode != 0:
+        raise ValueError("tesseract failed")
+    return _lines_found(done.stdout.decode("utf-8", "replace"))
+
+
 class _Scan:
     """The pages of one PDF to be read, and what tesseract made of them, kept
     so that falling back to it from the model costs nothing."""
@@ -454,12 +504,11 @@ class _Scan:
         self.languages = languages
         self.log = log
         self.environ = environ
-        self.found: dict[int, tuple[int, int, list[_Found]]] = {}
+        self.found: dict[int, tuple[int, int, list[Found]]] = {}
         # Where the pages show something that is not text, and how far each
         # must be turned clockwise to stand upright.
         self.shown: dict[int, list[Box]] = {}
         self.turned: dict[int, int] = {}
-        self._tells_up = "osd" in ocrengines.tesseract_languages()
         self._strips = False
         self._pool: ThreadPoolExecutor | None = None
         self._finding: dict[Future, int] | None = None
@@ -475,7 +524,7 @@ class _Scan:
                 continue
             try:
                 pages = self.read(engine, device)
-            except _GaveUpError as error:
+            except GaveUpError as error:
                 self.log("  %s OCR could not read %s: %s" % (said, name, error))
                 continue
             if pages:
@@ -536,7 +585,7 @@ class _Scan:
     def _by_tesseract(self) -> dict[int, Page]:
         for _number in self._as_found():
             pass
-        return {number: Page(width, height, _DPI, [
+        return {number: Page(width, height, DPI, [
                     Line(line.box, line.words) for line in lines if line.words])
                 for number, (width, height, lines) in self.found.items()}
 
@@ -566,58 +615,29 @@ class _Scan:
 
     def _draw(self, number: int) -> str:
         """The page's picture, upright, as a PGM file."""
-        stem = os.path.join(self.folder, "page%d" % number)
-        path = stem + ".pgm"
-        _told(["pdftoppm", "-r", str(_DPI), "-cropbox", "-gray",
-               "-f", str(number), "-singlefile", "--", self.src, stem])
-        if not os.path.isfile(path):
-            raise _GaveUpError("page %d could not be drawn" % number)
-        if number not in self.turned:
-            self.turned[number] = self._askew(path)
-        if self.turned[number]:
-            picture = _turned(_picture(path), self.turned[number])
-            with open(path, "wb") as handle:
-                handle.write(b"P5\n%d %d\n255\n" % picture[:2] + picture.pixels)
+        path, self.turned[number] = draw_upright(
+            self.src, number, os.path.join(self.folder, "page%d" % number),
+            self.turned.get(number))
         return path
-
-    def _askew(self, path: str) -> int:
-        """How far the page in ``path`` must be turned clockwise to stand
-        upright, in degrees: 0 unless tesseract is sure."""
-        if not self._tells_up:
-            return 0
-        said = _told(["tesseract", path, "stdout", "--dpi", str(_DPI),
-                      "--psm", "0"])
-        told = dict(re.findall(r"^(Rotate|Orientation confidence):\s*([\d.]+)",
-                               said, re.M))
-        sure = float(told.get("Orientation confidence", 0)) >= _SURE_OF_UP
-        return int(float(told.get("Rotate", 0))) % 360 if sure else 0
 
     def _find(self, number: int) -> None:
         """Have tesseract find the page's lines."""
         path = self._draw(number)
         try:
-            # One page a core goes further than one page over four.
-            done = toolcapture.watched(
-                ["tesseract", path, "stdout", "--dpi", str(_DPI),
-                 *(["-l", self.languages] if self.languages else []), "tsv"],
-                announce=False, skipped="the next OCR engine is tried",
-                env=dict(os.environ, OMP_THREAD_LIMIT="1"),
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-            if done.returncode != 0:
-                raise _GaveUpError("tesseract failed on page %d" % number)
-            width, height, lines, shown = _lines_found(
-                done.stdout.decode("utf-8", "replace"))
+            width, height, lines, shown = lines_on(path, self.languages)
             if self._strips:
-                picture = _picture(path)
+                picture = read_picture(path)
                 for at, line in enumerate(lines):
-                    _write_png(self._strip(number, at), _cut(picture, line.box))
+                    write_png(self._strip(number, at), _cut(picture, line.box))
                 for at, box in enumerate(shown):
-                    _write_png(self._shown(number, at),
+                    write_png(self._shown(number, at),
                                _smaller(_cut(picture, box), _SHOWN_SIDE))
             self.shown[number] = shown
             self.found[number] = width, height, lines
         except OSError as error:
-            raise _GaveUpError(str(error)) from error
+            raise GaveUpError(str(error)) from error
+        except ValueError as error:
+            raise GaveUpError("tesseract failed on page %d" % number) from error
         finally:
             os.remove(path)
 
@@ -639,10 +659,10 @@ class _Scan:
                     return self._with_model(served)
             except llmclient.RunInterruptedError:
                 raise
-            except (llmclient.LlmError, _GaveUpError) as error:
+            except (llmclient.LlmError, GaveUpError) as error:
                 why = str(error)
                 runlog.detail("  %s: %s" % (llm.name, why))
-        raise _GaveUpError(why or "no vision model can be asked")
+        raise GaveUpError(why or "no vision model can be asked")
 
     def _with_model(self, llm: llmclient.Llm) -> dict[int, Page]:
         """Every line's text from the model, a full batch as soon as enough
@@ -702,7 +722,7 @@ class _Scan:
                 for one in asked:
                     one.result()
                 if len(failed) * 2 > len(answers):
-                    raise _GaveUpError("%s left most lines unanswered" % llm.model)
+                    raise GaveUpError("%s left most lines unanswered" % llm.model)
                 doubtful = [place for place, text in answers.items()
                             if _doubtful(text, self._line(*place))]
                 for one in [pool.submit(alone, place) for place in doubtful]:
@@ -712,13 +732,13 @@ class _Scan:
                 raise
         if tally.requests:
             runlog.detail("  " + modelmeter.rate_line("ocr", spans.seconds, tally))
-        return {number: Page(width, height, _DPI, [
+        return {number: Page(width, height, DPI, [
                     Line(line.box, _placed(text, line))
                     for at, line in enumerate(lines)
                     if (text := _settled(answers.get((number, at)), line))])
                 for number, (width, height, lines) in self.found.items()}
 
-    def _line(self, number: int, at: int) -> _Found:
+    def _line(self, number: int, at: int) -> Found:
         return self.found[number][2][at]
 
     def _strip(self, number: int, at: int) -> str:
@@ -745,8 +765,8 @@ class _Scan:
 
         def draw(number: int) -> None:
             paths[number] = self._draw(number)
-            _write_png(os.path.join(drawn, "%d.png" % number),
-                       _picture(paths[number]))
+            write_png(os.path.join(drawn, "%d.png" % number),
+                       read_picture(paths[number]))
 
         llmclient.at_once(numbers, draw, runlog.jobs_per_core())
         try:
@@ -763,27 +783,27 @@ class _Scan:
                 env=ocrengines.environment(device),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         except OSError as error:
-            raise _GaveUpError(str(error)) from error
+            raise GaveUpError(str(error)) from error
         if done.returncode != 0:
-            raise _GaveUpError("paddleocr failed")
+            raise GaveUpError("paddleocr failed")
         pages = {}
         for number, path in sorted(paths.items()):
-            picture = _picture(path)
+            picture = read_picture(path)
             os.remove(path)
             try:
                 with open(os.path.join(out, "%d_res.json" % number),
                           encoding="utf-8") as handle:
                     lines = _paddle_lines(json.load(handle), picture)
             except (OSError, ValueError) as error:
-                raise _GaveUpError("paddleocr wrote nothing for page %d"
+                raise GaveUpError("paddleocr wrote nothing for page %d"
                                    % number) from error
-            pages[number] = Page(picture.width, picture.height, _DPI, lines)
+            pages[number] = Page(picture.width, picture.height, DPI, lines)
         return pages
 
 
 # --- a page's lines
 
-def _lines_found(table: str) -> tuple[int, int, list[_Found], list[Box]]:
+def _lines_found(table: str) -> tuple[int, int, list[Found], list[Box]]:
     """The page's size, its lines in reading order and the places of its
     photos and figures, out of tesseract's ``tsv``."""
     width = height = 0
@@ -804,20 +824,20 @@ def _lines_found(table: str) -> tuple[int, int, list[_Found], list[Box]]:
         elif cells[0] == "5" and len(cells) > 11 and cells[11].strip():
             words.setdefault(line, []).append(
                 (Word(cells[11].strip(), box), float(cells[10])))
-    found = [_Found(box, [word for word, _sure in words.get(line, [])],
+    found = [Found(box, [word for word, _sure in words.get(line, [])],
                     statistics.fmean([sure for _word, sure in words[line]])
                     if line in words else 0.0)
              for line, box in boxes.items()]
     lines = [part for line in _text_lines(found) for part in _apart(line)]
     shown = [line.box for line in found if not line.words and line not in lines
              and line.box.width * line.box.height >= _SHOWN * width * height
-             and min(line.box.width, line.box.height) >= _DPI / 2]
+             and min(line.box.width, line.box.height) >= DPI / 2]
     return width, height, _in_reading_order(lines), [
         box for box in shown if not any(
             box != other and _inside(box, other) for other in shown)]
 
 
-def _apart(line: _Found) -> list[_Found]:
+def _apart(line: Found) -> list[Found]:
     """A line as the several it is where tesseract joined it to one of the
     column beside it: cut at gaps far wider than one between words, and
     without the upright rules between them. A page number at the end of a line
@@ -845,7 +865,7 @@ def _inside(box: Box, other: Box) -> bool:
             and box.width * box.height <= other.width * other.height)
 
 
-def _text_lines(lines: list[_Found]) -> list[_Found]:
+def _text_lines(lines: list[Found]) -> list[Found]:
     """``lines`` without the places that are no line of text: of those
     tesseract read no word in, the photos, rules and frames, and the coloured
     bands behind a line it did read. The rest - light print on a dark ground,
@@ -864,7 +884,7 @@ def _text_lines(lines: list[_Found]) -> list[_Found]:
         and not holds_one(line.box))]
 
 
-def _doubtful(answer: str | None, line: _Found) -> bool:
+def _doubtful(answer: str | None, line: Found) -> bool:
     """Whether a line has to be asked for alone: it was given no answer, none
     where tesseract read a word, or one unlike what tesseract is sure of, as
     where an answer slipped to the line beside it."""
@@ -884,7 +904,7 @@ def _numbered(answer: str) -> dict[int, str]:
     return texts
 
 
-def _settled(answer: str | None, line: _Found) -> str:
+def _settled(answer: str | None, line: Found) -> str:
     """The text a line gets: the model's, unless it saw none where tesseract
     read a real word, or reads nothing like what tesseract is sure of."""
     text, printed = _tidy(answer or ""), _tidy(line.text)
@@ -919,7 +939,7 @@ def _tidy(text: str) -> str:
     return " ".join(text.split())
 
 
-def _placed(text: str, line: _Found) -> list[Word]:
+def _placed(text: str, line: Found) -> list[Word]:
     """The words of ``text`` at the places of those tesseract found in the
     line: its own where the two agree on how many there are, and otherwise
     those of the words they agree on, with the rest spread between."""
@@ -970,7 +990,7 @@ def _spread(words: Sequence[str], box: Box) -> list[Word]:
     return placed
 
 
-def _paddle_lines(answer: dict, picture: _Picture) -> list[Line]:
+def _paddle_lines(answer: dict, picture: Greys) -> list[Line]:
     """The lines of the page in ``picture`` as paddleocr's JSON gives them."""
     lines = []
     for text, sure, box in zip(answer["rec_texts"], answer["rec_scores"],
@@ -984,7 +1004,7 @@ def _paddle_lines(answer: dict, picture: _Picture) -> list[Line]:
 
 
 def _between_gaps(words: Sequence[str], box: Box,
-                  picture: _Picture) -> list[Word]:
+                  picture: Greys) -> list[Word]:
     """``words`` at the places of their print in a line's ``box``: between its
     widest gaps without ink, as many as it takes. None where there are not so
     many, or the print is lighter than its ground."""
@@ -1104,45 +1124,45 @@ def _with_words(line: L, words: Sequence[Word]) -> L:
         max(word.box.bottom for word in words)))
 
 
-def _said(line: Line | _Found) -> str:
+def _said(line: Line | Found) -> str:
     return " ".join(word.text for word in line.words)
 
 
 # --- pictures
 
-def _picture(path: str) -> _Picture:
+def read_picture(path: str) -> Greys:
     """The greys of a PGM file as pdftoppm writes it."""
     with open(path, "rb") as handle:
         data = handle.read()
     header = re.match(rb"P5\s+(\d+)\s+(\d+)\s+255\s", data)
     if header is None:
-        raise _GaveUpError("%s is no picture" % os.path.basename(path))
-    return _Picture(int(header[1]), int(header[2]), data[header.end():])
+        raise GaveUpError("%s is no picture" % os.path.basename(path))
+    return Greys(int(header[1]), int(header[2]), data[header.end():])
 
 
-def _turned(picture: _Picture, degrees: int) -> _Picture:
+def turned_picture(picture: Greys, degrees: int) -> Greys:
     """The picture turned clockwise by a quarter, a half or three quarters."""
     wide, high, pixels = picture
     if degrees == 180:
-        return _Picture(wide, high, pixels[::-1])
+        return Greys(wide, high, pixels[::-1])
     # A column, from its bottom up, is a row of the page turned by a quarter.
     columns = range(wide) if degrees == 90 else range(wide - 1, -1, -1)
     rows = [pixels[at::wide] for at in columns]
-    return _Picture(high, wide, b"".join(
+    return Greys(high, wide, b"".join(
         row[::-1] if degrees == 90 else row for row in rows))
 
 
-def _smaller(picture: _Picture, side: int) -> _Picture:
+def _smaller(picture: Greys, side: int) -> Greys:
     """The picture with no side longer than ``side``, by leaving pixels out."""
     step = -(-max(picture.width, picture.height) // side)
     if step < 2:
         return picture
     rows = [picture.pixels[at * picture.width:(at + 1) * picture.width][::step]
             for at in range(0, picture.height, step)]
-    return _Picture(len(rows[0]), len(rows), b"".join(rows))
+    return Greys(len(rows[0]), len(rows), b"".join(rows))
 
 
-def _cut(picture: _Picture, box: Box) -> _Picture:
+def _cut(picture: Greys, box: Box) -> Greys:
     """A line's part of the page with some paper around it, and more of it
     above and below where the line is too low to be shown alone."""
     margin = max(_MARGIN_PIXELS, int(_MARGIN * box.height))
@@ -1157,10 +1177,10 @@ def _cut(picture: _Picture, box: Box) -> _Picture:
         edge = sorted(rows[0] + rows[-1])
         paper = bytes([edge[len(edge) // 2]]) * (right - left)
         rows = [paper] * (short // 2) + rows + [paper] * (short - short // 2)
-    return _Picture(right - left, len(rows), b"".join(rows))
+    return Greys(right - left, len(rows), b"".join(rows))
 
 
-def _write_png(path: str, picture: _Picture) -> None:
+def write_png(path: str, picture: Greys) -> None:
     def chunk(kind: bytes, data: bytes) -> bytes:
         return (struct.pack(">L", len(data)) + kind + data
                 + struct.pack(">L", zlib.crc32(kind + data)))
