@@ -148,7 +148,8 @@ which is less obvious:
   and then its file name and opening text go to your web-searching model
   (`paperIdentifyLlm`); where your library has collections, their names, sample
   titles already in them and each new paper's metadata and abstract go to your
-  model (`paperCollectionLlm`); and `-O dates -A` sends items with missing or
+  model (`paperCollectionLlm`), both on ingest and in `-O folders -A`; and
+  `-O dates -A` sends items with missing or
   partial dates to your web-searching model (`paperDateLlm`). The library itself
   then syncs to
   zotero.org if your Zotero is set to.

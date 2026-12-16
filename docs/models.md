@@ -284,7 +284,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-year` | web | reasoning | balanced |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light |
 | `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced |
-| `paper-collection` (which existing Zotero collections a new paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced |
+| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced |
 | `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced |
 | `film-identify` | - | web, reasoning | precise |
 | `ambiguous-editions` | web | reasoning | balanced |

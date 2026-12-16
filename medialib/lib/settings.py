@@ -215,10 +215,10 @@ SETTINGS: tuple[Setting, ...] = (
             "title and author. Only a model that can search is asked - Claude, "
             "or one behind `llmHarness`: `on` or `off`", ("ingest-papers",)),
     Setting("paperCollectionLlm", "Whether, under `-A`, a language model picks "
-            "existing Zotero collections that each new paper naturally fits "
-            "into from the folder names and what is already in them (the "
-            "`paper-collection` task, see docs/models.md): `on` or `off`",
-            ("ingest-papers",)),
+            "existing Zotero collections that each new or unfiled paper "
+            "naturally fits into from the folder names and what is already in "
+            "them (the `paper-collection` task, see docs/models.md): `on` or "
+            "`off`", ("ingest-papers",)),
     Setting("paperDateLlm", "Whether `-O dates -A` asks a web-searching "
             "language model directly for missing publication dates and for "
             "missing months and days on partial dates (the `paper-date` task, "

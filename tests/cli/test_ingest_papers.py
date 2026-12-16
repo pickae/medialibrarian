@@ -542,6 +542,77 @@ class TestDateCompletionPhase:
         assert dates == {"AAAA2222": "2021-09-08", "BBBB2222": "2020-04-12"}
 
 
+class TestFoldersPhase:
+    """-O folders files unfiled items into existing collections under -A."""
+
+    @staticmethod
+    def _seed(world):
+        ocean = world.zotero.add_collection("COLL1111", "Oceanography")
+        world.zotero.add_collection("COLL2222", "Tides", ocean)
+        filed_id = world.zotero.add("FILED111", title="Already Filed Paper",
+                                    date="2020")
+        world.zotero.file_in(filed_id, ocean)
+        world.zotero.add("UNFIL222", title="Unfiled Tidal Study", date="2021",
+                         abstractNote="Slow tides in coastal estuaries.")
+
+    @staticmethod
+    def _enable_ai(monkeypatch, picked):
+        class Model:
+            name = "stub"
+
+            def lanes(self):
+                return 1
+
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setenv(ingest_papers.aipaper.COLLECTION_SWITCH_VARIABLE,
+                           "on")
+        monkeypatch.setattr(
+            ingest_papers.llmroster, "optional",
+            lambda task: ([Model()], "")
+            if task is ingest_papers.llmroster.PAPER_COLLECTION
+            else ([], "off"))
+        asked = []
+
+        def fake_choose(paper, library, **_kw):
+            asked.append(paper.title)
+            return list(picked)
+
+        monkeypatch.setattr(ingest_papers.aipaper, "choose_collections",
+                            fake_choose)
+        return asked
+
+    def test_files_unfiled_items_only_and_skips_already_filed(
+            self, world, monkeypatch):
+        self._seed(world)
+        asked = self._enable_ai(monkeypatch, ["COLL2222"])
+        before = world.zotero.path.read_bytes()
+        world.phase("folders", writing=False)
+        assert world.zotero.path.read_bytes() == before
+        assert asked == ["Unfiled Tidal Study"]
+
+        world.phase("folders", writing=True)
+        by_key = {item.key: item.collections for item in world.items()}
+        assert by_key["FILED111"] == ["COLL1111"]
+        assert by_key["UNFIL222"] == ["COLL2222"]
+
+    def test_phase_does_nothing_without_ai(self, world, monkeypatch):
+        self._seed(world)
+        asked = self._enable_ai(monkeypatch, ["COLL2222"])
+        monkeypatch.delenv(runcontext.AI_VARIABLE, raising=False)
+        world.phase("folders", writing=True)
+        assert not asked
+        by_key = {item.key: item.collections for item in world.items()}
+        assert by_key["UNFIL222"] == []
+
+    def test_cli_refuses_explicit_folders_without_ai(
+            self, monkeypatch, capsys):
+        runcontext.reset()
+        monkeypatch.delenv(runcontext.AI_VARIABLE, raising=False)
+        rc = ingest_papers.main(["-O", "folders"], program="ingest-papers")
+        assert rc == 1
+        assert "needs -A" in capsys.readouterr().err
+
+
 def test_hidden_files_and_folders_are_not_input(tmp_path):
     (tmp_path / ".hidden").mkdir()
     for name in ("b.PDF", "a.pdf", ".c.pdf", ".hidden/d.pdf", "e.txt"):

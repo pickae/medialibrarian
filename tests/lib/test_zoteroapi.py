@@ -247,3 +247,10 @@ class TestChanging:
             "dc:replaces": ["http://zotero.org/users/77/items/BBBB2222"]}
         assert server.items["NOTE2222"]["parentItem"] == "AAAA2222"
         assert server.items["BBBB2222"]["deleted"] == 1
+
+    def test_filing_adds_collections_without_dropping_existing_ones(
+            self, server, api):
+        item, = api.load().items
+        api.file(item, ["C2"])
+        assert item.collections == ["C1", "C2"]
+        assert server.items["AAAA2222"]["collections"] == ["C1", "C2"]
