@@ -9,6 +9,7 @@ mux fails, the finished video is still written out on its own, marked
 the cheap ones.
 """
 
+import contextlib
 import os
 import shutil
 
@@ -17,6 +18,8 @@ from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
     formatting,
+    gpu,
+    modelserver,
     pausecontrol,
     runlog,
     safety,
@@ -28,8 +31,27 @@ from medialib.lib.runlog import log
 
 # --- the encodes --------------------------------------------------------------
 
+
+# What one encode takes of the card, in MiB: an NVENC session at 4K, and the
+# upscaler's TensorRT streams on top.
+NVENC_MIB = 1024
+UPSCALE_MIB = 3072
+
+
+def card_job(settings, args: str) -> tuple[str, int] | None:
+    """The kind of GPU job (:mod:`medialib.lib.gpu`) an encode with these
+    <args> is, and what it takes of the card; None for one on the CPU."""
+    need, kind = 0, ""
+    if settings.upscale_size:
+        need, kind = UPSCALE_MIB, gpu.UPSCALE
+    if "nvenc" in rules.encoder_of(args):
+        need, kind = need + NVENC_MIB, kind or gpu.NVENC
+    return (kind, need) if kind else None
+
+
 def run_quiet_encode(argv: list, label: str = "",
-                     tool: str = "ffmpeg") -> int:
+                     tool: str = "ffmpeg",
+                     card: tuple[str, int] | None = None) -> int:
     """One video encode, with the p/r keys able to stop and continue it and its
     output kept rather than shown.
 
@@ -41,10 +63,16 @@ def run_quiet_encode(argv: list, label: str = "",
     from.
 
     Every video encode goes through here, whole file or chunk, software or NVENC,
-    which is what makes one keypress reach all of them at once.
+    which is what makes one keypress reach all of them at once. One on the
+    card (<card>, :func:`card_job`) runs in its turn there.
     """
     output = toolcapture.ToolOutput()
-    status = pausecontrol.run_pausable(argv, output=output)
+    try:
+        with (modelserver.card_turn(card[0], card[1], log) if card
+              else contextlib.nullcontext()):
+            status = pausecontrol.run_pausable(argv, output=output)
+    except gpu.TurnAborted:
+        return 130
     if status != 0:
         toolcapture.report_failure(toolcapture.finished(
             argv, status, output, label=label, tool=tool))
@@ -73,7 +101,7 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
              "-y"] + settings.decode_accel.split()
             + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
             + ["-f", "matroska", out])
-    return run_quiet_encode(argv, relative)
+    return run_quiet_encode(argv, relative, card=card_job(settings, args))
 
 
 def run_upscaled_encode(settings, source: str, args: str, progress: str,
@@ -102,7 +130,7 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
               "width": width, "height": height}
     status = run_quiet_encode(upscale.pipeline_argv(
         settings.upscale_stack, settings.upscale_script, values, encode),
-        label, tool="vspipe | ffmpeg")
+        label, tool="vspipe | ffmpeg", card=card_job(settings, args))
     if status != 0:
         safety.remove_quietly(out)
     return status
@@ -152,7 +180,7 @@ def encode_video_chunk(settings, token: str) -> int:
             + settings.decode_accel.split()
             + ["-ss", start, "-i", source, "-an", "-sn",
                "-map", "0:v:0"] + args.split() + ["-f", "matroska", out])
-    return run_quiet_encode(argv, chunk_label)
+    return run_quiet_encode(argv, chunk_label, card=card_job(settings, args))
 
 
 def reconcat_video_only(relative: str, total: int, settings) -> int:

@@ -1,37 +1,41 @@
-"""Whose turn it is on this machine's GPU: whisper's, or the language model's.
+"""Whose turn it is on this machine's GPU: the language model's, or a job's.
 
-The card holds one of them at a time, and either fills it. Everything that
-uses it for one of the two holds a CLAIM of that kind while it does:
+A JOB is any other work medialib puts on the card, named by its kind: a
+whisper process (:data:`WHISPER`), an av1gpu call (:data:`AV1GPU`), a video
+encode on NVENC (:data:`NVENC`) or through the upscaler (:data:`UPSCALE`),
+picture-subtitle OCR (:data:`OCR`), a book being narrated (:data:`NARRATION`). The
+model and the jobs take turns, as either can fill the card. Everything that
+uses it holds a CLAIM of its kind while it does:
 
 - every request to a model served from this machine, and the start of its
   server (:meth:`medialib.lib.llmclient.Llm.ask`,
   :class:`medialib.lib.modelserver.Server`);
-- every whisper process (:func:`medialib.lib.whisper.on_card`), which refuses
-  to be started on the card without one (:func:`require`).
+- every job, in :func:`medialib.lib.modelserver.card_turn`; what starts one
+  asks :func:`require` first, so none is started on the card without it.
 
-Claims of one kind run side by side; the other kind waits. A whisper claim
-that does not say what it takes has the card alone: it is what the plan for
-the rest is measured in. A model stays on
-the card after its last request, so whisper's turn begins with the card being
-cleared, once no other command is using the model
-(:func:`medialib.lib.modelserver.whispers_turn`).
+Requests to the model run side by side, and so do jobs where they fit
+together; the model and a job only where both fit. A job that does not say
+what it takes has the card alone: it is what the plan for the rest is
+measured in. A model stays on the card after its last request, so a job's
+turn begins with the card being cleared, once no other command is using the
+model (:func:`medialib.lib.modelserver.card_turn`).
 
 A claim is a file in one directory of this user's on this machine - not of the
 run, and not of the process: the card is the machine's, so a worker, a command
 run inside another and a second run started in another terminal all see the
 same claims. One whose process is gone counts for nothing.
 
-Whisper goes first. A model has to be loaded again after it, so alternating
+Jobs go first. A model has to be loaded again after one, so alternating
 one by one would spend the time on loading; a model request that has waited
-:data:`PATIENCE_SECONDS` goes before any whisper run that has not started, so
-a long transcription cannot keep it out for ever.
+:data:`PATIENCE_SECONDS` goes before any job that has not started, so a long
+transcription cannot keep it out for ever.
 
 Claims are only held around the work itself and never around one another: a
 thread that holds one and asks for its kind again goes on at once, and asking
 for the other kind is an error, as it would wait for itself.
 
-With :data:`MODEL_GB_VARIABLE` set, the two run side by side where both fit on
-the card. Without an NVIDIA card there is nothing to share, and no claim waits.
+With :data:`MODEL_GB_VARIABLE` set, the model and jobs run side by side
+where they fit on the card. Without an NVIDIA card there is nothing to share, and no claim waits.
 """
 
 from __future__ import annotations
@@ -53,12 +57,18 @@ try:
 except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
-__all__ = ["WHISPER", "MODEL", "DIRECTORY_VARIABLE", "MODEL_GB_VARIABLE",
-           "TurnAborted", "claim", "held", "require", "wanted", "card_mib",
+__all__ = ["WHISPER", "AV1GPU", "NVENC", "UPSCALE", "OCR", "NARRATION", "MODEL",
+           "DIRECTORY_VARIABLE", "MODEL_GB_VARIABLE", "TurnAborted", "claim", "is_job", "held",
+           "held_job", "require", "wanted", "job_wanted", "card_mib",
            "free_mib", "model_mib", "budget_mib", "nvidia_smi", "records",
            "keep_record", "process_stamp", "is_running"]
 
 WHISPER = "whisper"
+AV1GPU = "av1gpu"
+NVENC = "nvenc"
+UPSCALE = "upscale"
+OCR = "ocr"
+NARRATION = "narration"
 MODEL = "model"
 
 # Where the claims are kept, for a test; :func:`_directory` otherwise.
@@ -71,7 +81,7 @@ MODEL_GB_VARIABLE = "llmVramGB"
 # the desktop's, in MiB.
 DESKTOP_MIB = 2048
 
-# How long a model request waits behind whisper runs that have not started.
+# How long a model request waits behind jobs that have not started.
 PATIENCE_SECONDS = 600
 
 # How often a waiting claim looks again.
@@ -137,7 +147,7 @@ def model_mib() -> int | None:
 
 
 def budget_mib() -> int | None:
-    """What a whisper run may take of the card, in MiB: what is free, less
+    """What a job may take of the card, in MiB: what is free, less
     what has to stay free for the model where the two are to run side by
     side. None without a card."""
     free = free_mib()
@@ -275,11 +285,11 @@ def _claims(directory: str) -> dict[str, dict]:
 
 
 def _fit(entries: list[dict], card: int) -> bool:
-    """Whether all of ``entries`` fit on the card together: each whisper run
+    """Whether all of ``entries`` fit on the card together: each job
     holds its own, the requests to the model share the one it holds."""
     if any(entry["need"] is None for entry in entries):
         return False
-    runs = [entry["need"] for entry in entries if entry["kind"] == WHISPER]
+    runs = [entry["need"] for entry in entries if is_job(entry["kind"])]
     models = [entry["need"] for entry in entries if entry["kind"] == MODEL]
     return sum(runs) + max(models, default=0) + DESKTOP_MIB <= card
 
@@ -289,12 +299,18 @@ def _may_start(name: str, entries: dict[str, dict], card: int,
     """Whether the waiting claim ``name`` may start beside the rest."""
     mine = entries[name]
     active = [entry for entry in entries.values() if entry["active"]]
-    if any(entry["kind"] != mine["kind"] for entry in active) \
+    if any(is_job(entry["kind"]) != is_job(mine["kind"]) for entry in active) \
             and not _fit([*active, mine], card):
         return False
-    if mine["kind"] == WHISPER:
+    # Jobs that say what they take fit beside one another; one that takes
+    # the card alone is waited for below.
+    if is_job(mine["kind"]) and mine["need"] is not None and not _fit(
+            [*[entry for entry in active if is_job(entry["kind"])], mine],
+            card):
+        return False
+    if is_job(mine["kind"]):
         runs = [entry for other, entry in entries.items()
-                if other != name and entry["kind"] == WHISPER
+                if other != name and is_job(entry["kind"])
                 and (entry["active"] or entry["arrived"] < mine["arrived"])]
         if any(entry["need"] is None for entry in runs) \
                 or mine["need"] is None and any(
@@ -304,20 +320,41 @@ def _may_start(name: str, entries: dict[str, dict], card: int,
     def overdue(entry: dict) -> bool:
         return entry["kind"] == MODEL and now - entry["arrived"] >= PATIENCE_SECONDS
 
-    if mine["kind"] == WHISPER:
+    if is_job(mine["kind"]):
         first = [entry for entry in entries.values()
                  if not entry["active"] and overdue(entry)]
     elif overdue(mine):
         first = []
     else:
         first = [entry for entry in entries.values()
-                 if not entry["active"] and entry["kind"] == WHISPER]
+                 if not entry["active"] and is_job(entry["kind"])]
     return not first or _fit([*active, mine, *first], card)
+
+
+def is_job(kind: str) -> bool:
+    """Whether ``kind`` is a job's - anything but the model's."""
+    return kind != MODEL
+
+
+def _jobs_named() -> str:
+    """The kinds of the jobs that hold the card, for a line: "whisper is"."""
+    with _locked() as directory:
+        kinds = sorted({entry["kind"] for entry in _claims(directory).values()
+                        if entry["active"] and is_job(entry["kind"])})
+    if not kinds:
+        return "a job is"
+    return "%s %s" % (" and ".join(kinds), "are" if len(kinds) > 1 else "is")
 
 
 def held(kind: str) -> bool:
     """Whether this thread holds a claim of ``kind``."""
     return getattr(_mine, "kind", None) == kind
+
+
+def held_job() -> str:
+    """The kind of the job whose claim this thread holds, ``""`` for none."""
+    kind = getattr(_mine, "kind", None)
+    return kind if kind and is_job(kind) else ""
 
 
 def require(kind: str) -> None:
@@ -332,6 +369,13 @@ def wanted(kind: str) -> bool:
     """Whether a claim of ``kind`` is held or waited for, by any process."""
     with _locked() as directory:
         return any(entry["kind"] == kind
+                   for entry in _claims(directory).values())
+
+
+def job_wanted() -> bool:
+    """Whether any job's claim is held or waited for, by any process."""
+    with _locked() as directory:
+        return any(is_job(entry["kind"])
                    for entry in _claims(directory).values())
 
 
@@ -379,7 +423,7 @@ def claim(kind: str, need_mib: int | None = None,
             if not said:
                 said = True
                 say("Waiting for the GPU: %s"
-                    % ("whisper is using it" if kind == MODEL
+                    % (_jobs_named() + " using it" if kind == MODEL
                        else "the language model is answering"))
             time.sleep(POLL_SECONDS)
         _mine.kind = kind

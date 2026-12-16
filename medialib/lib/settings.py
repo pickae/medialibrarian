@@ -696,12 +696,17 @@ SETTINGS: tuple[Setting, ...] = (
             "Ollama's `/api/show`) or read off the model's name",
             _AI_CHAPTERS, "unset - all found out"),
     Setting("llmVramGB", "The GPU memory, in GB, the model needs, where the "
-            "card has room for it and whisper together: whisper is then fitted "
-            "into what that leaves and the two run side by side. Only a model "
-            "served from this machine is on its card",
-            ("ingest-movies", "ingest-series", "transcribe-audio"),
-            "unset - the model takes the whole card: it and whisper take turns, "
-            "and it is unloaded for whisper's"),
+            "card has room for it and the other GPU work together - whisper, "
+            "the av1gpu image encoder, NVENC, the upscaler, paddle OCR, book "
+            "narration: that work is then fitted into what that leaves and "
+            "runs beside the model. Only a model served from this machine is "
+            "on its card",
+            ("convert-comics", "convert-images", "convert-video",
+             "ingest-movies", "ingest-series", "read-library",
+             "transcribe-audio"),
+            "unset - the model takes the whole card: the other GPU work and it "
+            "take turns, and it is unloaded for theirs where they do not fit "
+            "in what it leaves free"),
     Setting("llmItemSeconds", "How long, in seconds, one item's language-model "
             "steps may take together - a book's chapter names, cover and tag "
             "searches, a track's cover search, a book's or comic's image checks, a "
@@ -946,7 +951,7 @@ INTERNAL = frozenset((
     "narrationPython", "narrationDevice", "narrationEnvReady", "narrationVerbose",
     "narrationVoiceMap", "narrationEngine", "censusVideoExtensions",
     "censusPageExtensions", "censusAllExtensions", "imageStatsFile",
-    "imageGpuLane", "imageGpuTrim", "imageCropBoxes",
+    "imageGpuLane", "imageCropBoxes",
     # The usage text a refusal prints after itself, which only a shell caller
     # ever set.
     "usage",

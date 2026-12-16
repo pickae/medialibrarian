@@ -6,7 +6,7 @@ any resize asked of the card - and an answer that cannot be read keeps it on
 the CPU. A chunk is measured in
 megapixels, not images. And a chunk hands back exactly the outputs the encoder
 wrote, under the right names, and none at all from an encoder that died
-mid-chunk.
+mid-chunk. Every call runs in the card's turn for av1gpu.
 
 The encoder is a script standing in for av1gpu: it does what batch mode does to
 the file system, which is all the module reads of it.
@@ -14,9 +14,30 @@ the file system, which is all the module reads of it.
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
-from medialib.lib import av1gpu, errorlog
+from medialib.lib import av1gpu, errorlog, gpu, modelserver
+
+
+@pytest.fixture
+def turns(monkeypatch):
+    """The turns the calls took, as (kind, need), and whether the encoder ran
+    inside one."""
+    taken = []
+
+    @contextlib.contextmanager
+    def card_turn(job, need, log):
+        taken.append((job, need))
+        with gpu.claim(job, need):
+            yield
+    monkeypatch.setattr(modelserver, "card_turn", card_turn)
+    return taken
+
+
+def _aborted(job, need, log):
+    raise gpu.TurnAborted(job)
 
 
 class TestTheSmallPreset:
@@ -157,8 +178,8 @@ class TestTheChunks:
         assert len(list(av1gpu.chunks(sized))) == 1
 
 
-# What --help of an av1gpu that crops and resizes says, as far as it is read.
-_HELP = '#!/bin/sh\necho "  --max-input-mp MP       largest source decoded"\n'
+# An executable that stands in for av1gpu.
+_HELP = "#!/bin/sh\nexit 0\n"
 
 
 class TestTheBinary:
@@ -186,29 +207,6 @@ class TestTheBinary:
         monkeypatch.delenv(av1gpu.ENCODER_VARIABLE)
         monkeypatch.setenv("PATH", str(tmp_path))
         assert av1gpu.binary() == av1gpu.DEFAULT_BINARY
-
-    def test_whether_it_trims_is_read_from_its_help(self, tmp_path):
-        """--trim with the conditions convert-images sets is what makes the
-        card decide a -c trim; an av1gpu without it is given the box."""
-        old, new = tmp_path / "old", tmp_path / "new"
-        old.write_text(_HELP)
-        new.write_text(_HELP + 'echo "  --trim-lightness L      trim only when"\n')
-        for tool in (old, new):
-            tool.chmod(0o755)
-        assert (av1gpu.trims(str(old)), av1gpu.trims(str(new))) == (
-            False, True)
-        assert av1gpu.transforms(str(new))
-
-    def test_one_that_cannot_crop_or_resize_means_the_cpu(self, monkeypatch,
-                                                          tmp_path):
-        """An av1gpu older than 0.7.0, which is said once."""
-        tool = tmp_path / "av1gpu"
-        tool.write_text("#!/bin/sh\necho '  --batch LIST|DIR'\n")
-        tool.chmod(0o755)
-        monkeypatch.setenv(av1gpu.ENCODER_VARIABLE, str(tool))
-        said = []
-        assert av1gpu.binary(said.append) == ""
-        assert len(said) == 1 and "0.7.0" in said[0]
 
 
 # Batch mode as far as the file system sees it: every listed input (the line up
@@ -352,6 +350,17 @@ class TestAChunk:
         assert done == [] and status < 0
         assert not (chunk.outputs / "a/cover.avif").exists()
 
+    def test_it_runs_in_the_card_s_turn(self, chunk, turns):
+        chunk()
+        assert turns == [(gpu.AV1GPU, av1gpu.NEED_MIB)]
+
+    def test_a_run_stopped_while_it_waits_writes_nothing(
+            self, chunk, monkeypatch):
+        monkeypatch.setattr(modelserver, "card_turn", _aborted)
+        done, status = chunk()
+        assert (done, status) == ([], -2)
+        assert not chunk.args.exists()
+
     def test_the_quality_and_preset_are_passed_as_given(self, chunk):
         chunk()
         assert chunk.args.read_text().split() == [
@@ -376,3 +385,47 @@ class TestAChunk:
     def test_a_number_the_environment_names_is_kept(self, chunk):
         chunk(GP_FALLBACK_WORKERS="3")
         assert chunk.threads.read_text() == "3\n"
+
+
+class TestIdentify:
+    """--identify over a batch: one JSON line per image, by path; what it
+    does not answer for is left to the caller."""
+
+    pytestmark = pytest.mark.fs
+
+    def _tool(self, tmp_path, body):
+        tool = tmp_path / "av1gpu"
+        tool.write_text("#!/bin/bash\n" + body)
+        tool.chmod(0o755)
+        return str(tool)
+
+    def test_each_line_is_read_by_its_file(self, tmp_path):
+        tool = self._tool(tmp_path, '''
+[ "$1" = --batch ] && [ "$3" = --identify ] || exit 2
+while IFS= read -r line; do
+    [[ "$line" == *bad* ]] && { echo "not json"; continue; }
+    printf '{"file":"%s","width":10,"height":20}\\n' "$line"
+done < "$2"
+''')
+        found = av1gpu.identify(tool, ["/x/a.jpg", "/x/bad.png"],
+                                ["--trim"])
+        assert found == {"/x/a.jpg": {"file": "/x/a.jpg", "width": 10,
+                                      "height": 20}}
+
+    def test_it_runs_in_the_card_s_turn(self, tmp_path, turns):
+        tool = self._tool(tmp_path, "exit 0\n")
+        av1gpu.identify(tool, ["/x/a.jpg"])
+        assert turns == [(gpu.AV1GPU, av1gpu.NEED_MIB)]
+
+    def test_a_run_stopped_while_it_waits_answers_nothing(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(modelserver, "card_turn", _aborted)
+        tool = self._tool(tmp_path, "touch %s/ran\n" % tmp_path)
+        assert av1gpu.identify(tool, ["/x/a.jpg"]) == {}
+        assert not (tmp_path / "ran").exists()
+
+    def test_nothing_asked_calls_nothing(self, tmp_path):
+        assert av1gpu.identify(str(tmp_path / "missing"), []) == {}
+
+    def test_a_missing_encoder_answers_nothing(self, tmp_path):
+        assert av1gpu.identify(str(tmp_path / "missing"), ["/x/a.jpg"]) == {}

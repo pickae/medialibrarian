@@ -519,23 +519,29 @@ medialib side knows about the agent's requests:
   `llama-server --help` can share one cache among all slots instead, so a
   long agent session and many short medialib requests fit together; use it
   where it is offered. vLLM shares one cache across requests already.
+- **The model and the other GPU work take turns.** Whisper, the av1gpu image
+  encoder (`convert-images`, `convert-comics`), NVENC and the upscaler
+  (`convert-video`), paddle OCR of picture subtitles and book narration
+  (`read-library`) each take the card in turn with the model
+  ([`gpu`](../medialib/lib/gpu.py)), across every medialib command running
+  on the machine. Work that fits in what the model leaves free runs beside it
+  without unloading it, as does everything where `llmVramGB` says both fit.
 - **Another medialib command's model is left alone.** A command that wants the
-  GPU for whisper waits until every other medialib command that has asked the
-  model there has ended, however long that takes, and says which it waits for.
-  Two commands that both want whisper do not wait for each other that way:
-  their whisper runs take turns, and the model is loaded again after them.
-- **Whisper unloads the agent's model.** Whisper and the model take
-  turns on the GPU ([`gpu`](../medialib/lib/gpu.py)), and for whisper's turn
-  the model goes even if the agent loaded it: a switcher in
+  GPU for such work waits until every other medialib command that has asked
+  the model there has ended, however long that takes, and says which it waits
+  for. Two commands that both want the GPU for work do not wait for each other
+  that way: their work takes turns, and the model is loaded again after it.
+- **GPU work unloads the agent's model.** For the turn of work that does not
+  fit beside it, the model goes even if the agent loaded it: a switcher in
   llama-swap's manner (`/health` naming the `current` model, and
   `POST /unload`) or Ollama is asked to unload it, and loads it again for the
-  next request. A request the agent has running is never cut off: whisper
+  next request. A request the agent has running is never cut off: the work
   waits for it, up to ten minutes, and then makes do with the memory left. A
   server that cannot unload - vLLM, llama.cpp - is stopped if a medialib run
   started it, and started again when next asked for; one you started yourself
-  is left, and whisper gets less of the card. An agent that asks while whisper
-  is transcribing makes the server load the model beside it, and one of the
-  two may run out of memory.
+  is left, and the work gets less of the card. An agent that asks while the
+  work runs makes the server load the model beside it, and one of the two may
+  run out of memory.
 - **The model goes when the run ends**, if the run's requests are what loaded
   it and no other medialib run is using it. One that was loaded before the
   run's first request stays. Servers the run started are stopped. This also

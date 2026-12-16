@@ -27,14 +27,20 @@ pytestmark = pytest.mark.stubbed
 # nothing worth taking and the plain convert path is the one exercised.
 _IDENTIFY_FLAT = 'echo "1000 1500"'
 
-# Write the output - the last argument, minus a trailing ">" and a leading
-# "miff:" for the in-memory trim target - starting with a line naming the page it
-# came from, then padded past the 10k below which a page reads as an empty page.
-# The page arrives after the coder that reads it, "jpeg:", which is taken off.
+# Write the output - the last argument, minus a trailing ">" - starting with a
+# line naming the page it came from, then padded past the 10k below which a
+# page reads as an empty page. The page arrives after the coder that reads it,
+# "jpeg:", which is taken off. Asked to measure the trim ("info:"), it answers
+# the whole page with white corners: nothing worth taking. The speck mask
+# ("pgm:-") it cannot make.
 _CONVERT_STAMPING = '''
+[[ "${!#}" == "pgm:-" ]] && exit 1
+for a in "$@"; do [[ "$a" == "info:" ]] && {
+    echo "1000x1500+0+0"
+    printf "srgb(255,255,255) 100\\n%.0s" 1 2 3 4; exit 0; }; done
 src=""
 for a in "$@"; do [[ -f "${a#*:}" ]] && { src="${a#*:}"; break; }; done
-out="${!#}"; out="${out%\\>}"; out="${out#miff:}"
+out="${!#}"; out="${out%\\>}"
 { printf "AVIF from %s\\n" "${src##*/}"; head -c 12288 /dev/zero | tr "\\0" "a"; } > "$out"
 exit 0
 '''
@@ -298,39 +304,31 @@ class TestThePageStatistics:
       *-empty.jpg   converts to a 1k page    -> converted, then dropped here
     """
 
-    # The page's original size is always 1000x1500; what its TRIM came out as
-    # depends on the page name, which the convert stub stamps into the in-memory
-    # trim file so this one can look it up. Against convert-images' thresholds
-    # (1% minimum, 20% maximum, 99% blank) 960x1460 is a margin worth taking and
-    # 5x5 is a blank page.
-    _IDENTIFY = '''
-target="${!#}"; target="${target#miff:}"
-name="${target##*/}"
-if [[ "$name" == trimmed_* ]]; then
-    name="$(head -1 "$target" 2>/dev/null)"
-else
-    echo "1000 1500"; exit 0
-fi
-case "$name" in
-    *-trim.jpg)  echo "960 1460" ;;
-    *-blank.jpg) echo "5 5" ;;
-    *)           echo "1000 1500" ;;
-esac
-'''
+    # The page's original size is always 1000x1500.
+    _IDENTIFY = 'echo "1000 1500"'
 
-    # Three jobs in one, as ImageMagick's own is: asked for "info:" it samples the
-    # four corners' colour and lightness - a white margin, so a trimmable page
-    # really is trimmed - and otherwise it writes the output stamped with the
-    # page it came from. A *-empty.jpg is written far below the minimum page
-    # size, which is how an empty page comes out.
+    # Three jobs in one, as ImageMagick's own is: asked for "info:" it answers
+    # the trim's box, which depends on the page's name, and the four corners'
+    # colour and lightness - a white margin, so a trimmable page really is
+    # trimmed. Against convert-images' thresholds (1% minimum, 20% maximum,
+    # 99% blank) 960x1460 is a margin worth taking and 5x5 is a blank page.
+    # The speck mask ("pgm:-") it cannot make, which keeps the plain box.
+    # Otherwise it writes the output stamped with the page it came from. A
+    # *-empty.jpg is written far below the minimum page size, which is how an
+    # empty page comes out.
     _CONVERT = '''
-for a in "$@"; do [[ "$a" == "info:" ]] && {
-    printf "srgb(255,255,255) 100\\n%.0s" 1 2 3 4; exit 0; }; done
 src=""
 for a in "$@"; do p="${a#*:}"; [[ -f "$p" ]] && { src="$p"; break; }; done
-out="${!#}"; out="${out%\\>}"; out="${out#miff:}"
 name="${src##*/}"
-[[ "$name" == trimmed_* ]] && name="$(head -1 "$src")"
+[[ "${!#}" == "pgm:-" ]] && exit 1
+for a in "$@"; do [[ "$a" == "info:" ]] && {
+    case "$name" in
+        *-trim.jpg)  echo "960x1460+20+20" ;;
+        *-blank.jpg) echo "5x5+0+0" ;;
+        *)           echo "1000x1500+0+0" ;;
+    esac
+    printf "srgb(255,255,255) 100\\n%.0s" 1 2 3 4; exit 0; }; done
+out="${!#}"; out="${out%\\>}"
 size=12288
 [[ "$name" == *-empty.jpg ]] && size=1024
 { printf "%s\\n" "$name"; head -c "$size" /dev/zero | tr "\\0" a; } > "$out"
@@ -865,34 +863,40 @@ class TestComicsThatArriveAsPdfs:
         assert blackbox.tree_of(comics.inputs) == before
 
 
-# The identify stand-in's one trick: the trim's target of a page it calls
-# "blank" measures 0x0, which is what makes the trim's verdict "blank" and
-# the page a drop. Every other question gets the flat answer.
-_IDENTIFY_WITH_BLANKS = '''
-arg=""
-for a in "$@"; do case "$a" in miff:*) arg="${a#miff:}";; esac; done
-if [[ -n "$arg" && -f "$arg" ]] && head -1 -- "$arg" | grep -q "from blank"; then
-    echo "0 0"
-else
-    echo "1000 1500"
-fi
+# The convert stand-in's answer to the trim's measurement ("info:"): a page
+# whose content says "blank" measures 0x0, which is what makes the trim's
+# verdict "blank" and the page a drop; every other page is the whole page,
+# with white corners. The speck mask ("pgm:-") it cannot make, which keeps
+# the plain box.
+_MEASURE_WITH_BLANKS = '''
+[[ "${!#}" == "pgm:-" ]] && exit 1
+for a in "$@"; do [[ "$a" == "info:" ]] && {
+    src=""
+    for b in "$@"; do [[ -f "${b#*:}" ]] && { src="${b#*:}"; break; }; done
+    if grep -q "blank" -- "$src"; then echo "0x0+0+0"
+    else echo "1000x1500+0+0"; fi
+    printf "srgb(255,255,255) 100\\n%.0s" 1 2 3 4; exit 0; }; done
 '''
 
 
 def _CONVERT_CALLS(log_file: str) -> str:
     """The convert stand-in, with every call it gets recorded, argument by
-    argument, ahead of what it does: which calls carry the -trim is what -k
-    is asserted by."""
-    return "printf '%s\\n' \"$*\" >> " + log_file + "\n" + _CONVERT_STAMPING
+    argument, ahead of what it does: which calls measure a trim (%@) is
+    what -k is asserted by. Each call is one write: pages are converted at
+    once, and the arguments and the line's end written apart could have
+    another call's in between."""
+    return ("line=$(printf '%s ' \"$@\" | tr '\\n' ' ')\n"
+            "printf '%s\\n' \"$line\" >> " + log_file + "\n"
+            + _MEASURE_WITH_BLANKS + _CONVERT_STAMPING)
 
 
 # The convert stand-in that pads every page it writes past the 10k below which
 # a page reads as an empty one - except one, which it writes at that size: the
 # page a run drops on its way into the book, whether or not it trims.
-_CONVERT_SMALL_PAGE = '''
+_CONVERT_SMALL_PAGE = _MEASURE_WITH_BLANKS + '''
 src=""
 for a in "$@"; do [[ -f "${a#*:}" ]] && { src="${a#*:}"; break; }; done
-out="${!#}"; out="${out%\\>}"; out="${out#miff:}"
+out="${!#}"; out="${out%\\>}"
 pad=12288
 if [[ "$src" == *02.jpg ]]; then pad=4096; fi
 { printf "AVIF from %s\\n" "${src##*/}"; head -c $pad /dev/zero | tr "\\0" "a"; } > "$out"
@@ -908,7 +912,7 @@ class TestKeepPages:
     @pytest.fixture
     def run(self, comics, tmp_path):
         calls = tmp_path / "convert-calls"
-        comics.with_tool("identify", _IDENTIFY_WITH_BLANKS)
+        comics.with_tool("identify", _IDENTIFY_FLAT)
         comics.with_tool("convert", _CONVERT_CALLS(str(calls)))
         comics.with_tool("fdupes", "exit 0")
         _cbz(comics.inputs, "Alpha.cbz",
@@ -934,7 +938,7 @@ class TestKeepPages:
 
     @classmethod
     def _trims(cls, run) -> list[list[str]]:
-        return [argv for argv in cls._argvs(run) if "-trim" in argv]
+        return [argv for argv in cls._argvs(run) if "%@" in argv]
 
     @staticmethod
     def _pages(run) -> list[str]:
@@ -968,7 +972,7 @@ class TestKeepPages:
         the encode of any other page, -m and all."""
         run.ingest("-k", "pages")
         encodes = [argv for argv in self._argvs(run)
-                   if "-resize" in argv and "-trim" not in argv]
+                   if "-resize" in argv and "-fuzz" not in argv]
         assert encodes, self._argvs(run)
         for argv in encodes:
             assert argv[argv.index("-resize") + 1] == "10000x2960>", argv
@@ -1005,7 +1009,7 @@ class TestKeepPages:
         """The same book, with one page the encoder writes at the size an empty
         page reads as: what the part is is what a run does with that page on
         its way into the book."""
-        comics.with_tool("identify", _IDENTIFY_WITH_BLANKS)
+        comics.with_tool("identify", _IDENTIFY_FLAT)
         comics.with_tool("convert", _CONVERT_SMALL_PAGE)
         comics.with_tool("fdupes", "exit 0")
         _cbz(comics.inputs, "Alpha.cbz",
@@ -1078,12 +1082,9 @@ class TestTheGpuLaneSaysEachPage_s_road:
     named by the book it is in, the card's ask said from the calibration, and
     a run without the card without either."""
 
-    # The card, stood in for: its --help names the options that make the trim
-    # the card's, and its batch writes every page it is listed, past the size
-    # under which a page reads as empty.
+    # The card, stood in for: its batch writes every page it is listed, past
+    # the size under which a page reads as empty.
     _AV1GPU = '''
-    [ "$1" = --help ] && { echo "  --max-input-mp MP";
-                           echo "  --trim-lightness L"; exit 0; }
     while [ $# -gt 0 ]; do
         case "$1" in --batch) list=$2 ;; --outdir) out=$2 ;; esac; shift
     done

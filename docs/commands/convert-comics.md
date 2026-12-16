@@ -19,7 +19,7 @@ With no options, a run:
 
 - writes pages as **AVIF** at quality 45, speed 4, colour at full resolution (4:4:4) (`-Q`, `-s`, `-u`)
 - **scales pages taller than 2960 px down** to that height (`-m`)
-- **trims light, plain margins off every page**, treating colours within 10% of the edge as margin (`-f`; the trim is what `-k` keeps in)
+- **trims light, plain margins off every page**, treating colours within 10% of the edge as margin (`-f`; the trim is what `-k` keeps in); dust specks in the margin are left out, so a speck does not hold the trim out on its side
 - **drops blank pages** (what the trim ends with deciding, so `-k` keeps them in with it); when a vision model is configured, small pages under 40 KiB are judged by the model instead of the 10 KiB size-only rule ([below](#empty-page-check))
 - **repackages a book of mostly starved pages** instead of re-encoding it ([below](#starved-scans))
 - inspects every PDF and skips one that is not a scanned comic ([below](#pdfs))
@@ -49,8 +49,8 @@ encoded on the NVIDIA card and the CPU at once**, both kept busy:
 
 - The card takes JPEG, PNG and WebP pages of up to 100 megapixels that have
   no transparency and, for a PNG or WebP, are stored upright, and it does their
-  trim and their shrink to `-m` itself, after its own decode (av1gpu 0.7.0 or
-  newer). A trimmed page's margin is the page's own rather than a flat border.
+  trim, specks left out, and their shrink to `-m` itself, after its own
+  decode. A trimmed page's margin is the page's own rather than a flat border.
 - The CPU takes everything else - other formats, pages with transparency,
   pages the card did not write.
 - `-Q` means what it means on the CPU: the card is asked for the quality whose
@@ -58,6 +58,19 @@ encoded on the NVIDIA card and the CPU at once**, both kept busy:
   `turbo` preset.
 
 With no card every page is encoded on the CPU.
+
+When the language model runs on the same card (`-A`, and the empty-page
+check), the model and the encoder take the card in turns over many books
+rather than per book: the model's questions wait until the card has run out
+of pages, and once it has the card it keeps it while more books are unpacked
+and reviewed - as many as RAM holds, keeping the same reserve free as the
+encoding does. Their pages are then encoded together. On a machine with RAM
+to spare the model is loaded about twice for a whole run instead of twice per
+book; with less, twice per batch that fits. The books are measured for the
+crop review on the card before the model takes it; one that comes while the
+model has the card is measured on the CPU.
+Where the model runs on another machine, or `llmVramGB` says it fits on the
+card beside the encoder (about 6 GB), no turns are taken: both work at once.
 
 ## PDFs
 
@@ -135,14 +148,16 @@ candidate pages (up to 40 KiB):
 ## Crop review
 
 Each page's margins are trimmed on its own, so a page can come out cropped
-differently from the rest of its book: a dust speck in the margin stops the trim
-on that side, leaving a wide margin there and a narrow one opposite; a page whose
-art runs off one edge keeps the paper on the other three; and a page holding one
-small picture is kept whole.
+differently from the rest of its book: a mark in the margin too big to be a
+speck (a hair, a scanner's edge) stops the trim on that side, leaving a wide
+margin there and a narrow one opposite; a page whose art runs off one edge keeps
+the paper on the other three; and a page holding one small picture is kept
+whole.
 
 Under `-A`, when a vision model is configured and `comicCropReviewLlm` is on
 (the `comic-crop-review` task in [language models](../models.md), needing
-`vision` and leaning `light`), every book is measured before it is encoded:
+`vision` and leaning `light`), every book is measured before it is encoded -
+on the card where there is one, which measures a book's pages in seconds:
 
 - The size most pages come out at is taken as the book's frame, separately for
   single pages and spreads. Only the pages whose crop is off it by more than the

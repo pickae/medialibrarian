@@ -237,6 +237,24 @@ def _run(argv: list, timeout: float | None = None) -> tuple[int, str, str]:
             done.stderr.decode("utf-8", "replace"))
 
 
+# What an engine build and a test frame take of the card, in MiB: TensorRT's
+# workspace while it builds.
+BUILD_MIB = 4096
+
+
+def _run_on_card(argv: list, timeout: float | None = None) -> tuple[int, str, str]:
+    """:func:`_run` in the card's turn for the upscaler
+    (:mod:`medialib.lib.gpu`)."""
+    from medialib.lib import gpu as turns
+    from medialib.lib import modelserver
+    from medialib.lib.runlog import log
+    try:
+        with modelserver.card_turn(turns.UPSCALE, BUILD_MIB, log):
+            return _run(argv, timeout)
+    except turns.TurnAborted:
+        return 130, "", "stopped while waiting for the GPU"
+
+
 def _tensorrt_version(stack: Stack) -> str:
     status, out, _err = _run([stack.python, "-c",
                               "import tensorrt; print(tensorrt.__version__)"])
@@ -246,8 +264,9 @@ def _tensorrt_version(stack: Stack) -> str:
 def _build(stack: Stack, width: int, height: int, target: str) -> str:
     """Build that engine; "" on success, else what went wrong."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    status, _out, err = _run([stack.python, "-c", _BUILD_ENGINE, stack.model,
-                              target, str(width), str(height)])
+    status, _out, err = _run_on_card([stack.python, "-c", _BUILD_ENGINE,
+                                      stack.model, target, str(width),
+                                      str(height)])
     if status != 0 or not os.path.isfile(target):
         return (err.strip().splitlines() or ["exit status %d" % status])[-1]
     return ""
@@ -277,8 +296,8 @@ def settle(gpu: str) -> tuple[Stack | None, str]:
         problem = _build(stack, _PROBE_SIZE, _PROBE_SIZE, engine)
         if problem:
             return None, "TensorRT could not build an engine: " + problem
-    status, out, err = _run([stack.python, "-c", _PROBE, stack.plugin, engine,
-                             str(_PROBE_SIZE)], timeout=300)
+    status, out, err = _run_on_card([stack.python, "-c", _PROBE, stack.plugin,
+                                     engine, str(_PROBE_SIZE)], timeout=300)
     try:
         answer = json.loads(out.strip().splitlines()[-1]) if status == 0 else {}
     except (ValueError, IndexError):

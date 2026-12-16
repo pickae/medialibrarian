@@ -38,6 +38,7 @@ from medialib.lib import (
     adequacy,
     av1gpu,
     clioptions,
+    comiccrop,
     encodercalibration,
     enums,
     errorlog,
@@ -220,9 +221,6 @@ def _default_jobs(state, work, core_jobs: int, threads: float) -> int:
 # CPU, and with what call - and encodes none of them.
 LANE_VARIABLE = "imageGpuLane"
 LANE_MANIFEST = "manifest"
-# Set beside it when the lane's av1gpu decides a -c trim itself (av1gpu.trims):
-# a page the card takes is then listed without being decoded here at all.
-LANE_TRIM_VARIABLE = "imageGpuTrim"
 # Set by a run that decided some pages' -c crop itself (convert-comics' crop
 # review): a JSON file of {page: [width, height, left, top]}, the page named
 # as it is under <inputDir>, lower-cased. Such a page is cut to that box
@@ -535,16 +533,22 @@ def gpu_trim_arguments(fuzz: str) -> list[str]:
             "--trim-margin", "%d%%" % MIN_TRIM_PERCENT,
             "--trim-limits", "%d%%,%d%%" % (MIN_TRIM_PERCENT, MAX_TRIM_PERCENT),
             "--trim-lightness", str(LIGHTNESS_THRESHOLD),
-            "--skip-blank", str(BLANK_TRIM_PERCENT)]
+            "--skip-blank", str(BLANK_TRIM_PERCENT),
+            "--trim-specks", str(comiccrop.MASK_SCALE)]
 
 
-def box_and_corners(source: str, fuzz: str):
-    """``(box, corners)``: the trim's box as :func:`_parse_box` reads it
-    and the corners as :func:`_parse_corners` does, from one decode - the
-    box measured on the page as stored, the corners after an sRGB conversion,
-    so that a CMYK or greyscale page is measured in the channels the
-    lightness is defined on. Either is None when it cannot be read, a page of
-    several frames included."""
+def box_and_corners(source: str, fuzz: str, width: int, height: int):
+    """``(box, corners)`` of a <width> x <height> page: the trim's box as
+    :func:`_parse_box` reads it and the corners as :func:`_parse_corners`
+    does, from one decode - the box measured on the page as stored, the
+    corners after an sRGB conversion, so that a CMYK or greyscale page is
+    measured in the channels the lightness is defined on. Either is None when
+    it cannot be read, a page of several frames included.
+
+    Where the corners are paper, the box leaves out the dust specks in the
+    margin that would hold the trim out (:func:`comiccrop.speck_free`, a
+    second decode), as the card's ``--trim-specks`` does: a page of nothing
+    but specks is then blank."""
     answer = subprocess.run(
         imagemagick.convert_argv(
             [imagecodecs.coder_prefixed(source), "-fuzz", fuzz,
@@ -556,7 +560,17 @@ def box_and_corners(source: str, fuzz: str):
     lines = answer.stdout.decode("utf-8", "replace").strip().split("\n")
     if len(lines) != 1 + len(_CORNERS):
         return None, None
-    return _parse_box(lines[0]), _parse_corners("\n".join(lines[1:]))
+    box = _parse_box(lines[0])
+    corners = _parse_corners("\n".join(lines[1:]))
+    if (box is None or corners is None or corners[1] < LIGHTNESS_THRESHOLD
+            or 0 in box[:2]):
+        return box, corners
+    cut_w, cut_h, left, top = box
+    kept = comiccrop.speck_free(source, corners[0], fuzz, width, height,
+                                (left, top, left + cut_w, top + cut_h))
+    if kept is None:
+        return (0, 0, 0, 0), corners
+    return (kept[2] - kept[0], kept[3] - kept[1], kept[0], kept[1]), corners
 
 
 def cpu_trim(entry: dict):
@@ -567,7 +581,8 @@ def cpu_trim(entry: dict):
     reached on - which the lane's run says under -v, by the book the page is
     in."""
     width, height = entry["size"]
-    box, corners = box_and_corners(entry["input"], entry["fuzz"])
+    box, corners = box_and_corners(entry["input"], entry["fuzz"], width,
+                                   height)
     cut = box[:2] if box else None
     verdict, colour, border, lightness = trim_verdict(
         width, height, cut, lambda: corners)
@@ -784,40 +799,24 @@ class Run:
             self._crop_for_lane(relative, out, width, height, probe)
             return
 
-        trimmed = os.path.join(self.counter_dir, "trimmed_%d.miff" % os.getpid())
-        self._convert([source, "-fuzz", self.options["fuzzCommand"], "-trim",
-                       "miff:" + trimmed])
-        cut = _parse_size(self._identify(["-format", "%w %h",
-                                          "miff:" + trimmed]))
-        try:
-            verdict, colour, border, lightness = trim_verdict(
-                width, height, cut, lambda: self._identify_corner(source))
-            note = _trim_note(width, height, cut, verdict, colour, border,
-                              lightness)
-            if verdict == "blank":
-                self.record("blank", "SKIP (blank)", relative,
-                            stream=sys.stderr)
-                runlog.detail("%s: %s" % (relative, note))
-                return
-            if verdict == "trimmed":
-                self._encode(self._encode_arguments(
-                    "miff:" + trimmed, out,
-                    ["-bordercolor", colour, "-border", str(border)]),
-                    relative, out, "trimmed", "TRIM", pixels)
-                runlog.detail("%s: %s" % (relative, note))
-                return
-            if self.options.get("gpuLane") \
-                    and self._to_lane(relative, out) is None:
-                runlog.detail("%s: %s" % (relative, note))
-                return
+        box, corners = self._box_and_corners(relative, width, height)
+        cut = box[:2] if box else None
+        verdict, colour, border, lightness = trim_verdict(
+            width, height, cut, lambda: corners)
+        note = _trim_note(width, height, cut, verdict, colour, border,
+                          lightness)
+        if verdict == "blank":
+            self.record("blank", "SKIP (blank)", relative, stream=sys.stderr)
+        elif verdict == "trimmed":
+            assert box is not None
+            self._encode(self._encode_arguments(source, out, [
+                "-crop", "%dx%d+%d+%d" % box, "+repage",
+                "-bordercolor", colour, "-border", str(border)]),
+                relative, out, "trimmed", "TRIM", pixels)
+        else:
             self._encode(self._encode_arguments(source, out), relative, out,
                          pixels=pixels)
-            runlog.detail("%s: %s" % (relative, note))
-        finally:
-            try:
-                os.remove(trimmed)
-            except OSError:
-                pass
+        runlog.detail("%s: %s" % (relative, note))
 
     def _decided_crop(self, relative: str, out: str, pixels: int,
                       box: tuple, probe: str = "") -> None:
@@ -844,62 +843,44 @@ class Run:
                        height: int, probe: str = "") -> None:
         """The -c path under a GPU lane: each page sorted, none encoded here.
 
-        The trim is measured as a box rather than written out, and a page it
-        cuts that the card can take is given to the card whole, with the box
-        as its crop: av1gpu cuts it after its own decode, so the page is
-        decoded once and nothing lossy is written in between. One thing
+        A page the card can take is listed whole, and the card decides its
+        trim - specks left out - after its own decode, so the page is never
+        decoded here and nothing lossy is written in between. One thing
         differs from the CPU's trim: the margin given back is the page's own
         rather than a border of the corner's colour.
 
-        What the card cannot take - see :meth:`_to_lane` - is listed for the
-        lane's CPU encoders, with the call that trims and encodes it.
-
-        The box and the corners come out of one call, which decodes the page
-        once: nearly every scanned page has a margin, so the corners were
-        nearly always asked for, and a call of their own decoded it again.
+        What the card cannot take - see :meth:`_to_lane` - is measured here
+        and listed for the lane's CPU encoders, with the call that trims and
+        encodes it.
         """
         pixels = width * height
-        if self.options.get("gpuTrim") and self._to_lane(
-                relative, out, category="converted", label="CONV (GPU, -c)",
-                probe=probe, size=(width, height)) is None:
+        reason = self._to_lane(
+            relative, out, category="converted", label="CONV (GPU, -c)",
+            probe=probe, size=(width, height))
+        if reason is None:
             return
-        box, corners = self._box_and_corners(relative)
+        box, corners = self._box_and_corners(relative, width, height)
         cut = box[:2] if box else None
         verdict, colour, border, lightness = trim_verdict(
             width, height, cut, lambda: corners)
         note = _trim_note(width, height, cut, verdict, colour, border,
                           lightness)
+        runlog.detail("%s: %s" % (relative, note))
         if verdict == "blank":
             self.record("blank", "SKIP (blank)", relative, stream=sys.stderr)
-            runlog.detail("%s: %s" % (relative, note))
             # The page is done without an encode: the lane must learn it is
             # done at all - and what it was found blank on, for -v.
             self._list({"output": os.path.abspath(out), "page": relative,
                         "blank": True, "note": note})
-            return
-        if verdict == "converted":
-            reason = self._to_lane(relative, out, probe=probe, note=note)
-            if reason:
-                self._cpu_to_lane(relative, out, (), "converted", "CONV",
-                                  pixels, why=reason, note=note)
-            runlog.detail("%s: %s" % (relative, note))
-            return
-        assert box is not None
-        cut_w, cut_h, left, top = box
-        left, top = max(0, left - border), max(0, top - border)
-        right = min(width, box[2] + cut_w + border)
-        bottom = min(height, box[3] + cut_h + border)
-        reason = self._to_lane(
-            relative, out, (right - left, bottom - top, left, top),
-            "trimmed", "TRIM (GPU)", probe, note=note)
-        if not reason:
-            runlog.detail("%s: %s" % (relative, note))
-            return
-        trim = ["-crop", "%dx%d+%d+%d" % box, "+repage",
-                "-bordercolor", colour, "-border", str(border)]
-        self._cpu_to_lane(relative, out, trim, "trimmed", "TRIM", pixels,
-                          why=reason, note=note)
-        runlog.detail("%s: %s" % (relative, note))
+        elif verdict == "converted":
+            self._cpu_to_lane(relative, out, (), "converted", "CONV",
+                              pixels, why=reason, note=note)
+        else:
+            assert box is not None
+            self._cpu_to_lane(relative, out, [
+                "-crop", "%dx%d+%d+%d" % box, "+repage",
+                "-bordercolor", colour, "-border", str(border)],
+                "trimmed", "TRIM", pixels, why=reason, note=note)
 
     def _cpu_to_lane(self, relative: str, out: str, extra, category: str,
                      label: str, pixels: int, why: str = "",
@@ -924,26 +905,10 @@ class Run:
                 open(os.path.join(lane, LANE_MANIFEST), "a") as manifest:
             manifest.write(json.dumps(entry) + "\n")
 
-    def _box_and_corners(self, source: str):
+    def _box_and_corners(self, source: str, width: int, height: int):
         """:func:`box_and_corners` at this run's -fuzz."""
-        return box_and_corners(source, self.options["fuzzCommand"])
-
-    def _identify_corner(self, source: str):
-        """The margin's colour and lightness, from the page's four corner pixels
-        in one call - what decides whether a margin is light enough to be a
-        margin.
-
-        Decoding the page is the cost; reading four pixels of it rather than one
-        adds nothing measurable. sRGB first, so that a CMYK or greyscale page is
-        measured in the channels the lightness is defined on."""
-        answer = subprocess.run(
-            imagemagick.convert_argv(
-                [imagecodecs.coder_prefixed(source), "-colorspace", "sRGB",
-                 "-format", _CORNER_FORMAT, "info:"]),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if answer.returncode != 0:
-            return None
-        return _parse_corners(answer.stdout.decode("utf-8", "replace"))
+        return box_and_corners(source, self.options["fuzzCommand"], width,
+                               height)
 
     def starved(self, relative: str) -> bool:
         """Whether this image is already too small to be worth re-encoding.
@@ -1073,7 +1038,7 @@ class Run:
         encoder takes while the card has more than it can start on.
 
         With <size>, the page's ``(width, height)``, the card decides its -c
-        trim (:data:`LANE_TRIM_VARIABLE`): the line says so, with the -fuzz,
+        trim: the line says so, with the -fuzz,
         and its ImageMagick call is the untrimmed one, which
         :func:`cpu_trim` completes should the CPU take the page.
         """
@@ -1535,9 +1500,8 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
     if image_format == CHROMA_FORMAT and not reverse and options["maxHeight"]:
         if lane:
             options["gpuLane"] = lane
-            options["gpuTrim"] = bool(os.environ.get(LANE_TRIM_VARIABLE))
         elif not crop:
-            encoder = av1gpu.binary(log)
+            encoder = av1gpu.binary()
     options["gpuEncoder"] = encoder
     # -Q and -s mean what they mean on the CPU; what av1gpu has to be asked
     # for to give the same was measured, not assumed.

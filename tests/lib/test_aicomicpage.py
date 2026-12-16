@@ -557,6 +557,33 @@ class TestConvertComicsIntegration:
             "notes.txt",
         ]
 
+    def test_the_model_is_asked_in_its_turn_and_only_with_a_candidate(
+            self, tmp_path):
+        """The turn is the model's with the lane's card: a book with no small
+        page never waits for it."""
+        book = tmp_path / "book"
+        book.mkdir()
+        (book / "01_big.avif").write_bytes(b"a" * cc.AI_CANDIDATE_PAGE_SIZE)
+        events: list[str] = []
+
+        @contextlib.contextmanager
+        def turn():
+            events.append("in")
+            yield
+            events.append("out")
+
+        def check(path, *, book_name="", page_name="", meter_file=""):
+            events.append(page_name)
+            return False
+
+        cc.drop_empty_pages(str(book), "Comic.cbz", check_blank=check,
+                            turn=turn)
+        assert events == []
+        (book / "02_small.avif").write_bytes(b"b" * 50)
+        cc.drop_empty_pages(str(book), "Comic.cbz", check_blank=check,
+                            turn=turn)
+        assert events == ["in", "02_small.avif", "out"]
+
     def test_none_verdict_preserves_10kib_status_quo(self, tmp_path):
         book = tmp_path / "book"
         book.mkdir()
