@@ -105,8 +105,8 @@ from medialib.lib import (
     tooldeps,
     workerpool,
 )
+from medialib.lib.pageorder import page_key
 from medialib.lib.runlog import log
-from medialib.lib.versionsort import version_key
 
 # The uses of a model a comic may make, whose servers the run holds for its
 # workers.
@@ -1188,7 +1188,7 @@ def _input_chapters(book_dir: str, source: dict) -> list:
         return []
     return comicchapters.input_chapters(
         source, sorted((entry.path for entry in os.scandir(book_dir)
-                        if entry.is_file()), key=version_key))
+                        if entry.is_file()), key=page_key))
 
 
 def _number_pages(book_dir: str) -> None:
@@ -1198,8 +1198,8 @@ def _number_pages(book_dir: str) -> None:
     the book is packaged."""
     numbering.number_files_in_folder(
         book_dir,
-        sorted((entry.path for entry in os.scandir(book_dir)
-                if entry.is_file()), key=version_key), announce=False)
+        [entry.path for entry in os.scandir(book_dir) if entry.is_file()],
+        announce=False, key=page_key)
 
 
 class _Reader:

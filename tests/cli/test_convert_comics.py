@@ -995,3 +995,18 @@ class TestABookMissingPagesIsNotPackaged:
         assert state.counters.read("pagesEmpty") == 1
         assert ("Book.cbz: 02.avif - dropped empty - its encode is 100 B, "
                 "under 10.2 kB") in capfd.readouterr().err
+
+
+class TestThePagesAreNumberedInReadingOrder:
+    def test_covers_named_unlike_the_scans_stay_at_the_ends(self, tmp_path):
+        """The front cover's name goes on with a space where the scans' goes
+        on with a letter, and the back cover's has a letter too many."""
+        names = ["Ember Coast - Salt 001.avif",
+                 "Ember Coast - SaltScan-0001.avif",
+                 "Ember Coast - SaltScan-0002.avif",
+                 "Ember Coaste - Salt 003.avif"]
+        for name in names:
+            (tmp_path / name).write_text(name)
+        cc._number_pages(str(tmp_path))
+        assert [(tmp_path / ("%d.avif" % at)).read_text()
+                for at in range(1, 5)] == names

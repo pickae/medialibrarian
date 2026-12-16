@@ -37,7 +37,7 @@ With no options, a run:
    book with a member that asks to write outside its own folder — spelled
    `/etc/…` or `../…`, or a link pointing out of the tree — is not unpacked at
    all.
-2. The pages are converted to AVIF, trimmed on the sides, skipped if empty, and numbered `01`, `02`, … in their reading order (`-k` keeps the trim and the skipping in, so a kept page is the page it came in as).
+2. The pages are converted to AVIF, trimmed on the sides, skipped if empty, and numbered `01`, `02`, … in their reading order - the natural order of their names, as comic readers sort them: `9` before `10`, upper and lower case alike, and a space before any letter (`-k` keeps the trim and the skipping in, so a kept page is the page it came in as).
 3. The finished folder of pages is zipped back into one **stored** (level 0 —
    AVIF does not compress further) `.cbz` in its mirrored parent folder.
 

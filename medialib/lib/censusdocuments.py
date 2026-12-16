@@ -20,7 +20,7 @@ from medialib.lib import census, imagemagick, safety
 from medialib.lib.booktext import book_text_counts, book_to_text
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.formatting import awk_number
-from medialib.lib.versionsort import version_sorted
+from medialib.lib.pageorder import page_key
 
 __all__ = [
     "census_book_row",
@@ -256,13 +256,13 @@ def census_comic_archive_row(file, extension, log=None):
     page_extensions = _extensions("censusPageExtensions", _PAGE_EXTENSIONS)
     pages = 0
     first_page = ""
-    # The image members, in the order the pages would be numbered in: sort -V is
-    # the natural sort the pages are numbered with, so "9" precedes "10".
+    # The image members, in the order the pages would be numbered in, so "9"
+    # precedes "10".
     text = listing.decode("utf-8", "replace")
     names = text.split("\n")
     if names and names[-1] == "":
         names.pop()
-    for member in version_sorted(names):
+    for member in sorted(names, key=page_key):
         if not member:
             continue
         member_extension = member.rpartition("/")[2]
