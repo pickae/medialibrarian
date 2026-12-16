@@ -74,7 +74,7 @@ from medialib.lib import gpu, runcontext, settings
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
            "held_for_run", "OWNER_VARIABLE", "on_this_machine", "kind",
            "holding", "unload", "clear_card", "whispers_turn", "was_evicted",
-           "note_asked", "finish_run"]
+           "note_asked", "finish_run", "fits_beside"]
 
 # The process that holds the run's servers (:func:`held_for_run`), by its pid,
 # handed to the workers and the commands it starts.
@@ -711,6 +711,19 @@ def _await_memory(seconds: float = 15.0) -> None:
 
 # The runs that want the card for whisper, by thread.
 _WANTING = "wanting."
+
+
+def fits_beside(urls: Iterable[str], need_mib: int | None) -> bool:
+    """Whether a job taking ``need_mib`` runs beside the models at ``urls``
+    without the two taking turns: none of them is on this machine's card, or
+    the settings say the model (:func:`gpu.model_mib`) and the job fit on it
+    together. Said ahead of a run, so free memory - which depends on whether
+    the model happens to be loaded - is not asked."""
+    if not any(on_this_machine(url) for url in urls):
+        return True
+    model, card = gpu.model_mib(), gpu.card_mib()
+    return (model is not None and card is not None and need_mib is not None
+            and model + need_mib + gpu.DESKTOP_MIB <= card)
 
 
 def _both_fit(need_mib: int | None) -> bool:

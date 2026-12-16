@@ -11,7 +11,7 @@ in a mirrored output folder.
 | **Writes** | one transcript per input under `<outputDir>`: the same sub-folder structure, a new extension |
 | **Input** | never modified |
 | **With `-l`** | an Opus, FLAC, `.m4a` or `.m4b` input also gets a copy under `<outputDir>` (same path and name) carrying its transcript as lyrics |
-| **Reruns** | a transcript already present in the output is left in place, so only what is new is done |
+| **Reruns** | a transcript already present in the output is left in place, so only what is new is done; one still [waiting for its speakers' names](#transcripts-waiting-for-names) gets them without being transcribed again |
 | **Failures** | a file whisper wrote no transcript for (it exits 0 even when the GPU runs out of memory) is reported `failed` and leaves nothing behind; the run carries on, then exits 1, and a rerun tries that file again |
 | **Network** | none, beyond whisper fetching a model the first time it is used - and, with `-d -A`, the model naming the speakers |
 
@@ -65,9 +65,40 @@ person — has no names on its lines: they would say nothing.
 | --- | --- |
 | **Needs** | the `huggingFaceToken` setting ([requirements](../requirements.md#telling-speakers-apart)); without it `-d` is refused before anything is made |
 | **Formats** | every one: in `txt` the line, in `srt`/`vtt` the cue, in `tsv` the text column starts with the name; with `-l` the embedded lyrics carry the names too |
-| **GPU** | used when whisper can run on it, each run holding at least about 3.5 GB of the card; a run that fails there is tried again on the CPU |
+| **GPU** | used when whisper can run on it, each run holding at least about 3.5 GB of the card; a run that fails there is tried again on the CPU. When the speakers are named depends on [whether the model fits beside it](#when-the-speakers-are-named) |
 | **CPU** | works, but telling the speakers apart there takes longer than the audio plays - hours for a feature-length recording - which is said when the run starts |
 | **Reruns** | a transcript already present is kept as it is, so `-d` over a finished folder changes nothing - delete the transcripts to redo them |
+
+### When the speakers are named
+
+Settled once, at the start of the run:
+
+| The model that names them | The speakers are named |
+| --- | --- |
+| is on another machine or a hosted API, or whisper runs on the CPU | while whisper goes on with the next files, each transcript as soon as whisper has written it |
+| is on this machine, and `llmVramGB` ([settings](../settings.md)) says it fits on the card beside every whisper run at once | the same |
+| is on this machine and does not fit, or `llmVramGB` is unset | all together, once every file is transcribed, so the model is loaded once |
+
+whisper is given several short files at a time and writes their transcripts
+together.
+
+### Transcripts waiting for names
+
+Until its speakers are named, a transcript is called
+`<name>.speakers-unnamed.<format>`, with whisper's own labels
+(`[SPEAKER_00]: `) on its lines; it gets its final name when they are. With
+`-l`, the cues for the lyrics may wait beside it as
+`<name>.speakers-unnamed.lyrics.srt`.
+
+A run that is stopped leaves the ones it had not come to. The next run into the
+same folder in the same format, with `-d` or without, names their speakers
+without transcribing them again. Give it `-A` as well where a model is to name
+them. Only a run with `-l` transcribes such a file again, where the stopped one
+kept no cues for its lyrics.
+
+Where no model can name them - no `-A`, none configured, `speakerNamesLlm=off`,
+or the model gives no answer - the transcript is finished all the same, its
+voices as `Speaker N`, and later runs keep it. Delete it to have it made again.
 
 ## Embedding the transcript (`-l`)
 

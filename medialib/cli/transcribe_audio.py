@@ -11,13 +11,28 @@ instead of one huge file landing last and pinning a worker to the end.
 
 Several inputs share one whisper process, which loads the model once for all
 of them; a film goes alone - see :func:`_groups`.
+
+Under -d a transcript is first written with the speakers' labels still in it,
+under a name that says so (:data:`UNNAMED`), and gets its final name once its
+speakers have theirs. That naming is the run's own process's
+(:class:`Naming`), so whisper never waits for it: beside whisper where the
+model and whisper do not compete for the card, and after the last
+transcription where they would take turns on it, so the model is loaded once.
 """
 
+import contextlib
+import errno
+import functools
+import json
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
+from collections import defaultdict
+from collections.abc import Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from medialib import commands
 from medialib.lib import (
@@ -26,9 +41,13 @@ from medialib.lib import (
     console,
     durationcheck,
     enums,
+    errorlog,
     ffmpegselect,
     gpu,
+    llmclient,
+    modelserver,
     ramscratch,
+    runcontext,
     runlog,
     safety,
     settings,
@@ -60,7 +79,8 @@ transcript embedded: as timed lyrics in Opus and FLAC, as a subtitle track in
 With -d every line starts with who says it: the speakers are told apart, and
 under -A a model names them from their introductions and what it can find out
 about the recording - a voice it cannot name is "Speaker N". -d needs the
-huggingFaceToken setting.
+huggingFaceToken setting. A transcript still waiting for its names is called
+<name>.speakers-unnamed.<format>; the next run finishes one a stopped run left.
 
 The whisper model is picked for this host automatically (the GPU when whisper can
 really run on it, otherwise the CPU), and so is how wide it runs, so there is
@@ -73,6 +93,14 @@ FORMATS = ("txt", "srt", "vtt", "tsv")
 # The formats whose output is CUED, and which a batched run has to be asked to
 # cut into subtitle-shaped lines rather than one block per speech run.
 CUED_FORMATS = ("srt", "vtt")
+
+# What a transcript whose speakers are not named yet has before its extension,
+# and the cues kept beside it for the lyrics where its format has none.
+UNNAMED = ".speakers-unnamed"
+UNNAMED_CUES = UNNAMED + ".lyrics.srt"
+
+# How often the naming beside whisper looks for a new transcript.
+_LOOK_SECONDS = 0.5
 
 OPT_SPEC = """
 h |  | Print this help page.
@@ -174,6 +202,7 @@ class Run:
         # count of tracks done.
         self.console = console.Console(counter_dir)
         self.failed_file = os.path.join(counter_dir, "failed")
+        self.unnamed_file = os.path.join(counter_dir, "unnamed")
         self.total = total
         self.lyrics = lyrics
         self.diarize = diarize
@@ -181,11 +210,14 @@ class Run:
         # transcript that is read has no cues to spoil. Lyrics are timed, so
         # the cues are wanted whatever the format is.
         self.cued = fmt in CUED_FORMATS or lyrics
-        # WhisperX is not probed before the run - its PyTorch is not the
-        # probe's ctranslate2 - so a run of it that fails on the GPU is tried
-        # again on the CPU.
-        self.cpu_retry = (model.get("device") == "cuda"
-                          and (diarize or whisper.engine() == "whisperx"))
+
+    @property
+    def cpu_retry(self) -> bool:
+        """WhisperX is not probed before the run - its PyTorch is not the
+        probe's ctranslate2 - so a run of it that fails on the GPU is tried
+        again on the CPU."""
+        return (self.model.get("device") == "cuda"
+                and (self.diarize or whisper.engine() == "whisperx"))
 
     def report_progress(self, label: str, failed: bool = False) -> None:
         """Increment the shared counter and print one clean progress line.
@@ -230,15 +262,15 @@ class Run:
         """``(relative, for_whisper, work)``, or None when there is nothing
         for whisper to do: already transcribed, or no usable audio."""
         source = os.path.join(self.input_dir, relative)
-        out = self._transcript(relative)
 
         # Resume: a finished, non-empty transcript is kept where it is, so a
         # re-run - or one restarted after a Ctrl+C - does not pay for it again.
         # It is tested before anything else, since lifting a film's audio out
         # costs minutes the transcript already made unnecessary.
-        if os.path.exists(out) and os.path.getsize(out) > 0 and not (
-                self.lyrics and _takes_lyrics(relative)
-                and not os.path.isfile(self._audio_copy(relative))):
+        if self.is_finished(relative):
+            # Left by a run stopped between writing the one and removing the
+            # other.
+            self._drop_unnamed(relative)
             self.report_progress("already present: " + relative)
             return None
 
@@ -279,6 +311,43 @@ class Run:
     def _audio_copy(self, relative: str) -> str:
         return os.path.join(self.output_dir, relative)
 
+    def _unnamed(self, relative: str) -> str:
+        """The transcript of ``relative`` while its speakers have no names."""
+        return os.path.join(
+            self.output_dir,
+            os.path.splitext(relative)[0] + UNNAMED + "." + self.fmt)
+
+    def _unnamed_cues(self, relative: str) -> str:
+        return os.path.join(self.output_dir,
+                            os.path.splitext(relative)[0] + UNNAMED_CUES)
+
+    def _needs_cues(self, relative: str) -> bool:
+        """Whether the lyrics of ``relative`` are made from cues that are not
+        the transcript itself."""
+        return (self.lyrics and _takes_lyrics(relative)
+                and self.fmt not in CUED_FORMATS)
+
+    def is_finished(self, relative: str) -> bool:
+        """Whether the output already has all this run makes of
+        ``relative``."""
+        return _has_content(self._transcript(relative)) and not (
+            self.lyrics and _takes_lyrics(relative)
+            and not os.path.isfile(self._audio_copy(relative)))
+
+    def is_unnamed(self, relative: str) -> bool:
+        """Whether an earlier run transcribed ``relative`` and only its
+        speakers' names are missing. Where this run wants lyrics and that one
+        kept no cues for them, it is transcribed again."""
+        return (not self.is_finished(relative)
+                and _has_content(self._unnamed(relative))
+                and (not self._needs_cues(relative)
+                     or os.path.isfile(self._unnamed_cues(relative))))
+
+    def _drop_unnamed(self, relative: str) -> None:
+        for path in (self._unnamed(relative), self._unnamed_cues(relative)):
+            with contextlib.suppress(OSError):
+                os.remove(path)
+
     def _whisper(self, inputs: list, output_dir: str, plan: dict) -> list:
         """The whisper command for ``inputs``, transcribed into
         ``output_dir`` - one process, so one load of the model for them all -
@@ -317,29 +386,81 @@ class Run:
             if os.path.exists(staged):
                 os.remove(staged)
 
-    def _name_speakers(self, relative: str, whisper_out: str) -> None:
+    def _name_speakers(self, relative: str, transcript: str) -> None:
         """Every line of a diarized transcript started with its speaker's
         name, or ``Speaker N`` - and the cues the lyrics are made from, when
         they are a file of their own, with the same names."""
         names = aispeakernames.name_speakers(
-            whisper_out, "A recording, transcribed.\nFile: " + relative,
+            transcript, "A recording, transcribed.\nFile: " + relative,
             log=log)
-        timed = os.path.splitext(whisper_out)[0] + ".srt"
-        if timed != whisper_out and os.path.isfile(timed):
+        timed = os.path.splitext(transcript)[0] + ".srt"
+        if timed != transcript and os.path.isfile(timed):
             aispeakernames.relabel_file(timed, names)
 
     def _keep(self, relative: str, whisper_out: str) -> None:
-        out = self._transcript(relative)
+        """What whisper made of ``relative`` into the output: finished, or
+        waiting for its speakers' names."""
         if self.diarize:
+            if self._set_aside(relative, whisper_out):
+                return
             self._name_speakers(relative, whisper_out)
+        self._finish(relative, whisper_out)
+
+    def _set_aside(self, relative: str, whisper_out: str) -> bool:
+        """The transcript into the output under the name that says its
+        speakers have none yet, for :class:`Naming`. False where the file
+        system takes no name that long."""
+        marked = self._unnamed(relative)
+        try:
+            # The cues first: where the transcript is, they are too.
+            cues = os.path.splitext(whisper_out)[0] + ".srt"
+            if self._needs_cues(relative) and os.path.isfile(cues):
+                _move_whole(cues, self._unnamed_cues(relative))
+            _move_whole(whisper_out, marked)
+        except OSError as error:
+            if error.errno != errno.ENAMETOOLONG:
+                raise
+            return False
+        log("Transcribed, its speakers not named yet: " + relative)
+        self.await_names(relative)
+        return True
+
+    def await_names(self, relative: str) -> None:
+        """Tell the run's :class:`Naming` of a transcript to finish - through
+        a file, because the workers are separate processes."""
+        with open(self.unnamed_file, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(relative) + "\n")
+
+    def name_one(self, relative: str) -> None:
+        """The speakers of a transcript set aside named, and the transcript
+        given its final name. An interrupt leaves it set aside for the next
+        run: a model that was not let finish is not one without an answer."""
+        marked = self._unnamed(relative)
+        if not os.path.isfile(marked):
+            # Two inputs that differ in their extension only share it.
+            self.report_progress("already present: " + relative)
+            return
+        work = tempfile.mkdtemp(prefix="naming.", dir=self.ram_root)
+        try:
+            transcript = os.path.join(
+                work, os.path.basename(self._transcript(relative)))
+            shutil.copyfile(marked, transcript)
+            cues = self._unnamed_cues(relative)
+            if self._needs_cues(relative) and os.path.isfile(cues):
+                shutil.copyfile(cues,
+                                os.path.splitext(transcript)[0] + ".srt")
+            self._name_speakers(relative, transcript)
+            if runcontext.interrupted():
+                return
+            self._finish(relative, transcript)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _finish(self, relative: str, transcript: str) -> None:
         if self.lyrics and _takes_lyrics(relative):
-            self._embed(relative, whisper_out)
-        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-        # Moved in under another name and renamed in place, so the transcript
-        # appears whole: a chapter run reading the folder as it fills never
-        # sees half of one.
-        shutil.move(whisper_out, out + ".part")
-        os.replace(out + ".part", out)
+            self._embed(relative, transcript)
+        _move_whole(transcript, self._transcript(relative))
+        self._drop_unnamed(relative)
         self.report_progress("transcribed: " + relative)
 
     def _say_language(self, relative: str, detection) -> None:
@@ -471,6 +592,114 @@ class Run:
                 continue
             log("Retrying alone: " + member[0])
             self.transcribe_one(member)
+
+
+class Naming:
+    """The naming of the speakers of a run's transcripts, on threads of the
+    run's own process: ``beside`` whisper, each transcript as soon as it is
+    written, or all of them once :meth:`finish` says whisper is done."""
+
+    def __init__(self, state: Run, width: int, beside: bool) -> None:
+        self._state = state
+        self._read = 0
+        self._named: list[Future] = []
+        # One at a time for the inputs that share a transcript's name.
+        self._turns: dict[str, threading.Lock] = defaultdict(threading.Lock)
+        self._pool = ThreadPoolExecutor(max(1, width),
+                                        thread_name_prefix="speaker-names")
+        self._whisper_done = threading.Event()
+        self._looking: threading.Thread | None = None
+        if beside:
+            self._looking = threading.Thread(target=self._look, daemon=True,
+                                             name="unnamed-transcripts")
+            self._looking.start()
+
+    def _look(self) -> None:
+        while not self._whisper_done.wait(_LOOK_SECONDS):
+            self._hand_on(self._waiting())
+
+    def _waiting(self) -> list[str]:
+        """The transcripts set aside since the last look."""
+        try:
+            with open(self._state.unnamed_file, "rb") as handle:
+                handle.seek(self._read)
+                lines = handle.read()
+        except FileNotFoundError:
+            return []
+        # A line still being written is the next look's.
+        lines = lines[:lines.rfind(b"\n") + 1]
+        self._read += len(lines)
+        return [json.loads(line) for line in lines.splitlines()]
+
+    def _hand_on(self, relatives: list[str]) -> None:
+        for relative in relatives:
+            turn = self._turns[os.path.splitext(relative)[0]]
+            self._named.append(self._pool.submit(self._name, relative, turn))
+
+    def _name(self, relative: str, turn: threading.Lock) -> None:
+        if runcontext.interrupted():
+            return
+        with turn, errorlog.work_item(
+                os.path.join(self._state.input_dir, relative)):
+            try:
+                self._state.name_one(relative)
+            except Exception as error:  # noqa: BLE001 - costs this one only
+                runlog.record_crash(error, where=relative)
+                self._state.record_failure()
+                self._state.report_progress("failed: " + relative,
+                                            failed=True)
+
+    def _stop_looking(self) -> None:
+        self._whisper_done.set()
+        if self._looking is not None:
+            self._looking.join()
+
+    def finish(self) -> None:
+        """Whisper is done: every transcript still waiting is named. Returns
+        once all are."""
+        self._stop_looking()
+        waiting = self._waiting()
+        if waiting and self._looking is None:
+            runlog.say("Naming the speakers of %d transcript(s)...\n"
+                       % len(waiting))
+        self._hand_on(waiting)
+        for future in self._named:
+            future.result()
+
+    def close(self) -> None:
+        """No more of them, once the ones being named have ended."""
+        self._stop_looking()
+        self._pool.shutdown(cancel_futures=True)
+
+
+def _names_beside(models: list[llmclient.Llm], plan: Mapping,
+                  jobs: int) -> bool:
+    """Whether the speakers can be named while whisper runs ``jobs`` times at
+    once on ``plan``: the two do not take turns on the card."""
+    if plan.get("device") != "cuda":
+        return True
+    return modelserver.fits_beside(
+        [url for llm in models for url in (llm.url, *llm.fallbacks)],
+        whisper.job_vram_mib(dict(plan)) * jobs)
+
+
+def _has_content(path: str) -> bool:
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
+def _move_whole(source: str, target: str) -> None:
+    """``source`` moved in under another name and renamed in place, so that
+    ``target`` appears whole: a chapter run reading the folder as it fills
+    never sees half of one."""
+    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+    staged = target + ".part"
+    # Before the move, which would copy into a name it cannot have.
+    open(staged, "w").close()
+    shutil.move(source, staged)
+    os.replace(staged, target)
 
 
 def _discard(ready: tuple) -> None:
@@ -616,12 +845,11 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.add_exit_cleanup([ram_root])
 
     cores = str(runlog.cpu_count())
-    model = whisper.init_whisper_model(
-        cores, ram_root, log, whisper.DIARIZE_VRAM_MIB if diarize else 0)
-    jobs = jobs or model["jobs"]
-    if diarize and model.get("device") != "cuda":
-        runlog.warn("-d runs on the CPU: telling the speakers apart there "
-                    "takes longer than the audio plays")
+    # Settled when it is first read, so a run that only has names to give
+    # takes no turn on the GPU for whisper.
+    model = whisper.LazyPlan(functools.partial(
+        whisper.init_whisper_model, cores, ram_root, log,
+        whisper.DIARIZE_VRAM_MIB if diarize else 0))
 
     started = time.time()
 
@@ -649,18 +877,50 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
 
     state = Run(input_dir, output_dir, fmt, model, ram_root, counter_dir,
                 len(tracks), lyrics, diarize)
+    unnamed = [track for track in tracks if state.is_unnamed(track)]
+    for track in unnamed:
+        state.await_names(track)
+    waiting = set(unnamed)
+    queue = [track for track in tracks if track not in waiting]
+    if unnamed:
+        runlog.say("%d transcript(s) of an earlier run only need their "
+                   "speakers named.\n" % len(unnamed))
+    transcribes = not unnamed or any(not state.is_finished(track)
+                                     for track in queue)
+    jobs = int(jobs or model["jobs"]) if transcribes else 1
     # The pool is never wider than the work.
-    runlog.say("Transcribing %d file(s) on %d worker(s)...\n"
-               % (len(tracks), min(int(jobs), len(tracks))))
-    # Each worker spans all CPU threads or the GPU, which is why the width is
-    # whisper's and not the core count. The workers start on the first input
-    # made ready; the rest are made ready while they work. The inputs go to
-    # whisper in groups, one process - one load of the model - a group.
-    groups = _groups(state.prepared(tracks), group_size(len(tracks),
-                                                        int(jobs)))
-    workerpool.map(groups, int(jobs), state.transcribe_group, prepared=True,
-                   look_ahead=1, discard=_discard_group, start_after=1)
-    safety.exit_if_aborted()
+    width = min(jobs, len(queue))
+    if transcribes:
+        if diarize and model["device"] != "cuda":
+            runlog.warn("-d runs on the CPU: telling the speakers apart there "
+                        "takes longer than the audio plays")
+        runlog.say("Transcribing %d file(s) on %d worker(s)...\n"
+                   % (len(queue), width))
+    naming = None
+    if diarize or unnamed:
+        models = aispeakernames.models_asked()
+        beside = not transcribes or _names_beside(models, model, width)
+        if not beside:
+            log("Whisper and the language model do not fit on the GPU "
+                "together: the speakers are named once every file is "
+                "transcribed")
+        naming = Naming(state, models[0].lanes() if models else 1, beside)
+    try:
+        # Each worker spans all CPU threads or the GPU, which is why the width
+        # is whisper's and not the core count. The workers start on the first
+        # input made ready; the rest are made ready while they work. The inputs
+        # go to whisper in groups, one process - one load of the model - a
+        # group.
+        groups = _groups(state.prepared(queue), group_size(len(queue), jobs))
+        workerpool.map(groups, jobs, state.transcribe_group, prepared=True,
+                       look_ahead=1, discard=_discard_group, start_after=1)
+        safety.exit_if_aborted()
+        if naming is not None:
+            naming.finish()
+            safety.exit_if_aborted()
+    finally:
+        if naming is not None:
+            naming.close()
     runlog.say("Done.\n")
     safety.print_run_footer()
     # A file that came out with no transcript, or with a short one, means
