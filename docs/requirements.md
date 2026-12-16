@@ -31,7 +31,9 @@ worth refusing over. The rest say what they cannot do and the run goes on:
 | `subcleaner` | downloaded subtitles keep the adverts they came with |
 | Subtitle Edit's `seconv` | a film's picture subtitles stay pictures, rather than being read into text |
 | `tesseract` | `ingest-papers` lists a scan without text as not identified, unless a vision model reads it (`-A`) |
-| `ocrmypdf` | `ingest-papers -O ocr` is skipped instead of adding a searchable text layer to scanned PDFs |
+| `qpdf`, **or** both `tesseract` and `paddleocr` | `ingest-papers -O ocr` is skipped instead of adding a searchable text layer to scanned PDFs |
+| `jbig2`, `jpegtran`, `opj_compress` | `ingest-papers -O ocr` leaves the page images it would store smaller with them as they are |
+| `verapdf` | `ingest-papers -O ocr` does not mark its PDFs as PDF/A and PDF/UA |
 | `AtomicParsley` | the podcast episodes that arrive as m4a get no cover art |
 
 Subtitles are all-or-nothing on purpose: a downloaded subtitle is usually cut for

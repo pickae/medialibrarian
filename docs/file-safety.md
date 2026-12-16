@@ -150,7 +150,8 @@ which is less obvious:
   titles already in them and each new paper's metadata and abstract go to your
   model (`paperCollectionLlm`), both on ingest and in `-O folders -A`; and
   `-O dates -A` sends items with missing or
-  partial dates to your web-searching model (`paperDateLlm`). The library itself
+  partial dates to your web-searching model (`paperDateLlm`), and `-O ocr -A`
+  shows a scan's printed lines and figures to your vision model. The library itself
   then syncs to
   zotero.org if your Zotero is set to.
 - **`content-census-bi`** writes an `.html` page that loads the Perspective
