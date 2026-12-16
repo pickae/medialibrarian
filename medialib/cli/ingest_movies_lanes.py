@@ -25,8 +25,8 @@ idle for as long as it lasts. Here they overlap where that is safe:
   dialogue subtitle needs only a read of the file and the model, so it is done
   at once, beside everything else. One that has to be transcribed needs the
   GPU whisper has, so it waits until the commentary transcription is done.
-  The model, where it runs on this machine's GPU, takes its turn on it
-  (:mod:`medialib.lib.gputurn`) beside whisper.
+  The model, where it runs on this machine's GPU, takes turns on it with
+  whisper (:mod:`medialib.lib.gpu`).
 
 What keeps the overlap from costing more than it saves:
 

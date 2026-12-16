@@ -32,10 +32,12 @@ import json
 import re
 import subprocess
 import unicodedata
+from collections.abc import Mapping
 from typing import NamedTuple
 
 from medialib import helpers
-from medialib.lib import audiotracks, enums
+from medialib.lib import audiotracks, enums, gpu, runlog
+from medialib.lib import whisper as whisper_lib
 
 __all__ = [
     "PROBE_COMMAND",
@@ -190,25 +192,28 @@ def judge(main: Measure, suspect: Measure) -> Verdict:
     return Verdict(UNSURE, why)
 
 
-def _run_probe(movie: str, tracks: list[AudioTrack], whisper: dict, *,
+def _run_probe(movie: str, tracks: list[AudioTrack], whisper: Mapping, *,
                seconds: int, windows: tuple[float, ...]) -> tuple[dict[str, Measure], str]:
     """Run :data:`PROBE_COMMAND` once over ``tracks`` at the requested
     fractional ``windows`` of ``seconds`` each."""
     if not tracks:
         return {}, ""
-    argv = list(PROBE_COMMAND) + [
-        "--model", whisper["modelMulti"], "--device", whisper["device"],
-        "--compute_type", whisper["computeType"],
-        "--threads", str(whisper["threads"]),
-        "--seconds", str(seconds)]
-    for at in windows:
-        argv += ["--at", str(at)]
-    argv += [movie] + [str(track.audio_index) for track in tracks]
     try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              capture_output=True)
+        with whisper_lib.on_card(whisper, runlog.log) as plan:
+            argv = whisper_lib.launcher(plan["device"], PROBE_COMMAND) + [
+                "--model", plan["modelMulti"], "--device", plan["device"],
+                "--compute_type", plan["computeType"],
+                "--threads", str(plan["threads"]),
+                "--seconds", str(seconds)]
+            for at in windows:
+                argv += ["--at", str(at)]
+            argv += [movie] + [str(track.audio_index) for track in tracks]
+            done = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                  capture_output=True)
     except OSError as error:
         return {}, str(error)
+    except gpu.TurnAborted:
+        return {}, "the run was interrupted"
     if done.returncode != 0:
         tail = done.stderr.decode("utf-8", "replace").strip().splitlines()
         return {}, "the probe failed (%d)%s" % (
@@ -227,7 +232,7 @@ def _run_probe(movie: str, tracks: list[AudioTrack], whisper: dict, *,
 
 
 def probe(movie: str, main: AudioTrack, others: list[AudioTrack],
-          whisper: dict) -> tuple[dict[str, Measure], str]:
+          whisper: Mapping) -> tuple[dict[str, Measure], str]:
     """The measures of ``main`` and every one of ``others``, by track id, with
     "" - or ({}, why not). ``whisper`` is the run's settled whisper; the
     multilingual model is the one used, as the language is part of the
@@ -236,7 +241,7 @@ def probe(movie: str, main: AudioTrack, others: list[AudioTrack],
                       seconds=PROBE_SECONDS, windows=PROBE_WINDOWS)
 
 
-def probe_opening(movie: str, tracks: list[AudioTrack], whisper: dict, *,
+def probe_opening(movie: str, tracks: list[AudioTrack], whisper: Mapping, *,
                   seconds: int = 300) -> tuple[dict[str, Measure], str]:
     """Transcribe the opening ``seconds`` (default 5 minutes) of each audio
     track in ``tracks`` in a single :data:`PROBE_COMMAND` invocation."""

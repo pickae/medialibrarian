@@ -695,12 +695,13 @@ SETTINGS: tuple[Setting, ...] = (
             "What is not said is asked of a local server (llama.cpp's `/props`, "
             "Ollama's `/api/show`) or read off the model's name",
             _AI_CHAPTERS, "unset - all found out"),
-    Setting("llmVramGB", "The GPU memory, in GB, the model needs while "
-            "whisper is using the same card - ingest-movies starts it beside the "
-            "commentary transcription only when that much is free, and otherwise waits "
-            "for its turn; only a model served from this machine or its network is "
-            "waited for", ("ingest-movies",),
-            "unset - the model takes the whole card, so it never runs beside whisper"),
+    Setting("llmVramGB", "The GPU memory, in GB, the model needs, where the "
+            "card has room for it and whisper together: whisper is then fitted "
+            "into what that leaves and the two run side by side. Only a model "
+            "served from this machine is on its card",
+            ("ingest-movies", "ingest-series", "transcribe-audio"),
+            "unset - the model takes the whole card: it and whisper take turns, "
+            "and it is unloaded for whisper's"),
     Setting("llmItemSeconds", "How long, in seconds, one item's language-model "
             "steps may take together - a book's chapter names, cover and tag "
             "searches, a track's cover search, a book's or comic's image checks, a "

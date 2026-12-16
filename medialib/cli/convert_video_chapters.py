@@ -218,16 +218,13 @@ def _transcribe(source: str, candidate: Candidate, work: str, label: str,
 
 def chapter(source: str, directory: str, llm, label: str, script_dir: str,
             log: Callable[[str], None], *, allow_audio: bool = True,
-            disk=contextlib.nullcontext,
-            gpu=contextlib.nullcontext) -> Outcome | None | Deferred:
+            disk=contextlib.nullcontext) -> Outcome | None | Deferred:
     """Chapters for ``source``, worked out in ``directory``'s scratch, or None
     when it has chapters already, is too short for them, or nothing it holds
     could be read or heard.
 
     ``disk`` is called for a context that holds the source's disk's turn around
-    each read of the source, and not around the model's questions; ``gpu``
-    likewise holds the GPU's turn around the model's questions, for a model
-    that runs on the same card as other work. Without
+    each read of the source, and not around the model's questions. Without
     ``allow_audio`` a source that has no dialogue subtitle to read is not
     transcribed but answered :data:`LATER`, for a caller that has whisper's
     turn to wait for."""
@@ -291,9 +288,8 @@ def chapter(source: str, directory: str, llm, label: str, script_dir: str,
     if safety.abort_requested():
         return None
 
-    with gpu():
-        marks = aichapters.generate(cues, llm, log=lambda line: log(
-            "%s: %s" % (label, line.strip())))
+    marks = aichapters.generate(cues, llm, log=lambda line: log(
+        "%s: %s" % (label, line.strip())))
     ffmetadata = rows_file = ""
     if marks:
         rows = aichapters.chapter_rows(marks)

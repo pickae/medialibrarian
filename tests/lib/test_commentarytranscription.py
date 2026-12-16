@@ -1498,7 +1498,8 @@ class TestOutputsUnderEitherSpelling:
 
 
 class TestCpuFallback:
-    """A GPU run that fails is run again on the CPU, outside the GPU's turn."""
+    """A GPU run that fails is run again on the CPU, outside the GPU's turn,
+    and that is kept for the run's end to say."""
 
     def _record(self, w):
         root = w.tmp_path / "root"
@@ -1515,29 +1516,31 @@ class TestCpuFallback:
         w.writes("ffsubsync", ["${--log-dir-path}/ffsubsync.log"])
         return ram, mka, srt, "\x1f".join([mka, srt, "transcribe", "en", srt])
 
-    def _turns(self):
-        held = []
+    @pytest.fixture
+    def turns(self, monkeypatch, cleared_card):
+        """Each turn whisper takes on the GPU, as it is taken."""
+        taken = []
+        claim = ct.gpu.claim
 
         @contextlib.contextmanager
-        def gpu():
-            held.append("in")
-            yield
-            held.append("out")
-        return held, gpu
+        def watched(kind, *args, **kwargs):
+            taken.append(kind)
+            with claim(kind, *args, **kwargs) as waited:
+                yield waited
+        monkeypatch.setattr(ct.gpu, "claim", watched)
+        return taken
 
     @pytest.mark.parametrize("rc, writes", [
         ("100 0", ["-", "${--output_dir}/extract.srt"]),
-        # an out-of-memory run exits 0 and writes nothing
-        ("0 0", ["-", "${--output_dir}/extract.srt"]),
     ])
-    def test_a_failed_gpu_run_is_run_again_on_the_cpu(self, w, rc, writes):
+    def test_a_failed_gpu_run_is_run_again_on_the_cpu(self, w, turns, rc,
+                                                      writes):
         ram, mka, srt, record = self._record(w)
         w.rc("pipx", rc)
         w.writes("pipx", writes)
-        held, gpu = self._turns()
         logs = []
         ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
-                                 str(ram), logs.append, gpu=gpu)
+                                 str(ram), logs.append)
         gpu_call, cpu_call = _srt_calls(w.calls(), mka)
         assert _flag(gpu_call, "--device") == "cuda"
         assert _flag(cpu_call, "--device") == "cpu"
@@ -1545,8 +1548,8 @@ class TestCpuFallback:
         assert _flag(cpu_call, "--model") == whisper_lib.CPU_MODEL
         assert _flag(cpu_call, "--batch_size") == str(
             whisper_lib.cpu_batch_slots())
-        # the GPU's turn is held for the GPU run alone
-        assert held == ["in", "out"]
+        assert turns == [ct.gpu.WHISPER]
+        assert (ram / "whisperFellBack").read_text() == srt + "\n"
         assert any("transcribing on the CPU instead" in line for line in logs)
         assert os.path.isfile(srt)
 
@@ -1555,52 +1558,47 @@ class TestCpuFallback:
         # an out-of-memory run exits 0 and writes nothing
         ("0 0", ""),
     ])
-    def test_out_of_memory_is_tried_on_the_gpu_again_once_there_is_room(
-            self, w, rc, said):
+    def test_out_of_memory_is_tried_on_the_gpu_once_more(
+            self, w, turns, rc, said):
         ram, mka, srt, record = self._record(w)
         w.rc("pipx", rc)
         w.say("pipx", said)
         w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
-        held, gpu = self._turns()
-        asked = []
         logs = []
         ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
-                                 str(ram), logs.append, gpu=gpu,
-                                 make_room=lambda: asked.append(1) or True)
+                                 str(ram), logs.append)
         calls = _srt_calls(w.calls(), mka)
         assert [_flag(call, "--device") for call in calls] == ["cuda", "cuda"]
-        assert asked == [1]
-        # both GPU runs in the one turn
-        assert held == ["in", "out"]
-        assert any("trying the GPU again" in line for line in logs)
+        # a turn of its own, which clears the card again
+        assert turns == [ct.gpu.WHISPER] * 2
+        assert any("trying once more" in line for line in logs)
+        assert not (ram / "whisperFellBack").exists()
         assert os.path.isfile(srt)
 
-    def test_out_of_memory_without_room_goes_to_the_cpu(self, w):
+    def test_out_of_memory_twice_goes_to_the_cpu(self, w, turns):
         ram, mka, srt, record = self._record(w)
-        w.rc("pipx", "100 0")
+        w.rc("pipx", "100 100 0")
         w.say("pipx", "error: CUDA failed with error out of memory\n")
-        w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
+        w.writes("pipx", ["-", "-", "${--output_dir}/extract.srt"])
         ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
-                                 str(ram), lambda line: None,
-                                 make_room=lambda: False)
+                                 str(ram), lambda line: None)
         calls = _srt_calls(w.calls(), mka)
-        assert [_flag(call, "--device") for call in calls] == ["cuda", "cpu"]
+        assert [_flag(call, "--device") for call in calls] == [
+            "cuda", "cuda", "cpu"]
         assert os.path.isfile(srt)
 
-    def test_another_gpu_failure_is_not_tried_on_the_gpu_again(self, w):
+    def test_another_gpu_failure_is_not_tried_on_the_gpu_again(self, w, turns):
         ram, mka, srt, record = self._record(w)
         w.rc("pipx", "100 0")
         w.say("pipx", "error: no such model\n")
         w.writes("pipx", ["-", "${--output_dir}/extract.srt"])
-        asked = []
         ct.transcribe_commentary(record, WHISPER_BATCHED, "10", "yes",
-                                 str(ram), lambda line: None,
-                                 make_room=lambda: asked.append(1) or True)
+                                 str(ram), lambda line: None)
         calls = _srt_calls(w.calls(), mka)
         assert [_flag(call, "--device") for call in calls] == ["cuda", "cpu"]
-        assert asked == []
+        assert turns == [ct.gpu.WHISPER]
 
-    def test_a_translation_falls_back_to_the_multilingual_cpu_model(self, w):
+    def test_a_translation_falls_back_to_the_multilingual_cpu_model(self, w, turns):
         ram, mka, srt, _record = self._record(w)
         record = "\x1f".join([mka, srt, "translate", "de", srt])
         w.rc("pipx", "100 0")
@@ -1610,7 +1608,7 @@ class TestCpuFallback:
         cpu_call = _srt_calls(w.calls(), mka)[1]
         assert _flag(cpu_call, "--model") == whisper_lib.CPU_MODEL_MULTI
 
-    def test_a_gpu_run_that_works_is_not_repeated(self, w):
+    def test_a_gpu_run_that_works_is_not_repeated(self, w, turns):
         ram, mka, srt, record = self._record(w)
         w.rc("pipx", "0")
         w.writes("pipx", ["${--output_dir}/extract.srt"])
@@ -1619,16 +1617,15 @@ class TestCpuFallback:
         assert len(_srt_calls(w.calls(), mka)) == 1
         assert os.path.isfile(srt)
 
-    def test_a_cpu_run_that_fails_is_not_repeated(self, w):
+    def test_a_cpu_run_that_fails_is_not_repeated(self, w, turns):
         ram, mka, srt, record = self._record(w)
         w.rc("pipx", "1")
-        held, gpu = self._turns()
         logs = []
         ct.transcribe_commentary(record, WHISPER, "10", "yes", str(ram),
-                                 logs.append, gpu=gpu)
+                                 logs.append)
         assert len(_srt_calls(w.calls(), mka)) == 1
         # a CPU plan never takes the GPU's turn
-        assert held == []
+        assert turns == []
         assert any("transcription failed" in line for line in logs)
         assert not os.path.exists(srt)
 
@@ -1650,8 +1647,8 @@ class TestCpuFallback:
             seen.append(kwargs)
             return subprocess.CompletedProcess(argv, 100, b"error: oom\n")
         monkeypatch.setattr(ct.toolcapture, "watched", watched)
-        made = ct._run_whisper("in.mka", str(tmp_path), "nope.srt",
-                               WHISPER, MODEL, "transcribe", "en")
-        assert made is False
+        ended = ct._whisper_attempt("in.mka", str(tmp_path), "nope.srt",
+                                    WHISPER, MODEL, "transcribe", "en", False)
+        assert ended != "made"
         assert seen[0]["stdout"] == subprocess.PIPE
         assert seen[0]["stderr"] == subprocess.STDOUT

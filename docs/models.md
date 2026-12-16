@@ -519,13 +519,28 @@ medialib side knows about the agent's requests:
   `llama-server --help` can share one cache among all slots instead, so a
   long agent session and many short medialib requests fit together; use it
   where it is offered. vLLM shares one cache across requests already.
-- **A server medialib found running stays running.** A run never stops a
-  server it did not start, nor asks it to let go of a model - even one the
-  run's own requests made it load
-  ([`modelserver`](../medialib/lib/modelserver.py)). So the model keeps its
-  VRAM through the steps that want the GPU themselves - transcription with
-  whisper, video encoding - and those steps get less of it. A server the run
-  started itself is stopped for them, and started again when next asked for.
+- **Another medialib command's model is left alone.** A command that wants the
+  GPU for whisper waits until every other medialib command that has asked the
+  model there has ended, however long that takes, and says which it waits for.
+  Two commands that both want whisper do not wait for each other that way:
+  their whisper runs take turns, and the model is loaded again after them.
+- **Whisper unloads the agent's model.** Whisper and the model take
+  turns on the GPU ([`gpu`](../medialib/lib/gpu.py)), and for whisper's turn
+  the model goes even if the agent loaded it: a switcher in
+  llama-swap's manner (`/health` naming the `current` model, and
+  `POST /unload`) or Ollama is asked to unload it, and loads it again for the
+  next request. A request the agent has running is never cut off: whisper
+  waits for it, up to ten minutes, and then makes do with the memory left. A
+  server that cannot unload - vLLM, llama.cpp - is stopped if a medialib run
+  started it, and started again when next asked for; one you started yourself
+  is left, and whisper gets less of the card. An agent that asks while whisper
+  is transcribing makes the server load the model beside it, and one of the
+  two may run out of memory.
+- **The model goes when the run ends**, if the run's requests are what loaded
+  it and no other medialib run is using it. One that was loaded before the
+  run's first request stays. Servers the run started are stopped. This also
+  holds for a run that is killed or whose terminal is closed: a small process
+  that outlives it does the unloading, within seconds.
 - **Everyone gets slower.** More requests at once means fewer tokens a
   second for each, so the interactive session slows down while a run is
   busy, and the run slows down while the agent thinks.

@@ -27,13 +27,25 @@ ran is the suite the repository holds.
 """
 
 
+import atexit
 import locale
 import os
 import pathlib
+import shutil
 import signal
+import socket
 import sys
+import tempfile
 
 import pytest
+
+# --- the GPU's turns ----------------------------------------------------------
+# What a run let onto the GPU is let go of as its process exits, and so as this
+# one does, after the last case's own directory (private_workspace) is unset:
+# by then it must not be the machine's, where a run may be at work.
+os.environ["MEDIALIB_GPU_DIRECTORY"] = tempfile.mkdtemp(prefix="gpuTurns-")
+atexit.register(shutil.rmtree, os.environ["MEDIALIB_GPU_DIRECTORY"],
+                ignore_errors=True)
 
 # --- the locale --------------------------------------------------------------
 # PINNED rather than inherited, because two different parts of it change results
@@ -287,6 +299,42 @@ def interrupt_handlers_put_back():
             signal.signal(number, handler)
 
 
+# Where a model server listens by default. A case that names one of these
+# addresses means no server at all, and on a host that runs one it would have it
+# load its model.
+_MODEL_SERVER_PORTS = (1234, 4000, 8000, 8080, 8081, 8082, 11434)
+
+
+@pytest.fixture(autouse=True)
+def no_model_servers(monkeypatch):
+    """No case reaches a model server of the host's."""
+    connect = socket.socket.connect
+
+    def refused(self, address):
+        if isinstance(address, tuple) and address[1] in _MODEL_SERVER_PORTS \
+                and address[0] in ("localhost", "127.0.0.1", "::1"):
+            raise ConnectionRefusedError("a case's own servers only")
+        return connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", refused)
+
+
+@pytest.fixture
+def cleared_card(private_workspace, monkeypatch):
+    """A card whisper finds empty, whatever the host has."""
+    from medialib.lib import gpu, modelserver
+    monkeypatch.setattr(modelserver, "clear_card", lambda *a, **k: None)
+    monkeypatch.setattr(gpu, "free_mib", lambda: 30000)
+
+
+@pytest.fixture
+def whispers_turn(private_workspace):
+    """The case holds whisper's turn on the GPU, which whatever starts whisper
+    there has to."""
+    from medialib.lib import gpu
+    with gpu.claim(gpu.WHISPER):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def private_workspace(tmp_path_factory, monkeypatch):
     """Point everything that names a place to work at this test's own directory.
@@ -301,10 +349,17 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # would be counted as the code under test's own leavings.
     # A fresh run (medialib/lib/runcontext.py) for every case: what one case's
     # command settled about its run is not the next case's.
-    from medialib.lib import filmrecord, modelserver, runcontext
+    from medialib.lib import filmrecord, gpu, modelserver, runcontext
     runcontext.reset()
-    # No case sees a server another case stopped for the GPU as still down.
-    monkeypatch.setattr(modelserver, "_parked_here", set())
+    # The GPU's turns are the machine's, and a run on it may be taking them:
+    # every case has a set of its own. And no card, whatever the host has: a
+    # case about one says how large it is.
+    monkeypatch.setenv(gpu.DIRECTORY_VARIABLE,
+                       str(tmp_path_factory.mktemp("gpuTurns")))
+    monkeypatch.setattr(gpu, "_card", [None])
+    monkeypatch.setattr(modelserver, "_kinds", {})
+    # It would watch over the whole suite.
+    monkeypatch.setattr(modelserver, "_watch_over", lambda: None)
     # And what the probes said about the films of the case before, which
     # stubs that answer differently would otherwise be answered from.
     filmrecord.reset()

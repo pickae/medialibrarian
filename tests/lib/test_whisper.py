@@ -8,6 +8,7 @@ absent pipx.
 """
 
 import os
+import pickle
 import shutil
 from types import SimpleNamespace
 
@@ -115,6 +116,7 @@ class TestMultilingual:
         assert whisper.whisper_is_multilingual(model) is expected
 
 
+@pytest.mark.usefixtures("whispers_turn")
 class TestWorks:
     def test_a_combo_both_tools_accept(self, w):
         w.install("ffmpeg")
@@ -390,41 +392,34 @@ class TestSettlement:
         assert "WARNING: the GPU cannot run whisper at all (missing CUDA " \
             "libraries?), falling back to the CPU" in logs
 
-    def test_the_run_s_models_are_unloaded_before_the_card_is_measured(
+    def test_the_card_is_cleared_in_whispers_turn_and_then_measured(
             self, w, monkeypatch):
-        from medialib.lib import gputurn, modelserver
         order = []
-        monkeypatch.setattr(
-            modelserver, "stop_started",
-            lambda log, why: order.append(("unload", why))
-            or ["http://localhost:8080"])
-        monkeypatch.setattr(gputurn, "wait_for_vram",
-                            lambda need, seconds: order.append(("wait", need)))
-        logs = []
-        self._run(w, logs, "8", nvidia=_nvidia_stdout("1198"),
-                  install=("nvidia-smi",))
-        assert order == [
-            ("unload", "so whisper has the GPU"),
-            ("wait", whisper._narrowest_mib(whisper.WHISPER_GPU_MODELS[0]))]
 
-    def test_nothing_unloaded_is_nothing_waited_for(self, w, monkeypatch):
-        from medialib.lib import gputurn, modelserver
-        waited = []
-        monkeypatch.setattr(modelserver, "stop_started",
-                            lambda log, why: [])
-        monkeypatch.setattr(gputurn, "wait_for_vram",
-                            lambda need, seconds: waited.append(need))
-        self._run(w, [], "8", nvidia=_nvidia_stdout("1198"),
-                  install=("nvidia-smi",))
-        assert waited == []
+        def clear(log, need_mib=None):
+            assert whisper.gpu.held(whisper.gpu.WHISPER)
+            order.append("cleared")
 
-    def test_a_host_with_no_gpu_unloads_nothing(self, w, monkeypatch):
-        from medialib.lib import modelserver
-        asked = []
-        monkeypatch.setattr(modelserver, "stop_started",
-                            lambda *a, **k: asked.append(a) or [])
+        monkeypatch.setattr(whisper.modelserver, "clear_card", clear)
+        answer, _calls = self._run(
+            w, [], "8", nvidia=_nvidia_stdout("30800"),
+            ffmpeg="0 0 0 0 0 0", pipx="0 0 0 0 0 0",
+            install=("nvidia-smi", "ffmpeg", "pipx"))
+        assert order == ["cleared"]
+        assert answer["model"] == "large-v3"
+
+    def test_a_host_with_no_gpu_clears_nothing(self, w, monkeypatch):
+        monkeypatch.setattr(whisper.modelserver, "clear_card",
+                            lambda *a, **k: pytest.fail("cleared"))
         self._run(w, [], "8")
-        assert asked == []
+
+    def test_the_cpu_on_a_card_whisper_fits_is_a_fallback(self, w,
+                                                          monkeypatch):
+        monkeypatch.setattr(whisper.gpu, "_card", [32000])
+        answer, _calls = self._run(w, [], "8", nvidia=_nvidia_stdout("900"),
+                                   install=("nvidia-smi",))
+        assert answer["device"] == "cpu"
+        assert answer[whisper.FELL_BACK] is True
 
     def test_a_memory_query_that_prints_nothing_is_zero(self, w):
         logs = []
@@ -440,7 +435,7 @@ class TestSettlement:
             w, logs, "8", nvidia=_nvidia_stdout("N/A"),
             install=("nvidia-smi",))
         assert answer["device"] == "cpu"
-        assert "GPU found with N/A MiB free" in logs[0]
+        assert "GPU found with 0 MiB free" in logs[0]
 
     def test_a_failing_probe_moves_on_to_the_next_smaller(self, w):
         logs = []
@@ -541,3 +536,82 @@ class TestCpuJobs:
         answer = whisper.init_whisper_model(cores, w.ram, lambda _: None)
         assert answer["jobs"] == expected
         assert answer["batchSlots"] == whisper.cpu_batch_slots()
+
+
+class TestOnTheCard:
+    """Every whisper process is started inside one of these."""
+
+    PLAN = {"device": "cuda", "computeType": "float16", "model": "large-v3",
+            "modelMulti": "large-v3", "threads": "4", "jobs": 1,
+            "batchSlots": 16}
+
+    @pytest.fixture
+    def cleared(self, monkeypatch):
+        asked = []
+        monkeypatch.setattr(whisper.modelserver, "clear_card",
+                            lambda log, need=None: asked.append(need))
+        return asked
+
+    def test_the_gpu_is_refused_without_its_turn(self):
+        with pytest.raises(RuntimeError):
+            whisper.launcher("cuda")
+        assert whisper.launcher("cpu") == list(whisper.WHISPER_COMMAND)
+
+    def test_it_clears_the_card_and_hands_the_plan_on(self, cleared,
+                                                      monkeypatch):
+        monkeypatch.setattr(whisper.gpu, "free_mib", lambda: 30000)
+        with whisper.on_card(self.PLAN, print) as plan:
+            assert plan == self.PLAN
+            assert whisper.launcher("cuda")
+        assert cleared == [whisper.job_vram_mib(self.PLAN)]
+
+    def test_a_fuller_card_narrows_the_plan(self, cleared, monkeypatch):
+        monkeypatch.setattr(whisper.gpu, "free_mib", lambda: 7000)
+        said = []
+        with whisper.on_card(self.PLAN, said.append) as plan:
+            assert (plan["device"], plan["model"]) == ("cuda", "large-v3")
+            assert plan["batchSlots"] < 16
+        assert "only 7000 MiB" in said[0]
+
+    def test_a_full_card_is_the_cpu_s_and_says_so(self, cleared, monkeypatch):
+        monkeypatch.setattr(whisper.gpu, "free_mib", lambda: 300)
+        with whisper.on_card(self.PLAN, lambda line: None) as plan:
+            assert plan["device"] == "cpu"
+            assert plan[whisper.FELL_BACK] is True
+
+    def test_a_cpu_plan_takes_no_turn(self, cleared):
+        with whisper.on_card({"device": "cpu"}, print):
+            assert not whisper.gpu.held(whisper.gpu.WHISPER)
+        assert cleared == []
+
+
+def _settled():
+    return {"model": "m", "jobs": 2}
+
+
+class TestTheLazyPlan:
+    def test_it_is_settled_once_and_when_first_read(self):
+        settled = []
+        plan = whisper.LazyPlan(lambda: settled.append(1) or {"jobs": 2})
+        assert plan and settled == []
+        assert (plan["jobs"], plan.get("model")) == (2, None)
+        assert settled == [1]
+
+    def test_a_worker_is_handed_what_was_settled(self):
+        plan = whisper.LazyPlan(_settled)
+        assert isinstance(pickle.loads(pickle.dumps(plan)), whisper.LazyPlan)
+        assert plan["jobs"] == 2
+        assert pickle.loads(pickle.dumps(plan)) == _settled()
+
+
+class TestTheFallbackReport:
+    def test_each_transcript_is_named_once(self, tmp_path, monkeypatch):
+        said = []
+        monkeypatch.setattr(whisper.runlog, "warn", said.append)
+        whisper.report_fallbacks(str(tmp_path))
+        assert said == []
+        for name in ("a.srt", "b.srt", "a.srt"):
+            whisper.note_fallback(str(tmp_path), name)
+        whisper.report_fallbacks(str(tmp_path))
+        assert said[0].startswith("2 transcript(s)")
+        assert said[0].count("a.srt") == 1

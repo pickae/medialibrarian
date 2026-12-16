@@ -27,6 +27,7 @@ from medialib.lib import (
     durationcheck,
     enums,
     ffmpegselect,
+    gpu,
     ramscratch,
     runlog,
     safety,
@@ -278,11 +279,10 @@ class Run:
     def _audio_copy(self, relative: str) -> str:
         return os.path.join(self.output_dir, relative)
 
-    def _whisper(self, inputs: list, output_dir: str, plan=None) -> list:
+    def _whisper(self, inputs: list, output_dir: str, plan: dict) -> list:
         """The whisper command for ``inputs``, transcribed into
         ``output_dir`` - one process, so one load of the model for them all -
-        on the settled plan, or on ``plan`` given."""
-        plan = plan or self.model
+        on ``plan``, the one whisper's turn was given with."""
         return whisper.command(
             inputs, output_dir, model=plan["modelMulti"], plan=plan,
             # "all" when lyrics need a timed transcript the format is not.
@@ -368,14 +368,19 @@ class Run:
             whisper_out = self._whisper_out(for_whisper, work)
 
             def attempt(plan=None, report=True):
-                return toolcapture.run(
-                    self._whisper([for_whisper], work, plan),
-                    relative, tool="whisper", report=report,
-                    # The status alone is not the evidence: whisper exits 0
-                    # after a CUDA out-of-memory error, having written
-                    # nothing.
-                    verify=lambda: ("" if os.path.isfile(whisper_out)
-                                    else "wrote no transcript"))
+                with whisper.on_card(plan or self.model, log) as now:
+                    ran = toolcapture.run(
+                        self._whisper([for_whisper], work, now),
+                        relative, tool="whisper", report=report,
+                        # The status alone is not the evidence: whisper exits
+                        # 0 after a CUDA out-of-memory error, having written
+                        # nothing.
+                        verify=lambda: ("" if os.path.isfile(whisper_out)
+                                        else "wrote no transcript"))
+                if ran.ok and (now.get(whisper.FELL_BACK)
+                               or plan is not None):
+                    whisper.note_fallback(self.ram_root, relative)
+                return ran
 
             done = attempt(report=not self.cpu_retry)
             if not done.ok and self.cpu_retry and not safety.abort_requested():
@@ -395,6 +400,9 @@ class Run:
             else:
                 self.record_failure()
                 self.report_progress("failed: " + relative, failed=True)
+        except gpu.TurnAborted:
+            # Stopped while it waited for the GPU: not a failure.
+            return
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -426,11 +434,12 @@ class Run:
                     for _relative, for_whisper, _work in members]
             # Not reported here: a file this call missed is tried again on
             # its own, and only that call's failure is the file's.
-            done = toolcapture.run(
-                self._whisper([m[1] for m in members], output_dir),
-                label, tool="whisper", report=False,
-                verify=lambda: ("" if all(os.path.isfile(o) for o in outs)
-                                else "wrote no transcript for some files"))
+            with whisper.on_card(self.model, log) as now:
+                done = toolcapture.run(
+                    self._whisper([m[1] for m in members], output_dir, now),
+                    label, tool="whisper", report=False,
+                    verify=lambda: ("" if all(os.path.isfile(o) for o in outs)
+                                    else "wrote no transcript for some files"))
             # One detection per member whisper transcribed, in member order:
             # a member it passed over printed no line, so the lines line up
             # with the members that have a transcript. (The one case they do
@@ -446,9 +455,13 @@ class Run:
                         if index < len(languages) else None)
                     index += 1
                     self._keep(member[0], whisper_out)
+                    if now.get(whisper.FELL_BACK):
+                        whisper.note_fallback(self.ram_root, member[0])
                     shutil.rmtree(member[2], ignore_errors=True)
                 else:
                     retry.append(member)
+        except gpu.TurnAborted:
+            _discard_group(group)
         finally:
             shutil.rmtree(output_dir, ignore_errors=True)
         for member in retry:
@@ -619,6 +632,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
         runlog.say("Files:        %d\n" % len(tracks))
         runlog.say("Total time:   %d s (%s)\n" % (total, fmt_hms(total)))
         durationcheck.report()
+        whisper.report_fallbacks(ram_root)
 
     durationcheck.init_log()
     safety.set_run_footer(footer)

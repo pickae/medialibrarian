@@ -124,11 +124,12 @@ class TestThePhaseRunsAndNothingElse:
         exports, settled, scratch = self._stubbed(monkeypatch, tmp_path)
         films = _library(tmp_path, "Films")
         assert run.main(["-O", "commentary", str(films)]) == 0
-        # The GPU-to-CPU ladder runs, against the run's RAM scratch, and the
-        # settled models are what the phase is handed.
+        # The phase is handed the plan before it is settled: that is for the
+        # first commentary, against the run's RAM scratch.
+        assert settled == {}
+        assert exports[0]["whisper"]["model"] == "base.en"
         assert settled == {"cores": str(runlog.cpu_count()),
                            "ram_root": str(scratch)}
-        assert exports[0]["whisper"]["model"] == "base.en"
 
     def test_the_drain_transcribes_with_this_run_s_settings(
             self, monkeypatch, tmp_path):

@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 import tempfile
+import typing
 from typing import NamedTuple
 
 from medialib import commands
@@ -42,7 +43,6 @@ from medialib.lib import (
     durationcheck,
     episodes,
     ffmpegselect,
-    gputurn,
     keepparts,
     languages,
     librarymatch,
@@ -69,6 +69,7 @@ from medialib.lib import (
     tvdbclient,
     workerpool,
 )
+from medialib.lib import whisper as whisper_lib
 from medialib.lib.filmmatch import Film
 from medialib.lib.runlog import log
 
@@ -1394,6 +1395,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     def recap() -> None:
         safety.report_safety_skips()
         durationcheck.report()
+        whisper_lib.report_fallbacks(ram_root)
         movierun._report_unsure_commentaries(unsure)
         if judge_usage.requests:
             movierun._report_commentary_judge_usage(judge_usage)
@@ -1404,17 +1406,13 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
             commentarynaming._report_commentary_names_usage(names_usage)
 
     safety.set_run_footer(recap)
-    whisper: dict = {}
-    whisper_said: list = []
+    whisper: typing.Mapping = {}
     if subtitle_work:
-        from medialib.lib import whisper as whisper_lib
-        whisper = whisper_lib.init_whisper_model(
-            str(runlog.cpu_count()), ram_root, whisper_said.append,
-            commentarytranscription.diarize_mib())
+        whisper = commentarytranscription.whisper_plan(ram_root)
     shows = Shows()
     state = movierun.Run(
         script_dir=script_dir, ram_root=ram_root, skips=skips,
-        fragments_file="", whisper=whisper, whisper_said=whisper_said,
+        fragments_file="", whisper=whisper,
         ffsubsync_quality=quality, long_names=None, unfixed_movies=[],
         unsure_commentaries=unsure, disk_turns=disk_turns,
         scratch_headroom=0, ocr_usage=ocr_usage,
@@ -1423,7 +1421,6 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         convert_remuxes=bool(result.values.get("convertRemuxes")),
         keep_parts=keep_parts, omit_phases=omit, extras_llm=extras_llm,
         film_year_meter="", film_tags=None, carry=None,
-        gpu_gate=gputurn.Gate(os.path.join(ram_root, "gpuTurns")),
         keep_languages=kept, subtitle_languages=wanted,
         items=rules.episode_files, languages_of=shows.languages_of,
         shows=shows, split_meter=os.path.join(ram_root, "split.meter"),

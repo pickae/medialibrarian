@@ -12,6 +12,8 @@ telling speakers apart; and `transcribe-audio -d` with no token is refused
 before anything is made.
 """
 
+import contextlib
+
 import pytest
 
 from medialib.cli import transcribe_audio
@@ -91,47 +93,48 @@ def _anywhere(monkeypatch, outcomes, speakers=True):
     returned, and each run's (device, speakers)."""
     runs = []
 
-    def attempt(*args):
-        runs.append(("cuda", args[-1]))
-        return outcomes.pop(0)
+    def attempt(_mka, _out, _srt, plan, _model, _task, _lang, diarize):
+        runs.append((plan["device"], diarize))
+        return outcomes.pop(0) if plan["device"] == "cuda" else "made"
 
-    def cpu(*args):
-        runs.append((args[3]["device"], args[-1]))
-        return True
+    @contextlib.contextmanager
+    def on_card(plan, _log):
+        yield plan
 
     monkeypatch.setattr(ct, "_whisper_attempt", attempt)
-    monkeypatch.setattr(ct, "_run_whisper", cpu)
+    monkeypatch.setattr(whisper, "on_card", on_card)
     monkeypatch.setattr(whisper, "on_the_cpu", lambda plan: CPU)
     made = ct._transcribe_anywhere("a.mka", "out", "out/a.srt", GPU, True,
                                    "transcribe", "en", "a.srt",
-                                   lambda line: None, ct.contextlib.nullcontext,
-                                   None, speakers)
+                                   lambda line: None, speakers)
     return made, runs
 
 
 def test_a_gpu_run_that_fails_with_speakers_is_made_there_without(
         monkeypatch):
     made, runs = _anywhere(monkeypatch, ["failed", "made"])
-    assert made == (True, False)
+    assert made == (True, False, False)
     assert runs == [("cuda", True), ("cuda", False)]
     assert ct._DIARIZE_BROKEN is True
 
 
 def test_running_out_of_memory_does_not_mark_diarization_broken(monkeypatch):
-    made, runs = _anywhere(monkeypatch, ["out-of-memory", "made"])
-    assert made == (True, False)
+    made, runs = _anywhere(monkeypatch, ["out-of-memory", "out-of-memory",
+                                         "made"])
+    assert made == (True, False, False)
+    assert runs == [("cuda", True), ("cuda", True), ("cuda", False)]
     assert ct._DIARIZE_BROKEN is False
 
 
 def test_the_cpu_fallback_never_tells_the_speakers_apart(monkeypatch):
     made, runs = _anywhere(monkeypatch, ["failed", "failed"])
-    assert made == (True, False)
+    assert made == (True, False, True)
     assert runs == [("cuda", True), ("cuda", False), ("cpu", False)]
 
 
 def test_a_gpu_run_that_makes_it_keeps_its_speakers(monkeypatch):
     made, runs = _anywhere(monkeypatch, ["made"])
-    assert made == (True, True)
+    assert made == (True, True, False)
     assert runs == [("cuda", True)]
 
 
@@ -172,7 +175,7 @@ def _speakers_asked(monkeypatch, tmp_path, name):
 
     def anywhere(*args):
         asked.append(args[-1])
-        return False, False
+        return False, False, False
 
     monkeypatch.setattr(ct, "_speakers_here", lambda plan: True)
     monkeypatch.setattr(ct, "_transcribe_anywhere", anywhere)

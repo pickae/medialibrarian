@@ -9,6 +9,7 @@ import pickle
 import subprocess
 import sys
 import threading
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -948,3 +949,77 @@ class TestHarnessTimeout:
         calls = self._asked(monkeypatch,
                             llmclient.llmharness.HarnessError("it broke"))
         assert len(calls) == llmclient.retry_count() + 1
+
+
+class TestItsTurnOnTheGpu:
+    """One request to a model on this machine's card is one turn on it."""
+
+    @pytest.fixture
+    def asked(self, monkeypatch):
+        from medialib.lib import gpu, modelserver
+        seen: list = []
+        monkeypatch.setattr(
+            llmclient.Llm, "_ask_once",
+            lambda self, *a, **k: seen.append(gpu.held(gpu.MODEL)) or ("yes", 1))
+        monkeypatch.setattr(modelserver, "note_asked",
+                            lambda url, model: seen.append(url))
+        return seen
+
+    def test_a_request_holds_it_and_lets_it_go(self, asked):
+        from medialib.lib import gpu
+        llm = llmclient.Llm(api="openai", url="http://localhost:1/v1", model="m")
+        assert llm.ask("s", "p") == "yes"
+        assert asked == ["http://localhost:1/v1", True]
+        assert not gpu.held(gpu.MODEL)
+
+    @pytest.mark.parametrize("url", ["https://8.8.8.8/v1",
+                                     "http://192.168.1.20:11434/v1"])
+    def test_a_model_on_another_machine_takes_none(self, asked, url):
+        llmclient.Llm(api="openai", url=url, model="m").ask("s", "p")
+        assert asked == [False]
+
+    def test_waiting_for_it_is_not_the_steps_time(self, asked, monkeypatch):
+        from medialib.lib import gpu
+        monkeypatch.setattr(gpu, "_card", [32000])
+        monkeypatch.setattr(gpu, "POLL_SECONDS", 0.01)
+        holding = threading.Event()
+
+        def whisper():
+            with gpu.claim(gpu.WHISPER):
+                holding.set()
+                time.sleep(0.6)
+        thread = threading.Thread(target=whisper)
+        thread.start()
+        holding.wait(5)
+        with llmrequest.time_limit(5):
+            before = llmrequest._deadline()
+            llmclient.Llm(api="openai", url="http://localhost:1/v1",
+                          model="m").ask("s", "p")
+            assert llmrequest._deadline() - before > 0.3
+        thread.join()
+
+    def test_an_interrupted_wait_is_the_runs_end(self, asked, monkeypatch):
+        from medialib.lib import gpu
+        monkeypatch.setattr(gpu, "_card", [32000])
+        monkeypatch.setattr(gpu, "_may_start", lambda *a: False)
+        runcontext.note_interrupted()
+        with pytest.raises(llmrequest.RunInterruptedError):
+            llmclient.Llm(api="openai", url="http://localhost:1/v1",
+                          model="m").ask("s", "p")
+        assert asked == []
+
+    def test_a_server_stopped_for_whisper_is_brought_back_first(
+            self, asked, monkeypatch):
+        from medialib.lib import gpu, modelserver
+        url = "http://localhost:1/v1"
+        gpu.keep_record("evicted." + modelserver._digest(modelserver.root(url)),
+                        {"wanted": False})
+
+        def bring_up(server, log, until=None):
+            assert not gpu.held(gpu.MODEL)
+            asked.append("brought up")
+            modelserver._back_up(server.url)
+            return True
+        monkeypatch.setattr(modelserver.Server, "bring_up", bring_up)
+        llmclient.Llm(api="openai", url=url, model="m").ask("s", "p")
+        assert asked == ["brought up", url, True]

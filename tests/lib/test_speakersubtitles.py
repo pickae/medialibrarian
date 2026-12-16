@@ -100,7 +100,7 @@ class TestATranscribedCommentary:
         def anywhere(mka, out_dir, whisper_srt, *args):
             with open(whisper_srt, "w", encoding="utf-8") as handle:
                 handle.write(LABELLED)
-            return True, True
+            return True, True, False
 
         monkeypatch.setattr(ct, "_speakers_here", lambda plan: True)
         monkeypatch.setattr(ct, "_transcribe_anywhere", anywhere)

@@ -52,7 +52,7 @@ def ingest(monkeypatch):
         monkeypatch.setattr(cd, "probe", probe)
         monkeypatch.setattr(rules, "_run_capture",
                             lambda argv: edits.append(argv) or "")
-        state = SimpleNamespace(whisper={"modelMulti": "x"}, whisper_said=[],
+        state = SimpleNamespace(whisper={"modelMulti": "x"},
                                 unsure_commentaries=[])
         run_module._detect_commentaries(state, "/library")
         return state
@@ -116,7 +116,7 @@ def test_unnamed_commentaries_are_numbered_when_the_probe_failed(monkeypatch):
     edits = []
     monkeypatch.setattr(rules, "_run_capture",
                         lambda argv: edits.append(argv) or "")
-    state = SimpleNamespace(whisper={}, whisper_said=[],
+    state = SimpleNamespace(whisper={},
                             unsure_commentaries=[])
     run_module._detect_commentaries(state, "/library")
     assert edits == [["mkvpropedit", MOVIE, "--edit", "track:3",
@@ -152,7 +152,7 @@ def test_a_probe_that_failed_leaves_the_film_as_it_is(monkeypatch, capsys):
     edits = []
     monkeypatch.setattr(rules, "_run_capture",
                         lambda argv: edits.append(argv) or "")
-    state = SimpleNamespace(whisper={}, whisper_said=[],
+    state = SimpleNamespace(whisper={},
                             unsure_commentaries=[])
     run_module._detect_commentaries(state, "/library")
     assert edits == []

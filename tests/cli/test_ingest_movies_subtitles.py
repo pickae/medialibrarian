@@ -158,7 +158,7 @@ def ingested(monkeypatch):
         state = run_module.Run(script_dir="", ram_root="", skips=None,
                                fragments_file="",
                                whisper={"jobs": whisper_lib.WHISPER_JOBS},
-                               whisper_said=[], ffsubsync_quality=quality,
+                               ffsubsync_quality=quality,
                                long_names=tmdblookup.LongNames(),
                                unfixed_movies=[])
         run_module._ingest(state, "/x", subtitle_work, "x")
@@ -274,14 +274,14 @@ def test_start_subtitle_lane_runs_without_providers_when_checking_existing(
                         lambda _r: [])
     monkeypatch.setattr(run_module.lanes, "SubtitleLane", FakeLane)
     state = run_module.Run(script_dir="", ram_root="", skips=None,
-                           fragments_file="", whisper={}, whisper_said=[],
+                           fragments_file="", whisper={},
                            ffsubsync_quality="confidence")
     lane = run_module._start_subtitle_lane(state, "/x", True, None)
     assert isinstance(lane, FakeLane)
     assert seen == {"check_existing": True, "started": True}
 
     state_no = run_module.Run(script_dir="", ram_root="", skips=None,
-                              fragments_file="", whisper={}, whisper_said=[],
+                              fragments_file="", whisper={},
                               ffsubsync_quality="no")
     assert run_module._start_subtitle_lane(
         state_no, "/x", True, None) is None

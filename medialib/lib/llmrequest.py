@@ -86,6 +86,14 @@ def time_limit(seconds: float) -> Iterator[None]:
         _limit.until = before
 
 
+def give_back(seconds: float) -> None:
+    """``seconds`` added to this thread's :func:`time_limit`: time that was
+    not the model's, spent waiting for whisper to be done with the GPU."""
+    until = _deadline()
+    if until is not None:
+        _limit.until = until + seconds
+
+
 def _deadline() -> float | None:
     return getattr(_limit, "until", None)
 

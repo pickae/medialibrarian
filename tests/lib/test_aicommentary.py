@@ -233,7 +233,6 @@ class TestIngestMoviesWiring:
         monkeypatch.setattr(aicommentary, "judge", fake_judge)
         state = SimpleNamespace(
             whisper={"modelMulti": "x"},
-            whisper_said=[],
             unsure_commentaries=[],
             commentary_judge_usage=aicommentary.Usage(),
         )

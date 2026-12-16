@@ -331,7 +331,7 @@ class TestTheMiddleOfTheIngest:
             script_dir="", ram_root=str(tmp_path), skips=None,
             fragments_file="",
             whisper={"jobs": whisper_lib.WHISPER_JOBS, "device": device},
-            whisper_said=[], ffsubsync_quality="yes",
+            ffsubsync_quality="yes",
             long_names=tmdblookup.LongNames(), unfixed_movies=[],
             disk_turns="", scratch_headroom=0)
         monkeypatch.setattr(state, "improve_main_movie", improve,
@@ -375,6 +375,7 @@ class TestTheMiddleOfTheIngest:
 
     def test_with_whisper_on_the_gpu_the_transcode_runs_beside_it(
             self, monkeypatch, tmp_path):
+        monkeypatch.setattr(run_module.gpu, "card_mib", lambda: 32000)
         _order, _walked, threads, _state = self._stubbed(monkeypatch,
                                                          tmp_path, "cuda")
         assert threads["lossless"] is not threads["whisper"]

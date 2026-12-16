@@ -274,10 +274,12 @@ def _from_server(url: str, model: str, key: str) -> dict:
             said["tools"] = bool(caps["supports_tools"])
     if said or not model:
         return said
-    # A POST naming the model is a request to load it on the ninfer switcher,
-    # as on Ollama: not sent at all once the run is interrupted.
-    from medialib.lib import runcontext
-    if runcontext.interrupted():
+    # A model switcher takes any POST naming a model as a request to load it,
+    # and has nothing to say here: asking would put the model on the GPU for
+    # no answer. Nor is an interrupted run's server asked, or one that does not
+    # say what it is.
+    from medialib.lib import modelserver, runcontext
+    if runcontext.interrupted() or modelserver.kind(url) in (None, "switcher"):
         return said
     shown = _server_json(root + "/api/show", key, {"model": model})
     if not isinstance(shown, dict):

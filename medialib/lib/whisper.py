@@ -16,13 +16,16 @@ in the same pass - costs a fraction of that and is what actually fills a GPU.
 The plan therefore fills one run's slots before it considers a second run.
 """
 
+import contextlib
 import os
 import re
 import subprocess
 import sys
+import threading
+from collections.abc import Callable, Iterator, Mapping
 
 from medialib import helpers
-from medialib.lib import settings
+from medialib.lib import gpu, modelserver, runlog, settings
 
 __all__ = [
     "WHISPER_COMMAND",
@@ -43,6 +46,12 @@ __all__ = [
     "WHISPER_GPU_MODELS",
     "whisper_is_multilingual",
     "whisper_works",
+    "launcher",
+    "on_card",
+    "LazyPlan",
+    "FELL_BACK",
+    "note_fallback",
+    "report_fallbacks",
     "settle_gpu_plan",
     "init_whisper_model",
     "detected_languages",
@@ -198,6 +207,15 @@ def whisper_is_multilingual(model: str) -> bool:
     return not (model.endswith(".en") or model.startswith("distil-"))
 
 
+def launcher(device: str, tool: tuple | None = None) -> list:
+    """How ``tool``, a whisper program - :data:`WHISPER_COMMAND` unless given -
+    is started: on the GPU only in
+    whisper's turn on it (:func:`on_card`), or RuntimeError."""
+    if device == "cuda":
+        gpu.require(gpu.WHISPER)
+    return list(tool or WHISPER_COMMAND)
+
+
 def whisper_works(device: str, compute_type: str, model: str,
                   ram_root: str, threads: str) -> int:
     """The functional probe of one device/compute/model combo.
@@ -221,7 +239,7 @@ def whisper_works(device: str, compute_type: str, model: str,
         return 1
     try:
         ran = subprocess.run(
-            [*WHISPER_COMMAND, probe, "--output_dir",
+            [*launcher(device), probe, "--output_dir",
              ram_root, "--model", model, "--language", "en",
              "--output_format", "srt", "--device", device,
              "--compute_type", compute_type, "--threads", threads],
@@ -247,18 +265,6 @@ def job_vram_mib(settled: dict) -> int:
              for candidate, multi, fixed, per_slot in WHISPER_GPU_MODELS
              if candidate in wanted or multi in wanted]
     return max(costs, default=0)
-
-
-def _nvidia_smi(args) -> str:
-    """nvidia-smi's stdout for these arguments, or ``""`` when the tool is
-    absent."""
-    try:
-        proc = subprocess.run(["nvidia-smi"] + list(args),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    return proc.stdout.decode("utf-8", "replace")
 
 
 def batch_slots() -> int:
@@ -332,11 +338,6 @@ def settle_gpu_plan(free_vram: str, fixed: int, per_slot: int,
     return (0, 0)
 
 
-# How long whisper waits for the card to show the memory a model it had
-# unloaded gave back.
-UNLOAD_SETTLE_SECONDS = 30
-
-
 def _narrowest_mib(row: tuple) -> int:
     """The free VRAM in MiB the narrowest run of a :data:`WHISPER_GPU_MODELS`
     row needs, as :func:`settle_gpu_plan` counts its share of the card."""
@@ -345,17 +346,150 @@ def _narrowest_mib(row: tuple) -> int:
     return -(-need * 100 // WHISPER_VRAM_SHARE)
 
 
-def _room_on_the_card(log) -> None:
-    """Before whisper measures the card: the model servers this run - or the
-    run around it - started, stopped (:func:`modelserver.stop_started`), and
-    the memory they gave back waited for - a model of the run's left on the
-    card would send whisper to the CPU. A server the run found running is
-    left, and whisper makes do with what remains."""
-    from medialib.lib import gputurn, modelserver
+@contextlib.contextmanager
+def on_card(plan: Mapping, log) -> Iterator[dict]:
+    """The plan one whisper process runs on, and the GPU's turn for it
+    (:mod:`medialib.lib.gpu`) while the block runs. Every whisper process is
+    started inside one of these.
 
-    if modelserver.stop_started(log, "so whisper has the GPU"):
-        gputurn.wait_for_vram(_narrowest_mib(WHISPER_GPU_MODELS[0]),
-                              UNLOAD_SETTLE_SECONDS)
+    The card is cleared of any language model first, and one another command is
+    using is waited for (:func:`modelserver.whispers_turn`). Where something else
+    still holds so much of it that ``plan`` does not fit, the plan handed back
+    is a smaller one, or the CPU's - so read the model and the device off that
+    one. A plan for the CPU waits for nothing."""
+    if plan.get("device") != "cuda":
+        yield dict(plan)
+        return
+    need = job_vram_mib(dict(plan))
+    with modelserver.whispers_turn(need, log):
+        yield _fitted(dict(plan), need, log)
+
+
+def _fitted(plan: dict, need: int, log) -> dict:
+    """``plan``, or the best one for what the card has free where it has less
+    than the ``need`` MiB ``plan`` takes."""
+    free = gpu.budget_mib()
+    if free is None or free >= need:
+        return plan
+    names = [row[0] for row in WHISPER_GPU_MODELS]
+    at = names.index(plan["model"]) if plan["model"] in names else 0
+    for model, multi, fixed, per_slot in WHISPER_GPU_MODELS[at:]:
+        jobs, slots = settle_gpu_plan(str(free), fixed, per_slot,
+                                      int(plan.get("floorMib") or 0))
+        if jobs:
+            log("WARNING: only %d MiB of the GPU is free, this whisper run "
+                "uses %s with %d batch slots" % (free, model, slots))
+            return {**plan, "model": model, "modelMulti": multi,
+                    "batchSlots": slots}
+    log("WARNING: only %d MiB of the GPU is free, too little for whisper: "
+        "this run is the CPU's, with a small model" % free)
+    return {**on_the_cpu(plan), FELL_BACK: True}
+
+
+# Set in a plan that is the CPU's though the machine has a GPU whisper could
+# run on: what it makes is worth saying at the end of the run.
+FELL_BACK = "fellBack"
+
+
+class LazyPlan(Mapping):
+    """The plan :func:`init_whisper_model` settles, settled the first time
+    anything reads it: a run that has nothing to transcribe never takes the
+    GPU for it. ``settle`` makes it, and can be pickled; a worker started
+    after it was settled is handed the plan itself."""
+
+    def __init__(self, settle: Callable[[], dict]) -> None:
+        self._settle = settle
+        self._plan: dict | None = None
+        self._lock = threading.Lock()
+
+    def _settled(self) -> dict:
+        with self._lock:
+            if self._plan is None:
+                self._plan = self._settle()
+            return self._plan
+
+    def __getitem__(self, name):
+        return self._settled()[name]
+
+    def __iter__(self):
+        return iter(self._settled())
+
+    def __len__(self) -> int:
+        return len(self._settled())
+
+    def __bool__(self) -> bool:
+        return True
+
+    def __reduce__(self):
+        if self._plan is not None:
+            return dict, (self._plan,)
+        return LazyPlan, (self._settle,)
+
+
+# The transcripts a run made on the CPU for want of the GPU, one name a line,
+# in the scratch its workers share.
+_FALLBACKS = "whisperFellBack"
+
+
+def note_fallback(ram_root: str, name: str) -> None:
+    """``name`` was transcribed on the CPU though there is a GPU."""
+    with contextlib.suppress(OSError), \
+            open(os.path.join(ram_root, _FALLBACKS), "a",
+                 encoding="utf-8") as handle:
+        handle.write(name.replace("\n", " ") + "\n")
+
+
+def report_fallbacks(ram_root: str) -> None:
+    """At the end of a run: what it transcribed on the CPU for want of the
+    GPU, as those transcripts are a small model's."""
+    try:
+        with open(os.path.join(ram_root, _FALLBACKS),
+                  encoding="utf-8") as handle:
+            names = list(dict.fromkeys(handle.read().splitlines()))
+    except OSError:
+        return
+    runlog.warn("%d transcript(s) were made on the CPU with a small model, as "
+                "whisper could not have the GPU - delete them and run again "
+                "for better ones:\n%s"
+                % (len(names), "\n".join("  " + name for name in names)))
+
+
+def _settle_on_card(ram_root: str, threads: str, floor_mib: int,
+                    log) -> tuple | None:
+    """The best model this card runs now, in whisper's turn on it: the model,
+    its multilingual counterpart, the runs at once and the batch slots of
+    each. None where it runs none."""
+    free = gpu.budget_mib() or 0
+    log("GPU found with {} MiB free, looking for the best whisper model "
+        "it can run ...".format(free))
+    fits = False
+    for candidate, multi, fixed, per_slot in WHISPER_GPU_MODELS:
+        jobs, slots = settle_gpu_plan(str(free), fixed, per_slot, floor_mib)
+        if not jobs:
+            continue
+        fits = True
+        if whisper_works("cuda", "float16", candidate, ram_root, threads) != 0:
+            log("WARNING: the GPU cannot run whisper on {}, trying a smaller "
+                "model".format(candidate))
+            continue
+        # The multilingual counterpart is probed too, unless the winner is
+        # multilingual itself (then there is nothing to pick).
+        if whisper_is_multilingual(candidate):
+            multi = candidate
+        elif whisper_works("cuda", "float16", multi, ram_root, threads) != 0:
+            # base is tiny and runs wherever the probe above just succeeded.
+            log("WARNING: the GPU cannot run whisper on {}, falling back to "
+                "base for the non-English work".format(multi))
+            multi = "base"
+        return candidate, multi, jobs, slots
+    if fits:
+        log("WARNING: the GPU cannot run whisper at all (missing CUDA "
+            "libraries?), falling back to the CPU")
+    else:
+        log("WARNING: only {} MiB of the GPU is free, too little for whisper "
+            "(the smallest model needs {} MiB), falling back to the CPU"
+            .format(free, _narrowest_mib(WHISPER_GPU_MODELS[-1])))
+    return None
 
 
 def init_whisper_model(cores: str, ram_root: str, log,
@@ -391,57 +525,23 @@ def init_whisper_model(cores: str, ram_root: str, log,
     jobs = max(count // WHISPER_CPU_THREADS, 1)
     slots = cpu_batch_slots()
 
-    listing = _nvidia_smi(["-L"])
+    listing = gpu.nvidia_smi(["-L"])
     gpu_present = any(line.startswith("GPU") for line in listing.splitlines())
+    fell_back = False
     if gpu_present:
-        _room_on_the_card(log)
-        # First line of the memory query, with a 0 default for a query that
-        # printed nothing.
-        query = _nvidia_smi(
-            ["--query-gpu=memory.free", "--format=csv,noheader,nounits"])
-        lines = query.splitlines()
-        free_vram = lines[0] if lines else ""
-        free_vram = free_vram if free_vram else "0"
-        log("GPU found with {} MiB free, looking for the best whisper model "
-            "it can run ...".format(free_vram))
-        fits = False
-        for row in WHISPER_GPU_MODELS:
-            candidate, candidate_multi, fixed, per_slot = row
-            plan_jobs, plan_slots = settle_gpu_plan(free_vram, fixed,
-                                                    per_slot, floor_mib)
-            if not plan_jobs:
-                continue
-            fits = True
-            if whisper_works("cuda", "float16", candidate, ram_root, threads) == 0:
-                device = "cuda"
-                compute_type = "float16"
-                model = candidate
-                jobs, slots = plan_jobs, plan_slots
-                # The multilingual counterpart of the row that won, probed too
-                # unless the winner is multilingual itself (then there is
-                # nothing to pick).
-                if whisper_is_multilingual(model):
-                    model_multi = model
-                elif whisper_works("cuda", "float16", candidate_multi,
-                                    ram_root, threads) == 0:
-                    model_multi = candidate_multi
-                else:
-                    # base is tiny and runs wherever the probe above just
-                    # succeeded.
-                    log("WARNING: the GPU cannot run whisper on {}, falling "
-                        "back to base for the non-English work".format(
-                            candidate_multi))
-                    model_multi = "base"
-                break
-            log("WARNING: the GPU cannot run whisper on {}, trying a smaller "
-                "model".format(candidate))
-        if device != "cuda" and not fits:
-            log("WARNING: only {} MiB of the GPU is free, too little for "
-                "whisper (the smallest model needs {} MiB), falling back to "
-                "the CPU".format(free_vram, _narrowest_mib(WHISPER_GPU_MODELS[-1])))
-        elif device != "cuda":
-            log("WARNING: the GPU cannot run whisper at all (missing CUDA "
-                "libraries?), falling back to the CPU")
+        found = None
+        try:
+            with modelserver.whispers_turn(None, log):
+                found = _settle_on_card(ram_root, threads, floor_mib, log)
+        except gpu.TurnAborted:
+            # The run is over: no plan it gets is used.
+            pass
+        if found:
+            device, compute_type = "cuda", "float16"
+            model, model_multi, jobs, slots = found
+        else:
+            fell_back = (gpu.card_mib() or 0) \
+                >= _narrowest_mib(WHISPER_GPU_MODELS[-1])
 
     if device == "cuda":
         log("Transcribing on the GPU (cuda, float16) with {}, {} at a time, "
@@ -468,6 +568,8 @@ def init_whisper_model(cores: str, ram_root: str, log,
         "jobs": jobs,
         "batchSlots": slots,
     }
+    if fell_back:
+        settled[FELL_BACK] = True
     # Said only where it is owed: the CPU has no card to bill, and its runs
     # already fill the cores at their own width.
     if device == "cuda":
@@ -526,7 +628,7 @@ def diarize_token() -> str:
     return settings.value(TOKEN_VARIABLE).strip()
 
 
-def _whisperx_threads(plan: dict) -> str:
+def _whisperx_threads(plan: Mapping) -> str:
     """A WhisperX run's threads: the plan's GPU share where the run is on the
     GPU, the plan's CPU width otherwise."""
     if plan.get("device") == "cuda" and plan.get("whisperxThreads"):
@@ -534,7 +636,7 @@ def _whisperx_threads(plan: dict) -> str:
     return str(plan["threads"])
 
 
-def command(inputs, output_dir: str, *, model: str, plan: dict,
+def command(inputs, output_dir: str, *, model: str, plan: Mapping,
             output_format: str, task: str = "", language: str = "",
             cued: bool = False, diarize: bool = False,
             initial_prompt: str = "", quiet: bool = False) -> list:
@@ -565,7 +667,7 @@ def command(inputs, output_dir: str, *, model: str, plan: dict,
         # WhisperX always batches, so a plan with no slots runs one window at
         # a time. Its lines are cut at the words alignment finds, and a
         # translation is not aligned - it refuses the line flags outright.
-        argv = [*WHISPERX_COMMAND, *head,
+        argv = [*launcher(plan["device"], WHISPERX_COMMAND), *head,
                 "--compute_type", plan["computeType"],
                 "--device", plan["device"],
                 "--threads", str(_whisperx_threads(plan)),
@@ -583,7 +685,7 @@ def command(inputs, output_dir: str, *, model: str, plan: dict,
              if slots else [])
     if slots and cued:
         batch += ["--word_timestamps", "True", *lines]
-    argv = [*WHISPER_COMMAND, *head,
+    argv = [*launcher(plan["device"]), *head,
             "--compute_type", plan["computeType"],
             "--vad_filter", "True", *prompt, *batch,
             "--output_format", output_format, "--device", plan["device"],

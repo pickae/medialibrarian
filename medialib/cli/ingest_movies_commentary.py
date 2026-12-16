@@ -21,7 +21,7 @@ import dataclasses
 import os
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from medialib import commands
 from medialib.cli import ingest_movies as rules
@@ -86,7 +86,7 @@ def _commentary_names(roots: list, names: list, write: bool, lookup,
                       site: dvdcompare.Site | None = None,
                       usage: aicommentarynames.Usage | None = None,
                       film_tags: dict[tuple[str, str], str] | None = None,
-                      whisper: dict | None = None,
+                      whisper: Mapping | None = None,
                       whisper_provider=None) -> int:
     """The commentary naming phase on its own: a film whose commentary tracks
     are only numbered has them named after who is speaking in each, read from
@@ -129,7 +129,7 @@ def _commentary_names_in(root: str, name: str, write: bool, lookup,
                          site: dvdcompare.Site | None = None,
                          usage: aicommentarynames.Usage | None = None,
                          film_tags: dict[tuple[str, str], str] | None = None,
-                         whisper: dict | None = None,
+                         whisper: Mapping | None = None,
                          whisper_provider=None, films=None,
                          names_list: str = "", by_show: bool = False) -> None:
     """One folder's commentary tracks named, or what would be, and its list
@@ -355,7 +355,7 @@ def _plan_commentary_names(movie: str, base: str, lookup,
                            intro_namer=None,
                            transcribe_opening=None,
                            extract_subtitle=None,
-                           whisper: dict | None = None,
+                           whisper: Mapping | None = None,
                            whisper_provider=None,
                            defer: bool = False) -> tuple:
     """How one film's commentary tracks are to be named, said and not yet
@@ -494,7 +494,7 @@ def _plan_commentary_names_from_intro(
         prior_notes: tuple[str, ...] = (),
         usage: aicommentarynames.Usage | None = None,
         intro_namer=None, transcribe_opening=None, extract_subtitle=None,
-        whisper: dict | None = None, whisper_provider=None,
+        whisper: Mapping | None = None, whisper_provider=None,
         defer: bool = False) -> tuple:
     """Name generically labelled commentary groups (``Commentary`` /
     ``Commentary N``) from speaker introductions in their first 5 minutes.

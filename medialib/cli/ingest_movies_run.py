@@ -10,14 +10,15 @@ commentary naming, are `ingest_movies_phases.py` and
 `ingest_movies_commentary.py`.
 """
 
-import contextlib
 import functools
+import itertools
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import typing
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -60,13 +61,12 @@ from medialib.lib import (
     ffmpegselect,
     filmrecord,
     fixedpoint,
-    gputurn,
+    gpu,
     imageattachments,
     imdbdata,
     keepparts,
     languages,
     modelmeter,
-    modelserver,
     pendingedits,
     phaselog,
     plexnames,
@@ -91,6 +91,7 @@ from medialib.lib import (
     treewalk,
     workerpool,
 )
+from medialib.lib import whisper as whisper_lib
 
 # One job wants about four cores: audio work is I/O bound long before it is CPU
 # bound.
@@ -131,10 +132,10 @@ class Run:
     ram_root: str
     skips: safety.RunSkipLog
     fragments_file: str
-    whisper: dict
-    # What settling ``whisper`` said, still to be printed: held back until
-    # there is a commentary to transcribe, and empty once it has been.
-    whisper_said: list
+    # The plan whisper runs on (whisper.LazyPlan), settled when the first
+    # commentary asks for it: most films have none, and settling it takes the
+    # GPU from whatever is on it.
+    whisper: typing.Mapping
     ffsubsync_quality: str
     long_names: tmdblookup.LongNames
     unfixed_movies: list
@@ -1619,6 +1620,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         safety.report_safety_skips()
         durationcheck.report()
         phasemodes._report_long_names(long_names)
+        whisper_lib.report_fallbacks(ram_root)
         _report_unfixed_movies(unfixed_movies)
         _report_commentary_orphans(commentary_orphans)
         _report_unsure_commentaries(unsure_commentaries)
@@ -1638,25 +1640,13 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 
     safety.set_run_footer(recap)
 
-    whisper = {}
-    whisper_said: list = []
+    whisper: typing.Mapping = {}
     if subtitle_work:
-        # Done once, before anything is queued, so every worker inherits the
-        # answer instead of probing the GPU again. Skipped when the subtitle work
-        # is off: the probe IS a whisper run, so without pipx it would spend the
-        # startup failing its way down the whole table to reach a conclusion
-        # nothing will use. What it found is only said once there is a
-        # commentary to transcribe with it: most films have none, and a
-        # library without one would otherwise open on the GPU's plan for work
-        # it never gets.
-        from medialib.lib import whisper as whisper_lib
-        whisper = whisper_lib.init_whisper_model(
-            str(runlog.cpu_count()), ram_root, whisper_said.append,
-            commentarytranscription.diarize_mib())
+        # Without pipx the plan is never made: its probe is a whisper run.
+        whisper = commentarytranscription.whisper_plan(ram_root)
 
     state = Run(script_dir=script_dir, ram_root=ram_root, skips=skips,
                 fragments_file=fragments_file, whisper=whisper,
-                whisper_said=whisper_said,
                 ffsubsync_quality=ffsubsync_quality, long_names=long_names,
                 unfixed_movies=unfixed_movies,
                 commentary_orphans=commentary_orphans,
@@ -1672,7 +1662,6 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                 keep_parts=keep_parts,
                 omit_phases=omit_phases, extras_llm=extras_llm,
                 film_year_meter=film_year_meter,
-                gpu_gate=gputurn.Gate(os.path.join(ram_root, "gpuTurns")),
                 keep_languages=kept, subtitle_languages=wanted)
 
     listed = dict(zip(roots, names, strict=True))
@@ -1797,14 +1786,9 @@ def _chapter_extra(state, root: str, llm, movie: str, whisper: bool) -> str:
     label = os.path.relpath(movie, root)
     scratch = tempfile.mkdtemp(prefix="extra-chapters-", dir=state.ram_root)
     try:
-        # A model served from this machine or its network may be on the card
-        # whisper is using; a hosted one never is.
-        on_gpu = llm.traits.local
         done = chapterwork.chapter(
             movie, scratch, llm, label, state.script_dir, log,
-            allow_audio=whisper, disk=lambda: diskturn.turn(movie),
-            gpu=(lambda: _gpu_claim(state, "llm", _llm_vram_mib()))
-            if on_gpu else contextlib.nullcontext)
+            allow_audio=whisper, disk=lambda: diskturn.turn(movie))
         if isinstance(done, chapterwork.Deferred):
             return "later"
         if done is None or not done.marks:
@@ -2009,8 +1993,6 @@ def _listen_for_commentaries(state, movie: str, audio: list,
     suspects = commentarydetection.suspects(audio)
     if not suspects:
         return [], []
-    while state.whisper_said:
-        log(state.whisper_said.pop(0))
     log("Listening for commentaries: " + movie)
     measures, why = commentarydetection.probe(movie, audio[0], suspects,
                                               state.whisper)
@@ -2821,11 +2803,11 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
     remux = lanes.RemuxLane(items_of(state, root), state.improve_main_movie,
                             locks, commentary_work, log, row,
                             subtitles=fetching, carry=carry)
-    beside = commentary_work and state.whisper.get("device") == "cuda"
+    beside = commentary_work and gpu.card_mib() is not None
     transcoding = None
     target = trackmodel.lossless_audio_target()
     transcode = "transcoding lossless audio to %s" % target + (
-        ", beside the commentary transcription (whisper is on the GPU)"
+        ", beside the commentary transcription, which is the GPU's"
         if beside else "")
     # Declared, not lazy: the films are checked by workers, and beside the
     # transcription on a thread of its own.
@@ -2851,7 +2833,6 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
 
         if commentary_work:
             transcribing = phaselog.Phase(TRANSCRIBE_PHASE, log=log).start()
-            jobs = state.whisper["jobs"]
             tracker = _CarryTracker(
                 lanes.TranscriptTracker(remux.transcripts_done, row), carry)
             state.scratch_headroom = lanes.TRANSCRIBING_RAM_HEADROOM
@@ -2866,7 +2847,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                     state.whisper,
                     log,
                     lambda producer: _drain_commentary(
-                        state, _with_carried(state, producer), jobs, tracker),
+                        state, _with_carried(state, producer), tracker),
                     rules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
                     discard_existing=lambda prefix, movie,
                     _durations=durations: _sidecar_too_small(
@@ -3109,93 +3090,21 @@ def _say_what_was_said(ahead: dict) -> None:
 
 
 def _transcribe_one(state, record: str, lane: str = "") -> None:
-    """One queued transcription; ``lane`` names it beside the other lanes.
-
-    On the GPU it holds a claim on it for as long as it runs, so that a model
-    the chapter lane asks beside it is only started where both fit."""
+    """One queued transcription; ``lane`` names it beside the other lanes."""
     with console.about(record, lane):
         try:
             commentarytranscription.transcribe_commentary(
                 record, state.whisper, rules.MAX_WHISPER_SYNC_OFFSET,
-                state.ffsubsync_quality, state.ram_root, log,
-                gpu=lambda: _whisper_turn(state),
-                make_room=lambda: _room_for_whisper(state),
-                llm_turn=lambda: _gpu_claim(state, "llm", _llm_vram_mib()))
-        except gputurn.GateAborted:
+                state.ffsubsync_quality, state.ram_root, log)
+        except gpu.TurnAborted:
             return
 
 
-# How long whisper waits for the card to show the memory a model server it
-# stopped gave back.
-_UNLOAD_SETTLE_SECONDS = 30
-
-
-@contextlib.contextmanager
-def _whisper_turn(state):
-    """Whisper's turn on the GPU. A model server this run started still sits
-    on the card when nothing else of the run is using it - the track tagging
-    and chapter work leave it up - so it is stopped first, and whisper waits
-    for its memory to come back. One the run found running is left."""
-    from medialib.lib import whisper as whisper_lib
-
-    need = whisper_lib.job_vram_mib(state.whisper)
-    with _gpu_claim(state, "whisper", need):
-        gate = getattr(state, "gpu_gate", None)
-        if need and gate is not None and not gate.others_active("whisper"):
-            if modelserver.stop_started(log, "so whisper has the GPU"):
-                _wait_for_vram(need)
-        yield
-
-
-# How long a whisper run that ran out of GPU memory waits for the card to
-# have the room before it goes to the CPU instead.
-_OUT_OF_MEMORY_WAIT_SECONDS = 180
-
-
-def _room_for_whisper(state) -> bool:
-    """After a whisper run ran out of GPU memory, inside its turn: stop the
-    model servers this run started, unless a model is answering beside it, and
-    wait for the room - whether the card has it. Memory held by work outside
-    the run may come back in that time, or not."""
-    from medialib.lib import whisper as whisper_lib
-
-    need = whisper_lib.job_vram_mib(state.whisper)
-    gate = getattr(state, "gpu_gate", None)
-    if gate is None or not gate.others_active("whisper"):
-        modelserver.stop_started(log, "so whisper has the GPU")
-    return _wait_for_vram(need, _OUT_OF_MEMORY_WAIT_SECONDS)
-
-
-def _wait_for_vram(need_mib: int,
-                   seconds: float = _UNLOAD_SETTLE_SECONDS) -> bool:
-    """Wait, up to ``seconds``, until the card has ``need_mib`` MiB free:
-    whether it does, or cannot say."""
-    return gputurn.wait_for_vram(need_mib, seconds, safety.abort_requested)
-
-
-def _gpu_claim(state, kind: str, need_mib: int | None):
-    """The GPU's turn for ``kind`` work needing ``need_mib`` MiB, or nothing to
-    hold where the run keeps none (no GPU, or whisper on the CPU)."""
-    gate = getattr(state, "gpu_gate", None)
-    if gate is None or (kind == "whisper" and not need_mib):
-        return contextlib.nullcontext()
-    return gate.claim(kind, need_mib, safety.abort_requested, log)
-
-
-def _llm_vram_mib() -> int | None:
-    """The llmVramGB setting in MiB: the GPU memory the model needs
-    beside other work on this machine's card. None when unset or unreadable,
-    which is that it needs all of it."""
-    try:
-        return int(float(os.environ.get("llmVramGB", "")) * 1024)
-    except ValueError:
-        return None
-
-
-def _drain_commentary(state, producer, jobs: int, tracker=None) -> None:
-    """The queue exportCommentary prepared, at ``jobs`` workers - a width that
-    is whisper's and not the core count, one run already spanning the GPU or
-    every CPU thread.
+def _drain_commentary(state, producer, tracker=None) -> None:
+    """The queue exportCommentary prepared, as wide as whisper's plan says and
+    not the core count, one run already spanning the GPU or every CPU thread.
+    The plan is settled once the first record is there, and not at all without
+    one.
 
     ``producer`` yields ``(record, size)`` as it prepares the commentary, so
     the preparation runs beside the transcription rather than in front of it.
@@ -3208,13 +3117,18 @@ def _drain_commentary(state, producer, jobs: int, tracker=None) -> None:
     once it is done - a :class:`lanes.TranscriptTracker`, which is how the
     remux lane learns which films' transcripts are all on disk.
     """
-    producer = _announcing_whisper(state, producer)
     # Beside the other lanes when a tracker follows it, and its lines then say so.
     lane = "whisper" if tracker is not None else ""
     if tracker is not None:
         producer = _told_of(tracker, producer)
+    producer = iter(producer)
+    first = next(producer, None)
+    if first is None:
+        return
+    jobs = state.whisper.get("jobs") or 1
     work = functools.partial(_transcribe_one, state, lane=lane)
-    workerpool.map(producer, jobs, work, prepared=True, log=log,
+    workerpool.map(itertools.chain([first], producer), jobs, work,
+                   prepared=True, log=log,
                    on_done=None if tracker is None else tracker.record_done)
 
 
@@ -3224,16 +3138,6 @@ def _told_of(tracker, producer):
     for record, size in producer:
         tracker.record_queued(record)
         yield record, size
-
-
-def _announcing_whisper(state, producer):
-    """The records of ``producer``, with what settling whisper said printed in
-    front of the first of them - the first moment it is about work this run
-    will do."""
-    for item in producer:
-        while state.whisper_said:
-            log(state.whisper_said.pop(0))
-        yield item
 
 
 def _transcode_lossless(state, root: str, jobs: int | None = None,
