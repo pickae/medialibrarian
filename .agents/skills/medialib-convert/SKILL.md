@@ -1,6 +1,6 @@
 ---
 name: medialib-convert
-description: Use when the user asks to shrink, re-encode, transcode or convert videos, audiobooks and spoken audio, photos or comics, to join a folder of audio files into one audiobook, or to turn e-books into audiobooks. Each writes a new tree beside the input.
+description: Use when the user asks to shrink, re-encode, transcode or convert videos, audiobooks and spoken audio, photos or comics, to make scanned documents searchable or recreate them in LaTeX, to join a folder of audio files into one audiobook, or to turn e-books into audiobooks. Each writes a new tree beside the input.
 ---
 
 # Converting media with medialib
@@ -16,6 +16,7 @@ from the command's `-h`; read it before choosing options.
 | `convert-and-concat` | both of the above in one go, from folders or archives | docs/commands/convert-and-concat.md, `-h` |
 | `convert-images` | images are to be converted to AVIF, WebP, JPEG XL or JPEG | docs/commands/convert-images.md, `-h` |
 | `convert-comics` | comic archives and comic PDFs are to be recompressed | docs/commands/convert-comics.md, `-h` |
+| `ocr-document` | scanned PDFs, page images or archives of them are to become searchable PDFs or LaTeX projects | docs/commands/ocr-document.md, `-h` |
 | `read-library` | e-books are to be read aloud into audiobooks | docs/commands/read-library.md, `-h` |
 
 ## Before a run

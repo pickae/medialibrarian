@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import zlib
 
-from medialib.lib import pdfpictures
+from medialib.lib import pdfobjects
 
 
 def stream(data: bytes, entries: bytes = b"", packed: bool = True) -> bytes:
@@ -51,4 +51,4 @@ def scanned(path: str, pixels: bytes, width: int, height: int, dpi: int,
 
 def _write(path: str, objects: list[bytes]) -> None:
     with open(path, "wb") as handle:
-        handle.write(pdfpictures._pdf(objects))
+        handle.write(pdfobjects.file_of(objects))

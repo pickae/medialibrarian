@@ -32,8 +32,8 @@ worth refusing over. The rest say what they cannot do and the run goes on:
 | Subtitle Edit's `seconv` | a film's picture subtitles stay pictures, rather than being read into text |
 | `tesseract` | `ingest-papers` lists a scan without text as not identified, unless a vision model reads it (`-A`) |
 | `qpdf`, **or** both `tesseract` and `paddleocr` | `ingest-papers -O ocr` is skipped instead of adding a searchable text layer to scanned PDFs |
-| `jbig2`, `jpegtran`, `opj_compress` | `ingest-papers -O ocr` leaves the page images it would store smaller with them as they are |
-| `verapdf` | `ingest-papers -O ocr` does not mark its PDFs as PDF/A and PDF/UA |
+| `jbig2`, `jpegtran`, `opj_compress` | `ingest-papers -O ocr` and `ocr-document` leave the page images it would store smaller with them as they are |
+| `verapdf` | `ingest-papers -O ocr` and `ocr-document` do not mark their PDFs as PDF/A and PDF/UA |
 | `AtomicParsley` | the podcast episodes that arrive as m4a get no cover art |
 
 Subtitles are all-or-nothing on purpose: a downloaded subtitle is usually cut for
@@ -62,6 +62,22 @@ gated on Hugging Face, so once:
 The token is handed to WhisperX in its environment, never on its command line.
 Without it `transcribe-audio -d` is refused and commentaries are transcribed
 without speakers.
+
+## A TeX for `ocr-document`
+
+Only `ocr-document -l` needs one, and it takes whichever is there. On Debian
+and Ubuntu:
+
+```bash
+sudo apt install texlive-luatex texlive-latex-extra texlive-pictures texlive-science texlive-fonts-extra texlive-lang-european texlive-lang-french texlive-lang-german
+```
+
+`texlive-lang-*` is needed for the languages of your documents; without one,
+its text is hyphenated as English. `texlive-fonts-extra` brings New Computer
+Modern and is large; without it the document is set in Latin Modern. A whole
+TeX Live, MacTeX, MiKTeX or TinyTeX does as well, and so does
+[Tectonic](https://tectonic-typesetting.github.io), a single program that
+downloads the packages it needs.
 
 ## Keeping them up to date
 

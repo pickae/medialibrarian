@@ -149,7 +149,7 @@ class TestShrink:
 def test_the_size_a_jpeg_states():
     data = (b"\xff\xd8\xff\xe0\0\4\0\0\xff\xc0\0\x11\x08"
             b"\x00\x1e\x00\x28\x03" + b"\0" * 12)
-    assert pdfpictures._jpeg_size(data) == (40, 30, 3)
+    assert pdfpictures.jpeg_size(data) == (40, 30, 3)
 
 
 @pytest.mark.fs

@@ -104,7 +104,7 @@ tests/
   cli/  lib/       one module per module under test
   treefiles.py     the `.tree` fixture format: a folder's whole shape as one
                    comparable value, shared by the two commands recorded in it
-  data/            what the tests READ: the 180 recorded pages under
+  data/            what the tests READ: the 261 recorded pages under
                    cliContract/, the cue, name-cleaning, movie-matching and
                    subtitle fixtures, the shared tool stub, and the Dolby
                    Vision claim injector

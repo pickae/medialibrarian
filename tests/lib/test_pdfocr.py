@@ -23,8 +23,8 @@ def _words(*texts: str, width: int = 90) -> list[Word]:
             for at, text in enumerate(texts)]
 
 
-def _found(*texts: str, sure: float = 95.0, box: Box | None = None) -> pdfocr._Found:
-    return pdfocr._Found(box or Box(0, 10, 100 * max(1, len(texts)), 40),
+def _found(*texts: str, sure: float = 95.0, box: Box | None = None) -> pdfocr.Found:
+    return pdfocr.Found(box or Box(0, 10, 100 * max(1, len(texts)), 40),
                          _words(*texts), sure)
 
 
@@ -61,7 +61,7 @@ class TestLinesFound:
         assert shown == [Box(10, 500, 310, 800)]
 
     def test_a_line_over_two_columns_is_parted(self):
-        line = pdfocr._Found(Box(0, 0, 900, 30), [
+        line = pdfocr.Found(Box(0, 0, 900, 30), [
             Word("mud", Box(0, 0, 90, 30)), Word("|", Box(150, 0, 155, 30)),
             Word("sand", Box(400, 0, 500, 30)), Word("12", Box(850, 0, 900, 30))], 90)
         assert [pdfocr._said(part) for part in pdfocr._apart(line)] == [
@@ -117,7 +117,7 @@ class TestPlaced:
         assert 100 <= placed[1].box.left < placed[2].box.left < 190
 
     def test_a_missed_word_goes_in_the_gap(self):
-        line = pdfocr._Found(Box(0, 10, 300, 40), [
+        line = pdfocr.Found(Box(0, 10, 300, 40), [
             Word("the", Box(0, 10, 90, 40)), Word("turn", Box(200, 10, 290, 40))], 90)
         placed = pdfocr._placed("the tides turn", line)
         assert 90 <= placed[1].box.left < placed[1].box.right <= 200
@@ -152,13 +152,13 @@ def test_lines_joined_over_the_gutter_are_parted_there():
         "a a"] * 3 + ["b b"] * 3
 
 
-def _inked(*spans: tuple[int, int], width: int = 100) -> pdfocr._Picture:
+def _inked(*spans: tuple[int, int], width: int = 100) -> pdfocr.Greys:
     """A line's picture with strokes from and to these places."""
     paper = b"\xf0" * width
     row = bytearray(paper)
     for start, stop in spans:
         row[start:stop] = b"\x10" * (stop - start)
-    return pdfocr._Picture(width, 20, paper * 8 + bytes(row) * 4 + paper * 8)
+    return pdfocr.Greys(width, 20, paper * 8 + bytes(row) * 4 + paper * 8)
 
 
 @pytest.mark.pure
@@ -189,13 +189,13 @@ class TestPaddle:
 
 @pytest.mark.pure
 class TestPictures:
-    _PICTURE = pdfocr._Picture(40, 30, bytes(range(40)) * 30)
+    _PICTURE = pdfocr.Greys(40, 30, bytes(range(40)) * 30)
 
     def test_turned_upright(self):
-        picture = pdfocr._Picture(3, 2, bytes([1, 2, 3, 4, 5, 6]))
-        assert pdfocr._turned(picture, 90) == (2, 3, bytes([4, 1, 5, 2, 6, 3]))
-        assert pdfocr._turned(picture, 180) == (3, 2, bytes([6, 5, 4, 3, 2, 1]))
-        assert pdfocr._turned(picture, 270) == (2, 3, bytes([3, 6, 2, 5, 1, 4]))
+        picture = pdfocr.Greys(3, 2, bytes([1, 2, 3, 4, 5, 6]))
+        assert pdfocr.turned_picture(picture, 90) == (2, 3, bytes([4, 1, 5, 2, 6, 3]))
+        assert pdfocr.turned_picture(picture, 180) == (3, 2, bytes([6, 5, 4, 3, 2, 1]))
+        assert pdfocr.turned_picture(picture, 270) == (2, 3, bytes([3, 6, 2, 5, 1, 4]))
 
     def test_a_low_line_is_given_paper_to_stand_on(self):
         cut = pdfocr._cut(self._PICTURE, Box(10, 10, 20, 20))
@@ -205,7 +205,7 @@ class TestPictures:
     @pytest.mark.fs
     def test_a_png_holds_the_same_greys(self, tmp_path):
         path = tmp_path / "a.png"
-        pdfocr._write_png(str(path), self._PICTURE)
+        pdfocr.write_png(str(path), self._PICTURE)
         data = path.read_bytes()
         assert struct.unpack(">LL", data[16:24]) == (40, 30)
         at = data.index(b"IDAT")
@@ -251,10 +251,10 @@ class TestLanguages:
                             {"deu", "eng", "fra", "osd"})
 
     def test_all_there_are_english_first(self):
-        assert pdfocr._languages({}) == "eng+deu+fra"
+        assert pdfocr.languages_told({}) == "eng+deu+fra"
 
     def test_the_setting_s_that_there_is_data_for(self):
-        assert pdfocr._languages({"pdfOcrLanguages": "fra, nld"}) == "fra"
+        assert pdfocr.languages_told({"pdfOcrLanguages": "fra, nld"}) == "fra"
 
 
 class _Model(llmclient.Llm):
@@ -328,8 +328,8 @@ class TestAddTextLayer:
         assert scan.embedded == [{1: "page"}] and scan.logs == []
 
     def test_a_failure_and_nothing_found_go_on_down(self, scan):
-        scan.read = {"vision": pdfocr._GaveUpError("no server"), "paddle": {},
-                     "tesseract": pdfocr._GaveUpError("broken"),
+        scan.read = {"vision": pdfocr.GaveUpError("no server"), "paddle": {},
+                     "tesseract": pdfocr.GaveUpError("broken"),
                      "paddle (CPU)": {2: "page"}}
         assert self._run() == "paddle (CPU)"
         assert scan.logs == [
@@ -428,7 +428,7 @@ class TestEngines:
 
     def test_paddle_failing_gives_up(self, scan):
         self.paddle_status = 1
-        with pytest.raises(pdfocr._GaveUpError):
+        with pytest.raises(pdfocr.GaveUpError):
             scan.read("paddle", "cpu")
 
     def test_the_model_reads_the_lines_tesseract_found(self, scan, monkeypatch):
@@ -472,7 +472,7 @@ class TestEngines:
             self, scan, monkeypatch):
         self._models(monkeypatch, _Model(None, None))
         scan.numbers = [1]
-        with pytest.raises(pdfocr._GaveUpError):
+        with pytest.raises(pdfocr.GaveUpError):
             scan.read("vision", "")
         before = len(self.calls)
         assert self._text(scan.read("tesseract", "")) == {1: ["slow tides"]}
@@ -492,7 +492,7 @@ def test_a_scan_can_be_searched(tmp_path, monkeypatch):
     subprocess.run(["pdftoppm", "-r", "200", "-gray", "-singlefile",
                     str(tmp_path / "printed.pdf"), str(tmp_path / "page")],
                    check=True)
-    picture = pdfocr._picture(str(tmp_path / "page.pgm"))
+    picture = pdfocr.read_picture(str(tmp_path / "page.pgm"))
     scan, dest = str(tmp_path / "scan.pdf"), str(tmp_path / "out.pdf")
     # Upside down, as out of a feeder.
     pdfs.scanned(scan, picture.pixels[::-1], picture.width, picture.height, 200)

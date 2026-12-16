@@ -6,7 +6,7 @@ libraries — audiobooks, music, movies, comics and image galleries.
 Comfort features for better automated UX around well maintained tools (see dependencies),
 designed to use the whole machine to speed things up.
 
-Each is an installed command. From a checkout, `pip install .` puts all twenty-four
+Each is an installed command. From a checkout, `pip install .` puts all twenty-five
 on your PATH. The per-machine files — the `data/` tables, the `logs/` logs —
 live in **the medialib data directory**: `~/.local/share/medialib` (or
 `$XDG_DATA_HOME/medialib` if it is set), the checkout itself under
@@ -50,6 +50,7 @@ apply to it.
 | --- | --- |
 | [`ingest-books`](docs/commands/ingest-books.md) | E-books → clean, uniform epub/pdf library |
 | [`ingest-papers`](docs/commands/ingest-papers.md) | Folder of PDFs → Zotero library: identified, named, no duplicates |
+| [`ocr-document`](docs/commands/ocr-document.md) | Scanned PDFs and page images → searchable PDFs, or LaTeX projects with the drawings in TikZ |
 | [`read-library`](docs/commands/read-library.md) | E-books → audiobooks (Opus + lossless), read aloud by a TTS engine |
 | [`convert-comics`](docs/commands/convert-comics.md) | `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba`, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` of page images and comic PDFs → `.cbz` of AVIF pages |
 | [`convert-images`](docs/commands/convert-images.md) | Batch image → AVIF / WebP / JPEG XL (or back to JPEG) |
@@ -151,6 +152,9 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
   to read scans without text; `-O ocr` also needs `qpdf`, and reads better with
   a vision model or `paddleocr` (see
   [`ingest-papers`](docs/commands/ingest-papers.md#searchable-scans--o-ocr)).
+- `ocr-document` needs what `ingest-papers -O ocr` does, and for LaTeX (`-l`) a
+  vision model and any TeX: TeX Live, MacTeX, MiKTeX, TinyTeX or Tectonic (see
+  [A TeX for `ocr-document`](docs/requirements.md#a-tex-for-ocr-document)).
 - `convert-audio -o xheaac` additionally needs
   [exhale](https://gitlab.com/ecodis/exhale), which ffmpeg cannot stand in for:
   it decodes the codec but does not encode it. No distribution packages exhale,

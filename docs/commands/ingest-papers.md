@@ -148,6 +148,7 @@ printed, so it can be searched, selected and copied from. Pages scanned
 sideways or upside down are turned (this needs tesseract's `osd` data). Pages
 that have text already are left alone, and so is a PDF with a digital
 signature, which any change would break.
+[`ocr-document`](ocr-document.md) does the same for scans outside Zotero.
 
 Each engine is tried where it is ready, and one that fails or reads nothing
 hands the PDF to the next:

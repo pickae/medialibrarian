@@ -72,6 +72,7 @@ __all__ = [
     "one_slip_apart",
     "titles_written_together",
     "leading_segment",
+    "roman_value",
     "search_titles",
     "strip_duplicate_marker",
     "reset_iconv_flavour",
@@ -715,11 +716,11 @@ def _figure(word: str):
     any of the languages :data:`NUMBER_WORDS` holds.
     """
     if word and _ROMAN.match(word):
-        return _roman_value(word)
+        return roman_value(word)
     return NUMBER_WORDS.get(word)
 
 
-def _roman_value(numeral: str) -> int:
+def roman_value(numeral: str) -> int:
     """What a roman numeral counts to. Only ever called on one :data:`_ROMAN`
     has already accepted, so there is no invalid spelling to reject."""
     total = 0

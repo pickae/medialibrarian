@@ -47,6 +47,8 @@ Several commands ask a language model for something:
   - which paper a PDF is, where no catalogue knew it;
   - the text of scanned PDFs, for a searchable text layer, with their headings
     and a description of their figures (`-O ocr`).
+- **`ocr-document`**: the text of scanned PDFs, as for `ingest-papers`; with
+  `-l` their pages transcribed into LaTeX, with `-t` their drawings into TikZ.
 - **`convert-comics`**:
   - whether a small comic page is worth keeping;
   - where a long comic's books or chapters start and what they are called.
@@ -70,11 +72,12 @@ need a model and refuse to start without one:
 
 - **Chapters** for `convert-audio`, `convert-video`, `ytdlp -i` and a full
   `ingest-movies`.
+- **LaTeX and TikZ** for `ocr-document` (`-l`, `-t`).
 - **`convert-video`'s per-file profile** (`-p auto`, the default under `-A`
   unless `-p` names a profile).
 
-`ingest-movies -O extras-chapters` and `convert-video -p auto` are refused
-without `-A`.
+`ingest-movies -O extras-chapters`, `convert-video -p auto` and
+`ocr-document -l` are refused without `-A`.
 
 A command that starts another one hands `-A` down to it. Under `-A`, each
 `…Llm` [setting](settings.md) still turns one task off.
@@ -267,8 +270,10 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `cover-look` (picking among web results or unnamed folder images) | vision | - | light |
 | `contents-search` | web | reasoning | balanced |
 | `subtitle-ocr` | vision | local, cheap | light |
-| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`) | vision | local, cheap | light |
+| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light |
+| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise |
+| `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise |
 | `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light |
 | `music-search` | web | reasoning | balanced |
 | `podcast-ads` | - | reasoning | balanced |
@@ -324,8 +329,8 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
-| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection` |
+| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
+| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
 | medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
 Chapters stay at none because thinking made them slower and their titles
@@ -351,8 +356,8 @@ A task that needs something no model has says which trait was missing, and:
   - the music release lookup;
   - the comic empty-page check;
   - `book-image-check`, which falls back to the fixed junk-name substrings.
-- **Is refused before any work**: the chapter commands and
-  `convert-video -A`.
+- **Is refused before any work**: the chapter commands,
+  `convert-video -A` and `ocr-document -l`.
 
 Overriding it:
 
@@ -475,6 +480,8 @@ Every task:
 | `subtitle-ocr` | yes | yes, full batches | no | no |
 | `pdf-ocr` | yes | yes, full batches of several pages | no | no |
 | `pdf-structure` | headings yes, a figure a request | yes | no | no |
+| `document-latex` | no: a page a request | yes | no | `ocr-document`, documents sharing the lanes |
+| `document-tikz` | no: a drawing a request | yes | no | `ocr-document`, documents sharing the lanes |
 | `book-image-check` | yes | no: vision | no | `ingest-books` |
 | `comic-page-check` | yes | no: vision | no | `convert-comics` |
 | `fragment-classify` | one request of up to 200 fragments | no | yes | no |

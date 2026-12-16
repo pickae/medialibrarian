@@ -126,6 +126,16 @@ _TOOL_NOTES = {
     "pdfimages": "listing the images a PDF page holds|apt install poppler-utils",
     "pdftotext": "extracting a PDF's text|apt install poppler-utils",
     "pdffonts": "telling the fonts a PDF page uses|apt install poppler-utils",
+    "lualatex": "typesetting documents recreated in LaTeX|apt install"
+                " texlive-luatex texlive-latex-extra texlive-pictures"
+                " texlive-science texlive-fonts-extra texlive-lang-european"
+                " texlive-lang-french texlive-lang-german"
+                " (or TeX Live, MiKTeX or Tectonic from their own sites)",
+    "xelatex": "typesetting documents recreated in LaTeX|apt install texlive-xetex",
+    "tectonic": "typesetting documents recreated in LaTeX"
+                "|https://tectonic-typesetting.github.io",
+    "pdflatex": "typesetting documents recreated in LaTeX"
+                "|apt install texlive-latex-extra",
     "tesseract": "reading scanned pages into text|apt install tesseract-ocr",
     "qpdf": "putting a text layer into scanned PDFs (version 11 or newer)"
             "|apt install qpdf",
@@ -186,6 +196,10 @@ _MACOS_HINTS = {
     "mkvpropedit": "brew install mkvtoolnix",
     "mkvextract": "brew install mkvtoolnix",
     "mediainfo": "brew install mediainfo",
+    "lualatex": "brew install --cask mactex-no-gui (or: brew install tectonic)",
+    "xelatex": "brew install --cask mactex-no-gui",
+    "tectonic": "brew install tectonic",
+    "pdflatex": "brew install --cask mactex-no-gui",
     "tesseract": "brew install tesseract",
     "qpdf": "brew install qpdf",
     "jbig2": "brew install jbig2enc",
