@@ -22,10 +22,13 @@ KEY = "k" * 32
 class Server:
     """Zotero 10's local API, as far as it is used."""
 
-    def __init__(self, version="10.0.10", remember=True, allow=True):
+    def __init__(self, version="10.0.10", remember=True, allow=True,
+                 page_size=None, send_total=False):
         self.version = version
         self.remember = remember
         self.allow = allow
+        self.page_size = page_size
+        self.send_total = send_total
         self.items = {}
         self.collections = []
         self.calls = []
@@ -39,57 +42,72 @@ class Server:
         self.collections.append({
             "data": {"key": key, "name": name, "parentCollection": parent}})
 
+    def _slice(self, rows, query):
+        if self.page_size is None:
+            return rows, {}
+        start = int(query.get("start", ["0"])[0])
+        end = start + self.page_size
+        extra = {"total-results": str(len(rows))} if self.send_total else {}
+        return rows[start:end], extra
+
     def __call__(self, method, url, headers, body, _seconds):
-        path = urllib.parse.urlsplit(url).path
+        parts = urllib.parse.urlsplit(url)
+        path = parts.path
+        query = urllib.parse.parse_qs(parts.query)
         self.calls.append((method, path, headers, body))
-        status, answer = self.answer(method, path, headers, body)
+        status, answer, extra = self.answer(method, path, headers, body, query)
         return zoteroapi._Reply(
             status, {"zotero-server-id": "server1",
-                     "x-zotero-version": self.version},
+                     "x-zotero-version": self.version, **extra},
             answer if isinstance(answer, bytes)
             else json.dumps(answer).encode())
 
-    def answer(self, method, path, headers, body):
+    def answer(self, method, path, headers, body, query=None):
+        query = query or {}
         if path in ("/connector/ping", "/api/"):
-            return 200, b"Zotero is running"
+            return 200, b"Zotero is running", {}
         if path == "/api/local/authorize":
-            return (200, {"key": KEY, "remember": self.remember}
-                    ) if self.allow else (403, {"denied": True})
+            return (200, {"key": KEY, "remember": self.remember}, {}
+                    ) if self.allow else (403, {"denied": True}, {})
         if path.startswith("/api/local/uploads/"):
             self.files[path.rsplit("/", 1)[1]] = body
-            return 201, b""
+            return 201, b"", {}
         if method != "GET" and (headers.get("Zotero-API-Key") != KEY or
                                 headers.get("Zotero-Server-ID") != "server1"):
-            return 401, b"API key required"
+            return 401, b"API key required", {}
         if method != "GET" and self.refuse and self.refuse in path + str(body):
-            return 400, b"no"
+            return 400, b"no", {}
         if path == "/api/itemTypeFields":
-            return 200, [{"field": name} for name in ("title", "date", "DOI")]
+            return 200, [{"field": name} for name in ("title", "date", "DOI")], {}
         what = path.removeprefix("/api/users/0/")
         if what == "items" and method == "GET":
-            return 200, [{"data": item, "library": {"id": 77}}
-                         for item in self.items.values()]
+            rows = [{"data": item, "library": {"id": 77}}
+                    for item in self.items.values()]
+            page, extra = self._slice(rows, query)
+            return 200, page, extra
         if what == "items":
             record, = json.loads(body)
             key = "NEW%05d" % len(self.items)
             self.items[key] = {"key": key, "version": 1, **record}
-            return 200, {"successful": {"0": {"key": key}}}
+            return 200, {"successful": {"0": {"key": key}}}, {}
         if what == "collections":
-            return 200, (self.collections if method == "GET"
-                         else {"successful": {"0": {"key": "COLL2222"}}})
+            if method == "GET":
+                page, extra = self._slice(self.collections, query)
+                return 200, page, extra
+            return 200, {"successful": {"0": {"key": "COLL2222"}}}, {}
         if what.endswith("/file"):
             if b"upload=" in body:
-                return 204, b""
+                return 204, b"", {}
             return 200, {"url": "http://127.0.0.1:23119/api/local/uploads/u1",
                          "uploadKey": "u1", "prefix": "", "suffix": "",
-                         "contentType": "application/octet-stream"}
+                         "contentType": "application/octet-stream"}, {}
         item = self.items[what.split("/")[1]]
         if method == "PATCH":
             assert headers["If-Unmodified-Since-Version"] == str(
                 item["version"])
             item.update(json.loads(body), version=item["version"] + 1)
-            return 204, b""
-        return 200, item
+            return 204, b"", {}
+        return 200, item, {}
 
 
 @pytest.fixture
@@ -122,6 +140,36 @@ class TestFinding:
         with pytest.raises(ZoteroError, match="close Zotero"):
             zotero.connect(print, writing=True)
         assert not server.calls
+
+    def test_windows_appdata_profile_discovery(self, home, monkeypatch):
+        monkeypatch.delenv(zotero.DATA_DIR_VARIABLE, raising=False)
+        fake_home = home / "user"
+        fake_home.mkdir()
+        monkeypatch.setattr(os.path, "expanduser", lambda p: (
+            str(fake_home) + p[1:] if p.startswith("~") else p))
+        appdata = home / "appdata"
+        zotero_ini_dir = appdata / "Zotero" / "Zotero"
+        rel_profile = zotero_ini_dir / "Profiles" / "rel.default"
+        abs_profile = home / "abs-profile"
+        rel_profile.mkdir(parents=True)
+        abs_profile.mkdir(parents=True)
+        data = home / "custom-data"
+        data.mkdir()
+        (data / "zotero.sqlite").write_bytes(b"")
+        escaped = str(data).replace("\\", "\\\\")
+        (abs_profile / "prefs.js").write_text(
+            'user_pref("extensions.zotero.dataDir", "%s");\n' % escaped,
+            encoding="utf-8")
+        (zotero_ini_dir / "profiles.ini").write_text(
+            "[Profile0]\nName=other\nIsRelative=1\nPath=Profiles/rel.default\n"
+            "[Profile1]\nName=default\nIsRelative=0\nPath=%s\nDefault=1\n"
+            % abs_profile, encoding="utf-8")
+        monkeypatch.setenv("APPDATA", str(appdata))
+        assert zotero._profile_dirs() == [
+            str(abs_profile),
+            os.path.join(str(zotero_ini_dir), "Profiles/rel.default"),
+        ]
+        assert zotero.data_dir() == str(data)
 
 
 class TestThePermission:
@@ -170,6 +218,33 @@ class TestReading:
             "C1": "Oceanography",
             "C2": "Oceanography / Tides",
         }
+
+    def test_load_paginates_items_and_collections_with_total_results(
+            self, home):
+        server = Server(page_size=2, send_total=True)
+        for i in range(5):
+            server.add("ITEM%04d" % i, title="Paper %d" % i)
+        for i in range(3):
+            server.add_collection("COLL%04d" % i, "Folder %d" % i)
+        library = _api(server, home).load()
+        assert len(library.items) == 5
+        assert len(library.collections) == 3
+        item_gets = [c for c in server.calls
+                     if c[0] == "GET" and c[1].endswith("/items")]
+        coll_gets = [c for c in server.calls
+                     if c[0] == "GET" and c[1].endswith("/collections")]
+        assert len(item_gets) == 3
+        assert len(coll_gets) == 2
+
+    def test_load_paginates_without_total_results_header(self, home):
+        server = Server(page_size=100, send_total=False)
+        for i in range(105):
+            server.add("ITEM%04d" % i, title="Paper %d" % i)
+        library = _api(server, home).load()
+        assert len(library.items) == 105
+        item_gets = [c for c in server.calls
+                     if c[0] == "GET" and c[1].endswith("/items")]
+        assert len(item_gets) == 2
 
 
 class TestChanging:
@@ -254,3 +329,17 @@ class TestChanging:
         api.file(item, ["C2"])
         assert item.collections == ["C1", "C2"]
         assert server.items["AAAA2222"]["collections"] == ["C1", "C2"]
+
+    def test_tagging_adds_new_tags_and_skips_existing(self, server, api):
+        server.items["AAAA2222"]["tags"] = [{"tag": "moon", "type": 0}]
+        item, = api.load().items
+        api.tag(item, [("moon", 1), ("tide", 0), ("auto", 1), ("tide", 1)])
+        assert item.tags == [("moon", 0), ("tide", 0), ("auto", 1)]
+        assert server.items["AAAA2222"]["tags"] == [
+            {"tag": "moon", "type": 0},
+            {"tag": "tide", "type": 0},
+            {"tag": "auto", "type": 1},
+        ]
+        calls_before = len(server.calls)
+        api.tag(item, [("moon", 0), ("tide", 0)])
+        assert len(server.calls) == calls_before

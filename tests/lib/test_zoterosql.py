@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 
 import pytest
@@ -43,7 +44,8 @@ class TestReading:
         assert found.creators == [Creator("Ilse", "Voss")]
         assert not found.only_authors
         assert found.pdfs[0].annotated
-        assert store.path_of(found.pdfs[0]).endswith("PDFF2222/a.pdf")
+        assert store.path_of(found.pdfs[0]).endswith(
+            os.path.join("PDFF2222", "a.pdf"))
 
     def test_the_trash_is_not_in_the_library(self, zotero, store):
         zotero.add("AAAA2222", title="Slow Tides")
@@ -138,6 +140,22 @@ class TestChanging:
         assert sorted(store.load().items[0].collections) == [
             "COLL1111", "COLL2222"]
         assert _state(zotero, "AAAA2222") == (5, 0)
+
+    def test_tagging_adds_new_tags_and_skips_existing(self, zotero, store):
+        item_id = zotero.add("AAAA2222", title="Slow Tides")
+        with zotero.open() as db:
+            db.execute("INSERT INTO tags VALUES (1, 'moon')")
+            db.execute("INSERT INTO itemTags VALUES (?, 1, 0)", (item_id,))
+        item, = store.load().items
+        store.tag(item, [("moon", 1), ("tide", 0), ("auto", 1), ("tide", 1)])
+        assert item.tags == [("moon", 0), ("tide", 0), ("auto", 1)]
+        assert sorted(store.load().items[0].tags) == [
+            ("auto", 1), ("moon", 0), ("tide", 0)]
+        assert _state(zotero, "AAAA2222") == (5, 0)
+        with zotero.open() as db:
+            db.execute("UPDATE items SET synced = 1 WHERE key = 'AAAA2222'")
+        store.tag(item, [("moon", 0), ("tide", 0)])
+        assert _state(zotero, "AAAA2222") == (5, 1)
 
     def test_a_new_type_drops_the_fields_it_has_not(self, zotero, store):
         zotero.add("AAAA2222", "preprint", title="Slow Tides",

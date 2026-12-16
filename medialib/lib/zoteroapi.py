@@ -161,6 +161,37 @@ class Api:
         except ValueError as error:
             raise ZoteroError("Zotero's answer cannot be read") from error
 
+    def _json_all(self, path: str, page_size: int = 100) -> list:
+        """Every page of a list endpoint."""
+        reply = self._ask("GET", path)
+        try:
+            page = json.loads(reply.body)
+        except ValueError as error:
+            raise ZoteroError("Zotero's answer cannot be read") from error
+        if not isinstance(page, list):
+            raise ZoteroError("Zotero's answer cannot be read")
+        collected = list(page)
+        total_header = reply.headers.get("total-results", "")
+        total = int(total_header) if total_header.isdigit() else None
+        sep = "&" if "?" in path else "?"
+        while (len(collected) < total if total is not None
+               else len(page) >= page_size):
+            if not page:
+                break
+            next_path = "%s%sstart=%d&limit=%d" % (
+                path, sep, len(collected), page_size)
+            reply = self._ask("GET", next_path)
+            try:
+                page = json.loads(reply.body)
+            except ValueError as error:
+                raise ZoteroError("Zotero's answer cannot be read") from error
+            if not isinstance(page, list):
+                raise ZoteroError("Zotero's answer cannot be read")
+            if not page:
+                break
+            collected.extend(page)
+        return collected
+
     def writable(self) -> str:
         if self.zotero.major < WRITES_SINCE:
             return ("Zotero %s is running, and its local API cannot be written "
@@ -229,9 +260,7 @@ class Api:
         return urllib.request.url2pathname(address.path)
 
     def load(self) -> Library:
-        listed = self._json(_LIBRARY + "/items?include=data")
-        if not isinstance(listed, list):
-            raise ZoteroError("Zotero's answer cannot be read")
+        listed = self._json_all(_LIBRARY + "/items?include=data")
         records = [one.get("data") or {} for one in listed]
         for one in listed:
             owner = one.get("library") or {}
@@ -279,17 +308,16 @@ class Api:
                 items[parent].attachments.append(attachment)
             elif not parent:
                 loose.append(attachment)
-        listed_collections = self._json(_LIBRARY + "/collections")
+        listed_collections = self._json_all(_LIBRARY + "/collections")
         collections = []
-        if isinstance(listed_collections, list):
-            for one in listed_collections:
-                data = one.get("data") or {}
-                key, name = data.get("key") or "", data.get("name") or ""
-                if not key or not name:
-                    continue
-                parent = data.get("parentCollection")
-                collections.append(Collection(
-                    key, name, parent if isinstance(parent, str) else ""))
+        for one in listed_collections:
+            data = one.get("data") or {}
+            key, name = data.get("key") or "", data.get("name") or ""
+            if not key or not name:
+                continue
+            parent = data.get("parentCollection")
+            collections.append(Collection(
+                key, name, parent if isinstance(parent, str) else ""))
         return Library(items.values(), loose, collections)
 
     # --- changing
@@ -316,9 +344,8 @@ class Api:
                           % failed.get("message", "no reason given"))
 
     def _collection(self, name: str) -> str:
-        listed = self._json(_LIBRARY + "/collections")
-        named = [one["data"] for one in listed if one["data"]["name"] == name
-                 ] if isinstance(listed, list) else []
+        listed = self._json_all(_LIBRARY + "/collections")
+        named = [one["data"] for one in listed if one["data"]["name"] == name]
         named.sort(key=lambda one: bool(one.get("parentCollection")))
         return named[0]["key"] if named else self._post("collections",
                                                         {"name": name})
@@ -373,6 +400,20 @@ class Api:
             return
         self._patch(item.key, {"collections": merged})
         item.collections = merged
+
+    def tag(self, item: Item, tags: Iterable[tuple[str, int]]) -> None:
+        known = {name for name, _kind in item.tags}
+        added: list[tuple[str, int]] = []
+        for name, kind in tags:
+            if name and name not in known:
+                known.add(name)
+                added.append((name, kind))
+        if not added:
+            return
+        merged = [*item.tags, *added]
+        self._patch(item.key, {
+            "tags": [{"tag": name, "type": kind} for name, kind in merged]})
+        item.tags = merged
 
     def attach(self, item: Item, source: str, filename: str) -> Attachment:
         key = self._post("items", {

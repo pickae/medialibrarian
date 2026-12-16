@@ -258,6 +258,10 @@ class Store(Protocol):
         """Add ``item`` to the collections with the keys ``collections``,
         leaving any collections it is already in."""
 
+    def tag(self, item: Item, tags: Iterable[tuple[str, int]]) -> None:
+        """Add ``tags`` as ``(name, type)`` pairs to ``item``, leaving any
+        tags it already has."""
+
     def attach(self, item: Item, source: str, filename: str) -> Attachment: ...
 
     def rename(self, attachment: Attachment, filename: str) -> None: ...
@@ -309,9 +313,14 @@ def item_fields(paper: Paper) -> dict[str, str]:
 
 def _profile_dirs() -> list[str]:
     home = os.path.expanduser("~")
-    for base in (os.path.join(home, ".zotero", "zotero"),
-                 os.path.join(home, "Library", "Application Support",
-                              "Zotero")):
+    bases = [
+        os.path.join(home, ".zotero", "zotero"),
+        os.path.join(home, "Library", "Application Support", "Zotero"),
+    ]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        bases.append(os.path.join(appdata, "Zotero", "Zotero"))
+    for base in bases:
         listing = configparser.ConfigParser()
         try:
             listing.read(os.path.join(base, "profiles.ini"), encoding="utf-8")
@@ -321,8 +330,11 @@ def _profile_dirs() -> list[str]:
         for section in listing.sections():
             path = listing.get(section, "Path", fallback="")
             if path:
+                relative = listing.get(section, "IsRelative", fallback="1")
+                resolved = (path if relative == "0" or os.path.isabs(path)
+                            else os.path.join(base, path))
                 found.append((listing.get(section, "Default", fallback="0")
-                              != "1", os.path.join(base, path)))
+                              != "1", resolved))
         if found:
             return [path for _not_default, path in sorted(found)]
     return []
