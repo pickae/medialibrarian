@@ -491,7 +491,7 @@ class Run:
     counters: "Counters"
     quality: str
     chroma: str
-    grayscale: str
+    grayscale: str = DEFAULT_GRAYSCALE
     speed_preset: str
     pages_per_book: int
     max_res: int

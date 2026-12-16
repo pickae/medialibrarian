@@ -1,4 +1,4 @@
-Unknown option: -Z
+Unknown option: --no-such-option
 
 Usage:
     convert-comics [options] <inputDir> <outputDir>
