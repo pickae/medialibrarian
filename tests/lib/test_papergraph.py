@@ -209,6 +209,60 @@ class TestDiscoverAndDownload:
         assert "W10" in os.path.basename(got[0][1])
         assert existing.read_bytes() == b"%PDF-1.7\noriginal\n"
 
+    def test_download_falls_back_to_unpaywall_and_skips_tried(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setenv("paperContactEmail", "reader@example.org")
+        w1 = _work("W10", "Foundational Tides", doi="10.1234/p10",
+                   best_pdf="https://example.org/broken.pdf")
+        w2 = _work("W11", "No OpenAlex PDF", doi="10.1234/p11")
+        c1 = papergraph.Candidate(
+            "W10", papersources.parse_openalex(w1), cited_by_seeds=2,
+            pdf_urls=("https://example.org/broken.pdf",))
+        c2 = papergraph.Candidate(
+            "W11", papersources.parse_openalex(w2), cited_by_seeds=1,
+            pdf_urls=())
+
+        tried = []
+
+        def fetch(url, _headers):
+            if "unpaywall.org" in url and "p10" in url:
+                return Answer(200, json.dumps({
+                    "best_oa_location": {
+                        "url_for_pdf": "https://example.org/broken.pdf"},
+                    "oa_locations": [
+                        {"url_for_pdf": "https://unpaywall.example/p10.pdf"}],
+                }))
+            if "unpaywall.org" in url and "p11" in url:
+                return Answer(200, json.dumps({
+                    "best_oa_location": {
+                        "url_for_pdf": "https://unpaywall.example/p11.pdf"},
+                }))
+            return Answer(404)
+
+        def fetch_file(url, _headers, dest):
+            tried.append(url)
+            if "broken.pdf" in url:
+                return Answer(404)
+            with open(dest, "wb") as out:
+                out.write(b"%PDF-1.7\nfrom unpaywall\n")
+            return Answer(200)
+
+        src = papersources.Sources(
+            str(tmp_path / "kept"), lambda _s: None, fetch,
+            webqueue.Pacer(0, sleep=lambda _s: None),
+            fetch_file=fetch_file)
+        out_dir = tmp_path / "in"
+        out_dir.mkdir()
+
+        got = papergraph.download([c1, c2], str(out_dir), src, limit=2,
+                                  writing=True)
+        assert len(got) == 2
+        assert tried == [
+            "https://example.org/broken.pdf",
+            "https://unpaywall.example/p10.pdf",
+            "https://unpaywall.example/p11.pdf",
+        ]
+
 
 class TestDiscoverCli:
     def test_rejects_bad_discover_options(self, capsys):

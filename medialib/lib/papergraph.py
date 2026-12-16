@@ -289,19 +289,39 @@ def download(candidates: Sequence[Candidate], folder: str,
     for candidate in candidates:
         if len(picked) >= limit or safety.abort_requested():
             break
-        if not candidate.pdf_urls:
+        urls = candidate.pdf_urls
+        if not urls and not candidate.paper.doi:
             continue
         dest = _unique_dest(folder, candidate)
         name = os.path.basename(dest)
         if not writing:
+            if not urls and candidate.paper.doi:
+                urls = sources.unpaywall_pdf_urls(candidate.paper.doi)
+            if not urls:
+                continue
             log("  would download: %s (%s)" % (name, candidate.reason()))
             picked.append((candidate, dest))
             continue
-        for url in candidate.pdf_urls:
+        tried: set[str] = set()
+        got = False
+        for url in urls:
             if safety.abort_requested():
                 break
+            tried.add(url)
             if sources.download_pdf(url, dest):
                 log("  downloaded: %s (%s)" % (name, candidate.reason()))
                 picked.append((candidate, dest))
+                got = True
                 break
+        if not got and not safety.abort_requested() and candidate.paper.doi:
+            for url in sources.unpaywall_pdf_urls(candidate.paper.doi):
+                if url in tried:
+                    continue
+                if safety.abort_requested():
+                    break
+                tried.add(url)
+                if sources.download_pdf(url, dest):
+                    log("  downloaded: %s (%s)" % (name, candidate.reason()))
+                    picked.append((candidate, dest))
+                    break
     return picked
