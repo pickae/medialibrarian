@@ -107,6 +107,29 @@ def _curl(url: str, headers: dict[str, str]) -> Answer:
                   float(retry) if retry.strip().isdigit() else 0.0)
 
 
+def _curl_file(url: str, headers: dict[str, str], dest: str) -> Answer:
+    """One GET written to ``dest``."""
+    lines = ["url = " + _quoted(url), "silent", "location", "max-time = 120",
+             'proto-redir = "=https,http"',
+             "output = " + _quoted(dest),
+             'write-out = "%{http_code} %header{retry-after}"']
+    lines += ["header = " + _quoted("%s: %s" % pair)
+              for pair in headers.items()]
+    try:
+        done = subprocess.run(["curl", "--config", "-"],
+                              input="\n".join(lines).encode("utf-8"),
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL)
+    except OSError:
+        return Answer(0)
+    last = done.stdout.decode("utf-8", "replace").strip()
+    status, _, retry = last.partition(" ")
+    if done.returncode != 0 or not status.isdigit():
+        return Answer(0)
+    return Answer(int(status), "",
+                  float(retry) if retry.strip().isdigit() else 0.0)
+
+
 class Kept:
     """Answers kept on disk for :data:`KEEP_DAYS`, by what was asked."""
 
@@ -145,10 +168,13 @@ class Sources:
 
     def __init__(self, where: str, log: Callable[[str], None],
                  fetch: Callable[[str, dict[str, str]], Answer] | None = None,
-                 pacer: webqueue.Pacer | None = None) -> None:
+                 pacer: webqueue.Pacer | None = None,
+                 fetch_file: Callable[[str, dict[str, str], str],
+                                      Answer] | None = None) -> None:
         self.kept = Kept(where)
         self.log = log
         self.fetch = fetch or _curl
+        self.fetch_file = fetch_file or _curl_file
         self.pacer = pacer or webqueue.Pacer()
         self.contact = settings.value(CONTACT_VARIABLE).strip()
         self.openalex_key = settings.value(OPENALEX_KEY_VARIABLE).strip()
@@ -275,6 +301,50 @@ class Sources:
                                             found.creators)):
                 return found
         return None
+
+    def openalex(self, query: dict[str, str]) -> dict:
+        """One OpenAlex works query, paced and cached."""
+        return _json(self._get(_OPENALEX, query))
+
+    def download_pdf(self, url: str, dest: str) -> bool:
+        """Download a PDF at ``url`` to ``dest``, paced and verified to start
+        with the PDF header."""
+        if not url.startswith(("https://", "http://")):
+            return False
+        host = webqueue.host_of(url)
+        with self._lock:
+            turn = self._open.setdefault(host, threading.Lock())
+        headers = {"User-Agent": _AGENT + (
+            "; mailto:%s)" % self.contact if self.contact else ")")}
+        folder = os.path.dirname(dest) or "."
+        os.makedirs(folder, exist_ok=True)
+        handle, staged = tempfile.mkstemp(dir=folder, suffix=".part")
+        os.close(handle)
+        try:
+            with turn:
+                if (host in self._down or safety.abort_requested()
+                        or self.pacer.ready_in(url) > _LONGEST_WAIT):
+                    return False
+                self.pacer.wait(url)
+                answer = self.fetch_file(url, headers, staged)
+            if answer.status == 429:
+                webqueue.rest(url, answer.retry_after or _SHORT_WAIT)
+                return False
+            if answer.status != 200:
+                return False
+            with open(staged, "rb") as check:
+                if check.read(5) != b"%PDF-":
+                    return False
+            os.replace(staged, dest)
+            return True
+        except OSError:
+            return False
+        finally:
+            try:
+                if os.path.exists(staged):
+                    os.remove(staged)
+            except OSError:
+                pass
 
     # --- the one way out
 

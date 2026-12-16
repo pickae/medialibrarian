@@ -10,7 +10,7 @@ record, its PDF named one way, and none of them twice.
 | --- | --- |
 | **Takes** | a folder of PDFs, sub-folders included; or, with `-O`, the library as it is |
 | **Writes** | items and PDFs in your Zotero library |
-| **Input** | never modified |
+| **Input** | never modified, unless `-d` downloads new PDFs into it |
 | **Reruns** | a PDF whose paper the library has is listed as not used |
 | **Network** | yes: the catalogues below, and with `-A` language models ([what is sent](../file-safety.md#what-leaves-the-machine)) |
 
@@ -91,6 +91,21 @@ brackets is left out where a field in it is not known. It ships as
 PDFs already in the library.
 
 A date that could be read two ways (`03/04/2016`) is left as it is.
+
+## Discovering related papers (`-d`)
+
+With `-d <n>`, before ingesting `<inputDir>` the run looks up the citation graph
+of your Zotero library (or of the `-c` collection and its subcollections, where
+that collection already exists) in OpenAlex, ranks missing papers by how many
+direct citation links they share with those seeds — both **prerequisites**
+(cited by many of your papers) and **follow-ups** (citing many of them) — and
+downloads up to `<n>` open-access PDFs into `<inputDir>`. It then runs the
+normal ingest over `<inputDir>`, which may start empty.
+
+Papers already in the library, retracted works, and links that do not return a
+real PDF are skipped in favour of the next closest candidate. With `-p`, the
+candidates that would be downloaded are listed without writing to `<inputDir>`
+or Zotero.
 
 ## Working on the library itself (`-O`)
 

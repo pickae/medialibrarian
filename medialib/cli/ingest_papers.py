@@ -35,6 +35,7 @@ from medialib.lib import (
     clioptions,
     llmclient,
     llmroster,
+    papergraph,
     paperpdf,
     papers,
     papersources,
@@ -64,6 +65,10 @@ p |  | Preview an ingest: look everything up and say what would be
           added, replaced and left out, and change nothing.
 c | <name> | File the papers added into this collection, made where
           there is none. Default: the zoteroCollection setting.
+d | <n> | Before ingesting, download into <inputDir> up to <n>
+          open-access papers closest to the library's citation graph
+          (or to -c's collection, where it exists): prerequisites
+          cited by many of its papers and follow-ups citing them.
 a |  | Take every PDF in the folder for a paper. By default one
           that reads like no paper - an invoice, a letter - is not
           looked up, so nothing about it goes online.
@@ -78,9 +83,9 @@ O | <phases> | Run these phases over the library instead of ingesting a
 w |  | With -O: carry out what the dry run only prints.
 """
 
-OPT_VARS = ("p:preview c:collection a:everyPdf O:onlyPhases w:write")
+OPT_VARS = ("p:preview c:collection d:discover a:everyPdf O:onlyPhases w:write")
 OPT_COLUMN = 10
-OPT_LONG = ("h:help p:preview c:collection a:all O:only w:write")
+OPT_LONG = ("h:help p:preview c:collection d:discover a:all O:only w:write")
 
 COLLECTION_VARIABLE = "zoteroCollection"
 
@@ -121,6 +126,7 @@ class Found:
 @dataclass
 class Report:
     """What a run did, for its last page."""
+    downloaded: list[str] = field(default_factory=list)
     added: list[str] = field(default_factory=list)
     improved: list[str] = field(default_factory=list)
     unused: list[str] = field(default_factory=list)
@@ -130,6 +136,8 @@ class Report:
 
     def say(self, preview: bool) -> None:
         for title, lines in (
+                ("Would be downloaded" if preview else "Downloaded",
+                 self.downloaded),
                 ("Would be added" if preview else "Added", self.added),
                 ("Would get a better PDF" if preview
                  else "Given a better PDF", self.improved),
@@ -956,10 +964,19 @@ def main(argv: list, program: str = "ingest-papers",
                 phases = [name for name in phases if name != "folders"]
             else:
                 raise clioptions.UsageError("The folders phase needs -A.")
-        for letter, wants_phases in (("w", True), ("p", False), ("c", False)):
+        for letter, wants_phases in (("w", True), ("p", False), ("c", False),
+                                     ("d", False)):
             if letter in result.given and only != wants_phases:
                 raise clioptions.UsageError("-%s goes %s -O." % (
                     letter, "with" if wants_phases else "without"))
+        discover_n = 0
+        if "d" in result.given:
+            raw_discover = (result.values["discover"] or "").strip()
+            if not raw_discover.isdigit() or int(raw_discover) < 1:
+                raise clioptions.UsageError(
+                    '-d takes a positive whole number, not "%s".'
+                    % raw_discover)
+            discover_n = int(raw_discover)
     except clioptions.HelpRequested:
         sys.stdout.write(clioptions.help_text(declaration))
         return 0
@@ -983,7 +1000,7 @@ def main(argv: list, program: str = "ingest-papers",
     script_dir = script_dir or commands.script_dir()
 
     paths = pdfs_under(in_path) if in_path else []
-    if in_path and not paths:
+    if in_path and not paths and not discover_n:
         return safety.fail_no_relevant_input(in_path, "papers (pdf)")
     if tooldeps.require_tools(program, ["pdfinfo", "pdftotext", "pdfimages",
                                         "curl"]):
@@ -1017,10 +1034,14 @@ def main(argv: list, program: str = "ingest-papers",
             runlog.error("The metadata and published phases need the "
                          "paperLookup setting on.")
             return 1
+        if sources is None and discover_n:
+            runlog.error("Discovering papers (-d) needs the "
+                         "paperLookup setting on.")
+            return 1
+        collection = (result.values["collection"]
+                      or settings.value(COLLECTION_VARIABLE))
         run = Run(store, library, sources, scratch, writing=writing,
-                  every_pdf="a" in result.given,
-                  collection=result.values["collection"]
-                  or settings.value(COLLECTION_VARIABLE))
+                  every_pdf="a" in result.given, collection=collection)
         models = llmroster.run_models((llmroster.PAPER_READ,
                                       llmroster.PAPER_IDENTIFY,
                                       llmroster.PAPER_COLLECTION,
@@ -1031,7 +1052,24 @@ def main(argv: list, program: str = "ingest-papers",
                 for name in phases:
                     run.phase(name)
             else:
-                run.ingest(in_path, paths)
+                if discover_n and sources is not None:
+                    candidates = papergraph.discover(
+                        library, sources, discover_n,
+                        collection=collection, log=runlog.log)
+                    picked = papergraph.download(
+                        candidates, in_path, sources, discover_n,
+                        writing=writing, log=runlog.log)
+                    for candidate, dest in picked:
+                        run.report.downloaded.append(
+                            "%s (%s)" % (os.path.basename(dest),
+                                         candidate.reason()))
+                    if writing:
+                        paths = pdfs_under(in_path)
+                if paths:
+                    run.ingest(in_path, paths)
+                elif discover_n and writing:
+                    runlog.log("No open-access papers were downloaded and "
+                               "%s has no PDFs to ingest." % in_path)
         run.report.say(not writing)
         store.close()
         return 1 if run.report.failed else 0
