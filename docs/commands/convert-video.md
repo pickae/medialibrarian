@@ -99,7 +99,8 @@ correctly on a server and at the desktop:
 
 **Parallelism is per file, not across files** — one file already saturates the
 encoder, so files are processed one at a time and cut into chunks that are
-re-concatenated transparently.
+re-concatenated transparently. `[3/12]` on a file's line and on the status row is
+its place among all the input's files, the skipped ones included.
 
 ## Picture size (`-m` and `-u`)
 

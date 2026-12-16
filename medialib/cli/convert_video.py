@@ -1265,7 +1265,8 @@ class Settings:
 def video_status_text(directory: str, total_seconds, label: str, start: int,
                       paused_at_start: int = 0, cols: int = 80,
                       margin: int = 1, paused: bool = False,
-                      paused_now: int = 0, now: int = 0) -> str:
+                      paused_now: int = 0, now: int = 0,
+                      position: str = "") -> str:
     """``videoStatusText``: ONE line for a file's video pass, in place of ffmpeg's
     per-process banners - one set per parallel chunk.
 
@@ -1281,6 +1282,8 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
     describing how fast this file is being ENCODED rather than how long somebody
     left it stopped.
 
+    <position>, the file's "[3/12] " place in the run, is kept whole.
+
     The file NAME is what gives way when the row does not fit: the numbers are the
     point of it, so they are measured first and the name gets the columns left.
     Once the name is down to its floor, the size estimate goes next - an 80-column
@@ -1289,7 +1292,7 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
     from medialib.lib import formatting, statusline
     # The two spellings are the same WIDTH, so pausing does not shift the rest of
     # the row sideways.
-    prefix = "  paused   " if paused else "  encoding "
+    prefix = ("  paused   " if paused else "  encoding ") + position
     minimum_label = 12
 
     frames, micros, written = sum_encode_progress(directory)

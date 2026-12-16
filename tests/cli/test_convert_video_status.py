@@ -69,6 +69,14 @@ class TestTheRow:
             "  encoding show/ep1.mkv: 32.0%  elapsed 0:08  ETA 0:17  "
             "size ~1.0 MB  4.0 fps  0.40x realtime")
 
+    def test_the_place_in_the_run_is_kept_when_the_name_gives_way(self,
+                                                                  progress):
+        row = cv.video_status_text(progress, 10, "show/" + "long " * 40,
+                                   NOW - 8, cols=110, now=NOW,
+                                   position="[3/12] ")
+        assert row.startswith("  encoding [3/12] ")
+        assert len(row) < 110
+
     def test_too_little_encoded_to_project_from_withholds_the_eta(self,
                                                                   tmp_path):
         assert _row(str(tmp_path), 10, "show/ep1.mkv", NOW - 8) == (
