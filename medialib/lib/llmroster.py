@@ -88,6 +88,7 @@ COMIC_CHAPTERS_BATCH_VARIABLE = "comicChapterBatch"
 COMMENTARY_NAMES_BATCH_VARIABLE = "commentaryNamesBatch"
 BONUS_CATEGORY_BATCH_VARIABLE = "bonusCategoryBatch"
 SUBTITLE_ADS_BATCH_VARIABLE = "subtitleAdsBatch"
+PAPER_COLLECTION_BATCH_VARIABLE = "paperCollectionBatch"
 
 # What one picture takes of a vision model's window, roughly: a page or an
 # e-book image scaled for looking.
@@ -262,7 +263,11 @@ PAPER_IDENTIFY = Task(
 PAPER_COLLECTION = Task(
     "paper-collection", "choose which Zotero collection(s) a new paper "
     "naturally fits into from the folder structure and what each holds",
-    prefers=("reasoning",), lean="balanced", effort="low")
+    prefers=("reasoning",), lean="balanced",
+    batching=llmbatch.Batching(PAPER_COLLECTION_BATCH_VARIABLE,
+                               item_tokens=300, answer_tokens=80,
+                               base_tokens=7000),
+    effort="low")
 PAPER_DATE = Task(
     "paper-date", "search the web for a paper's missing or fuller publication "
     "date (year, month and day)",

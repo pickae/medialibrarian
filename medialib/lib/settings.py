@@ -771,6 +771,10 @@ SETTINGS: tuple[Setting, ...] = (
             "spots advert cues in (the `subtitle-ads` task); fewer for a model "
             "with a smaller context window (docs/models.md, Batching)",
             ("ingest-movies", "ingest-series")),
+    Setting("paperCollectionBatch", "The most papers one language-model "
+            "request files into Zotero collections at once (the "
+            "`paper-collection` task); fewer for a model with a smaller "
+            "context window (docs/models.md, Batching)", ("ingest-papers",)),
     Setting("llmJobs", "How many requests are sent to the model at once, "
             "over the whole run, a subagent (`llmSubagents`) counting as one. "
             "Whether the model is local is read off "
