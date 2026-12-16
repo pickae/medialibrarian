@@ -49,6 +49,9 @@ Each step is tried only where the one before found nothing:
 5. with `-A`, a model that can **search the web** is asked
    (`paper-identify`), for at most twice `llmItemSeconds` a paper.
 
+On a terminal, a status row counts each step over the PDFs it takes -
+`Reading scans 3/6` - and the lookups and model questions of `-O` the same way.
+
 Whatever a step finds is believed only if **the PDF's own opening pages carry
 that title and one of the first authors**, and a later reprint is not taken for
 the original. A record only a model found is worth a look: it says what the

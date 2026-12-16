@@ -381,8 +381,18 @@ def containers_held(root: str) -> set:
             + plain_comics(root)} - {""}
 
 
+# The steps a book goes through, each the name of its own counter. They overlap
+# - under the lane's crop review every book is unpacked before the first is
+# encoded - so one count for all of them would be through with the first step
+# while the work was still to come.
+UNPACKING = "unpacking"
+REVIEWED = "reviewed"
+ENCODED = "encoded"
+PACKAGED = "done"
+
+
 class Counters:
-    """The shared counters and the one progress line, which the workers keep as
+    """The shared counters and the progress lines, which the workers keep as
     they go - so the closing report is already correct for a part-run."""
 
     def __init__(self, counter_dir: str, total: int = 0) -> None:
@@ -402,20 +412,33 @@ class Counters:
         except (OSError, ValueError):
             return 0
 
-    def progress(self, line: str) -> None:
+    def progress(self, step: str, line: str) -> None:
+        """One book further along in <step>, said with its place among the
+        run's books in that step."""
         with self._lock() as lock, runlog.take_lock(lock):
-            current = self.read("current") + 1
-            with open(os.path.join(self.dir, "current"), "w") as handle:
-                handle.write(str(current))
+            current = self._advance(step)
             runlog.say("%s%s\n" % (
                 runlog.counted_prefix(current, self.total), line))
             sys.stderr.flush()
 
+    def pass_over(self, *steps: str) -> None:
+        """One book that will not go through <steps> - it failed, or is
+        repackaged unconverted - counted in each without a line, so that the
+        step still ends at the run's total."""
+        with self._lock() as lock, runlog.take_lock(lock):
+            for step in steps:
+                self._advance(step)
+
+    def _advance(self, step: str) -> int:
+        current = self.read(step) + 1
+        with open(os.path.join(self.dir, step), "w") as handle:
+            handle.write(str(current))
+        return current
+
     def note(self, line: str, failed: bool = False) -> None:
-        """One line about a book that has already been counted. A book announces
-        itself when it STARTS, before anything is known about how it ends, so the
-        few that end badly still have something to say afterwards - and saying it
-        must not make the run look one book further along than it is. A book
+        """One uncounted line about a book, between its steps or in place of
+        the last one: saying it must not make the run look one book further
+        along than it is. A book
         that FAILED is said under -q too: the footer counts it but never names
         it."""
         with self._lock() as lock, runlog.take_lock(lock):
@@ -597,10 +620,8 @@ class Run:
         holding no page. A book already on disk never
         gets this far: split_packaged keeps it out of the queue.
 
-        Exactly one COUNTED line per book, reported at its START rather than when
-        it finishes: with several books converting at once and a big one taking
-        minutes, a run that only spoke on completion left the screen silent while
-        it was busiest.
+        Its line is said at the START of the unpacking, with where the book
+        is going; the steps after it are said as each is done.
         """
         partial_path = record.partition(UNIT)[0]
         book_temp = os.path.join(self.temp_path, partial_path)
@@ -609,7 +630,7 @@ class Run:
         # has several "01.cbz" in different series folders, and with parallel
         # workers interleaving their lines it has to say which is being worked on.
         # And the path it is going to, which the collective naming decided.
-        self.counters.progress("Converting: %s\n    into: %s"
+        self.counters.progress(UNPACKING, "Unpacking: %s\n    into: %s"
                                % (os.path.join(self.in_path, partial_path),
                                   os.path.join(self.out_path,
                                                record.partition(UNIT)[2])))
@@ -637,6 +658,7 @@ class Run:
             self.counters.note("Skip (no pages): %s"
                                % os.path.basename(partial_path), failed=True)
             self.counters.bump("failedBooks")
+            self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
             return None
         if unpacked is not None and not unpacked.ok:
             # Pages came out, but the unpacker did not finish cleanly. Status 1
@@ -683,6 +705,7 @@ class Run:
         file_name = os.path.basename(partial_path)
 
         if book_is_starved(starved, measured):
+            self.counters.pass_over(REVIEWED, ENCODED)
             self._repackage_book(book_temp, out_rel, partial_path, file_name,
                                  starved, measured)
             shutil.rmtree(book_temp, ignore_errors=True)
@@ -704,7 +727,16 @@ class Run:
         if lane_folder:
             open(os.path.join(lane_folder, gpulane.READY), "w").close()
             return
+        self.book_encoded(item)
         self.package_pages(item)
+
+    def book_encoded(self, item: tuple) -> None:
+        """Every page of a book encoded: said by the worker that converted it,
+        or by the lane when the book's last page is out - not when the book is
+        packaged, which under -A can be minutes of chapter search later."""
+        if not safety.abort_requested():
+            self.counters.progress(ENCODED, "Encoded: %s" % os.path.basename(
+                item[0].partition(UNIT)[0]))
 
     def package_pages(self, item: tuple):
         """The comic this is about, named for every error recorded meanwhile -
@@ -771,6 +803,7 @@ class Run:
             self.counters.note("Skip (nothing converted): %s" % file_name,
                                failed=True)
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
             shutil.rmtree(book_avif, ignore_errors=True)
             return
 
@@ -782,6 +815,7 @@ class Run:
             self.counters.note("Not packaged (pages missing): %s" % file_name,
                                failed=True)
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
             shutil.rmtree(book_avif, ignore_errors=True)
             return
 
@@ -792,8 +826,10 @@ class Run:
         if package_book(book_avif, self.out_path, out_rel, partial_path,
                         self.avif_path, self.counters):
             self.counters.bump("packaged")
+            self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
 
         # The pages are inside the archive on disk now: this book's RAM back
         # before the next one is unpacked into it.
@@ -821,8 +857,10 @@ class Run:
                         self.temp_path, self.counters):
             self.counters.bump("packaged")
             self.counters.bump("repackaged")
+            self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
 
     def _source_path(self, partial_path: str) -> str:
         """Where what a book's archive said of itself is kept from its
@@ -858,6 +896,8 @@ class Run:
         if not aicomicchapters.wanted(len(pages)):
             return
         chapters: list = []
+        self.counters.note("Looking for chapters (%d pages): %s"
+                           % (len(pages), file_name))
         # Each of its two steps keeps to a time limit of its own.
         with self._model_turn(), \
                 llmclient.guarded("the chapter search of %s" % file_name, log):
@@ -930,6 +970,10 @@ class Run:
             changed = aicomiccrop.review_book(
                 pages, fuzz="%s%%" % self.fuzz, book_name=file_name,
                 meter_file=self.crop_meter)
+        if not safety.abort_requested():
+            self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
+                file_name, " (%d page(s) recropped)" % len(changed)
+                if changed else ""))
         if not changed:
             return ""
         self.counters.bump("pagesRecropped", len(changed))
@@ -1946,6 +1990,7 @@ def _run(result, declaration, program: str, script_dir: str,
     # a resumed run of a finished library spent.
     if book_list:
         _start_gpu_lane(state, speed, quality, chroma, fuzz, state.keep_pages)
+        runlog.say(_steps_line(state, len(book_list)))
     workers = book_workers(runlog.cpu_count(), speed)
     if state.lane is not None:
         workers, state.pages_per_book = LANE_BOOKS, LANE_PAGES_PER_BOOK
@@ -1988,6 +2033,18 @@ def _run(result, declaration, program: str, script_dir: str,
     return workerpool.exit_status(1 if counters.read("failedBooks") else 0)
 
 
+def _steps_line(state: Run, books: int) -> str:
+    """What the conversion phase opens with: the steps its books go through,
+    in the words their lines use."""
+    steps = ["unpacked"]
+    if state.crop_review and not state.keep_pages:
+        steps.append("crop-reviewed by the model")
+    steps.append("encoded on the %s"
+                 % ("GPU" if state.lane is not None else "CPU"))
+    return ("%d book(s), each %s and packaged. The steps overlap, and each "
+            "counts its books on its own.\n\n" % (books, ", ".join(steps)))
+
+
 def _settle_scratch() -> "tuple | None":
     """The run's (temp, avif, read) folders in RAM scratch - read "" when it
     could not be had - or None, said, when the first two could not."""
@@ -2010,8 +2067,9 @@ def _open_converting(state, counter_dir: str, out_path: str, packaged: list,
                      converting: bool) -> None:
     """The conversion phase's counters zeroed, the books already packaged
     said, and the page statistics file and the output folder made."""
-    for name in ("current", "pagesFound", "pagesEmpty", "pagesSmallKept",
-                 "pagesMissing", "failedBooks"):
+    for name in (UNPACKING, REVIEWED, ENCODED, PACKAGED, "pagesFound",
+                 "pagesEmpty", "pagesSmallKept", "pagesMissing",
+                 "failedBooks"):
         with open(os.path.join(counter_dir, name), "w") as handle:
             handle.write("0")
     for name in ("packaged", "existing"):
@@ -2144,6 +2202,7 @@ def _start_gpu_lane(state, speed: int, quality, chroma: str,
                 trim=(gpu_trim_arguments("%s%%" % fuzz)
                       if not keep_pages else ()),
                 resolve=cpu_trim,
+                encoded=state.book_encoded,
                 name_of=lambda item: os.path.basename(
                     item[0].partition(UNIT)[0]),
                 turns=turns)

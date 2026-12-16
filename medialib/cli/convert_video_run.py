@@ -76,6 +76,9 @@ class Plan:
 
     def __init__(self, relative: str, settings) -> None:
         self.relative = relative
+        # "[3/12] ", its place among the run's files, the passed-over ones
+        # counted; "" for a file prepared outside a run's walk.
+        self.position = ""
         self.settings = settings
         self.source = os.path.join(settings.input_dir, relative)
         self.output = rules.output_path_of(relative, settings.input_dir,
@@ -498,7 +501,8 @@ class Run:
 
             self._encode(settings, relative, directory, plan.video_duration,
                          plan.bounds,
-                         plan.size_text, scenecuts.describe(plan.cut_kinds))
+                         plan.size_text, scenecuts.describe(plan.cut_kinds),
+                         plan.position)
             frames, micros, _written = rules.sum_encode_progress(directory)
         finally:
             # The intermediate has been read for the last time - everything
@@ -770,9 +774,9 @@ class Run:
 
     def _encode(self, settings, relative: str, directory: str,
                 duration: float, bounds: list, size_text: str,
-                cuts: str = "") -> int:
+                cuts: str = "", position: str = "") -> int:
         """The video pass, whole or cut at <bounds>, with the status row pinned
-        under it.
+        under it. <position> is the file's place in the run (Plan.position).
 
         A failing pass is deliberately not fatal: the completeness check is the
         single arbiter of whether there is a usable video, so a broken encode skips
@@ -785,16 +789,18 @@ class Run:
                 directory, duration, relative, started, paused_at_start,
                 cols=statusline.state.cols, paused=pausecontrol.pause_requested(),
                 paused_now=pausecontrol.paused_seconds(int(time.time())),
-                now=int(time.time())), travels=False)
+                now=int(time.time()), position=position), travels=False)
 
         if not bounds:
-            log("Encoding whole %s (%s)..." % (relative, size_text))
+            log("%sEncoding whole %s (%s)..." % (position, relative,
+                                                 size_text))
             encode.encode_video_whole(relative, directory, settings)
             return 0
 
         total = len(bounds) - 1
-        log("Chunking %s (%s) into %d parts%s..."
-            % (relative, size_text, total, " (cut %s)" % cuts if cuts else ""))
+        log("%sChunking %s (%s) into %d parts%s..."
+            % (position, relative, size_text, total,
+               " (cut %s)" % cuts if cuts else ""))
         tokens = []
         for index in range(total):
             start, end = bounds[index], bounds[index + 1]
@@ -1295,11 +1301,13 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
         # The queue's producer, on the queue's own thread: the files
         # still to convert, each prepared - or passed over - in turn.
         output.ahead = threading.get_ident()
-        for relative in probes._sources(settings.input_dir):
+        sources = probes._sources(settings.input_dir)
+        for number, relative in enumerate(sources, 1):
             if safety.abort_requested():
                 return
             plan = run.prepare(relative)
             if plan is not None:
+                plan.position = "[%d/%d] " % (number, len(sources))
                 yield plan, plan.duration
 
     # The previous file's mux, running beside this one's encode: at most one at

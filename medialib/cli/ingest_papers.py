@@ -20,12 +20,14 @@ several, and only printed until -w says to carry them out.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Sequence
+import threading
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -199,29 +201,45 @@ class Run:
         return min(self.jobs, default) if self.jobs > 0 else default
 
     @staticmethod
-    def _progress_map(label: str, items: Sequence, fn: Callable,
-                      workers: int) -> list:
-        """Map ``fn`` across ``items`` on a thread pool with a status row."""
-        total = len(items)
-        if total == 0:
-            return []
+    @contextlib.contextmanager
+    def _counting(label: str, total: int) -> Iterator[Callable[[int], None]]:
+        """A status row "<label> 3/40" for the block, which is handed what
+        moves it on."""
         done = [0]
+        guard = threading.Lock()
         con = console.Console()
         con.activate()
         con.show(lambda: "%s %d/%d" % (label, done[0], total))
 
-        def step(item):
-            try:
-                return fn(item)
-            finally:
-                done[0] += 1
-                con.tick()
+        def advance(by: int) -> None:
+            with guard:
+                done[0] += by
+            con.tick()
 
         try:
-            with ThreadPoolExecutor(max(1, workers)) as pool:
-                return list(pool.map(step, items))
+            yield advance
         finally:
             con.hide()
+
+    @classmethod
+    def _progress_map(cls, label: str, items: Sequence, fn: Callable,
+                      workers: int, *, model: bool = False) -> list:
+        """Map ``fn`` across ``items`` on a thread pool with a status row;
+        with ``model``, as many at a time as a model's lanes take
+        (:func:`llmclient.at_once`)."""
+        if not items:
+            return []
+        with cls._counting(label, len(items)) as advance:
+            def step(item):
+                try:
+                    return fn(item)
+                finally:
+                    advance(1)
+
+            if model:
+                return llmclient.at_once(items, step, workers)
+            with ThreadPoolExecutor(max(1, workers)) as pool:
+                return list(pool.map(step, items))
 
     def change(self, text: str, work: Callable[[], object]) -> bool:
         """Say a change and make it - or only say it, in a dry run. Whether it
@@ -293,12 +311,15 @@ class Run:
                        abstract=published.abstract or paper.abstract,
                        language=published.language or paper.language)
 
+    @staticmethod
+    def _is_scan(found: Found) -> bool:
+        return (not found.facts.text.strip()
+                and found.facts.kind != Kind.UNKNOWN)
+
     def read_scan(self, found: Found) -> Found:
-        """One more try at a PDF without text: its first pages read with
-        OCR."""
+        """One more try at a PDF without text (:meth:`_is_scan`): its first
+        pages read with OCR."""
         facts = found.facts
-        if facts.text.strip() or facts.kind == Kind.UNKNOWN:
-            return found
         safety.exit_if_aborted()
         with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
             facts.text, lines = paperpdf.ocr(facts.path, folder)
@@ -307,12 +328,16 @@ class Run:
         paperpdf.understand(facts, lines=lines)
         return self.identify(facts)
 
+    def _can_show(self, found: Found) -> bool:
+        return (found.facts.kind != Kind.UNKNOWN
+                and self.sources is not None)
+
     def show_model(self, found: Found) -> Found:
-        """One more try under -A: a vision model copies the title and the
-        authors off the page, and those are looked up."""
+        """One more try under -A, at a PDF there is something to see of
+        (:meth:`_can_show`): a vision model copies the title and the authors
+        off the page, and those are looked up."""
+        assert self.sources is not None
         facts = found.facts
-        if facts.kind == Kind.UNKNOWN or self.sources is None:
-            return found
         safety.exit_if_aborted()
         with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
             seen = aipaper.read_page(
@@ -337,12 +362,15 @@ class Run:
         facts.text = "\n".join([seen.title, *seen.authors, facts.text])
         return self.identify(facts)
 
+    def _can_ask(self, found: Found) -> bool:
+        return bool(found.facts.text.strip() and self.sources is not None
+                    and (found.facts.paperlike or self.every_pdf))
+
     def ask_model(self, found: Found) -> Found:
-        """One more try at a PDF nothing identified, under -A."""
+        """One more try at a PDF nothing identified, under -A, where it has
+        text and reads like a paper (:meth:`_can_ask`)."""
+        assert self.sources is not None
         facts = found.facts
-        if not facts.text.strip() or self.sources is None or not (
-                facts.paperlike or self.every_pdf):
-            return found
         guess = aipaper.identify(os.path.basename(facts.path), facts.text,
                                  kept=self.sources.kept)
         if guess is None or not papers.on_page(guess, facts.text):
@@ -407,14 +435,18 @@ class Run:
         if tooldeps.tool_present("tesseract"):
             # tesseract takes four cores a page by itself.
             found = self._retry(found, self.read_scan, self._ocr_workers(),
-                                label="Reading scans")
+                                label="Reading scans", takes=self._is_scan)
         if runcontext.get(runcontext.AI_VARIABLE):
-            for task, ask in ((llmroster.PAPER_READ, self.show_model),
-                              (llmroster.PAPER_IDENTIFY, self.ask_model)):
+            for task, label, ask, takes in (
+                    (llmroster.PAPER_READ, "Showing pages to the model",
+                     self.show_model, self._can_show),
+                    (llmroster.PAPER_IDENTIFY, "Searching the web for papers",
+                     self.ask_model, self._can_ask)):
                 models, why = llmroster.optional(task)
                 if models:
                     found = self._retry(found, partial(self._in_time, ask),
-                                        models[0].lanes())
+                                        models[0].lanes(), label=label,
+                                        takes=takes, model=True)
                 else:
                     runlog.detail("  %s: %s" % (task.name, why))
         return found
@@ -429,14 +461,17 @@ class Run:
 
     @classmethod
     def _retry(cls, found: list[Found], ask: Callable[[Found], Found],
-               lanes: int, *, label: str = "") -> list[Found]:
-        """``found`` with ``ask`` put to each PDF not identified yet."""
-        open_ = [at for at, one in enumerate(found) if one.paper is None]
+               lanes: int, *, label: str,
+               takes: Callable[[Found], bool] = lambda _one: True,
+               model: bool = False) -> list[Found]:
+        """``found`` with ``ask`` put to each PDF not identified yet that it
+        ``takes``."""
+        open_ = [at for at, one in enumerate(found)
+                 if one.paper is None and takes(one)]
         if not open_:
             return found
         todo = [found[at] for at in open_]
-        answers = (cls._progress_map(label, todo, ask, lanes)
-                   if label else llmclient.at_once(todo, ask, lanes))
+        answers = cls._progress_map(label, todo, ask, lanes, model=model)
         safety.exit_if_aborted()
         for at, one in zip(open_, answers, strict=True):
             found[at] = one
@@ -637,9 +672,10 @@ class Run:
         kept = self.sources.kept if self.sources is not None else None
         batch_items = [(one.paper, one.facts.text) for one in new_ones
                        if one.paper is not None]
-        chosen = aipaper.choose_collections_batch(
-            batch_items, self.library, listing=listing, models=models,
-            kept=kept)
+        with self._counting("Choosing folders", len(batch_items)) as advance:
+            chosen = aipaper.choose_collections_batch(
+                batch_items, self.library, listing=listing, models=models,
+                kept=kept, advance=advance)
         safety.exit_if_aborted()
         for one, keys in zip(new_ones, chosen, strict=True):
             one.collections = tuple(keys)
@@ -849,8 +885,9 @@ class Run:
                             item, current=current, searchers=searchers,
                             kept=kept)
 
-                found_dates = llmclient.at_once(remaining, ask_ai,
-                                                searchers[0].lanes())
+                found_dates = self._progress_map(
+                    "Searching the web for dates", remaining, ask_ai,
+                    searchers[0].lanes(), model=True)
                 safety.exit_if_aborted()
                 for (item, _current), found in zip(remaining, found_dates,
                                                    strict=True):
@@ -922,9 +959,10 @@ class Run:
             ), "")
             for item in unfiled
         ]
-        picked = aipaper.choose_collections_batch(
-            batch_items, self.library, listing=listing, models=models,
-            kept=kept)
+        with self._counting("Choosing folders", len(batch_items)) as advance:
+            picked = aipaper.choose_collections_batch(
+                batch_items, self.library, listing=listing, models=models,
+                kept=kept, advance=advance)
         safety.exit_if_aborted()
         count = 0
         for item, keys in zip(unfiled, picked, strict=True):

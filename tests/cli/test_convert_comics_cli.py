@@ -124,12 +124,12 @@ class TestThePackaging:
         assert blackbox.tree_of(comics.inputs) == before
 
     def test_each_book_announces_itself_once_by_its_full_path(self, run):
-        """Before it is converted rather than after, and by path: a library has
+        """Before it is unpacked rather than after, and by path: a library has
         many same-named files in different series folders, so a bare filename
         would not say which book a worker picked up."""
         comics, log, _ = run
-        assert len(re.findall(r"Converting: ", log)) == 2
-        assert "Converting: %s" % (comics.inputs / "Series" / "Charlie.cbz") in log
+        assert len(re.findall(r"Unpacking: ", log)) == 2
+        assert "Unpacking: %s" % (comics.inputs / "Series" / "Charlie.cbz") in log
 
     def test_each_book_says_where_it_goes_and_the_naming_says_no_more(
             self, run):
@@ -141,11 +141,20 @@ class TestThePackaging:
         assert "Cleaning folder structure" not in log
         assert "2 book(s) named" in log
 
-    def test_the_counter_reaches_the_book_total_exactly_once(self, run):
-        """The outcome lines a started book can still print are notes, not
-        counted lines."""
+    def test_each_step_counts_the_books_up_to_the_total_once(self, run):
+        """One count per step: a single count taken as books are unpacked is
+        through before the pages are encoded. The lines said between the steps
+        are notes, not counted lines."""
         _, log, _ = run
-        assert len(re.findall(r"\[2/2\] ", log)) == 1
+        for step in ("Unpacking", "Encoded", "Packaged"):
+            assert re.findall(r"\[(\d/\d)\] %s: " % step, log) == \
+                ["1/2", "2/2"], log
+        assert log.count("[2/2] ") == 3
+
+    def test_the_conversion_opens_with_its_steps(self, run):
+        _, log, _ = run
+        assert ("2 book(s), each unpacked, encoded on the CPU and packaged."
+                in log)
 
     def test_each_archive_holds_that_books_numbered_pages(self, run):
         comics, _, _ = run
@@ -270,7 +279,8 @@ class TestAQuietRun:
         assert "1 book(s) failed and were not packaged" in done.stderr
 
     @pytest.mark.parametrize("line", [
-        "Naming\n", "Converting\n", "Converting: ", "[1/2] ", "[2/2] ",
+        "Naming\n", "Converting\n", "Unpacking: ", "Encoded: ",
+        "Packaged: ", "[1/2] ", "[2/2] ",
         "Converted and packaged", "seconds per book", "Wrote 1 cbz file(s)"])
     def test_the_progress_and_the_report_are_left_out(self, run, line):
         _, done = run
@@ -406,7 +416,7 @@ size=12288
         again = comics.run("convert-comics", comics.inputs, comics.outputs)
         assert again.returncode == 0, again.stderr
         log = again.stdout + again.stderr
-        assert "Converting:" not in log
+        assert "Unpacking:" not in log
         assert "pages in" not in log
         assert not [line for line in log.splitlines()
                     if re.match(r"^    .*: *\d+/\d+ \(\d+\.?\d*%\)$", line)]
@@ -559,7 +569,7 @@ class TestStreamingBookByBook:
         log = again.stdout + again.stderr
         assert blackbox.tree_of(comics.outputs) == before
         assert log.count("Skip (exists)") == books
-        assert "Converting:" not in log
+        assert "Unpacking:" not in log
 
         first = sorted(comics.outputs.glob("*.cbz"))[0]
         with zipfile.ZipFile(first) as opened:
@@ -578,10 +588,11 @@ class TestStreamingBookByBook:
         grown = comics.run("convert-comics", comics.inputs, comics.outputs)
         assert grown.returncode == 0, grown.stderr
         log = grown.stdout + grown.stderr
-        assert log.count("Converting:") == 1
+        assert log.count("Unpacking:") == 1
         assert log.count("Skip (exists)") == books
         # Counted against the one book left to do, not the whole library.
-        assert "[1/1] Converting:" in log
+        assert "[1/1] Unpacking:" in log
+        assert "[1/1] Packaged:" in log
         assert "[1/%d]" % (books + 1) not in log
         assert len(list(comics.outputs.rglob("*.cbz"))) == books + 1
         assert [name for name in existing
@@ -821,7 +832,7 @@ class TestComicsThatArriveAsPdfs:
         log = again.stdout + again.stderr
         assert blackbox.tree_of(comics.outputs) == before
         assert log.count("Skip (exists)") == 4
-        assert "Converting:" not in log
+        assert "Unpacking:" not in log
         assert log.count(
             "Not a comic, skipped: Series/Weekly Magazine.pdf") == 1
 
@@ -1165,6 +1176,12 @@ class TestTheGpuLaneSaysEachPage_s_road:
             assert "Alpha.cbz: %s - to the card - 1.5 MP" % page in log
         assert _entries(comics.outputs / "Alpha.cbz") == \
             ["1.avif", "2.avif", "3.avif"]
+
+    def test_the_steps_are_counted_as_on_the_cpu(self, lane, comics):
+        log = lane()
+        assert "each unpacked, encoded on the GPU and packaged." in log
+        for step in ("Unpacking", "Encoded", "Packaged"):
+            assert log.count("[1/1] %s: " % step) == 1, log
 
     def test_the_card_s_ask_is_said_from_the_calibration(self, lane, comics):
         log = lane("-v")
