@@ -124,6 +124,7 @@ _TOOL_NOTES = {
     "pdfinfo": "reading PDF page geometry|apt install poppler-utils",
     "pdfimages": "listing the images a PDF page holds|apt install poppler-utils",
     "pdftotext": "extracting a PDF's text|apt install poppler-utils",
+    "tesseract": "reading scanned pages into text|apt install tesseract-ocr",
     "ebook-convert": "the e-book format conversions (Calibre)|apt install calibre",
     "gs": "shrinking the images in PDFs (Ghostscript)|apt install ghostscript",
     "beet": "tagging the imported music (beets)|apt install beets",
@@ -177,6 +178,7 @@ _MACOS_HINTS = {
     "mkvpropedit": "brew install mkvtoolnix",
     "mkvextract": "brew install mkvtoolnix",
     "mediainfo": "brew install mediainfo",
+    "tesseract": "brew install tesseract",
     "makemkvcon": "brew install --cask makemkv, then link"
                   " /Applications/MakeMKV.app/Contents/MacOS/makemkvcon onto PATH",
     "makemkvcon64": "brew install --cask makemkv (the Mac build is makemkvcon)",

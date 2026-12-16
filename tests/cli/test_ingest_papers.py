@@ -1,0 +1,403 @@
+"""What `ingest-papers` does with a PDF once it knows what it is: into a real
+database (tests/zoterofixture.py), with the PDFs' contents and the catalogues
+stood in for."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from medialib.cli import ingest_papers
+from medialib.lib import paperpdf, papers, runcontext, zoterosql
+from medialib.lib.aipaper import Reading
+from medialib.lib.paperpdf import Facts
+from medialib.lib.papers import Creator, Edition, Kind, Paper
+from tests.zoterofixture import Zotero
+
+pytestmark = pytest.mark.fs
+
+VOSS = ("Ilse", "Voss", "author")
+TITLE = "The Slow Turning of the Tides"
+PREPRINT = Paper(TITLE, [Creator("Ilse", "Voss")], "2021-07-05", "preprint",
+                 arxiv="2101.00001", abstract="We study.",
+                 fields={"extra": "arXiv:2101.00001 [cs.LG]",
+                         "repository": "arXiv"})
+PUBLISHED = Paper(TITLE, [Creator("Ilse", "Voss")], "2022-03",
+                  "journalArticle", doi="10.1234/tide",
+                  fields={"publicationTitle": "Journal of Tides"})
+
+
+class Catalogue:
+    """Stands in for papersources.Sources."""
+
+    def __init__(self, *known, published=None):
+        self.known = known
+        self.out = published
+        self.kept = None
+        self.asked = 0
+
+    def warm(self, _numbers):
+        pass
+
+    def arxiv(self, number):
+        self.asked += 1
+        return next((one for one in self.known if one.arxiv == number), None)
+
+    def doi(self, doi):
+        self.asked += 1
+        return next((one for one in self.known if one.doi == doi), None)
+
+    def search(self, _title, _creators, fits):
+        self.asked += 1
+        return next((one for one in self.known if fits(one)), None)
+
+    def published(self, _paper):
+        return self.out
+
+
+class World:
+    def __init__(self, tmp_path, monkeypatch):
+        self.zotero = Zotero(tmp_path / "Zotero")
+        self.folder = tmp_path / "in"
+        self.folder.mkdir()
+        self.scratch = tmp_path / "scratch"
+        self.scratch.mkdir()
+        self.contents = {}
+        self.run = None
+        monkeypatch.setattr(paperpdf, "read", self.read)
+
+    def read(self, path):
+        with open(path, "rb") as handle:
+            said = self.contents.get(handle.read())
+        return Facts(path, **(said or {"kind": Kind.UNKNOWN}))
+
+    def holds(self, content, title=TITLE, kind=Kind.DIGITAL, version=0,
+              date="", **more):
+        """What a PDF of these bytes reads as: a version makes it arXiv's."""
+        self.contents[content] = {
+            "kind": kind, "titles": [title] if title else [], "pages": 9, "paperlike": True,
+            "text": title + "\nIlse Voss\nAbstract\n",
+            "arxiv": "2101.00001" if version else "",
+            "edition": Edition(version, not version, date), **more}
+        return content
+
+    def put(self, name, content):
+        (self.folder / name).write_bytes(content)
+
+    def _start(self, catalogue, **how):
+        store = zoterosql.Database(str(self.zotero.folder), lambda _line: None)
+        self.run = ingest_papers.Run(store, store.load(), catalogue,
+                                     str(self.scratch),
+                                     **{"writing": True, **how})
+        return self.run
+
+    def ingest(self, catalogue, **how):
+        run = self._start(catalogue, **how)
+        run.ingest(str(self.folder), ingest_papers.pdfs_under(str(self.folder)))
+        return run.report
+
+    def phase(self, name, catalogue=None, **how):
+        self._start(catalogue, **how).phase(name)
+        return self.run.report
+
+    def items(self):
+        store = zoterosql.Database(str(self.zotero.folder), lambda _line: None)
+        return store.load().items
+
+    def names(self):
+        return [pdf.filename for item in self.items() for pdf in item.pdfs]
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return World(tmp_path, monkeypatch)
+
+
+def _item_with_pdf(world, content, *, annotated=False, kind="preprint",
+                   date="2021-01-05 2021-01-05"):
+    item = world.zotero.add("AAAA2222", kind, title=TITLE, date=date,
+                            extra="arXiv:2101.00001", creators=[VOSS])
+    world.zotero.add_pdf("PDFF2222", "old.pdf", item, content, annotated)
+
+
+class TestANewPaper:
+    def test_it_is_added_whole_and_named(self, world):
+        world.put("2101.pdf", world.holds(b"v2", version=2))
+        report = world.ingest(Catalogue(PREPRINT), collection="Tides")
+        item, = world.items()
+        assert (item.item_type, item.date) == ("preprint", "2021-07-05")
+        assert world.names() == ["Voss - %s (2021).pdf" % TITLE]
+        assert len(report.added) == 1
+        assert (world.folder / "2101.pdf").read_bytes() == b"v2"
+
+    def test_one_that_came_out_has_the_published_record(self, world):
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        world.ingest(Catalogue(PREPRINT, published=PUBLISHED))
+        item, = world.items()
+        assert (item.item_type, item.doi) == ("journalArticle", "10.1234/tide")
+        assert item.arxiv == "2101.00001"
+        assert item.fields["abstractNote"] == "We study."
+
+    def test_a_preview_changes_nothing(self, world):
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        before = world.zotero.path.read_bytes()
+        report = world.ingest(Catalogue(PREPRINT), writing=False)
+        assert report.added and world.zotero.path.read_bytes() == before
+
+    def test_a_record_the_page_denies_is_not_believed(self, world):
+        world.put("a.pdf", world.holds(b"x", "On Wheels and Their Uses",
+                                       version=1))
+        report = world.ingest(Catalogue(PREPRINT))
+        assert not world.items() and "no catalogue" in report.unknown[0]
+
+    def test_a_retraction_is_said(self, world):
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        gone = Paper(**{**vars(PREPRINT), "retracted": True})
+        assert world.ingest(Catalogue(gone)).retracted == [TITLE]
+
+
+class TestWhatIsNotLookedUp:
+    def test_an_invoice(self, world):
+        world.put("a.pdf", world.holds(b"x", "Invoice", paperlike=False))
+        catalogue = Catalogue(PREPRINT)
+        report = world.ingest(catalogue)
+        assert not catalogue.asked and "-a takes it" in report.unknown[0]
+
+    def test_a_scan_where_there_is_no_tesseract(self, world, monkeypatch):
+        monkeypatch.setattr(ingest_papers.tooldeps, "tool_present",
+                            lambda _tool: False)
+        world.put("a.pdf", world.holds(b"x", kind=Kind.SCAN, text=""))
+        assert "tesseract" in world.ingest(Catalogue()).unknown[0]
+
+    def test_the_same_file_again(self, world):
+        _item_with_pdf(world, world.holds(b"v1", version=1))
+        world.put("a.pdf", b"v1")
+        world.put("b.pdf", b"v1")
+        catalogue = Catalogue(PREPRINT)
+        report = world.ingest(catalogue)
+        assert len(report.unused) == 2 and not catalogue.asked
+
+
+class TestAPaperTheLibraryHas:
+    def test_a_newer_revision_replaces_the_pdf(self, world):
+        _item_with_pdf(world, world.holds(b"v1", version=1))
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        report = world.ingest(Catalogue(PREPRINT))
+        item, = world.items()
+        assert len(report.improved) == 1 and item.date == "2021-07-05"
+        assert world.names() == ["Voss - %s (2021).pdf" % TITLE]
+        assert world.zotero.trashed() == {"PDFF2222"}
+
+    def test_notes_on_the_old_pdf_keep_it(self, world):
+        _item_with_pdf(world, world.holds(b"v1", version=1), annotated=True)
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        world.ingest(Catalogue(PREPRINT))
+        assert len(world.names()) == 2 and not world.zotero.trashed()
+
+    def test_an_older_or_poorer_one_is_listed_and_left(self, world):
+        _item_with_pdf(world, world.holds(b"v2", version=2))
+        world.put("old.pdf", world.holds(b"v1", version=1))
+        world.put("scan.pdf", world.holds(b"s2", version=2,
+                                          kind=Kind.SCAN_OCR))
+        report = world.ingest(Catalogue(PREPRINT))
+        assert len(report.unused) == 2 and not report.improved
+        assert world.names() == ["old.pdf"]
+
+    def test_digital_replaces_a_scan(self, world):
+        _item_with_pdf(world, world.holds(b"s", version=2, kind=Kind.SCAN))
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        assert world.ingest(Catalogue(PREPRINT)).improved
+        assert world.zotero.trashed() == {"PDFF2222"}
+
+    def test_of_two_in_the_folder_only_the_better_goes_in(self, world):
+        world.put("a.pdf", world.holds(b"v1", version=1))
+        world.put("b.pdf", world.holds(b"v2", version=2))
+        report = world.ingest(Catalogue(PREPRINT))
+        assert report.added[0].startswith("b.pdf")
+        assert report.unused[0].startswith("a.pdf")
+
+
+class TestAFailure:
+    def test_a_pdf_that_did_not_store_leaves_no_record(self, world,
+                                                      monkeypatch):
+        world.put("a.pdf", world.holds(b"v2", version=2))
+
+        def refuse(*_args):
+            raise ingest_papers.ZoteroError("the disk is full")
+        monkeypatch.setattr(zoterosql.Database, "attach", refuse)
+        report = world.ingest(Catalogue(PREPRINT))
+        assert "the disk is full" in report.failed[0]
+        assert not report.added and not world.items()
+
+
+class TestThePhases:
+    def test_dates(self, world):
+        world.zotero.add("AAAA2222", title="One", date="July 2016")
+        world.zotero.add("BBBB2222", title="Two", date="2016-07-00 2016-07")
+        world.zotero.add("CCCC2222", title="Three", date="03/04/2016")
+        world.phase("dates")
+        assert sorted(item.date for item in world.items()) == [
+            "03/04/2016", "2016-07", "2016-07"]
+
+    def test_a_dry_run_only_says(self, world):
+        world.zotero.add("AAAA2222", title="One", date="July 2016")
+        world.phase("dates", writing=False)
+        assert world.items()[0].date == "July 2016"
+        assert not list(world.zotero.folder.glob("*.pre-ingest-papers-*"))
+
+    def test_names_leaves_a_choice_of_pdfs_alone(self, world):
+        _item_with_pdf(world, b"v1")
+        two = world.zotero.add("BBBB2222", title="Two Files", creators=[VOSS])
+        world.zotero.add_pdf("PDFG2222", "x.pdf", two)
+        world.zotero.add_pdf("PDFH2222", "y.pdf", two)
+        world.phase("names")
+        assert sorted(world.names()) == [
+            "Voss - %s (2021).pdf" % TITLE, "x.pdf", "y.pdf"]
+
+    def test_metadata_fills_and_never_overwrites(self, world):
+        world.zotero.add("AAAA2222", title=TITLE, date="2022",
+                         creators=[VOSS])
+        world.phase("metadata", Catalogue(PUBLISHED))
+        item, = world.items()
+        assert (item.date, item.doi) == ("2022", "10.1234/tide")
+        assert item.fields["publicationTitle"] == "Journal of Tides"
+
+    def test_metadata_of_another_author_is_not_its(self, world):
+        world.zotero.add("AAAA2222", title=TITLE, date="2022",
+                         creators=[("Rui", "Tam", "author")])
+        world.phase("metadata", Catalogue(PUBLISHED))
+        assert world.items()[0].doi == ""
+
+    def test_published(self, world):
+        _item_with_pdf(world, b"v1")
+        world.phase("published", Catalogue(PREPRINT, published=PUBLISHED))
+        item, = world.items()
+        assert (item.item_type, item.date) == ("journalArticle", "2022-03")
+        assert item.arxiv == "2101.00001" and len(item.pdfs) == 1
+
+    def test_identify_gives_a_loose_pdf_its_record(self, world):
+        world.zotero.add_pdf("PDFF2222", "x.pdf", None,
+                             world.holds(b"v2", version=2))
+        world.phase("identify", Catalogue(PREPRINT))
+        item, = world.items()
+        assert item.title == TITLE
+        assert world.names() == ["Voss - %s (2021).pdf" % TITLE]
+
+    def test_duplicates_keeps_the_fuller_item_and_the_better_pdf(self, world):
+        _item_with_pdf(world, world.holds(b"v1", version=1))
+        out = world.zotero.add("BBBB2222", title=TITLE, date="2022",
+                               DOI="10.1234/tide", creators=[VOSS])
+        world.zotero.add_pdf("PDFG2222", "new.pdf", out, world.holds(b"out"))
+        world.phase("duplicates")
+        item, = world.items()
+        assert item.key == "BBBB2222" and world.names() == ["new.pdf"]
+        assert world.zotero.trashed() == {"AAAA2222", "PDFF2222"}
+
+    @pytest.mark.parametrize("title,year", [
+        (TITLE + ": Further Results", "2021"), (TITLE + ": In Winter", "2022")])
+    def test_a_follow_up_is_not_a_duplicate(self, world, title, year):
+        world.zotero.add("AAAA2222", title=TITLE, date="2021", creators=[VOSS])
+        world.zotero.add("BBBB2222", title=title, date=year, creators=[VOSS])
+        world.phase("duplicates")
+        assert len(world.items()) == 2
+
+    def test_two_papers_of_one_title_years_apart_stay_two(self, world):
+        for key, year in (("AAAA2222", "1998"), ("BBBB2222", "2016")):
+            world.zotero.add(key, title=TITLE, date=year, creators=[VOSS])
+        world.phase("duplicates")
+        assert len(world.items()) == 2
+
+
+class TestAScan:
+    """A bare scan: OCR first, whatever the options, then the models of -A."""
+
+    @pytest.fixture(autouse=True)
+    def scan(self, world, monkeypatch):
+        world.put("a.pdf", world.holds(b"x", "", kind=Kind.SCAN, text="",
+                                       paperlike=False))
+        monkeypatch.setattr(ingest_papers.tooldeps, "tool_present",
+                            lambda _tool: True)
+        monkeypatch.setattr(paperpdf, "pictures", lambda *_: ["1.jpg"])
+        self.reads(monkeypatch, "")
+
+    @staticmethod
+    def reads(monkeypatch, text):
+        monkeypatch.setattr(paperpdf, "ocr", lambda *_: (text, []))
+
+    @staticmethod
+    def models(monkeypatch, seen=None, guess=None):
+        class Model:
+            def lanes(self):
+                return 2
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setattr(ingest_papers.llmroster, "optional",
+                            lambda _task: ([Model()], ""))
+        asked = []
+
+        def read_page(*_args, private, kept):
+            asked.append(private)
+            return seen
+        monkeypatch.setattr(ingest_papers.aipaper, "read_page", read_page)
+        monkeypatch.setattr(ingest_papers.aipaper, "identify",
+                            lambda *_args, kept: guess)
+        return asked
+
+    def test_ocr_is_enough_without_a_model(self, world, monkeypatch):
+        self.reads(monkeypatch, TITLE + "\nIlse Voss\nJournal\nAbstract\n")
+        asked = self.models(monkeypatch)
+        assert world.ingest(Catalogue(PREPRINT)).added and not asked
+
+    def test_without_ai_the_rest_is_listed(self, world):
+        assert "OCR found no text" in world.ingest(Catalogue()).unknown[0]
+
+    def test_a_vision_model_reads_what_ocr_could_not(self, world,
+                                                     monkeypatch):
+        asked = self.models(monkeypatch, Reading(True, TITLE, ("I. Voss",)))
+        assert world.ingest(Catalogue(PREPRINT)).added
+        # nothing said it was a paper, so only a local model may see it
+        assert asked == [True]
+
+    def test_another_authors_paper_of_that_title_is_not_it(self, world,
+                                                           monkeypatch):
+        self.models(monkeypatch, Reading(True, TITLE, ("Rui Tam",)))
+        assert world.ingest(Catalogue(PREPRINT)).unknown
+
+    def test_what_it_calls_no_paper_is_not_looked_up(self, world,
+                                                     monkeypatch):
+        self.models(monkeypatch, Reading(False, "Invoice 12"),
+                    Paper(TITLE, PREPRINT.creators))
+        catalogue = Catalogue(PREPRINT)
+        assert "no paper" in world.ingest(catalogue).unknown[0]
+        assert not catalogue.asked
+
+    def test_the_searching_models_lead_is_looked_up(self, world, monkeypatch):
+        self.reads(monkeypatch, "Journal\nAbstract\n%s\nIlse Voss" % TITLE)
+        self.models(monkeypatch, guess=Paper(TITLE, PREPRINT.creators,
+                                             arxiv="2101.00001"))
+        world.ingest(Catalogue(PREPRINT))
+        assert world.items()[0].item_type == "preprint"
+
+    def test_a_lead_the_page_denies_is_dropped(self, world, monkeypatch):
+        self.reads(monkeypatch, "Journal\nAbstract\nWheels\nTam\n")
+        self.models(monkeypatch, guess=Paper(TITLE, PREPRINT.creators,
+                                             url="https://example.org"))
+        assert world.ingest(Catalogue(PREPRINT)).unknown
+        assert not world.items()
+
+
+def test_hidden_files_and_folders_are_not_input(tmp_path):
+    (tmp_path / ".hidden").mkdir()
+    for name in ("b.PDF", "a.pdf", ".c.pdf", ".hidden/d.pdf", "e.txt"):
+        (tmp_path / name).touch()
+    assert [os.path.basename(path) for path in ingest_papers.pdfs_under(
+        str(tmp_path))] == ["a.pdf", "b.PDF"]
+
+
+def test_what_is_stored_by_the_name_rule_needs_no_second_rename(world):
+    _item_with_pdf(world, b"v1")
+    world.phase("names")
+    name, = world.names()
+    assert name == papers.file_name(TITLE, [Creator("Ilse", "Voss")], "2021")
+    world.phase("names")
+    assert world.names() == [name]

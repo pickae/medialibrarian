@@ -1,6 +1,6 @@
 # How far apart requests to each website go - read by every command that asks
-# the web: the film and series catalogues, the chapter and disc databases, the
-# cover search, the feeds, the subtitle sources.
+# the web: the film, series and paper catalogues, the chapter and disc
+# databases, the cover search, the feeds, the subtitle sources.
 #
 # This is the shipped table. To change it, copy it anywhere, edit the copy and
 # point the sitePacesTable setting at it.
@@ -57,6 +57,15 @@ dzcdn.net	0.5	0.1
 coverartarchive.org	1	0.25
 archive.org	1	0.25
 covers.openlibrary.org	1	0.25
+
+# The paper catalogues. arXiv asks for one request every three seconds. Crossref
+# takes one search a second from a caller without an address, DataCite five
+# hundred requests in five minutes, Semantic Scholar one a second with a key.
+arxiv.org	3	0
+crossref.org	1	0
+datacite.org	0.7	0
+openalex.org	0.2	0
+semanticscholar.org	1.1	0
 
 # Asked a few times a run.
 letterboxd.com	2	0.5

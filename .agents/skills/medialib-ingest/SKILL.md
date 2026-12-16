@@ -1,6 +1,6 @@
 ---
 name: medialib-ingest
-description: Use when the user asks to sort, name or import films, TV shows, music downloads, disc rips or e-books into their library (Plex or Jellyfin naming, subtitles, a clean FLAC library, an epub library), or to fetch new podcast episodes. Movies and shows are changed in place.
+description: Use when the user asks to sort, name or import films, TV shows, music downloads, disc rips, e-books or papers into their library (Plex or Jellyfin naming, subtitles, a clean FLAC library, an epub library, Zotero), to clean up a Zotero library (duplicates, missing metadata, PDF names), or to fetch new podcast episodes. Movies and shows are changed in place.
 ---
 
 # Bringing media into a library with medialib
@@ -14,6 +14,7 @@ from the command's `-h`; read it before choosing options.
 | `ingest-series` | the same for TV shows, with season folders and episode titles; works in place | docs/commands/ingest-series.md, `-h` |
 | `ingest-music` | downloaded music or audio discs go into a lossless library plus portable copies | docs/commands/ingest-music.md, `-h` |
 | `ingest-books` | a folder of e-books becomes a uniform epub/pdf library | docs/commands/ingest-books.md, `-h` |
+| `ingest-papers` | a folder of PDFs goes into Zotero, or the Zotero library itself is to be cleaned (`-O`) | docs/commands/ingest-papers.md, `-h` |
 | `ytdlp` | new podcast episodes are to be fetched from the feed tables | docs/commands/ytdlp.md, `-h` |
 
 ## Workflow for `ingest-movies` and `ingest-series` (in place)
@@ -33,6 +34,12 @@ from the command's `-h`; read it before choosing options.
 `ingest-music` also changes the download folder; offer `-k downloads` when the
 user wants it kept as it was (docs/commands/ingest-music.md#keeping-everything--k).
 Its tagging reaches online services (docs/file-safety.md#what-leaves-the-machine).
+
+For `ingest-papers`, preview first: `-p` for a folder, `-O <phases>` without
+`-w` for the library. Show the user what would be added, replaced, merged and
+trashed, and run it for real only after they approve. Ask them to close a Zotero
+older than 10 first (docs/commands/ingest-papers.md#how-it-reaches-zotero), and
+never answer its permission window for them.
 
 A run that would replace an earlier report asks on standard input
 (docs/output.md#overwriting-a-report); in a background run, decide that answer

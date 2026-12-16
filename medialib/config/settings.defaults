@@ -116,3 +116,14 @@ musicCoverAvifQuality=35
 imdbListsMaxAgeDays=30
 # How many subtitles are tried for one language of a film.
 subtitleTriesPerLanguage=5
+
+# The local API of a Zotero running on this machine.
+zoteroUrl=http://127.0.0.1:23119
+# What a paper's PDF is called, and how much of its title that holds.
+paperFileName="[{authors} - ]{title}[ ({year})]"
+paperTitleLength=80
+# Papers are looked up online, and under -A the unknown ones put to a model:
+# one that sees the page, then one that searches the web.
+paperLookup=on
+paperReadLlm=on
+paperIdentifyLlm=on

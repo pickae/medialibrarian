@@ -116,7 +116,7 @@ The reverse nesting is allowed: an input **inside** the output (`<library>` and
 
 `ytdlp` downloads, and `plex-letterboxd-sync` talks to a Plex server, plex.tv
 (for the account's watchlist), Letterboxd and — once `tmdbApiKey` is set —
-TheMovieDB, so both obviously reach the network. Three other commands do too,
+TheMovieDB, so both obviously reach the network. Four other commands do too,
 which is less obvious:
 
 - **`ingest-music`** runs beets with the config that ships beside it (another
@@ -138,6 +138,16 @@ which is less obvious:
   (OpenSubtitles.org, OpenSubtitles.com, SubDL); the logins reach the download
   helper through its environment, and SubDL's API key goes to SubDL in the
   request's address, which is where its API takes it.
+- **`ingest-papers`** sends arXiv, Crossref, DataCite, OpenAlex and (with a key)
+  Semantic Scholar an identifier read off a PDF, or its title and an author's
+  name - never the file. A PDF that does not read like a paper is not looked up
+  at all, unless `-a` says to; `paperLookup=off` looks nothing up. No address of
+  yours is sent unless `paperContactEmail` is set. With `-A`, a PDF still
+  unidentified has its first two pages shown to your vision model
+  (`paperReadLlm`) - one that does not read like a paper to a local model only -
+  and then its file name and opening text go to your web-searching model
+  (`paperIdentifyLlm`). The library itself then syncs to
+  zotero.org if your Zotero is set to.
 - **`content-census-bi`** writes an `.html` page that loads the Perspective
   engine from jsDelivr when you open it, pinned to an exact release with the
   stylesheet and the engine's worker checked against a hash. Your census data is

@@ -94,6 +94,15 @@ def test_a_request_recorded_from_elsewhere_is_waited_out():
     assert clock.slept == [pytest.approx(4.0)]
 
 
+def test_a_site_that_asks_for_quiet_gets_it_from_everyone():
+    webqueue.rest("https://a.example/", 60)
+    assert webqueue.Pacer(0).ready_in("https://www.a.example/1"
+                                      ) == pytest.approx(60, abs=1)
+    webqueue.rest("https://a.example/", 10 * webqueue.RETAIN)
+    assert 60 < webqueue.Pacer(0).ready_in("https://a.example/"
+                                           ) <= webqueue.RETAIN
+
+
 def test_ready_in_says_the_wait_without_taking_a_slot():
     clock = _Clock()
     pacer = _pacer(clock, 5.0)
