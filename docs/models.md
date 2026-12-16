@@ -42,6 +42,9 @@ Several commands ask a language model for something:
     none or an unfit one.
 - **`ingest-books -d`**: whether an e-book image is the book's or
   advertising.
+- **`ingest-papers`**:
+  - the title and authors read off a page that OCR or the rules got wrong;
+  - which paper a PDF is, where no catalogue knew it.
 - **`convert-comics`**:
   - whether a small comic page is worth keeping;
   - where a long comic's books or chapters start and what they are called.
@@ -279,6 +282,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `book-tags` | web | reasoning | balanced |
 | `audio-content` | - | - | light |
 | `film-year` | web | reasoning | balanced |
+| `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light |
+| `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced |
 | `film-identify` | - | web, reasoning | precise |
 | `ambiguous-editions` | web | reasoning | balanced |
 | `commentary-names` | - | reasoning, web | balanced |
@@ -313,9 +318,9 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads` |
+| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
 Chapters stay at none because thinking made them slower and their titles
 worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
@@ -336,6 +341,7 @@ A task that needs something no model has says which trait was missing, and:
   - `convert-audio`'s per-track cover search, whenever no vision model is
     available for `cover-look`;
   - the undated film-year lookup;
+  - `paper-read` and `paper-identify`: the PDF is listed as not identified;
   - the music release lookup;
   - the comic empty-page check;
   - `book-image-check`, which falls back to the fixed junk-name substrings.
@@ -478,6 +484,7 @@ Every task:
 | `podcast-ads` | no | no | no | no |
 | `book-language` | no | no | no | no |
 | `film-year` | no | no | no | no |
+| `paper-read`, `paper-identify` | no | yes, a folder's PDFs | no | no |
 | `film-identify` | no | no | no | no |
 | `track-role` | no | no | no | no |
 | `commentary-judge` | no | no | no | no |

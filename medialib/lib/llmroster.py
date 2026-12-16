@@ -62,7 +62,8 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
            "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
-           "FILM_YEAR", "FILM_IDENTIFY", "AMBIGUOUS_EDITIONS",
+           "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "FILM_IDENTIFY",
+           "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "SPEAKER_NAMES", "DISC_EXTRAS",
            "BONUS_CATEGORY", "TRACK_ROLE",
            "COMMENTARY_JUDGE", "SUBTITLE_ADS", "CURATED_LISTS", "Roster",
@@ -250,6 +251,13 @@ AUDIO_CONTENT = Task(
 FILM_YEAR = Task("film-year", "look up the release year of an undated film, "
                  "concert, special or documentary",
                  requires=("web",), prefers=("reasoning",), effort="medium")
+PAPER_READ = Task(
+    "paper-read", "read a paper's title and authors off a picture of its "
+    "first pages", requires=("vision",), lean="light", effort="none")
+PAPER_IDENTIFY = Task(
+    "paper-identify", "find out which paper a PDF is from its opening page, "
+    "where no catalogue knew it", requires=("web",), prefers=("reasoning",),
+    effort="medium")
 FILM_IDENTIFY = Task(
     "film-identify", "pick which offered film matches an unmatched folder",
     prefers=("web", "reasoning"), lean="precise", effort="medium")
@@ -313,6 +321,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       COMIC_PDF_JUDGE, COMIC_CHAPTERS,
                                       COMIC_CONTENTS,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,
+                                      PAPER_READ, PAPER_IDENTIFY,
                                       FILM_IDENTIFY, AMBIGUOUS_EDITIONS,
                                       COMMENTARY_NAMES, SPEAKER_NAMES,
                                       DISC_EXTRAS, BONUS_CATEGORY,

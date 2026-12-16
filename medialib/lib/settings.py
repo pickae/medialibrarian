@@ -81,7 +81,7 @@ _FFMPEG = ("concat-audio", "content-census", "convert-and-concat", "convert-audi
 _SCRATCH = ("concat-audio", "content-census", "content-census-bi", "convert-and-concat",
             "convert-audio", "convert-comics", "convert-images", "convert-video",
             "find-covers", "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
-            "ingest-series", "read-library", "transcribe-audio", "ytdlp")
+            "ingest-papers", "ingest-series", "read-library", "transcribe-audio", "ytdlp")
 
 # Every command that transcribes speech with whisper, itself or through a
 # transcribe-audio it starts.
@@ -97,8 +97,8 @@ _AI_CHAPTERS = ("concat-audio", "content-census", "convert-and-concat",
                 "convert-audio", "convert-comics", "convert-video",
                 "find-covers", "find-fragment-candidates", "find-gaps",
                 "generate-chapters", "ingest-books", "ingest-movies",
-                "ingest-music", "ingest-series", "plex-letterboxd-sync",
-                "read-library", "ytdlp")
+                "ingest-music", "ingest-papers", "ingest-series",
+                "plex-letterboxd-sync", "read-library", "ytdlp")
 
 # Every command in the repository (info logs and error logs).
 _ALL_COMMANDS = (
@@ -107,7 +107,7 @@ _ALL_COMMANDS = (
     "convert-audio", "convert-comics", "convert-images", "convert-video",
     "cue-to-chapters", "find-covers", "find-fragment-candidates", "find-gaps",
     "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
-    "ingest-series", "plex-letterboxd-sync", "read-library",
+    "ingest-papers", "ingest-series", "plex-letterboxd-sync", "read-library",
     "transcribe-audio", "ytdlp",
 )
 
@@ -168,6 +168,52 @@ SETTINGS: tuple[Setting, ...] = (
             "a vision model from the roster's `subtitle-ocr` task where there "
             "is one (docs/models.md), paddle on the GPU where it fits, "
             "tesseract, then paddle on the CPU"),
+    # --- the paper library
+    Setting("zoteroUrl", "Where a running Zotero is asked: its local API's "
+            "address on this machine", ("ingest-papers",)),
+    Setting("zoteroDataDir", "Zotero's data folder, the one holding "
+            "`zotero.sqlite` and `storage`", ("ingest-papers",),
+            "the one Zotero's own profile names, else `~/Zotero`"),
+    Setting("zoteroApiKey", "A key for changing the library through that local "
+            "API (Zotero 10 and later)", ("ingest-papers",),
+            "unset - Zotero asks in a window once, and the key it gives is kept "
+            "in `zotero-local-key` beside the settings file", secret=True),
+    Setting("zoteroCollection", "The collection ingest-papers files new papers "
+            "into, made where there is none", ("ingest-papers",),
+            "unset - no collection"),
+    Setting("paperFileName", "How ingest-papers names a PDF, without the "
+            "`.pdf`. The fields are `{authors}` (one, `A and B`, or `A et al.`), "
+            "`{author}` (the first), `{title}` (without its subtitle), "
+            "`{fulltitle}`, `{year}` and `{date}`; a part in square brackets is "
+            "left out where a field in it is not known", ("ingest-papers",)),
+    Setting("paperTitleLength", "The most characters of the title in that name; "
+            "a longer one is cut between two words", ("ingest-papers",)),
+    Setting("paperLookup", "Whether papers are looked up at arXiv, Crossref, "
+            "DataCite, OpenAlex and Semantic Scholar, which are sent an "
+            "identifier, or a title and an author's name: `on` or `off`",
+            ("ingest-papers",)),
+    Setting("paperContactEmail", "An address sent along with those lookups, "
+            "which Crossref and DataCite answer faster for; they can write to "
+            "it when a run misbehaves", ("ingest-papers",),
+            "unset - none is sent"),
+    Setting("openAlexApiKey", "A free OpenAlex key, for ten times the lookups "
+            "a day", ("ingest-papers",), "unset - asked without one",
+            secret=True),
+    Setting("semanticScholarApiKey", "A free Semantic Scholar key; without one "
+            "it turns most requests away, so it is not asked",
+            ("ingest-papers",), "unset - not asked", secret=True),
+    Setting("paperReadLlm", "Whether the first pages of a PDF that is still "
+            "unidentified are shown to a vision model, to read the title and "
+            "the authors off them (the `paper-read` task, see docs/models.md). "
+            "One that does not read like a paper is shown to a local model "
+            "only: `on` or `off`", ("ingest-papers",)),
+    Setting("paperIdentifyLlm", "Whether a paper no catalogue could identify is "
+            "handed to a language model to search the web for (the "
+            "`paper-identify` task, see docs/models.md): it is told the PDF's "
+            "file name and the text of its opening page, read by OCR for a "
+            "scan. What it finds is believed only where the page carries that "
+            "title and author. Only a model that can search is asked - Claude, "
+            "or one behind `llmHarness`: `on` or `off`", ("ingest-papers",)),
     # --- what a run keeps
     Setting("keepLanguages", "The languages ingest-movies' improved copy keeps "
             "beside the film's own language: a comma list of ISO 639-1 codes; "
@@ -324,10 +370,11 @@ SETTINGS: tuple[Setting, ...] = (
              "find-covers", "read-library"),
             "the shipped `medialib/config/coverproviders.tsv`"),
     Setting("sitePacesTable", "The table of how far apart each website is "
-            "asked - the catalogues, the chapter and disc databases, the cover "
-            "search, the feeds, the subtitle sources - by its path",
+            "asked - the film, series and paper catalogues, the chapter and "
+            "disc databases, the cover search, the feeds, the subtitle "
+            "sources - by its path",
             ("concat-audio", "convert-and-concat", "convert-audio",
-             "find-covers", "ingest-movies", "ingest-series",
+             "find-covers", "ingest-movies", "ingest-papers", "ingest-series",
              "plex-letterboxd-sync", "read-library", "ytdlp"),
             "the shipped `medialib/config/sitepaces.tsv`"),
     Setting("contentKindLlm", "Whether a language model classifies a recording "
@@ -657,11 +704,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("llmItemSeconds", "How long, in seconds, one item's language-model "
             "steps may take together - a book's chapter names, cover and tag "
             "searches, a track's cover search, a book's or comic's image checks, a "
-            "PDF's comic check - "
+            "PDF's comic check, a paper's identification (twice this) - "
             "waiting for the model included, before the item is written out with "
             "what they found by then; `0` is no limit",
             ("concat-audio", "content-census", "convert-and-concat",
-             "convert-audio", "convert-comics", "ingest-books")),
+             "convert-audio", "convert-comics", "ingest-books",
+             "ingest-papers")),
     Setting("coverSearchBatch", "The most episodes of one series find-covers "
             "asks a web-searching model about in one request (the "
             "`cover-search` task). A model with a smaller context window, or "

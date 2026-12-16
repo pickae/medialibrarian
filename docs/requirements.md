@@ -30,6 +30,7 @@ worth refusing over. The rest say what they cannot do and the run goes on:
 | `ffsubsync` **or** `pipx` | **both** subtitle producers are skipped together |
 | `subcleaner` | downloaded subtitles keep the adverts they came with |
 | Subtitle Edit's `seconv` | a film's picture subtitles stay pictures, rather than being read into text |
+| `tesseract` | `ingest-papers` lists a scan without text as not identified, unless a vision model reads it (`-A`) |
 | `AtomicParsley` | the podcast episodes that arrive as m4a get no cover art |
 
 Subtitles are all-or-nothing on purpose: a downloaded subtitle is usually cut for

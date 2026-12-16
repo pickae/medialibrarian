@@ -1,0 +1,40 @@
+Directory "no-such-dir" does not exist.
+
+Usage:
+    ingest-papers [options] <inputDir>
+    ingest-papers -O <phases> [-w] [options]
+Options:
+    -h, --help
+          Print this help page.
+    -p, --preview
+          Preview an ingest: look everything up and say what would be
+          added, replaced and left out, and change nothing.
+    -c, --collection <name>
+          File the papers added into this collection, made where
+          there is none. Default: the zoteroCollection setting.
+    -a, --all
+          Take every PDF in the folder for a paper. By default one
+          that reads like no paper - an invoice, a letter - is not
+          looked up, so nothing about it goes online.
+    -O, --only <phases>
+          Run these phases over the library instead of ingesting a
+          folder, comma-separated, in the order typed, or all:
+          identify (PDFs standing without a record), metadata
+          (fill in what is missing), published (preprints that have
+          come out since), dates (one format), duplicates (merge
+          them) and names (the PDFs' file names). A dry run unless
+          -w is given.
+    -w, --write
+          With -O: carry out what the dry run only prints.
+    -A, --ai
+          Let language models help (docs/models.md). Without -A no step asks
+          one; the commands this one starts are handed it.
+    -v, --verbose
+          Also say why each item was handled the way it was, and on a failure
+          print the tool's whole output rather than its last lines.
+    -q, --quiet
+          Print errors only - no progress and no warnings.
+    -x, --set <name=value>
+          Override a setting for this run, over the settings file; repeatable. A
+          secret is refused - the settings file is where it goes. The settings
+          page lists the names.

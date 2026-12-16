@@ -34,7 +34,8 @@ What the code does not send itself is still worth knowing about: a language
 model's harness fetching pages for it is told of no queue, and asks when its
 model decides to. The harness's fetches are :func:`record` ed as they are
 reported, so a request the code sends right after one waits out the gap from
-it.
+it. A site that answers "come back in a minute" is given its minute in the
+queue too (:func:`rest`), where every run on the machine sees it.
 
 Code that knows its requests ahead - a list of feeds, of pages - can order
 them so that no site's turn comes round before its gap has (:func:`interleave`),
@@ -55,7 +56,7 @@ from typing import NamedTuple, TypeVar
 
 __all__ = ["RETAIN", "DEFAULT_PACE", "FILE_VARIABLE", "TABLE_VARIABLE", "Pace", "Pacer",
            "host_of", "pace_of", "read_table", "table_path", "record",
-           "interleave", "use", "use_memory", "forget"]
+           "rest", "interleave", "use", "use_memory", "forget"]
 
 # How long a site's last request is remembered: longer than any gap a site is
 # given, so a site leaves the queue only once no request to it can still be
@@ -279,6 +280,13 @@ def record(url: str, at: float | None = None) -> None:
         return
     when = time.time() if at is None else at
     _guarded(lambda store: store.note(host, when))
+
+
+def rest(url: str, seconds: float) -> None:
+    """Leave the site of ``url`` alone for ``seconds``, as it asked: no run on
+    the machine asks it sooner. :data:`RETAIN` is the longest it is held."""
+    now = time.time()
+    record(url, now + min(max(seconds, 0.0), RETAIN - 1))
 
 
 class Pace(NamedTuple):

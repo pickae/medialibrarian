@@ -361,6 +361,13 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # Nor is a language model asked for an undated film folder's release year:
     # a CLI case over undated folders would otherwise reach a configured model.
     monkeypatch.setenv("undatedYearLlm", "off")
+    # Nor is a paper looked up in the catalogues or put to a model, and the
+    # machine's own Zotero is neither asked nor opened.
+    monkeypatch.setenv("paperLookup", "off")
+    monkeypatch.setenv("paperReadLlm", "off")
+    monkeypatch.setenv("paperIdentifyLlm", "off")
+    monkeypatch.setenv("zoteroUrl", "http://127.0.0.1:9")
+    monkeypatch.setenv("zoteroDataDir", str(scratch / "no-zotero"))
     # Nor is a language model asked to settle an unmatched film folder.
     monkeypatch.setenv("filmIdentifyLlm", "off")
     # Nor is a language model asked about ambiguous film folders or cuts.

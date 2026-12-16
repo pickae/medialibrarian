@@ -6,7 +6,7 @@ libraries — audiobooks, music, movies, comics and image galleries.
 Comfort features for better automated UX around well maintained tools (see dependencies),
 designed to use the whole machine to speed things up.
 
-Each is an installed command. From a checkout, `pip install .` puts all twenty-three
+Each is an installed command. From a checkout, `pip install .` puts all twenty-four
 on your PATH. The per-machine files — the `data/` tables, the `logs/` logs —
 live in **the medialib data directory**: `~/.local/share/medialib` (or
 `$XDG_DATA_HOME/medialib` if it is set), the checkout itself under
@@ -49,6 +49,7 @@ apply to it.
 | Command | Does |
 | --- | --- |
 | [`ingest-books`](docs/commands/ingest-books.md) | E-books → clean, uniform epub/pdf library |
+| [`ingest-papers`](docs/commands/ingest-papers.md) | Folder of PDFs → Zotero library: identified, named, no duplicates |
 | [`read-library`](docs/commands/read-library.md) | E-books → audiobooks (Opus + lossless), read aloud by a TTS engine |
 | [`convert-comics`](docs/commands/convert-comics.md) | `.cbr`/`.cbz`/`.cb7` and comic PDFs → `.cbz` of AVIF pages |
 | [`convert-images`](docs/commands/convert-images.md) | Batch image → AVIF / WebP / JPEG XL (or back to JPEG) |
@@ -133,7 +134,7 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
   `whisper-ctranslate2`, `ffsubsync`, `tree`, `beets`, Calibre's `ebook-convert`,
   Ghostscript (`gs`), `duckdb`, [subcleaner](https://github.com/KBlixt/subcleaner),
   Subtitle Edit's [`seconv`](https://github.com/SubtitleEdit/subtitleedit/releases),
-  `curl` (for TheMovieDB, Plex, Letterboxd and the chapter model) and `wc`.
+  `curl` (for TheMovieDB, Plex, Letterboxd, the paper catalogues and the chapter model) and `wc`.
 - `ingest-music` optionally uses `flac`, for beets' check of the ingested
   files for damage, and beets' Discogs client (`python3-discogs-client`, or
   `pipx inject beets python3-discogs-client` for a pipx-installed beets),
@@ -146,6 +147,8 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
 - `ingest-movies` needs MakeMKV's `makemkvcon` only for a folder that holds
   a disc to rip (an `.iso`, or a `VIDEO_TS` or `BDMV` folder); MakeMKV is not in any distribution (see
   [`ingest-movies`](docs/commands/ingest-movies.md#disc-images)).
+- `ingest-papers` needs a Zotero library on this machine, and `tesseract` only
+  to read scans without text.
 - `convert-audio -o xheaac` additionally needs
   [exhale](https://gitlab.com/ecodis/exhale), which ffmpeg cannot stand in for:
   it decodes the codec but does not encode it. No distribution packages exhale,

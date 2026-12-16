@@ -51,6 +51,7 @@ _EMPTY = [
     ("read-library", (), 2),
     ("ingest-music", (), 2),
     ("ingest-movies", (), 1),
+    ("ingest-papers", (), 1),
     ("clean-folder-structure", (), 1),
     ("clean-folder-structure", ("-n",), 1),
     ("clean-folder-structure", ("-p",), 1),
@@ -71,6 +72,7 @@ _IRRELEVANT = [
     ("ingest-books", (), 2, "junkimg"),
     ("read-library", (), 2, "junkimg"),
     ("ingest-movies", (), 1, "junk"),
+    ("ingest-papers", (), 1, "junk"),
 ]
 
 # Commands taking an input and an output folder, plus `convert-and-concat`, which
