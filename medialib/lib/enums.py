@@ -57,7 +57,13 @@ IMAGE_EXTENSIONS = (
 # a different name - so a reader of this list can use it as either.
 IMAGE_CODECS = ("avif", "webp", "jxl",)
 COVER_IMAGE_EXTENSIONS = ("jpeg", "jpg", "png", "svg", "tiff", "tif", "bmp",)
-COMIC_EXTENSIONS = ("cbr", "cbz", "cb7",)
+# Each comic book extension and the plain archive it is another name for, which
+# is also the extension a comic nobody renamed still carries. The second half is
+# no list of comics: a .zip may hold anything, so a command that takes one as a
+# comic looks inside it first.
+COMIC_ARCHIVE_EQUIVALENTS = {"cbr": "rar", "cbz": "zip", "cb7": "7z",
+                             "cbt": "tar", "cba": "ace"}
+COMIC_EXTENSIONS = tuple(COMIC_ARCHIVE_EQUIVALENTS)
 COMIC_PDF_EXTENSIONS = ("pdf",)
 # aac is raw ADTS rather than a container, which is why it sits beside the two
 # MP4 spellings of the same codec. It belongs on the list because concat-audio

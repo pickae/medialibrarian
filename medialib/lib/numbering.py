@@ -10,14 +10,15 @@ to the one whose first file comes first.
 Already-numbered folders are detected and left completely alone, so a second run
 does nothing and no file is touched needlessly.
 
-The order is version sort over the full paths, which is why this needs
+The order is version sort over the full paths unless the caller passes a key of
+its own (comic pages have one, ``pageorder``), which is why this needs
 ``versionsort`` - and why it needs the directory, not just the names. See
 ``plan_numbering``.
 """
 
 import os
-from collections.abc import Sequence
-from typing import NamedTuple
+from collections.abc import Callable, Sequence
+from typing import Any, NamedTuple
 
 from medialib.lib import enums
 from medialib.lib.runlog import detail, log
@@ -44,7 +45,8 @@ def _key(name: str) -> str:
     return enums.lower_extension_of(name) or NO_EXTENSION
 
 
-def plan_numbering(directory: str, names: Sequence[str]) -> Numbering:
+def plan_numbering(directory: str, names: Sequence[str],
+                   key: Callable[[str], Any] = version_key) -> Numbering:
     """Decide the renames for one folder, without performing any of them.
 
     ``directory`` is joined to each name **for ordering only**, and it changes the
@@ -54,13 +56,15 @@ def plan_numbering(directory: str, names: Sequence[str]) -> Numbering:
     and the path is what ships. Passing the directory is how that stays true
     instead of being a bug found twice.
 
+    ``key`` is the sort key each joined path is ordered by.
+
     The renames are empty when there is nothing to do: an empty folder, a plurality
     group of one, or a folder already numbered exactly this way. That last is what
     makes the operation idempotent, and it is decided before any file moves rather
     than discovered halfway through.
     """
     prefix = f"{directory}/" if directory else ""
-    ordered = sorted(names, key=lambda name: version_key(prefix + name))
+    ordered = sorted(names, key=lambda name: key(prefix + name))
     if not ordered:
         return Numbering(NO_EXTENSION, 0, [])
 
@@ -91,18 +95,20 @@ def plan_numbering(directory: str, names: Sequence[str]) -> Numbering:
 
 
 def number_files_in_folder(directory: str, files,
-                           announce: bool = True) -> None:
+                           announce: bool = True,
+                           key: Callable[[str], Any] = version_key) -> None:
     """The plurality filetype of one folder, numbered.
 
-    ``files`` are the folder's own files, in the order `sort -V` puts them - the
-    caller lists them, because what counts as a sibling is the caller's rule.
+    ``files`` are the folder's own files - the caller lists them, because what
+    counts as a sibling is the caller's rule. They are numbered in the order
+    ``key`` puts them, version sort by default.
 
     ``announce`` is off for a caller numbering a folder of its OWN making, such
     as the pages of a book being packaged: the user named no such folder, and a
     line per book about it says nothing they could act on.
     """
     names = [os.path.basename(path) for path in files]
-    plan = plan_numbering(directory, names)
+    plan = plan_numbering(directory, names, key)
     if not plan.renames:
         return
 

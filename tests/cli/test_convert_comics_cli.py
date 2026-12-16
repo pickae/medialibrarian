@@ -1087,6 +1087,38 @@ class TestKeepInput:
         assert blackbox.tree_of(run.inputs) == ["Book.cbr"]
 
 
+class TestPlainArchives:
+    """A comic still called .zip is converted like a .cbz; a .zip of anything
+    else is named and left."""
+
+    def test_the_comic_is_converted_and_the_rest_is_named(self, comics):
+        comics.with_tool("identify", _IDENTIFY_FLAT)
+        comics.with_tool("convert", _CONVERT_STAMPING)
+        comics.with_tool("fdupes", "exit 0")
+        _cbz(comics.inputs, "Series/Book.ZIP",
+             {"%d.jpg" % page: "page %d" % page for page in range(1, 6)})
+        _cbz(comics.inputs, "Tool.zip", {"setup.exe": "x", "logo.png": "y"})
+        done = comics.run("convert-comics", comics.inputs, comics.outputs)
+        log = done.stdout + done.stderr
+        assert done.returncode == 0, log
+        assert blackbox.tree_of(comics.outputs) == ["Series",
+                                                    "Series/Book.cbz"]
+        assert len(_entries(comics.outputs / "Series" / "Book.cbz")) == 5
+        assert log.count("Not a comic, skipped: Tool.zip "
+                         "(1 of 2 file(s) are images)") == 1, log
+        assert blackbox.tree_of(comics.inputs) == [
+            "Series", "Series/Book.zip", "Tool.zip"]
+
+    def test_nothing_but_other_archives_is_refused(self, comics):
+        comics.with_tool("identify", _IDENTIFY_FLAT)
+        comics.with_tool("convert", _CONVERT_STAMPING)
+        comics.with_tool("fdupes", "exit 0")
+        _cbz(comics.inputs, "Tool.ZIP", {"setup.exe": "x"})
+        done = comics.run("convert-comics", comics.inputs, comics.outputs)
+        assert done.returncode != 0
+        assert blackbox.tree_of(comics.inputs) == ["Tool.ZIP"]
+
+
 class TestTheGpuLaneSaysEachPage_s_road:
     """With a card, the encodes are the run's own lane's, in the run's own
     process - and the per-page lines a -v run says are said there: each page

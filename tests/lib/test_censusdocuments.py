@@ -8,6 +8,7 @@ whole number is printed.
 
 import os
 import shutil
+import tarfile
 from types import SimpleNamespace
 
 import pytest
@@ -315,6 +316,25 @@ class TestComicArchiveRow:
         row, reason = cd.census_comic_archive_row(comic, "cb7")
         assert row is None
         assert reason == "it could not be opened as a 7z archive"
+
+    def test_a_tar_is_read_without_a_tool(self, doc, tmp_path):
+        page = tmp_path / "01.jpg"
+        page.write_text("PAGE")
+        comic = str(tmp_path / "c.cbt")
+        with tarfile.open(comic, "w") as packed:
+            packed.add(str(page), "Book/01.jpg")
+            packed.add(str(page), "Book/note.txt")
+        doc.install("identify")
+        doc.say("identify", "JPEG 5x6\n")
+        row, reason = cd.census_comic_archive_row(comic, "cbt")
+        assert reason is None
+        assert row.split(",")[2:5] == ["1", "5x6", "tar"]
+        assert cd.census_first_page(comic, "cbt", "Book/01.jpg") == b"PAGE"
+
+    def test_an_unreadable_ace_is_said_not_to_open(self, doc):
+        comic = self._comic(doc, "c.cba")
+        row, reason = cd.census_comic_archive_row(comic, "cba")
+        assert row is None and "ace" in reason
 
     def test_a_suffix_no_extractor_claims_names_no_container(self, doc):
         comic = self._comic(doc, "c.zip")

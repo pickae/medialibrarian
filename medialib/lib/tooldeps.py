@@ -111,6 +111,7 @@ _TOOL_NOTES = {
     "unzip": "unpacking .cbz/.epub archives|apt install unzip",
     "zip": "packing .cbz/.epub archives|apt install zip",
     "unrar": "unpacking .cbr comics and .rar input folders|apt install unrar",
+    "unace": "unpacking .cba comics|apt install unace-nonfree",
     "tar": "unpacking .tar input folders, compressed or not|apt install tar",
     "zstd": "the de-compression tar shells out to for .tar.zst|apt install zstd",
     "7z": "unpacking .cb7 comics|apt install p7zip-full",
@@ -203,6 +204,8 @@ _MACOS_HINTS = {
     "unzip": "ships with macOS",
     "zip": "ships with macOS",
     "unrar": "brew install carlocab/personal/unrar",
+    # In neither Homebrew nor MacPorts.
+    "unace": "no Mac package: repack the book as a .cbz instead",
     "tar": "ships with macOS",
     "zstd": "brew install zstd",
     "7z": "brew install sevenzip",

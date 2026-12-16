@@ -39,7 +39,7 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
 from medialib.lib import enums, settings
-from medialib.lib.versionsort import version_key
+from medialib.lib.pageorder import page_key
 
 __all__ = ["STYLE_VARIABLE", "STYLES", "COMIC_INFO", "SOURCE_SUFFIX",
            "METADATA_FIELDS", "ComicChapter", "styles", "comic_info_xml",
@@ -223,7 +223,7 @@ def read_unpacked(unpacked: str) -> tuple[dict[str, str], dict[str, str]]:
     metadata, bookmarks = read_comic_info(comic_info) if comic_info else ({}, {})
     # A reader counts a bookmark's image in the archive's own order, which
     # is its pages' paths in natural order.
-    images.sort(key=version_key)
+    images.sort(key=page_key)
     marked = {images[index]: title for index, title in bookmarks.items()
               if index < len(images)}
     return metadata, marked

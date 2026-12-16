@@ -17,6 +17,7 @@ whitespace cropping and parallel encoding.
 With no options, a run:
 
 - writes **AVIF** at quality 60, speed 5, colour at a quarter resolution (4:2:0) (`-e`, `-Q`, `-s`, `-u`)
+- encodes greyscale images as **monochrome** while keeping colour images in colour (`-g auto`)
 - keeps every image at its own size: no resizing, no cropping (`-m`, `-c`)
 - **skips an image that is already starved** ([below](#starved-images); `-a`)
 - skips an image whose output already exists, so a rerun only does what is left
@@ -50,8 +51,13 @@ cannot do, or did not write, is encoded on the CPU exactly as without it.
 | any size `-m` allows, shrunk by the card to `-m` | |
 | up to 100 megapixels | larger, CMYK or 12-bit JPEGs (av1gpu declines them) |
 
-The GPU writes the same 10-bit AVIF as the CPU, at 4:2:0 or, with `-u 444`,
-4:4:4. The card shrinks to `-m` itself, with ImageMagick's size and filter. A
+The GPU writes the same 10-bit AVIF as the CPU, at 4:2:0, with `-u 444` at
+4:4:4, or as monochrome (4:0:0) when `-g` encodes an image as greyscale
+(colour and greyscale images are batched into separate GPU chunks). Under
+`-g auto`, when av1gpu supports `--identify-chroma`, chroma is measured on the
+card in one `--identify` pass; otherwise detection runs on the CPU (a header
+ping for 1-channel greyscale files, or a 128×128 thumbnail chroma check for
+RGB files). The card shrinks to `-m` itself, with ImageMagick's size and filter. A
 run with `-c`, `-r` or another
 `-e` is encoded on the CPU throughout, as the trim decides per image what to
 encode. If the

@@ -547,9 +547,12 @@ class Lane:
             chunk: list = []
             left: list = []
             filled = 0
-            trims = bool(self.pending[0][1].get("trim"))
+            first = self.pending[0][1]
+            key = (bool(first.get("trim")), bool(first.get("grayscale")))
             for book, entry in self.pending:
-                if bool(entry.get("trim")) == trims and (
+                entry_key = (bool(entry.get("trim")),
+                             bool(entry.get("grayscale")))
+                if entry_key == key and (
                         not chunk or filled + entry["pixels"] <= self.budget):
                     chunk.append((book, entry))
                     filled += entry["pixels"]
@@ -579,10 +582,13 @@ class Lane:
             # running forever and close() would wait on it forever.
             try:
                 workdir = tempfile.mkdtemp(prefix="av1gpu_", dir=self.root)
+                extra = list(self.trim) if chunk[0][1].get("trim") else []
+                if chunk[0][1].get("grayscale"):
+                    extra += ["--colorspace", "Gray"]
                 written, status = av1gpu.encode_chunk(
                     self.encoder, items, workdir, self.quality, self.preset,
                     chroma=self.chroma,
-                    extra=self.trim if chunk[0][1].get("trim") else (),
+                    extra=extra,
                     report=report)
             except Exception as error:
                 self.log("WARNING: %s could not be run: %s"

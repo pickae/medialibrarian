@@ -7,8 +7,10 @@ PATH, because the container is the only thing that differs between the cases and
 what is being tested is everything after it.
 """
 
+import io
 import os
 import stat
+import tarfile
 import time
 import zipfile
 
@@ -16,6 +18,7 @@ import pytest
 
 from medialib.cli import convert_comics as cc
 from medialib.cli import convert_comics_archive as cca
+from tests.lib.test_acearchive import ace_archive
 
 pytestmark = pytest.mark.fs
 
@@ -200,7 +203,7 @@ exit 0
 
     def test_unrar_extracts_WITH_the_archive_s_paths(self, book):
         destination, log, _unpacked = book
-        assert "x -o+ -- " in log.read_text()
+        assert "x -o+ -p- -- " in log.read_text()
         assert log.read_text().rstrip().endswith(str(destination) + "/")
 
 
@@ -783,6 +786,133 @@ printf a > "$dest/01.jpg"
         assert (destination / "01.jpg").exists()
 
 
+_PAGES = tuple("Book/%02d.jpg" % page for page in range(1, 9))
+
+
+class TestAPlainArchiveIsAComicByWhatItHolds:
+    @pytest.mark.parametrize("names, comic", [
+        (_PAGES, True),
+        (_PAGES + ("Book/ComicInfo.xml", "Book/Thumbs.db"), True),
+        (_PAGES + tuple("__MACOSX/Book/._%02d.jpg" % page
+                        for page in range(1, 9)), True),
+        (_PAGES[:4], False),
+        (_PAGES + ("a.txt", "b.txt", "c.txt"), False),
+        (("setup.exe", "readme.txt"), False),
+    ])
+    def test_by_its_share_of_images(self, tmp_path, names, comic):
+        book = _zip_named(tmp_path / "Book.zip", names)
+        assert cca.plain_archive_verdict(str(book))[0] is comic
+
+    def test_a_mislabelled_one_is_listed_as_what_it_is(self, tmp_path):
+        book = _zip_named(tmp_path / "Book.rar", _PAGES)
+        assert cca.plain_archive_verdict(str(book))[0]
+
+    @pytest.mark.parametrize("name, beside", [
+        ("Book.part1.rar", "Book.part2.rar"), ("Book.part02.rar", ""),
+        ("Book.rar", "Book.r00"), ("Book.zip", "Book.z01")])
+    def test_a_volume_of_a_split_archive_is_not_taken(self, tmp_path, name,
+                                                      beside):
+        book = _zip_named(tmp_path / name, _PAGES)
+        if beside:
+            (tmp_path / beside).write_bytes(b"more")
+        comic, why = cca.plain_archive_verdict(str(book))
+        assert not comic and "split" in why
+
+    def test_a_protected_zip_is_not_taken(self, tmp_path):
+        book = _zip_named(tmp_path / "Book.zip", _PAGES)
+        data = bytearray(book.read_bytes())
+        data[data.index(b"PK\x01\x02") + 8] |= 1
+        book.write_bytes(bytes(data))
+        comic, why = cca.plain_archive_verdict(str(book))
+        assert not comic and "password" in why
+
+    def test_an_unreadable_one_is_not_taken(self, tmp_path):
+        book = tmp_path / "Book.zip"
+        book.write_bytes(b"garbage")
+        comic, why = cca.plain_archive_verdict(str(book))
+        assert not comic and "listed" in why
+
+    def test_only_a_comic_asks_for_its_extractor(self, tmp_path):
+        _zip_named(tmp_path / "Tool.zip", ("setup.exe",))
+        assert cc.containers_held(str(tmp_path)) == set()
+        _zip_named(tmp_path / "Book.zip", _PAGES)
+        assert cc.containers_held(str(tmp_path)) == {"zip"}
+
+
+def _tar_named(path, names, mode="w"):
+    with tarfile.open(str(path), mode) as packed:
+        for name in names:
+            member = tarfile.TarInfo(name)
+            member.size = 1
+            packed.addfile(member, io.BytesIO(b"x"))
+    return path
+
+
+class TestTarAndAce:
+    def _extract(self, book, tmp_path):
+        destination = tmp_path / "work" / book.name
+        return destination, cca.extract(str(book), str(destination), 2960,
+                                        threads=cc.PREPARE_THREADS)
+
+    @pytest.mark.parametrize("mode", ["w", "w:gz", "w:xz"])
+    def test_a_cbt_is_unpacked_compressed_or_not(self, tmp_path, mode):
+        book = _tar_named(tmp_path / "b.cbt", _PAGES, mode)
+        destination, unpacked = self._extract(book, tmp_path)
+        assert unpacked.ok and len(os.listdir(str(destination))) == 8
+
+    def test_a_cbt_reaching_out_of_its_folder_writes_nothing_there(
+            self, tmp_path):
+        book = _tar_named(tmp_path / "b.cbt", ("../../out.jpg",))
+        destination, unpacked = self._extract(book, tmp_path)
+        assert not unpacked.ok
+        assert not destination.exists()
+        assert not (tmp_path / "out.jpg").exists()
+
+    def test_a_damaged_cbt_is_a_failed_run(self, tmp_path):
+        book = tmp_path / "b.cbt"
+        book.write_bytes(b"garbage")
+        assert not self._extract(book, tmp_path)[1].ok
+
+    def test_a_plain_tar_of_pages_is_a_comic(self, tmp_path):
+        assert cca.plain_archive_verdict(
+            str(_tar_named(tmp_path / "Book.tar", _PAGES)))[0]
+
+    def test_a_cba_is_unpacked_by_unace_inside_its_folder(self, tmp_path,
+                                                          stub_bin):
+        _stub(str(stub_bin), "unace",
+              '[[ "$1 $2" == "x -y" && "$3" == /*.cba ]] && printf a > 1.jpg\n')
+        book = tmp_path / "b.cba"
+        book.write_bytes(ace_archive(["Book\\1.jpg"]))
+        destination, unpacked = self._extract(book, tmp_path)
+        assert unpacked.ok
+        assert os.listdir(str(destination)) == ["1.jpg"]
+
+    @pytest.mark.parametrize("content", [
+        ace_archive(["..\\..\\out.jpg"]), ace_archive(["/tmp/out.jpg"]),
+        ace_archive(["1.jpg"], flags=0x4001), ace_archive(["1.jpg"])[:-1]])
+    def test_unace_is_not_started_on_an_unsafe_one(self, tmp_path, stub_bin,
+                                                   monkeypatch, content):
+        monkeypatch.setattr(cca.runlog, "error", lambda *a, **k: None)
+        _stub(str(stub_bin), "unace", 'touch "%s"\n' % (tmp_path / "ran"))
+        book = tmp_path / "b.cba"
+        book.write_bytes(content)
+        destination, unpacked = self._extract(book, tmp_path)
+        assert unpacked is None and not destination.exists()
+        assert not (tmp_path / "ran").exists()
+
+    def test_a_cba_is_named_by_its_contents(self, tmp_path):
+        _zip_named(tmp_path / "b.cba", _PAGES)
+        (tmp_path / "real.cbr").write_bytes(ace_archive(["1.jpg"]))
+        cc.name_by_content(str(tmp_path), cc.safety.SkipLog())
+        assert sorted(os.listdir(str(tmp_path))) == ["b.cbz", "real.cba"]
+        assert cc.containers_held(str(tmp_path)) == {"zip", "ace"}
+
+    def test_a_plain_ace_of_pages_is_a_comic(self, tmp_path):
+        book = tmp_path / "b.ace"
+        book.write_bytes(ace_archive(_PAGES))
+        assert cca.plain_archive_verdict(str(book))[0]
+
+
 class TestTheInputIsRenamedToWhatItIs:
     @pytest.fixture
     def renamed(self, tmp_path):
@@ -995,3 +1125,18 @@ class TestABookMissingPagesIsNotPackaged:
         assert state.counters.read("pagesEmpty") == 1
         assert ("Book.cbz: 02.avif - dropped empty - its encode is 100 B, "
                 "under 10.2 kB") in capfd.readouterr().err
+
+
+class TestThePagesAreNumberedInReadingOrder:
+    def test_covers_named_unlike_the_scans_stay_at_the_ends(self, tmp_path):
+        """The front cover's name goes on with a space where the scans' goes
+        on with a letter, and the back cover's has a letter too many."""
+        names = ["Ember Coast - Salt 001.avif",
+                 "Ember Coast - SaltScan-0001.avif",
+                 "Ember Coast - SaltScan-0002.avif",
+                 "Ember Coaste - Salt 003.avif"]
+        for name in names:
+            (tmp_path / name).write_text(name)
+        cc._number_pages(str(tmp_path))
+        assert [(tmp_path / ("%d.avif" % at)).read_text()
+                for at in range(1, 5)] == names

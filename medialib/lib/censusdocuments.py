@@ -14,13 +14,14 @@ as what its suffix claims.
 
 import os
 import subprocess
+import tarfile
 import tempfile
 
-from medialib.lib import census, imagemagick, safety
+from medialib.lib import archives, census, enums, imagemagick, safety
 from medialib.lib.booktext import book_text_counts, book_to_text
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.formatting import awk_number
-from medialib.lib.versionsort import version_sorted
+from medialib.lib.pageorder import page_key
 
 __all__ = [
     "census_book_row",
@@ -217,11 +218,10 @@ def _pdf_first_page(file):
     return "", ""
 
 
-# Which extractor each container's suffix asks for, and the name of the container
-# the row records. An archive that will not open with its own extractor is
-# skipped: a .cbz that is really a RAR would otherwise be recorded with a
-# container it does not have.
-_CONTAINERS = {"cbz": "zip", "cbr": "rar", "cb7": "7z"}
+# The container the row records is the one the suffix names. An archive that
+# will not open with its own extractor is skipped: a .cbz that is really a RAR
+# would otherwise be recorded with a container it does not have.
+_CONTAINERS = enums.COMIC_ARCHIVE_EQUIVALENTS
 
 
 def _archive_listing(file, extension):
@@ -240,11 +240,16 @@ def _archive_listing(file, extension):
             if line.startswith("Path = "):
                 kept.append(line[len("Path = "):])
         return ("\n".join(kept) + "\n").encode("utf-8") if kept else b""
+    if extension in ("cbt", "cba"):
+        names = [name for name, kind
+                 in archives.member_names(file, _CONTAINERS[extension]) or []
+                 if kind == "file"]
+        return "".join(name + "\n" for name in names).encode("utf-8", "replace")
     return b""
 
 
 def census_comic_archive_row(file, extension, log=None):
-    """The comics row for a .cbz/.cbr/.cb7."""
+    """The comics row for a comic archive."""
     if log is None:
         def log(_message):
             return None
@@ -256,13 +261,13 @@ def census_comic_archive_row(file, extension, log=None):
     page_extensions = _extensions("censusPageExtensions", _PAGE_EXTENSIONS)
     pages = 0
     first_page = ""
-    # The image members, in the order the pages would be numbered in: sort -V is
-    # the natural sort the pages are numbered with, so "9" precedes "10".
+    # The image members, in the order the pages would be numbered in, so "9"
+    # precedes "10".
     text = listing.decode("utf-8", "replace")
     names = text.split("\n")
     if names and names[-1] == "":
         names.pop()
-    for member in version_sorted(names):
+    for member in sorted(names, key=page_key):
         if not member:
             continue
         member_extension = member.rpartition("/")[2]
@@ -340,7 +345,18 @@ def census_first_page(file, extension, member):
         if not sevenzip:
             return b""
         return _capture([sevenzip, "x", "-so", file, member])
+    if extension == "cbt":
+        return _tar_member(file, member)
     return b""
+
+
+def _tar_member(file, member):
+    try:
+        with tarfile.open(file, "r:*") as archive:
+            page = archive.extractfile(member)
+            return page.read() if page else b""
+    except (OSError, EOFError, KeyError, tarfile.TarError):
+        return b""
 
 
 def census_zip_pattern(name):

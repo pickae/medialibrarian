@@ -59,10 +59,13 @@ from medialib.cli.convert_comics_archive import (
     comic_container,
     extract,
     package_book,
+    plain_archive_verdict,
 )
 from medialib.cli.convert_images import (
     CHROMAS,
     CROP_BOXES_VARIABLE,
+    DEFAULT_GRAYSCALE,
+    GRAYSCALE_MODES,
     LANE_VARIABLE,
     LIGHTNESS_THRESHOLD,
     MAX_SPEED,
@@ -105,8 +108,8 @@ from medialib.lib import (
     tooldeps,
     workerpool,
 )
+from medialib.lib.pageorder import page_key
 from medialib.lib.runlog import log
-from medialib.lib.versionsort import version_key
 
 # The uses of a model a comic may make, whose servers the run holds for its
 # workers.
@@ -118,9 +121,11 @@ USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
-mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7 archives or PDFs
-that hold one large image per page; a PDF that is not shaped like a scanned comic
-(a magazine, a text document) is reported and skipped.
+mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
+archives, plain .rar/.zip/.7z/.tar/.ace archives of page images, or PDFs that
+hold one large image per page; a plain archive of anything else, and a PDF that
+is not shaped like a scanned comic (a magazine, a text document), is reported
+and skipped.
 
 Options:"""
 
@@ -156,12 +161,20 @@ Q | <quality> | quality level of the output images, default {quality}
 u | <chroma> | page chroma: {chromas}. 444 keeps colour at full resolution,
                     420 at a quarter of it, for smaller books with colour
                     fringes on thin lines and lettering. Default {chroma}.
+g | <mode> | monochrome encoding: {grayscales}. auto encodes greyscale pages
+                    as monochrome while keeping colour covers and inserts in
+                    colour; always forces monochrome; off leaves colour planes
+                    on every page. Default {grayscale}.
 s | <speed> | av1 speed preset, lower is slower, default {speed}
 m | <maxRes> | maximum resolution (height) to keep, default {max_res}
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
-           chroma=DEFAULT_CHROMA, speed=DEFAULT_SPEED_PRESET,
+           chroma=DEFAULT_CHROMA,
+           grayscales="%s or %s" % (", ".join(GRAYSCALE_MODES[:-1]),
+                                    GRAYSCALE_MODES[-1]),
+           grayscale=DEFAULT_GRAYSCALE,
+           speed=DEFAULT_SPEED_PRESET,
            max_res=DEFAULT_MAX_RES, fuzz=DEFAULT_FUZZ)
 
 # Checked here rather than left to convert-images, where a bad value would be
@@ -169,11 +182,15 @@ f | <fuzz> | when trimming, how many percent color difference gets still
 OPT_CHECKS = """
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
-""".format(chromas="\\|".join(CHROMAS), top=MAX_SPEED)
+g | enum:{grayscales} | grayscale mode
+""".format(chromas="\\|".join(CHROMAS),
+           grayscales="\\|".join(GRAYSCALE_MODES),
+           top=MAX_SPEED)
 
-OPT_VARS = "Q:quality u:chroma s:speedPreset m:maxRes f:fuzz k:keepParts"
+OPT_VARS = "Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz k:keepParts"
 OPT_COLUMN = 20
-OPT_LONG = "h:help Q:quality u:chroma s:speed m:max-resolution f:fuzz k:keep"
+OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
+            "f:fuzz k:keep")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -327,12 +344,41 @@ def _files_matching(root: str, extensions, exact_case: bool = False) -> list:
     return found
 
 
+# What each plain archive turned out to be, by the file itself rather than its
+# path: the run asks again once its names are cleaned, and listing a large
+# archive on a slow drive twice is worth avoiding.
+_plain_verdicts: dict[tuple, tuple[bool, str]] = {}
+
+
+def plain_comics(root: str, *, exact_case: bool = False,
+                 say: bool = False) -> list:
+    """The plain archives under <root> that hold a comic's pages.
+    With <say>, each one that does not is named, with what it was judged on."""
+    comics = []
+    for path in sorted(_files_matching(root, _COMIC_EXTENSION_OF, exact_case)):
+        try:
+            found = os.stat(path)
+        except OSError:
+            continue
+        key = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+        if key not in _plain_verdicts:
+            _plain_verdicts[key] = plain_archive_verdict(path)
+        comic, why = _plain_verdicts[key]
+        if comic:
+            comics.append(path)
+        elif say:
+            runlog.say("Not a comic, skipped: %s (%s)\n"
+                       % (os.path.relpath(path, root), why))
+    return comics
+
+
 def containers_held(root: str) -> set:
-    """The archive types (``zip``, ``rar``, ``7z``) this input's comic archives
+    """The archive types (``zip``, ``rar``, ``7z``...) this input's comic archives
     really are - which extractors it needs. A library of .cbz should not have to
     have unrar and 7-Zip installed, and one whose .cbz is really a RAR does."""
     return {comic_container(path)
-            for path in _files_matching(root, _COMIC_CONTAINERS)} - {""}
+            for path in _files_matching(root, _COMIC_CONTAINERS)
+            + plain_comics(root)} - {""}
 
 
 # The steps a book goes through, each the name of its own counter. They overlap
@@ -424,7 +470,8 @@ def pretreat_input(in_path: str, skips: safety.SkipLog,
         for folder in by_depth[depth]:
             safety.safe_rename(folder, safety.clean_input_path(folder), skips)
 
-    for path in _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    for path in (_files_matching(in_path, COMIC_INPUT_EXTENSIONS)
+                 + plain_comics(in_path)):
         safety.safe_rename(path, safety.clean_input_path(path), skips)
 
     safety.lower_case_extensions(in_path, skips)
@@ -439,7 +486,8 @@ def name_by_content(in_path: str, skips: safety.SkipLog) -> None:
     """Every comic archive renamed to the extension of what it really is: a
     zip called .cbr becomes .cbz, a RAR called .cbz becomes .cbr. Its listing
     and unpacking go by what it is either way; the rename is so the library
-    stops saying otherwise. A name already taken is left alone and recorded."""
+    stops saying otherwise. A name already taken is left alone and recorded.
+    A plain archive never claimed to be a comic and keeps its name."""
     for path in _files_matching(in_path, _COMIC_CONTAINERS, exact_case=True):
         real = archives.archive_type_by_content(path)
         stem, _, ext = path.rpartition(".")
@@ -500,6 +548,7 @@ class Run:
     counters: "Counters"
     quality: str
     chroma: str
+    grayscale: str = DEFAULT_GRAYSCALE
     speed_preset: str
     pages_per_book: int
     max_res: int
@@ -990,7 +1039,8 @@ class Run:
             # loose pictures and the wrong one inside a book - the decision
             # was already taken above, for the WHOLE book, and a book that
             # got this far is one being converted.
-            "-a", "-u", self.chroma, "-j", self.pages_per_book,
+            "-a", "-u", self.chroma, "-g", self.grayscale,
+            "-j", self.pages_per_book,
             "-m", self.max_res, "-Q", self.quality, "-s", self.speed_preset,
             "-f", self.fuzz, book_temp, book_avif]
         argv, env = commands.command_line(
@@ -1232,7 +1282,7 @@ def _input_chapters(book_dir: str, source: dict) -> list:
         return []
     return comicchapters.input_chapters(
         source, sorted((entry.path for entry in os.scandir(book_dir)
-                        if entry.is_file()), key=version_key))
+                        if entry.is_file()), key=page_key))
 
 
 def _number_pages(book_dir: str) -> None:
@@ -1242,8 +1292,8 @@ def _number_pages(book_dir: str) -> None:
     the book is packaged."""
     numbering.number_files_in_folder(
         book_dir,
-        sorted((entry.path for entry in os.scandir(book_dir)
-                if entry.is_file()), key=version_key), announce=False)
+        [entry.path for entry in os.scandir(book_dir) if entry.is_file()],
+        announce=False, key=page_key)
 
 
 class _Reader:
@@ -1786,6 +1836,7 @@ def _run(result, declaration, program: str, script_dir: str,
 
     quality = result.values["quality"] or DEFAULT_QUALITY
     chroma = result.values["chroma"] or DEFAULT_CHROMA
+    grayscale = result.values["grayscale"] or DEFAULT_GRAYSCALE
     speed_preset = result.values["speedPreset"] or DEFAULT_SPEED_PRESET
     speed = int(speed_preset)
     max_res = int(result.values["maxRes"] or DEFAULT_MAX_RES)
@@ -1802,11 +1853,14 @@ def _run(result, declaration, program: str, script_dir: str,
     # holds the format that needs them.
     tools = ["zip", "unzip", imagemagick.CONVERT_SPEC,
              imagemagick.IDENTIFY_SPEC]
+    plain = plain_comics(in_path, say=True)
     held = containers_held(in_path)
     if "rar" in held:
         tools.append("unrar")
     if "7z" in held:
         tools.append("7z|7zz|7za")
+    if "ace" in held:
+        tools.append("unace")
     if tooldeps.require_tools(program, tools):
         return 1
 
@@ -1830,7 +1884,8 @@ def _run(result, declaration, program: str, script_dir: str,
     state = Run(
         in_path=in_path, out_path=out_path, script_dir=script_dir,
         temp_path=temp_path, avif_path=avif_path, counters=counters,
-        quality=quality, chroma=chroma, speed_preset=speed_preset,
+        quality=quality, chroma=chroma, grayscale=grayscale,
+        speed_preset=speed_preset,
         pages_per_book=IMAGES_PER_BOOK, max_res=max_res, fuzz=fuzz,
         keep_pages="pages" in keep_parts,
         keep_input="input" in keep_parts,
@@ -1852,10 +1907,12 @@ def _run(result, declaration, program: str, script_dir: str,
     # leaves the input exactly as it was. A PDF counts here on the strength of its
     # extension alone: whether it is really a comic takes reading the file, which
     # happens in the PDF pass below.
-    if not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    if not plain and not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
         return safety.fail_no_relevant_input(
-            in_path, "comic archives (%s) or comic PDFs (%s)"
+            in_path, "comic archives (%s), plain archives of page images (%s) "
+            "or comic PDFs (%s)"
             % (enums.extension_list(list(enums.COMIC_EXTENSIONS)),
+               enums.extension_list(list(_COMIC_EXTENSION_OF)),
                enums.extension_list(list(enums.COMIC_PDF_EXTENSIONS))))
 
     if not _tidy_input(in_path, temp_path, have_fdupes, skips,
@@ -1869,7 +1926,8 @@ def _run(result, declaration, program: str, script_dir: str,
     # siblings.
     archives = sorted(os.path.relpath(path, in_path) for path in
                       _files_matching(in_path, enums.COMIC_EXTENSIONS,
-                                      exact_case=True))
+                                      exact_case=True)
+                      + plain_comics(in_path, exact_case=True))
     with open(state.input_list, "w", encoding="utf-8",
               errors="surrogateescape") as handle:
         for relative in archives:
