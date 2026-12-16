@@ -29,6 +29,11 @@ Options:
                     page chroma: 420 or 444. 444 keeps colour at full resolution,
                     420 at a quarter of it, for smaller books with colour
                     fringes on thin lines and lettering. Default 444.
+    -g, --grayscale <mode>
+                    monochrome encoding: auto, off or always. auto encodes greyscale pages
+                    as monochrome while keeping colour covers and inserts in
+                    colour; always forces monochrome; off leaves colour planes
+                    on every page. Default auto.
     -s, --speed <speed>
                     av1 speed preset, lower is slower, default 4
     -m, --max-resolution <maxRes>

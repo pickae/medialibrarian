@@ -19,6 +19,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 With no options, a run:
 
 - writes pages as **AVIF** at quality 45, speed 4, colour at full resolution (4:4:4) (`-Q`, `-s`, `-u`)
+- encodes greyscale pages as **monochrome** while keeping colour covers and inserts in colour (`-g auto`)
 - **scales pages taller than 2960 px down** to that height (`-m`)
 - **trims light, plain margins off every page**, treating colours within 10% of the edge as margin (`-f`; the trim is what `-k` keeps in); dust specks in the margin are left out, so a speck does not hold the trim out on its side
 - **drops blank pages** (what the trim ends with deciding, so `-k` keeps them in with it); when a vision model is configured, small pages under 40 KiB are judged by the model instead of the 10 KiB size-only rule ([below](#empty-page-check))
@@ -106,6 +107,12 @@ but puts a coloured fringe on thin inked lines and lettering.
 
 4:4:4 is AV1's High profile: software decoders read it, but some hardware
 decoders in phones and tablets do not, so check your reader app.
+
+| `-g` | Monochrome | Use when |
+| --- | --- | --- |
+| `auto` (default) | per page | black-and-white books with colour covers, chapter openers or inserts: greyscale pages are written as monochrome (4:0:0) and colour pages stay in colour |
+| `always` | every page | known black-and-white scans (also strips paper tint) |
+| `off` | never | keep colour planes on every page |
 
 ## Starved scans
 

@@ -64,6 +64,8 @@ from medialib.cli.convert_comics_archive import (
 from medialib.cli.convert_images import (
     CHROMAS,
     CROP_BOXES_VARIABLE,
+    DEFAULT_GRAYSCALE,
+    GRAYSCALE_MODES,
     LANE_VARIABLE,
     LIGHTNESS_THRESHOLD,
     MAX_SPEED,
@@ -159,12 +161,20 @@ Q | <quality> | quality level of the output images, default {quality}
 u | <chroma> | page chroma: {chromas}. 444 keeps colour at full resolution,
                     420 at a quarter of it, for smaller books with colour
                     fringes on thin lines and lettering. Default {chroma}.
+g | <mode> | monochrome encoding: {grayscales}. auto encodes greyscale pages
+                    as monochrome while keeping colour covers and inserts in
+                    colour; always forces monochrome; off leaves colour planes
+                    on every page. Default {grayscale}.
 s | <speed> | av1 speed preset, lower is slower, default {speed}
 m | <maxRes> | maximum resolution (height) to keep, default {max_res}
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
-           chroma=DEFAULT_CHROMA, speed=DEFAULT_SPEED_PRESET,
+           chroma=DEFAULT_CHROMA,
+           grayscales="%s or %s" % (", ".join(GRAYSCALE_MODES[:-1]),
+                                    GRAYSCALE_MODES[-1]),
+           grayscale=DEFAULT_GRAYSCALE,
+           speed=DEFAULT_SPEED_PRESET,
            max_res=DEFAULT_MAX_RES, fuzz=DEFAULT_FUZZ)
 
 # Checked here rather than left to convert-images, where a bad value would be
@@ -172,11 +182,15 @@ f | <fuzz> | when trimming, how many percent color difference gets still
 OPT_CHECKS = """
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
-""".format(chromas="\\|".join(CHROMAS), top=MAX_SPEED)
+g | enum:{grayscales} | grayscale mode
+""".format(chromas="\\|".join(CHROMAS),
+           grayscales="\\|".join(GRAYSCALE_MODES),
+           top=MAX_SPEED)
 
-OPT_VARS = "Q:quality u:chroma s:speedPreset m:maxRes f:fuzz k:keepParts"
+OPT_VARS = "Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz k:keepParts"
 OPT_COLUMN = 20
-OPT_LONG = "h:help Q:quality u:chroma s:speed m:max-resolution f:fuzz k:keep"
+OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
+            "f:fuzz k:keep")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -511,6 +525,7 @@ class Run:
     counters: "Counters"
     quality: str
     chroma: str
+    grayscale: str = DEFAULT_GRAYSCALE
     speed_preset: str
     pages_per_book: int
     max_res: int
@@ -980,7 +995,8 @@ class Run:
             # loose pictures and the wrong one inside a book - the decision
             # was already taken above, for the WHOLE book, and a book that
             # got this far is one being converted.
-            "-a", "-u", self.chroma, "-j", self.pages_per_book,
+            "-a", "-u", self.chroma, "-g", self.grayscale,
+            "-j", self.pages_per_book,
             "-m", self.max_res, "-Q", self.quality, "-s", self.speed_preset,
             "-f", self.fuzz, book_temp, book_avif]
         argv, env = commands.command_line(
@@ -1776,6 +1792,7 @@ def _run(result, declaration, program: str, script_dir: str,
 
     quality = result.values["quality"] or DEFAULT_QUALITY
     chroma = result.values["chroma"] or DEFAULT_CHROMA
+    grayscale = result.values["grayscale"] or DEFAULT_GRAYSCALE
     speed_preset = result.values["speedPreset"] or DEFAULT_SPEED_PRESET
     speed = int(speed_preset)
     max_res = int(result.values["maxRes"] or DEFAULT_MAX_RES)
@@ -1823,7 +1840,8 @@ def _run(result, declaration, program: str, script_dir: str,
     state = Run(
         in_path=in_path, out_path=out_path, script_dir=script_dir,
         temp_path=temp_path, avif_path=avif_path, counters=counters,
-        quality=quality, chroma=chroma, speed_preset=speed_preset,
+        quality=quality, chroma=chroma, grayscale=grayscale,
+        speed_preset=speed_preset,
         pages_per_book=IMAGES_PER_BOOK, max_res=max_res, fuzz=fuzz,
         keep_pages="pages" in keep_parts,
         keep_input="input" in keep_parts,

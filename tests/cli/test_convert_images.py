@@ -270,6 +270,65 @@ class TestEncodeArguments:
             ["-bordercolor", "white", "-border", "7"])
         assert argv[-1] == "/out/page.webp"
 
+    def test_grayscale_adds_colorspace_gray_and_drops_full_chroma(self):
+        argv = _run(chroma="444")._encode_arguments(
+            "page.jpg", "/out/page.avif", grayscale=True)
+        assert "-colorspace" in argv
+        at = argv.index("-colorspace")
+        assert argv[at + 1] == "Gray"
+        assert argv.index("-resize") < at < argv.index("-depth")
+        assert not any(word.startswith("heic:chroma") for word in argv)
+
+    def test_gpu_encode_identifies_chroma_and_splits_grayscale_chunks(
+            self, tmp_path, monkeypatch):
+        src = tmp_path / "in"
+        out = tmp_path / "out"
+        cnt = tmp_path / "cnt"
+        src.mkdir()
+        out.mkdir()
+        cnt.mkdir()
+        for name in ("01_cover.jpg", "02_page.jpg", "03_page.jpg"):
+            (src / name).write_bytes(b"img")
+        options = {
+            "crop": False, "skipStarved": False, "format": "avif",
+            "chroma": "420", "grayscale": "auto", "quality": 60,
+            "effortLevel": 5, "fuzzCommand": "10%",
+            "maxResCommand": "10000x10000>", "maxHeight": 10000,
+            "gpuQuality": 60, "gpuPreset": "turbo",
+        }
+        state = ci.Run(str(src), str(out), str(cnt), options, 3)
+        monkeypatch.setattr(state, "gpu_job",
+                            lambda rel: (1_000_000, "", 1000, 1000))
+        identified_paths = []
+
+        def fake_identify(encoder, paths):
+            identified_paths.extend(paths)
+            return {
+                str(src / "01_cover.jpg"): {"chroma_p99": 120},
+                str(src / "02_page.jpg"): {"chroma_p99": 4},
+                str(src / "03_page.jpg"): {"chroma_p99": 0},
+            }
+
+        calls = []
+
+        def fake_encode(encoder, items, workdir, quality, preset,
+                        chroma="420", depth=10, extra=(), report=None):
+            calls.append((sorted(os.path.basename(i[0]) for i in items),
+                          tuple(extra)))
+            return list(range(len(items))), 0
+
+        monkeypatch.setattr(ci.av1gpu, "identify_chroma", fake_identify)
+        monkeypatch.setattr(ci.av1gpu, "encode_chunk", fake_encode)
+        monkeypatch.chdir(src)
+        left = ci._encode_on_gpu(
+            state, ["01_cover.jpg", "02_page.jpg", "03_page.jpg"], 2, "av1gpu")
+        assert left == []
+        assert len(identified_paths) == 3
+        assert dict((extra, pages) for pages, extra in calls) == {
+            (): ["01_cover.jpg"],
+            ("--colorspace", "Gray"): ["02_page.jpg", "03_page.jpg"],
+        }
+
 
 class TestTheFormatReachesTheOutputName:
     """disambiguated_output is called with whatever -e settled on, and the
@@ -777,6 +836,25 @@ class TestTheOptionsAreSettledUpFront:
         error = capsys.readouterr().err
         assert "-u only applies when writing avif, not %s." % named in error
         assert "Nothing was changed." in error
+        assert not target.exists()
+
+    @pytest.mark.parametrize("mode", ["auto", "off", "always"])
+    def test_each_grayscale_mode_is_accepted(self, mode):
+        assert self._parse("-g", mode, "in", "out").values["grayscale"] == mode
+        assert self._parse("--grayscale=" + mode, "in",
+                           "out").values["grayscale"] == mode
+
+    @pytest.mark.parametrize("mode", ["on", "mono", "400"])
+    def test_any_other_grayscale_mode_is_refused(self, mode):
+        with pytest.raises(clioptions.UsageError):
+            self._parse("-g", mode, "in", "out")
+
+    def test_grayscale_is_refused_with_reverse(self, tmp_path, capsys):
+        source, target = tmp_path / "in", tmp_path / "out"
+        source.mkdir()
+        (source / "page.avif").write_bytes(b"not looked at")
+        assert ci.main(["-g", "always", "-r", str(source), str(target)]) == 1
+        assert "-g does not apply with -r." in capsys.readouterr().err
         assert not target.exists()
 
     def test_no_format_given_leaves_the_default_to_the_run(self):
