@@ -3,7 +3,10 @@ network stood in for."""
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -132,8 +135,74 @@ class TestReading:
         assert papersources.parse_arxiv("<html>busy</html") == []
         assert papersources.parse_crossref(None) is None
         assert papersources.parse_datacite({"attributes": {}}) is None
+        assert papersources.parse_epmc({}) is None
         assert papersources.parse_openalex({}) is None
         assert papersources.parse_scholar([]) is None
+
+    def test_crossref_and_openalex_tags(self):
+        cr = papersources.parse_crossref({
+            **WORK,
+            "subject": ["Oceanography", "Geophysics", "Oceanography",
+                        "Physics", "Fluid Dynamics", "Climate", "Extra"],
+        })
+        assert cr.tags == ["Oceanography", "Geophysics", "Physics",
+                           "Fluid Dynamics", "Climate"]
+
+        oa_topics = papersources.parse_openalex({
+            "title": "Slow Tides",
+            "topics": [
+                {"display_name": "Tides"},
+                {"display_name": ""},
+                {},
+                {"display_name": "Oceanography"},
+                {"display_name": "Tides"},
+                {"display_name": "Geophysics"},
+                {"display_name": "Waves"},
+                {"display_name": "Climate"},
+                {"display_name": "Ignored"},
+            ],
+        })
+        assert oa_topics.tags == ["Tides", "Oceanography", "Geophysics",
+                                  "Waves", "Climate"]
+
+        oa_concepts = papersources.parse_openalex({
+            "title": "Slow Tides",
+            "concepts": [{"display_name": "Physics"},
+                         {"display_name": "Astronomy"}],
+        })
+        assert oa_concepts.tags == ["Physics", "Astronomy"]
+
+    def test_epmc(self):
+        paper = papersources.parse_epmc({
+            "title": "Slow <i>Tides</i>",
+            "authorList": {"author": [
+                {"firstName": "Ilse", "lastName": "Voss"},
+                {"collectiveName": "Tide Consortium"},
+                {"fullName": "Rui Tam"},
+            ]},
+            "firstPublicationDate": "2022-03-14",
+            "doi": "10.1234/TIDE",
+            "journalTitle": "Journal of Tides",
+            "pubType": "journal article",
+            "abstractText": "<p>We study tides.</p>",
+            "pageInfo": "10-20",
+            "journalVolume": "4",
+            "issue": "2",
+            "pmid": "34567890",
+            "pmcid": "PMC123456",
+        })
+        assert paper.title == "Slow Tides"
+        assert paper.creators == [Creator("Ilse", "Voss"),
+                                  Creator("", "Tide Consortium"),
+                                  Creator("Rui", "Tam")]
+        assert (paper.date, paper.doi, paper.source) == (
+            "2022-03-14", "10.1234/tide", "Europe PMC")
+        assert paper.abstract == "We study tides."
+        assert paper.fields["publicationTitle"] == "Journal of Tides"
+        assert paper.fields["volume"] == "4"
+        assert paper.fields["issue"] == "2"
+        assert paper.fields["pages"] == "10-20"
+        assert paper.fields["extra"] == "PMID: 34567890\nPMCID: PMC123456"
 
 
 class TestAsking:
@@ -246,3 +315,137 @@ class TestPublished:
         other = {**WORK, "author": [{"given": "Rui", "family": "Tam"}]}
         net = Net(crossref={"message": {"items": [other]}})
         assert ask(net).published(self.PREPRINT) is None
+
+
+class TestHttpHelpers:
+    def test_http_get_ok_http_error_and_url_error(self, monkeypatch):
+        class FakeResp:
+            status = 200
+            headers = {"Retry-After": "12"}
+
+            def read(self):
+                return b"hello world"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        monkeypatch.setattr(urllib.request, "urlopen",
+                            lambda req, timeout=None: FakeResp())
+        ans = papersources._http_get("https://example.org", {"User-Agent": "x"})
+        assert ans == Answer(200, "hello world", 12.0)
+
+        def raise_http(req, timeout=None):
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests",
+                {"Retry-After": "30"}, io.BytesIO(b"slow down"))
+
+        monkeypatch.setattr(urllib.request, "urlopen", raise_http)
+        ans = papersources._http_get("https://example.org", {})
+        assert ans == Answer(429, "slow down", 30.0)
+
+        def raise_url(req, timeout=None):
+            raise urllib.error.URLError("offline")
+
+        monkeypatch.setattr(urllib.request, "urlopen", raise_url)
+        assert papersources._http_get("https://example.org", {}) == Answer(0)
+
+    def test_http_download_streams_chunks_and_handles_errors(
+            self, monkeypatch, tmp_path):
+        class FakeStream:
+            status = 200
+            headers = {}
+
+            def __init__(self):
+                self._chunks = [b"%PDF-1.7\n", b"body bytes", b""]
+
+            def read(self, _size=-1):
+                return self._chunks.pop(0)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        dest = tmp_path / "out.pdf"
+        monkeypatch.setattr(urllib.request, "urlopen",
+                            lambda req, timeout=None: FakeStream())
+        ans = papersources._http_download(
+            "https://example.org/a.pdf", {}, str(dest))
+        assert ans == Answer(200, "", 0.0)
+        assert dest.read_bytes() == b"%PDF-1.7\nbody bytes"
+
+        def raise_http(req, timeout=None):
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "Not Found", {}, io.BytesIO(b""))
+
+        monkeypatch.setattr(urllib.request, "urlopen", raise_http)
+        assert papersources._http_download(
+            "https://example.org/missing.pdf", {}, str(dest)) == Answer(404)
+
+
+class TestUnpaywallAndEpmc:
+    def test_unpaywall_requires_contact_email(self, ask, monkeypatch):
+        net = Net(unpaywall={
+            "best_oa_location": {"url_for_pdf": "https://oa.org/best.pdf"},
+            "oa_locations": [
+                {"url_for_pdf": "https://oa.org/best.pdf"},
+                {"url_for_pdf": "https://oa.org/alt.pdf"},
+                {"url_for_pdf": None},
+            ],
+        })
+        assert ask(net).unpaywall_pdf_urls("10.1234/tide") == ()
+        assert net.asked == []
+
+        monkeypatch.setenv("paperContactEmail", "reader@example.org")
+        urls = ask(net).unpaywall_pdf_urls("10.1234/tide")
+        assert urls == ("https://oa.org/best.pdf", "https://oa.org/alt.pdf")
+        assert "email=reader%40example.org" in net.asked[0][0]
+
+    def test_pmid_lookup_via_epmc(self, ask):
+        epmc_body = {"resultList": {"result": [{
+            "title": "Slow Tides",
+            "authorList": {"author": [{"firstName": "Ilse", "lastName": "Voss"}]},
+            "pubYear": "2021",
+            "pmid": "12345678",
+            "journalTitle": "Journal of Tides",
+        }]}}
+        net = Net(ebi=epmc_body)
+        sources = ask(net)
+        paper = sources.pmid("PMID: 12345678")
+        assert paper is not None
+        assert paper.title == "Slow Tides"
+        assert paper.source == "Europe PMC"
+        assert "EXT_ID%3A12345678+AND+SRC%3AMED" in net.asked[0][0]
+        assert sources.pmid("not-a-pmid") is None
+
+    def test_oa_pdf_urls_orders_arxiv_openalex_unpaywall(self, ask,
+                                                         monkeypatch):
+        monkeypatch.setenv("paperContactEmail", "reader@example.org")
+        net = Net(
+            openalex={"results": [{
+                "best_oa_location": {"pdf_url": "https://oa.org/from-oa.pdf"},
+                "locations": [
+                    {"pdf_url": "https://arxiv.org/pdf/2101.00001.pdf"},
+                    {"pdf_url": "https://oa.org/alt-oa.pdf"},
+                ],
+            }]},
+            unpaywall={
+                "best_oa_location": {"url_for_pdf": "https://oa.org/from-oa.pdf"},
+                "oa_locations": [
+                    {"url_for_pdf": "https://upw.org/paper.pdf"},
+                ],
+            },
+        )
+        paper = Paper("Slow Tides", [Creator("Ilse", "Voss")], "2021",
+                      doi="10.1234/tide", arxiv="2101.00001")
+        urls = ask(net).oa_pdf_urls(paper)
+        assert urls == (
+            "https://arxiv.org/pdf/2101.00001.pdf",
+            "https://oa.org/from-oa.pdf",
+            "https://oa.org/alt-oa.pdf",
+            "https://upw.org/paper.pdf",
+        )

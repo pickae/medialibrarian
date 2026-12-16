@@ -26,11 +26,12 @@ import html
 import json
 import os
 import re
-import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections.abc import Callable, Iterable
 from typing import NamedTuple
 from xml.etree import ElementTree
@@ -41,7 +42,7 @@ from medialib.lib.papers import Creator, Paper
 __all__ = ["CONTACT_VARIABLE", "KEEP_DAYS", "Kept", "OPENALEX_KEY_VARIABLE",
            "SCHOLAR_KEY_VARIABLE", "SWITCH_VARIABLE", "Answer", "Sources",
            "enabled", "parse_arxiv", "parse_crossref", "parse_datacite",
-           "parse_openalex", "parse_scholar"]
+           "parse_epmc", "parse_openalex", "parse_scholar"]
 
 SWITCH_VARIABLE = "paperLookup"
 CONTACT_VARIABLE = "paperContactEmail"
@@ -62,8 +63,10 @@ _SHORT_WAIT = 5.0
 _ARXIV = "https://export.arxiv.org/api/query"
 _CROSSREF = "https://api.crossref.org/works"
 _DATACITE = "https://api.datacite.org/dois"
+_EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 _OPENALEX = "https://api.openalex.org/works"
 _SCHOLAR = "https://api.semanticscholar.org/graph/v1/paper"
+_UNPAYWALL = "https://api.unpaywall.org/v2"
 
 _AGENT = "medialibrarian/0 (a personal paper library; paced and cached"
 
@@ -80,54 +83,48 @@ class Answer(NamedTuple):
     retry_after: float = 0.0
 
 
-def _quoted(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def _retry_after(headers: object) -> float:
+    if headers is None or not hasattr(headers, "get"):
+        return 0.0
+    value = str(headers.get("Retry-After") or "").strip()
+    return float(value) if value.isdigit() else 0.0
 
 
-def _curl(url: str, headers: dict[str, str]) -> Answer:
-    """One GET. The address and the headers go to curl on stdin: either may
-    hold a key, and a command line is readable by every account."""
-    lines = ["url = " + _quoted(url), "silent", "location", "max-time = 60",
-             "proto-redir = \"=https\"",
-             'write-out = "\\n%{http_code} %header{retry-after}"']
-    lines += ["header = " + _quoted("%s: %s" % pair)
-              for pair in headers.items()]
+def _http_get(url: str, headers: dict[str, str]) -> Answer:
+    """One GET using stdlib urllib with a 60s timeout."""
+    request = urllib.request.Request(url, headers=headers)
     try:
-        done = subprocess.run(["curl", "--config", "-"],
-                              input="\n".join(lines).encode("utf-8"),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            body = response.read().decode("utf-8", "replace")
+            return Answer(response.status, body,
+                          _retry_after(response.headers))
+    except urllib.error.HTTPError as err:
+        try:
+            body = err.read().decode("utf-8", "replace")
+        except OSError:
+            body = ""
+        return Answer(err.code, body, _retry_after(err.headers))
+    except (urllib.error.URLError, OSError):
         return Answer(0)
-    body, _, last = done.stdout.decode("utf-8", "replace").rpartition("\n")
-    status, _, retry = last.partition(" ")
-    if done.returncode != 0 or not status.isdigit():
-        return Answer(0)
-    return Answer(int(status), body,
-                  float(retry) if retry.strip().isdigit() else 0.0)
 
 
-def _curl_file(url: str, headers: dict[str, str], dest: str) -> Answer:
-    """One GET written to ``dest``."""
-    lines = ["url = " + _quoted(url), "silent", "location", "max-time = 120",
-             'proto-redir = "=https,http"',
-             "output = " + _quoted(dest),
-             'write-out = "%{http_code} %header{retry-after}"']
-    lines += ["header = " + _quoted("%s: %s" % pair)
-              for pair in headers.items()]
+def _http_download(url: str, headers: dict[str, str], dest: str) -> Answer:
+    """One GET streamed in 64KB chunks to ``dest`` with a 120s timeout."""
+    request = urllib.request.Request(url, headers=headers)
     try:
-        done = subprocess.run(["curl", "--config", "-"],
-                              input="\n".join(lines).encode("utf-8"),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            return Answer(response.status, "",
+                          _retry_after(response.headers))
+    except urllib.error.HTTPError as err:
+        return Answer(err.code, "", _retry_after(err.headers))
+    except (urllib.error.URLError, OSError):
         return Answer(0)
-    last = done.stdout.decode("utf-8", "replace").strip()
-    status, _, retry = last.partition(" ")
-    if done.returncode != 0 or not status.isdigit():
-        return Answer(0)
-    return Answer(int(status), "",
-                  float(retry) if retry.strip().isdigit() else 0.0)
 
 
 class Kept:
@@ -173,8 +170,8 @@ class Sources:
                                       Answer] | None = None) -> None:
         self.kept = Kept(where)
         self.log = log
-        self.fetch = fetch or _curl
-        self.fetch_file = fetch_file or _curl_file
+        self.fetch = fetch or _http_get
+        self.fetch_file = fetch_file or _http_download
         self.pacer = pacer or webqueue.Pacer()
         self.contact = settings.value(CONTACT_VARIABLE).strip()
         self.openalex_key = settings.value(OPENALEX_KEY_VARIABLE).strip()
@@ -214,6 +211,25 @@ class Sources:
                                    .get("data"))
         return found
 
+    def pmid(self, pmid: str) -> Paper | None:
+        """The record of a PubMed ID from Europe PMC, enriched by DOI where
+        available."""
+        clean = re.sub(r"^pmid:\s*", "", (pmid or "").strip(),
+                       flags=re.IGNORECASE)
+        if not clean.isdigit():
+            return None
+        body = self._get(_EPMC, {
+            "query": "EXT_ID:%s AND SRC:MED" % clean,
+            "format": "json",
+            "resultType": "core",
+        })
+        results = ((_json(body).get("resultList") or {}).get("result") or [])
+        for entry in results:
+            paper = parse_epmc(entry)
+            if paper is not None:
+                return self._whole(paper) if paper.doi else paper
+        return None
+
     # --- by title
 
     def search(self, title: str, creators: list[Creator],
@@ -251,6 +267,7 @@ class Sources:
             return paper
         full.abstract = full.abstract or paper.abstract
         full.arxiv = full.arxiv or paper.arxiv
+        full.tags = full.tags or paper.tags
         return full
 
     def _crossref_search(self, title: str, author: str) -> list[Paper]:
@@ -305,6 +322,63 @@ class Sources:
     def openalex(self, query: dict[str, str]) -> dict:
         """One OpenAlex works query, paced and cached."""
         return _json(self._get(_OPENALEX, query))
+
+    def unpaywall_pdf_urls(self, doi: str) -> tuple[str, ...]:
+        """Open-access PDF URLs for ``doi`` from Unpaywall, requiring a
+        configured contact email."""
+        clean = (doi or "").strip()
+        if not clean or not self.contact:
+            return ()
+        path = urllib.parse.quote(clean, safe="")
+        data = _json(self._get(_UNPAYWALL + "/" + path,
+                               {"email": self.contact}))
+        urls: list[str] = []
+
+        def add(value: object) -> None:
+            text = str(value or "").strip()
+            if text.startswith(("https://", "http://")) and text not in urls:
+                urls.append(text)
+
+        best = data.get("best_oa_location")
+        if isinstance(best, dict):
+            add(best.get("url_for_pdf"))
+        for loc in data.get("oa_locations") or ():
+            if isinstance(loc, dict):
+                add(loc.get("url_for_pdf"))
+        return tuple(urls)
+
+    def oa_pdf_urls(self, paper: Paper) -> tuple[str, ...]:
+        """Candidate open-access PDF URLs for ``paper``, most reliable first."""
+        urls: list[str] = []
+
+        def add(value: object) -> None:
+            text = str(value or "").strip()
+            if text.startswith(("https://", "http://")) and text not in urls:
+                urls.append(text)
+
+        if paper.arxiv:
+            add("https://arxiv.org/pdf/%s.pdf" % paper.arxiv)
+        doi = paper.doi or (
+            "10.48550/arXiv." + paper.arxiv if paper.arxiv else "")
+        if doi:
+            data = self.openalex({
+                "filter": "doi:" + doi.lower(),
+                "per-page": "1",
+                "select": "best_oa_location,locations",
+            })
+            results = data.get("results") or ()
+            if results and isinstance(results[0], dict):
+                work = results[0]
+                best = work.get("best_oa_location")
+                if isinstance(best, dict):
+                    add(best.get("pdf_url"))
+                for loc in work.get("locations") or ():
+                    if isinstance(loc, dict):
+                        add(loc.get("pdf_url"))
+        if paper.doi and self.contact:
+            for url in self.unpaywall_pdf_urls(paper.doi):
+                add(url)
+        return tuple(urls)
 
     def download_pdf(self, url: str, dest: str) -> bool:
         """Download a PDF at ``url`` to ``dest``, paced and verified to start
@@ -544,6 +618,13 @@ def parse_crossref(work: object) -> Paper | None:
     else:
         fields["publisher"] = publisher
     relation = (work.get("relation") or {}).get("is-preprint-of") or []
+    tags: list[str] = []
+    for one in work.get("subject") or ():
+        label = _plain(one)
+        if label and label not in tags:
+            tags.append(label)
+            if len(tags) >= 5:
+                break
     return Paper(
         title=title, creators=creators, date=date, item_type=kind, doi=doi,
         abstract=re.sub(r"^(abstract|summary)[.:]?\s+(?=\S)", "",
@@ -555,7 +636,7 @@ def parse_crossref(work: object) -> Paper | None:
         retracted=any(one.get("type") in ("retraction", "withdrawal")
                       for one in work.get("updated-by") or []
                       if isinstance(one, dict)),
-        source="Crossref")
+        source="Crossref", tags=tags)
 
 
 _DATACITE_TYPES = {"preprint": "preprint", "journalarticle": "journalArticle",
@@ -636,6 +717,15 @@ def parse_openalex(work: object) -> Paper | None:
     if name and venue and (kind == "preprint" or (
             place.get("source") or {}).get("type") != "repository"):
         fields[name] = venue
+    tags: list[str] = []
+    for one in work.get("topics") or work.get("concepts") or ():
+        if not isinstance(one, dict):
+            continue
+        label = _plain(one.get("display_name"))
+        if label and label not in tags:
+            tags.append(label)
+            if len(tags) >= 5:
+                break
     return Paper(
         title=_plain(work["title"]),
         creators=[_split_name(_plain((one.get("author") or {})
@@ -647,7 +737,72 @@ def parse_openalex(work: object) -> Paper | None:
         abstract=_plain(_uninverted(work.get("abstract_inverted_index"))),
         url=str(place.get("landing_page_url") or ""),
         language=str(work.get("language") or ""), fields=fields,
-        retracted=bool(work.get("is_retracted")), source="OpenAlex")
+        retracted=bool(work.get("is_retracted")), source="OpenAlex",
+        tags=tags)
+
+
+def parse_epmc(work: object) -> Paper | None:
+    """One paper record from Europe PMC's search API."""
+    if not isinstance(work, dict) or not work.get("title"):
+        return None
+    author_list = work.get("authorList")
+    raw_authors = (author_list.get("author")
+                   if isinstance(author_list, dict) else None) or []
+    creators: list[Creator] = []
+    for one in raw_authors:
+        if not isinstance(one, dict):
+            continue
+        if one.get("lastName"):
+            creators.append(_in_small_letters(Creator(
+                _plain(one.get("firstName")), _plain(one.get("lastName")))))
+        elif one.get("collectiveName"):
+            creators.append(Creator("", _plain(one.get("collectiveName"))))
+        elif one.get("fullName"):
+            creators.append(_split_name(_plain(one.get("fullName"))))
+    pub_type = str(work.get("pubType") or "").lower()
+    if "preprint" in pub_type:
+        kind = "preprint"
+    elif "book" in pub_type:
+        kind = "book"
+    elif "thesis" in pub_type or "dissertation" in pub_type:
+        kind = "thesis"
+    elif "conference" in pub_type or "proceeding" in pub_type:
+        kind = "conferencePaper"
+    elif "report" in pub_type:
+        kind = "report"
+    else:
+        kind = "journalArticle"
+    doi = papers.normal_doi(str(work.get("doi") or ""))
+    date = _first_of_january(papers.iso_date(str(
+        work.get("firstPublicationDate") or work.get("pubYear") or "")))
+    pmid = str(work.get("pmid") or "").strip()
+    pmcid = str(work.get("pmcid") or "").strip()
+    extra_parts = []
+    if pmid:
+        extra_parts.append("PMID: " + pmid)
+    if pmcid:
+        extra_parts.append("PMCID: " + pmcid)
+    venue = _plain(work.get("journalTitle"))
+    fields: dict[str, str] = {
+        "libraryCatalog": "Europe PMC",
+        "pages": _plain(work.get("pageInfo")),
+        "volume": _plain(work.get("journalVolume")),
+        "issue": _plain(work.get("issue")),
+        "extra": "\n".join(extra_parts),
+    }
+    if venue:
+        venue_key = {"preprint": "repository",
+                     "conferencePaper": "proceedingsTitle"}.get(
+            kind, "publicationTitle")
+        fields[venue_key] = venue
+    url = ("https://doi.org/" + doi if doi
+           else ("https://europepmc.org/article/MED/" + pmid if pmid else ""))
+    return Paper(
+        title=_plain(work["title"]), creators=creators, date=date,
+        item_type=kind, doi=doi,
+        abstract=_plain(work.get("abstractText")), url=url,
+        fields={name: value for name, value in fields.items() if value},
+        source="Europe PMC")
 
 
 def parse_scholar(work: object) -> Paper | None:
