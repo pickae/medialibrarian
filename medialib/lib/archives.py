@@ -21,6 +21,7 @@ folders, and a link inside the tree is one more thing every later walk has to
 know about.
 """
 
+import lzma
 import os
 import shutil
 import subprocess
@@ -28,8 +29,9 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
-from medialib.lib import errorlog, toolcapture, treewalk
+from medialib.lib import acearchive, errorlog, toolcapture, treewalk
 from medialib.lib.enums import ARCHIVE_EXTENSIONS, shell_lower
 
 __all__ = [
@@ -42,6 +44,8 @@ __all__ = [
     "archive_shadowed_by_folder",
     "unsafe_member",
     "archive_members",
+    "member_names",
+    "extract_tar",
     "unsafe_members",
     "archive_root_folder",
     "extract_archive",
@@ -102,18 +106,27 @@ _SIGNATURES = (
     (b"Rar!\x1a\x07", "rar"),
     (b"7z\xbc\xaf\x27\x1c", "7z"),
 )
+# The two whose mark is not at the start, as (offset, mark, type). A tar's says
+# it is uncompressed; a compressed one starts with its compression's bytes.
+_INNER_SIGNATURES = (
+    (7, b"**ACE**", "ace"),
+    (257, b"ustar", "tar"),
+)
 
 
 def archive_type_by_content(path: str) -> str:
-    """``zip``, ``rar`` or ``7z`` by the file's first bytes, or ``""`` when it
-    starts like none of them or cannot be read."""
+    """``zip``, ``rar``, ``7z``, ``ace`` or ``tar`` by the file's first bytes,
+    or ``""`` when it starts like none of them or cannot be read."""
     try:
         with open(path, "rb") as handle:
-            head = handle.read(8)
+            head = handle.read(262)
     except OSError:
         return ""
     for signature, kind in _SIGNATURES:
         if head.startswith(signature):
+            return kind
+    for offset, signature, kind in _INNER_SIGNATURES:
+        if head.startswith(signature, offset):
             return kind
     return ""
 
@@ -236,6 +249,19 @@ def _extract_tar(file: str, dest: str, ext: str) -> int:
     except (OSError, tarfile.TarError):
         return 1
     return 0
+
+
+def extract_tar(file: str, dest: str) -> str:
+    """A tar, compressed or not, unpacked into ``dest`` under the same filter
+    as the rest of the family; why it could not be, or ``""``. What was written
+    before a damaged archive gave out stays."""
+    try:
+        with tarfile.open(file, "r:*") as archive:
+            archive.extractall(dest, filter="tar")
+    except (OSError, EOFError, zlib.error, lzma.LZMAError,
+            tarfile.TarError) as exc:
+        return str(exc) or type(exc).__name__
+    return ""
 
 
 def _extract_zstd_tar(file: str, dest: str) -> int:
@@ -444,14 +470,19 @@ def _seven_zip_kind(attributes: str, default: str) -> str:
 def _list_members(file: str, ext: str) -> tuple[list | None,
                                                 toolcapture.ToolRun | None]:
     """The members as :func:`archive_members` gives them, and the listing tool's
-    run - None for a zip, which is read here and not by a tool."""
+    run - None for a zip or an ace, which are read here and not by a tool."""
     try:
         if ext == "zip":
             return _zip_members(file), None
-    except (OSError, zipfile.BadZipFile, RuntimeError):
+        if ext == "ace":
+            return [(name, kind, "")
+                    for name, kind in acearchive.members(file)], None
+    except (OSError, zipfile.BadZipFile, RuntimeError, acearchive.AceError):
         return None, None
     if ext == "rar":
-        listed = _listing(["unrar", "vt", "-idc", "--", file])
+        # -p-: an archive that hides its names behind a password fails here
+        # rather than asking the terminal for it.
+        listed = _listing(["unrar", "vt", "-idc", "-p-", "--", file])
         members = _rar_members(listed.stdout) if listed.ok else []
         return members or None, listed
     if ext == "7z":
@@ -511,7 +542,7 @@ def unsafe_members(file: str, ext: str = "") -> list:
 # have lost on the way here.
 
 
-def _member_names(file: str, ext: str) -> list | None:
+def member_names(file: str, ext: str) -> list | None:
     """Every member of an archive as (name, kind), or ``None`` when this host's
     tools cannot list it.
 
@@ -520,7 +551,7 @@ def _member_names(file: str, ext: str) -> list | None:
     filter's business, and this is a question about names. A compressed tar has
     no index, so answering it reads the archive through once.
     """
-    if ext in ("zip", "rar", "7z"):
+    if ext in ("zip", "rar", "7z", "ace"):
         members = archive_members(file, ext)
         return None if members is None else [(name, kind)
                                              for name, kind, _target in members]
@@ -538,7 +569,8 @@ def _tar_names(file: str, ext: str) -> list | None:
         if ext in _ZSTD_TAR_EXTENSIONS:
             return _zstd_tar_names(file)
         return None
-    except (OSError, tarfile.TarError):
+    except (OSError, EOFError, zlib.error, lzma.LZMAError,
+            tarfile.TarError):
         return None
 
 
@@ -572,7 +604,7 @@ def archive_root_folder(file: str, ext: str = "") -> str:
     whose members cannot be listed, has no such name to give and answers ``""``,
     so the caller falls back to the archive's own name.
     """
-    entries = _member_names(file, ext or archive_extension_of(file))
+    entries = member_names(file, ext or archive_extension_of(file))
     if entries is None:
         return ""
     root = ""

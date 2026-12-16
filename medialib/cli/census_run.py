@@ -302,6 +302,8 @@ def needed_tools(seen, run_bi):
         add("unrar", imagemagick.IDENTIFY_SPEC)
     if any_seen("cb7"):
         add("7z|7zz|7za", imagemagick.IDENTIFY_SPEC)
+    if any_seen("cbt"):
+        add(imagemagick.IDENTIFY_SPEC)
     # duckdb is asked for HERE and not when the cubes are built, which is the
     # whole point of a preflight: -b's work happens after the census, so a
     # machine without DuckDB would otherwise walk an entire library and only then

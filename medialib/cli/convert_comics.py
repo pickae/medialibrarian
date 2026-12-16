@@ -59,6 +59,7 @@ from medialib.cli.convert_comics_archive import (
     comic_container,
     extract,
     package_book,
+    plain_archive_verdict,
 )
 from medialib.cli.convert_images import (
     CHROMAS,
@@ -118,9 +119,11 @@ USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
-mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7 archives or PDFs
-that hold one large image per page; a PDF that is not shaped like a scanned comic
-(a magazine, a text document) is reported and skipped.
+mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
+archives, plain .rar/.zip/.7z/.tar/.ace archives of page images, or PDFs that
+hold one large image per page; a plain archive of anything else, and a PDF that
+is not shaped like a scanned comic (a magazine, a text document), is reported
+and skipped.
 
 Options:"""
 
@@ -327,12 +330,41 @@ def _files_matching(root: str, extensions, exact_case: bool = False) -> list:
     return found
 
 
+# What each plain archive turned out to be, by the file itself rather than its
+# path: the run asks again once its names are cleaned, and listing a large
+# archive on a slow drive twice is worth avoiding.
+_plain_verdicts: dict[tuple, tuple[bool, str]] = {}
+
+
+def plain_comics(root: str, *, exact_case: bool = False,
+                 say: bool = False) -> list:
+    """The plain archives under <root> that hold a comic's pages.
+    With <say>, each one that does not is named, with what it was judged on."""
+    comics = []
+    for path in sorted(_files_matching(root, _COMIC_EXTENSION_OF, exact_case)):
+        try:
+            found = os.stat(path)
+        except OSError:
+            continue
+        key = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+        if key not in _plain_verdicts:
+            _plain_verdicts[key] = plain_archive_verdict(path)
+        comic, why = _plain_verdicts[key]
+        if comic:
+            comics.append(path)
+        elif say:
+            runlog.say("Not a comic, skipped: %s (%s)\n"
+                       % (os.path.relpath(path, root), why))
+    return comics
+
+
 def containers_held(root: str) -> set:
-    """The archive types (``zip``, ``rar``, ``7z``) this input's comic archives
+    """The archive types (``zip``, ``rar``, ``7z``...) this input's comic archives
     really are - which extractors it needs. A library of .cbz should not have to
     have unrar and 7-Zip installed, and one whose .cbz is really a RAR does."""
     return {comic_container(path)
-            for path in _files_matching(root, _COMIC_CONTAINERS)} - {""}
+            for path in _files_matching(root, _COMIC_CONTAINERS)
+            + plain_comics(root)} - {""}
 
 
 class Counters:
@@ -401,7 +433,8 @@ def pretreat_input(in_path: str, skips: safety.SkipLog,
         for folder in by_depth[depth]:
             safety.safe_rename(folder, safety.clean_input_path(folder), skips)
 
-    for path in _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    for path in (_files_matching(in_path, COMIC_INPUT_EXTENSIONS)
+                 + plain_comics(in_path)):
         safety.safe_rename(path, safety.clean_input_path(path), skips)
 
     safety.lower_case_extensions(in_path, skips)
@@ -416,7 +449,8 @@ def name_by_content(in_path: str, skips: safety.SkipLog) -> None:
     """Every comic archive renamed to the extension of what it really is: a
     zip called .cbr becomes .cbz, a RAR called .cbz becomes .cbr. Its listing
     and unpacking go by what it is either way; the rename is so the library
-    stops saying otherwise. A name already taken is left alone and recorded."""
+    stops saying otherwise. A name already taken is left alone and recorded.
+    A plain archive never claimed to be a comic and keeps its name."""
     for path in _files_matching(in_path, _COMIC_CONTAINERS, exact_case=True):
         real = archives.archive_type_by_content(path)
         stem, _, ext = path.rpartition(".")
@@ -1758,11 +1792,14 @@ def _run(result, declaration, program: str, script_dir: str,
     # holds the format that needs them.
     tools = ["zip", "unzip", imagemagick.CONVERT_SPEC,
              imagemagick.IDENTIFY_SPEC]
+    plain = plain_comics(in_path, say=True)
     held = containers_held(in_path)
     if "rar" in held:
         tools.append("unrar")
     if "7z" in held:
         tools.append("7z|7zz|7za")
+    if "ace" in held:
+        tools.append("unace")
     if tooldeps.require_tools(program, tools):
         return 1
 
@@ -1808,10 +1845,12 @@ def _run(result, declaration, program: str, script_dir: str,
     # leaves the input exactly as it was. A PDF counts here on the strength of its
     # extension alone: whether it is really a comic takes reading the file, which
     # happens in the PDF pass below.
-    if not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    if not plain and not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
         return safety.fail_no_relevant_input(
-            in_path, "comic archives (%s) or comic PDFs (%s)"
+            in_path, "comic archives (%s), plain archives of page images (%s) "
+            "or comic PDFs (%s)"
             % (enums.extension_list(list(enums.COMIC_EXTENSIONS)),
+               enums.extension_list(list(_COMIC_EXTENSION_OF)),
                enums.extension_list(list(enums.COMIC_PDF_EXTENSIONS))))
 
     if not _tidy_input(in_path, temp_path, have_fdupes, skips,
@@ -1825,7 +1864,8 @@ def _run(result, declaration, program: str, script_dir: str,
     # siblings.
     archives = sorted(os.path.relpath(path, in_path) for path in
                       _files_matching(in_path, enums.COMIC_EXTENSIONS,
-                                      exact_case=True))
+                                      exact_case=True)
+                      + plain_comics(in_path, exact_case=True))
     with open(state.input_list, "w", encoding="utf-8",
               errors="surrogateescape") as handle:
         for relative in archives:
