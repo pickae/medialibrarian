@@ -162,13 +162,16 @@ class Lane:
     and encodes it, or None for a blank page, and the verdict ("trimmed",
     "converted" or "blank") with the figures it was reached on, which the run
     says under -v. <name_of> answers a book's display name from its item, for
-    those lines. <turns> False is a model that runs beside the card - not
+    those lines. <encoded>, when given, is called with a book's item the
+    moment its last page has an output, before the book waits for a <finish>
+    thread. <turns> False is a model that runs beside the card - not
     on it, or fitting beside the encoder - and the model's turns are not
     taken at all."""
 
     def __init__(self, encoder: str, root: str, quality: int, preset: str,
                  chroma: str, finish, cpu_jobs: int, log, trim=(),
-                 resolve=None, name_of=None, turns: bool = True) -> None:
+                 resolve=None, name_of=None, turns: bool = True,
+                 encoded=None) -> None:
         self.encoder = encoder
         self.turns = turns
         self.trim = list(trim)
@@ -179,6 +182,7 @@ class Lane:
         self.preset = preset
         self.chroma = chroma
         self.finish = finish
+        self.encoded = encoded
         self.log = log
         self.cpu_jobs = max(1, cpu_jobs)
         self.budget = CHUNK_MEGAPIXELS * 1_000_000
@@ -543,9 +547,12 @@ class Lane:
             chunk: list = []
             left: list = []
             filled = 0
-            trims = bool(self.pending[0][1].get("trim"))
+            first = self.pending[0][1]
+            key = (bool(first.get("trim")), bool(first.get("grayscale")))
             for book, entry in self.pending:
-                if bool(entry.get("trim")) == trims and (
+                entry_key = (bool(entry.get("trim")),
+                             bool(entry.get("grayscale")))
+                if entry_key == key and (
                         not chunk or filled + entry["pixels"] <= self.budget):
                     chunk.append((book, entry))
                     filled += entry["pixels"]
@@ -575,10 +582,13 @@ class Lane:
             # running forever and close() would wait on it forever.
             try:
                 workdir = tempfile.mkdtemp(prefix="av1gpu_", dir=self.root)
+                extra = list(self.trim) if chunk[0][1].get("trim") else []
+                if chunk[0][1].get("grayscale"):
+                    extra += ["--colorspace", "Gray"]
                 written, status = av1gpu.encode_chunk(
                     self.encoder, items, workdir, self.quality, self.preset,
                     chroma=self.chroma,
-                    extra=self.trim if chunk[0][1].get("trim") else (),
+                    extra=extra,
                     report=report)
             except Exception as error:
                 self.log("WARNING: %s could not be run: %s"
@@ -731,5 +741,6 @@ class Lane:
 
     def _finished(self, book: _Book) -> None:
         shutil.rmtree(book.folder, ignore_errors=True)
-
+        if self.encoded is not None:
+            self.encoded(book.item)
         self.finishers.submit(self.finish, book.item)

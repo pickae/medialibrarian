@@ -59,10 +59,13 @@ from medialib.cli.convert_comics_archive import (
     comic_container,
     extract,
     package_book,
+    plain_archive_verdict,
 )
 from medialib.cli.convert_images import (
     CHROMAS,
     CROP_BOXES_VARIABLE,
+    DEFAULT_GRAYSCALE,
+    GRAYSCALE_MODES,
     LANE_VARIABLE,
     LIGHTNESS_THRESHOLD,
     MAX_SPEED,
@@ -118,9 +121,11 @@ USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
-mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7 archives or PDFs
-that hold one large image per page; a PDF that is not shaped like a scanned comic
-(a magazine, a text document) is reported and skipped.
+mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
+archives, plain .rar/.zip/.7z/.tar/.ace archives of page images, or PDFs that
+hold one large image per page; a plain archive of anything else, and a PDF that
+is not shaped like a scanned comic (a magazine, a text document), is reported
+and skipped.
 
 Options:"""
 
@@ -156,12 +161,20 @@ Q | <quality> | quality level of the output images, default {quality}
 u | <chroma> | page chroma: {chromas}. 444 keeps colour at full resolution,
                     420 at a quarter of it, for smaller books with colour
                     fringes on thin lines and lettering. Default {chroma}.
+g | <mode> | monochrome encoding: {grayscales}. auto encodes greyscale pages
+                    as monochrome while keeping colour covers and inserts in
+                    colour; always forces monochrome; off leaves colour planes
+                    on every page. Default {grayscale}.
 s | <speed> | av1 speed preset, lower is slower, default {speed}
 m | <maxRes> | maximum resolution (height) to keep, default {max_res}
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
-           chroma=DEFAULT_CHROMA, speed=DEFAULT_SPEED_PRESET,
+           chroma=DEFAULT_CHROMA,
+           grayscales="%s or %s" % (", ".join(GRAYSCALE_MODES[:-1]),
+                                    GRAYSCALE_MODES[-1]),
+           grayscale=DEFAULT_GRAYSCALE,
+           speed=DEFAULT_SPEED_PRESET,
            max_res=DEFAULT_MAX_RES, fuzz=DEFAULT_FUZZ)
 
 # Checked here rather than left to convert-images, where a bad value would be
@@ -169,11 +182,15 @@ f | <fuzz> | when trimming, how many percent color difference gets still
 OPT_CHECKS = """
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
-""".format(chromas="\\|".join(CHROMAS), top=MAX_SPEED)
+g | enum:{grayscales} | grayscale mode
+""".format(chromas="\\|".join(CHROMAS),
+           grayscales="\\|".join(GRAYSCALE_MODES),
+           top=MAX_SPEED)
 
-OPT_VARS = "Q:quality u:chroma s:speedPreset m:maxRes f:fuzz k:keepParts"
+OPT_VARS = "Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz k:keepParts"
 OPT_COLUMN = 20
-OPT_LONG = "h:help Q:quality u:chroma s:speed m:max-resolution f:fuzz k:keep"
+OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
+            "f:fuzz k:keep")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -327,16 +344,55 @@ def _files_matching(root: str, extensions, exact_case: bool = False) -> list:
     return found
 
 
+# What each plain archive turned out to be, by the file itself rather than its
+# path: the run asks again once its names are cleaned, and listing a large
+# archive on a slow drive twice is worth avoiding.
+_plain_verdicts: dict[tuple, tuple[bool, str]] = {}
+
+
+def plain_comics(root: str, *, exact_case: bool = False,
+                 say: bool = False) -> list:
+    """The plain archives under <root> that hold a comic's pages.
+    With <say>, each one that does not is named, with what it was judged on."""
+    comics = []
+    for path in sorted(_files_matching(root, _COMIC_EXTENSION_OF, exact_case)):
+        try:
+            found = os.stat(path)
+        except OSError:
+            continue
+        key = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+        if key not in _plain_verdicts:
+            _plain_verdicts[key] = plain_archive_verdict(path)
+        comic, why = _plain_verdicts[key]
+        if comic:
+            comics.append(path)
+        elif say:
+            runlog.say("Not a comic, skipped: %s (%s)\n"
+                       % (os.path.relpath(path, root), why))
+    return comics
+
+
 def containers_held(root: str) -> set:
-    """The archive types (``zip``, ``rar``, ``7z``) this input's comic archives
+    """The archive types (``zip``, ``rar``, ``7z``...) this input's comic archives
     really are - which extractors it needs. A library of .cbz should not have to
     have unrar and 7-Zip installed, and one whose .cbz is really a RAR does."""
     return {comic_container(path)
-            for path in _files_matching(root, _COMIC_CONTAINERS)} - {""}
+            for path in _files_matching(root, _COMIC_CONTAINERS)
+            + plain_comics(root)} - {""}
+
+
+# The steps a book goes through, each the name of its own counter. They overlap
+# - under the lane's crop review every book is unpacked before the first is
+# encoded - so one count for all of them would be through with the first step
+# while the work was still to come.
+UNPACKING = "unpacking"
+REVIEWED = "reviewed"
+ENCODED = "encoded"
+PACKAGED = "done"
 
 
 class Counters:
-    """The shared counters and the one progress line, which the workers keep as
+    """The shared counters and the progress lines, which the workers keep as
     they go - so the closing report is already correct for a part-run."""
 
     def __init__(self, counter_dir: str, total: int = 0) -> None:
@@ -356,20 +412,33 @@ class Counters:
         except (OSError, ValueError):
             return 0
 
-    def progress(self, line: str) -> None:
+    def progress(self, step: str, line: str) -> None:
+        """One book further along in <step>, said with its place among the
+        run's books in that step."""
         with self._lock() as lock, runlog.take_lock(lock):
-            current = self.read("current") + 1
-            with open(os.path.join(self.dir, "current"), "w") as handle:
-                handle.write(str(current))
+            current = self._advance(step)
             runlog.say("%s%s\n" % (
                 runlog.counted_prefix(current, self.total), line))
             sys.stderr.flush()
 
+    def pass_over(self, *steps: str) -> None:
+        """One book that will not go through <steps> - it failed, or is
+        repackaged unconverted - counted in each without a line, so that the
+        step still ends at the run's total."""
+        with self._lock() as lock, runlog.take_lock(lock):
+            for step in steps:
+                self._advance(step)
+
+    def _advance(self, step: str) -> int:
+        current = self.read(step) + 1
+        with open(os.path.join(self.dir, step), "w") as handle:
+            handle.write(str(current))
+        return current
+
     def note(self, line: str, failed: bool = False) -> None:
-        """One line about a book that has already been counted. A book announces
-        itself when it STARTS, before anything is known about how it ends, so the
-        few that end badly still have something to say afterwards - and saying it
-        must not make the run look one book further along than it is. A book
+        """One uncounted line about a book, between its steps or in place of
+        the last one: saying it must not make the run look one book further
+        along than it is. A book
         that FAILED is said under -q too: the footer counts it but never names
         it."""
         with self._lock() as lock, runlog.take_lock(lock):
@@ -401,7 +470,8 @@ def pretreat_input(in_path: str, skips: safety.SkipLog,
         for folder in by_depth[depth]:
             safety.safe_rename(folder, safety.clean_input_path(folder), skips)
 
-    for path in _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    for path in (_files_matching(in_path, COMIC_INPUT_EXTENSIONS)
+                 + plain_comics(in_path)):
         safety.safe_rename(path, safety.clean_input_path(path), skips)
 
     safety.lower_case_extensions(in_path, skips)
@@ -416,7 +486,8 @@ def name_by_content(in_path: str, skips: safety.SkipLog) -> None:
     """Every comic archive renamed to the extension of what it really is: a
     zip called .cbr becomes .cbz, a RAR called .cbz becomes .cbr. Its listing
     and unpacking go by what it is either way; the rename is so the library
-    stops saying otherwise. A name already taken is left alone and recorded."""
+    stops saying otherwise. A name already taken is left alone and recorded.
+    A plain archive never claimed to be a comic and keeps its name."""
     for path in _files_matching(in_path, _COMIC_CONTAINERS, exact_case=True):
         real = archives.archive_type_by_content(path)
         stem, _, ext = path.rpartition(".")
@@ -477,6 +548,7 @@ class Run:
     counters: "Counters"
     quality: str
     chroma: str
+    grayscale: str = DEFAULT_GRAYSCALE
     speed_preset: str
     pages_per_book: int
     max_res: int
@@ -548,10 +620,8 @@ class Run:
         holding no page. A book already on disk never
         gets this far: split_packaged keeps it out of the queue.
 
-        Exactly one COUNTED line per book, reported at its START rather than when
-        it finishes: with several books converting at once and a big one taking
-        minutes, a run that only spoke on completion left the screen silent while
-        it was busiest.
+        Its line is said at the START of the unpacking, with where the book
+        is going; the steps after it are said as each is done.
         """
         partial_path = record.partition(UNIT)[0]
         book_temp = os.path.join(self.temp_path, partial_path)
@@ -560,7 +630,7 @@ class Run:
         # has several "01.cbz" in different series folders, and with parallel
         # workers interleaving their lines it has to say which is being worked on.
         # And the path it is going to, which the collective naming decided.
-        self.counters.progress("Converting: %s\n    into: %s"
+        self.counters.progress(UNPACKING, "Unpacking: %s\n    into: %s"
                                % (os.path.join(self.in_path, partial_path),
                                   os.path.join(self.out_path,
                                                record.partition(UNIT)[2])))
@@ -588,6 +658,7 @@ class Run:
             self.counters.note("Skip (no pages): %s"
                                % os.path.basename(partial_path), failed=True)
             self.counters.bump("failedBooks")
+            self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
             return None
         if unpacked is not None and not unpacked.ok:
             # Pages came out, but the unpacker did not finish cleanly. Status 1
@@ -634,6 +705,7 @@ class Run:
         file_name = os.path.basename(partial_path)
 
         if book_is_starved(starved, measured):
+            self.counters.pass_over(REVIEWED, ENCODED)
             self._repackage_book(book_temp, out_rel, partial_path, file_name,
                                  starved, measured)
             shutil.rmtree(book_temp, ignore_errors=True)
@@ -655,7 +727,16 @@ class Run:
         if lane_folder:
             open(os.path.join(lane_folder, gpulane.READY), "w").close()
             return
+        self.book_encoded(item)
         self.package_pages(item)
+
+    def book_encoded(self, item: tuple) -> None:
+        """Every page of a book encoded: said by the worker that converted it,
+        or by the lane when the book's last page is out - not when the book is
+        packaged, which under -A can be minutes of chapter search later."""
+        if not safety.abort_requested():
+            self.counters.progress(ENCODED, "Encoded: %s" % os.path.basename(
+                item[0].partition(UNIT)[0]))
 
     def package_pages(self, item: tuple):
         """The comic this is about, named for every error recorded meanwhile -
@@ -722,6 +803,7 @@ class Run:
             self.counters.note("Skip (nothing converted): %s" % file_name,
                                failed=True)
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
             shutil.rmtree(book_avif, ignore_errors=True)
             return
 
@@ -733,6 +815,7 @@ class Run:
             self.counters.note("Not packaged (pages missing): %s" % file_name,
                                failed=True)
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
             shutil.rmtree(book_avif, ignore_errors=True)
             return
 
@@ -743,8 +826,10 @@ class Run:
         if package_book(book_avif, self.out_path, out_rel, partial_path,
                         self.avif_path, self.counters):
             self.counters.bump("packaged")
+            self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
 
         # The pages are inside the archive on disk now: this book's RAM back
         # before the next one is unpacked into it.
@@ -772,8 +857,10 @@ class Run:
                         self.temp_path, self.counters):
             self.counters.bump("packaged")
             self.counters.bump("repackaged")
+            self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
             self.counters.bump("failedBooks")
+            self.counters.pass_over(PACKAGED)
 
     def _source_path(self, partial_path: str) -> str:
         """Where what a book's archive said of itself is kept from its
@@ -809,6 +896,8 @@ class Run:
         if not aicomicchapters.wanted(len(pages)):
             return
         chapters: list = []
+        self.counters.note("Looking for chapters (%d pages): %s"
+                           % (len(pages), file_name))
         # Each of its two steps keeps to a time limit of its own.
         with self._model_turn(), \
                 llmclient.guarded("the chapter search of %s" % file_name, log):
@@ -881,6 +970,10 @@ class Run:
             changed = aicomiccrop.review_book(
                 pages, fuzz="%s%%" % self.fuzz, book_name=file_name,
                 meter_file=self.crop_meter)
+        if not safety.abort_requested():
+            self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
+                file_name, " (%d page(s) recropped)" % len(changed)
+                if changed else ""))
         if not changed:
             return ""
         self.counters.bump("pagesRecropped", len(changed))
@@ -946,7 +1039,8 @@ class Run:
             # loose pictures and the wrong one inside a book - the decision
             # was already taken above, for the WHOLE book, and a book that
             # got this far is one being converted.
-            "-a", "-u", self.chroma, "-j", self.pages_per_book,
+            "-a", "-u", self.chroma, "-g", self.grayscale,
+            "-j", self.pages_per_book,
             "-m", self.max_res, "-Q", self.quality, "-s", self.speed_preset,
             "-f", self.fuzz, book_temp, book_avif]
         argv, env = commands.command_line(
@@ -1742,6 +1836,7 @@ def _run(result, declaration, program: str, script_dir: str,
 
     quality = result.values["quality"] or DEFAULT_QUALITY
     chroma = result.values["chroma"] or DEFAULT_CHROMA
+    grayscale = result.values["grayscale"] or DEFAULT_GRAYSCALE
     speed_preset = result.values["speedPreset"] or DEFAULT_SPEED_PRESET
     speed = int(speed_preset)
     max_res = int(result.values["maxRes"] or DEFAULT_MAX_RES)
@@ -1758,11 +1853,14 @@ def _run(result, declaration, program: str, script_dir: str,
     # holds the format that needs them.
     tools = ["zip", "unzip", imagemagick.CONVERT_SPEC,
              imagemagick.IDENTIFY_SPEC]
+    plain = plain_comics(in_path, say=True)
     held = containers_held(in_path)
     if "rar" in held:
         tools.append("unrar")
     if "7z" in held:
         tools.append("7z|7zz|7za")
+    if "ace" in held:
+        tools.append("unace")
     if tooldeps.require_tools(program, tools):
         return 1
 
@@ -1786,7 +1884,8 @@ def _run(result, declaration, program: str, script_dir: str,
     state = Run(
         in_path=in_path, out_path=out_path, script_dir=script_dir,
         temp_path=temp_path, avif_path=avif_path, counters=counters,
-        quality=quality, chroma=chroma, speed_preset=speed_preset,
+        quality=quality, chroma=chroma, grayscale=grayscale,
+        speed_preset=speed_preset,
         pages_per_book=IMAGES_PER_BOOK, max_res=max_res, fuzz=fuzz,
         keep_pages="pages" in keep_parts,
         keep_input="input" in keep_parts,
@@ -1808,10 +1907,12 @@ def _run(result, declaration, program: str, script_dir: str,
     # leaves the input exactly as it was. A PDF counts here on the strength of its
     # extension alone: whether it is really a comic takes reading the file, which
     # happens in the PDF pass below.
-    if not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    if not plain and not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
         return safety.fail_no_relevant_input(
-            in_path, "comic archives (%s) or comic PDFs (%s)"
+            in_path, "comic archives (%s), plain archives of page images (%s) "
+            "or comic PDFs (%s)"
             % (enums.extension_list(list(enums.COMIC_EXTENSIONS)),
+               enums.extension_list(list(_COMIC_EXTENSION_OF)),
                enums.extension_list(list(enums.COMIC_PDF_EXTENSIONS))))
 
     if not _tidy_input(in_path, temp_path, have_fdupes, skips,
@@ -1825,7 +1926,8 @@ def _run(result, declaration, program: str, script_dir: str,
     # siblings.
     archives = sorted(os.path.relpath(path, in_path) for path in
                       _files_matching(in_path, enums.COMIC_EXTENSIONS,
-                                      exact_case=True))
+                                      exact_case=True)
+                      + plain_comics(in_path, exact_case=True))
     with open(state.input_list, "w", encoding="utf-8",
               errors="surrogateescape") as handle:
         for relative in archives:
@@ -1888,6 +1990,7 @@ def _run(result, declaration, program: str, script_dir: str,
     # a resumed run of a finished library spent.
     if book_list:
         _start_gpu_lane(state, speed, quality, chroma, fuzz, state.keep_pages)
+        runlog.say(_steps_line(state, len(book_list)))
     workers = book_workers(runlog.cpu_count(), speed)
     if state.lane is not None:
         workers, state.pages_per_book = LANE_BOOKS, LANE_PAGES_PER_BOOK
@@ -1930,6 +2033,18 @@ def _run(result, declaration, program: str, script_dir: str,
     return workerpool.exit_status(1 if counters.read("failedBooks") else 0)
 
 
+def _steps_line(state: Run, books: int) -> str:
+    """What the conversion phase opens with: the steps its books go through,
+    in the words their lines use."""
+    steps = ["unpacked"]
+    if state.crop_review and not state.keep_pages:
+        steps.append("crop-reviewed by the model")
+    steps.append("encoded on the %s"
+                 % ("GPU" if state.lane is not None else "CPU"))
+    return ("%d book(s), each %s and packaged. The steps overlap, and each "
+            "counts its books on its own.\n\n" % (books, ", ".join(steps)))
+
+
 def _settle_scratch() -> "tuple | None":
     """The run's (temp, avif, read) folders in RAM scratch - read "" when it
     could not be had - or None, said, when the first two could not."""
@@ -1952,8 +2067,9 @@ def _open_converting(state, counter_dir: str, out_path: str, packaged: list,
                      converting: bool) -> None:
     """The conversion phase's counters zeroed, the books already packaged
     said, and the page statistics file and the output folder made."""
-    for name in ("current", "pagesFound", "pagesEmpty", "pagesSmallKept",
-                 "pagesMissing", "failedBooks"):
+    for name in (UNPACKING, REVIEWED, ENCODED, PACKAGED, "pagesFound",
+                 "pagesEmpty", "pagesSmallKept", "pagesMissing",
+                 "failedBooks"):
         with open(os.path.join(counter_dir, name), "w") as handle:
             handle.write("0")
     for name in ("packaged", "existing"):
@@ -2086,6 +2202,7 @@ def _start_gpu_lane(state, speed: int, quality, chroma: str,
                 trim=(gpu_trim_arguments("%s%%" % fuzz)
                       if not keep_pages else ()),
                 resolve=cpu_trim,
+                encoded=state.book_encoded,
                 name_of=lambda item: os.path.basename(
                     item[0].partition(UNIT)[0]),
                 turns=turns)

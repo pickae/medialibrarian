@@ -82,6 +82,20 @@ def test_the_next_file_is_prepared_while_the_current_one_encodes(
     assert order == ["a.mkv", "b.mkv", "c.mkv", "d.mkv", "e.mkv"]
 
 
+def test_each_file_knows_its_place_among_all_of_them(settings, monkeypatch):
+    """The files passed over are counted too, so the place is out of every
+    file the run was given."""
+    positions = []
+    monkeypatch.setattr(
+        run_module.Run, "prepare", lambda self, relative:
+        None if relative == "b.mkv" else _plan(settings, relative))
+    monkeypatch.setattr(
+        run_module.Run, "start_convert", lambda self, plan:
+        positions.append(plan.position) or (lambda: 0))
+    assert run_module._run_all(settings) == 0
+    assert positions == ["[1/5] ", "[3/5] ", "[4/5] ", "[5/5] "]
+
+
 def test_the_look_ahead_is_as_deep_as_the_queue_buffer(settings, monkeypatch):
     prepared = []
     encoding = threading.Event()

@@ -46,6 +46,7 @@ from medialib.lib import (
     hostmem,
     imagebitrate,
     imagecodecs,
+    imagegray,
     imagemagick,
     ramscratch,
     runcontext,
@@ -91,6 +92,13 @@ DEFAULT_CHROMA = "420"
 CHROMA_DEFINE = "heic:chroma"
 CHROMA_FORMAT = "avif"
 
+# -g, monochrome encoding: auto checks each image's chroma (fast header ping
+# for 1-channel Gray, tiny thumbnail chroma check for RGB, or av1gpu's
+# --identify-chroma when available) so colour covers and inserts stay in colour
+# while greyscale interior pages are written as monochrome (4:0:0).
+GRAYSCALE_MODES = imagegray.MODES
+DEFAULT_GRAYSCALE = imagegray.DEFAULT_MODE
+
 
 def _spoken_list(words) -> str:
     """The formats the way a sentence reads them - "avif, webp or jxl".
@@ -116,6 +124,10 @@ e | <format> | output encoding: {formats}, default {default}
 u | <chroma> | AVIF chroma: {chromas}. 444 keeps colour at full resolution,
                     420 at a quarter of it; 444 gives sharper coloured lines and
                     larger files. Default {chroma}. AVIF only.
+g | <mode> | monochrome encoding: {grayscales}. auto encodes greyscale images
+                    as monochrome while keeping colour ones in colour; always
+                    forces monochrome; off leaves colour planes on every image.
+                    Default {grayscale}.
 j | <jobs> | Caps the number of encoders.
                     Default: what the cores allow, or what the RAM holds of
                     the largest image in the input, whichever is fewer.
@@ -130,7 +142,9 @@ k |  | Measure what the GPU encoder has to be asked for to
                     save it. Works in <outputDir>; converts nothing.
 """.format(formats=_spoken_list(enums.IMAGE_CODECS), default=DEFAULT_FORMAT,
            speeds="0-%d" % MAX_SPEED, speed=DEFAULT_SPEED,
-           chromas=" or ".join(CHROMAS), chroma=DEFAULT_CHROMA)
+           chromas=" or ".join(CHROMAS), chroma=DEFAULT_CHROMA,
+           grayscales=_spoken_list(GRAYSCALE_MODES),
+           grayscale=DEFAULT_GRAYSCALE)
 
 # The format has to be one this command can write, or a typo would only surface
 # as a per-image failure deep into the run; the speed preset has to be a number,
@@ -143,14 +157,17 @@ OPT_CHECKS = """
 e | enum:{formats} | output encoding
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
+g | enum:{grayscales} | grayscale mode
 """.format(formats="\\|".join(enums.IMAGE_CODECS), top=MAX_SPEED,
-           chromas="\\|".join(CHROMAS))
+           chromas="\\|".join(CHROMAS),
+           grayscales="\\|".join(GRAYSCALE_MODES))
 
 OPT_VARS = ("c:crop a:alwaysConvert r:reverse e:outputFormat u:chroma "
-            "j:jobs Q:quality s:speedPreset m:maxRes f:fuzz k:calibrate")
+            "g:grayscale j:jobs Q:quality s:speedPreset m:maxRes f:fuzz "
+            "k:calibrate")
 OPT_COLUMN = 20
-OPT_LONG = ("h:help c:crop a:always r:reverse e:encoding u:chroma j:jobs "
-            "Q:quality s:speed m:max-resolution f:fuzz k:calibrate")
+OPT_LONG = ("h:help c:crop a:always r:reverse e:encoding u:chroma g:grayscale "
+            "j:jobs Q:quality s:speed m:max-resolution f:fuzz k:calibrate")
 
 # One conversion spans about this many threads, so the pool is the cores divided
 # by it.
@@ -599,7 +616,7 @@ def cpu_trim(entry: dict):
     return argv, verdict, note
 
 
-def encode_arguments(options, source, out, extra=()):
+def encode_arguments(options, source, out, extra=(), grayscale: bool = False):
     """The conversion, in whichever format <options> asks for.
 
     <extra> goes between the source and the resize, which is where an
@@ -615,9 +632,11 @@ def encode_arguments(options, source, out, extra=()):
     """
     chosen = FORMATS[options["format"]]
     # Named only when it is not the encoder's own default, so a run that
-    # does not ask leaves the encoder's own choice alone.
+    # does not ask leaves the encoder's own choice alone. Monochrome output has
+    # no chroma planes to configure.
     chroma = (["-define", "%s=%s" % (CHROMA_DEFINE, options["chroma"])]
-              if options["chroma"] != DEFAULT_CHROMA else [])
+              if options["chroma"] != DEFAULT_CHROMA and not grayscale else [])
+    color = ["-colorspace", "Gray"] if grayscale else []
     return ["-format", options["format"],
             "-quality", str(options["quality"]),
             "-define", "%s=%d" % (chosen.effort,
@@ -625,6 +644,7 @@ def encode_arguments(options, source, out, extra=()):
             *chroma,
             imagecodecs.coder_prefixed(source), *extra,
             "-resize", options["maxResCommand"],
+            *color,
             "-depth", str(chosen.depth), out]
 
 
@@ -641,6 +661,8 @@ class Run:
         # The header reads the pool's RAM bound makes in the parent, by the
         # name the workers use: a size read once is not read again.
         self._pixels_by_name = {}
+        self._grayscale_by_name: dict[str, bool] = {}
+        self._identified: dict[str, dict] = {}
         # When the CPU's pool began, which is when the GPU's chunks ended.
         self.cpu_started = 0.0
 
@@ -767,8 +789,26 @@ class Run:
             self._pixels_by_name[source] = pixels
             return pixels
 
-    def _encode_arguments(self, source, out, extra=()):
-        return encode_arguments(self.options, source, out, extra)
+    def _is_grayscale(self, relative: str) -> bool:
+        """Whether <relative> should be encoded as monochrome under this run's
+        -g mode, cached per image name."""
+        mode = self.options.get("grayscale", "off")
+        if mode == "off":
+            return False
+        if mode == "always":
+            return True
+        cached = self._grayscale_by_name.get(relative)
+        if cached is not None:
+            return cached
+        identified = self._identified.get(os.path.abspath(relative))
+        verdict = imagegray.is_grayscale(relative, mode, identified)
+        self._grayscale_by_name[relative] = verdict
+        return verdict
+
+    def _encode_arguments(self, source, out, extra=(),
+                          grayscale: bool = False):
+        return encode_arguments(self.options, source, out, extra,
+                                grayscale=grayscale)
 
     def crop_convert(self, relative: str) -> None:
         """The -c path: trim, then decide from HOW MUCH came off what the trim
@@ -786,7 +826,9 @@ class Run:
                       else _parse_size(self._identify(
                           ["-ping", "-format", "%w %h", source])))
         if dimensions is None:
-            self._encode(self._encode_arguments(source, out), relative, out)
+            self._encode(self._encode_arguments(
+                source, out, grayscale=self._is_grayscale(relative)),
+                relative, out)
             return
         width, height = dimensions
         pixels = width * height
@@ -811,11 +853,13 @@ class Run:
             assert box is not None
             self._encode(self._encode_arguments(source, out, [
                 "-crop", "%dx%d+%d+%d" % box, "+repage",
-                "-bordercolor", colour, "-border", str(border)]),
+                "-bordercolor", colour, "-border", str(border)],
+                grayscale=self._is_grayscale(relative)),
                 relative, out, "trimmed", "TRIM", pixels)
         else:
-            self._encode(self._encode_arguments(source, out), relative, out,
-                         pixels=pixels)
+            self._encode(self._encode_arguments(
+                source, out, grayscale=self._is_grayscale(relative)),
+                relative, out, pixels=pixels)
         runlog.detail("%s: %s" % (relative, note))
 
     def _decided_crop(self, relative: str, out: str, pixels: int,
@@ -829,13 +873,15 @@ class Run:
         cut = ["-crop", geometry, "+repage"]
         if self.options.get("gpuLane"):
             reason = self._to_lane(relative, out, tuple(box), "trimmed",
-                                   "TRIM (GPU, reviewed)", probe, note=note)
+                                   "FOR THE GPU (reviewed crop)", probe,
+                                   note=note)
             if reason:
                 self._cpu_to_lane(relative, out, cut, "trimmed", "TRIM",
                                   pixels, why=reason, note=note)
         else:
             self._encode(self._encode_arguments(
-                imagecodecs.coder_prefixed(relative), out, cut),
+                imagecodecs.coder_prefixed(relative), out, cut,
+                grayscale=self._is_grayscale(relative)),
                 relative, out, "trimmed", "TRIM (reviewed)", pixels)
         runlog.detail("%s: %s" % (relative, note))
 
@@ -855,7 +901,7 @@ class Run:
         """
         pixels = width * height
         reason = self._to_lane(
-            relative, out, category="converted", label="CONV (GPU, -c)",
+            relative, out, category="converted", label="FOR THE GPU",
             probe=probe, size=(width, height))
         if reason is None:
             return
@@ -894,8 +940,10 @@ class Run:
         self._list({"output": out, "page": relative, "why": why, "note": note,
                     "pixels": pixels,
                     "cpu": imagemagick.convert_argv(self._encode_arguments(
-                        os.path.abspath(relative), out, extra))})
-        self.record(category, label, relative, pixels=pixels)
+                        os.path.abspath(relative), out, extra,
+                        grayscale=self._is_grayscale(relative)))})
+        self.record(category, "FOR THE CPU (%s)" % label, relative,
+                    pixels=pixels)
 
     def _list(self, entry: dict) -> None:
         """One line of the lane's manifest."""
@@ -1004,8 +1052,9 @@ class Run:
                 self._cpu_to_lane(relative, out, (), "converted", "CONV",
                                   self._pixels(relative), why=reason)
             elif not self.options.get("gpuLane"):
-                self._encode(self._encode_arguments(relative, out), relative,
-                             out, pixels=self._pixels(relative))
+                self._encode(self._encode_arguments(
+                    relative, out, grayscale=self._is_grayscale(relative)),
+                    relative, out, pixels=self._pixels(relative))
         if note:
             runlog.detail("%s: %s" % (relative, note))
         if road:
@@ -1013,7 +1062,7 @@ class Run:
 
     def _to_lane(self, relative: str, out: str, crop=None,
                  category: str = "converted",
-                 label: str = "CONV (GPU)", probe: str = "",
+                 label: str = "FOR THE GPU", probe: str = "",
                  size=None, note: str = "") -> str | None:
         """Hand this image to the GPU lane of the run that started this one,
         and answer why it was not taken: None when it was, or when there is no
@@ -1050,12 +1099,16 @@ class Run:
         if pixels is None:
             return reason
         source, out = os.path.abspath(relative), os.path.abspath(out)
+        gray = self._is_grayscale(relative)
         extra = ["-crop", geometry, "+repage"] if geometry else []
         entry = {"input": source, "output": out, "page": relative,
                  "pixels": pixels, "crop": geometry, "maxSize": fit,
                  "note": note,
                  "cpu": imagemagick.convert_argv(
-                     self._encode_arguments(source, out, extra))}
+                     self._encode_arguments(source, out, extra,
+                                            grayscale=gray))}
+        if gray:
+            entry["grayscale"] = True
         if size:
             entry.update(trim=True, size=list(size),
                          fuzz=self.options["fuzzCommand"])
@@ -1264,20 +1317,32 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         jobs_of = {relative: job for relative, job in
                    zip(work, pool.map(state.gpu_job, work), strict=True) if job}
-    sized = [(relative, jobs_of[relative][0]) for relative in work
-             if relative in jobs_of]
+    gpu_work = [relative for relative in work if relative in jobs_of]
+    if gpu_work and state.options.get("grayscale") == "auto":
+        state._identified = av1gpu.identify_chroma(
+            encoder, [os.path.join(state.input_dir, relative)
+                      for relative in gpu_work])
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        gray_of = dict(zip(gpu_work, pool.map(state._is_grayscale, gpu_work),
+                           strict=True))
     # The road, said before the encode, one line per image the card takes -
     # and what the batching below was taken on.
-    for relative in work:
-        if relative in jobs_of:
-            runlog.detail(_gpu_road_note(relative, jobs_of[relative]))
-    chunks = list(av1gpu.chunks(sized))
-    if chunks:
+    for relative in gpu_work:
+        runlog.detail(_gpu_road_note(relative, jobs_of[relative]))
+    # Colour and greyscale images go in separate chunks so each av1gpu call
+    # runs one uniform pipeline (4:2:0/4:4:4 vs. 4:0:0 monochrome).
+    grouped = []
+    for gray in (False, True):
+        sized = [(relative, jobs_of[relative][0]) for relative in gpu_work
+                 if gray_of[relative] is gray]
+        for chunk in av1gpu.chunks(sized):
+            grouped.append((gray, chunk))
+    if grouped:
         runlog.detail("%d image(s) for the card in %d call(s) of about %d MP "
-                      "each" % (len(sized), len(chunks),
+                      "each" % (len(gpu_work), len(grouped),
                                  av1gpu.CHUNK_MEGAPIXELS))
     done = set()
-    for chunk in chunks:
+    for gray, chunk in grouped:
         if safety.abort_requested():
             break
         items = [(os.path.join(state.input_dir, relative),
@@ -1285,11 +1350,13 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
                                        state.input_dir, state.output_dir),
                   "", jobs_of[relative][1])
                  for relative in chunk]
+        extra = ("--colorspace", "Gray") if gray else ()
         workdir = tempfile.mkdtemp(prefix="av1gpu_", dir=state.counter_dir)
         try:
             written, status = av1gpu.encode_chunk(
                 encoder, items, workdir, state.options["gpuQuality"],
-                state.options["gpuPreset"], chroma=state.options["chroma"])
+                state.options["gpuPreset"], chroma=state.options["chroma"],
+                extra=extra)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
         for index in written:
@@ -1343,6 +1410,12 @@ def main(argv: list, program: str = "convert-images") -> int:
             declaration, "-u only applies when writing %s, not %s."
             % (CHROMA_FORMAT, "jpeg" if reverse else image_format))
         return 1
+    grayscale = result.values["grayscale"] or DEFAULT_GRAYSCALE
+    if result.values["grayscale"] and reverse:
+        clioptions.refuse_usage(declaration, "-g does not apply with -r.")
+        return 1
+    if reverse:
+        grayscale = "off"
     speed = int(result.values["speedPreset"] or DEFAULT_SPEED)
     max_res = result.values["maxRes"] or str(UNBOUNDED_EDGE)
     quality = int(result.values["quality"] or 60)
@@ -1352,7 +1425,7 @@ def main(argv: list, program: str = "convert-images") -> int:
     skip_starved = not always and not reverse
     options, encoder = _settle_options(result.values, crop, skip_starved,
                                        image_format, chroma, quality, speed,
-                                       max_res, reverse)
+                                       max_res, reverse, grayscale)
     if result.values["jobs"]:
         jobs = int(result.values["jobs"])
         runlog.detail("%d encoder(s) at once - what -j asked for" % jobs)
@@ -1474,7 +1547,8 @@ def _crop_boxes(path: str) -> dict:
 
 def _settle_options(values: dict, crop: bool, skip_starved: bool,
                     image_format: str, chroma: str, quality: int, speed: int,
-                    max_res: str, reverse: bool) -> tuple:
+                    max_res: str, reverse: bool,
+                    grayscale: str = DEFAULT_GRAYSCALE) -> tuple:
     """The options every conversion of the run reads, and the av1gpu binary
     this run encodes on itself ("" for none)."""
     options = {
@@ -1482,6 +1556,7 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
         "skipStarved": skip_starved,
         "format": image_format,
         "chroma": chroma,
+        "grayscale": grayscale,
         "quality": quality,
         # Derived once, here: it is the same number for every conversion of the
         # run, and the workers that read it are separate processes.
@@ -1573,13 +1648,19 @@ def _print_footer(state, started, own_safety_log) -> None:
     # costs a stat or a header read, and averaging over those would flatter the
     # encoder.
     encoded = state.counter("converted") + state.counter("trimmed")
+    # Under a lane nothing was encoded here: the pages were listed for the run
+    # that owns the encoders, which reports their time and speed itself.
+    listed = bool(state.options.get("gpuLane"))
     runlog.say("\n")
-    if encoded == total:
+    if listed:
+        runlog.say("Sorted %d of %d images for the encoders in %.2f seconds\n"
+                   % (encoded, total, runtime))
+    elif encoded == total:
         runlog.say("Converted %d images in %.2f seconds\n" % (total, runtime))
     else:
         runlog.say("Converted %d of %d images in %.2f seconds\n"
                    % (encoded, total, runtime))
-    if encoded > 0:
+    if encoded > 0 and not listed:
         runlog.say("%.3f seconds per image\n" % (runtime / encoded))
     ended = time.time()
     cpu_started = state.cpu_started or ended
@@ -1587,7 +1668,7 @@ def _print_footer(state, started, own_safety_log) -> None:
                                  ("CPU", "cpu", ended - cpu_started)):
         line = _road_line(label, state.counter(road + "Images"),
                           state.counter(road + "Pixels"), seconds)
-        if line:
+        if line and not listed:
             runlog.say(line)
 
     # The breakdown only once there is one: a run in which every image was

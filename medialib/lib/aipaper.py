@@ -581,10 +581,12 @@ def choose_collections_batch(
     models: Sequence[llmclient.Llm] | None = None,
     kept: Kept | None = None,
     log: Callable[[str], None] = runlog.log,
+    advance: Callable[[int], None] = lambda _papers: None,
 ) -> list[list[str]]:
     """The keys of existing Zotero collections each ``(paper, excerpt)`` in
     ``items`` naturally fits into, in order. Sends the folder listing once
-    per batch and caches per paper in ``kept``."""
+    per batch and caches per paper in ``kept``. ``advance`` is told how many
+    papers each step settled."""
     results: list[list[str]] = [[] for _ in items]
     if (not items or not settings.switched_on(COLLECTION_SWITCH_VARIABLE)
             or not library.collections):
@@ -600,6 +602,7 @@ def choose_collections_batch(
             results[idx] = known
         else:
             uncached.append((idx, paper, excerpt, question))
+    advance(len(items) - len(uncached))
     if not uncached:
         return results
     if models is None:
@@ -632,6 +635,7 @@ def choose_collections_batch(
                     "  %d paper(s): no folder pick from %s: %s" % (
                         len(chunk), llm.name, error)),
                 empty=None)
+        advance(len(chunk))
         if picked_batch is None:
             return
         for (idx, _paper, _excerpt, question), picked in zip(

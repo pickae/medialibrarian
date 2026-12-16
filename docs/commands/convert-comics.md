@@ -1,13 +1,14 @@
 # `convert-comics`
 
-Recompresses a tree of comic books — `.cbr`/`.cbz`/`.cb7` archives, and PDFs that
-hold one large image per page — into a tree of `.cbz` archives of AVIF pages.
+Recompresses a tree of comic books — `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, plain
+`.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and PDFs that hold one large image
+per page — into a tree of `.cbz` archives of AVIF pages.
 
     convert-comics [options] <inputDir> <outputDir>
 
 | At a glance | |
 | --- | --- |
-| **Takes** | a tree of `.cbr`/`.cbz`/`.cb7` archives and comic PDFs |
+| **Takes** | a tree of `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and comic PDFs |
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
@@ -18,10 +19,12 @@ hold one large image per page — into a tree of `.cbz` archives of AVIF pages.
 With no options, a run:
 
 - writes pages as **AVIF** at quality 45, speed 4, colour at full resolution (4:4:4) (`-Q`, `-s`, `-u`)
+- encodes greyscale pages as **monochrome** while keeping colour covers and inserts in colour (`-g auto`)
 - **scales pages taller than 2960 px down** to that height (`-m`)
 - **trims light, plain margins off every page**, treating colours within 10% of the edge as margin (`-f`; the trim is what `-k` keeps in); dust specks in the margin are left out, so a speck does not hold the trim out on its side
 - **drops blank pages** (what the trim ends with deciding, so `-k` keeps them in with it); when a vision model is configured, small pages under 40 KiB are judged by the model instead of the 10 KiB size-only rule ([below](#empty-page-check))
 - **repackages a book of mostly starved pages** instead of re-encoding it ([below](#starved-scans))
+- takes a `.rar`, `.zip`, `.7z`, `.tar` or `.ace` that holds a comic's pages, and names and skips one that does not ([below](#plain-archives))
 - inspects every PDF and skips one that is not a scanned comic ([below](#pdfs))
 - under `-A`, finds the books or chapters of a book over 100 pages and writes them into its `.cbz` ([below](#chapters-of-long-books))
 
@@ -43,6 +46,23 @@ With no options, a run:
 
 Pages and AVIFs are intermediate and never leave RAM: the `.cbz` files are the
 only thing written to disk.
+
+### Following a run
+
+The steps overlap, so each counts its books on its own:
+
+| Line | Said |
+| --- | --- |
+| `[3/101] Unpacking: …` | when the book's unpacking starts, with the path it is going to |
+| `[3/101] Crops reviewed: …` | when the model has looked at its crops (`-A`, [below](#crop-review)) |
+| `[3/101] Encoded: …` | when its last page is encoded |
+| `Looking for chapters (312 pages): …` | when the chapter search of a long book starts (`-A`, [below](#chapters-of-long-books)); not counted, since most books have none |
+| `[3/101] Packaged: …` | when its `.cbz` is written |
+
+A book that fails, or that is repackaged unconverted, is counted in the steps it
+does not go through without a line of its own, so a step's numbers may skip one.
+Where the model and the encoder take turns on the card, many books are unpacked
+before the first is encoded.
 
 **With [av1gpu](https://github.com/maddog107/av1gpu) installed, the pages are
 encoded on the NVIDIA card and the CPU at once**, both kept busy:
@@ -104,6 +124,12 @@ but puts a coloured fringe on thin inked lines and lettering.
 
 4:4:4 is AV1's High profile: software decoders read it, but some hardware
 decoders in phones and tablets do not, so check your reader app.
+
+| `-g` | Monochrome | Use when |
+| --- | --- | --- |
+| `auto` (default) | per page | black-and-white books with colour covers, chapter openers or inserts: greyscale pages are written as monochrome (4:0:0) and colour pages stay in colour |
+| `always` | every page | known black-and-white scans (also strips paper tint) |
+| `off` | never | keep colour planes on every page |
 
 ## Starved scans
 
@@ -235,6 +261,29 @@ pages interleaved across them, mean the folders are not chapters: many
 archives carry a folder a scanner left behind. So a `.cbz` this command wrote, converted again, comes
 out with the same chapters. The rest of its `ComicInfo.xml` is not carried
 into the output; only what the research is told of it is used.
+
+## Plain archives
+
+A comic nobody renamed arrives as a `.rar`, `.zip`, `.7z`, `.tar` or `.ace`, and
+is converted like its `.cbr`, `.cbz`, `.cb7`, `.cbt` or `.cba` equivalent. Those extensions may hold
+anything, so each archive's listing is read first, without unpacking it: it is a
+comic when it holds at least 5 images and at least 80% of its files are images.
+A zip of photographs passes that too, so keep those out of the input folder.
+
+Every one that is not taken is named with the reason. Besides archives of
+something else, that is one volume of a split archive (`.part1.rar`, or a `.rar`
+with an `.r00` beside it), a password-protected zip, and an archive that could
+not be listed, which is what a `.rar` without `unrar` installed, or a `.7z`
+without 7-Zip, comes to.
+
+A plain archive keeps its name in the input.
+
+## ACE comics (`.cba`)
+
+A `.cba` is an ACE archive and needs `unace`: install `unace-nonfree`, since the
+package called `unace` opens only ACE 1.0. `unace` writes wherever an archive
+tells it to, so the names inside are checked before it is started, and an
+archive that is password-protected, split or damaged is not unpacked.
 
 ## Keeping everything (`-k`)
 

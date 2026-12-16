@@ -2,7 +2,7 @@
 they arrived in, and packed into a .cbz again once they are converted.
 
 Unpacking is more than running the unpacker. A comic container is a zip, a
-rar or a 7z under another name and is told apart by its contents; a book
+rar, a 7z, a tar or an ace under another name and is told apart by its contents; a book
 asking to write outside its own folder is refused before anything is
 unpacked; the archive's sub-folders are flattened without one page
 overwriting another; whatever is not a page is pruned; and a page the book
@@ -18,6 +18,7 @@ its pages are converted - is `medialib/cli/convert_comics.py`.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -47,18 +48,72 @@ if TYPE_CHECKING:
 SAME_PICTURE_RMSE = 0.03
 
 # Which archive each comic container really is, for the member check below.
-_COMIC_CONTAINERS = {"cbz": "zip", "cbr": "rar", "cb7": "7z"}
+_COMIC_CONTAINERS = enums.COMIC_ARCHIVE_EQUIVALENTS
 _COMIC_EXTENSION_OF = {kind: ext for ext, kind in _COMIC_CONTAINERS.items()}
+
+# What a plain archive has to hold to be taken as a comic: this many
+# images, and this percentage of its files being images. The rest is room for
+# the text file, the ComicInfo.xml and the thumbnail database that travel with
+# the pages; a program or a web page with pictures in it falls well below.
+MIN_PLAIN_ARCHIVE_PAGES = 5
+PLAIN_ARCHIVE_PAGE_PERCENT = 80
 
 
 def comic_container(path: str) -> str:
     """The archive a comic container is - by its first bytes, and by its
     extension only when those match no archive - or ``""`` for one that is not
-    a comic container at all (a PDF)."""
+    a comic container at all (a PDF). A plain archive's extension counts as the
+    comic one it is equivalent to."""
     ext = path.rsplit(".", 1)[-1].lower()
-    if ext not in _COMIC_CONTAINERS:
+    named = ext if ext in _COMIC_EXTENSION_OF else _COMIC_CONTAINERS.get(ext)
+    if not named:
         return ""
-    return archives.archive_type_by_content(path) or _COMIC_CONTAINERS[ext]
+    return archives.archive_type_by_content(path) or named
+
+
+def plain_archive_verdict(path: str) -> tuple[bool, str]:
+    """``(comic, why)`` for a plain .zip, .rar, .7z or .tar: whether its listing is
+    a comic book's, and the figures that say so. Nothing is unpacked."""
+    if _is_split(path):
+        return False, "one volume of a split archive"
+    container = comic_container(path)
+    members = archives.member_names(path, container)
+    if members is None:
+        return False, "its contents could not be listed"
+    if _is_protected_zip(path):
+        return False, "it is password-protected"
+    files = [name.replace("\\", "/") for name, kind in members
+             if kind == "file"]
+    # What a Mac adds beside every file is no page, and no evidence against one.
+    files = [name for name in files
+             if "__MACOSX" not in name.split("/")
+             and not name.endswith("/")
+             and not name.rsplit("/", 1)[-1].startswith("._")]
+    pages = sum(enums.lower_extension_of(name) in enums.IMAGE_EXTENSIONS
+                for name in files)
+    comic = (pages >= MIN_PLAIN_ARCHIVE_PAGES
+             and pages * 100 >= PLAIN_ARCHIVE_PAGE_PERCENT * len(files))
+    return comic, "%d of %d file(s) are images" % (pages, len(files))
+
+
+def _is_protected_zip(path: str) -> bool:
+    """Whether a zip's members need a password, which unzip would stop the run
+    to ask the terminal for."""
+    try:
+        with zipfile.ZipFile(path) as book:
+            return any(member.flag_bits & 1 for member in book.infolist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def _is_split(path: str) -> bool:
+    """Whether the archive is one volume of several, by the names volumes are
+    given. Each is read into RAM alone, where the unpacker finds no other, and
+    every volume would be taken for a book of its own."""
+    stem = os.path.splitext(path)[0]
+    return (re.search(r"\.part\d+$", stem, re.IGNORECASE) is not None
+            or any(os.path.exists(stem + volume)
+                   for volume in (".r00", ".R00", ".z01", ".Z01")))
 
 
 def extract(archive: str, destination: str, max_res: int, source: str = "",
@@ -84,10 +139,11 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
     lowered = archive.lower()
     unpacked = None
 
-    # A comic container is a zip, a rar or a 7z under another name, and is held
-    # to the same rule: a book asking to write outside its own folder is read
-    # before an unpacker starts, and not unpacked at all. Which of the three it
-    # is comes from its contents, not its name. A refused book gets no folder,
+    # A comic container is a zip, a rar, a 7z, a tar or an ace under another
+    # name, and is held to the same rule: a book asking to write outside its own folder is
+    # read before an unpacker starts, and not unpacked at all - a tar by the
+    # filter it is unpacked through. Which of them it is comes from its
+    # contents, not its name. A refused book gets no folder,
     # which is what stops it here rather than at an empty conversion.
     container = comic_container(archive)
     if container:
@@ -105,9 +161,10 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
         # two chapters' same-named pages meet in one place and unrar stops to
         # ask whether to overwrite - with nobody to answer, it aborts the book.
         # -o+ only ever meets a name the archive itself holds twice. The
-        # trailing slash makes unrar read the destination as a folder.
+        # trailing slash makes unrar read the destination as a folder, and -p-
+        # fails a protected archive instead of asking for its password.
         unpacked = toolcapture.run(
-            ["unrar", "x", "-o+", "--", archive, destination + "/"],
+            ["unrar", "x", "-o+", "-p-", "--", archive, destination + "/"],
             report=False)
     elif container == "zip":
         if not _unzip_in_threads(archive, destination, threads):
@@ -129,6 +186,14 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
         unpacked = toolcapture.run(
             [seven, "x", "-y", "-o" + destination, "--", archive],
             report=False)
+    elif container == "ace":
+        # Run from inside the destination rather than told of it: unace 1
+        # takes no folder to unpack into.
+        unpacked = toolcapture.run(
+            ["unace", "x", "-y", os.path.abspath(archive)],
+            cwd=destination, report=False)
+    elif container == "tar":
+        unpacked = _untar(archive, destination)
     elif lowered.endswith(".pdf"):
         comicpdf.render_comic_pdf_pages(archive, destination, str(max_res))
 
@@ -150,6 +215,17 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
                 "another format: %s" % (os.path.basename(archive),
                                         len(dropped), ", ".join(dropped)))
     return unpacked
+
+
+def _untar(archive: str, destination: str) -> toolcapture.ToolRun:
+    """A .cbt unpacked by tarfile, its outcome told as a tool's run would be,
+    so a damaged one is reported like any other book."""
+    failure = archives.extract_tar(archive, destination)
+    output = toolcapture.ToolOutput()
+    if failure:
+        output.feed("%s\n" % failure)
+    return toolcapture.finished(["tar", "-x", "-f", archive],
+                                2 if failure else 0, output)
 
 
 def _unzip_in_threads(archive: str, destination: str, threads: int) -> bool:

@@ -134,7 +134,7 @@ STOP_WORDS = frozenset([
     "will", "just", "but", "also", "s", "t", "d", "ll", "re", "ve", "m",
     "o", "mp3", "mp4", "mkv", "avi", "flac", "wav", "m4a", "mov", "webm",
     "opus", "jpg", "jpeg", "png", "gif", "txt", "pdf", "epub", "cbz",
-    "cbr", "cb7", "avif", "webp", "srt", "ass", "vtt",
+    "cbr", "cb7", "cbt", "cba", "avif", "webp", "srt", "ass", "vtt",
 ])
 
 

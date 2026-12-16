@@ -14,6 +14,11 @@ Options:
                     AVIF chroma: 420 or 444. 444 keeps colour at full resolution,
                     420 at a quarter of it; 444 gives sharper coloured lines and
                     larger files. Default 420. AVIF only.
+    -g, --grayscale <mode>
+                    monochrome encoding: auto, off or always. auto encodes greyscale images
+                    as monochrome while keeping colour ones in colour; always
+                    forces monochrome; off leaves colour planes on every image.
+                    Default auto.
     -j, --jobs <jobs>
                     Caps the number of encoders.
                     Default: what the cores allow, or what the RAM holds of

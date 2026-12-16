@@ -160,6 +160,9 @@ class _Counters:
     def __init__(self):
         self.bumped: list[str] = []
 
+    def note(self, line, failed=False):
+        pass
+
     def bump(self, name, *_args):
         self.bumped.append(name)
 

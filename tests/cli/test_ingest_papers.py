@@ -361,6 +361,26 @@ class TestAScan:
         asked = self.models(monkeypatch)
         assert world.ingest(Catalogue(PREPRINT)).added and not asked
 
+    def test_each_step_counts_only_the_pdfs_it_takes(self, world, monkeypatch):
+        """The scan alone is read with OCR and shown to the model; without
+        text it is not one to search the web for."""
+        world.put("b.pdf", world.holds(b"v2", version=2))
+        self.models(monkeypatch)
+        counted = []
+        counting = ingest_papers.Run._counting
+
+        def noted(label, total):
+            counted.append((label, total))
+            return counting(label, total)
+        monkeypatch.setattr(ingest_papers.Run, "_counting",
+                            staticmethod(noted))
+        world.ingest(Catalogue(PREPRINT))
+        steps = dict(counted)
+        assert steps["Looking up papers"] == 2
+        assert steps["Reading scans"] == 1
+        assert steps["Showing pages to the model"] == 1
+        assert "Searching the web for papers" not in steps
+
     def test_without_ai_the_rest_is_listed(self, world):
         assert "OCR found no text" in world.ingest(Catalogue()).unknown[0]
 
