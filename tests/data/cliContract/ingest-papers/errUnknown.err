@@ -1,4 +1,4 @@
-unknown option "-Z"
+Unknown option: --no-such-option
 
 Usage:
     ingest-papers [options] <input>...
