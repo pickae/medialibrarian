@@ -20,6 +20,9 @@ from the command's `-h`; read it before choosing options.
 - `generate-chapters` writes into the media files only when asked to; ask the
   user before that option
   (docs/commands/generate-chapters.md#into-the-files-themselves--w).
+- `transcribe-audio -d` is not done while its output holds
+  `*.speakers-unnamed.*` files: run the same command again, which finishes them
+  (docs/commands/transcribe-audio.md#transcripts-waiting-for-names).
 - `find-covers` leaves the input alone. Show the user what it found before
   anything is moved back (docs/commands/find-covers.md#what-is-written).
   Under `-j`, the unfit cover images it lists are still in the input: show

@@ -47,6 +47,7 @@ __all__ = [
     "relabel_file",
     "voices",
     "name_speakers",
+    "models_asked",
 ]
 
 # Whether the model is asked at all: on unless set to off.
@@ -266,6 +267,14 @@ def _ask(system: str, request: str, *,
         if tally.requests:
             log("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
     return "", ""
+
+
+def models_asked() -> list[llmclient.Llm]:
+    """The models this run may ask who the speakers are, best first: none
+    without -A, or with the :data:`SWITCH_VARIABLE` setting off."""
+    if not settings.switched_on(SWITCH_VARIABLE):
+        return []
+    return llmroster.optional(llmroster.SPEAKER_NAMES)[0]
 
 
 def voices(path: str, about: str, *,

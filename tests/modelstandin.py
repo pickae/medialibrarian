@@ -25,7 +25,9 @@ __all__ = ["MODEL", "Switcher", "card_tools"]
 
 MODEL = "vision-35b"
 
-_ANSWER = '{"SPEAKER_00": "Jane Doe", "SPEAKER_01": "John Roe"}'
+_ANSWER = json.dumps({"speakers": [
+    {"label": "SPEAKER_00", "name": "Jane Doe", "confidence": "high"},
+    {"label": "SPEAKER_01", "name": "John Roe", "confidence": "high"}]})
 
 
 class Switcher:
@@ -42,6 +44,8 @@ class Switcher:
         # How long a load takes; /health names no model meanwhile, and an
         # unload is answered after it.
         self.load_seconds = 0.0
+        # Called with each request before it is answered.
+        self.on_request = lambda: None
         self._switching = threading.Lock()
         self.current = holds
         outer = self
@@ -72,6 +76,7 @@ class Switcher:
                             outer.loads += 1
                             time.sleep(outer.load_seconds)
                         outer.current = asked["model"]
+                    outer.on_request()
                     self._say({"choices": [{"message": {"content": _ANSWER},
                                             "finish_reason": "stop"}]})
                     return

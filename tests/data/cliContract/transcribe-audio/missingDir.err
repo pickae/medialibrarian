@@ -16,7 +16,8 @@ transcript embedded: as timed lyrics in Opus and FLAC, as a subtitle track in
 With -d every line starts with who says it: the speakers are told apart, and
 under -A a model names them from their introductions and what it can find out
 about the recording - a voice it cannot name is "Speaker N". -d needs the
-huggingFaceToken setting.
+huggingFaceToken setting. A transcript still waiting for its names is called
+<name>.speakers-unnamed.<format>; the next run finishes one a stopped run left.
 
 The whisper model is picked for this host automatically (the GPU when whisper can
 really run on it, otherwise the CPU), and so is how wide it runs, so there is
