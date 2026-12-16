@@ -56,6 +56,18 @@ class TestReading:
         assert not library.items
         assert [one.key for one in library.loose] == ["PDFF2222"]
 
+    def test_nested_collections_are_loaded_with_their_paths(self, zotero, store):
+        ocean = zotero.add_collection("COLL1111", "Oceanography")
+        tides = zotero.add_collection("COLL2222", "Tides", parent=ocean)
+        item = zotero.add("AAAA2222", title="Slow Tides")
+        zotero.file_in(item, tides)
+        library = store.load()
+        assert library.collection_paths() == {
+            "COLL1111": "Oceanography",
+            "COLL2222": "Oceanography / Tides",
+        }
+        assert library.items[0].collections == ["COLL2222"]
+
 
 class TestRefusing:
     def test_a_version_it_does_not_know(self, tmp_path):

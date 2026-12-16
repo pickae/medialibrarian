@@ -22,7 +22,10 @@ With no options, a run:
 
 - **recognises each PDF** and looks its record up ([below](#how-a-pdf-is-recognised))
 - **adds** each paper the library does not have, under the published version's
-  record where its preprint has since come out; the arXiv number stays in Extra
+  record where its preprint has since come out; the arXiv number stays in Extra.
+  With `-A`, where the library already has collections, a language model
+  (`paper-collection`) also files each new paper into the collection(s) it
+  naturally fits into, from the folder structure and what is already in them
 - **replaces a PDF the library has** only with a [better one](#which-pdf-is-better)
 - leaves out what does not read like a paper - an invoice, a letter - without
   looking it up (`-a` takes every PDF for one)
@@ -100,7 +103,7 @@ given.
 | `identify` | gives a PDF that stands without a record its record and name, or puts it under the item it belongs to |
 | `metadata` | fills in what an item lacks - abstract, DOI, date, journal; a field that says something is never changed |
 | `published` | gives a preprint that has come out since the published record |
-| `dates` | puts every date in the one format |
+| `dates` | puts every date in the one format, then fills in missing dates, and after those fills in missing months and days on partial dates (from the catalogues, or directly via a web-searching model under `-A`) |
 | `duplicates` | merges the items of one paper into the fullest, with their collections, tags and notes, and trashes all but the best of their PDFs |
 | `names` | names every PDF after its record; an item with several PDFs is left alone |
 
@@ -139,7 +142,7 @@ time Zotero syncs.
 | `paperLookup` | `off`: nothing is looked up online |
 | `paperContactEmail` | an address sent with the lookups; unset, none is sent |
 | `openAlexApiKey`, `semanticScholarApiKey` | free keys: more lookups a day, and one catalogue more |
-| `paperReadLlm`, `paperIdentifyLlm` | `off`: `-A` shows no page to a vision model, or asks none to search the web |
+| `paperReadLlm`, `paperIdentifyLlm`, `paperCollectionLlm`, `paperDateLlm` | `off`: `-A` skips showing pages to a vision model, searching the web to identify a PDF, filing new papers into existing collections, or searching the web for missing/partial dates |
 
 ---
 

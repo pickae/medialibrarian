@@ -30,8 +30,8 @@ from medialib.lib import papers, settings
 from medialib.lib.papers import Creator, Paper
 
 __all__ = ["DATA_DIR_VARIABLE", "REPLACES", "URL_VARIABLE", "Attachment",
-           "Item", "Library", "Store", "ZoteroError", "connect", "data_dir",
-           "item_fields", "new_key"]
+           "Collection", "Item", "Library", "Store", "ZoteroError", "connect",
+           "data_dir", "item_fields", "new_key"]
 
 URL_VARIABLE = "zoteroUrl"
 DATA_DIR_VARIABLE = "zoteroDataDir"
@@ -46,6 +46,14 @@ _KEY_LETTERS = "23456789ABCDEFGHIJKLMNPQRSTUVWXYZ"
 
 class ZoteroError(Exception):
     """The library cannot be read or changed, and why."""
+
+
+@dataclass(frozen=True)
+class Collection:
+    """A folder in a Zotero library. ``parent`` is "" for one at the top."""
+    key: str
+    name: str
+    parent: str = ""
 
 
 @dataclass
@@ -141,15 +149,38 @@ class Library:
     """The items of a library, found by what a paper is known by."""
 
     def __init__(self, items: Iterable[Item],
-                 loose: Iterable[Attachment] = ()) -> None:
+                 loose: Iterable[Attachment] = (),
+                 collections: Iterable[Collection] = ()) -> None:
         self.items = list(items)
         # Files that stand in the library without an item over them.
         self.loose = list(loose)
+        self.collections = list(collections)
         self._doi: dict[str, Item] = {}
         self._arxiv: dict[str, Item] = {}
         self._title: dict[str, list[Item]] = {}
         for item in self.items:
             self.index(item)
+
+    def collection_paths(self) -> dict[str, str]:
+        """Each collection's full path from the top of the library, keyed by
+        its Zotero key."""
+        by_key = {one.key: one for one in self.collections}
+        paths: dict[str, str] = {}
+        for key in by_key:
+            parts: list[str] = []
+            seen: set[str] = set()
+            current = key
+            while current and current in by_key and current not in seen:
+                seen.add(current)
+                folder = by_key[current]
+                parts.append(folder.name)
+                current = folder.parent
+            paths[key] = " / ".join(reversed(parts))
+        return paths
+
+    def collection_path(self, key: str) -> str:
+        """One collection's full path, or "" if it is not in the library."""
+        return self.collection_paths().get(key, "")
 
     def index(self, item: Item) -> None:
         if item.doi:

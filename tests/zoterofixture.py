@@ -148,3 +148,17 @@ class Zotero:
     def trashed(self) -> set[str]:
         return {row[0] for row in self.ask(
             "SELECT key FROM deletedItems JOIN items USING (itemID)")}
+
+    def add_collection(self, key: str, name: str,
+                       parent: int | None = None) -> int:
+        with self.open() as db:
+            return int(db.execute(
+                "INSERT INTO collections (collectionName, parentCollectionID, "
+                "libraryID, key) VALUES (?, ?, 1, ?)",
+                (name, parent, key)).lastrowid or 0)
+
+    def file_in(self, item_id: int, collection_id: int) -> None:
+        with self.open() as db:
+            db.execute("INSERT OR IGNORE INTO collectionItems "
+                       "(collectionID, itemID) VALUES (?, ?)",
+                       (collection_id, item_id))

@@ -386,6 +386,162 @@ class TestAScan:
         assert not world.items()
 
 
+class TestFolderMatching:
+    """Under -A, new papers are filed into existing Zotero folders they
+    naturally fit into."""
+
+    @staticmethod
+    def _seed_folders(world):
+        ocean = world.zotero.add_collection("COLL1111", "Oceanography")
+        tides = world.zotero.add_collection("COLL2222", "Tides", parent=ocean)
+        ml = world.zotero.add_collection("COLL3333", "Machine Learning")
+        existing = world.zotero.add("EXST1111", title="Tidal Waves in Estuaries",
+                                    date="2019", creators=[VOSS])
+        world.zotero.file_in(existing, tides)
+        return ocean, tides, ml
+
+    @staticmethod
+    def _enable_ai(monkeypatch, chosen):
+        class Model:
+            def lanes(self):
+                return 2
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setenv(ingest_papers.aipaper.COLLECTION_SWITCH_VARIABLE,
+                           "on")
+        monkeypatch.setattr(ingest_papers.llmroster, "optional",
+                            lambda _task: ([Model()], ""))
+        asked = []
+
+        def fake_choose(paper, library, **_kw):
+            asked.append((paper.title, library.collection_paths()))
+            return list(chosen)
+
+        monkeypatch.setattr(ingest_papers.aipaper, "choose_collections",
+                            fake_choose)
+        return asked
+
+    def test_new_paper_is_filed_into_matching_folder_with_ai(
+            self, world, monkeypatch):
+        self._seed_folders(world)
+        asked = self._enable_ai(monkeypatch, ["COLL2222"])
+        world.put("2101.pdf", world.holds(b"v2", version=2))
+        report = world.ingest(Catalogue(PREPRINT))
+        added = [item for item in world.items() if item.title == TITLE]
+        assert len(added) == 1
+        assert added[0].collections == ["COLL2222"]
+        assert "[Oceanography / Tides]" in report.added[0]
+        assert len(asked) == 1
+
+    def test_without_ai_no_folder_model_is_asked(self, world, monkeypatch):
+        self._seed_folders(world)
+        asked = self._enable_ai(monkeypatch, ["COLL2222"])
+        monkeypatch.delenv(runcontext.AI_VARIABLE, raising=False)
+        world.put("2101.pdf", world.holds(b"v2", version=2))
+        report = world.ingest(Catalogue(PREPRINT))
+        added = [item for item in world.items() if item.title == TITLE]
+        assert added[0].collections == []
+        assert "[Oceanography / Tides]" not in report.added[0]
+        assert not asked
+
+    def test_without_folders_no_folder_model_is_asked(self, world, monkeypatch):
+        asked = self._enable_ai(monkeypatch, ["COLL2222"])
+        world.put("2101.pdf", world.holds(b"v2", version=2))
+        world.ingest(Catalogue(PREPRINT))
+        assert not asked
+
+    def test_existing_paper_does_not_ask_for_folders(self, world, monkeypatch):
+        self._seed_folders(world)
+        _item_with_pdf(world, world.holds(b"v1", version=1))
+        asked = self._enable_ai(monkeypatch, ["COLL2222"])
+        world.put("a.pdf", world.holds(b"v2", version=2))
+        world.ingest(Catalogue(PREPRINT))
+        assert not asked
+
+    def test_preview_shows_matched_folder_without_writing(
+            self, world, monkeypatch):
+        self._seed_folders(world)
+        self._enable_ai(monkeypatch, ["COLL2222"])
+        world.put("2101.pdf", world.holds(b"v2", version=2))
+        before = world.zotero.path.read_bytes()
+        report = world.ingest(Catalogue(PREPRINT), writing=False)
+        assert "[Oceanography / Tides]" in report.added[0]
+        assert world.zotero.path.read_bytes() == before
+
+    def test_explicit_collection_and_ai_folder_both_apply(
+            self, world, monkeypatch):
+        self._seed_folders(world)
+        self._enable_ai(monkeypatch, ["COLL2222"])
+        world.put("2101.pdf", world.holds(b"v2", version=2))
+        world.ingest(Catalogue(PREPRINT), collection="Inbox")
+        added = [item for item in world.items() if item.title == TITLE][0]
+        names = {world.zotero.ask(
+            "SELECT collectionName FROM collections WHERE key = ?", k)[0][0]
+            for k in added.collections}
+        assert names == {"Inbox", "Tides"}
+
+
+class TestDateCompletionPhase:
+    """`-O dates` reformats dates, then fills missing dates, then fills
+    missing months and days on partial dates - via catalogues, or directly via
+    AI web search under -A."""
+
+    def test_catalogue_fills_missing_then_partial_dates(self, world):
+        world.zotero.add("AAAA2222", title=TITLE, creators=[VOSS],
+                         DOI="10.1234/tide")
+        world.zotero.add("BBBB2222", title="Tidal Resonance", date="2021",
+                         creators=[VOSS], DOI="10.1234/res")
+        world.zotero.add("CCCC2222", title="Coastal Drift", date="2022-03",
+                         creators=[VOSS], DOI="10.1234/drift")
+        world.zotero.add("DDDD2222", title="Wrong Year", date="2019",
+                         creators=[VOSS], DOI="10.1234/wrong")
+        catalogue = Catalogue(
+            Paper(TITLE, [Creator("Ilse", "Voss")], "2022-03-14",
+                  "journalArticle", doi="10.1234/tide"),
+            Paper("Tidal Resonance", [Creator("Ilse", "Voss")], "2021-07-05",
+                  "journalArticle", doi="10.1234/res"),
+            Paper("Coastal Drift", [Creator("Ilse", "Voss")], "2022-03-20",
+                  "journalArticle", doi="10.1234/drift"),
+            Paper("Wrong Year", [Creator("Ilse", "Voss")], "2020-05-01",
+                  "journalArticle", doi="10.1234/wrong"),
+        )
+        world.phase("dates", catalogue)
+        dates = {item.key: item.date for item in world.items()}
+        assert dates == {
+            "AAAA2222": "2022-03-14",
+            "BBBB2222": "2021-07-05",
+            "CCCC2222": "2022-03-20",
+            "DDDD2222": "2019",
+        }
+        assert catalogue.asked == 4
+
+    def test_with_ai_goes_directly_to_ai_search_missing_before_partial(
+            self, world, monkeypatch):
+        world.zotero.add("AAAA2222", title="Partial One", date="2021",
+                         creators=[VOSS])
+        world.zotero.add("BBBB2222", title="Missing One", creators=[VOSS])
+
+        class Model:
+            def lanes(self):
+                return 1
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setenv(ingest_papers.aipaper.DATE_SWITCH_VARIABLE, "on")
+        monkeypatch.setattr(ingest_papers.llmroster, "optional",
+                            lambda _task: ([Model()], ""))
+        order = []
+
+        def fake_find_date(item, *, current="", **_kw):
+            order.append((item.title, current))
+            return "2020-04-12" if not current else "2021-09-08"
+
+        monkeypatch.setattr(ingest_papers.aipaper, "find_date", fake_find_date)
+        catalogue = Catalogue(PUBLISHED)
+        world.phase("dates", catalogue)
+        assert catalogue.asked == 0
+        assert order == [("Missing One", ""), ("Partial One", "2021")]
+        dates = {item.key: item.date for item in world.items()}
+        assert dates == {"AAAA2222": "2021-09-08", "BBBB2222": "2020-04-12"}
+
+
 def test_hidden_files_and_folders_are_not_input(tmp_path):
     (tmp_path / ".hidden").mkdir()
     for name in ("b.PDF", "a.pdf", ".c.pdf", ".hidden/d.pdf", "e.txt"):

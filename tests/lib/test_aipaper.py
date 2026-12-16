@@ -8,8 +8,9 @@ import json
 import pytest
 
 from medialib.lib import aipaper, llmclient
-from medialib.lib.papers import Creator
+from medialib.lib.papers import Creator, Paper
 from medialib.lib.papersources import Kept
+from medialib.lib.zotero import Collection, Item, Library
 
 pytestmark = pytest.mark.fs
 
@@ -161,3 +162,125 @@ class TestReadingAPage:
         assert not hosted.asked
         assert self.read(monkeypatch, hosted, _Model(json.dumps(self.SEEN)),
                          private=True)
+
+
+class TestChoosingCollections:
+    @staticmethod
+    def _library():
+        return Library(
+            items=[
+                Item("I1", "journalArticle",
+                     {"title": "Tidal Resonance in Basins", "date": "2019",
+                      "publicationTitle": "Coastal Engineering"},
+                     collections=["C2"], tags=[("tides", 0)]),
+                Item("I2", "journalArticle",
+                     {"title": "Deep Attention Models", "date": "2023"},
+                     collections=["C3"]),
+            ],
+            collections=[
+                Collection("C1", "Oceanography"),
+                Collection("C2", "Tides", parent="C1"),
+                Collection("C3", "Machine Learning"),
+            ],
+        )
+
+    PAPER = Paper("Slow Tides", [Creator("Ilse", "Voss")], "2021-07",
+                  "journalArticle", abstract="We model ocean tides.")
+
+    def test_listing_shows_hierarchy_and_contents(self):
+        folders, text = aipaper.folder_listing(self._library())
+        assert [path for _k, path in folders] == [
+            "Machine Learning", "Oceanography", "Oceanography / Tides"]
+        assert "Deep Attention Models (2023)" in text
+        assert "Tidal Resonance in Basins (2019) - Coastal Engineering [tides]" in text
+        assert "(empty)" in text
+
+    def test_parse_collections_validates_indices_paths_and_confidence(self):
+        folders = [("C3", "Machine Learning"), ("C1", "Oceanography"),
+                   ("C2", "Oceanography / Tides")]
+        assert aipaper.parse_collections(
+            '{"folders": [3, 1, 3, 99, true], "confidence": "high"}',
+            folders) == ["C2", "C3"]
+        assert aipaper.parse_collections(
+            '{"folders": ["Oceanography / Tides"], "confidence": "high"}',
+            folders) == ["C2"]
+        assert aipaper.parse_collections(
+            '{"folders": [3], "confidence": "medium"}', folders) == []
+        assert aipaper.parse_collections(
+            '{"folders": [], "confidence": "high"}', folders) == []
+        assert aipaper.parse_collections("not json", folders) is None
+
+    def test_choose_collections_asks_and_caches(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
+        model = _Model('{"folders": [3], "confidence": "high"}')
+        kept = Kept(str(tmp_path))
+        lib = self._library()
+        first = aipaper.choose_collections(
+            self.PAPER, lib, models=[model], kept=kept, log=lambda _l: None)
+        second = aipaper.choose_collections(
+            self.PAPER, lib, models=[model], kept=kept, log=lambda _l: None)
+        assert first == ["C2"] and second == ["C2"] and len(model.asked) == 1
+        assert "Oceanography / Tides" in model.asked[0]
+        assert "Tidal Resonance in Basins" in model.asked[0]
+
+    def test_choose_collections_skips_when_off_or_no_folders(self, monkeypatch):
+        model = _Model('{"folders": [1], "confidence": "high"}')
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "off")
+        assert aipaper.choose_collections(
+            self.PAPER, self._library(), models=[model]) == []
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
+        assert aipaper.choose_collections(
+            self.PAPER, Library([]), models=[model]) == []
+        assert not model.asked
+
+
+class TestFindingDate:
+    ITEM = Item("I1", "journalArticle",
+                {"title": "Slow Tides", "date": "2021",
+                 "publicationTitle": "Journal of Tides",
+                 "DOI": "10.1234/tide"},
+                creators=[Creator("Ilse", "Voss")])
+
+    @pytest.mark.parametrize("current,candidate,expected", [
+        ("", "2021", "2021"),
+        ("", "2021-07-05", "2021-07-05"),
+        ("2021", "2021-07", "2021-07"),
+        ("2021", "2021-07-05", "2021-07-05"),
+        ("2021-07", "2021-07-05", "2021-07-05"),
+        ("2021", "2021", ""),
+        ("2021", "2022-03-01", ""),
+        ("2021-07", "2021-08-05", ""),
+        ("2021-07-05", "2021-07", ""),
+    ])
+    def test_fuller_date(self, current, candidate, expected):
+        assert aipaper.fuller_date(current, candidate) == expected
+
+    def test_find_date_asks_and_caches(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(aipaper.DATE_SWITCH_VARIABLE, "on")
+        model = _Model('{"date": "2021-07-05", "confidence": "high"}')
+        kept = Kept(str(tmp_path))
+        first = aipaper.find_date(self.ITEM, current="2021",
+                                  searchers=[model], kept=kept,
+                                  log=lambda _l: None)
+        second = aipaper.find_date(self.ITEM, current="2021",
+                                   searchers=[model], kept=kept,
+                                   log=lambda _l: None)
+        assert first == "2021-07-05" and second == "2021-07-05"
+        assert len(model.asked) == 1
+        assert "Current partial date: 2021" in model.asked[0]
+
+    def test_find_date_rejects_unsure_or_contradicting(self, monkeypatch):
+        monkeypatch.setenv(aipaper.DATE_SWITCH_VARIABLE, "on")
+        unsure = _Model('{"date": "2021-07-05", "confidence": "unsure"}')
+        wrong_year = _Model('{"date": "2022-07-05", "confidence": "high"}')
+        assert aipaper.find_date(self.ITEM, current="2021",
+                                 searchers=[unsure], log=lambda _l: None) == ""
+        assert aipaper.find_date(self.ITEM, current="2021",
+                                 searchers=[wrong_year],
+                                 log=lambda _l: None) == ""
+
+    def test_find_date_respects_setting(self, monkeypatch):
+        monkeypatch.setenv(aipaper.DATE_SWITCH_VARIABLE, "off")
+        model = _Model('{"date": "2021-07-05", "confidence": "high"}')
+        assert aipaper.find_date(self.ITEM, searchers=[model]) == ""
+        assert not model.asked

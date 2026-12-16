@@ -28,6 +28,7 @@ from medialib.lib.zotero import (
     REPLACES,
     URL_VARIABLE,
     Attachment,
+    Collection,
     Item,
     Library,
     ZoteroError,
@@ -278,7 +279,18 @@ class Api:
                 items[parent].attachments.append(attachment)
             elif not parent:
                 loose.append(attachment)
-        return Library(items.values(), loose)
+        listed_collections = self._json(_LIBRARY + "/collections")
+        collections = []
+        if isinstance(listed_collections, list):
+            for one in listed_collections:
+                data = one.get("data") or {}
+                key, name = data.get("key") or "", data.get("name") or ""
+                if not key or not name:
+                    continue
+                parent = data.get("parentCollection")
+                collections.append(Collection(
+                    key, name, parent if isinstance(parent, str) else ""))
+        return Library(items.values(), loose, collections)
 
     # --- changing
 

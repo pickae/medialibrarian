@@ -113,6 +113,7 @@ class Found:
     facts: Facts
     paper: Paper | None = None
     why: str = ""
+    collections: tuple[str, ...] = ()
 
 
 @dataclass
@@ -393,8 +394,41 @@ class Run:
                 why = "another file here is better"
             self.report.unused.append("%s: %s (%s)" % (
                 name(loser.facts.path), why, found.paper.title))
+        self.choose_folders(list(best.values()))
         for found in best.values():
             self._place(found, name(found.facts.path))
+
+    def choose_folders(self, found: Sequence[Found]) -> None:
+        """Under -A, where the library has folders, ask a model which of them
+        each new paper naturally fits into."""
+        if (not runcontext.get(runcontext.AI_VARIABLE)
+                or not self.library.collections
+                or not settings.switched_on(
+                    aipaper.COLLECTION_SWITCH_VARIABLE)):
+            return
+        new_ones = [one for one in found
+                    if one.paper is not None
+                    and self.library.find(one.paper) is None]
+        if not new_ones:
+            return
+        models, why = llmroster.optional(llmroster.PAPER_COLLECTION)
+        if not models:
+            runlog.detail("  %s: %s" % (llmroster.PAPER_COLLECTION.name, why))
+            return
+        listing = aipaper.folder_listing(self.library)
+        kept = self.sources.kept if self.sources is not None else None
+
+        def pick(one: Found) -> tuple[str, ...]:
+            assert one.paper is not None
+            with llmclient.time_limit(llmroster.item_seconds() * 2):
+                return tuple(aipaper.choose_collections(
+                    one.paper, self.library, excerpt=one.facts.text,
+                    listing=listing, models=models, kept=kept))
+
+        chosen = llmclient.at_once(new_ones, pick, models[0].lanes())
+        safety.exit_if_aborted()
+        for one, keys in zip(new_ones, chosen, strict=True):
+            one.collections = keys
 
     @staticmethod
     def _as_item(key: str, paper: Paper) -> Item:
@@ -469,12 +503,17 @@ class Run:
             item = self.store.create(
                 paper.item_type, {**zotero.item_fields(paper),
                                   "accessDate": _today()},
-                paper.creators, self.collection)
+                paper.creators, self.collection, found.collections)
             made.append(item)
             self.store.attach(item, found.facts.path, target)
 
-        if self.change("%s -> %s" % (name, target), add):
-            self.report.added.append("%s -> %s" % (name, target))
+        folders = [self.library.collection_path(key)
+                   for key in found.collections]
+        where = " [%s]" % ", ".join(p for p in folders if p) if any(
+            folders) else ""
+        line = "%s -> %s%s" % (name, target, where)
+        if self.change(line, add):
+            self.report.added.append(line)
             if made:
                 self.library.items.append(made[0])
                 self.library.index(made[0])
@@ -517,7 +556,8 @@ class Run:
                                      if self.writing else "change(s) to make"))
 
     def dates(self) -> int:
-        """Every date in the one format."""
+        """Every date in the one format, then missing dates filled in, and
+        after those missing months and days on partial dates."""
         count = 0
         for item in self.library.items:
             date = papers.iso_date(item.date)
@@ -530,6 +570,60 @@ class Run:
             count += self.change(
                 '"%s": %s -> %s' % (item.title, item.date, date),
                 partial(self.store.update, item, {"date": date}))
+        eligible = [item for item in self.library.items
+                    if item.item_type in _LOOKED_UP and item.title]
+        missing = [(item, "") for item in eligible if not item.date]
+        partial_ = [(item, iso) for item in eligible
+                    if item.date and (iso := papers.iso_date(item.date))
+                    and len(iso) < 10]
+        if missing:
+            runlog.log("%d item(s) lack a date" % len(missing))
+            count += self._fill_dates(missing)
+        if partial_:
+            runlog.log("%d item(s) have a partial date" % len(partial_))
+            count += self._fill_dates(partial_)
+        return count
+
+    def _fill_dates(self, targets: list[tuple[Item, str]]) -> int:
+        """Look up missing or fuller dates for ``targets``. Under -A, goes
+        directly to a web-searching model; otherwise asks the catalogues."""
+        searchers: Sequence[llmclient.Llm] = ()
+        if (runcontext.get(runcontext.AI_VARIABLE)
+                and settings.switched_on(aipaper.DATE_SWITCH_VARIABLE)):
+            searchers, why = llmroster.optional(llmroster.PAPER_DATE)
+            if not searchers:
+                runlog.detail("  %s: %s" % (llmroster.PAPER_DATE.name, why))
+        if searchers:
+            kept = self.sources.kept if self.sources is not None else None
+
+            def ask_ai(target: tuple[Item, str]) -> str:
+                item, current = target
+                with llmclient.time_limit(llmroster.item_seconds() * 2):
+                    return aipaper.find_date(
+                        item, current=current, searchers=searchers, kept=kept)
+
+            found_dates = llmclient.at_once(targets, ask_ai,
+                                            searchers[0].lanes())
+            safety.exit_if_aborted()
+            pairs = list(zip(targets, found_dates, strict=True))
+        elif self.sources is not None:
+            looked = self._looked_up([item for item, _cur in targets],
+                                     self._record_of)
+            pairs = [
+                ((item, current),
+                 aipaper.fuller_date(current, paper.date) if paper else "")
+                for (_item, current), (item, paper)
+                in zip(targets, looked, strict=True)
+            ]
+        else:
+            return 0
+        count = 0
+        for (item, current), found in pairs:
+            if not found:
+                continue
+            count += self.change(
+                '"%s": %s -> %s' % (item.title, current or "(no date)", found),
+                partial(self.store.update, item, {"date": found}))
         return count
 
     def names(self) -> int:
@@ -867,7 +961,9 @@ def main(argv: list, program: str = "ingest-papers",
                   collection=result.values["collection"]
                   or settings.value(COLLECTION_VARIABLE))
         models = llmroster.run_models((llmroster.PAPER_READ,
-                                      llmroster.PAPER_IDENTIFY))
+                                      llmroster.PAPER_IDENTIFY,
+                                      llmroster.PAPER_COLLECTION,
+                                      llmroster.PAPER_DATE))
         with llmclient.held_for_run(models, os.path.join(scratch, "llmSlots"),
                                     runlog.log):
             if only:
