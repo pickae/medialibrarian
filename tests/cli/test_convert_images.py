@@ -1170,13 +1170,13 @@ class TestTheCpuTrimOfACardPage:
                                                   verdict, note):
         asked = []
 
-        def measure(source, fuzz):
-            asked.append((source, fuzz))
+        def measure(source, fuzz, width, height):
+            asked.append((source, fuzz, width, height))
             return box, _light()
         monkeypatch.setattr(ci, "box_and_corners", measure)
         entry = self._entry()
         argv, got, figures = ci.cpu_trim(entry)
-        assert got == verdict and asked == [("/in/page.jpg", "10%")]
+        assert got == verdict and asked == [("/in/page.jpg", "10%", _W, _H)]
         assert figures == note
         if verdict == "blank":
             assert argv is None

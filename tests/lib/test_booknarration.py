@@ -8,6 +8,7 @@ under, and the file-level decisions - which of several m4b is the one, which
 sitecustomize goes, which session directory is dropped.
 """
 
+import contextlib
 import os
 import shutil
 import signal
@@ -925,6 +926,25 @@ class TestNarrateBook:
         with open(os.path.join(outdir, "narration.log"),
                   encoding="ascii") as written:
             assert written.read() == "engine console output"
+
+    @pytest.mark.parametrize("device, turns", [
+        ("cuda", [("narration", 5 * 1024)]), ("cpu", [])])
+    def test_a_book_read_on_the_gpu_is_read_in_its_turn(
+            self, nb, monkeypatch, device, turns):
+        taken = []
+
+        @contextlib.contextmanager
+        def card_turn(job, need, log):
+            taken.append((job, need))
+            yield
+        monkeypatch.setattr(bn.modelserver, "card_turn", card_turn)
+        monkeypatch.setattr(bn, "narration_vram_per_book", lambda: "5")
+        self._env(nb, _checkout(nb), device=device)
+        outdir = str(nb.tmp_path / "out")
+        nb.rc("python", "0")
+        nb.write("python", [os.path.join(outdir, "B.m4b")])
+        bn.narrate_book(str(nb.tmp_path / "book.epub"), outdir)
+        assert taken == turns
 
     def test_the_book_is_resolved_to_an_absolute_path(self, nb, monkeypatch):
         checkout = _checkout(nb)

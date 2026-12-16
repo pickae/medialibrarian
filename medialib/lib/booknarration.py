@@ -18,6 +18,7 @@ with its built-in default, so a caller that never initialised anything still
 gets the answers the module would have given.
 """
 
+import contextlib
 import os
 import re
 import shutil
@@ -25,7 +26,7 @@ import signal
 import subprocess
 import sys
 
-from medialib.lib import runcontext, safety
+from medialib.lib import gpu, modelserver, runcontext, runlog, safety
 from medialib.lib.enums import shell_lower
 from medialib.lib.formatting import awk_gt, awk_number
 from medialib.lib.narrationenv import (
@@ -282,13 +283,18 @@ def narrate_book(book, out_dir, voice="", language=None, log_file=None,
 
     argv = [python, "app.py"] + args
     try:
-        if _config("narrationVerbose", "0") != "0":
-            # Verbose runs put the engine's output on the console - on stderr,
-            # not stdout - and keep it in the log as well.
-            status = _tee_run(argv, log_file, home, narration_env, prefix)
-        else:
-            status = _quiet_run(argv, log_file, home, narration_env)
-    except (OSError, ValueError):
+        # On the GPU the book is read in the card's turn
+        # (:mod:`medialib.lib.gpu`), so a model is not loaded over it.
+        with (modelserver.card_turn(gpu.NARRATION, _book_need_mib(),
+                                    runlog.log)
+              if device == "cuda" else contextlib.nullcontext()):
+            if _config("narrationVerbose", "0") != "0":
+                # Verbose runs put the engine's output on the console - on
+                # stderr, not stdout - and keep it in the log as well.
+                status = _tee_run(argv, log_file, home, narration_env, prefix)
+            else:
+                status = _quiet_run(argv, log_file, home, narration_env)
+    except (OSError, ValueError, gpu.TurnAborted):
         return None
     if status != 0:
         return None
@@ -299,6 +305,15 @@ def narrate_book(book, out_dir, voice="", language=None, log_file=None,
     if not produced or os.path.getsize(produced) == 0:
         return None
     return produced
+
+
+def _book_need_mib() -> int | None:
+    """What one book takes of the card, in MiB (narrationVramPerBookGB); None,
+    the whole card, where the setting cannot be read."""
+    try:
+        return int(float(narration_vram_per_book()) * 1024)
+    except ValueError:
+        return None
 
 
 def _kill_engine_tree(proc):

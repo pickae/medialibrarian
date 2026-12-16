@@ -195,16 +195,12 @@ def test_under_verbose_each_image_s_road_is_said_on_its_figure(run):
 
 
 def test_under_a_lane_the_trim_says_what_it_was_reached_on(run, tmp_path):
-    """The per-page trim verdict, under a lane where the page's own run
-    measured it: the margin trimmed back, and the corners' reading for the
-    one the card left to the CPU."""
+    """The per-page trim verdict of a page the card cannot take, which this
+    run measures: the margin trimmed back, and the corners' reading."""
     lane = tmp_path / "lane"
     lane.mkdir()
-    for name in ("margin.jpg", "alpha-margin.png"):
-        (tmp_path / "in" / name).write_text(name)
+    (tmp_path / "in" / "alpha-margin.png").write_text("alpha-margin.png")
     _, _, output = run("-c", "-v", imageGpuLane=str(lane))
-    assert ("margin.jpg: trimmed 1000x1500 to 900x1400 - the corners read "
-            "srgb(255,255,255) at 100, 10 px of margin given back") in output
     assert ("alpha-margin.png: trimmed 1000x1500 to 900x1400 - the corners "
             "read srgb(255,255,255) at 100, 10 px of margin given back") \
         in output
@@ -269,34 +265,9 @@ def test_under_a_lane_a_page_taller_than_m_is_shrunk_by_the_card(run,
     assert "10000x1000>" in photo["cpu"]
 
 
-def test_under_a_lane_a_trimmed_page_is_cropped_by_the_card(run, tmp_path):
-    """The trim's box, widened by the margin the CPU's border would give
-    back, is the card's crop of the page itself - a JPEG, a PNG alike - and
-    the CPU's call for that page cuts the same box."""
-    lane = tmp_path / "lane"
-    lane.mkdir()
-    for name in ("margin.jpg", "margin.png", "alpha-margin.png"):
-        (tmp_path / "in" / name).write_text(name)
-    run("-c", imageGpuLane=str(lane))
-    entries = {name: entry for name, entry in _manifest(lane).items()
-               if "margin" in name}
-    for name in ("margin.jpg", "margin.png"):
-        entry = next(entry for entry in entries.values()
-                     if entry.get("input", "").endswith("/" + name))
-        assert entry["crop"] == "920x1420+40+40" and entry["maxSize"] == ""
-        assert entry["pixels"] == 920 * 1420
-        cpu = entry["cpu"]
-        assert cpu[cpu.index("-crop") + 1] == "920x1420+40+40"
-    # One the card would not take is trimmed on the CPU, with its border.
-    alpha = entries["alpha-margin.avif"]
-    assert "input" not in alpha and "-border" in alpha["cpu"]
-    assert not list(lane.glob("*.jpg")) and not list(lane.glob("*.png"))
-
-
-def test_under_a_lane_whose_card_trims_no_card_page_is_measured(run, tmp_path,
-                                                                sandbox):
-    """With an av1gpu that decides the trim itself, a page the card takes is
-    listed whole, marked for the card's trim with what the CPU needs should it
+def test_under_a_lane_no_card_page_is_measured(run, tmp_path, sandbox):
+    """The card decides the trim of a page it takes: such a page is listed
+    whole, marked for the card's trim with what the CPU needs should it
     take the page after all - its size and the -fuzz - and is never decoded
     here. One the card cannot take is still measured and trimmed on the
     CPU."""
@@ -304,7 +275,7 @@ def test_under_a_lane_whose_card_trims_no_card_page_is_measured(run, tmp_path,
     lane.mkdir()
     for name in ("margin.jpg", "alpha-margin.png"):
         (tmp_path / "in" / name).write_text(name)
-    run("-c", imageGpuLane=str(lane), imageGpuTrim="1")
+    run("-c", imageGpuLane=str(lane))
     entries = _manifest(lane)
     margin = entries["margin.avif"]
     assert margin["trim"] is True and margin["crop"] == ""
@@ -328,8 +299,7 @@ def test_under_a_lane_a_decided_crop_is_the_cards_crop(run, tmp_path,
     (tmp_path / "in" / "margin.jpg").write_text("margin.jpg")
     boxes = tmp_path / "crops.json"
     boxes.write_text(json.dumps({"margin.jpg": [900, 1400, 30, 40]}))
-    run("-c", imageGpuLane=str(lane), imageGpuTrim="1",
-        imageCropBoxes=str(boxes))
+    run("-c", imageGpuLane=str(lane), imageCropBoxes=str(boxes))
     margin = _manifest(lane)["margin.avif"]
     assert margin["crop"] == "900x1400+30+40" and "trim" not in margin
     cpu = margin["cpu"]

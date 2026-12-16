@@ -586,7 +586,7 @@ class TestAnotherCommandsModel:
             lines, came = [], threading.Event()
 
             def whisper():
-                with modelserver.whispers_turn(None, lines.append):
+                with modelserver.card_turn(turns.WHISPER, None, lines.append):
                     came.set()
             threading.Thread(target=whisper, daemon=True).start()
             return lines, came
@@ -633,7 +633,7 @@ class TestAnotherCommandsModel:
         monkeypatch.setattr(modelserver.runcontext, "interrupted",
                             lambda: True)
         with pytest.raises(turns.TurnAborted), \
-                modelserver.whispers_turn(None, lambda line: None):
+                modelserver.card_turn(turns.WHISPER, None, lambda line: None):
             pass
         assert server.current == "vision-35b"
 
@@ -811,3 +811,37 @@ class TestTheAddress:
         finally:
             replier.join(5)
             listener.close()
+
+
+class TestFitsBeside:
+    """Whether a job and the run's models work at once rather than taking
+    turns, said from the settings ahead of a run."""
+
+    @pytest.fixture(autouse=True)
+    def card(self, monkeypatch):
+        monkeypatch.setattr(turns, "card_mib", lambda: 32 * 1024)
+
+    def test_a_model_on_another_machine_takes_no_turns(self, monkeypatch):
+        monkeypatch.delenv(turns.MODEL_GB_VARIABLE, raising=False)
+        assert modelserver.fits_beside(["http://10.9.8.7:8080/v1"], 6144)
+
+    def test_a_local_model_of_unknown_size_takes_turns(self, monkeypatch):
+        monkeypatch.delenv(turns.MODEL_GB_VARIABLE, raising=False)
+        assert not modelserver.fits_beside(["http://127.0.0.1:8080"], 6144)
+
+    def test_a_local_model_that_leaves_room_takes_no_turns(self,
+                                                            monkeypatch):
+        monkeypatch.setenv(turns.MODEL_GB_VARIABLE, "20")
+        assert modelserver.fits_beside(["http://localhost:8080"], 6144)
+
+    def test_a_local_model_that_leaves_too_little_takes_turns(self,
+                                                              monkeypatch):
+        monkeypatch.setenv(turns.MODEL_GB_VARIABLE, "26")
+        assert not modelserver.fits_beside(["http://localhost:8080"], 6144)
+
+    def test_a_job_of_unknown_size_takes_turns(self, monkeypatch):
+        monkeypatch.setenv(turns.MODEL_GB_VARIABLE, "4")
+        assert not modelserver.fits_beside(["http://localhost:8080"], None)
+
+    def test_no_model_at_all_takes_no_turns(self):
+        assert modelserver.fits_beside([], 6144)

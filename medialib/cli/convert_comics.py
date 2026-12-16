@@ -36,6 +36,7 @@ not a book, it is a bag of pages, and no reader shows it as one.
 """
 
 import collections
+import contextlib
 import json
 import os
 import shutil
@@ -44,7 +45,12 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ThreadPoolExecutor,
+    wait,
+)
 
 from medialib import commands
 from medialib.cli.convert_comics_archive import (
@@ -57,7 +63,6 @@ from medialib.cli.convert_comics_archive import (
 from medialib.cli.convert_images import (
     CHROMAS,
     CROP_BOXES_VARIABLE,
-    LANE_TRIM_VARIABLE,
     LANE_VARIABLE,
     LIGHTNESS_THRESHOLD,
     MAX_SPEED,
@@ -89,6 +94,7 @@ from medialib.lib import (
     llmclient,
     llmroster,
     modelmeter,
+    modelserver,
     numbering,
     ramscratch,
     runcontext,
@@ -238,13 +244,22 @@ BOOKS_BUFFERED_PER_WORKER = 1
 # faster than it unpacks.
 PREPARE_THREADS = 8
 
-# Threads a book's pages are measured on for the crop review, in a worker that
-# shares the cores with the other workers' encodes.
+# Threads a book's pages are measured on for the crop review, beside the other
+# books' encodes.
 CROP_MEASURE_THREADS = 4
 
 # Books prepared at once. A .cbr is unpacked by unrar on one core - 1.5 s for
 # a 100-page album - and the next books' unpacking and probing overlap it.
 PREPARE_BOOKS = 3
+
+# Books whose crop review is asked at once, under the lane: the model's server
+# answers several requests at a time, and a review waiting for the model's turn
+# holds its thread.
+REVIEW_BOOKS = 8
+
+# How often the producer looks again for room to unpack another book while
+# the oldest is still being reviewed, in seconds.
+_HAND_OVER_POLL = 0.5
 
 # How far the input reader runs ahead of the unpacking, in bytes of archives
 # read into RAM and not yet unpacked. The input is often a mechanical drive, so
@@ -486,9 +501,9 @@ class Run:
     # Where each archive is read into RAM before it is unpacked; "" reads it
     # where it is.
     read_path: str = ""
-    # Whether the lane's card decides the -c trim of the pages it takes, so
-    # the per-book runs list those pages without decoding them.
-    gpu_trim: bool = False
+    # The lane's av1gpu, "" for none: the crop review measures the pages it
+    # reads on the card (--identify) rather than decoding each on the CPU.
+    card: str = ""
     # Where the empty-page vision model's usage is recorded across workers.
     model_meter: str = ""
     # Whether the pages cropped out of line with their book are looked at
@@ -496,6 +511,10 @@ class Run:
     # usage is recorded.
     crop_review: bool = False
     crop_meter: str = ""
+    # Under the lane the crop review is made in the run's process, as the book
+    # is prepared, so that it can take its turn with the card's encodes
+    # (gpulane.Lane.model_turn); the worker then only reads what it decided.
+    reviews_ahead: bool = False
     # Where the chapter search's two steps record their model usage
     # (aicomicchapters): reading the pages, and researching what was read.
     chapter_meter: str = ""
@@ -621,7 +640,11 @@ class Run:
             return
 
         os.makedirs(os.path.dirname(book_avif) or self.avif_path, exist_ok=True)
-        crops = self._review_crops(book_temp, file_name)
+        if self.reviews_ahead:
+            crops = _crops_file(book_temp)
+            crops = crops if os.path.exists(crops) else ""
+        else:
+            crops = self._review_crops(book_temp, file_name)
         try:
             if not self._convert_pages(book_temp, book_avif, file_name,
                                        lane_folder, crops):
@@ -668,11 +691,12 @@ class Run:
         # in, and the small ones are among the pages it keeps.
         empty = kept_small = 0
         if not self.keep_pages:
-            # The book's model checks under one time limit: a page the model
-            # had no time for falls back to the size rule.
-            with llmclient.time_limit(llmroster.item_seconds()):
-                empty, kept_small = drop_empty_pages(
-                    book_avif, file_name, meter_file=self.model_meter)
+            # The book's model checks under one time limit, started once the
+            # model has the card: a page the model had no time for falls back
+            # to the size rule.
+            empty, kept_small = drop_empty_pages(
+                book_avif, file_name, meter_file=self.model_meter,
+                turn=lambda: self._model_turn(llmroster.item_seconds()))
         # Read before the numbering renames the pages it knows them by.
         kept = _input_chapters(book_avif, source)
         if empty:
@@ -786,7 +810,8 @@ class Run:
             return
         chapters: list = []
         # Each of its two steps keeps to a time limit of its own.
-        with llmclient.guarded("the chapter search of %s" % file_name, log):
+        with self._model_turn(), \
+                llmclient.guarded("the chapter search of %s" % file_name, log):
             account = aicomicchapters.account(
                 os.path.join(self.in_path, partial_path or file_name),
                 os.path.basename(out_rel),
@@ -808,13 +833,50 @@ class Run:
         asked, -k pages included, since that keeps the trim out."""
         if not self.crop_review or self.keep_pages:
             return ""
+        return self._decide_crops(book_temp, file_name,
+                                  self._measure_crops(book_temp))
+
+    def measure_book(self, record: str) -> list:
+        """What the crop review is told of a prepared book's pages, measured
+        in the run's process ahead of the review (:attr:`reviews_ahead`)."""
+        with self._about(record):
+            return self._measure_crops(
+                os.path.join(self.temp_path, record.partition(UNIT)[0]))
+
+    def review_measured(self, record: str, pages: list) -> None:
+        """The crop review of a book measured by :meth:`measure_book`: the
+        crops it changed are left where the book's worker reads them."""
+        partial_path = record.partition(UNIT)[0]
+        with self._about(record):
+            self._decide_crops(os.path.join(self.temp_path, partial_path),
+                               os.path.basename(partial_path), pages)
+
+    def _measure_crops(self, book_temp: str) -> list:
+        """The book's pages as the crop review sees them, measured on the
+        card where it can, the rest on the CPU."""
         paths = _files_matching(book_temp, enums.IMAGE_EXTENSIONS)
+        on_card: dict = {}
+        with self._card_turn() as card:
+            if card:
+                on_card = av1gpu.identify(
+                    card, [path for path in paths
+                           if path.rpartition(".")[2].lower()
+                           in av1gpu.EXTENSIONS],
+                    gpu_trim_arguments("%s%%" % self.fuzz))
+        on_cpu = [path for path in paths if path not in on_card]
         with ThreadPoolExecutor(CROP_MEASURE_THREADS) as pool:
             measured = list(pool.map(
-                lambda path: _crop_page(path, book_temp, self.fuzz), paths))
-        pages = [found for found in measured if found is not None]
+                lambda path: _crop_page(path, book_temp, self.fuzz), on_cpu))
+        measured += [_card_page(path, book_temp, on_card[path])
+                     for path in paths if path in on_card]
+        return [found for found in measured if found is not None]
+
+    def _decide_crops(self, book_temp: str, file_name: str,
+                      pages: list) -> str:
+        """The model's part of the crop review: the file of the crops it
+        changed, or "" when it changed none."""
         changed: dict = {}
-        with llmclient.time_limit(llmroster.item_seconds()), \
+        with self._model_turn(llmroster.item_seconds()), \
                 llmclient.guarded("the crop review of %s" % file_name, log):
             changed = aicomiccrop.review_book(
                 pages, fuzz="%s%%" % self.fuzz, book_name=file_name,
@@ -822,12 +884,37 @@ class Run:
         if not changed:
             return ""
         self.counters.bump("pagesRecropped", len(changed))
-        crops = book_temp.rstrip(os.sep) + ".crops.json"
+        crops = _crops_file(book_temp)
         with open(crops, "w", encoding="utf-8") as handle:
             json.dump({name.lower(): [box[2] - box[0], box[3] - box[1],
                                       box[0], box[1]]
                        for name, box in changed.items()}, handle)
         return crops
+
+    @contextlib.contextmanager
+    def _model_turn(self, seconds: float | None = None):
+        """The model's turn with the lane's card, when there is a lane, and
+        <seconds> of time limit for what is asked in it, started once the
+        turn has come."""
+        with (self.lane.model_turn() if self.lane is not None
+              else contextlib.nullcontext()):
+            if seconds is None:
+                yield
+            else:
+                with llmclient.time_limit(seconds):
+                    yield
+
+    @contextlib.contextmanager
+    def _card_turn(self):
+        """The av1gpu to measure pages on, or "" to measure them on the CPU:
+        none without a card, nor while the model has the lane's card."""
+        if not self.card:
+            yield ""
+        elif self.lane is None:
+            yield self.card
+        else:
+            with self.lane.card_turn() as free:
+                yield self.card if free else ""
 
     def _convert_pages(self, book_temp: str, book_avif: str,
                        file_name: str, lane_folder: str = "",
@@ -849,8 +936,6 @@ class Run:
             environment[CROP_BOXES_VARIABLE] = crops
         if lane_folder:
             environment[LANE_VARIABLE] = lane_folder
-            if self.gpu_trim:
-                environment[LANE_TRIM_VARIABLE] = "1"
         # -c is the trim and the blank-page drop it ends with: the part -k
         # keeps is both, so a kept run hands the pages over without it.
         # Everything the pages still get - the -m cap, the numbering - is on
@@ -898,15 +983,60 @@ class Run:
         self.counters.bump("pdf.comic" if comic else "pdf.other")
 
 
+def _card_page(path: str, book_temp: str, entry: dict):
+    """``(path, page)`` for the crop review, from what the card measured of
+    the page (:func:`av1gpu.identify`): the page as its trim leaves it, specks
+    left out, named as convert-images will know it - None for a page it found
+    blank or answered for in a way this cannot read."""
+    try:
+        width, height = int(entry["width"]), int(entry["height"])
+        trim = entry["trim"]
+        if trim["verdict"] == "blank":
+            return None
+        box = _geometry_box(trim["box"]) if trim.get("box") else None
+        output = _geometry_box(trim["keep"])
+        corners = [("srgb(%d,%d,%d)" % tuple(round(value)
+                                             for value in corner["rgb"]),
+                    float(corner["lightness"]))
+                   for corner in trim["corners"]]
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
+    if output is None or len(corners) != 4:
+        return None
+    colour, lightness = max(corners, key=lambda corner: corner[1])
+    return path, comiccrop.Page(
+        os.path.relpath(path, book_temp), width, height, output, box,
+        colour if lightness >= LIGHTNESS_THRESHOLD else "")
+
+
+def _geometry_box(text: str):
+    """``WxH+X+Y`` as a box, (left, top, right, bottom); None when it is not
+    one."""
+    size, _, offsets = str(text).partition("+")
+    try:
+        width, height = (int(part) for part in size.split("x"))
+        left, top = (int(part) for part in offsets.split("+"))
+    except ValueError:
+        return None
+    return left, top, left + width, top + height
+
+
 def _crop_page(path: str, book_temp: str, fuzz):
     """``(path, page)`` for the crop review: the page as the -c trim would
     leave it (:func:`trim_verdict`, with the margin given back as the lane
-    gives it), named as convert-images will know it - None for a page that
+    gives it, and the specks in a paper margin left out as the trim leaves
+    them out), named as convert-images will know it - None for a page that
     cannot be read or that the trim would drop as blank."""
     found = comiccrop.measure(path, "%s%%" % fuzz)
     if found is None:
         return None
     width, height, box, corners = found
+    margin = sorted(corners, key=lambda corner: corner[1])[1]
+    if box is not None and margin[1] >= LIGHTNESS_THRESHOLD:
+        box = comiccrop.speck_free(path, margin[0], "%s%%" % fuzz, width,
+                                   height, box)
+        if box is None:
+            return None
     cut = (box[2] - box[0], box[3] - box[1]) if box else (0, 0)
     verdict, _colour, border, _lightness = trim_verdict(
         width, height, cut,
@@ -923,9 +1053,15 @@ def _crop_page(path: str, book_temp: str, fuzz):
         colour if lightness >= LIGHTNESS_THRESHOLD else "")
 
 
+def _crops_file(book_temp: str) -> str:
+    """Where the crop review leaves the crops it changed in a book."""
+    return book_temp.rstrip(os.sep) + ".crops.json"
+
+
 def drop_empty_pages(book_avif: str, file_name: str, *,
                      meter_file: str = "",
-                     check_blank=None) -> tuple[int, int]:
+                     check_blank=None,
+                     turn=contextlib.nullcontext) -> tuple[int, int]:
     """Drop empty AVIF pages in ``book_avif``, returning ``(dropped, kept)``.
 
     Without AI (``comicEmptyPageLlm=off`` or no vision model configured), the
@@ -941,7 +1077,8 @@ def drop_empty_pages(book_avif: str, file_name: str, *,
 
     The model is asked about the book's candidates together, in batches
     (:func:`aicomicpage.are_blank`); a custom ``check_blank`` is asked a
-    page at a time.
+    page at a time. Either is asked inside ``turn()``, and only when there
+    is a candidate to ask about.
     """
     models: list[llmclient.Llm] = []
     if check_blank is None:
@@ -966,15 +1103,17 @@ def drop_empty_pages(book_avif: str, file_name: str, *,
     # A check that breaks is no verdict: the size rule decides, and the book
     # is still packaged.
     verdicts: list[bool | None] = [None] * len(candidates)
-    if check_blank is not None:
-        for at, (path, name, _size) in enumerate(candidates):
-            with llmclient.guarded("the blank-page check of %s: %s"
-                                   % (file_name, name), log):
-                verdicts[at] = check_blank(path, book_name=file_name,
-                                           page_name=name,
-                                           meter_file=meter_file)
+    if check_blank is not None and candidates:
+        with turn():
+            for at, (path, name, _size) in enumerate(candidates):
+                with llmclient.guarded("the blank-page check of %s: %s"
+                                       % (file_name, name), log):
+                    verdicts[at] = check_blank(path, book_name=file_name,
+                                               page_name=name,
+                                               meter_file=meter_file)
     elif ai_active and candidates:
-        with llmclient.guarded("the blank-page check of %s" % file_name, log):
+        with turn(), \
+                llmclient.guarded("the blank-page check of %s" % file_name, log):
             verdicts = aicomicpage.are_blank(
                 [path for path, _name, _size in candidates],
                 book_name=file_name,
@@ -1135,17 +1274,29 @@ def _prepared_books(state: Run, book_list: list):
     every page goes to the card, and the CPU's encoders take the card's pages
     when they have none of their own.
 
-    PREPARE_BOOKS are prepared at once and handed over in the order they were
+    PREPARE_BOOKS are unpacked at once and handed over in the order they were
     found, so the next ones go on unpacking while the queue has not yet asked
     for them. Only the oldest is waited for when the lane has no room - the
     others start once it has. Their archives are read by the one reader, which
-    goes on reading while they unpack."""
+    goes on reading while they unpack.
+
+    Under the lane's crop review a prepared book is also measured, on the
+    card, and then reviewed by the model on threads of their own
+    (REVIEW_BOOKS), so the unpacking goes on while the reviews wait for the
+    model's turn: books are unpacked and measured as far as RAM allows, and
+    the model then reviews them all in one turn (gpulane.Lane.model_turn)."""
     ordered = collections.deque(enumerate(book_list))
     preparing: collections.deque = collections.deque()
+    unpacking: set = set()
     reader = _Reader([os.path.join(state.in_path, record.partition(UNIT)[0])
                       for record in book_list], state.read_path)
+    # A book whose crop review will ask the model is counted by the lane from
+    # when it is handed over: until it is measured, the model's turn waits
+    # for it; until it is reviewed, the turn lasts (gpulane.Lane.preparing).
+    reviewed = (state.lane if state.reviews_ahead and state.crop_review
+                and not state.keep_pages else None)
 
-    def prepare(index: int, record: str):
+    def unpack(index: int, record: str):
         staged, size = reader.take(index)
         try:
             if safety.abort_requested():
@@ -1154,18 +1305,96 @@ def _prepared_books(state: Run, book_list: list):
         finally:
             reader.release(size)
 
+    def prepare(index: int, record: str):
+        try:
+            return unpack(index, record)
+        finally:
+            if reviewed is not None:
+                reviewed.prepared()
+
+    def measure(index: int, record: str):
+        assert reviewed is not None
+        try:
+            prepared = unpack(index, record)
+            pages = None
+            if prepared is not None and not safety.abort_requested() \
+                    and not book_is_starved(*prepared[0][1:]):
+                pages = state.measure_book(record)
+            return prepared, pages
+        finally:
+            reviewed.measured()
+
+    def review(measuring: Future, done: Future) -> None:
+        assert reviewed is not None
+        try:
+            prepared, pages = measuring.result()
+            if pages is not None:
+                state.review_measured(prepared[0][0], pages)
+            done.set_result(prepared)
+        except BaseException as error:
+            done.set_exception(error)
+        finally:
+            reviewed.prepared()
+
+    def hand_over(index: int, record: str) -> Future:
+        if reviewed is None:
+            future = pool.submit(prepare, index, record)
+            unpacking.add(future)
+            return future
+        reviewed.preparing()
+        measuring = pool.submit(measure, index, record)
+        unpacking.add(measuring)
+        done: Future = Future()
+
+        def measured(finished: Future) -> None:
+            # A book the run's ending cancelled before its measuring or its
+            # review began is still counted out, or the lane would wait for
+            # it.
+            if finished.cancelled():
+                reviewed.measured()
+                reviewed.prepared()
+                done.cancel()
+                return
+            reviews.submit(review, finished, done).add_done_callback(
+                cancelled_review)
+
+        def cancelled_review(ran: Future) -> None:
+            if ran.cancelled():
+                reviewed.prepared()
+                done.cancel()
+
+        measuring.add_done_callback(measured)
+        return done
+
+    def may_hand_over() -> bool:
+        busy = {future for future in unpacking if not future.done()}
+        unpacking.intersection_update(busy)
+        if len(busy) >= PREPARE_BOOKS:
+            return False
+        if reviewed is None and len(preparing) >= PREPARE_BOOKS:
+            return False
+        if state.lane is not None:
+            if not preparing:
+                state.lane.wait_for_room()
+            elif not state.lane.has_room():
+                return False
+        return True
+
     pool = ThreadPoolExecutor(PREPARE_BOOKS, thread_name_prefix="prepare")
+    reviews = ThreadPoolExecutor(REVIEW_BOOKS, thread_name_prefix="review")
     try:
         while ordered or preparing:
-            while ordered and len(preparing) < PREPARE_BOOKS:
-                if state.lane is not None:
-                    if not preparing:
-                        state.lane.wait_for_room()
-                    elif not state.lane.has_room():
-                        break
+            while ordered and may_hand_over():
                 if safety.abort_requested():
                     return
-                preparing.append(pool.submit(prepare, *ordered.popleft()))
+                preparing.append(hand_over(*ordered.popleft()))
+            if reviewed is not None and ordered:
+                # The oldest is waited for, but no longer than it takes an
+                # unpacking to end or the lane to have room for another.
+                wait([preparing[0], *unpacking], timeout=_HAND_OVER_POLL,
+                     return_when=FIRST_COMPLETED)
+                if not preparing[0].done():
+                    continue
             prepared = preparing.popleft().result()
             if prepared is None or safety.abort_requested():
                 continue
@@ -1179,6 +1408,7 @@ def _prepared_books(state: Run, book_list: list):
     finally:
         reader.stop()
         pool.shutdown(wait=True, cancel_futures=True)
+        reviews.shutdown(wait=True, cancel_futures=True)
 
 
 def _megapixels_per_second(pixels: int, busy: float) -> str:
@@ -1829,7 +2059,7 @@ def _start_gpu_lane(state, speed: int, quality, chroma: str,
     """The card's lane on ``state``, when this host has a card and a scratch
     for it: owned by this process for the whole run, and fed the pages of
     every book."""
-    encoder = av1gpu.binary(log)
+    encoder = av1gpu.binary()
     if encoder:
         lane_root, lane_status = ramscratch.ram_scratch_dir("convertComics.gpu")
         if lane_status == 0 and lane_root:
@@ -1839,20 +2069,29 @@ def _start_gpu_lane(state, speed: int, quality, chroma: str,
             runlog.detail("the card is asked for quality %d, preset %s - what "
                           "the calibration measured for -Q %d -s %d"
                           % (gpu_quality, preset, int(quality), speed))
-            # The trim is decided on the card where it can: the per-book runs
-            # then only read each page's header, and the CPU is left to the
-            # pages the card cannot take. A kept page is not trimmed at all,
-            # so there is nothing to decide.
-            state.gpu_trim = av1gpu.trims(encoder) and not keep_pages
+            # The trim, specks left out, is decided on the card: the
+            # per-book runs then only read each page's header, and the CPU is
+            # left to the pages the card cannot take. A kept page is not
+            # trimmed at all, so there is nothing to decide.
+            state.card = encoder
+            # The model's turns are taken only where it shares the card and
+            # does not fit beside the encoder: otherwise both work at once.
+            turns = not modelserver.fits_beside(
+                [llm.url for llm in llmroster.run_models(_LLM_TASKS)],
+                av1gpu.NEED_MIB)
             state.lane = gpulane.Lane(
                 encoder, lane_root, gpu_quality, preset, chroma,
                 state.package_pages, page_slots(runlog.cpu_count(), speed),
                 log,
                 trim=(gpu_trim_arguments("%s%%" % fuzz)
-                      if state.gpu_trim else ()),
+                      if not keep_pages else ()),
                 resolve=cpu_trim,
                 name_of=lambda item: os.path.basename(
-                    item[0].partition(UNIT)[0]))
+                    item[0].partition(UNIT)[0]),
+                turns=turns)
+            # Made ahead, in the run's process, only to take its turn there;
+            # otherwise each worker makes its own as before.
+            state.reviews_ahead = turns
 
 
 def _missing_pdf_tools() -> str:

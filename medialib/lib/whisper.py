@@ -353,7 +353,7 @@ def on_card(plan: Mapping, log) -> Iterator[dict]:
     started inside one of these.
 
     The card is cleared of any language model first, and one another command is
-    using is waited for (:func:`modelserver.whispers_turn`). Where something else
+    using is waited for (:func:`modelserver.card_turn`). Where something else
     still holds so much of it that ``plan`` does not fit, the plan handed back
     is a smaller one, or the CPU's - so read the model and the device off that
     one. A plan for the CPU waits for nothing."""
@@ -361,7 +361,7 @@ def on_card(plan: Mapping, log) -> Iterator[dict]:
         yield dict(plan)
         return
     need = job_vram_mib(dict(plan))
-    with modelserver.whispers_turn(need, log):
+    with modelserver.card_turn(gpu.WHISPER, need, log):
         yield _fitted(dict(plan), need, log)
 
 
@@ -531,7 +531,7 @@ def init_whisper_model(cores: str, ram_root: str, log,
     if gpu_present:
         found = None
         try:
-            with modelserver.whispers_turn(None, log):
+            with modelserver.card_turn(gpu.WHISPER, None, log):
                 found = _settle_on_card(ram_root, threads, floor_mib, log)
         except gpu.TurnAborted:
             # The run is over: no plan it gets is used.

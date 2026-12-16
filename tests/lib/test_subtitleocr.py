@@ -239,6 +239,22 @@ class TestReading:
         assert "CUDA_VISIBLE_DEVICES=" in paddle
         assert "CUDA_VISIBLE_DEVICES=unset" in tesseract
 
+    def test_paddle_on_the_gpu_reads_in_the_card_s_turn(
+            self, bin_dir, tmp_path, monkeypatch):
+        from medialib.lib import gpu
+        turns = []
+
+        @contextlib.contextmanager
+        def card_turn(job, need, log):
+            turns.append((job, need))
+            yield
+        monkeypatch.setattr(subtitleocr.modelserver, "card_turn", card_turn)
+        monkeypatch.setattr(subtitleocr, "paddle_on_gpu", lambda: True)
+        _engines(bin_dir, tesseract="fail", paddle="ok")
+        engine, _srt, _logs = _read(bin_dir, tmp_path)
+        assert engine == "paddle"
+        assert turns == [(gpu.OCR, subtitleocr.PADDLE_GPU_MIB)]
+
     def test_a_gpu_too_full_after_all_is_one_more_failure(
             self, bin_dir, tmp_path, monkeypatch):
         """paddle on the GPU fails, tesseract has no French, and paddle on

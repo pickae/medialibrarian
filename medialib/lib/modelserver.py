@@ -1,5 +1,5 @@
 """The model servers on this machine: started when a run needs one, cleared off
-the GPU when whisper does, and let go of when the run ends.
+the GPU when a job needs it (whisper, av1gpu), and let go of when the run ends.
 
 A local model server holds most of a GPU, so the one a step would rather use
 is often not running - another holds the card - and a run should neither make
@@ -26,16 +26,17 @@ starts it again when it goes down, and stops at the end only what it started.
 A worker of such a run never starts or stops a server itself: it uses one that
 answers, and waits for the run to bring back one that does not.
 
-Whisper takes the card in its turn (:func:`whispers_turn`), and then every
-model that sits on it goes (:func:`clear_card`) - but never one that another
-medialib command is using: whisper waits for that command to end, outside its
-turn, so that the command can go on asking. A command that wants the card for
-whisper itself has no such hold on it, or two of them would wait for each
-other. Another program's request - an interactive session's - is waited for,
-never cut off. A server that loads the model a request names (:data:`KINDS`)
-is asked to let it go and loads it again for the next request. One that cannot
+A job takes the card in its turn (:func:`card_turn`), and then every model
+that sits on it goes (:func:`clear_card`) - unless the job fits beside them in
+what the card has free, and never one that another medialib command is using:
+the job waits for that command to end, outside its turn, so that the command
+can go on asking. A command that wants the card for a job itself has no such
+hold on it, or two of them would wait for each other. Another program's
+request - an interactive session's - is waited for, never cut off. A server
+that loads the model a request names (:data:`KINDS`) is asked to let it go
+and loads it again for the next request. One that cannot
 is stopped where a medialib run started it, and started again once a request
-wants it; where none did, it is left, and whisper makes do with the rest of
+wants it; where none did, it is left, and the job makes do with the rest of
 the card.
 
 When a run ends (:func:`finish_run`), the servers it started are stopped and
@@ -73,8 +74,8 @@ from medialib.lib import gpu, runcontext, settings
 
 __all__ = ["Server", "free_vram", "answering", "served_model", "stop_all",
            "held_for_run", "OWNER_VARIABLE", "on_this_machine", "kind",
-           "holding", "unload", "clear_card", "whispers_turn", "was_evicted",
-           "note_asked", "finish_run"]
+           "holding", "unload", "clear_card", "card_turn", "was_evicted",
+           "note_asked", "finish_run", "fits_beside"]
 
 # The process that holds the run's servers (:func:`held_for_run`), by its pid,
 # handed to the workers and the commands it starts.
@@ -220,7 +221,7 @@ class Server:
     def bring_up(self, log: Callable[[str], None],
                  until: float | None = None) -> bool:
         """Whether the server answers, after starting it where it does not:
-        for a request to one that was stopped so whisper had the card."""
+        for a request to one that was stopped so a job had the card."""
         if not self.acquire(log, until):
             return False
         self.release()
@@ -253,11 +254,11 @@ class Server:
         """Started again where it has stopped answering: at once when the
         process started here is gone, after :data:`_WATCH_MISSES` looks in a
         row otherwise. A server found running that went away is started here
-        as one would be that was never running. One stopped for whisper is
+        as one would be that was never running. One stopped for a job is
         left down until a request wants it, and no server is started while
-        whisper has the card or waits for it."""
+        a job has the card or waits for it."""
         with self._lock:
-            if answering(self.url) or gpu.wanted(gpu.WHISPER) \
+            if answering(self.url) or gpu.job_wanted() \
                     or was_evicted(self.url, unwanted=True):
                 self._misses = 0
                 return
@@ -278,7 +279,7 @@ class Server:
         if not self.command:
             return False
         try:
-            # Starting it may load its model, so it waits for whisper.
+            # Starting it may load its model, so it waits for the jobs.
             with gpu.claim(gpu.MODEL, gpu.model_mib(), runcontext.interrupted,
                            log):
                 return self._start_on_card(log)
@@ -443,13 +444,13 @@ def _run_is_over(entry: dict) -> bool:
     return not gpu.is_running(entry["run"], entry["run_stamp"])
 
 
-# The servers stopped so whisper had the card, that no request has brought
+# The servers stopped so a job had the card, that no request has brought
 # back: every process asking one has to know it is down on purpose.
 _EVICTED = "evicted."
 
 
 def was_evicted(url: str, unwanted: bool = False) -> bool:
-    """Whether the server at ``url`` was stopped for whisper and is not back;
+    """Whether the server at ``url`` was stopped for a job and is not back;
     with ``unwanted``, only while no request has asked for it either."""
     found = gpu.records(_EVICTED + _digest(root(url)))
     return any(not (unwanted and entry["wanted"]) for entry in found.values())
@@ -530,7 +531,7 @@ _HOLDING_TRIES = 5
 # A switcher answers once the model's process has ended.
 _UNLOAD_TIMEOUT = 90
 
-# How long whisper waits for a model another program is using.
+# How long a job waits for a model another program is using.
 BUSY_SECONDS = 600
 
 _kinds: dict[str, str] = {}
@@ -644,11 +645,13 @@ def _addresses() -> list[str]:
 
 
 def clear_card(log: Callable[[str], None], need_mib: int | None = None) -> None:
-    """Every model off the GPU, for whisper, in whisper's turn - see the
-    module. Returns once the card shows the memory, or with what it has where
+    """Every model off the GPU, for the job whose turn this thread holds -
+    see the module. Returns once the card shows the memory, or with what it has where
     another program went on using a model for :data:`BUSY_SECONDS`.
     Nothing goes where both fit (:func:`_both_fit`)."""
-    gpu.require(gpu.WHISPER)
+    job = gpu.held_job()
+    if not job:
+        raise RuntimeError("the GPU was to be cleared outside a job's turn")
     if _both_fit(need_mib):
         return
     cleared = False
@@ -660,12 +663,12 @@ def clear_card(log: Callable[[str], None], need_mib: int | None = None) -> None:
         deadline = time.monotonic() + BUSY_SECONDS
         while not _let_go(_run_is_over) and time.monotonic() < deadline:
             if runcontext.interrupted():
-                raise gpu.TurnAborted(gpu.WHISPER)
+                raise gpu.TurnAborted(job)
     for entry in _started_servers().values():
         if kind(entry["url"]):
             continue
-        log("Stopping the model server at %s, so whisper has the GPU"
-            % entry["url"])
+        log("Stopping the model server at %s, so %s has the GPU"
+            % (entry["url"], job))
         gpu.keep_record(_EVICTED + _digest(entry["url"]), {"wanted": False})
         _end_group(entry)
         cleared = True
@@ -674,19 +677,19 @@ def clear_card(log: Callable[[str], None], need_mib: int | None = None) -> None:
         said = waiting = False
         while held := holding(url):
             if not said:
-                log("Unloading %s from %s, so whisper has the GPU"
-                    % (", ".join(held), url))
+                log("Unloading %s from %s, so %s has the GPU"
+                    % (", ".join(held), url, job))
                 said = cleared = True
             elif not waiting:
                 waiting = True
                 log("Waiting for another program's requests to %s to end"
                     % ", ".join(held))
             if runcontext.interrupted():
-                raise gpu.TurnAborted(gpu.WHISPER)
+                raise gpu.TurnAborted(job)
             if time.monotonic() >= deadline:
                 log("WARNING: %s at %s is still in use after %d minutes, "
-                    "whisper makes do with the rest of the GPU"
-                    % (", ".join(held), url, BUSY_SECONDS // 60))
+                    "%s makes do with the rest of the GPU"
+                    % (", ".join(held), url, BUSY_SECONDS // 60, job))
                 break
             for model in held:
                 unload(url, model)
@@ -709,17 +712,30 @@ def _await_memory(seconds: float = 15.0) -> None:
         before = now
 
 
-# The runs that want the card for whisper, by thread.
+# The runs that want the card for a job, by thread.
 _WANTING = "wanting."
 
 
+def fits_beside(urls: Iterable[str], need_mib: int | None) -> bool:
+    """Whether a job taking ``need_mib`` runs beside the models at ``urls``
+    without the two taking turns: none of them is on this machine's card, or
+    the settings say the model (:func:`gpu.model_mib`) and the job fit on it
+    together. Said ahead of a run, so free memory - which depends on whether
+    the model happens to be loaded - is not asked."""
+    if not any(on_this_machine(url) for url in urls):
+        return True
+    model, card = gpu.model_mib(), gpu.card_mib()
+    return (model is not None and card is not None and need_mib is not None
+            and model + need_mib + gpu.DESKTOP_MIB <= card)
+
+
 def _both_fit(need_mib: int | None) -> bool:
-    """Whether the settings say the model fits beside whisper
-    (:func:`gpu.model_mib`) and the card has what whisper needs free as it
-    is: ``need_mib``, or None for all that the model leaves."""
+    """Whether a job fits beside the model as the card is: ``need_mib`` free
+    now - or, where it does not say (None), all that the model leaves by the
+    settings (:func:`gpu.model_mib`)."""
     model = gpu.model_mib()
     if model is None:
-        return False
+        return need_mib is not None and (gpu.free_mib() or 0) >= need_mib
     if need_mib is None:
         need_mib = (gpu.card_mib() or 0) - gpu.DESKTOP_MIB - model
     return (gpu.free_mib() or 0) >= need_mib
@@ -744,13 +760,14 @@ def _used_by_others() -> list[str]:
 
 
 @contextlib.contextmanager
-def whispers_turn(need_mib: int | None,
-                  log: Callable[[str], None]) -> Iterator[None]:
-    """Whisper's turn on the card, with the models off it: what a whisper
-    process runs in. ``need_mib`` is what it takes of the card, None for all
-    of it. gpu.TurnAborted when the run is told to stop while it waits."""
-    if gpu.held(gpu.WHISPER):
-        with gpu.claim(gpu.WHISPER, need_mib):
+def card_turn(job: str, need_mib: int | None,
+              log: Callable[[str], None]) -> Iterator[None]:
+    """The turn on the card of the job of kind ``job`` (:mod:`medialib.lib.gpu`),
+    with the models off it where it does not fit beside them: what every job
+    runs in. ``need_mib`` is what it takes of the card, None for all of it.
+    gpu.TurnAborted when the run is told to stop while it waits."""
+    if gpu.held(job):
+        with gpu.claim(job, need_mib):
             yield
         return
     name = "%s%d.%d" % (_WANTING, os.getpid(), threading.get_ident())
@@ -762,12 +779,13 @@ def whispers_turn(need_mib: int | None,
             while not _both_fit(need_mib) and (others := _used_by_others()):
                 if not said:
                     said = True
-                    log("Waiting for %s to end before whisper takes the GPU: "
-                        "it is using the model there" % ", ".join(others))
+                    log("Waiting for %s to end before %s takes the GPU: "
+                        "it is using the model there"
+                        % (", ".join(others), job))
                 if runcontext.interrupted():
-                    raise gpu.TurnAborted(gpu.WHISPER)
+                    raise gpu.TurnAborted(job)
                 time.sleep(_POLL)
-            with gpu.claim(gpu.WHISPER, need_mib, runcontext.interrupted, log):
+            with gpu.claim(job, need_mib, runcontext.interrupted, log):
                 # One may have begun while the turn was waited for; none can
                 # now.
                 if _both_fit(need_mib) or not _used_by_others():

@@ -48,11 +48,31 @@ and what each trim verdict was reached on: the page's run's figures for a trim
 it measured, the encoder's own words for a page it found blank, and the
 CPU's figures for a trim the CPU decided. A page the trim found blank has no
 encode to wait for: its manifest line says so, and the book moves on without it.
+
+The run's model work - the crop review before a book is sorted, the empty-page
+check and chapter search after it is encoded - shares the card with the lane,
+and every switch between the two reloads the model, about 18 s each time,
+against a few seconds of encoding per book. So the two take the card in turns
+of their own. The model is given it (:meth:`Lane.model_turn`) once the card
+has nothing queued or running and every book handed over to be prepared has
+been measured for its crop review - on the card, before the model takes it -
+and keeps it until nothing asks it and no book whose crop review will is still
+being prepared (:meth:`Lane.preparing`);
+meanwhile the card takes no chunk, and books are unpacked as far as RAM
+allows rather than only until the card has its queue's worth. On a machine
+with RAM to spare the model is loaded about once for the reviews of every
+book and once for the checks after; with less, once per batch that fits.
+None of this is done where the model is not on this machine's card, or the
+settings say it fits there beside the encoder (``llmVramGB``): the two then
+work at once. The crop review's measuring on the card (:meth:`Lane.card_turn`) is part of
+the card's turn; a book that comes while the model has the card is measured
+on the CPU instead.
 """
 
 from __future__ import annotations
 
 import collections
+import contextlib
 import functools
 import json
 import os
@@ -142,12 +162,15 @@ class Lane:
     and encodes it, or None for a blank page, and the verdict ("trimmed",
     "converted" or "blank") with the figures it was reached on, which the run
     says under -v. <name_of> answers a book's display name from its item, for
-    those lines."""
+    those lines. <turns> False is a model that runs beside the card - not
+    on it, or fitting beside the encoder - and the model's turns are not
+    taken at all."""
 
     def __init__(self, encoder: str, root: str, quality: int, preset: str,
                  chroma: str, finish, cpu_jobs: int, log, trim=(),
-                 resolve=None, name_of=None) -> None:
+                 resolve=None, name_of=None, turns: bool = True) -> None:
         self.encoder = encoder
+        self.turns = turns
         self.trim = list(trim)
         self.resolve = resolve
         self.name_of = name_of or str
@@ -169,6 +192,21 @@ class Lane:
         self.pending_pixels = 0
         self.cpu_queue: collections.deque = collections.deque()
         self.running = 0
+        # The model's turn: how many are asking it, and how many wait to; and
+        # the card's work outside the chunks (the crop review's measuring).
+        self.models_active = 0
+        self.models_waiting = 0
+        self.side_jobs = 0
+        # Whether the model has the card: from when it was first given it
+        # until nothing asks it and no book that will is still being
+        # prepared (:meth:`preparing`). Meanwhile the card takes no chunk,
+        # and books are unpacked as far as RAM allows.
+        self.model_phase = False
+        self.ahead = 0
+        # The books handed over and not yet measured for their crop review:
+        # the model's turn waits for them, so that they are measured on the
+        # card rather than on the CPU once it has begun.
+        self.unmeasured = 0
         self.closing = False
         self.broken = not encoder
         # A lane thread ended by an exception: what it held - a chunk
@@ -259,6 +297,80 @@ class Lane:
         with self.room:
             self.expected[folder] = _Book(folder, item)
 
+    @contextlib.contextmanager
+    def model_turn(self):
+        """The model's turn on the card: once the card has nothing queued or
+        running and every book handed over has been measured, or at once
+        while the model has it already. No wait once the card has failed or
+        the run is stopping, nor where the model takes no turns."""
+        if not self.turns:
+            yield
+            return
+        with self.room:
+            self.models_waiting += 1
+            try:
+                while (not self.model_phase and not safety.abort_requested()
+                       and not self.failed and not self.broken
+                       and (self.pending or self.running or self.side_jobs
+                            or self.unmeasured)):
+                    self.room.wait(_POLL_SECONDS)
+            finally:
+                self.models_waiting -= 1
+            self.model_phase = True
+            self.models_active += 1
+        try:
+            yield
+        finally:
+            with self.room:
+                self.models_active -= 1
+                self._end_model_phase()
+
+    def preparing(self) -> None:
+        """A book is handed over to be prepared, and its crop review will ask
+        the model: the model's turn waits for it until :meth:`measured`, and
+        once begun lasts until :meth:`prepared`, so that the review joins it
+        rather than starting the next."""
+        with self.room:
+            self.ahead += 1
+            self.unmeasured += 1
+
+    def measured(self) -> None:
+        """That book is measured, on the card or the CPU."""
+        with self.room:
+            self.unmeasured -= 1
+            self.room.notify_all()
+
+    def prepared(self) -> None:
+        """That book is prepared."""
+        with self.room:
+            self.ahead -= 1
+            self._end_model_phase()
+
+    def _end_model_phase(self) -> None:
+        """The card's turn again, once nothing asks the model and no book
+        that will is being prepared. Called under the lock."""
+        if (self.model_phase and not self.models_active
+                and not self.models_waiting and not self.ahead):
+            self.model_phase = False
+        self.room.notify_all()
+
+    @contextlib.contextmanager
+    def card_turn(self):
+        """Card work outside the lane's chunks, as part of the card's turn:
+        yields True, or False - without waiting - while the model has the
+        card, for the caller to do the work on the CPU."""
+        with self.room:
+            free = not self.broken and not (self.turns and self.model_phase)
+            if free:
+                self.side_jobs += 1
+        try:
+            yield free
+        finally:
+            if free:
+                with self.room:
+                    self.side_jobs -= 1
+                    self.room.notify_all()
+
     def wait_for_room(self) -> str:
         """Until another book is worth unpacking - the card short of work, or
         the CPU once the card has failed, and RAM to hold it - and which side
@@ -280,9 +392,13 @@ class Lane:
         """The side short of work while there is RAM for a book, or "".
         Called under the lock. While the card works, a book is unpacked for
         it alone: the CPU's encoders do not take the card's pages, so a book
-        unpacked because they are idle would only wait in RAM."""
+        unpacked because they are idle would only wait in RAM. While the
+        model has the card, books are unpacked as far as RAM allows: each one
+        whose crop review joins the model's turn is a reload of the model
+        saved, and the card takes their pages all at once afterwards."""
         gpu = (not self.broken
-               and self.pending_pixels < QUEUED_CHUNKS * self.budget)
+               and (self.model_phase
+                    or self.pending_pixels < QUEUED_CHUNKS * self.budget))
         cpu = (self.broken
                and len(self.cpu_queue) < QUEUED_PER_ENCODER * self.cpu_jobs)
         if (gpu or cpu) and self._ram_free() > self._ram_reserve():
@@ -410,24 +526,32 @@ class Lane:
             while True:
                 if safety.abort_requested() or self.broken or self.failed:
                     return None
-                if self.pending and (self.running == 0
-                                     or self.pending_pixels >= self.budget
-                                     or self.closing):
+                if self.pending and not self.model_phase and (
+                        self.running == 0
+                        or self.pending_pixels >= self.budget
+                        or self.closing):
                     break
                 if self.closing and not self.pending and not self.expected:
                     return None
                 self.room.wait(_POLL_SECONDS)
             # One call is given one set of options, so a chunk is either the
-            # pages the card trims or the others.
+            # pages the card trims or the others - all of that kind that are
+            # waiting, not just those in a row: under -A the pages the crop
+            # review recropped are among the others, and a call ended at each
+            # of them made calls of a page or two, each paying the encoder's
+            # start-up.
             chunk: list = []
+            left: list = []
             filled = 0
             trims = bool(self.pending[0][1].get("trim"))
-            while self.pending and (not chunk or filled + self.pending[0][1][
-                    "pixels"] <= self.budget) and bool(
-                        self.pending[0][1].get("trim")) == trims:
-                book, entry = self.pending.pop(0)
-                chunk.append((book, entry))
-                filled += entry["pixels"]
+            for book, entry in self.pending:
+                if bool(entry.get("trim")) == trims and (
+                        not chunk or filled + entry["pixels"] <= self.budget):
+                    chunk.append((book, entry))
+                    filled += entry["pixels"]
+                else:
+                    left.append((book, entry))
+            self.pending = left
             self.pending_pixels -= filled
             if self.running == 0:
                 self._busy_since = time.time()
@@ -463,6 +587,12 @@ class Lane:
             finally:
                 if workdir:
                     shutil.rmtree(workdir, ignore_errors=True)
+            runlog.detail(
+                "card call: %d page(s), %.0f MP in %.1f s, after %.1f s "
+                "waiting for the GPU" % (
+                    len(chunk),
+                    sum(entry["pixels"] for _book, entry in chunk) / 1e6,
+                    report.get("seconds", 0.0), report.get("waited", 0.0)))
             done = set(written)
             blank = set(report.get("blank", ()))
             blank_lines = report.get("blank_lines", {})
