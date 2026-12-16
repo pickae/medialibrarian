@@ -105,8 +105,8 @@ def test_another_command_is_using_the_model(machine, switcher):
         assert "to end before whisper takes the GPU" in said
         assert other.wait(timeout=10) == 0
     finally:
-        other.kill()
-        other.communicate()
+        with other:
+            other.kill()
     # Once for that command, which let it go as it ended, and once or more
     # for the run's own requests after whisper.
     assert server.loads == server.unloads

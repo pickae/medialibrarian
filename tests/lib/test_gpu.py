@@ -191,9 +191,9 @@ class TestAnotherProcess:
         other = subprocess.Popen([sys.executable, "-c", _HOLDER, gpu.MODEL],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         assert other.stdout.readline().strip() == b"held"
-        yield other
-        other.kill()
-        other.communicate()
+        with other:
+            yield other
+            other.kill()
 
     def test_it_is_waited_for(self, hold, elsewhere):
         waiting = hold(gpu.WHISPER)

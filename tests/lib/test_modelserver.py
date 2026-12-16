@@ -567,8 +567,8 @@ def command():
         return process
     yield start
     for process in started:
-        process.kill()
-        process.communicate()
+        with process:
+            process.kill()
 
 
 class TestAnotherCommandsModel:
