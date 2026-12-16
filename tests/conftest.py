@@ -421,6 +421,8 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("paperLookup", "off")
     monkeypatch.setenv("paperReadLlm", "off")
     monkeypatch.setenv("paperIdentifyLlm", "off")
+    monkeypatch.setenv("paperCollectionLlm", "off")
+    monkeypatch.setenv("paperDateLlm", "off")
     monkeypatch.setenv("zoteroUrl", "http://127.0.0.1:9")
     monkeypatch.setenv("zoteroDataDir", str(scratch / "no-zotero"))
     # Nor is a language model asked to settle an unmatched film folder.

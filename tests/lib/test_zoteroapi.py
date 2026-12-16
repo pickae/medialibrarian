@@ -27,12 +27,17 @@ class Server:
         self.remember = remember
         self.allow = allow
         self.items = {}
+        self.collections = []
         self.calls = []
         self.files = {}
         self.refuse = ""
 
     def add(self, key, kind="journalArticle", **data):
         self.items[key] = {"key": key, "version": 3, "itemType": kind, **data}
+
+    def add_collection(self, key, name, parent=False):
+        self.collections.append({
+            "data": {"key": key, "name": name, "parentCollection": parent}})
 
     def __call__(self, method, url, headers, body, _seconds):
         path = urllib.parse.urlsplit(url).path
@@ -70,7 +75,7 @@ class Server:
             self.items[key] = {"key": key, "version": 1, **record}
             return 200, {"successful": {"0": {"key": key}}}
         if what == "collections":
-            return 200, ([] if method == "GET"
+            return 200, (self.collections if method == "GET"
                          else {"successful": {"0": {"key": "COLL2222"}}})
         if what.endswith("/file"):
             if b"upload=" in body:
@@ -155,6 +160,16 @@ class TestReading:
         assert item.creators == [Creator("Ilse", "Voss")]
         assert not item.only_authors
         assert item.pdfs[0].annotated and item.notes == ["NOTE2222"]
+
+    def test_collections_are_loaded_with_their_hierarchy(self, home):
+        server = Server()
+        server.add_collection("C1", "Oceanography", parent=False)
+        server.add_collection("C2", "Tides", parent="C1")
+        library = _api(server, home).load()
+        assert library.collection_paths() == {
+            "C1": "Oceanography",
+            "C2": "Oceanography / Tides",
+        }
 
 
 class TestChanging:

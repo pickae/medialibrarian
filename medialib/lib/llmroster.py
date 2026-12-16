@@ -62,7 +62,8 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
            "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
-           "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "FILM_IDENTIFY",
+           "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "PAPER_COLLECTION",
+           "PAPER_DATE", "FILM_IDENTIFY",
            "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "SPEAKER_NAMES", "DISC_EXTRAS",
            "BONUS_CATEGORY", "TRACK_ROLE",
@@ -258,6 +259,14 @@ PAPER_IDENTIFY = Task(
     "paper-identify", "find out which paper a PDF is from its opening page, "
     "where no catalogue knew it", requires=("web",), prefers=("reasoning",),
     effort="medium")
+PAPER_COLLECTION = Task(
+    "paper-collection", "choose which Zotero collection(s) a new paper "
+    "naturally fits into from the folder structure and what each holds",
+    prefers=("reasoning",), lean="balanced", effort="low")
+PAPER_DATE = Task(
+    "paper-date", "search the web for a paper's missing or fuller publication "
+    "date (year, month and day)",
+    requires=("web",), prefers=("reasoning",), effort="medium")
 FILM_IDENTIFY = Task(
     "film-identify", "pick which offered film matches an unmatched folder",
     prefers=("web", "reasoning"), lean="precise", effort="medium")
@@ -322,6 +331,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       COMIC_CONTENTS,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,
                                       PAPER_READ, PAPER_IDENTIFY,
+                                      PAPER_COLLECTION, PAPER_DATE,
                                       FILM_IDENTIFY, AMBIGUOUS_EDITIONS,
                                       COMMENTARY_NAMES, SPEAKER_NAMES,
                                       DISC_EXTRAS, BONUS_CATEGORY,

@@ -29,6 +29,7 @@ from medialib.lib.papers import Creator
 from medialib.lib.zotero import (
     REPLACES,
     Attachment,
+    Collection,
     Item,
     Library,
     ZoteroError,
@@ -178,12 +179,19 @@ class Database:
                     (Creator(first or "", last or ""), kind))
             for item_id, item in items.items():
                 item.credit(credited.get(item_id, []))
-            collections = dict(db.execute(
-                "SELECT collectionID, key FROM collections"))
+            raw_collections = db.execute(
+                "SELECT collectionID, key, collectionName, parentCollectionID "
+                "FROM collections WHERE libraryID = %s" % library).fetchall()
+            collections = {cid: key for cid, key, _name, _parent
+                           in raw_collections}
+            tree = [Collection(key, name, collections.get(parent, ""))
+                    for _cid, key, name, parent in raw_collections]
             filed: dict[int, list[str]] = {}
             for collection, item_id in db.execute(
                     "SELECT collectionID, itemID FROM collectionItems"):
-                filed.setdefault(item_id, []).append(collections[collection])
+                if collection in collections:
+                    filed.setdefault(item_id, []).append(
+                        collections[collection])
             for item_id, tag, kind in db.execute(
                     "SELECT itemID, name, type FROM itemTags JOIN tags "
                     "USING (tagID)"):
@@ -212,7 +220,7 @@ class Database:
                     loose.append(attachment)
             for item_id, item in items.items():
                 item.collections = filed.get(item_id, [])
-            return Library(items.values(), loose)
+            return Library(items.values(), loose, tree)
 
     # --- changing
 

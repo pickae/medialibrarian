@@ -127,3 +127,5 @@ paperTitleLength=80
 paperLookup=on
 paperReadLlm=on
 paperIdentifyLlm=on
+paperCollectionLlm=on
+paperDateLlm=on

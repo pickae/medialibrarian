@@ -146,7 +146,11 @@ which is less obvious:
   unidentified has its first two pages shown to your vision model
   (`paperReadLlm`) - one that does not read like a paper to a local model only -
   and then its file name and opening text go to your web-searching model
-  (`paperIdentifyLlm`). The library itself then syncs to
+  (`paperIdentifyLlm`); where your library has collections, their names, sample
+  titles already in them and each new paper's metadata and abstract go to your
+  model (`paperCollectionLlm`); and `-O dates -A` sends items with missing or
+  partial dates to your web-searching model (`paperDateLlm`). The library itself
+  then syncs to
   zotero.org if your Zotero is set to.
 - **`content-census-bi`** writes an `.html` page that loads the Perspective
   engine from jsDelivr when you open it, pinned to an exact release with the

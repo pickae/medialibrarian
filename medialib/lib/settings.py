@@ -214,6 +214,15 @@ SETTINGS: tuple[Setting, ...] = (
             "scan. What it finds is believed only where the page carries that "
             "title and author. Only a model that can search is asked - Claude, "
             "or one behind `llmHarness`: `on` or `off`", ("ingest-papers",)),
+    Setting("paperCollectionLlm", "Whether, under `-A`, a language model picks "
+            "existing Zotero collections that each new paper naturally fits "
+            "into from the folder names and what is already in them (the "
+            "`paper-collection` task, see docs/models.md): `on` or `off`",
+            ("ingest-papers",)),
+    Setting("paperDateLlm", "Whether `-O dates -A` asks a web-searching "
+            "language model directly for missing publication dates and for "
+            "missing months and days on partial dates (the `paper-date` task, "
+            "see docs/models.md): `on` or `off`", ("ingest-papers",)),
     # --- what a run keeps
     Setting("keepLanguages", "The languages ingest-movies' improved copy keeps "
             "beside the film's own language: a comma list of ISO 639-1 codes; "

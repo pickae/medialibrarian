@@ -284,6 +284,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-year` | web | reasoning | balanced |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light |
 | `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced |
+| `paper-collection` (which existing Zotero collections a new paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced |
+| `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced |
 | `film-identify` | - | web, reasoning | precise |
 | `ambiguous-editions` | web | reasoning | balanced |
 | `commentary-names` | - | reasoning, web | balanced |
@@ -319,8 +321,8 @@ one model can serve them all:
 | Effort | Tasks |
 | --- | --- |
 | none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
-| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
+| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
 Chapters stay at none because thinking made them slower and their titles
 worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
