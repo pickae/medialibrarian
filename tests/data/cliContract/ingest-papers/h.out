@@ -22,8 +22,9 @@ Options:
           identify (PDFs standing without a record), metadata
           (fill in what is missing), published (preprints that have
           come out since), dates (one format), duplicates (merge
-          them) and names (the PDFs' file names). A dry run unless
-          -w is given.
+          them), names (the PDFs' file names) and folders (file
+          unfiled items into collections; needs -A). A dry run
+          unless -w is given.
     -w, --write
           With -O: carry out what the dry run only prints.
     -A, --ai

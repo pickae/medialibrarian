@@ -254,6 +254,10 @@ class Store(Protocol):
         """Change the fields given, "" emptying one; a new type drops the
         fields it does not have."""
 
+    def file(self, item: Item, collections: Iterable[str]) -> None:
+        """Add ``item`` to the collections with the keys ``collections``,
+        leaving any collections it is already in."""
+
     def attach(self, item: Item, source: str, filename: str) -> Attachment: ...
 
     def rename(self, attachment: Attachment, filename: str) -> None: ...

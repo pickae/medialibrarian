@@ -55,7 +55,8 @@ USAGE_HEAD = """Usage:
     {program} -O <phases> [-w] [options]
 Options:"""
 
-PHASES = ("identify", "metadata", "published", "dates", "duplicates", "names")
+PHASES = ("identify", "metadata", "published", "dates", "duplicates", "names",
+          "folders")
 
 OPT_SPEC = """
 h |  | Print this help page.
@@ -71,8 +72,9 @@ O | <phases> | Run these phases over the library instead of ingesting a
           identify (PDFs standing without a record), metadata
           (fill in what is missing), published (preprints that have
           come out since), dates (one format), duplicates (merge
-          them) and names (the PDFs' file names). A dry run unless
-          -w is given.
+          them), names (the PDFs' file names) and folders (file
+          unfiled items into collections; needs -A). A dry run
+          unless -w is given.
 w |  | With -O: carry out what the dry run only prints.
 """
 
@@ -551,7 +553,8 @@ class Run:
                                    else " (dry run: -w carries it out)"))
         count = {"identify": self.loose_pdfs, "metadata": self.metadata,
                  "published": self.published, "dates": self.dates,
-                 "duplicates": self.duplicates, "names": self.names}[name]()
+                 "duplicates": self.duplicates, "names": self.names,
+                 "folders": self.folders}[name]()
         runlog.result("%s: %d %s" % (name, count, "change(s) made"
                                      if self.writing else "change(s) to make"))
 
@@ -643,6 +646,57 @@ class Run:
             count += self.change(
                 "%s -> %s" % (attachment.filename, name),
                 partial(self.store.rename, attachment, name))
+        return count
+
+    def folders(self) -> int:
+        """File unfiled papers into existing Zotero collections they naturally
+        fit into. Needs -A."""
+        if not runcontext.get(runcontext.AI_VARIABLE):
+            runlog.log("The folders phase needs -A; skipped.")
+            return 0
+        if not settings.switched_on(aipaper.COLLECTION_SWITCH_VARIABLE):
+            runlog.detail("  %s is off" % aipaper.COLLECTION_SWITCH_VARIABLE)
+            return 0
+        if not self.library.collections:
+            runlog.log("The library has no collections to file into.")
+            return 0
+        unfiled = [item for item in self.library.items
+                   if not item.collections and item.title]
+        if not unfiled:
+            return 0
+        models, why = llmroster.optional(llmroster.PAPER_COLLECTION)
+        if not models:
+            runlog.detail("  %s: %s" % (llmroster.PAPER_COLLECTION.name, why))
+            return 0
+        runlog.log("%d unfiled item(s)" % len(unfiled))
+        listing = aipaper.folder_listing(self.library)
+        kept = self.sources.kept if self.sources is not None else None
+        paths = self.library.collection_paths()
+
+        def pick(item: Item) -> list[str]:
+            paper = Paper(
+                title=item.title,
+                creators=list(item.creators),
+                date=item.date,
+                item_type=item.item_type,
+                abstract=item.fields.get("abstractNote", ""),
+                fields=dict(item.fields),
+            )
+            with llmclient.time_limit(llmroster.item_seconds()):
+                return aipaper.choose_collections(
+                    paper, self.library, listing=listing, models=models,
+                    kept=kept)
+
+        picked = llmclient.at_once(unfiled, pick, models[0].lanes())
+        safety.exit_if_aborted()
+        count = 0
+        for item, keys in zip(unfiled, picked, strict=True):
+            if not keys:
+                continue
+            names = ", ".join(paths.get(key, key) for key in keys)
+            count += self.change(
+                '"%s" -> [%s]' % (item.title, names),
+                partial(self.store.file, item, keys))
         return count
 
     def _looked_up(self, items: list[Item],
@@ -894,7 +948,14 @@ def main(argv: list, program: str = "ingest-papers",
         result = clioptions.parse(declaration, argv)
         clioptions.settle_verbosity(result)
         only = "O" in result.given
-        phases = _phases(result.values["onlyPhases"] or "") if only else []
+        raw_phases = result.values["onlyPhases"] or ""
+        phases = _phases(raw_phases) if only else []
+        if only and "folders" in phases and not runcontext.get(
+                runcontext.AI_VARIABLE):
+            if raw_phases.strip().lower() == "all":
+                phases = [name for name in phases if name != "folders"]
+            else:
+                raise clioptions.UsageError("The folders phase needs -A.")
         for letter, wants_phases in (("w", True), ("p", False), ("c", False)):
             if letter in result.given and only != wants_phases:
                 raise clioptions.UsageError("-%s goes %s -O." % (

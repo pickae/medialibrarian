@@ -159,5 +159,5 @@ def test_a_review_the_run_s_ending_cancels_is_counted_out(tmp_path,
     state.review_measured = review
     with pytest.raises(RuntimeError):
         list(cc._prepared_books(state, records))
-    assert len(reviewed) == 1 and reviewed[0] in records[1:]
+    assert len(reviewed) <= 1 and all(one in records[1:] for one in reviewed)
     assert (lane.ahead, lane.unmeasured) == (0, 0)

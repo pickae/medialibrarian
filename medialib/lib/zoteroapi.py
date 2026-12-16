@@ -367,6 +367,13 @@ class Api:
         if creators is not None:
             item.creators = list(creators)
 
+    def file(self, item: Item, collections: Iterable[str]) -> None:
+        merged = sorted({*item.collections, *collections})
+        if merged == sorted(item.collections):
+            return
+        self._patch(item.key, {"collections": merged})
+        item.collections = merged
+
     def attach(self, item: Item, source: str, filename: str) -> Attachment:
         key = self._post("items", {
             "itemType": "attachment", "linkMode": "imported_file",

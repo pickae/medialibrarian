@@ -106,6 +106,7 @@ given.
 | `dates` | puts every date in the one format, then fills in missing dates, and after those fills in missing months and days on partial dates (from the catalogues, or directly via a web-searching model under `-A`) |
 | `duplicates` | merges the items of one paper into the fullest, with their collections, tags and notes, and trashes all but the best of their PDFs |
 | `names` | names every PDF after its record; an item with several PDFs is left alone |
+| `folders` | files unfiled items (items in no collection) into the existing collection(s) they naturally fit into, from the folder structure and what is already in them; needs `-A` (`paper-collection`), skipped by `-O all` without `-A` |
 
 A document that cites a merged item keeps working: the item that stays records
 which one it replaced, as Zotero's own merge does.

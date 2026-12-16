@@ -126,6 +126,19 @@ class TestChanging:
         assert store.load().items[0].fields == {"title": "Slow Tides",
                                                 "date": "2021"}
 
+    def test_filing_adds_collections_without_dropping_existing_ones(
+            self, zotero, store):
+        ocean = zotero.add_collection("COLL1111", "Oceanography")
+        zotero.add_collection("COLL2222", "Tides", ocean)
+        item_id = zotero.add("AAAA2222", title="Slow Tides")
+        zotero.file_in(item_id, ocean)
+        item, = store.load().items
+        store.file(item, ["COLL2222"])
+        assert item.collections == ["COLL1111", "COLL2222"]
+        assert sorted(store.load().items[0].collections) == [
+            "COLL1111", "COLL2222"]
+        assert _state(zotero, "AAAA2222") == (5, 0)
+
     def test_a_new_type_drops_the_fields_it_has_not(self, zotero, store):
         zotero.add("AAAA2222", "preprint", title="Slow Tides",
                    repository="arXiv", extra="arXiv:2101.00001")

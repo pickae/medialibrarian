@@ -354,6 +354,16 @@ class Database:
         if creators is not None:
             item.creators = list(creators)
 
+    def file(self, item: Item, collections: Iterable[str]) -> None:
+        keys = [key for key in collections if key not in item.collections]
+        if not keys:
+            return
+        with self._changing() as db:
+            item_id = self._id(db, item.key)
+            self._file_under(db, item_id, keys)
+            self._touch(db, item_id)
+        item.collections = sorted({*item.collections, *keys})
+
     def attach(self, item: Item, source: str, filename: str) -> Attachment:
         folder = ""
         try:
