@@ -127,6 +127,33 @@ def lane_run(tmp_path, monkeypatch):
     return run
 
 
+def test_a_book_is_said_encoded_before_it_is_finished(tmp_path):
+    """Both finishing threads can be held for minutes by a chapter search:
+    the books encoded meanwhile are told of at once, not once one is free."""
+    release = threading.Event()
+    encoded, all_encoded = [], threading.Event()
+
+    def told(item):
+        encoded.append(item)
+        if len(encoded) == 4:
+            all_encoded.set()
+
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda _item: release.wait(30), 1, lambda line: None,
+                        encoded=told)
+    try:
+        for book in range(4):
+            folder = lane.folder()
+            open(f"{folder}/{gpulane.MANIFEST}", "w").close()
+            open(f"{folder}/{gpulane.READY}", "w").close()
+            lane.expect(folder, book)
+        assert all_encoded.wait(20)
+    finally:
+        release.set()
+        _close(lane)
+    assert sorted(encoded) == [0, 1, 2, 3]
+
+
 def test_every_book_comes_back_once_all_its_pages_have_outputs(lane_run):
     finished, outputs, called, lane = lane_run(
         {"one": ["p1.jpg", "decline.jpg"], "two": ["p2.jpg"]})

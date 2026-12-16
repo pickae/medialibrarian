@@ -829,7 +829,8 @@ class Run:
         cut = ["-crop", geometry, "+repage"]
         if self.options.get("gpuLane"):
             reason = self._to_lane(relative, out, tuple(box), "trimmed",
-                                   "TRIM (GPU, reviewed)", probe, note=note)
+                                   "FOR THE GPU (reviewed crop)", probe,
+                                   note=note)
             if reason:
                 self._cpu_to_lane(relative, out, cut, "trimmed", "TRIM",
                                   pixels, why=reason, note=note)
@@ -855,7 +856,7 @@ class Run:
         """
         pixels = width * height
         reason = self._to_lane(
-            relative, out, category="converted", label="CONV (GPU, -c)",
+            relative, out, category="converted", label="FOR THE GPU",
             probe=probe, size=(width, height))
         if reason is None:
             return
@@ -895,7 +896,8 @@ class Run:
                     "pixels": pixels,
                     "cpu": imagemagick.convert_argv(self._encode_arguments(
                         os.path.abspath(relative), out, extra))})
-        self.record(category, label, relative, pixels=pixels)
+        self.record(category, "FOR THE CPU (%s)" % label, relative,
+                    pixels=pixels)
 
     def _list(self, entry: dict) -> None:
         """One line of the lane's manifest."""
@@ -1013,7 +1015,7 @@ class Run:
 
     def _to_lane(self, relative: str, out: str, crop=None,
                  category: str = "converted",
-                 label: str = "CONV (GPU)", probe: str = "",
+                 label: str = "FOR THE GPU", probe: str = "",
                  size=None, note: str = "") -> str | None:
         """Hand this image to the GPU lane of the run that started this one,
         and answer why it was not taken: None when it was, or when there is no
@@ -1573,13 +1575,19 @@ def _print_footer(state, started, own_safety_log) -> None:
     # costs a stat or a header read, and averaging over those would flatter the
     # encoder.
     encoded = state.counter("converted") + state.counter("trimmed")
+    # Under a lane nothing was encoded here: the pages were listed for the run
+    # that owns the encoders, which reports their time and speed itself.
+    listed = bool(state.options.get("gpuLane"))
     runlog.say("\n")
-    if encoded == total:
+    if listed:
+        runlog.say("Sorted %d of %d images for the encoders in %.2f seconds\n"
+                   % (encoded, total, runtime))
+    elif encoded == total:
         runlog.say("Converted %d images in %.2f seconds\n" % (total, runtime))
     else:
         runlog.say("Converted %d of %d images in %.2f seconds\n"
                    % (encoded, total, runtime))
-    if encoded > 0:
+    if encoded > 0 and not listed:
         runlog.say("%.3f seconds per image\n" % (runtime / encoded))
     ended = time.time()
     cpu_started = state.cpu_started or ended
@@ -1587,7 +1595,7 @@ def _print_footer(state, started, own_safety_log) -> None:
                                  ("CPU", "cpu", ended - cpu_started)):
         line = _road_line(label, state.counter(road + "Images"),
                           state.counter(road + "Pixels"), seconds)
-        if line:
+        if line and not listed:
             runlog.say(line)
 
     # The breakdown only once there is one: a run in which every image was

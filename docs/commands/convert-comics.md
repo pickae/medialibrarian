@@ -44,6 +44,23 @@ With no options, a run:
 Pages and AVIFs are intermediate and never leave RAM: the `.cbz` files are the
 only thing written to disk.
 
+### Following a run
+
+The steps overlap, so each counts its books on its own:
+
+| Line | Said |
+| --- | --- |
+| `[3/101] Unpacking: …` | when the book's unpacking starts, with the path it is going to |
+| `[3/101] Crops reviewed: …` | when the model has looked at its crops (`-A`, [below](#crop-review)) |
+| `[3/101] Encoded: …` | when its last page is encoded |
+| `Looking for chapters (312 pages): …` | when the chapter search of a long book starts (`-A`, [below](#chapters-of-long-books)); not counted, since most books have none |
+| `[3/101] Packaged: …` | when its `.cbz` is written |
+
+A book that fails, or that is repackaged unconverted, is counted in the steps it
+does not go through without a line of its own, so a step's numbers may skip one.
+Where the model and the encoder take turns on the card, many books are unpacked
+before the first is encoded.
+
 **With [av1gpu](https://github.com/maddog107/av1gpu) installed, the pages are
 encoded on the NVIDIA card and the CPU at once**, both kept busy:
 

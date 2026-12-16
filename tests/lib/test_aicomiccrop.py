@@ -192,11 +192,16 @@ class TestConvertComics:
         monkeypatch.setattr(aicomiccrop, "review_book",
                             lambda pages, **_k: {"Page.JPG": (10, 20, 910, 1320)})
         bumped = {}
+        said = []
         counters = type("C", (), {"bump": lambda self, name, n=1:
-                                  bumped.__setitem__(name, n)})()
+                                  bumped.__setitem__(name, n),
+                                  "progress": lambda self, step, line:
+                                  said.append((step, line))})()
         state = cc.Run(crop_review=True, keep_pages=False, fuzz=10,
                        crop_meter="", counters=counters)
         crops = state._review_crops(str(book), "book.cbz")
+        assert said == [(cc.REVIEWED, "Crops reviewed: book.cbz "
+                                      "(1 page(s) recropped)")]
         assert json.loads(pathlib.Path(crops).read_text()) == {
             "page.jpg": [900, 1300, 10, 20]}
         assert bumped == {"pagesRecropped": 1}
@@ -228,7 +233,8 @@ class TestConvertComics:
         monkeypatch.setattr(aicomiccrop, "review_book",
                             lambda pages, **_k: reviewed.setdefault(
                                 "pages", dict(pages)) and {})
-        state = cc.Run(crop_review=True, keep_pages=False, fuzz=10,
+        state = cc.Run(counters=cc.Counters(str(tmp_path)), crop_review=True,
+                       keep_pages=False, fuzz=10,
                        crop_meter="", card="av1gpu")
         assert state._review_crops(str(book), "book.cbz") == ""
         assert asked["paths"] == [str(book / "a.jpg"), str(book / "b.png")]
@@ -265,7 +271,8 @@ class TestConvertComics:
                 "a.jpg", W, H, (0, 0, W, H), None, "white"))))
         monkeypatch.setattr(aicomiccrop, "review_book",
                             lambda pages, **_k: events.append("review") or {})
-        state = cc.Run(crop_review=True, keep_pages=False, fuzz=10,
+        state = cc.Run(counters=cc.Counters(str(tmp_path)), crop_review=True,
+                       keep_pages=False, fuzz=10,
                        crop_meter="", card="av1gpu", lane=Lane())
         assert state._review_crops(str(book), "book.cbz") == ""
         assert events == ["cpu", "model in", "review", "model out"]

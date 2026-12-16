@@ -162,13 +162,16 @@ class Lane:
     and encodes it, or None for a blank page, and the verdict ("trimmed",
     "converted" or "blank") with the figures it was reached on, which the run
     says under -v. <name_of> answers a book's display name from its item, for
-    those lines. <turns> False is a model that runs beside the card - not
+    those lines. <encoded>, when given, is called with a book's item the
+    moment its last page has an output, before the book waits for a <finish>
+    thread. <turns> False is a model that runs beside the card - not
     on it, or fitting beside the encoder - and the model's turns are not
     taken at all."""
 
     def __init__(self, encoder: str, root: str, quality: int, preset: str,
                  chroma: str, finish, cpu_jobs: int, log, trim=(),
-                 resolve=None, name_of=None, turns: bool = True) -> None:
+                 resolve=None, name_of=None, turns: bool = True,
+                 encoded=None) -> None:
         self.encoder = encoder
         self.turns = turns
         self.trim = list(trim)
@@ -179,6 +182,7 @@ class Lane:
         self.preset = preset
         self.chroma = chroma
         self.finish = finish
+        self.encoded = encoded
         self.log = log
         self.cpu_jobs = max(1, cpu_jobs)
         self.budget = CHUNK_MEGAPIXELS * 1_000_000
@@ -731,5 +735,6 @@ class Lane:
 
     def _finished(self, book: _Book) -> None:
         shutil.rmtree(book.folder, ignore_errors=True)
-
+        if self.encoded is not None:
+            self.encoded(book.item)
         self.finishers.submit(self.finish, book.item)
