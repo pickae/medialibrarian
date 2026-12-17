@@ -416,9 +416,9 @@ class TestSharedDiscoveryAndWidenedInputs:
         p1 = b"C" * (12 * 1024)
         p2 = b"D" * (12 * 1024)
 
-        def fake_verdict(path, **_kwargs):
+        def fake_verdict(path, max_height_px="0"):
             is_comic = os.path.basename(path) == "Scanned.pdf"
-            return type("V", (), {"is_comic": is_comic, "reason": "test"})()
+            return (is_comic, 20, 20 if is_comic else 2, 150)
 
         def fake_extract(src, destination, *_args, **_kwargs):
             os.makedirs(destination, exist_ok=True)

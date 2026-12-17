@@ -264,13 +264,16 @@ def _ensure_cbz_books(
                               % (os.path.basename(pdf_path),
                                  os.path.basename(target)))
                 continue
-            verdict = comicpdf.comic_pdf_verdict(
-                pdf_path,
-                turn=lambda: llmclient.time_limit(llmroster.item_seconds()))
-            if not verdict.is_comic:
+            comic, pages, good, _dpi = comicpdf.comic_pdf_verdict(pdf_path)
+            if not comic:
                 non_comic_pdfs += 1
+                reason = (
+                    "its pages could not be read" if pages <= 0
+                    else "%d of %d page(s) hold one full-page image"
+                    % (good, pages)
+                )
                 runlog.say("    Skip (not a comic PDF): %s (%s)\n"
-                           % (os.path.basename(pdf_path), verdict.reason))
+                           % (os.path.basename(pdf_path), reason))
                 continue
             if _pack_archive_to_cbz(pdf_path, target, work_dir, ways):
                 packed_count += 1
@@ -322,7 +325,7 @@ def _target_cbz_for_file(path: str) -> str:
 
 
 def _pack_archive_to_cbz(src: str, target: str, work_dir: str,
-                         ways: Sequence[str]) -> bool:
+                         ways: tuple[str, ...]) -> bool:
     file_name = os.path.basename(src)
     runlog.say("Packing: %s -> %s\n" % (src, os.path.basename(target)))
     book_dir = tempfile.mkdtemp(prefix="pack.", dir=work_dir)
