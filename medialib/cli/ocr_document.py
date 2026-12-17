@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 from medialib import commands
 from medialib.lib import (
+    aidocumentads,
     ailatex,
     archives,
     clioptions,
@@ -321,10 +322,11 @@ class _Run:
     def _make(self, document: Document, scratch: str) -> str:
         """The document made and put in its place: what to say of it, "" where
         it failed."""
-        source = self._as_pdf(document, scratch)
+        source, ads_dropped = self._as_pdf(document, scratch)
         if not source:
             self._fail(document, "it could not be unpacked")
             return ""
+        ads_note = ", %d ad page(s) dropped" % ads_dropped if ads_dropped else ""
         place = os.path.join(self.output_dir, document.target)
         title = "" if document.members else os.path.basename(document.target)
         if self.latex:
@@ -335,7 +337,7 @@ class _Run:
                 self._fail(document, "it could not be recreated")
                 return ""
             _put_folder(made, place)
-            return _said(outcome)
+            return _said(outcome) + ads_note
         made = os.path.join(scratch, "made.pdf")
         engine = pdfocr.add_text_layer(source, made, title=title)
         if safety.abort_requested():
@@ -352,13 +354,16 @@ class _Run:
             self._fail(document, why)
             return ""
         if not engine:
+            if ads_dropped:
+                return "has its text already" + ads_note
             self.copied += 1
             return "has its text already, copied"
-        return "read by " + engine
+        return "read by " + engine + ads_note
 
-    def _as_pdf(self, document: Document, scratch: str) -> str:
-        """The document as a PDF: itself, or its images bound into one; ""
-        where its archive does not unpack."""
+    def _as_pdf(self, document: Document, scratch: str) -> tuple[str, int]:
+        """The document as a PDF (with any confirmed ad pages dropped under
+        ``-A``), and how many ad pages were dropped; ``("", 0)`` where its
+        archive does not unpack."""
         members = list(document.members)
         if document.archived:
             folder = os.path.join(scratch, "unpacked")
@@ -367,16 +372,22 @@ class _Run:
             link = os.path.join(scratch, "archive." + _archive_type(document.source))
             os.symlink(document.source, link)
             if archives.extract_archive(link, folder):
-                return ""
+                return "", 0
             members = [os.path.join(folder, name) for name in members]
             if len(members) == 1 and _extension(members[0]) == "pdf":
-                return members[0]
+                return aidocumentads.filter_pdf_ads(
+                    members[0], scratch, doc_name=document.target,
+                    tally=self.tally)
         if not members:
-            return document.source
+            return aidocumentads.filter_pdf_ads(
+                document.source, scratch, doc_name=document.target,
+                tally=self.tally)
+        members, ads_dropped = aidocumentads.filter_image_ads(
+            members, doc_name=document.target, tally=self.tally)
         bound = os.path.join(
             scratch, os.path.basename(document.target) + ".pdf")
         imagepdf.write(members, bound, scratch)
-        return bound
+        return bound, ads_dropped
 
     def report(self) -> int:
         runlog.say("Finished: %d of %d document(s) made%s%s.\n" % (

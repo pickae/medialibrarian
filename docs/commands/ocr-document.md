@@ -44,6 +44,24 @@ each engine gets wrong and how small each storage is.
 A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is.
 
+## Ad-page check
+
+Under `-A`, when a vision model is configured and `documentAdsLlm` is on (the
+`document-ads` task in [language models](../models.md), needing `vision` and
+leaning `light`), every multi-page document's pages are checked in reading order
+in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
+
+- Each batch is shown to the model as small rendered JPEGs (up to 1024×1024)
+  alongside the 1-based page range out of the document's total page count.
+- Only an explicit, high-confidence `ad` verdict drops a page; `book`,
+  `unsure`, medium/low confidence, unreadable JSON, an unrenderable image, or
+  any model error always keeps it.
+- Single-page documents, digitally signed PDFs, and any document where every
+  page is flagged as an ad are left untouched.
+- For PDFs, confirmed ad pages are removed with `qpdf` while preserving the
+  rest of the PDF; for image folders and archives, they are dropped before the
+  pages are bound into a PDF. Set `documentAdsLlm=off` to skip the check.
+
 ## LaTeX projects (`-l`)
 
 Needs `-A` with a vision model, and a TeX. Each document becomes a folder:

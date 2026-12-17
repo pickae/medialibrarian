@@ -798,6 +798,10 @@ SETTINGS: tuple[Setting, ...] = (
             "for advertisements (the `comic-ads` task); fewer for a model "
             "with a smaller context window (docs/models.md, Batching)",
             ("convert-comics",)),
+    Setting("documentAdsBatch", "The most scanned document pages one vision "
+            "request checks for advertisements (the `document-ads` task); "
+            "fewer for a model with a smaller context window (docs/models.md, "
+            "Batching)", ("ocr-document",)),
     Setting("comicChapterBatch", "The most comic pages one vision request "
             "looks through for chapter starts (the `comic-chapters` task); "
             "fewer for a model with a smaller context window (docs/models.md, "
@@ -899,6 +903,17 @@ SETTINGS: tuple[Setting, ...] = (
             "chapter overlap are sent to the model. When `off` or with no "
             "vision model, no pages are dropped as ads: `on` or `off`",
             ("convert-comics",), "on"),
+    Setting("documentAdsLlm", "Whether, under -A, a scanned document's pages "
+            "are shown in batches to a vision model to detect and drop "
+            "advertisement and promotional pages — including series-overview "
+            "grids of cover thumbnails and unofficial online "
+            "distributor/scanner pages (the `document-ads` task, see "
+            "docs/models.md): small rendered copies of the pages and their "
+            "page range out of the total are sent to the model, and only a "
+            "high-confidence ad verdict is dropped. Digitally signed PDFs "
+            "are never modified. When `off` or with no vision model, no "
+            "pages are dropped as ads: `on` or `off`",
+            ("ocr-document",), "on"),
     Setting("comicCropReviewLlm", "Whether the pages of a comic whose crop "
             "stands out from the rest of the book are cropped again from their "
             "ink without specks, and shown to a vision model to judge bands at "

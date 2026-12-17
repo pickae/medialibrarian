@@ -1,5 +1,6 @@
 """Shared vision-LLM advertisement detection building blocks for e-books
-(:mod:`medialib.lib.aibookimages`) and comics (:mod:`medialib.lib.aicomicads`).
+(:mod:`medialib.lib.aibookimages`), comics (:mod:`medialib.lib.aicomicads`),
+and scanned documents (:mod:`medialib.lib.aidocumentads`).
 
 Both formats look for the same kinds of promotional junk — publisher series
 overviews with small cover thumbnails, cross-promotion banners, and unofficial
