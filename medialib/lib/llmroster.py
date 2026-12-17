@@ -58,7 +58,7 @@ from medialib.lib import llmbatch, llmclient, llmtraits, runcontext, runlog, set
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
            "CONTENTS_SEARCH", "SUBTITLE_OCR", "PDF_OCR", "PDF_STRUCTURE",
-           "DOCUMENT_LATEX", "DOCUMENT_TIKZ",
+           "DOCUMENT_LATEX", "DOCUMENT_TIKZ", "DOCUMENT_ADS",
            "VIDEO_PROFILE",
            "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
@@ -86,6 +86,7 @@ GAPS_CHECK_BATCH_VARIABLE = "findGapsBatch"
 SUBTITLE_OCR_BATCH_VARIABLE = "subtitleOcrBatch"
 PDF_OCR_BATCH_VARIABLE = "pdfOcrBatch"
 PDF_STRUCTURE_BATCH_VARIABLE = "pdfStructureBatch"
+DOCUMENT_ADS_BATCH_VARIABLE = "documentAdsBatch"
 LETTERBOXD_MATCH_BATCH_VARIABLE = "letterboxdMatchBatch"
 BOOK_IMAGE_CHECK_BATCH_VARIABLE = "bookJunkImagesBatch"
 COMIC_PAGE_CHECK_BATCH_VARIABLE = "comicEmptyPageBatch"
@@ -201,6 +202,14 @@ DOCUMENT_TIKZ = Task(
     "document-tikz", "redraw a scanned document's drawings in TikZ, and tell "
     "whether they match", requires=("vision",), prefers=("reasoning",),
     lean="precise", effort="low", window=24000)
+DOCUMENT_ADS = Task(
+    "document-ads", "detect advertisement and promotional pages in a scanned "
+    "document", requires=("vision",), lean="light",
+    # a page; a verdict object back
+    batching=llmbatch.Batching(DOCUMENT_ADS_BATCH_VARIABLE,
+                               item_tokens=_PICTURE_TOKENS,
+                               answer_tokens=50,
+                               base_tokens=1100), effort="none")
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
     "encoding profile", requires=("vision",), lean="light", effort="none")
@@ -367,6 +376,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       COVER_LOOK, CONTENTS_SEARCH,
                                       SUBTITLE_OCR, PDF_OCR, PDF_STRUCTURE,
                                       DOCUMENT_LATEX, DOCUMENT_TIKZ,
+                                      DOCUMENT_ADS,
                                       VIDEO_PROFILE,
                                       MUSIC_SEARCH,
                                       PODCAST_ADS, FRAGMENT_CLASSIFY, GAPS_CHECK,

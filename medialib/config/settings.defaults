@@ -87,6 +87,7 @@ findGapsBatch=25
 subtitleOcrBatch=16
 pdfOcrBatch=32
 pdfStructureBatch=60
+documentAdsBatch=8
 pdfOcrPictures=jpeg2000
 letterboxdMatchBatch=20
 bookJunkImagesBatch=8

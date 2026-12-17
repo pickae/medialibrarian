@@ -10,6 +10,7 @@ import pytest
 
 from medialib.cli import ocr_document
 from medialib.lib import (
+    aidocumentads,
     ailatex,
     imagepdf,
     latexbuild,
@@ -131,6 +132,36 @@ class TestSearchable:
         assert self._held(tmp_path) == {"report.pdf": "x"}
         assert self._run(tmp_path, "-f") == 0
         assert self._held(tmp_path) == {"report.pdf": "read x"}
+
+    def test_ad_pages_dropped_from_images_and_pdfs(self, tmp_path, tools,
+                                                   monkeypatch, capsys):
+        _touch(tmp_path / "in", "scans/1.jpg", "scans/2.jpg", "book.pdf",
+               "digital.pdf")
+        (tmp_path / "in" / "scans" / "1.jpg").write_text("p1", encoding="utf-8")
+        (tmp_path / "in" / "scans" / "2.jpg").write_text("ad", encoding="utf-8")
+
+        monkeypatch.setattr(
+            aidocumentads, "filter_image_ads",
+            lambda members, **_k: ([m for m in members if not m.endswith("2.jpg")], 1),
+        )
+
+        def fake_pdf_filter(src, scratch, **_k):
+            trimmed = os.path.join(scratch, "trimmed-" + os.path.basename(src))
+            Path(trimmed).write_text("trimmed " + os.path.basename(src),
+                                     encoding="utf-8")
+            return trimmed, 2
+
+        monkeypatch.setattr(aidocumentads, "filter_pdf_ads", fake_pdf_filter)
+
+        assert self._run(tmp_path) == 0
+        assert self._held(tmp_path) == {
+            "scans.pdf": "read p1;",
+            "book.pdf": "read trimmed book.pdf",
+            "digital.pdf": "trimmed digital.pdf",
+        }
+        err = capsys.readouterr().err
+        assert "1 ad page(s) dropped" in err
+        assert "2 ad page(s) dropped" in err
 
 
 @pytest.mark.fs
