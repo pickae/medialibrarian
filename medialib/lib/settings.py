@@ -794,6 +794,10 @@ SETTINGS: tuple[Setting, ...] = (
             "request checks (the `comic-page-check` task); fewer for a model "
             "with a smaller context window (docs/models.md, Batching)",
             ("convert-comics",)),
+    Setting("comicAdsBatch", "The most comic pages one vision request checks "
+            "for advertisements (the `comic-ads` task); fewer for a model "
+            "with a smaller context window (docs/models.md, Batching)",
+            ("convert-comics",)),
     Setting("comicChapterBatch", "The most comic pages one vision request "
             "looks through for chapter starts (the `comic-chapters` task); "
             "fewer for a model with a smaller context window (docs/models.md, "
@@ -885,6 +889,15 @@ SETTINGS: tuple[Setting, ...] = (
             "task, see docs/models.md): a small rendered copy is sent to the "
             "model. When `off` or with no vision model, the existing 10 KiB "
             "size-only rule applies unchanged: `on` or `off`",
+            ("convert-comics",), "on"),
+    Setting("comicAdsLlm", "Whether, under -A, a comic's pages are shown in "
+            "batches to a vision model to detect and drop advertisement and "
+            "promotional pages — including series-overview grids of cover "
+            "thumbnails and unofficial online distributor/scanlator pages "
+            "(the `comic-ads` task, see docs/models.md): small rendered "
+            "copies of the pages, their page range out of the total, and any "
+            "chapter overlap are sent to the model. When `off` or with no "
+            "vision model, no pages are dropped as ads: `on` or `off`",
             ("convert-comics",), "on"),
     Setting("comicCropReviewLlm", "Whether the pages of a comic whose crop "
             "stands out from the rest of the book are cropped again from their "

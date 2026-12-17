@@ -51,7 +51,8 @@ Options:
                     that fails: names (clean book and folder names), repack
                     (clean junk, alternate-format duplicates, numbering, chapter
                     layout and stored zip), empty (drop blank pages; uses the
-                    vision model under -A) and chapters (find and write chapters
+                    vision model under -A), ads (drop advertisement pages;
+                    needs -A) and chapters (find and write chapters
                     for long books; needs -A). Cannot be combined with -k, -Q,
                     -u, -g, -s, -m or -f.
     -A, --ai        Let language models help (docs/models.md). Without -A no

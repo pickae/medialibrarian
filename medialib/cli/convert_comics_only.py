@@ -21,6 +21,10 @@ requested by ``-O`` run over the resulting ``.cbz`` books:
 * ``empty`` - drops blank/empty pages (``< 10 KiB`` without ``-A``, or
   ``< 40 KiB`` judged by the ``comic-page-check`` vision model under ``-A``),
   keeping existing chapters aligned with the surviving pages;
+* ``ads`` - drops advertisement and promotional pages judged by the
+  ``comic-ads`` vision model (needs ``-A``), telling the model the page range
+  and any existing chapter overlap, and keeping chapters aligned with the
+  surviving pages;
 * ``chapters`` - finds and writes chapters into unchaptered long books (over
   ``comicChapterMinPages`` pages; needs ``-A``).
 
@@ -48,6 +52,7 @@ from medialib.cli.convert_comics_archive import (
     extract,
 )
 from medialib.lib import (
+    aicomicads,
     aicomicchapters,
     aicomicpage,
     clioptions,
@@ -67,12 +72,13 @@ from medialib.lib import (
 )
 from medialib.lib.runlog import log
 
-ONLY_PHASES = ("names", "repack", "empty", "chapters")
-ONLY_NEEDS_AI = ("chapters",)
+ONLY_PHASES = ("names", "repack", "empty", "ads", "chapters")
+ONLY_NEEDS_AI = ("ads", "chapters")
 _FULL_ONLY_FLAGS = ("k", "Q", "u", "g", "s", "m", "f")
 
 _PHASE_TASKS = {
     "empty": (llmroster.COMIC_PAGE_CHECK,),
+    "ads": (llmroster.COMIC_ADS,),
     "chapters": (llmroster.COMIC_CHAPTERS, llmroster.COMIC_CONTENTS),
 }
 
@@ -160,6 +166,8 @@ def run_only(phases: Sequence[str], comic_paths: Sequence[str], *,
             status = _run_repack(books, counter_dir)
         elif phase == "empty":
             status = _run_empty(books, program, counter_dir)
+        elif phase == "ads":
+            status = _run_ads(books, program, counter_dir)
         elif phase == "chapters":
             status = _run_chapters(books, program, counter_dir)
         else:
@@ -678,6 +686,85 @@ def _run_empty(books: Sequence[str], program: str,
     if kept_total:
         runlog.say("%d small page(s) kept\n" % kept_total)
     cc.report_empty_page_model(model_meter)
+    if failed:
+        sys.stderr.write("%d book(s) failed\n" % failed)
+    return 1 if failed else 0
+
+
+def _run_ads(books: Sequence[str], program: str,
+             counter_dir: str) -> int:
+    if not aicomicads.enabled():
+        runlog.say("comicAdsLlm is off; nothing to do.\n")
+        return 0
+    if aicomicads.resolve_models():
+        if tooldeps.require_tools(program, [imagemagick.CONVERT_SPEC]):
+            return 1
+    work_dir = _make_work_dir("convertComicsAds")
+    if work_dir is None:
+        return 1
+
+    model_meter = os.path.join(counter_dir, "adsModel.meter")
+    runlog.say("Ad pages\n========\n\n")
+    started = time.time()
+    updated = dropped_total = failed = 0
+    ways = comicchapters.styles()
+    total = len(books)
+
+    for index, cbz_path in enumerate(books, 1):
+        if safety.abort_requested():
+            break
+        file_name = os.path.basename(cbz_path)
+        runlog.say("%sChecking for ads: %s\n"
+                   % (runlog.counted_prefix(index, total), cbz_path))
+        with errorlog.working_on(cbz_path, item=file_name):
+            comment = read_zip_comment(cbz_path)
+            book_dir = tempfile.mkdtemp(prefix="book.", dir=work_dir)
+            source_path = book_dir + comicchapters.SOURCE_SUFFIX
+            try:
+                unpacked = extract(cbz_path, book_dir, 0, source=cbz_path,
+                                   threads=cc.PREPARE_THREADS,
+                                   record=source_path)
+                if not os.path.isdir(book_dir) or not cc._files_matching(
+                        book_dir, enums.IMAGE_EXTENSIONS):
+                    comicchapters.take_source(source_path)
+                    if unpacked is not None and not unpacked.ok:
+                        toolcapture.report_failure(
+                            unpacked,
+                            warning="could not unpack %s" % file_name)
+                    sys.stderr.write("    Skip (no pages): %s\n" % file_name)
+                    failed += 1
+                    continue
+                source = comicchapters.take_source(source_path)
+                kept_chapters = cc._input_chapters(book_dir, source)
+                dropped = cc.drop_ad_pages(
+                    book_dir, file_name,
+                    chapters=kept_chapters,
+                    meter_file=model_meter,
+                    turn=lambda pages: llmclient.time_limit(
+                        cc._ads_time_limit(pages)),
+                    extensions=enums.IMAGE_EXTENSIONS)
+                if not dropped:
+                    continue
+                kept_chapters = cc._input_chapters(book_dir, source)
+                cc._number_pages(book_dir)
+                if kept_chapters and ways:
+                    comicchapters.write_comic_chapters(book_dir, kept_chapters,
+                                                       ways)
+                if repack_cbz_in_place(book_dir, cbz_path, work_dir, comment):
+                    updated += 1
+                    dropped_total += dropped
+                    runlog.say("    Dropped %d ad page(s): %s\n"
+                               % (dropped, file_name))
+                else:
+                    failed += 1
+            finally:
+                comicchapters.take_source(source_path)
+                shutil.rmtree(book_dir, ignore_errors=True)
+
+    runtime = time.time() - started
+    runlog.say("\nUpdated %d of %d book(s) in %.2f seconds (%d ad page(s) "
+               "dropped)\n" % (updated, total, runtime, dropped_total))
+    cc.report_ads_model(model_meter)
     if failed:
         sys.stderr.write("%d book(s) failed\n" % failed)
     return 1 if failed else 0

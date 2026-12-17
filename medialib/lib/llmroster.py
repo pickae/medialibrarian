@@ -63,7 +63,7 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
-           "COMIC_PAGE_CHECK", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
+           "COMIC_PAGE_CHECK", "COMIC_ADS", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "PAPER_COLLECTION",
            "PAPER_DATE", "FILM_IDENTIFY",
@@ -89,6 +89,7 @@ PDF_STRUCTURE_BATCH_VARIABLE = "pdfStructureBatch"
 LETTERBOXD_MATCH_BATCH_VARIABLE = "letterboxdMatchBatch"
 BOOK_IMAGE_CHECK_BATCH_VARIABLE = "bookJunkImagesBatch"
 COMIC_PAGE_CHECK_BATCH_VARIABLE = "comicEmptyPageBatch"
+COMIC_ADS_BATCH_VARIABLE = "comicAdsBatch"
 COMIC_CHAPTERS_BATCH_VARIABLE = "comicChapterBatch"
 COMMENTARY_NAMES_BATCH_VARIABLE = "commentaryNamesBatch"
 BONUS_CATEGORY_BATCH_VARIABLE = "bonusCategoryBatch"
@@ -254,6 +255,14 @@ COMIC_PAGE_CHECK = Task("comic-page-check", "check whether a small comic page "
                                                    item_tokens=_PICTURE_TOKENS,
                                                    answer_tokens=40,
                                                    base_tokens=800), effort="none")
+COMIC_ADS = Task("comic-ads", "detect advertisement and promotional pages in "
+                 "a comic book",
+                 requires=("vision",), lean="light",
+                 # a page; a verdict object back
+                 batching=llmbatch.Batching(COMIC_ADS_BATCH_VARIABLE,
+                                            item_tokens=_PICTURE_TOKENS,
+                                            answer_tokens=50,
+                                            base_tokens=1100), effort="none")
 COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          "cropped out of line with the rest of their book",
                          requires=("vision",), lean="light",
@@ -363,7 +372,8 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       PODCAST_ADS, FRAGMENT_CLASSIFY, GAPS_CHECK,
                                       LETTERBOXD_MATCH, BOOK_LANGUAGE,
                                       BOOK_IMAGE_CHECK, ERROR_TRIAGE,
-                                      COMIC_PAGE_CHECK, COMIC_CROP_REVIEW,
+                                      COMIC_PAGE_CHECK, COMIC_ADS,
+                                      COMIC_CROP_REVIEW,
                                       COMIC_PDF_JUDGE, COMIC_CHAPTERS,
                                       COMIC_CONTENTS,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,
