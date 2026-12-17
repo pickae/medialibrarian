@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import pytest
 
 from medialib.cli import convert_comics as cc
-from medialib.lib import aicomicads, llmclient, llmroster, settings
+from medialib.lib import aicomicads, settings
 from medialib.lib.comicchapters import ComicChapter
 
 pytestmark = pytest.mark.pure
@@ -85,7 +85,10 @@ class TestPromptAndChapters:
         ]
         spanning = aicomicads.chapter_overlap(range(17, 25), 48, chapters)
         assert "3 chapters" in spanning
-        assert 'pages 17-20 (Images 1-4): Chapter 1 "Opening" (pages 1-20; includes the end of this chapter)' in spanning
+        assert (
+            'pages 17-20 (Images 1-4): Chapter 1 "Opening" '
+            '(pages 1-20; includes the end of this chapter)'
+        ) in spanning
         assert 'pages 21-24 (Images 5-8): Chapter 2 "The Return" (pages 21-40)' in spanning
 
         single = aicomicads.chapter_overlap([20], 48, chapters)
