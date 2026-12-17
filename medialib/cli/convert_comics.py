@@ -173,18 +173,12 @@ s | <speed> | av1 speed preset, lower is slower, default {speed}
 m | <maxRes> | maximum resolution (height) to keep, default {max_res}
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
-O | <phases> | do only these lossless phases on each <comicPath> (a comic file,
-                    a loose folder of page images, or a folder tree of comics):
-                    non-.cbz inputs (.cbr, .cb7, comic .pdf, loose page folders)
-                    are packed into stored .cbz without re-encoding, then the
-                    listed phases run in the order typed, stopping at the first
-                    that fails: names (clean book and folder names), repack
-                    (clean junk, alternate-format duplicates, numbering, chapter
-                    layout and stored zip), empty (drop blank pages; uses the
-                    vision model under -A), ads (drop advertisement pages;
-                    needs -A) and chapters (find and write chapters
-                    for long books; needs -A). Cannot be combined with -k, -Q,
-                    -u, -g, -s, -m or -f.
+O | <phases> | do only these lossless phases on each <comicPath>,
+                    comma-separated, in the order typed and stopping at the
+                    first that fails: names, repack, empty, ads and chapters.
+                    Non-.cbz inputs are packed into stored .cbz without
+                    re-encoding first. Cannot be combined with -k, -Q, -u, -g,
+                    -s, -m or -f.
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
            chroma=DEFAULT_CHROMA,
            grayscales="%s or %s" % (", ".join(GRAYSCALE_MODES[:-1]),
@@ -308,6 +302,17 @@ READ_AHEAD_VARIABLE = "comicsReadAheadBytes"
 UNIT = "\x1f"
 
 
+USAGE_TAIL = """
+
+Phases (-O):
+    names       clean book and folder names
+    repack      clean junk, alternate-format duplicates, numbering, chapter
+                layout and stored zip
+    empty       drop blank pages (uses the vision model under -A)
+    ads         drop advertisement pages (needs -A)
+    chapters    find and write chapters for long books (needs -A)"""
+
+
 def spec(program: str) -> clioptions.Spec:
     return clioptions.with_shared_options(clioptions.Spec(
         head=USAGE_HEAD.format(program=program),
@@ -317,6 +322,7 @@ def spec(program: str) -> clioptions.Spec:
         checks=OPT_CHECKS,
         flags="optionalArg:k:^(pages|input)(,(pages|input))*$",
         column=OPT_COLUMN,
+        tail=USAGE_TAIL,
     ))
 
 

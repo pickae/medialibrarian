@@ -87,16 +87,9 @@ i | <file> | Read manual identifier overrides (path<TAB>identifier)
           from <file>, and write still-unmatched PDFs back to it.
 O | <phases> | Run these phases over the library instead of ingesting
           inputs, comma-separated, in the order typed, or all:
-          identify (PDFs standing without a record), metadata
-          (fill in what is missing), published (preprints that have
-          come out since), dates (one format), duplicates (merge
-          them), names (the PDFs' file names), folders (file
-          unfiled items into collections; needs -A), pdfs (download
-          missing open-access PDFs), ocr (embed searchable text,
-          bookmarks and links in scanned PDFs, read by a vision
-          model with -A), retracted (check for retractions and
-          tag them) and tags (add catalogue subject tags). A dry
-          run unless -w is given.
+          identify, metadata, published, dates, duplicates, names,
+          folders, pdfs, ocr, retracted and tags. A dry run unless
+          -w is given.
 w |  | With -O: carry out what the dry run only prints.
 """
 
@@ -105,6 +98,22 @@ OPT_VARS = ("p:preview c:collection d:discover a:everyPdf j:jobs m:moveUsed "
 OPT_COLUMN = 10
 OPT_LONG = ("h:help p:preview c:collection d:discover a:all j:jobs "
             "m:move-used i:overrides O:only w:write")
+
+USAGE_TAIL = """
+
+Phases (-O):
+    identify    PDFs standing without a record
+    metadata    fill in what is missing
+    published   preprints that have come out since
+    dates       normalise dates to one format
+    duplicates  merge duplicate records
+    names       clean the PDFs' file names
+    folders     file unfiled items into collections (needs -A)
+    pdfs        download missing open-access PDFs
+    ocr         embed searchable text, bookmarks and links in scanned PDFs
+                (read by a vision model with -A)
+    retracted   check for retractions and tag them
+    tags        add catalogue subject tags"""
 
 COLLECTION_VARIABLE = "zoteroCollection"
 
@@ -130,6 +139,7 @@ def spec(program: str) -> clioptions.Spec:
         long=OPT_LONG,
         vars=OPT_VARS,
         column=OPT_COLUMN,
+        tail=USAGE_TAIL,
     ))
 
 

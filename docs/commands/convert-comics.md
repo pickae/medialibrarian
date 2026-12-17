@@ -331,9 +331,8 @@ way, so the run comes out the same book under the kept name.
 
 ## Single-phase sweeps (`-O`)
 
-**`-O <phases>` runs lossless improvements on any comic input** — single files
-(`.cbz` including already-AVIF books, `.cbr`, `.cb7`, comic `.pdf`), loose
-folders of page images, or folder trees holding any mix of them — without
+**`-O <phases>` runs lossless improvements on any comic input** — single files,
+loose folders of page images, or folder trees holding any mix of them — without
 re-encoding any page image. Non-`.cbz` inputs are packed into stored `.cbz`
 archives beside them first (existing `.cbz` files are reused), and then only
 the listed phases run in the order typed, stopping at the first that fails.
