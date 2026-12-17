@@ -13,7 +13,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; their web research, `comicContentsLlm=off`) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; their web research, `comicContentsLlm=off`) |
 
 ## Default behavior
 
@@ -24,6 +24,7 @@ With no options, a run:
 - **scales pages taller than 2960 px down** to that height (`-m`)
 - **trims light, plain margins off every page**, treating colours within 10% of the edge as margin (`-f`; the trim is what `-k` keeps in); dust specks in the margin are left out, so a speck does not hold the trim out on its side
 - **drops blank pages** (what the trim ends with deciding, so `-k` keeps them in with it); when a vision model is configured, small pages under 40 KiB are judged by the model instead of the 10 KiB size-only rule ([below](#empty-page-check))
+- under `-A`, **drops advertisement and promotional pages** — including series-overview grids of cover thumbnails and unofficial online distributor/scanlator pages — using a vision model with page-range and chapter-overlap context ([below](#ad-page-check)); `-k pages` keeps them in
 - **repackages a book of mostly starved pages** instead of re-encoding it ([below](#starved-scans))
 - takes a `.rar`, `.zip`, `.7z`, `.tar` or `.ace` that holds a comic's pages, and names and skips one that does not ([below](#plain-archives))
 - inspects every PDF and skips one that is not a scanned comic ([below](#pdfs))
@@ -171,6 +172,28 @@ candidate pages (up to 40 KiB):
   size rule, and the book is still packaged.
 - Model usage is recorded across the run and printed in the closing report when
   any requests were made.
+
+## Ad-page check
+
+Under `-A`, when a vision model is configured and `comicAdsLlm` is on (the
+`comic-ads` task in [language models](../models.md), needing `vision` and
+leaning `light`), every book's pages are checked in reading order in batches of
+up to `comicAdsBatch` pages (unless `-k pages` is given):
+
+- Each batch is shown to the model as small rendered JPEGs (up to 1024×1024)
+  alongside the exact 1-based page range out of the book's total page count
+  (for example, pages 1–8 out of 48) and, when the book already carries
+  chapters, how the batch overlaps those chapters.
+- The model flags publisher promotional pages — including ongoing-series
+  overview/checklist pages showing grids of small cover thumbnails — as well as
+  unofficial pages added by online distributors or scanlators (often at the end
+  of a comic, with a completely different color scheme or art style from the
+  rest of the book). It is instructed to look extra closely at pages towards
+  the end of a book or chapter.
+- Only confident `ad` verdicts (medium or high confidence) are dropped; `book`,
+  `unsure`, low-confidence answers, or errors keep the page, and a book whose
+  every page looks like an ad is left untouched. Existing chapters are kept
+  aligned with the surviving pages.
 
 ## Crop review
 
@@ -320,6 +343,7 @@ the listed phases run in the order typed, stopping at the first that fails.
 | `names` | cleans book and folder names collectively with `clean-folder-structure` (or just that book's filename for a standalone file/folder input) | no |
 | `repack` | strips `__MACOSX`/`._` and non-image junk, flattens stray non-chapter folders, drops alternate-format duplicate pages, numbers pages, writes existing chapters in `comicChapterStyle` and stores members at zip level 0; skips archives that are already clean | no |
 | `empty` | drops blank/empty pages (`< 10 KiB`, or `< 40 KiB` judged by `comic-page-check` under `-A`), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | optional |
+| `ads` | drops advertisement and promotional pages judged by `comic-ads` (with page-range and chapter-overlap context), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | yes |
 | `chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and books that already carry chapters | yes |
 
 Every archive write builds the `.cbz` in RAM scratch, preserves or records

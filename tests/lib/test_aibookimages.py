@@ -128,7 +128,11 @@ class TestPromptAndParsing:
         assert "OEBPS/images/teaser_dragon.jpg" in text
         assert "false positive" in text
         assert '"verdict"' in text and '"confidence"' in text
-        assert "when in doubt" in aibookimages.SYSTEM.lower()
+        system_lower = aibookimages.SYSTEM.lower()
+        assert "when in doubt" in system_lower
+        assert "small thumbnails" in system_lower
+        assert "towards the end" in system_lower
+        assert "different color scheme" in system_lower
 
     @pytest.mark.parametrize("raw, expected", [
         ('{"verdict": "ad", "confidence": "high", "why": "other book promo"}',

@@ -284,6 +284,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `book-image-check` | vision | - | light |
 | `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced |
 | `comic-page-check` | vision | - | light |
+| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light |
 | `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light |
 | `comic-pdf-judge` | vision | - | light |
 | `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light |
@@ -329,7 +330,7 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
+| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
 | medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
@@ -387,6 +388,7 @@ items share what the model has to work out first. Each has a
 | `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
+| `comic-ads` | a comic's pages, in reading order (`convert-comics -A`) | `comicAdsBatch` | 8 |
 | `comic-chapters` | a long comic's pages, in reading order (`convert-comics -A`) | `comicChapterBatch` | 8 |
 | `commentary-names` | commentary tracks named from their opening introductions | `commentaryNamesBatch` | 4 |
 | `bonus-category` | a film's unmatched extras (`ingest-movies -A`) | `bonusCategoryBatch` | 30 |
@@ -484,6 +486,7 @@ Every task:
 | `document-tikz` | no: a drawing a request | yes | no | `ocr-document`, documents sharing the lanes |
 | `book-image-check` | yes | no: vision | no | `ingest-books` |
 | `comic-page-check` | yes | no: vision | no | `convert-comics` |
+| `comic-ads` | yes | no: vision | no | `convert-comics` |
 | `fragment-classify` | one request of up to 200 fragments | no | yes | no |
 | `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no | no |
 | `comic-crop-review` | no | yes, a book's pages | no | `convert-comics` |
@@ -510,7 +513,7 @@ Every task:
 
 Why some do not send parallel requests:
 
-- **`book-image-check`, `comic-page-check`**: whole pictures fill a vision
+- **`book-image-check`, `comic-page-check`, `comic-ads`**: whole pictures fill a vision
   model's budget before its window. `subtitle-ocr`'s and `pdf-ocr`'s
   pictures are single lines, so they do.
 - **`cover-search`, `gaps-check`, `letterboxd-match`**: through a harness,

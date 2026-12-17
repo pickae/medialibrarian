@@ -11,6 +11,7 @@ from medialib.cli import convert_comics as cc
 from medialib.cli import convert_comics_archive as cca
 from medialib.cli import convert_comics_only as cco
 from medialib.lib import (
+    aicomicads,
     aicomicchapters,
     comicchapters,
     comicpdf,
@@ -76,6 +77,12 @@ class TestOnlyValidation:
         assert rc == 1
         assert "only under -A" in capsys.readouterr().err
 
+    def test_ads_requires_ai(self, tmp_path, capsys):
+        rc = cc.main(["-O", "ads", str(tmp_path)],
+                     program="convert-comics")
+        assert rc == 1
+        assert "only under -A" in capsys.readouterr().err
+
     def test_missing_path_refused(self, tmp_path, capsys):
         missing = tmp_path / "nope"
         rc = cc.main(["-O", "empty", str(missing)], program="convert-comics")
@@ -90,8 +97,10 @@ class TestOnlyValidation:
     def test_tasks_for_phases(self):
         assert cco.tasks_for_phases(["names", "repack"]) == ()
         assert cco.tasks_for_phases(["empty"]) == (llmroster.COMIC_PAGE_CHECK,)
-        assert cco.tasks_for_phases(["empty", "chapters"]) == (
+        assert cco.tasks_for_phases(["ads"]) == (llmroster.COMIC_ADS,)
+        assert cco.tasks_for_phases(["empty", "ads", "chapters"]) == (
             llmroster.COMIC_PAGE_CHECK,
+            llmroster.COMIC_ADS,
             llmroster.COMIC_CHAPTERS,
             llmroster.COMIC_CONTENTS,
         )
@@ -153,6 +162,50 @@ class TestOnlyEmpty:
         rc = cc.main(["-O", "empty", str(lib)], program="convert-comics")
         assert rc == 1
         assert cbz.read_bytes() == before
+
+
+class TestOnlyAds:
+    def test_drops_ad_pages_passes_chapters_and_keeps_alignment(
+            self, tmp_path, monkeypatch):
+        lib = tmp_path / "comics"
+        cbz = lib / "Series.cbz"
+        big = b"A" * (12 * 1024)
+        _make_cbz(
+            cbz,
+            {
+                "01 Part One/01.avif": big,
+                "01 Part One/02.avif": big,
+                "02 Part Two/03.avif": big,
+                "02 Part Two/04.avif": big,
+            },
+            comment=b"orig/Series.cbr\n",
+        )
+
+        seen_chapters = []
+        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
+
+        def fake_are_ads(paths, *, chapters=(), **_kw):
+            seen_chapters.append(list(chapters))
+            # Drop last page of Part One (index 1) and last page of book (index 3)
+            return [False, True, False, True]
+
+        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+
+        rc = cc.main(["-O", "ads", "-A", str(lib)], program="convert-comics")
+        assert rc == 0
+        assert seen_chapters == [[
+            comicchapters.ComicChapter(0, "Part One"),
+            comicchapters.ComicChapter(2, "Part Two"),
+        ]]
+
+        data, comp, comment = _read_cbz(cbz)
+        assert comment == b"orig/Series.cbr\n"
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+        pages = sorted(k for k in data if k.endswith(".avif"))
+        assert pages == ["01 Part One/1.avif", "02 Part Two/2.avif"]
+        _meta, bookmarks = comicchapters.read_comic_info(data["ComicInfo.xml"])
+        assert bookmarks == {0: "Part One", 1: "Part Two"}
 
 
 class TestOnlyChapters:

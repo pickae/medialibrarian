@@ -43,12 +43,10 @@ import tempfile
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 
 from medialib.lib import (
+    aiads,
     formatting,
-    imagecodecs,
-    imagemagick,
     llmbatch,
     llmclient,
     llmroster,
@@ -86,61 +84,43 @@ PURPOSE = "images"
 
 # Maximum dimensions of a picture sent to the vision model: sharp enough to
 # read promotional text and tell a book illustration from an advert.
-LOOK_GEOMETRY = "1024x1024"
+LOOK_GEOMETRY = aiads.LOOK_GEOMETRY
 
 # Cap on candidate images inspected per book so an image-heavy textbook does
 # not trigger hundreds of vision calls. Substring matches are always inspected
 # first; anything past the cap is kept untouched.
 MAX_IMAGES_PER_BOOK = 64
 
-VERDICTS = ("book", "ad", "unsure")
-CONFIDENCES = ("high", "medium", "low")
+VERDICTS = aiads.VERDICTS
+CONFIDENCES = aiads.CONFIDENCES
+Verdict = aiads.Verdict
+parse_verdict = aiads.parse_verdict
 
-SYSTEM = """You classify images extracted from an e-book to decide whether \
-each picture is part of the book or advertising / publisher promotional junk.
-
-Classify as "book" (KEEP):
-- the book's own cover, title page, or half-title
-- story illustrations, chapter headings, drop caps, ornaments, scene breaks
-- maps, diagrams, charts, tables, equations, sheet music, photographs
-- author portraits, publisher imprint/colophon logos on title or copyright pages
-
-Classify as "ad" (JUNK) ONLY when the picture is plainly promotional or \
-advertising material not part of the book's own content:
-- cover thumbnails or promotional banners for OTHER books ("Also by...", \
-"Read the next book", "Coming soon", "Sneak peek", "Preview", series adverts)
-- newsletter signup cards, store / social-media / website call-to-action \
-banners, QR codes selling other books, coupons, or third-party advertisements
-
-Safety rule: when in doubt, or when the picture could plausibly belong to \
-this book's own content, answer "book" or "unsure". Never guess "ad" on an \
-illustration, decorative graphic, or unclear picture. Filenames can be \
-misleading (a real illustration may contain "teaser" or "backadd", and an \
-advert may have a generic name): judge primarily from what the picture shows, \
-using the book title and filename only as context.
-
-Answer with JSON only, in this exact form:
-{"verdict": "book" | "ad" | "unsure", "confidence": "high" | "medium" | "low", \
-"why": "<one short sentence>"}"""
+SYSTEM = aiads.system_prompt(
+    role=(
+        "You classify images extracted from an e-book to decide whether "
+        "each picture is part of the book or advertising / publisher "
+        "promotional junk."
+    ),
+    keep_items=(
+        "the book's own cover, title page, or half-title",
+        "story illustrations, chapter headings, drop caps, ornaments, scene breaks",
+        "maps, diagrams, charts, tables, equations, sheet music, photographs",
+        "author portraits, publisher imprint/colophon logos on title or copyright pages",
+    ),
+    extra_safety=(
+        'Never guess "ad" on an illustration, decorative graphic, or unclear '
+        "picture. Filenames can be misleading (a real illustration may "
+        'contain "teaser" or "backadd", and an advert may have a generic '
+        "name): judge primarily from what the picture shows, using the book "
+        "title and filename only as context."
+    ),
+)
 
 _log = runlog.log
 _detail = runlog.detail
 
 Prepare = Callable[[str, str], str]
-
-
-@dataclass(frozen=True)
-class Verdict:
-    """One parsed model judgement of an image inside an e-book."""
-
-    verdict: str
-    confidence: str
-    why: str = ""
-
-    @property
-    def is_high_confidence_ad(self) -> bool:
-        """Only an explicit, high-confidence advert verdict allows removal."""
-        return self.verdict == "ad" and self.confidence == "high"
 
 
 def enabled() -> bool:
@@ -216,33 +196,10 @@ def batch_prompt(pictures: Sequence[tuple[str, bool, int | None]],
     return "\n\n".join(lines) + "\n"
 
 
-def _verdict_of(found) -> Verdict | None:
-    """``found``, one decoded JSON value, as a :class:`Verdict`; None unless
-    it is an object with an allowed verdict and confidence."""
-    if not isinstance(found, dict):
-        return None
-    raw_verdict = found.get("verdict")
-    raw_confidence = found.get("confidence")
-    if not isinstance(raw_verdict, str) or not isinstance(raw_confidence, str):
-        return None
-    verdict = raw_verdict.strip().lower()
-    confidence = raw_confidence.strip().lower()
-    if verdict not in VERDICTS or confidence not in CONFIDENCES:
-        return None
-    why = " ".join(str(found.get("why") or "").split())
-    return Verdict(verdict=verdict, confidence=confidence, why=why)
-
-
-def parse_verdict(answer: str) -> Verdict | None:
-    """Strict JSON parse of the model's answer. Returns None on anything
-    malformed, missing required fields, or outside the allowed values."""
-    return _verdict_of(llmclient.longest_json(answer))
-
-
 def should_drop(verdict: Verdict | None) -> bool:
     """Whether ``verdict`` authorises deleting the image. Always False unless
     the model returned a valid, high-confidence ``"ad"`` verdict."""
-    return verdict is not None and verdict.is_high_confidence_ad
+    return aiads.should_drop(verdict, allow_medium=False)
 
 
 def _norm_path(path: str) -> str:
@@ -313,33 +270,17 @@ def _is_cover_path(path: str, opf_covers: set[str],
     return stem == "cover" and not matches_junk_name(path, junk_substrings)
 
 
-def _is_direct_picture(path: str) -> bool:
-    """Whether ``path`` is a non-empty JPEG, PNG, GIF or WebP file accepted
-    directly by :mod:`medialib.lib.llmclient`."""
-    try:
-        with open(path, "rb") as handle:
-            head = handle.read(12)
-    except OSError:
-        return False
-    return (head.startswith(b"\xff\xd8\xff")
-            or head.startswith(b"\x89PNG")
-            or head[:4] == b"GIF8"
-            or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"))
+_is_direct_picture = aiads.is_direct_picture
 
 
 def _for_looking(path: str, dest: str) -> str:
     """``path`` as a JPEG no larger than :data:`LOOK_GEOMETRY`, which every
     vision API accepts (including rasterising SVG or shrinking huge scans),
     written to ``dest``; ``path`` itself where conversion fails."""
-    try:
-        subprocess.run(imagemagick.convert_argv(
-            ["-quiet", imagecodecs.coder_prefixed(path) + "[0]",
-             "-resize", LOOK_GEOMETRY + ">", "-quality", "85", dest]),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return path
-    return dest if _is_direct_picture(dest) else path
+    return aiads.prepare_for_looking(
+        path, dest, geometry=LOOK_GEOMETRY, fallback_to_source=True,
+        runner=subprocess.run,
+    )
 
 
 def classify_image(path: str, relative_path: str, bound: llmclient.Llm, *,

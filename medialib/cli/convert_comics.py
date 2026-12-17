@@ -77,6 +77,7 @@ from medialib.cli.convert_images import (
 )
 from medialib.lib import (
     adequacy,
+    aicomicads,
     aicomicchapters,
     aicomiccrop,
     aicomicpage,
@@ -114,7 +115,8 @@ from medialib.lib.runlog import log
 
 # The uses of a model a comic may make, whose servers the run holds for its
 # workers.
-_LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_CROP_REVIEW,
+_LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_ADS,
+              llmroster.COMIC_CROP_REVIEW,
               llmroster.COMIC_PDF_JUDGE, llmroster.COMIC_CHAPTERS,
               llmroster.COMIC_CONTENTS)
 
@@ -179,7 +181,8 @@ O | <phases> | do only these lossless phases on each <comicPath> (a comic file,
                     that fails: names (clean book and folder names), repack
                     (clean junk, alternate-format duplicates, numbering, chapter
                     layout and stored zip), empty (drop blank pages; uses the
-                    vision model under -A) and chapters (find and write chapters
+                    vision model under -A), ads (drop advertisement pages;
+                    needs -A) and chapters (find and write chapters
                     for long books; needs -A). Cannot be combined with -k, -Q,
                     -u, -g, -s, -m or -f.
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
@@ -590,8 +593,10 @@ class Run:
     # The lane's av1gpu, "" for none: the crop review measures the pages it
     # reads on the card (--identify) rather than decoding each on the CPU.
     card: str = ""
-    # Where the empty-page vision model's usage is recorded across workers.
+    # Where the empty-page and ad-check vision models' usage is recorded
+    # across workers.
     model_meter: str = ""
+    ads_meter: str = ""
     # Whether the pages cropped out of line with their book are looked at
     # again before they are encoded (aicomiccrop), and where that model's
     # usage is recorded.
@@ -784,7 +789,7 @@ class Run:
         # converted - it wrote a file and exited 0 - and only its size
         # afterwards says it holds nothing. -k pages keeps the page as it came
         # in, and the small ones are among the pages it keeps.
-        empty = kept_small = 0
+        empty = kept_small = ads_dropped = 0
         if not self.keep_pages:
             # The book's model checks under one time limit, started once the
             # model has the card: a page the model had no time for falls back
@@ -794,10 +799,19 @@ class Run:
                 turn=lambda: self._model_turn(llmroster.item_seconds()))
         # Read before the numbering renames the pages it knows them by.
         kept = _input_chapters(book_avif, source)
+        if not self.keep_pages:
+            ads_dropped = drop_ad_pages(
+                book_avif, file_name, chapters=kept,
+                meter_file=self.ads_meter,
+                turn=lambda pages: self._model_turn(_ads_time_limit(pages)))
+            if ads_dropped:
+                kept = _input_chapters(book_avif, source)
         if empty:
             self.counters.bump("pagesEmpty", empty)
         if kept_small:
             self.counters.bump("pagesSmallKept", kept_small)
+        if ads_dropped:
+            self.counters.bump("pagesAds", ads_dropped)
         _number_pages(book_avif)
 
         # The pages the lane could not encode at all - the card left them to
@@ -864,6 +878,15 @@ class Run:
             % (starved, measured, file_name))
         source = comicchapters.take_source(self._source_path(partial_path))
         kept = _input_chapters(book_temp, source)
+        if not self.keep_pages:
+            ads_dropped = drop_ad_pages(
+                book_temp, file_name, chapters=kept,
+                meter_file=self.ads_meter,
+                turn=lambda pages: self._model_turn(_ads_time_limit(pages)),
+                extensions=enums.IMAGE_EXTENSIONS)
+            if ads_dropped:
+                self.counters.bump("pagesAds", ads_dropped)
+                kept = _input_chapters(book_temp, source)
         _number_pages(book_temp)
         self._write_chapters(book_temp, file_name, kept=kept, source=source,
                              partial_path=partial_path, out_rel=out_rel)
@@ -1241,6 +1264,87 @@ def drop_empty_pages(book_avif: str, file_name: str, *,
     return dropped, kept
 
 
+def _ads_time_limit(page_count: int) -> float:
+    """Time budget for checking ``page_count`` pages for ads: one item's
+    time for every :data:`aicomicads.PAGES_PER_ITEM` pages."""
+    items = max(1, (page_count + aicomicads.PAGES_PER_ITEM - 1)
+                // aicomicads.PAGES_PER_ITEM)
+    return llmroster.item_seconds() * items
+
+
+def drop_ad_pages(book_dir: str, file_name: str, *,
+                  chapters=(),
+                  meter_file: str = "",
+                  check_ads=None,
+                  turn=None,
+                  extensions: tuple[str, ...] = ("avif",)) -> int:
+    """Drop advertisement pages in ``book_dir`` judged by the ``comic-ads``
+    vision model, returning the number of pages dropped.
+
+    Pages are inspected in natural reading order (:func:`page_key`) so the
+    model receives accurate 1-based page ranges and chapter-overlap context.
+    Without AI (``comicAdsLlm=off`` or no vision model configured), nothing is
+    dropped and no image is touched. If every page in the book were flagged as
+    an ad, none are removed so a model failure cannot empty a book.
+    """
+    models: list[llmclient.Llm] = []
+    if check_ads is None:
+        models = aicomicads.resolve_models()
+        if not models:
+            return 0
+
+    wanted = tuple("." + ext.lower() for ext in extensions)
+    pages = sorted(
+        (
+            os.path.join(parent, name)
+            for parent, _dirs, names in os.walk(book_dir)
+            for name in names
+            if name.lower().endswith(wanted)
+        ),
+        key=page_key,
+    )
+    if not pages:
+        return 0
+
+    names = [os.path.basename(path) for path in pages]
+    verdicts: list[bool] = [False] * len(pages)
+    turn_ctx = (
+        turn(len(pages)) if turn is not None else contextlib.nullcontext()
+    )
+    if check_ads is not None:
+        with turn_ctx, llmclient.guarded("the ad check of %s" % file_name, log):
+            verdicts = list(check_ads(
+                pages, book_name=file_name, page_names=names,
+                chapters=chapters, meter_file=meter_file))
+    else:
+        with turn_ctx, llmclient.guarded("the ad check of %s" % file_name, log):
+            verdicts = aicomicads.are_ads(
+                pages, book_name=file_name, page_names=names,
+                chapters=chapters, models=models, meter_file=meter_file)
+
+    to_drop = [
+        (path, name)
+        for path, name, is_ad in zip(pages, names, verdicts, strict=True)
+        if is_ad
+    ]
+    if not to_drop:
+        return 0
+    if len(to_drop) >= len(pages):
+        log("%s: every page looked like an ad; keeping all %d page(s)"
+            % (file_name, len(pages)))
+        return 0
+
+    dropped = 0
+    for path, name in to_drop:
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        dropped += 1
+        runlog.detail("%s: %s - dropped ad page" % (file_name, name))
+    return dropped
+
+
 def report_empty_page_model(meter_file: str) -> None:
     """What the vision model was asked about small pages over the run, said
     only when at least one request was made."""
@@ -1249,6 +1353,17 @@ def report_empty_page_model(meter_file: str) -> None:
     spans, tally = modelmeter.gathered(meter_file)
     if tally.requests:
         runlog.say("Empty-page model: %s\n"
+                   % modelmeter.rate_line("all", spans.seconds, tally))
+
+
+def report_ads_model(meter_file: str) -> None:
+    """What the vision model was asked about advertisement pages over the run,
+    said only when at least one request was made."""
+    if not meter_file:
+        return
+    spans, tally = modelmeter.gathered(meter_file)
+    if tally.requests:
+        runlog.say("Ad-check model: %s\n"
                    % modelmeter.rate_line("all", spans.seconds, tally))
 
 
@@ -1635,6 +1750,7 @@ def footer(state: Run) -> None:
                           _megapixels_per_second(lane.cpu_pixels,
                                                  lane.cpu_busy)))
         report_empty_page_model(state.model_meter)
+        report_ads_model(state.ads_meter)
         report_crop_model(state.crop_meter)
         report_chapter_model(state.chapter_meter, state.contents_meter)
         kept_chapters = counters.read("booksChaptersKept")
@@ -1687,6 +1803,8 @@ def footer(state: Run) -> None:
                              counters.read("pagesEmpty"), page_total)
             _print_page_stat("of those small, kept",
                              counters.read("pagesSmallKept"), page_total)
+            _print_page_stat("of those ads, dropped",
+                             counters.read("pagesAds"), page_total)
             _print_page_stat("of those failed, missing",
                              counters.read("pagesMissing"), page_total)
             _print_page_stat("of those recropped by the crop review",
@@ -1954,6 +2072,7 @@ def _run(result, declaration, program: str, script_dir: str,
         phase_start=None, phase_end=None, total=0, lane=None,
         read_path=read_path,
         model_meter=os.path.join(counter_dir, "emptyPageModel.meter"),
+        ads_meter=os.path.join(counter_dir, "adsModel.meter"),
         crop_review=("pages" not in keep_parts
                      and bool(aicomiccrop.resolve_models())),
         crop_meter=os.path.join(counter_dir, "cropModel.meter"),
@@ -2125,7 +2244,7 @@ def _open_converting(state, counter_dir: str, out_path: str, packaged: list,
     """The conversion phase's counters zeroed, the books already packaged
     said, and the page statistics file and the output folder made."""
     for name in (UNPACKING, REVIEWED, ENCODED, PACKAGED, "pagesFound",
-                 "pagesEmpty", "pagesSmallKept", "pagesMissing",
+                 "pagesEmpty", "pagesSmallKept", "pagesAds", "pagesMissing",
                  "failedBooks"):
         with open(os.path.join(counter_dir, name), "w") as handle:
             handle.write("0")
