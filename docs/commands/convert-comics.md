@@ -5,6 +5,7 @@ Recompresses a tree of comic books — `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archiv
 per page — into a tree of `.cbz` archives of AVIF pages.
 
     convert-comics [options] <inputDir> <outputDir>
+    convert-comics -O <phases> [options] <comicPath>...
 
 | At a glance | |
 | --- | --- |
@@ -304,6 +305,27 @@ book is touched.
 under the wrong extension - a zip called `.cbr`, a RAR called `.cbz` - keeps
 the name it was given. The book is opened as what its contents are either
 way, so the run comes out the same book under the kept name.
+
+## Single-phase sweeps (`-O`)
+
+**`-O <phases>` runs lossless improvements on any comic input** — single files
+(`.cbz` including already-AVIF books, `.cbr`, `.cb7`, comic `.pdf`), loose
+folders of page images, or folder trees holding any mix of them — without
+re-encoding any page image. Non-`.cbz` inputs are packed into stored `.cbz`
+archives beside them first (existing `.cbz` files are reused), and then only
+the listed phases run in the order typed, stopping at the first that fails.
+
+| Phase | What it does | Needs `-A` |
+| --- | --- | --- |
+| `names` | cleans book and folder names collectively with `clean-folder-structure` (or just that book's filename for a standalone file/folder input) | no |
+| `repack` | strips `__MACOSX`/`._` and non-image junk, flattens stray non-chapter folders, drops alternate-format duplicate pages, numbers pages, writes existing chapters in `comicChapterStyle` and stores members at zip level 0; skips archives that are already clean | no |
+| `empty` | drops blank/empty pages (`< 10 KiB`, or `< 40 KiB` judged by `comic-page-check` under `-A`), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | optional |
+| `chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and books that already carry chapters | yes |
+
+Every archive write builds the `.cbz` in RAM scratch, preserves or records
+the zip comment (provenance), and replaces the file atomically. `-O` cannot be
+combined with full-conversion options (`-k`, `-Q`, `-u`, `-g`, `-s`, `-m`,
+`-f`).
 
 ---
 

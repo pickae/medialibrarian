@@ -15,7 +15,7 @@ from the command's `-h`; read it before choosing options.
 | `concat-audio` | each subfolder of audio files is to become one audiobook file | docs/commands/concat-audio.md, `-h` |
 | `convert-and-concat` | both of the above in one go, from folders or archives | docs/commands/convert-and-concat.md, `-h` |
 | `convert-images` | images are to be converted to AVIF, WebP, JPEG XL or JPEG | docs/commands/convert-images.md, `-h` |
-| `convert-comics` | comic archives and comic PDFs are to be recompressed | docs/commands/convert-comics.md, `-h` |
+| `convert-comics` | comic archives and comic PDFs are to be recompressed, or comics packed/updated losslessly with `-O` | docs/commands/convert-comics.md, `-h` |
 | `ocr-document` | scanned PDFs, page images or archives of them are to become searchable PDFs or LaTeX projects | docs/commands/ocr-document.md, `-h` |
 | `read-library` | e-books are to be read aloud into audiobooks | docs/commands/read-library.md, `-h` |
 

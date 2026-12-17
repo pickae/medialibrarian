@@ -57,6 +57,7 @@ from medialib.cli.convert_comics_archive import (
     _COMIC_CONTAINERS,
     _COMIC_EXTENSION_OF,
     comic_container,
+    discover_comic_inputs,
     extract,
     package_book,
     plain_archive_verdict,
@@ -119,6 +120,7 @@ _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_CROP_REVIEW,
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
+    {program} -O <phases> [options] <comicPath>...
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
 mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
@@ -169,6 +171,17 @@ s | <speed> | av1 speed preset, lower is slower, default {speed}
 m | <maxRes> | maximum resolution (height) to keep, default {max_res}
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
+O | <phases> | do only these lossless phases on each <comicPath> (a comic file,
+                    a loose folder of page images, or a folder tree of comics):
+                    non-.cbz inputs (.cbr, .cb7, comic .pdf, loose page folders)
+                    are packed into stored .cbz without re-encoding, then the
+                    listed phases run in the order typed, stopping at the first
+                    that fails: names (clean book and folder names), repack
+                    (clean junk, alternate-format duplicates, numbering, chapter
+                    layout and stored zip), empty (drop blank pages; uses the
+                    vision model under -A) and chapters (find and write chapters
+                    for long books; needs -A). Cannot be combined with -k, -Q,
+                    -u, -g, -s, -m or -f.
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
            chroma=DEFAULT_CHROMA,
            grayscales="%s or %s" % (", ".join(GRAYSCALE_MODES[:-1]),
@@ -187,10 +200,11 @@ g | enum:{grayscales} | grayscale mode
            grayscales="\\|".join(GRAYSCALE_MODES),
            top=MAX_SPEED)
 
-OPT_VARS = "Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz k:keepParts"
+OPT_VARS = ("Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz "
+            "k:keepParts O:onlyPhases")
 OPT_COLUMN = 20
 OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
-            "f:fuzz k:keep")
+            "f:fuzz k:keep O:only")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -377,8 +391,7 @@ def containers_held(root: str) -> set:
     really are - which extractors it needs. A library of .cbz should not have to
     have unrar and 7-Zip installed, and one whose .cbz is really a RAR does."""
     return {comic_container(path)
-            for path in _files_matching(root, _COMIC_CONTAINERS)
-            + plain_comics(root)} - {""}
+            for path in discover_comic_inputs([root]).all_archives} - {""}
 
 
 # The steps a book goes through, each the name of its own counter. They overlap
@@ -470,8 +483,8 @@ def pretreat_input(in_path: str, skips: safety.SkipLog,
         for folder in by_depth[depth]:
             safety.safe_rename(folder, safety.clean_input_path(folder), skips)
 
-    for path in (_files_matching(in_path, COMIC_INPUT_EXTENSIONS)
-                 + plain_comics(in_path)):
+    found_inputs = discover_comic_inputs([in_path])
+    for path in found_inputs.all_archives + found_inputs.pdfs:
         safety.safe_rename(path, safety.clean_input_path(path), skips)
 
     safety.lower_case_extensions(in_path, skips)
@@ -488,7 +501,8 @@ def name_by_content(in_path: str, skips: safety.SkipLog) -> None:
     and unpacking go by what it is either way; the rename is so the library
     stops saying otherwise. A name already taken is left alone and recorded.
     A plain archive never claimed to be a comic and keeps its name."""
-    for path in _files_matching(in_path, _COMIC_CONTAINERS, exact_case=True):
+    for path in discover_comic_inputs([in_path], exact_case=True,
+                                      include_plain=False).archives:
         real = archives.archive_type_by_content(path)
         stem, _, ext = path.rpartition(".")
         if not real or _COMIC_CONTAINERS[ext] == real:
@@ -882,38 +896,24 @@ class Run:
         _input_chapters) is given those instead, with or without -A and
         however long it is: nothing is asked, and converting a chaptered
         book again does not lose them."""
-        ways = comicchapters.styles()
-        if not ways:
-            return
-        if kept:
-            if comicchapters.write_comic_chapters(book_dir, kept, ways):
-                self.counters.bump("booksChaptersKept")
-                runlog.detail("%s: its own %d chapter(s) kept"
-                              % (file_name, len(kept)))
-            return
-        pages = sorted(entry.path for entry in os.scandir(book_dir)
-                       if entry.is_file())
-        if not aicomicchapters.wanted(len(pages)):
-            return
-        chapters: list = []
-        self.counters.note("Looking for chapters (%d pages): %s"
-                           % (len(pages), file_name))
-        # Each of its two steps keeps to a time limit of its own.
-        with self._model_turn(), \
-                llmclient.guarded("the chapter search of %s" % file_name, log):
-            account = aicomicchapters.account(
-                os.path.join(self.in_path, partial_path or file_name),
-                os.path.basename(out_rel),
-                (source or {}).get("metadata") or {})
-            chapters = aicomicchapters.find_comic_chapters(
-                pages, book_name=file_name, account=account,
-                meter_file=self.chapter_meter,
-                contents_meter_file=self.contents_meter)
-        if chapters and comicchapters.write_comic_chapters(
-                book_dir, chapters, ways):
+        outcome, count = apply_chapters(
+            book_dir, file_name,
+            kept=kept, source=source,
+            source_path=os.path.join(self.in_path, partial_path or file_name),
+            out_name=os.path.basename(out_rel),
+            chapter_meter=self.chapter_meter,
+            contents_meter=self.contents_meter,
+            turn=self._model_turn,
+            on_search=lambda n: self.counters.note(
+                "Looking for chapters (%d pages): %s" % (n, file_name)),
+        )
+        if outcome == "kept":
+            self.counters.bump("booksChaptersKept")
+            runlog.detail("%s: its own %d chapter(s) kept"
+                          % (file_name, count))
+        elif outcome == "written":
             self.counters.bump("booksChaptered")
-            runlog.detail("%s: %d chapter(s) written" % (file_name,
-                                                          len(chapters)))
+            runlog.detail("%s: %d chapter(s) written" % (file_name, count))
 
     def _review_crops(self, book_temp: str, file_name: str) -> str:
         """The crop review of one book's pages (aicomiccrop), before they are
@@ -1155,7 +1155,8 @@ def _crops_file(book_temp: str) -> str:
 def drop_empty_pages(book_avif: str, file_name: str, *,
                      meter_file: str = "",
                      check_blank=None,
-                     turn=contextlib.nullcontext) -> tuple[int, int]:
+                     turn=contextlib.nullcontext,
+                     extensions: tuple[str, ...] = ("avif",)) -> tuple[int, int]:
     """Drop empty AVIF pages in ``book_avif``, returning ``(dropped, kept)``.
 
     Without AI (``comicEmptyPageLlm=off`` or no vision model configured), the
@@ -1181,10 +1182,11 @@ def drop_empty_pages(book_avif: str, file_name: str, *,
     else:
         ai_active = True
     threshold = AI_CANDIDATE_PAGE_SIZE if ai_active else MIN_PAGE_SIZE
+    wanted = tuple("." + ext.lower() for ext in extensions)
     candidates: list[tuple[str, str, int]] = []
     for parent, _dirs, names in os.walk(book_avif):
         for name in sorted(names):
-            if not name.endswith(".avif"):
+            if not name.lower().endswith(wanted):
                 continue
             path = os.path.join(parent, name)
             try:
@@ -1294,6 +1296,48 @@ def _number_pages(book_dir: str) -> None:
         book_dir,
         [entry.path for entry in os.scandir(book_dir) if entry.is_file()],
         announce=False, key=page_key)
+
+
+def apply_chapters(
+    book_dir: str, file_name: str, *,
+    kept: list | None = None, source: dict | None = None,
+    source_path: str = "", out_name: str = "",
+    chapter_meter: str = "", contents_meter: str = "",
+    turn=None, on_search=None,
+) -> tuple[str, int]:
+    """Write a book's chapters into <book_dir> (shared by full runs and ``-O``).
+
+    Returns ``(outcome, count)`` where ``outcome`` is ``"off"``, ``"kept"``,
+    ``"short"``, ``"written"``, or ``"none"``.
+    """
+    ways = comicchapters.styles()
+    if not ways:
+        return "off", 0
+    if kept:
+        if comicchapters.write_comic_chapters(book_dir, kept, ways):
+            return "kept", len(kept)
+        return "none", 0
+    pages = sorted(entry.path for entry in os.scandir(book_dir)
+                   if entry.is_file())
+    if not aicomicchapters.wanted(len(pages)):
+        return "short", 0
+    if on_search is not None:
+        on_search(len(pages))
+    chapters: list = []
+    # Each of its two steps keeps to a time limit of its own.
+    with (turn() if turn is not None else contextlib.nullcontext()), \
+            llmclient.guarded("the chapter search of %s" % file_name, log):
+        account = aicomicchapters.account(
+            source_path or file_name, out_name or file_name,
+            (source or {}).get("metadata") or {})
+        chapters = aicomicchapters.find_comic_chapters(
+            pages, book_name=file_name, account=account,
+            meter_file=chapter_meter,
+            contents_meter_file=contents_meter)
+    if chapters and comicchapters.write_comic_chapters(
+            book_dir, chapters, ways):
+        return "written", len(chapters)
+    return "none", 0
 
 
 class _Reader:
@@ -1792,6 +1836,17 @@ def main(argv: list, program: str = "convert-comics",
 
     script_dir = script_dir or commands.script_dir()
 
+    only_plan = None
+    if "O" in result.given:
+        from medialib.cli import convert_comics_only as only_mod
+        only_plan = only_mod.validate_only(declaration, result)
+        if only_plan is None:
+            return 1
+        tasks = only_mod.tasks_for_phases(
+            only_plan[0], has_pdfs=only_mod.has_pdf_inputs(only_plan[1]))
+    else:
+        tasks = _LLM_TASKS
+
     # Where the counters and both work trees are created. An explicit
     # comicsRamBase wins over the default tmpfs - a caller that wants the work
     # somewhere else, or a test that needs a private base it can assert on
@@ -1807,8 +1862,13 @@ def main(argv: list, program: str = "convert-comics",
         # The model servers held here rather than in the workers: one a
         # worker started would stop with it, under every other worker.
         with llmclient.held_for_run(
-                llmroster.run_models(_LLM_TASKS),
+                llmroster.run_models(tasks),
                 os.path.join(counter_dir, "llmSlots"), log):
+            if only_plan is not None:
+                from medialib.cli import convert_comics_only as only_mod
+                return only_mod.run_only(
+                    only_plan[0], only_plan[1], program=program,
+                    script_dir=script_dir, counter_dir=counter_dir)
             return _run(result, declaration, program, script_dir,
                         counter_dir, keep_parts)
     finally:
@@ -1907,7 +1967,7 @@ def _run(result, declaration, program: str, script_dir: str,
     # leaves the input exactly as it was. A PDF counts here on the strength of its
     # extension alone: whether it is really a comic takes reading the file, which
     # happens in the PDF pass below.
-    if not plain and not _files_matching(in_path, COMIC_INPUT_EXTENSIONS):
+    if not plain and not discover_comic_inputs([in_path]).has_any:
         return safety.fail_no_relevant_input(
             in_path, "comic archives (%s), plain archives of page images (%s) "
             "or comic PDFs (%s)"
@@ -1924,18 +1984,15 @@ def _run(result, declaration, program: str, script_dir: str,
     # naming pass has to see exactly the set that will be converted - a magazine
     # left in it would change the affixes the collective rules strip from its
     # siblings.
-    archives = sorted(os.path.relpath(path, in_path) for path in
-                      _files_matching(in_path, enums.COMIC_EXTENSIONS,
-                                      exact_case=True)
-                      + plain_comics(in_path, exact_case=True))
+    found = discover_comic_inputs([in_path], exact_case=True)
+    archives = sorted(os.path.relpath(path, in_path)
+                      for path in found.all_archives)
     with open(state.input_list, "w", encoding="utf-8",
               errors="surrogateescape") as handle:
         for relative in archives:
             handle.write(relative + "\0")
 
-    pdfs = sorted(os.path.relpath(path, in_path) for path in
-                  _files_matching(in_path, enums.COMIC_PDF_EXTENSIONS,
-                                  exact_case=True))
+    pdfs = sorted(os.path.relpath(path, in_path) for path in found.pdfs)
     if pdfs:
         _vet_pdfs(state, pdfs, counter_dir, speed)
 
