@@ -2,6 +2,7 @@ David Ernst
 
 Usage:
     convert-comics [options] <inputDir> <outputDir>
+    convert-comics -O <phases> [options] <comicPath>...
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
 mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
@@ -41,6 +42,18 @@ Options:
     -f, --fuzz <fuzz>
                     when trimming, how many percent color difference gets still
                     trimmed, default 10
+    -O, --only <phases>
+                    do only these lossless phases on each <comicPath> (a comic file,
+                    a loose folder of page images, or a folder tree of comics):
+                    non-.cbz inputs (.cbr, .cb7, comic .pdf, loose page folders)
+                    are packed into stored .cbz without re-encoding, then the
+                    listed phases run in the order typed, stopping at the first
+                    that fails: names (clean book and folder names), repack
+                    (clean junk, alternate-format duplicates, numbering, chapter
+                    layout and stored zip), empty (drop blank pages; uses the
+                    vision model under -A) and chapters (find and write chapters
+                    for long books; needs -A). Cannot be combined with -k, -Q,
+                    -u, -g, -s, -m or -f.
     -A, --ai        Let language models help (docs/models.md). Without -A no
                     step asks one; the commands this one starts are handed it.
     -v, --verbose   Also say why each item was handled the way it was, and on a

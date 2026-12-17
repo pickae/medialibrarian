@@ -24,6 +24,7 @@ import stat
 import subprocess
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from medialib.lib import (
@@ -116,6 +117,174 @@ def _is_split(path: str) -> bool:
                    for volume in (".r00", ".R00", ".z01", ".Z01")))
 
 
+# What each plain archive turned out to be, by the file itself rather than its
+# path: the run asks again once its names are cleaned, and listing a large
+# archive on a slow drive twice is worth avoiding.
+_plain_verdicts: dict[tuple, tuple[bool, str]] = {}
+
+
+def _is_plain_comic(path: str, *, root: str = "", say: bool = False) -> bool:
+    try:
+        found = os.stat(path)
+    except OSError:
+        return False
+    key = (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+    if key not in _plain_verdicts:
+        _plain_verdicts[key] = plain_archive_verdict(path)
+    comic, why = _plain_verdicts[key]
+    if not comic and say:
+        label = os.path.relpath(path, root) if root else os.path.basename(path)
+        runlog.say("Not a comic, skipped: %s (%s)\n" % (label, why))
+    return comic
+
+
+@dataclass
+class DiscoveredInputs:
+    """Comic inputs discovered under one or more files or folders.
+
+    Shared by full ``convert-comics`` runs and ``-O`` sweeps so any change to
+    which archives, plain archives, PDFs or loose page folders count as comic
+    inputs applies identically to both.
+    """
+    archives: list[str]
+    plain_archives: list[str]
+    pdfs: list[str]
+    folders: list[str]
+    container_dirs: list[str]
+
+    @property
+    def all_archives(self) -> list[str]:
+        return self.archives + self.plain_archives
+
+    @property
+    def has_any(self) -> bool:
+        return bool(self.archives or self.plain_archives
+                    or self.pdfs or self.folders)
+
+
+def _ext_suffixes(extensions, exact_case: bool) -> tuple[str, ...]:
+    if exact_case:
+        return tuple("." + ext for ext in extensions)
+    return tuple("." + ext.lower() for ext in extensions)
+
+
+def _is_loose_book_folder(directory: str) -> bool:
+    """Whether <directory> is a single loose comic book (folder of page images).
+
+    A folder counts as a loose book when there are no comic archives, plain
+    archives, or PDFs anywhere below it and either:
+    - it directly holds image files (flat book), or
+    - it directly holds a ``ComicInfo.xml`` and images in its subfolders
+      (chaptered loose book).
+    """
+    archive_exts = _ext_suffixes(enums.COMIC_EXTENSIONS, False)
+    plain_exts = _ext_suffixes(_COMIC_EXTENSION_OF, False)
+    pdf_exts = _ext_suffixes(enums.COMIC_PDF_EXTENSIONS, False)
+    image_exts = _ext_suffixes(enums.IMAGE_EXTENSIONS, False)
+
+    direct_images = False
+    direct_comicinfo = False
+    any_images = False
+
+    for parent, dirs, names in os.walk(directory):
+        dirs[:] = [d for d in dirs if d != "__MACOSX"]
+        for name in names:
+            if name.startswith("._"):
+                continue
+            low = name.lower()
+            if (low.endswith(archive_exts) or low.endswith(plain_exts)
+                    or low.endswith(pdf_exts)):
+                return False
+            if low.endswith(image_exts):
+                any_images = True
+                if parent == directory:
+                    direct_images = True
+            elif parent == directory and low == "comicinfo.xml":
+                direct_comicinfo = True
+
+    return direct_images or (direct_comicinfo and any_images)
+
+
+def discover_comic_inputs(
+    paths, *, exact_case: bool = False, include_folders: bool = False,
+    include_plain: bool = True, say_skipped_plain: bool = False,
+) -> DiscoveredInputs:
+    """Discover comic archives, plain comic archives, PDFs, and (optionally)
+    loose page folders.
+
+    Each element of <paths> may be a single comic file or a directory. When
+    <include_folders> is True, directories that hold loose page images rather
+    than archives are returned in ``folders`` instead of being descended into
+    as containers.
+    """
+    archive_exts = _ext_suffixes(enums.COMIC_EXTENSIONS, exact_case)
+    plain_exts = _ext_suffixes(_COMIC_EXTENSION_OF, exact_case)
+    pdf_exts = _ext_suffixes(enums.COMIC_PDF_EXTENSIONS, exact_case)
+
+    found_archives: list[str] = []
+    found_plain: list[str] = []
+    found_pdfs: list[str] = []
+    found_folders: list[str] = []
+    container_dirs: list[str] = []
+    seen: set[str] = set()
+
+    def _add(target: list[str], path: str) -> None:
+        key = os.path.normcase(os.path.abspath(path))
+        if key not in seen:
+            seen.add(key)
+            target.append(path)
+
+    for raw in paths:
+        if os.path.isfile(raw):
+            name = os.path.basename(raw)
+            if name.startswith("._"):
+                continue
+            cand = name if exact_case else name.lower()
+            if cand.endswith(archive_exts):
+                _add(found_archives, raw)
+            elif include_plain and cand.endswith(plain_exts):
+                if _is_plain_comic(raw, say=say_skipped_plain):
+                    _add(found_plain, raw)
+            elif cand.endswith(pdf_exts):
+                _add(found_pdfs, raw)
+            continue
+
+        if not os.path.isdir(raw):
+            continue
+
+        if include_folders and _is_loose_book_folder(raw):
+            _add(found_folders, raw)
+            continue
+
+        container_dirs.append(raw)
+        for parent, dirs, names in os.walk(raw):
+            dirs[:] = sorted(d for d in dirs if d != "__MACOSX")
+            if include_folders and parent != raw and _is_loose_book_folder(parent):
+                _add(found_folders, parent)
+                dirs[:] = []
+                continue
+            for name in sorted(names):
+                if name.startswith("._"):
+                    continue
+                cand = name if exact_case else name.lower()
+                full = os.path.join(parent, name)
+                if cand.endswith(archive_exts):
+                    _add(found_archives, full)
+                elif include_plain and cand.endswith(plain_exts):
+                    if _is_plain_comic(full, root=raw, say=say_skipped_plain):
+                        _add(found_plain, full)
+                elif cand.endswith(pdf_exts):
+                    _add(found_pdfs, full)
+
+    return DiscoveredInputs(
+        archives=found_archives,
+        plain_archives=found_plain,
+        pdfs=found_pdfs,
+        folders=found_folders,
+        container_dirs=container_dirs,
+    )
+
+
 def extract(archive: str, destination: str, max_res: int, source: str = "",
             *, threads: int, record: str = ""):
     """One book's pages into <destination>, whatever container they arrived in.
@@ -196,6 +365,18 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
         unpacked = _untar(archive, destination)
     elif lowered.endswith(".pdf"):
         comicpdf.render_comic_pdf_pages(archive, destination, str(max_res))
+    elif os.path.isdir(archive):
+        for parent, dirs, names in os.walk(archive):
+            dirs[:] = [d for d in dirs if d != "__MACOSX"]
+            rel_parent = os.path.relpath(parent, archive)
+            for name in names:
+                if name.startswith("._"):
+                    continue
+                dst_dir = (destination if rel_parent == "."
+                           else os.path.join(destination, rel_parent))
+                os.makedirs(dst_dir, exist_ok=True)
+                shutil.copy2(os.path.join(parent, name),
+                             os.path.join(dst_dir, name))
 
     # The links an archive was allowed to carry, gone before the flattening
     # walks the tree: a page that is a link is somebody else's file.

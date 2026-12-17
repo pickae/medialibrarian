@@ -1,0 +1,472 @@
+"""Tests for ``convert-comics -O`` standalone lossless phases."""
+
+from __future__ import annotations
+
+import os
+import zipfile
+
+import pytest
+
+from medialib.cli import convert_comics as cc
+from medialib.cli import convert_comics_archive as cca
+from medialib.cli import convert_comics_only as cco
+from medialib.lib import (
+    aicomicchapters,
+    comicchapters,
+    comicpdf,
+    llmroster,
+    settings,
+    toolcapture,
+    tooldeps,
+)
+
+pytestmark = pytest.mark.fs
+
+
+def _make_cbz(path, members: dict[str, bytes], *,
+              compression: int = zipfile.ZIP_STORED,
+              comment: bytes = b"") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(str(path), "w", compression=compression) as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+        if comment:
+            zf.comment = comment
+
+
+def _read_cbz(path) -> tuple[dict[str, bytes], dict[str, int], bytes]:
+    with zipfile.ZipFile(str(path)) as zf:
+        data = {info.filename: zf.read(info.filename)
+                for info in zf.infolist() if not info.is_dir()}
+        comp = {info.filename: info.compress_type
+                for info in zf.infolist() if not info.is_dir()}
+        return data, comp, zf.comment
+
+
+@pytest.fixture(autouse=True)
+def _isolated_ram_base(tmp_path, monkeypatch):
+    ram = tmp_path / "ram"
+    ram.mkdir()
+    monkeypatch.setenv("comicsRamBase", str(ram))
+    settings.load()
+
+
+class TestOnlyValidation:
+    def test_unknown_phase_refused(self, tmp_path, capsys):
+        rc = cc.main(["-O", "bogus", str(tmp_path)], program="convert-comics")
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert 'got "bogus"' in err
+        assert "chapters" in err
+
+    @pytest.mark.parametrize("flag", [
+        ["-k"], ["-Q", "40"], ["-u", "420"], ["-g", "always"],
+        ["-s", "4"], ["-m", "2000"], ["-f", "5"],
+    ])
+    def test_full_conversion_options_refused_with_only(self, tmp_path, capsys,
+                                                       flag):
+        rc = cc.main(["-O", "empty", *flag, str(tmp_path)],
+                     program="convert-comics")
+        assert rc == 1
+        assert "belongs to a full conversion" in capsys.readouterr().err
+
+    def test_chapters_requires_ai(self, tmp_path, capsys):
+        rc = cc.main(["-O", "chapters", str(tmp_path)],
+                     program="convert-comics")
+        assert rc == 1
+        assert "only under -A" in capsys.readouterr().err
+
+    def test_missing_path_refused(self, tmp_path, capsys):
+        missing = tmp_path / "nope"
+        rc = cc.main(["-O", "empty", str(missing)], program="convert-comics")
+        assert rc == 1
+        assert "path not found" in capsys.readouterr().err
+
+    def test_no_positionals_prints_usage(self, capsys):
+        rc = cc.main(["-O", "empty"], program="convert-comics")
+        assert rc == 1
+        assert "Usage:" in capsys.readouterr().out
+
+    def test_tasks_for_phases(self):
+        assert cco.tasks_for_phases(["names", "repack"]) == ()
+        assert cco.tasks_for_phases(["empty"]) == (llmroster.COMIC_PAGE_CHECK,)
+        assert cco.tasks_for_phases(["empty", "chapters"]) == (
+            llmroster.COMIC_PAGE_CHECK,
+            llmroster.COMIC_CHAPTERS,
+            llmroster.COMIC_CONTENTS,
+        )
+        assert cco.tasks_for_phases(["repack"], has_pdfs=True) == (
+            llmroster.COMIC_PDF_JUDGE,
+        )
+
+
+class TestOnlyEmpty:
+    def test_drops_blank_pages_preserves_comment_and_chapters(self, tmp_path):
+        lib = tmp_path / "comics"
+        cbz = lib / "Omnibus.cbz"
+        big = b"A" * (12 * 1024)
+        tiny = b"x" * 200
+        _make_cbz(
+            cbz,
+            {
+                "01 Part One/01.avif": big,
+                "01 Part One/02.avif": tiny,
+                "02 Part Two/03.avif": big,
+                "02 Part Two/04.avif": big,
+            },
+            comment=b"orig/Omnibus.cbr\n",
+        )
+
+        rc = cc.main(["-O", "empty", str(lib)], program="convert-comics")
+        assert rc == 0
+
+        data, comp, comment = _read_cbz(cbz)
+        assert comment == b"orig/Omnibus.cbr\n"
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+        assert "ComicInfo.xml" in data
+        pages = sorted(k for k in data if k.endswith(".avif"))
+        assert pages == [
+            "01 Part One/1.avif",
+            "02 Part Two/2.avif",
+            "02 Part Two/3.avif",
+        ]
+        meta, bookmarks = comicchapters.read_comic_info(data["ComicInfo.xml"])
+        assert bookmarks == {0: "Part One", 1: "Part Two"}
+
+    def test_leaves_clean_book_untouched(self, tmp_path):
+        lib = tmp_path / "comics"
+        cbz = lib / "Clean.cbz"
+        big = b"B" * (12 * 1024)
+        _make_cbz(cbz, {"01.avif": big, "02.avif": big})
+        before = cbz.read_bytes()
+
+        rc = cc.main(["-O", "empty", str(lib)], program="convert-comics")
+        assert rc == 0
+        assert cbz.read_bytes() == before
+
+    def test_does_not_overwrite_when_all_pages_empty(self, tmp_path):
+        lib = tmp_path / "comics"
+        cbz = lib / "AllTiny.cbz"
+        _make_cbz(cbz, {"01.avif": b"x" * 10, "02.avif": b"y" * 10})
+        before = cbz.read_bytes()
+
+        rc = cc.main(["-O", "empty", str(lib)], program="convert-comics")
+        assert rc == 1
+        assert cbz.read_bytes() == before
+
+
+class TestOnlyChapters:
+    def test_adds_chapters_skips_short_and_already_chaptered(
+            self, tmp_path, monkeypatch):
+        lib = tmp_path / "comics"
+        big = b"C" * (12 * 1024)
+
+        short_cbz = lib / "Short.cbz"
+        _make_cbz(short_cbz, {f"{i:02d}.avif": big for i in range(1, 5)})
+
+        done_cbz = lib / "Already.cbz"
+        _make_cbz(done_cbz, {
+            "01 Act One/01.avif": big,
+            "01 Act One/02.avif": big,
+            "01 Act One/03.avif": big,
+            "02 Act Two/04.avif": big,
+            "02 Act Two/05.avif": big,
+            "02 Act Two/06.avif": big,
+        })
+        done_before = done_cbz.read_bytes()
+
+        long_cbz = lib / "Long.cbz"
+        _make_cbz(
+            long_cbz,
+            {f"{i:02d}.avif": big for i in range(1, 7)},
+            comment=b"src/Long.cbr\n",
+        )
+
+        asked: list[str] = []
+
+        def fake_find(pages, *, book_name="", **_kwargs):
+            asked.append(book_name)
+            return [
+                comicchapters.ComicChapter(0, "Beginning"),
+                comicchapters.ComicChapter(3, "Ending"),
+            ]
+
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_k: 0)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters", fake_find)
+
+        rc = cc.main(
+            ["-O", "chapters", "-A", "-x", "comicChapterMinPages=4", str(lib)],
+            program="convert-comics",
+        )
+        assert rc == 0
+        assert asked == ["Long.cbz"]
+        assert done_cbz.read_bytes() == done_before
+
+        data, comp, comment = _read_cbz(long_cbz)
+        assert comment == b"src/Long.cbr\n"
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+        assert "ComicInfo.xml" in data
+        assert sorted(k for k in data if k.endswith(".avif")) == [
+            "01 Beginning/1.avif",
+            "01 Beginning/2.avif",
+            "01 Beginning/3.avif",
+            "02 Ending/4.avif",
+            "02 Ending/5.avif",
+            "02 Ending/6.avif",
+        ]
+
+
+class TestOnlyRepack:
+    def test_strips_junk_flattens_stores_level_0_and_skips_clean(self, tmp_path):
+        lib = tmp_path / "comics"
+        messy = lib / "Messy.cbz"
+        big = b"D" * (12 * 1024)
+        _make_cbz(
+            messy,
+            {
+                "__MACOSX/._page1.avif": b"junk",
+                "stray/page2.avif": big,
+                "stray/page1.avif": big,
+                "notes.txt": b"readme",
+            },
+            compression=zipfile.ZIP_DEFLATED,
+            comment=b"orig/Messy.cbz\n",
+        )
+
+        rc = cc.main(["-O", "repack", str(lib)], program="convert-comics")
+        assert rc == 0
+
+        data, comp, comment = _read_cbz(messy)
+        assert comment == b"orig/Messy.cbz\n"
+        assert sorted(data) == ["1.avif", "2.avif"]
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+
+        # Second run sees it is already clean and leaves the file untouched.
+        mtime_before = os.path.getmtime(messy)
+        rc2 = cc.main(["-O", "repack", str(lib)], program="convert-comics")
+        assert rc2 == 0
+        assert os.path.getmtime(messy) == mtime_before
+
+
+class TestOnlyNamesAndChaining:
+    def test_names_invokes_clean_folder_structure(self, tmp_path, monkeypatch):
+        lib = tmp_path / "comics"
+        _make_cbz(lib / "Book.cbz", {"01.avif": b"E" * 100})
+        seen: list[list[str]] = []
+
+        def fake_run(argv, *_args, **_kwargs):
+            seen.append(list(argv))
+            return type("Done", (), {"ok": True})()
+
+        monkeypatch.setattr(toolcapture, "run", fake_run)
+        rc = cc.main(["-O", "names", str(lib)], program="convert-comics")
+        assert rc == 0
+        assert len(seen) == 1
+        assert str(lib) in seen[0]
+
+    def test_chaining_empty_then_chapters(self, tmp_path, monkeypatch):
+        lib = tmp_path / "comics"
+        big = b"F" * (12 * 1024)
+        tiny = b"z" * 100
+        cbz = lib / "Combo.cbz"
+        _make_cbz(cbz, {
+            "01.avif": big,
+            "02.avif": tiny,
+            "03.avif": big,
+            "04.avif": big,
+            "05.avif": big,
+            "06.avif": big,
+        })
+
+        seen_counts: list[int] = []
+
+        def fake_find(pages, **_kwargs):
+            seen_counts.append(len(pages))
+            return [
+                comicchapters.ComicChapter(0, "One"),
+                comicchapters.ComicChapter(2, "Two"),
+            ]
+
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_k: 0)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters", fake_find)
+
+        rc = cc.main(
+            ["-O", "empty,chapters", "-A", "-x", "comicChapterMinPages=4",
+             str(lib)],
+            program="convert-comics",
+        )
+        assert rc == 0
+        # Empty ran first (6 -> 5 pages), then chapters saw 5 pages.
+        assert seen_counts == [5]
+        data, _comp, _comment = _read_cbz(cbz)
+        assert "ComicInfo.xml" in data
+        assert len([k for k in data if k.endswith(".avif")]) == 5
+
+
+class TestSharedDiscoveryAndWidenedInputs:
+    def test_shared_discover_comic_inputs(self, tmp_path):
+        tree = tmp_path / "lib"
+        _make_cbz(tree / "A.cbz", {"01.avif": b"A" * 20})
+        _make_cbz(tree / "sub" / "B.cbr", {"01.jpg": b"B" * 20})
+        (tree / "C.pdf").write_bytes(b"%PDF-1.4\n")
+        loose = tree / "Loose Book"
+        loose.mkdir(parents=True)
+        (loose / "01.jpg").write_bytes(b"J" * 20)
+        (loose / "._01.jpg").write_bytes(b"junk")
+
+        chaptered = tree / "Chaptered Book"
+        (chaptered / "01 Intro").mkdir(parents=True)
+        (chaptered / "ComicInfo.xml").write_text("<ComicInfo/>",
+                                                 encoding="utf-8")
+        (chaptered / "01 Intro" / "01.png").write_bytes(b"P" * 20)
+
+        # Normal mode (include_folders=False) discovers archives & PDFs only.
+        normal = cca.discover_comic_inputs([str(tree)])
+        assert [os.path.basename(p) for p in normal.archives] == [
+            "A.cbz", "B.cbr",
+        ]
+        assert [os.path.basename(p) for p in normal.pdfs] == ["C.pdf"]
+        assert normal.folders == []
+
+        # -O mode (include_folders=True) also discovers flat & chaptered loose folders.
+        wide = cca.discover_comic_inputs([str(tree)], include_folders=True)
+        assert [os.path.basename(p) for p in wide.archives] == [
+            "A.cbz", "B.cbr",
+        ]
+        assert [os.path.basename(p) for p in wide.pdfs] == ["C.pdf"]
+        assert sorted(os.path.basename(p) for p in wide.folders) == [
+            "Chaptered Book", "Loose Book",
+        ]
+
+    def test_single_avif_cbz_file(self, tmp_path):
+        big = b"A" * (12 * 1024)
+        tiny = b"t" * 100
+        cbz = tmp_path / "Solo.cbz"
+        _make_cbz(cbz, {"01.avif": big, "02.avif": tiny, "03.avif": big},
+                  comment=b"Solo.cbr")
+        sibling = tmp_path / "Untouched.cbz"
+        _make_cbz(sibling, {"01.avif": tiny, "02.avif": big})
+
+        rc = cc.main(["-O", "empty", str(cbz)], program="convert-comics")
+        assert rc == 0
+        data, comp, comment = _read_cbz(cbz)
+        assert sorted(data) == ["1.avif", "2.avif"]
+        assert data["1.avif"] == big
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+        assert comment == b"Solo.cbr"
+        # Sibling in same folder was not touched.
+        sib_data, _, _ = _read_cbz(sibling)
+        assert sorted(sib_data) == ["01.avif", "02.avif"]
+
+    def test_loose_page_folder_packed_losslessly_then_phase_runs(self, tmp_path):
+        folder = tmp_path / "My Loose Comic"
+        folder.mkdir()
+        p1 = b"J" * (12 * 1024)
+        p2 = b"x" * 100  # blank
+        p3 = b"K" * (12 * 1024)
+        (folder / "001.jpg").write_bytes(p1)
+        (folder / "002.jpg").write_bytes(p2)
+        (folder / "003.jpg").write_bytes(p3)
+        (folder / "Thumbs.db").write_bytes(b"junk")
+
+        rc = cc.main(["-O", "empty", str(folder)], program="convert-comics")
+        assert rc == 0
+        target = tmp_path / "My Loose Comic.cbz"
+        assert target.is_file()
+        data, comp, comment = _read_cbz(target)
+        # Original JPEG bytes preserved without re-encoding; blank page dropped.
+        assert sorted(data) == ["1.jpg", "2.jpg"]
+        assert data["1.jpg"] == p1
+        assert data["2.jpg"] == p3
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+        assert comment == b"My Loose Comic"
+
+    def test_non_cbz_archive_packed_and_reused_on_rerun(self, tmp_path):
+        # A zip archive wearing a .cbr extension (handled by zip extractor without unrar).
+        p1 = b"P" * (12 * 1024)
+        p2 = b"Q" * (12 * 1024)
+        cbr = tmp_path / "Issue 01.cbr"
+        _make_cbz(cbr, {"a.png": p1, "b.png": p2},
+                  compression=zipfile.ZIP_DEFLATED)
+
+        rc = cc.main(["-O", "repack", str(cbr)], program="convert-comics")
+        assert rc == 0
+        cbz = tmp_path / "Issue 01.cbz"
+        assert cbz.is_file()
+        data, comp, comment = _read_cbz(cbz)
+        assert data == {"1.png": p1, "2.png": p2}
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+        assert comment == b"Issue 01.cbr"
+
+        # Re-running reuses existing .cbz without rewriting it.
+        mtime = os.path.getmtime(cbz)
+        rc2 = cc.main(["-O", "repack", str(cbr)], program="convert-comics")
+        assert rc2 == 0
+        assert os.path.getmtime(cbz) == mtime
+
+    def test_pdf_vetting_skips_non_comic_and_packs_comic(self, tmp_path,
+                                                         monkeypatch):
+        lib = tmp_path / "pdfs"
+        lib.mkdir()
+        comic_pdf = lib / "Scanned.pdf"
+        doc_pdf = lib / "Article.pdf"
+        comic_pdf.write_bytes(b"%PDF-1.4\n")
+        doc_pdf.write_bytes(b"%PDF-1.4\n")
+
+        p1 = b"C" * (12 * 1024)
+        p2 = b"D" * (12 * 1024)
+
+        def fake_verdict(path, max_height_px="0"):
+            is_comic = os.path.basename(path) == "Scanned.pdf"
+            return (is_comic, 20, 20 if is_comic else 2, 150)
+
+        def fake_extract(src, destination, *_args, **_kwargs):
+            os.makedirs(destination, exist_ok=True)
+            with open(os.path.join(destination, "p1.jpg"), "wb") as fh:
+                fh.write(p1)
+            with open(os.path.join(destination, "p2.jpg"), "wb") as fh:
+                fh.write(p2)
+            return None
+
+        monkeypatch.setattr(comicpdf, "comic_pdf_verdict", fake_verdict)
+        monkeypatch.setattr(cco, "extract", fake_extract)
+
+        rc = cc.main(["-O", "repack", str(lib)], program="convert-comics")
+        assert rc == 0
+        assert (lib / "Scanned.cbz").is_file()
+        assert not (lib / "Article.cbz").exists()
+        data, comp, _ = _read_cbz(lib / "Scanned.cbz")
+        assert data == {"1.jpg": p1, "2.jpg": p2}
+        assert all(c == zipfile.ZIP_STORED for c in comp.values())
+
+    def test_standalone_names_renames_only_target_and_chains(self, tmp_path,
+                                                             monkeypatch):
+        big = b"N" * (12 * 1024)
+        tiny = b"z" * 100
+        messy = tmp_path / "Messy_[Scan].cbz"
+        sibling = tmp_path / "Sibling_[Keep].cbz"
+        _make_cbz(messy, {"01.avif": big, "02.avif": tiny, "03.avif": big})
+        _make_cbz(sibling, {"01.avif": big})
+
+        def fake_run(_argv, cwd, **_kwargs):
+            # Simulate clean-folder-structure renaming the marker file inside cwd.
+            for name in os.listdir(cwd):
+                if name == "Messy_[Scan].cbz":
+                    os.replace(os.path.join(cwd, name),
+                               os.path.join(cwd, "Messy.cbz"))
+            return type("Done", (), {"ok": True})()
+
+        monkeypatch.setattr(toolcapture, "run", fake_run)
+
+        rc = cc.main(["-O", "names,empty", str(messy)],
+                     program="convert-comics")
+        assert rc == 0
+        renamed = tmp_path / "Messy.cbz"
+        assert renamed.is_file()
+        assert not messy.exists()
+        # Sibling untouched.
+        assert sibling.is_file()
+        # Chained `empty` phase ran on the renamed file!
+        data, _, _ = _read_cbz(renamed)
+        assert sorted(data) == ["1.avif", "2.avif"]
+
