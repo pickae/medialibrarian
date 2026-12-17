@@ -5,7 +5,7 @@ Recompresses a tree of comic books — `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archiv
 per page — into a tree of `.cbz` archives of AVIF pages.
 
     convert-comics [options] <inputDir> <outputDir>
-    convert-comics -O <phases> [options] <comicPath>...
+    convert-comics -O <phases> [options] <input> <outputDir>
 
 | At a glance | |
 | --- | --- |
@@ -333,13 +333,23 @@ way, so the run comes out the same book under the kept name.
 
 **`-O <phases>` runs lossless improvements on any comic input** — single files,
 loose folders of page images, or folder trees holding any mix of them — without
-re-encoding any page image. Non-`.cbz` inputs are packed into stored `.cbz`
-archives beside them first (existing `.cbz` files are reused), and then only
-the listed phases run in the order typed, stopping at the first that fails.
+re-encoding any page image. Like a full run it reads `<input>` and writes
+`<outputDir>`, which may not sit inside the input; the input is never changed.
+
+- The listed phases run in the order typed, stopping at the first that fails.
+- A book they change (or rename, or under `repack` turn from another container
+  into a stored `.cbz`) is written as a stored `.cbz` into its mirrored folder
+  under `<outputDir>`.
+- A book they leave as it was is not written. **`-c`** copies it verbatim
+  instead, under its own name and extension, as `convert-audio -c` copies what
+  it did not transcode.
+- A book already in the output, as its `.cbz` or as a verbatim copy, is
+  skipped and not touched. A book left out stays out of the output, so a
+  rerun checks it again.
 
 | Phase | What it does | Needs `-A` |
 | --- | --- | --- |
-| `names` | cleans book and folder names collectively with `clean-folder-structure` (or just that book's filename for a standalone file/folder input) | no |
+| `names` | cleans book and folder names collectively with `clean-folder-structure`, settled before anything is written (so the skip above goes by the cleaned name), wherever it sits in the list | no |
 | `repack` | strips `__MACOSX`/`._` and non-image junk, flattens stray non-chapter folders, drops alternate-format duplicate pages, numbers pages, writes existing chapters in `comicChapterStyle` and stores members at zip level 0; skips archives that are already clean | no |
 | `empty` | drops blank/empty pages (`< 10 KiB`, or `< 40 KiB` judged by `comic-page-check` under `-A`), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | optional |
 | `ads` | drops advertisement and promotional pages judged by `comic-ads` (with page-range and chapter-overlap context), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | yes |
@@ -348,7 +358,7 @@ the listed phases run in the order typed, stopping at the first that fails.
 Every archive write builds the `.cbz` in RAM scratch, preserves or records
 the zip comment (provenance), and replaces the file atomically. `-O` cannot be
 combined with full-conversion options (`-k`, `-Q`, `-u`, `-g`, `-s`, `-m`,
-`-f`).
+`-f`), and `-c` is refused without it.
 
 ---
 

@@ -122,7 +122,7 @@ _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_ADS,
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
-    {program} -O <phases> [options] <comicPath>...
+    {program} -O <phases> [options] <input> <outputDir>
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
 mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
@@ -173,12 +173,16 @@ s | <speed> | av1 speed preset, lower is slower, default {speed}
 m | <maxRes> | maximum resolution (height) to keep, default {max_res}
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
-O | <phases> | do only these lossless phases on each <comicPath>,
-                    comma-separated, in the order typed and stopping at the
-                    first that fails: names, repack, empty, ads and chapters.
-                    Non-.cbz inputs are packed into stored .cbz without
-                    re-encoding first. Cannot be combined with -k, -Q, -u, -g,
+O | <phases> | do only these lossless phases on <input>, comma-separated, in
+                    the order typed and stopping at the first that fails:
+                    names, repack, empty, ads and chapters. <input> is left as
+                    it is: a book the phases change is written as a stored .cbz
+                    into the mirrored folder under <outputDir>, a book they
+                    leave as it was is not (-c copies it), and a book already
+                    there is skipped. Cannot be combined with -k, -Q, -u, -g,
                     -s, -m or -f.
+c |  | with -O, copy the books the phases left as they were from <input>
+                    into <outputDir> verbatim too
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
            chroma=DEFAULT_CHROMA,
            grayscales="%s or %s" % (", ".join(GRAYSCALE_MODES[:-1]),
@@ -198,10 +202,10 @@ g | enum:{grayscales} | grayscale mode
            top=MAX_SPEED)
 
 OPT_VARS = ("Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz "
-            "k:keepParts O:onlyPhases")
+            "k:keepParts O:onlyPhases c:copyOthers")
 OPT_COLUMN = 20
 OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
-            "f:fuzz k:keep O:only")
+            "f:fuzz k:keep O:only c:copy-others")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -1851,6 +1855,13 @@ def _records(path: str) -> list:
 
 
 def _naming_pass(state: Run, archives: list) -> list:
+    """The name every book will be packaged under: :func:`name_books` over the
+    run's own marker tree."""
+    return name_books(os.path.join(state.counters.dir, "names"),
+                      state.script_dir, archives)
+
+
+def name_books(name_root: str, script_dir: str, archives: list) -> list:
     """The name every book will be packaged under, worked out BEFORE anything is
     converted.
 
@@ -1867,7 +1878,6 @@ def _naming_pass(state: Run, archives: list) -> list:
     tree and a collision resolves to a suffixed name, so no before/after listing
     could be paired up - but a file still knows what it came from.
     """
-    name_root = os.path.join(state.counters.dir, "names")
     os.makedirs(name_root, exist_ok=True)
     for archive_rel in archives:
         marker_dir = name_root
@@ -1891,7 +1901,7 @@ def _naming_pass(state: Run, archives: list) -> list:
     # Quiet unless it fails: what it says is about the tree of markers, which
     # the user never sees - each book's own line says what it is named.
     argv, env = commands.command_line("clean-folder-structure", [name_root],
-                                      script_dir=state.script_dir)
+                                      script_dir=script_dir)
     toolcapture.run(argv, "the books' names", tool="clean-folder-structure",
                     env=env, warning="the books' names could not be cleaned")
 
@@ -1967,7 +1977,7 @@ def main(argv: list, program: str = "convert-comics",
         if only_plan is None:
             return 1
         tasks = only_mod.tasks_for_phases(
-            only_plan[0], has_pdfs=only_mod.has_pdf_inputs(only_plan[1]))
+            only_plan[0], has_pdfs=only_mod.has_pdf_inputs([only_plan[1]]))
     else:
         tasks = _LLM_TASKS
 
@@ -1991,7 +2001,8 @@ def main(argv: list, program: str = "convert-comics",
             if only_plan is not None:
                 from medialib.cli import convert_comics_only as only_mod
                 return only_mod.run_only(
-                    only_plan[0], only_plan[1], program=program,
+                    only_plan[0], only_plan[1], only_plan[2],
+                    copy_others="c" in result.given, program=program,
                     script_dir=script_dir, counter_dir=counter_dir)
             return _run(result, declaration, program, script_dir,
                         counter_dir, keep_parts)
@@ -2008,6 +2019,14 @@ def _run(result, declaration, program: str, script_dir: str,
         return 1
     in_path = result.positionals[0].rstrip("/")
     out_path = result.positionals[1].rstrip("/")
+
+    # A full conversion writes every book, so there is nothing left over to copy.
+    if "c" in result.given:
+        clioptions.refuse_usage(
+            declaration,
+            "-c copies the books an -O run leaves as they were, and a full "
+            "conversion converts every book.\nDrop -c, or give -O.")
+        return 1
 
     # -k pages keeps the trim in, and -f is the fuzz the trim trims with: the
     # same switch told two ways, refused before the run touches the input.
