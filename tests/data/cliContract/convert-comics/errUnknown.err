@@ -43,18 +43,12 @@ Options:
                     when trimming, how many percent color difference gets still
                     trimmed, default 10
     -O, --only <phases>
-                    do only these lossless phases on each <comicPath> (a comic file,
-                    a loose folder of page images, or a folder tree of comics):
-                    non-.cbz inputs (.cbr, .cb7, comic .pdf, loose page folders)
-                    are packed into stored .cbz without re-encoding, then the
-                    listed phases run in the order typed, stopping at the first
-                    that fails: names (clean book and folder names), repack
-                    (clean junk, alternate-format duplicates, numbering, chapter
-                    layout and stored zip), empty (drop blank pages; uses the
-                    vision model under -A), ads (drop advertisement pages;
-                    needs -A) and chapters (find and write chapters
-                    for long books; needs -A). Cannot be combined with -k, -Q,
-                    -u, -g, -s, -m or -f.
+                    do only these lossless phases on each <comicPath>,
+                    comma-separated, in the order typed and stopping at the
+                    first that fails: names, repack, empty, ads and chapters.
+                    Non-.cbz inputs are packed into stored .cbz without
+                    re-encoding first. Cannot be combined with -k, -Q, -u, -g,
+                    -s, -m or -f.
     -A, --ai        Let language models help (docs/models.md). Without -A no
                     step asks one; the commands this one starts are handed it.
     -v, --verbose   Also say why each item was handled the way it was, and on a
@@ -65,5 +59,13 @@ Options:
                     Override a setting for this run, over the settings file;
                     repeatable. A secret is refused - the settings file is where
                     it goes. The settings page lists the names.
+
+Phases (-O):
+    names       clean book and folder names
+    repack      clean junk, alternate-format duplicates, numbering, chapter
+                layout and stored zip
+    empty       drop blank pages (uses the vision model under -A)
+    ads         drop advertisement pages (needs -A)
+    chapters    find and write chapters for long books (needs -A)
 
 Nothing was changed.
