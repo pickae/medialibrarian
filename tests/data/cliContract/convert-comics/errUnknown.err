@@ -2,7 +2,7 @@ Unknown option: --no-such-option
 
 Usage:
     convert-comics [options] <inputDir> <outputDir>
-    convert-comics -O <phases> [options] <comicPath>...
+    convert-comics -O <phases> [options] <input> <outputDir>
 
 Converts every comic book under <inputDir> into a .cbz of AVIF pages in the
 mirrored folder under <outputDir>. Books may be .cbr/.cbz/.cb7/.cbt/.cba
@@ -43,12 +43,17 @@ Options:
                     when trimming, how many percent color difference gets still
                     trimmed, default 10
     -O, --only <phases>
-                    do only these lossless phases on each <comicPath>,
-                    comma-separated, in the order typed and stopping at the
-                    first that fails: names, repack, empty, ads and chapters.
-                    Non-.cbz inputs are packed into stored .cbz without
-                    re-encoding first. Cannot be combined with -k, -Q, -u, -g,
+                    do only these lossless phases on <input>, comma-separated, in
+                    the order typed and stopping at the first that fails:
+                    names, repack, empty, ads and chapters. <input> is left as
+                    it is: a book the phases change is written as a stored .cbz
+                    into the mirrored folder under <outputDir>, a book they
+                    leave as it was is not (-c copies it), and a book already
+                    there is skipped. Cannot be combined with -k, -Q, -u, -g,
                     -s, -m or -f.
+    -c, --copy-others
+                    with -O, copy the books the phases left as they were from <input>
+                    into <outputDir> verbatim too
     -A, --ai        Let language models help (docs/models.md). Without -A no
                     step asks one; the commands this one starts are handed it.
     -v, --verbose   Also say why each item was handled the way it was, and on a

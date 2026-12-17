@@ -6,13 +6,16 @@ loose folders of page images, or folder trees holding any mix of them. Input
 discovery is shared with full ``convert-comics`` via
 ``convert_comics_archive.discover_comic_inputs``.
 
-Any non-``.cbz`` input (``.cbr``, ``.cb7``, a wrong-extension ``.cbz``, a
-vetted comic ``.pdf``, or a loose page folder) is first packed into a stored
-``.cbz`` beside it without re-encoding any page image. Then only the phases
-requested by ``-O`` run over the resulting ``.cbz`` books:
+Every book under ``<input>`` is written as a stored ``.cbz`` into the mirrored
+folder under ``<outputDir>`` without re-encoding any page image: a ``.cbz`` is
+copied, anything else (``.cbr``, ``.cb7``, a wrong-extension ``.cbz``, a vetted
+comic ``.pdf``, a loose page folder) is packed. The input is never changed, and
+a book whose ``.cbz`` is already in the output is skipped, as in a full run.
+Then only the phases requested by ``-O`` run over the books written:
 
 * ``names`` - cleans book and folder names collectively with
-  ``clean-folder-structure``;
+  ``clean-folder-structure``, settled before the books are written, as in a
+  full run;
 * ``repack`` - cleans each ``.cbz`` (strips ``__MACOSX``/``._`` and non-image
   junk, flattens stray non-chapter folders, drops duplicate copies of a page
   in another format, numbers pages in reading order, writes existing chapters
@@ -44,7 +47,6 @@ import zipfile
 import zlib
 from collections.abc import Sequence
 
-from medialib import commands
 from medialib.cli import convert_comics as cc
 from medialib.cli.convert_comics_archive import (
     comic_container,
@@ -102,10 +104,10 @@ def tasks_for_phases(phases: Sequence[str], *,
     return tuple(seen)
 
 
-def validate_only(declaration, result) -> tuple[list[str], list[str]] | None:
-    """Validate ``-O`` phases, incompatible flags and ``<comicPath>...``.
+def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
+    """Validate ``-O`` phases, incompatible flags and ``<input> <outputDir>``.
 
-    Returns ``(phases, comic_paths)`` or ``None`` after printing the refusal.
+    Returns ``(phases, input, output)`` or ``None`` after printing the refusal.
     """
     raw = result.values["onlyPhases"]
     try:
@@ -128,102 +130,103 @@ def validate_only(declaration, result) -> tuple[list[str], list[str]] | None:
                 "-O %s asks a language model, and one is asked only under -A."
                 % phase)
             return None
-    if clioptions.args_out_of_range(len(result.positionals), 1, None):
+    if clioptions.args_out_of_range(len(result.positionals), 2, 2):
         sys.stdout.write(clioptions.no_args_text(declaration))
         return None
-    comic_paths = [path.rstrip("/\\") or path for path in result.positionals]
-    for path in comic_paths:
-        if not os.path.exists(path):
-            sys.stderr.write(
-                '\nError: path not found: "%s"\nNothing was changed.\n'
-                % path)
-            return None
-    return phases, comic_paths
+    in_path, out_path = (path.rstrip("/\\") or path
+                         for path in result.positionals)
+    if not os.path.exists(in_path):
+        sys.stderr.write(
+            '\nError: path not found: "%s"\nNothing was changed.\n' % in_path)
+        return None
+    return phases, in_path, out_path
 
 
-def run_only(phases: Sequence[str], comic_paths: Sequence[str], *,
-             program: str, script_dir: str, counter_dir: str) -> int:
-    """Ensure every comic input under ``comic_paths`` is a stored ``.cbz``
-    (without re-encoding) and run ``phases`` in order, stopping at the first
-    that fails."""
+def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
+             copy_others: bool = False, program: str, script_dir: str,
+             counter_dir: str) -> int:
+    """Run ``phases`` in order over every comic book under ``in_path``,
+    stopping at the first that fails, and write the books they changed as
+    stored ``.cbz`` into the mirrored folder under ``out_path``. The books
+    they left as they were are copied verbatim only under ``copy_others``.
+    ``names`` is settled before anything is written."""
+    # What -O writes is what it reads, so an output inside the input would be
+    # read back as input by the next run.
+    if safety.require_separate_output(in_path, out_path):
+        return 1
     safety.init_abort_flag(os.path.join(counter_dir, "abortRequested"))
     safety.trap_run_abort()
 
-    prepared = _ensure_cbz_books(comic_paths, program, counter_dir)
-    if prepared is None:
+    books = _plan_books(in_path, out_path, "names" in phases, program,
+                        script_dir, counter_dir)
+    if books is None:
         return 1
-    books, container_dirs, standalone_books = prepared
     if not books:
-        return 1
+        return 0
 
-    for number, phase in enumerate(phases, 1):
-        if len(phases) > 1:
-            log("-O phase %d/%d: %s" % (number, len(phases), phase))
-        if phase == "names":
-            status, books, standalone_books = _run_names(
-                container_dirs, standalone_books, script_dir)
-        elif phase == "repack":
-            status = _run_repack(books, counter_dir)
-        elif phase == "empty":
-            status = _run_empty(books, program, counter_dir)
-        elif phase == "ads":
-            status = _run_ads(books, program, counter_dir)
-        elif phase == "chapters":
-            status = _run_chapters(books, program, counter_dir)
-        else:
-            status = 1
-        safety.exit_if_aborted()
-        if status:
-            return status
-    return 0
+    made_output = not os.path.isdir(out_path)
+    os.makedirs(out_path, exist_ok=True)
+    # The books are worked on inside the output, so placing one is a rename on
+    # the same filesystem, and the input is never written to.
+    stage = tempfile.mkdtemp(prefix=".comicsOnly.", dir=out_path)
+    try:
+        status = _treat_books(phases, books, stage, program, counter_dir)
+        _place_books(books, out_path, copy_others, "repack" in phases)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+        if made_output:
+            try:
+                os.rmdir(out_path)
+            except OSError:
+                pass
+    return status
 
 
-def _dedupe_paths(paths: Sequence[str]) -> list[str]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for path in paths:
-        key = os.path.normcase(os.path.abspath(path))
-        if key not in seen:
-            seen.add(key)
-            result.append(path)
-    return result
+class _Book:
+    """One book of an -O run: where it comes from and where it goes."""
+
+    def __init__(self, src: str, source_rel: str, rel: str, folder: bool,
+                 renamed: bool) -> None:
+        self.src = src
+        # Its place under the input, as a verbatim copy keeps it.
+        self.source_rel = source_rel
+        # Its .cbz under the output, named as the names phase left it.
+        self.rel = rel
+        self.folder = folder
+        self.renamed = renamed
+        self.packed = not (not folder and src.lower().endswith(".cbz")
+                           and comic_container(src) == "zip")
+        self.staged = ""
+        self.stamp: tuple[int, int, int] | None = None
 
 
-def _is_under_any(path: str, roots: Sequence[str]) -> bool:
-    abs_path = os.path.normcase(os.path.abspath(path))
-    for root in roots:
-        abs_root = os.path.normcase(os.path.abspath(root))
-        try:
-            if os.path.commonpath([abs_path, abs_root]) == abs_root:
-                return True
-        except ValueError:
-            continue
-    return False
+def _stamp(path: str) -> tuple[int, int, int] | None:
+    """What tells a rewritten book from an untouched one: every phase writes
+    by replacing the file, so the inode changes."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _ensure_cbz_books(
-    comic_paths: Sequence[str], program: str, counter_dir: str,
-) -> tuple[list[str], list[str], list[str]] | None:
-    """Discover all comic inputs via the shared parser and pack any non-``.cbz``
-    inputs into stored ``.cbz`` archives without re-encoding."""
-    found = discover_comic_inputs(comic_paths, include_folders=True)
+def _plan_books(
+    in_path: str, out_path: str, names: bool, program: str, script_dir: str,
+    counter_dir: str,
+) -> list[_Book] | None:
+    """The books under ``in_path`` this run works on, named, with those
+    already in ``out_path`` said and left out. None when the run has to
+    stop."""
+    found = discover_comic_inputs([in_path], include_folders=True)
     if not found.has_any:
         safety.fail_no_relevant_input(
-            comic_paths[0],
+            in_path,
             "comic archives (%s), comic PDFs (%s) or folders of page images"
             % (enums.extension_list(list(enums.COMIC_EXTENSIONS)),
                enums.extension_list(list(enums.COMIC_PDF_EXTENSIONS))))
         return None
 
-    cbz_books: list[str] = []
-    other_archives: list[str] = []
-    for path in found.all_archives:
-        if path.lower().endswith(".cbz") and comic_container(path) == "zip":
-            cbz_books.append(path)
-        else:
-            other_archives.append(path)
-
-    held = {comic_container(path) for path in other_archives} - {""}
+    held = {comic_container(path) for path in found.all_archives} - {"", "zip"}
     tools: list[str] = []
     if "rar" in held:
         tools.append("unrar")
@@ -232,104 +235,225 @@ def _ensure_cbz_books(
     if tools and tooldeps.require_tools(program, tools):
         return None
 
-    books: list[str] = list(cbz_books)
-    if other_archives or found.pdfs or found.folders:
-        work_dir = _make_work_dir("convertComicsPack")
-        if work_dir is None:
-            return None
+    # A magazine left in would change the affixes the collective naming strips
+    # from its siblings, so the PDFs are vetted before anything is named.
+    pdfs = _vetted_pdfs(found.pdfs) if found.pdfs else []
+    if found.pdfs and not pdfs and not found.all_archives and not found.folders:
+        sys.stderr.write(
+            '\nNothing to do: none of the %d PDF(s) in "%s" is a comic '
+            "book.\n" % (len(found.pdfs), in_path))
+        return None
 
-        runlog.say("Packing to .cbz\n===============\n\n")
-        packed_count = skipped_existing = non_comic_pdfs = failed = 0
-        ways = comicchapters.styles()
+    # A single book given on its own lands directly in the output folder.
+    root = (in_path if found.container_dirs
+            else os.path.dirname(os.path.abspath(in_path)))
+    folders = set(found.folders)
+    sources = sorted(list(found.all_archives) + pdfs + list(found.folders),
+                     key=lambda path: os.path.relpath(path, root))
+    plain = [_book_rel(path, root, path in folders) for path in sources]
+    rels = plain
+    if names:
+        runlog.say("Naming\n======\n\n")
+        rels = _cleaned_rels(plain, script_dir, counter_dir)
+    rels = _suffixed(rels)
 
-        for src in other_archives:
-            if safety.abort_requested():
-                break
-            target = _target_cbz_for_file(src)
-            if (os.path.normcase(os.path.abspath(target))
-                    != os.path.normcase(os.path.abspath(src))
-                    and os.path.isfile(target)):
-                skipped_existing += 1
-                books.append(target)
-                runlog.detail("    %s: using existing %s"
-                              % (os.path.basename(src),
-                                 os.path.basename(target)))
+    books: list[_Book] = []
+    for src, rel, plain_rel in zip(sources, rels, plain, strict=True):
+        book = _Book(src, os.path.relpath(src, root).replace(os.sep, "/"),
+                     rel, src in folders, rel != plain_rel)
+        if (os.path.lexists(os.path.join(out_path, book.rel))
+                or os.path.lexists(os.path.join(out_path, book.source_rel))):
+            runlog.say("Skip (exists): %s\n" % book.rel)
+            continue
+        books.append(book)
+    return books
+
+
+def _stage_book(book: _Book, stage: str, work_dir: str,
+                ways: tuple[str, ...]) -> bool:
+    """``book`` as a stored ``.cbz`` at its place under ``stage``: a ``.cbz``
+    linked (every phase replaces rather than edits, so the input's file is
+    never written through the link) or copied, anything else packed."""
+    book.staged = os.path.join(stage, book.rel)
+    os.makedirs(os.path.dirname(book.staged), exist_ok=True)
+    if book.packed:
+        done = _pack_archive_to_cbz(book.src, book.staged, work_dir, ways)
+    else:
+        try:
+            os.link(book.src, book.staged)
+            done = True
+        except OSError:
+            done = _copy_book(book.src, book.staged)
+    book.stamp = _stamp(book.staged) if done else None
+    return done
+
+
+def _treat_books(phases: Sequence[str], books: list[_Book], stage: str,
+                 program: str, counter_dir: str) -> int:
+    """Every book staged, then ``phases`` run over them in order, stopping at
+    the first that fails; that phase's status."""
+    work_dir = _make_work_dir("convertComicsPack")
+    if work_dir is None:
+        return 1
+    ways = comicchapters.styles()
+    failed = 0
+    for book in books:
+        if safety.abort_requested():
+            break
+        if not _stage_book(book, stage, work_dir, ways):
+            failed += 1
+    safety.exit_if_aborted()
+    if failed:
+        sys.stderr.write("%d book(s) could not be read\n" % failed)
+    staged = [book.staged for book in books if book.stamp is not None]
+
+    later = [phase for phase in phases if phase != "names"]
+    for number, phase in enumerate(later, 1):
+        if not staged:
+            break
+        if len(later) > 1:
+            log("-O phase %d/%d: %s" % (number, len(later), phase))
+        if phase == "repack":
+            status = _run_repack(staged, counter_dir)
+        elif phase == "empty":
+            status = _run_empty(staged, program, counter_dir)
+        elif phase == "ads":
+            status = _run_ads(staged, program, counter_dir)
+        elif phase == "chapters":
+            status = _run_chapters(staged, program, counter_dir)
+        else:
+            status = 1
+        safety.exit_if_aborted()
+        if status:
+            return status
+    return 1 if failed else 0
+
+
+def _changed(book: _Book, repacked: bool) -> bool:
+    """Whether the phases made ``book`` anything other than it was: rewritten,
+    renamed, or - under repack - turned from another container into a stored
+    ``.cbz``."""
+    if book.stamp is None:
+        return False
+    return (book.renamed or (repacked and book.packed)
+            or _stamp(book.staged) != book.stamp)
+
+
+def _place_books(books: list[_Book], out_path: str, copy_others: bool,
+                 repacked: bool = False) -> None:
+    """The changed books moved from the stage to their place under
+    ``out_path``; the others copied verbatim under ``copy_others``, or said
+    and left out."""
+    runlog.say("\nOutput\n======\n\n")
+    written = copied = unchanged = 0
+    for book in books:
+        if book.stamp is None:
+            continue
+        if _changed(book, repacked):
+            target = os.path.join(out_path, book.rel)
+            if os.path.lexists(target):
+                runlog.say("Skip (exists): %s\n" % book.rel)
                 continue
-            if _pack_archive_to_cbz(src, target, work_dir, ways):
-                packed_count += 1
-                books.append(target)
-            else:
-                failed += 1
-
-        for pdf_path in found.pdfs:
-            if safety.abort_requested():
-                break
-            target = _target_cbz_for_file(pdf_path)
-            if os.path.isfile(target):
-                skipped_existing += 1
-                books.append(target)
-                runlog.detail("    %s: using existing %s"
-                              % (os.path.basename(pdf_path),
-                                 os.path.basename(target)))
-                continue
-            comic, pages, good, _dpi = comicpdf.comic_pdf_verdict(pdf_path)
-            if not comic:
-                non_comic_pdfs += 1
-                reason = (
-                    "its pages could not be read" if pages <= 0
-                    else "%d of %d page(s) hold one full-page image"
-                    % (good, pages)
-                )
-                runlog.say("    Skip (not a comic PDF): %s (%s)\n"
-                           % (os.path.basename(pdf_path), reason))
-                continue
-            if _pack_archive_to_cbz(pdf_path, target, work_dir, ways):
-                packed_count += 1
-                books.append(target)
-            else:
-                failed += 1
-
-        for folder_path in found.folders:
-            if safety.abort_requested():
-                break
-            target = folder_path.rstrip("/\\") + ".cbz"
-            if os.path.isfile(target):
-                skipped_existing += 1
-                books.append(target)
-                runlog.detail("    %s: using existing %s"
-                              % (os.path.basename(folder_path),
-                                 os.path.basename(target)))
-                continue
-            if _pack_archive_to_cbz(folder_path, target, work_dir, ways):
-                packed_count += 1
-                books.append(target)
-            else:
-                failed += 1
-
-        runlog.say("Packed %d book(s) to .cbz" % packed_count)
-        if skipped_existing:
-            runlog.say(" (%d already had .cbz)" % skipped_existing)
-        runlog.say("\n\n")
-        if failed:
-            sys.stderr.write("%d book(s) failed to pack\n" % failed)
-            return None
-        if not books and non_comic_pdfs:
-            sys.stderr.write(
-                '\nNothing to do: none of the %d PDF(s) in "%s" is a comic '
-                "book.\n" % (non_comic_pdfs, comic_paths[0]))
-            return None
-
-    books = _dedupe_paths(books)
-    container_dirs = _dedupe_paths(found.container_dirs)
-    standalone_books = [
-        path for path in books if not _is_under_any(path, container_dirs)
-    ]
-    return books, container_dirs, standalone_books
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.replace(book.staged, target)
+            runlog.say("Written: %s\n" % book.rel)
+            written += 1
+            continue
+        if not copy_others:
+            runlog.say("Unchanged, not written: %s\n" % book.source_rel)
+            unchanged += 1
+            continue
+        target = os.path.join(out_path, book.source_rel)
+        if os.path.lexists(target):
+            runlog.say("Skip (exists): %s\n" % book.source_rel)
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        if book.folder:
+            shutil.copytree(book.src, target)
+        elif not _copy_book(book.src, target):
+            continue
+        runlog.say("Copied unchanged: %s\n" % book.source_rel)
+        copied += 1
+    runlog.say("\n%d changed book(s) written" % written)
+    if copied:
+        runlog.say(", %d unchanged copied" % copied)
+    if unchanged:
+        runlog.say(", %d unchanged left out (-c copies them)" % unchanged)
+    runlog.say("\n")
 
 
-def _target_cbz_for_file(path: str) -> str:
-    stem, _ext = os.path.splitext(path)
-    return stem + ".cbz"
+def _book_rel(path: str, root: str, folder: bool) -> str:
+    """Where the book at ``path`` lands under the output: its place under
+    ``root`` with a ``.cbz`` ending (a page folder keeps its whole name)."""
+    rel = os.path.relpath(path, root).replace(os.sep, "/")
+    return (rel if folder else os.path.splitext(rel)[0]) + ".cbz"
+
+
+def _suffixed(rels: Sequence[str]) -> list[str]:
+    """``rels`` with a second book wanting a name already taken in this run
+    given " (N)", as the naming pass does."""
+    seen: dict[str, int] = {}
+    named: list[str] = []
+    for rel in rels:
+        key = os.path.normcase(rel)
+        seen[key] = seen.get(key, 0) + 1
+        named.append(rel if seen[key] == 1
+                     else "%s (%d).cbz" % (rel[:-len(".cbz")], seen[key]))
+    return named
+
+
+def _cleaned_rels(rels: Sequence[str], script_dir: str,
+                  counter_dir: str) -> list[str]:
+    """The output names of ``rels`` once ``clean-folder-structure`` has seen
+    them all together, in the same order."""
+    records = cc.name_books(os.path.join(counter_dir, "onlyNames"),
+                            script_dir, list(rels))
+    waiting: dict[str, list[int]] = {}
+    for index, rel in enumerate(rels):
+        waiting.setdefault(rel, []).append(index)
+    named = list(rels)
+    for record in records:
+        source, _, cleaned = record.partition(cc.UNIT)
+        if waiting.get(source):
+            named[waiting[source].pop(0)] = cleaned
+    return named
+
+
+def _vetted_pdfs(pdfs: Sequence[str]) -> list[str]:
+    """The PDFs among ``pdfs`` shaped like scanned comics; the rest said."""
+    comics: list[str] = []
+    for pdf_path in pdfs:
+        comic, pages, good, _dpi = comicpdf.comic_pdf_verdict(pdf_path)
+        if comic:
+            comics.append(pdf_path)
+            continue
+        reason = ("its pages could not be read" if pages <= 0
+                  else "%d of %d page(s) hold one full-page image"
+                  % (good, pages))
+        runlog.say("    Skip (not a comic PDF): %s (%s)\n"
+                   % (os.path.basename(pdf_path), reason))
+    return comics
+
+
+def _copy_book(src: str, target: str) -> bool:
+    """``src`` copied to ``target`` through a temporary beside it, so a
+    stopped run never leaves a half-written book under the final name."""
+    sibling = ""
+    try:
+        fd, sibling = tempfile.mkstemp(prefix=".copy.", suffix=".cbz",
+                                       dir=os.path.dirname(target) or ".")
+        os.close(fd)
+        shutil.copyfile(src, sibling)
+        os.replace(sibling, target)
+        sibling = ""
+        return True
+    except OSError as error:
+        runlog.error("could not copy %s: %s" % (os.path.basename(src), error),
+                     files=[src, target])
+        return False
+    finally:
+        if sibling:
+            safety.remove_quietly(sibling)
 
 
 def _pack_archive_to_cbz(src: str, target: str, work_dir: str,
@@ -473,78 +597,6 @@ def _make_work_dir(prefix: str) -> str | None:
         return None
     ramscratch.add_exit_cleanup([work_dir])
     return work_dir
-
-
-def _clean_single_book_name(cbz_path: str, script_dir: str) -> tuple[bool, str]:
-    """Clean a single standalone ``.cbz`` filename via ``clean-folder-structure``
-    using an isolated marker directory so sibling files are never touched."""
-    parent = os.path.dirname(os.path.abspath(cbz_path)) or "."
-    old_name = os.path.basename(cbz_path)
-    marker_dir = tempfile.mkdtemp(prefix=".comicName.")
-    try:
-        marker = os.path.join(marker_dir, old_name)
-        with open(marker, "wb"):
-            pass
-        argv, env = commands.command_line(
-            "clean-folder-structure", [marker_dir], script_dir=script_dir)
-        done = toolcapture.run(
-            argv, marker_dir, tool="clean-folder-structure", env=env,
-            warning="could not clean name of %s" % old_name)
-        if not done.ok:
-            return False, cbz_path
-        remaining = [name for name in os.listdir(marker_dir)
-                     if os.path.isfile(os.path.join(marker_dir, name))]
-        if len(remaining) != 1 or remaining[0] == old_name:
-            return True, cbz_path
-        new_path = os.path.join(parent, remaining[0])
-        skips = safety.SkipLog()
-        if safety.safe_rename(cbz_path, new_path, skips):
-            return True, new_path
-        return True, cbz_path
-    finally:
-        shutil.rmtree(marker_dir, ignore_errors=True)
-
-
-def _run_names(
-    container_dirs: Sequence[str], standalone_books: Sequence[str],
-    script_dir: str,
-) -> tuple[int, list[str], list[str]]:
-    runlog.say("Names\n=====\n\n")
-    failed = 0
-    for comic_dir in container_dirs:
-        if safety.abort_requested():
-            break
-        argv, env = commands.command_line(
-            "clean-folder-structure", [comic_dir], script_dir=script_dir)
-        done = toolcapture.run(
-            argv, comic_dir, tool="clean-folder-structure", env=env,
-            warning="could not clean names in %s" % comic_dir)
-        if not done.ok:
-            failed += 1
-
-    updated_standalone: list[str] = []
-    for cbz_path in standalone_books:
-        if safety.abort_requested():
-            updated_standalone.append(cbz_path)
-            continue
-        ok, new_path = _clean_single_book_name(cbz_path, script_dir)
-        updated_standalone.append(new_path)
-        if not ok:
-            failed += 1
-
-    refreshed: list[str] = []
-    if container_dirs:
-        found = discover_comic_inputs(container_dirs)
-        refreshed.extend(
-            path for path in found.archives
-            if path.lower().endswith(".cbz") and comic_container(path) == "zip"
-        )
-    refreshed.extend(updated_standalone)
-    refreshed = _dedupe_paths(refreshed)
-
-    cleaned = (len(container_dirs) + len(standalone_books)) - failed
-    runlog.say("Cleaned names in %d target(s)\n" % cleaned)
-    return (1 if failed else 0), refreshed, updated_standalone
 
 
 def _run_repack(books: Sequence[str], counter_dir: str) -> int:
