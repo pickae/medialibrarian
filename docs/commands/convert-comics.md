@@ -336,16 +336,24 @@ loose folders of page images, or folder trees holding any mix of them — withou
 re-encoding any page image. Like a full run it reads `<input>` and writes
 `<outputDir>`, which may not sit inside the input; the input is never changed.
 
-- The listed phases run in the order typed, stopping at the first that fails.
+- Books are processed in parallel through the same per-book pipeline as a full
+  run: `names` settles collective names up front, then each book is unpacked
+  once into RAM and its selected per-book phases run in dependency waves
+  (independent phases such as `ads` and `chapters` run concurrently, sharing
+  the model's request lanes).
 - A book they change (or rename, or under `repack` turn from another container
-  into a stored `.cbz`) is written as a stored `.cbz` into its mirrored folder
-  under `<outputDir>`.
+  into a stored `.cbz`) is written atomically as a stored `.cbz` into its
+  mirrored folder under `<outputDir>` as soon as that book finishes, so an
+  interrupted run keeps every completed book.
 - A book they leave as it was is not written. **`-c`** copies it verbatim
   instead, under its own name and extension, as `convert-audio -c` copies what
   it did not transcode.
 - A book already in the output, as its `.cbz` or as a verbatim copy, is
-  skipped and not touched. A book left out stays out of the output, so a
-  rerun checks it again.
+  skipped and not touched. A book left unchanged without `-c` is recorded in
+  `logs/convert-comics/convert-comics-only-skipped.txt` with its path, size,
+  modification time, and the phases it passed, so a rerun with the same (or a
+  narrower) phase set skips it without re-checking; widening the phases,
+  modifying the input, or passing `-c` processes it again.
 
 | Phase | What it does | Needs `-A` |
 | --- | --- | --- |

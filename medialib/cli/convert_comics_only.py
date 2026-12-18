@@ -6,15 +6,14 @@ loose folders of page images, or folder trees holding any mix of them. Input
 discovery is shared with full ``convert-comics`` via
 ``convert_comics_archive.discover_comic_inputs``.
 
-Every book under ``<input>`` is written as a stored ``.cbz`` into the mirrored
-folder under ``<outputDir>`` without re-encoding any page image: a ``.cbz`` is
-copied, anything else (``.cbr``, ``.cb7``, a wrong-extension ``.cbz``, a vetted
-comic ``.pdf``, a loose page folder) is packed. The input is never changed, and
-a book whose ``.cbz`` is already in the output is skipped, as in a full run.
-Then only the phases requested by ``-O`` run over the books written:
+Books are processed in parallel through the same per-book pipeline as a full
+run: read ahead into RAM (:class:`convert_comics._Reader`), unpacked once into
+RAM, treated with the selected phases in dependency waves via
+:func:`convert_comics.apply_book_phases` and :func:`llmclient.at_once`, and
+written atomically to ``<outputDir>`` as soon as each book finishes.
 
 * ``names`` - cleans book and folder names collectively with
-  ``clean-folder-structure``, settled before the books are written, as in a
+  ``clean-folder-structure``, settled before the books are worked on, as in a
   full run;
 * ``repack`` - cleans each ``.cbz`` (strips ``__MACOSX``/``._`` and non-image
   junk, flattens stray non-chapter folders, drops duplicate copies of a page
@@ -31,9 +30,11 @@ Then only the phases requested by ``-O`` run over the books written:
 * ``chapters`` - finds and writes chapters into unchaptered long books (over
   ``comicChapterMinPages`` pages; needs ``-A``).
 
-Every archive write builds the ``.cbz`` in RAM scratch, preserves or records
-the zip comment (provenance), and swaps it into place atomically on the
-destination filesystem.
+The input is never changed. A book whose ``.cbz`` (or verbatim copy) is
+already in ``<outputDir>`` is skipped, as in a full run. A book the phases
+leave unchanged is not written (unless ``-c`` copies it verbatim) and is
+recorded in ``logs/convert-comics/convert-comics-only-skipped.txt`` for the
+phases it passed, so a rerun skips it too.
 """
 
 from __future__ import annotations
@@ -42,11 +43,13 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 import zlib
 from collections.abc import Sequence
 
+from medialib import commands
 from medialib.cli import convert_comics as cc
 from medialib.cli.convert_comics_archive import (
     comic_container,
@@ -60,6 +63,7 @@ from medialib.lib import (
     clioptions,
     comicchapters,
     comicpdf,
+    donelog,
     enums,
     errorlog,
     imagemagick,
@@ -77,6 +81,11 @@ from medialib.lib.runlog import log
 ONLY_PHASES = ("names", "repack", "empty", "ads", "chapters")
 ONLY_NEEDS_AI = ("ads", "chapters")
 _FULL_ONLY_FLAGS = ("k", "Q", "u", "g", "s", "m", "f")
+
+# Record of books left unchanged by an -O run, per phase scope, so a rerun
+# skips them even though they were not written to <outputDir>.
+ONLY_SKIPPED_LOG = os.path.join("convert-comics",
+                                "convert-comics-only-skipped.txt")
 
 _PHASE_TASKS = {
     "empty": (llmroster.COMIC_PAGE_CHECK,),
@@ -142,14 +151,59 @@ def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
     return phases, in_path, out_path
 
 
+def _book_key(src: str) -> str:
+    """Stable identity for one input comic (file or loose page folder) for the
+    skipped-book :class:`donelog.DoneLog`: changes whenever the file is
+    replaced or modified."""
+    abs_path = os.path.abspath(src).replace("\t", " ").replace("\n", " ")
+    try:
+        if os.path.isdir(src):
+            count = total = newest = 0
+            for parent, _dirs, names in os.walk(src):
+                for name in names:
+                    try:
+                        info = os.stat(os.path.join(parent, name))
+                    except OSError:
+                        continue
+                    count += 1
+                    total += info.st_size
+                    if info.st_mtime_ns > newest:
+                        newest = info.st_mtime_ns
+            return "%s|dir:%d:%d:%d" % (abs_path, count, total, newest)
+        info = os.stat(src)
+        return "%s|%d|%d" % (abs_path, info.st_size, info.st_mtime_ns)
+    except OSError:
+        return ""
+
+
+def _effective_scope(phases: Sequence[str], *, ai_empty: bool,
+                     run_ads: bool, run_chapters: bool) -> tuple[str, ...]:
+    """The phase tags a book that comes out unchanged has passed."""
+    tags: list[str] = []
+    phase_set = set(phases)
+    if "names" in phase_set:
+        tags.append("names")
+    if "repack" in phase_set:
+        tags.append("repack")
+    if "empty" in phase_set:
+        tags.append("empty")
+        if ai_empty:
+            tags.append("empty:ai")
+    if "ads" in phase_set and run_ads:
+        tags.append("ads")
+    if "chapters" in phase_set and run_chapters:
+        tags.append("chapters")
+    return tuple(tags)
+
+
 def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
              copy_others: bool = False, program: str, script_dir: str,
              counter_dir: str) -> int:
-    """Run ``phases`` in order over every comic book under ``in_path``,
-    stopping at the first that fails, and write the books they changed as
-    stored ``.cbz`` into the mirrored folder under ``out_path``. The books
-    they left as they were are copied verbatim only under ``copy_others``.
-    ``names`` is settled before anything is written."""
+    """Run ``phases`` over every comic book under ``in_path`` in parallel,
+    writing each changed book as a stored ``.cbz`` into the mirrored folder
+    under ``out_path`` as soon as it finishes. Unchanged books are copied
+    verbatim only under ``copy_others``, and otherwise recorded in the
+    skipped-book log so a rerun skips them."""
     # What -O writes is what it reads, so an output inside the input would be
     # read back as input by the next run.
     if safety.require_separate_output(in_path, out_path):
@@ -157,29 +211,63 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
     safety.init_abort_flag(os.path.join(counter_dir, "abortRequested"))
     safety.trap_run_abort()
 
-    books = _plan_books(in_path, out_path, "names" in phases, program,
-                        script_dir, counter_dir)
+    phase_set = frozenset(phases)
+    ways = comicchapters.styles()
+    ai_empty = "empty" in phase_set and bool(aicomicpage.resolve_models())
+    run_ads = "ads" in phase_set
+    if run_ads and not aicomicads.enabled():
+        runlog.say("comicAdsLlm is off; nothing to do.\n")
+        run_ads = False
+    run_chapters = "chapters" in phase_set
+    if run_chapters and not ways:
+        runlog.say("comicChapterStyle is off; nothing to write.\n")
+        run_chapters = False
+    elif run_chapters and not aicomicchapters.enabled():
+        runlog.say("comicChapterLlm is off; nothing to do.\n")
+        run_chapters = False
+
+    active_later = (
+        ("repack" in phase_set)
+        or ("empty" in phase_set)
+        or run_ads
+        or run_chapters
+    )
+    if not active_later and "names" not in phase_set:
+        return 0
+
+    needs_im = (
+        ai_empty
+        or (run_ads and bool(aicomicads.resolve_models()))
+        or run_chapters
+    )
+    if needs_im and tooldeps.require_tools(program,
+                                           [imagemagick.CONVERT_SPEC]):
+        return 1
+
+    scope = _effective_scope(phases, ai_empty=ai_empty,
+                             run_ads=run_ads, run_chapters=run_chapters)
+    skipped_log = donelog.DoneLog(
+        commands.logs_file(script_dir, ONLY_SKIPPED_LOG), key=_book_key)
+
+    books = _plan_books(in_path, out_path, "names" in phase_set, program,
+                        script_dir, counter_dir,
+                        skipped_log=None if copy_others else skipped_log,
+                        scope=scope)
     if books is None:
         return 1
     if not books:
         return 0
 
-    made_output = not os.path.isdir(out_path)
-    os.makedirs(out_path, exist_ok=True)
-    # The books are worked on inside the output, so placing one is a rename on
-    # the same filesystem, and the input is never written to.
-    stage = tempfile.mkdtemp(prefix=".comicsOnly.", dir=out_path)
-    try:
-        status = _treat_books(phases, books, stage, program, counter_dir)
-        _place_books(books, out_path, copy_others, "repack" in phases)
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
-        if made_output:
-            try:
-                os.rmdir(out_path)
-            except OSError:
-                pass
-    return status
+    return _process_books(
+        phase_set, books, out_path,
+        copy_others=copy_others,
+        counter_dir=counter_dir,
+        run_ads=run_ads,
+        run_chapters=run_chapters,
+        ways=ways,
+        skipped_log=skipped_log,
+        scope=scope,
+    )
 
 
 class _Book:
@@ -196,27 +284,39 @@ class _Book:
         self.renamed = renamed
         self.packed = not (not folder and src.lower().endswith(".cbz")
                            and comic_container(src) == "zip")
-        self.staged = ""
-        self.stamp: tuple[int, int, int] | None = None
 
 
-def _stamp(path: str) -> tuple[int, int, int] | None:
-    """What tells a rewritten book from an untouched one: every phase writes
-    by replacing the file, so the inode changes."""
-    try:
-        info = os.stat(path)
-    except OSError:
-        return None
-    return info.st_ino, info.st_size, info.st_mtime_ns
+class _Stats:
+    """Thread-safe totals for an -O run."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.written = 0
+        self.copied = 0
+        self.unchanged = 0
+        self.failed = 0
+        self.empty_dropped = 0
+        self.small_kept = 0
+        self.ads_dropped = 0
+        self.chaptered = 0
+        self.already_chaptered = 0
+        self.too_short = 0
+
+    def add(self, **counts: int) -> None:
+        with self._lock:
+            for name, amount in counts.items():
+                setattr(self, name, getattr(self, name) + amount)
 
 
 def _plan_books(
     in_path: str, out_path: str, names: bool, program: str, script_dir: str,
-    counter_dir: str,
+    counter_dir: str, *,
+    skipped_log: donelog.DoneLog | None = None,
+    scope: tuple[str, ...] = (),
 ) -> list[_Book] | None:
     """The books under ``in_path`` this run works on, named, with those
-    already in ``out_path`` said and left out. None when the run has to
-    stop."""
+    already in ``out_path`` or previously unchanged in ``skipped_log`` said
+    and left out. None when the run has to stop."""
     found = discover_comic_inputs([in_path], include_folders=True)
     if not found.has_any:
         safety.fail_no_relevant_input(
@@ -258,6 +358,7 @@ def _plan_books(
     rels = _suffixed(rels)
 
     books: list[_Book] = []
+    skipped_before = 0
     for src, rel, plain_rel in zip(sources, rels, plain, strict=True):
         book = _Book(src, os.path.relpath(src, root).replace(os.sep, "/"),
                      rel, src in folders, rel != plain_rel)
@@ -265,121 +366,349 @@ def _plan_books(
                 or os.path.lexists(os.path.join(out_path, book.source_rel))):
             runlog.say("Skip (exists): %s\n" % book.rel)
             continue
+        if skipped_log is not None and scope and skipped_log.has(src, scope):
+            skipped_before += 1
+            runlog.detail("Skip (unchanged before): %s" % book.source_rel)
+            continue
         books.append(book)
+    if skipped_before and skipped_log is not None:
+        log('%d book(s) skipped, unchanged in an earlier run - recorded in '
+            '"%s"' % (skipped_before, skipped_log.path))
     return books
 
 
-def _stage_book(book: _Book, stage: str, work_dir: str,
-                ways: tuple[str, ...]) -> bool:
-    """``book`` as a stored ``.cbz`` at its place under ``stage``: a ``.cbz``
-    linked (every phase replaces rather than edits, so the input's file is
-    never written through the link) or copied, anything else packed."""
-    book.staged = os.path.join(stage, book.rel)
-    os.makedirs(os.path.dirname(book.staged), exist_ok=True)
-    if book.packed:
-        done = _pack_archive_to_cbz(book.src, book.staged, work_dir, ways)
-    else:
-        try:
-            os.link(book.src, book.staged)
-            done = True
-        except OSError:
-            done = _copy_book(book.src, book.staged)
-    book.stamp = _stamp(book.staged) if done else None
-    return done
-
-
-def _treat_books(phases: Sequence[str], books: list[_Book], stage: str,
-                 program: str, counter_dir: str) -> int:
-    """Every book staged, then ``phases`` run over them in order, stopping at
-    the first that fails; that phase's status."""
-    work_dir = _make_work_dir("convertComicsPack")
+def _process_books(
+    phase_set: frozenset[str], books: list[_Book], out_path: str, *,
+    copy_others: bool, counter_dir: str,
+    run_ads: bool, run_chapters: bool, ways: tuple[str, ...],
+    skipped_log: donelog.DoneLog, scope: tuple[str, ...],
+) -> int:
+    work_dir = _make_work_dir("convertComicsOnly")
     if work_dir is None:
         return 1
-    ways = comicchapters.styles()
-    failed = 0
-    for book in books:
-        if safety.abort_requested():
-            break
-        if not _stage_book(book, stage, work_dir, ways):
-            failed += 1
+    read_dir, read_status = ramscratch.ram_scratch_dir("convertComicsOnlyRead")
+    if read_status == 0 and read_dir:
+        ramscratch.add_exit_cleanup([read_dir])
+    else:
+        read_dir = ""
+
+    empty_meter = os.path.join(counter_dir, "emptyPageModel.meter")
+    ads_meter = os.path.join(counter_dir, "adsModel.meter")
+    chapter_meter = os.path.join(counter_dir, "chapterModel.meter")
+    contents_meter = os.path.join(counter_dir, "contentsModel.meter")
+
+    stats = _Stats()
+    total = len(books)
+    started = time.time()
+    workers = max(1, min(total, cc.LANE_BOOKS))
+    min_pages = aicomicchapters.min_pages() if run_chapters else 0
+
+    reader = cc._Reader([book.src for book in books], read_dir)
+    try:
+        llmclient.at_once(
+            list(enumerate(books)),
+            lambda item: _process_one_book(
+                item[0], total, item[1], reader,
+                phase_set=phase_set,
+                out_path=out_path,
+                work_dir=work_dir,
+                copy_others=copy_others,
+                run_ads=run_ads,
+                run_chapters=run_chapters,
+                ways=ways,
+                min_pages=min_pages,
+                empty_meter=empty_meter,
+                ads_meter=ads_meter,
+                chapter_meter=chapter_meter,
+                contents_meter=contents_meter,
+                skipped_log=skipped_log,
+                scope=scope,
+                stats=stats,
+            ),
+            workers,
+        )
+    finally:
+        reader.stop()
+
     safety.exit_if_aborted()
-    if failed:
-        sys.stderr.write("%d book(s) could not be read\n" % failed)
-    staged = [book.staged for book in books if book.stamp is not None]
-
-    later = [phase for phase in phases if phase != "names"]
-    for number, phase in enumerate(later, 1):
-        if not staged:
-            break
-        if len(later) > 1:
-            log("-O phase %d/%d: %s" % (number, len(later), phase))
-        if phase == "repack":
-            status = _run_repack(staged, counter_dir)
-        elif phase == "empty":
-            status = _run_empty(staged, program, counter_dir)
-        elif phase == "ads":
-            status = _run_ads(staged, program, counter_dir)
-        elif phase == "chapters":
-            status = _run_chapters(staged, program, counter_dir)
-        else:
-            status = 1
-        safety.exit_if_aborted()
-        if status:
-            return status
-    return 1 if failed else 0
+    runtime = time.time() - started
+    _report_summary(stats, total, runtime,
+                    empty_meter=empty_meter, ads_meter=ads_meter,
+                    chapter_meter=chapter_meter, contents_meter=contents_meter)
+    return 1 if stats.failed else 0
 
 
-def _changed(book: _Book, repacked: bool) -> bool:
-    """Whether the phases made ``book`` anything other than it was: rewritten,
-    renamed, or - under repack - turned from another container into a stored
-    ``.cbz``."""
-    if book.stamp is None:
-        return False
-    return (book.renamed or (repacked and book.packed)
-            or _stamp(book.staged) != book.stamp)
+def _process_one_book(
+    index: int, total: int, book: _Book, reader: cc._Reader, *,
+    phase_set: frozenset[str], out_path: str, work_dir: str,
+    copy_others: bool, run_ads: bool, run_chapters: bool,
+    ways: tuple[str, ...], min_pages: int,
+    empty_meter: str, ads_meter: str,
+    chapter_meter: str, contents_meter: str,
+    skipped_log: donelog.DoneLog, scope: tuple[str, ...],
+    stats: _Stats,
+) -> None:
+    staged, size = reader.take(index)
+    try:
+        if safety.abort_requested():
+            return
+        _treat_one_book(
+            index + 1, total, book, staged,
+            phase_set=phase_set,
+            out_path=out_path,
+            work_dir=work_dir,
+            copy_others=copy_others,
+            run_ads=run_ads,
+            run_chapters=run_chapters,
+            ways=ways,
+            min_pages=min_pages,
+            empty_meter=empty_meter,
+            ads_meter=ads_meter,
+            chapter_meter=chapter_meter,
+            contents_meter=contents_meter,
+            skipped_log=skipped_log,
+            scope=scope,
+            stats=stats,
+        )
+    finally:
+        if staged != book.src:
+            shutil.rmtree(os.path.dirname(staged), ignore_errors=True)
+        reader.release(size)
 
 
-def _place_books(books: list[_Book], out_path: str, copy_others: bool,
-                 repacked: bool = False) -> None:
-    """The changed books moved from the stage to their place under
-    ``out_path``; the others copied verbatim under ``copy_others``, or said
-    and left out."""
-    runlog.say("\nOutput\n======\n\n")
-    written = copied = unchanged = 0
-    for book in books:
-        if book.stamp is None:
-            continue
-        if _changed(book, repacked):
+def _treat_one_book(
+    number: int, total: int, book: _Book, staged: str, *,
+    phase_set: frozenset[str], out_path: str, work_dir: str,
+    copy_others: bool, run_ads: bool, run_chapters: bool,
+    ways: tuple[str, ...], min_pages: int,
+    empty_meter: str, ads_meter: str,
+    chapter_meter: str, contents_meter: str,
+    skipped_log: donelog.DoneLog, scope: tuple[str, ...],
+    stats: _Stats,
+) -> None:
+    file_name = os.path.basename(book.src)
+    do_repack = "repack" in phase_set
+    do_empty = "empty" in phase_set
+
+    # Fast paths that need no unpacking at all:
+    # 1. names-only on an unchanged book, or on a renamed .cbz.
+    if not (do_repack or do_empty or run_ads or run_chapters):
+        if book.renamed:
+            target = os.path.join(out_path, book.rel)
+            if not book.packed:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if _copy_book(staged, target):
+                    runlog.say("%sWritten: %s\n"
+                               % (runlog.counted_prefix(number, total),
+                                  book.rel))
+                    stats.add(written=1)
+                else:
+                    stats.add(failed=1)
+                return
+            if _pack_archive_to_cbz(staged, target, work_dir, ways,
+                                    source_name=file_name):
+                runlog.say("%sWritten: %s\n"
+                           % (runlog.counted_prefix(number, total), book.rel))
+                stats.add(written=1)
+            else:
+                stats.add(failed=1)
+            return
+        _handle_unchanged(book, out_path, copy_others, skipped_log, scope,
+                          stats)
+        return
+
+    # 2. chapters-only on a .cbz that is already too short to chapter.
+    if (run_chapters and not (do_repack or do_empty or run_ads)
+            and not book.packed and not book.renamed):
+        page_estimate = _zip_image_count(staged)
+        if page_estimate is not None and page_estimate <= min_pages:
+            stats.add(too_short=1)
+            runlog.detail("%s: %d page(s) (<= %d), skipped"
+                          % (file_name, page_estimate, min_pages))
+            _handle_unchanged(book, out_path, copy_others, skipped_log, scope,
+                              stats)
+            return
+
+    runlog.say("%sProcessing: %s\n"
+               % (runlog.counted_prefix(number, total), book.src))
+
+    with errorlog.working_on(book.src, item=file_name):
+        snapshot = (_archive_snapshot(staged)
+                    if (do_repack and not book.packed) else None)
+        comment = (read_zip_comment(staged) if not book.packed
+                   else file_name.encode("utf-8", errors="surrogateescape"))
+
+        book_dir = tempfile.mkdtemp(prefix="book.", dir=work_dir)
+        source_path = book_dir + comicchapters.SOURCE_SUFFIX
+        try:
+            unpacked = extract(staged, book_dir, 0, source=book.src,
+                               threads=cc.PREPARE_THREADS,
+                               record=source_path)
+            if not os.path.isdir(book_dir) or not cc._files_matching(
+                    book_dir, enums.IMAGE_EXTENSIONS):
+                comicchapters.take_source(source_path)
+                if unpacked is not None and not unpacked.ok:
+                    toolcapture.report_failure(
+                        unpacked, warning="could not unpack %s" % file_name)
+                sys.stderr.write("    Skip (no pages): %s\n" % file_name)
+                stats.add(failed=1)
+                return
+
+            source = comicchapters.take_source(source_path)
+            active_phases: list[str] = []
+            if do_empty:
+                active_phases.append("empty")
+            if run_ads:
+                active_phases.append("ads")
+            if run_chapters:
+                active_phases.append("chapters")
+            if do_repack:
+                active_phases.append("repack")
+            phase_result = cc.apply_book_phases(
+                book_dir, file_name, active_phases,
+                source=source,
+                source_path=book.src,
+                out_name=os.path.basename(book.rel),
+                empty_meter=empty_meter,
+                ads_meter=ads_meter,
+                chapter_meter=chapter_meter,
+                contents_meter=contents_meter,
+                empty_turn=lambda: llmclient.time_limit(
+                    llmroster.item_seconds()),
+                ads_turn=lambda pages: llmclient.time_limit(
+                    cc._ads_time_limit(pages)),
+                chapter_turn=None,
+                extensions=enums.IMAGE_EXTENSIONS,
+                finalize=book.renamed and book.packed,
+            )
+            if phase_result.small_kept:
+                stats.add(small_kept=phase_result.small_kept)
+            if phase_result.all_empty:
+                runlog.error(
+                    "%s: every page looked empty; archive left untouched"
+                    % file_name, files=[book.src])
+                stats.add(failed=1)
+                return
+
+            empty_dropped = phase_result.empty_dropped
+            ads_dropped = phase_result.ads_dropped
+            chapter_outcome = phase_result.chapter_outcome
+            chapter_count = phase_result.chapter_count
+            if empty_dropped:
+                stats.add(empty_dropped=empty_dropped)
+                runlog.say("    Dropped %d empty page(s): %s\n"
+                           % (empty_dropped, file_name))
+            if ads_dropped:
+                stats.add(ads_dropped=ads_dropped)
+                runlog.say("    Dropped %d ad page(s): %s\n"
+                           % (ads_dropped, file_name))
+            if chapter_outcome == "written":
+                stats.add(chaptered=1)
+                runlog.say("    Wrote %d chapter(s): %s\n"
+                           % (chapter_count, file_name))
+            elif chapter_outcome == "kept" and run_chapters:
+                stats.add(already_chaptered=1)
+                runlog.detail("    %s: already has %d chapter(s)"
+                              % (file_name, chapter_count))
+            elif chapter_outcome == "short" and run_chapters:
+                stats.add(too_short=1)
+
+            repack_changed = False
+            if do_repack:
+                if (book.packed or snapshot is None or not snapshot[0]
+                        or snapshot[1] != _dir_snapshot(book_dir)):
+                    repack_changed = True
+                else:
+                    runlog.detail("    %s: already clean" % file_name)
+
+            changed = (
+                book.renamed
+                or repack_changed
+                or empty_dropped > 0
+                or ads_dropped > 0
+                or chapter_outcome == "written"
+            )
+            if not changed:
+                _handle_unchanged(book, out_path, copy_others, skipped_log,
+                                  scope, stats)
+                return
+
             target = os.path.join(out_path, book.rel)
             if os.path.lexists(target):
                 runlog.say("Skip (exists): %s\n" % book.rel)
-                continue
+                return
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            os.replace(book.staged, target)
-            runlog.say("Written: %s\n" % book.rel)
-            written += 1
-            continue
-        if not copy_others:
-            runlog.say("Unchanged, not written: %s\n" % book.source_rel)
-            unchanged += 1
-            continue
-        target = os.path.join(out_path, book.source_rel)
-        if os.path.lexists(target):
-            runlog.say("Skip (exists): %s\n" % book.source_rel)
-            continue
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        if book.folder:
-            shutil.copytree(book.src, target)
-        elif not _copy_book(book.src, target):
-            continue
-        runlog.say("Copied unchanged: %s\n" % book.source_rel)
-        copied += 1
-    runlog.say("\n%d changed book(s) written" % written)
-    if copied:
-        runlog.say(", %d unchanged copied" % copied)
-    if unchanged:
-        runlog.say(", %d unchanged left out (-c copies them)" % unchanged)
-    runlog.say("\n")
+            # If only renamed and already a zip .cbz with no content edits,
+            # copy directly without re-packing.
+            if (book.renamed and not book.packed and not repack_changed
+                    and empty_dropped == 0 and ads_dropped == 0
+                    and chapter_outcome != "written"):
+                ok = _copy_book(staged, target)
+            else:
+                ok = repack_cbz_in_place(book_dir, target, work_dir, comment)
+            if ok:
+                runlog.say("Written: %s\n" % book.rel)
+                stats.add(written=1)
+            else:
+                stats.add(failed=1)
+        finally:
+            comicchapters.take_source(source_path)
+            shutil.rmtree(book_dir, ignore_errors=True)
+
+
+def _handle_unchanged(
+    book: _Book, out_path: str, copy_others: bool,
+    skipped_log: donelog.DoneLog, scope: tuple[str, ...],
+    stats: _Stats,
+) -> None:
+    if not copy_others:
+        if scope:
+            skipped_log.add(book.src, scope)
+        runlog.say("Unchanged, not written: %s\n" % book.source_rel)
+        stats.add(unchanged=1)
+        return
+    target = os.path.join(out_path, book.source_rel)
+    if os.path.lexists(target):
+        runlog.say("Skip (exists): %s\n" % book.source_rel)
+        return
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    if book.folder:
+        shutil.copytree(book.src, target)
+    elif not _copy_book(book.src, target):
+        stats.add(failed=1)
+        return
+    runlog.say("Copied unchanged: %s\n" % book.source_rel)
+    stats.add(copied=1)
+
+
+def _report_summary(
+    stats: _Stats, total: int, runtime: float, *,
+    empty_meter: str, ads_meter: str,
+    chapter_meter: str, contents_meter: str,
+) -> None:
+    runlog.say("\n%d changed book(s) written" % stats.written)
+    if stats.copied:
+        runlog.say(", %d unchanged copied" % stats.copied)
+    if stats.unchanged:
+        runlog.say(", %d unchanged left out (-c copies them)" % stats.unchanged)
+    runlog.say(" in %.2f seconds\n" % runtime)
+    if stats.empty_dropped:
+        runlog.say("%d empty page(s) dropped\n" % stats.empty_dropped)
+    if stats.small_kept:
+        runlog.say("%d small page(s) kept\n" % stats.small_kept)
+    if stats.ads_dropped:
+        runlog.say("%d ad page(s) dropped\n" % stats.ads_dropped)
+    if stats.chaptered:
+        runlog.say("%d book(s) chaptered\n" % stats.chaptered)
+    if stats.already_chaptered:
+        runlog.say("%d already had chapters\n" % stats.already_chaptered)
+    if stats.too_short:
+        runlog.say("%d too short for chapters, skipped\n" % stats.too_short)
+    cc.report_empty_page_model(empty_meter)
+    cc.report_ads_model(ads_meter)
+    cc.report_chapter_model(chapter_meter, contents_meter)
+    if stats.failed:
+        sys.stderr.write("%d book(s) failed\n" % stats.failed)
 
 
 def _book_rel(path: str, root: str, folder: bool) -> str:
@@ -457,8 +786,9 @@ def _copy_book(src: str, target: str) -> bool:
 
 
 def _pack_archive_to_cbz(src: str, target: str, work_dir: str,
-                         ways: tuple[str, ...]) -> bool:
-    file_name = os.path.basename(src)
+                         ways: tuple[str, ...],
+                         source_name: str = "") -> bool:
+    file_name = source_name or os.path.basename(src)
     runlog.say("Packing: %s -> %s\n" % (src, os.path.basename(target)))
     book_dir = tempfile.mkdtemp(prefix="pack.", dir=work_dir)
     source_path = book_dir + comicchapters.SOURCE_SUFFIX
@@ -481,6 +811,7 @@ def _pack_archive_to_cbz(src: str, target: str, work_dir: str,
             if kept and ways:
                 comicchapters.write_comic_chapters(book_dir, kept, ways)
             comment = file_name.encode("utf-8", errors="surrogateescape")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
             return repack_cbz_in_place(book_dir, target, work_dir, comment)
     finally:
         comicchapters.take_source(source_path)
@@ -598,325 +929,3 @@ def _make_work_dir(prefix: str) -> str | None:
     ramscratch.add_exit_cleanup([work_dir])
     return work_dir
 
-
-def _run_repack(books: Sequence[str], counter_dir: str) -> int:
-    work_dir = _make_work_dir("convertComicsRepack")
-    if work_dir is None:
-        return 1
-
-    runlog.say("Repack\n======\n\n")
-    started = time.time()
-    repacked = clean = failed = 0
-    ways = comicchapters.styles()
-    total = len(books)
-
-    for index, cbz_path in enumerate(books, 1):
-        if safety.abort_requested():
-            break
-        file_name = os.path.basename(cbz_path)
-        runlog.say("%sRepacking: %s\n"
-                   % (runlog.counted_prefix(index, total), cbz_path))
-        with errorlog.working_on(cbz_path, item=file_name):
-            snapshot = _archive_snapshot(cbz_path)
-            comment = read_zip_comment(cbz_path)
-            book_dir = tempfile.mkdtemp(prefix="book.", dir=work_dir)
-            source_path = book_dir + comicchapters.SOURCE_SUFFIX
-            try:
-                unpacked = extract(cbz_path, book_dir, 0, source=cbz_path,
-                                   threads=cc.PREPARE_THREADS,
-                                   record=source_path)
-                if not os.path.isdir(book_dir) or not cc._files_matching(
-                        book_dir, enums.IMAGE_EXTENSIONS):
-                    comicchapters.take_source(source_path)
-                    if unpacked is not None and not unpacked.ok:
-                        toolcapture.report_failure(
-                            unpacked,
-                            warning="could not unpack %s" % file_name)
-                    sys.stderr.write("    Skip (no pages): %s\n" % file_name)
-                    failed += 1
-                    continue
-                source = comicchapters.take_source(source_path)
-                kept = cc._input_chapters(book_dir, source)
-                cc._number_pages(book_dir)
-                if kept and ways:
-                    comicchapters.write_comic_chapters(book_dir, kept, ways)
-                if (snapshot is not None and snapshot[0]
-                        and snapshot[1] == _dir_snapshot(book_dir)):
-                    clean += 1
-                    runlog.detail("    %s: already clean" % file_name)
-                    continue
-                if repack_cbz_in_place(book_dir, cbz_path, work_dir, comment):
-                    repacked += 1
-                else:
-                    failed += 1
-            finally:
-                comicchapters.take_source(source_path)
-                shutil.rmtree(book_dir, ignore_errors=True)
-
-    runtime = time.time() - started
-    runlog.say("\nRepacked %d of %d book(s) in %.2f seconds (%d already clean)\n"
-               % (repacked, total, runtime, clean))
-    if failed:
-        sys.stderr.write("%d book(s) failed\n" % failed)
-    return 1 if failed else 0
-
-
-def _run_empty(books: Sequence[str], program: str,
-               counter_dir: str) -> int:
-    if aicomicpage.resolve_models():
-        if tooldeps.require_tools(program, [imagemagick.CONVERT_SPEC]):
-            return 1
-    work_dir = _make_work_dir("convertComicsEmpty")
-    if work_dir is None:
-        return 1
-
-    model_meter = os.path.join(counter_dir, "emptyPageModel.meter")
-    runlog.say("Empty pages\n===========\n\n")
-    started = time.time()
-    updated = dropped_total = kept_total = failed = 0
-    ways = comicchapters.styles()
-    total = len(books)
-
-    for index, cbz_path in enumerate(books, 1):
-        if safety.abort_requested():
-            break
-        file_name = os.path.basename(cbz_path)
-        runlog.say("%sChecking: %s\n"
-                   % (runlog.counted_prefix(index, total), cbz_path))
-        with errorlog.working_on(cbz_path, item=file_name):
-            comment = read_zip_comment(cbz_path)
-            book_dir = tempfile.mkdtemp(prefix="book.", dir=work_dir)
-            source_path = book_dir + comicchapters.SOURCE_SUFFIX
-            try:
-                unpacked = extract(cbz_path, book_dir, 0, source=cbz_path,
-                                   threads=cc.PREPARE_THREADS,
-                                   record=source_path)
-                if not os.path.isdir(book_dir) or not cc._files_matching(
-                        book_dir, enums.IMAGE_EXTENSIONS):
-                    comicchapters.take_source(source_path)
-                    if unpacked is not None and not unpacked.ok:
-                        toolcapture.report_failure(
-                            unpacked,
-                            warning="could not unpack %s" % file_name)
-                    sys.stderr.write("    Skip (no pages): %s\n" % file_name)
-                    failed += 1
-                    continue
-                dropped, kept_small = cc.drop_empty_pages(
-                    book_dir, file_name, meter_file=model_meter,
-                    turn=lambda: llmclient.time_limit(
-                        llmroster.item_seconds()),
-                    extensions=enums.IMAGE_EXTENSIONS)
-                kept_total += kept_small
-                if not dropped:
-                    continue
-                if not cc._files_matching(book_dir, enums.IMAGE_EXTENSIONS):
-                    runlog.error(
-                        "%s: every page looked empty; archive left untouched"
-                        % file_name, files=[cbz_path])
-                    failed += 1
-                    continue
-                source = comicchapters.take_source(source_path)
-                kept_chapters = cc._input_chapters(book_dir, source)
-                cc._number_pages(book_dir)
-                if kept_chapters and ways:
-                    comicchapters.write_comic_chapters(book_dir, kept_chapters,
-                                                       ways)
-                if repack_cbz_in_place(book_dir, cbz_path, work_dir, comment):
-                    updated += 1
-                    dropped_total += dropped
-                    runlog.say("    Dropped %d empty page(s): %s\n"
-                               % (dropped, file_name))
-                else:
-                    failed += 1
-            finally:
-                comicchapters.take_source(source_path)
-                shutil.rmtree(book_dir, ignore_errors=True)
-
-    runtime = time.time() - started
-    runlog.say("\nUpdated %d of %d book(s) in %.2f seconds (%d empty page(s) "
-               "dropped)\n" % (updated, total, runtime, dropped_total))
-    if kept_total:
-        runlog.say("%d small page(s) kept\n" % kept_total)
-    cc.report_empty_page_model(model_meter)
-    if failed:
-        sys.stderr.write("%d book(s) failed\n" % failed)
-    return 1 if failed else 0
-
-
-def _run_ads(books: Sequence[str], program: str,
-             counter_dir: str) -> int:
-    if not aicomicads.enabled():
-        runlog.say("comicAdsLlm is off; nothing to do.\n")
-        return 0
-    if aicomicads.resolve_models():
-        if tooldeps.require_tools(program, [imagemagick.CONVERT_SPEC]):
-            return 1
-    work_dir = _make_work_dir("convertComicsAds")
-    if work_dir is None:
-        return 1
-
-    model_meter = os.path.join(counter_dir, "adsModel.meter")
-    runlog.say("Ad pages\n========\n\n")
-    started = time.time()
-    updated = dropped_total = failed = 0
-    ways = comicchapters.styles()
-    total = len(books)
-
-    for index, cbz_path in enumerate(books, 1):
-        if safety.abort_requested():
-            break
-        file_name = os.path.basename(cbz_path)
-        runlog.say("%sChecking for ads: %s\n"
-                   % (runlog.counted_prefix(index, total), cbz_path))
-        with errorlog.working_on(cbz_path, item=file_name):
-            comment = read_zip_comment(cbz_path)
-            book_dir = tempfile.mkdtemp(prefix="book.", dir=work_dir)
-            source_path = book_dir + comicchapters.SOURCE_SUFFIX
-            try:
-                unpacked = extract(cbz_path, book_dir, 0, source=cbz_path,
-                                   threads=cc.PREPARE_THREADS,
-                                   record=source_path)
-                if not os.path.isdir(book_dir) or not cc._files_matching(
-                        book_dir, enums.IMAGE_EXTENSIONS):
-                    comicchapters.take_source(source_path)
-                    if unpacked is not None and not unpacked.ok:
-                        toolcapture.report_failure(
-                            unpacked,
-                            warning="could not unpack %s" % file_name)
-                    sys.stderr.write("    Skip (no pages): %s\n" % file_name)
-                    failed += 1
-                    continue
-                source = comicchapters.take_source(source_path)
-                kept_chapters = cc._input_chapters(book_dir, source)
-                dropped = cc.drop_ad_pages(
-                    book_dir, file_name,
-                    chapters=kept_chapters,
-                    meter_file=model_meter,
-                    turn=lambda pages: llmclient.time_limit(
-                        cc._ads_time_limit(pages)),
-                    extensions=enums.IMAGE_EXTENSIONS)
-                if not dropped:
-                    continue
-                kept_chapters = cc._input_chapters(book_dir, source)
-                cc._number_pages(book_dir)
-                if kept_chapters and ways:
-                    comicchapters.write_comic_chapters(book_dir, kept_chapters,
-                                                       ways)
-                if repack_cbz_in_place(book_dir, cbz_path, work_dir, comment):
-                    updated += 1
-                    dropped_total += dropped
-                    runlog.say("    Dropped %d ad page(s): %s\n"
-                               % (dropped, file_name))
-                else:
-                    failed += 1
-            finally:
-                comicchapters.take_source(source_path)
-                shutil.rmtree(book_dir, ignore_errors=True)
-
-    runtime = time.time() - started
-    runlog.say("\nUpdated %d of %d book(s) in %.2f seconds (%d ad page(s) "
-               "dropped)\n" % (updated, total, runtime, dropped_total))
-    cc.report_ads_model(model_meter)
-    if failed:
-        sys.stderr.write("%d book(s) failed\n" % failed)
-    return 1 if failed else 0
-
-
-def _run_chapters(books: Sequence[str], program: str,
-                  counter_dir: str) -> int:
-    ways = comicchapters.styles()
-    if not ways:
-        runlog.say("comicChapterStyle is off; nothing to write.\n")
-        return 0
-    if not aicomicchapters.enabled():
-        runlog.say("comicChapterLlm is off; nothing to do.\n")
-        return 0
-    if tooldeps.require_tools(program, [imagemagick.CONVERT_SPEC]):
-        return 1
-    work_dir = _make_work_dir("convertComicsChapters")
-    if work_dir is None:
-        return 1
-
-    chapter_meter = os.path.join(counter_dir, "chapterModel.meter")
-    contents_meter = os.path.join(counter_dir, "contentsModel.meter")
-    runlog.say("Chapters\n========\n\n")
-    started = time.time()
-    chaptered = already_chaptered = too_short = unchaptered = failed = 0
-    min_pages = aicomicchapters.min_pages()
-    total = len(books)
-
-    for index, cbz_path in enumerate(books, 1):
-        if safety.abort_requested():
-            break
-        file_name = os.path.basename(cbz_path)
-        page_estimate = _zip_image_count(cbz_path)
-        if page_estimate is not None and page_estimate <= min_pages:
-            too_short += 1
-            runlog.detail("%s: %d page(s) (<= %d), skipped"
-                          % (file_name, page_estimate, min_pages))
-            continue
-        runlog.say("%sChaptering: %s\n"
-                   % (runlog.counted_prefix(index, total), cbz_path))
-        with errorlog.working_on(cbz_path, item=file_name):
-            comment = read_zip_comment(cbz_path)
-            book_dir = tempfile.mkdtemp(prefix="book.", dir=work_dir)
-            source_path = book_dir + comicchapters.SOURCE_SUFFIX
-            try:
-                unpacked = extract(cbz_path, book_dir, 0, source=cbz_path,
-                                   threads=cc.PREPARE_THREADS,
-                                   record=source_path)
-                if not os.path.isdir(book_dir) or not cc._files_matching(
-                        book_dir, enums.IMAGE_EXTENSIONS):
-                    comicchapters.take_source(source_path)
-                    if unpacked is not None and not unpacked.ok:
-                        toolcapture.report_failure(
-                            unpacked,
-                            warning="could not unpack %s" % file_name)
-                    sys.stderr.write("    Skip (no pages): %s\n" % file_name)
-                    failed += 1
-                    continue
-                source = comicchapters.take_source(source_path)
-                kept = cc._input_chapters(book_dir, source)
-                if kept:
-                    already_chaptered += 1
-                    runlog.detail("    %s: already has %d chapter(s)"
-                                  % (file_name, len(kept)))
-                    continue
-                cc._number_pages(book_dir)
-                outcome, count = cc.apply_chapters(
-                    book_dir, file_name,
-                    kept=None, source=source,
-                    source_path=cbz_path, out_name=file_name,
-                    chapter_meter=chapter_meter,
-                    contents_meter=contents_meter,
-                )
-                if outcome == "short":
-                    too_short += 1
-                elif outcome == "written":
-                    if repack_cbz_in_place(book_dir, cbz_path, work_dir,
-                                           comment):
-                        chaptered += 1
-                        runlog.say("    Wrote %d chapter(s): %s\n"
-                                   % (count, file_name))
-                    else:
-                        failed += 1
-                else:
-                    unchaptered += 1
-            finally:
-                comicchapters.take_source(source_path)
-                shutil.rmtree(book_dir, ignore_errors=True)
-
-    runtime = time.time() - started
-    runlog.say("\nChaptered %d of %d book(s) in %.2f seconds\n"
-               % (chaptered, total, runtime))
-    if already_chaptered:
-        runlog.say("%d already had chapters\n" % already_chaptered)
-    if too_short:
-        runlog.say("%d had %d page(s) or fewer, skipped\n"
-                   % (too_short, min_pages))
-    if unchaptered:
-        runlog.say("%d had no chapters found\n" % unchaptered)
-    cc.report_chapter_model(chapter_meter, contents_meter)
-    if failed:
-        sys.stderr.write("%d book(s) failed\n" % failed)
-    return 1 if failed else 0

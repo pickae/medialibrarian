@@ -13,6 +13,7 @@ from medialib.cli import convert_comics_only as cco
 from medialib.lib import (
     aicomicads,
     aicomicchapters,
+    aicomicpage,
     comicchapters,
     comicpdf,
     llmroster,
@@ -246,7 +247,7 @@ class TestOnlyOutput:
         assert (out / "01 One.cbz").read_bytes() == existing
         assert checked == [2]
         data, _comp, _comment = _read_cbz(out / "02 Two.cbz")
-        assert sorted(data) == ["1.jpg"]
+        assert sorted(data) == ["01.jpg"]
 
     def test_mirrors_subfolders_and_suffixes_a_second_book_of_one_name(
             self, tmp_path):
@@ -648,3 +649,205 @@ class TestSharedDiscoveryAndWidenedInputs:
         ]
         data, _, _ = _read_cbz(out / "Messy.cbz")
         assert sorted(data) == ["1.avif", "2.avif"]
+
+
+class TestOnlyParallelPhasesAndResumability:
+    """Per-book dependency waves, immediate output, and skipped-book log."""
+
+    def test_ads_and_chapters_run_in_parallel_and_remap_chapters(
+            self, tmp_path, monkeypatch):
+        """When ads and chapters are both selected on an unchaptered long
+        book, both inspect the pages in the same wave concurrently, and
+        chapter indices are remapped after ad drops."""
+        import threading
+
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        big = b"B" * (12 * 1024)
+        # 6 pages: page 0 and page 3 are ads; chapters start at original
+        # pages 0 ("Opening") and 3 ("Act 2"), which must remap onto surviving
+        # indices 0 (orig 1) and 2 (orig 4).
+        _make_cbz(lib / "Long.cbz",
+                  {"%02d.avif" % i: big + bytes([i]) for i in range(6)})
+
+        barrier = threading.Barrier(2, timeout=5)
+        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
+        monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 3)
+        monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
+
+        def fake_are_ads(paths, **_kw):
+            barrier.wait()
+            return [i in (0, 3) for i in range(len(paths))]
+
+        def fake_find_chapters(paths, **_kw):
+            barrier.wait()
+            return [
+                comicchapters.ComicChapter(0, "Opening"),
+                comicchapters.ComicChapter(3, "Act 2"),
+            ]
+
+        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
+                            fake_find_chapters)
+
+        rc = cc.main(["-O", "ads,chapters", "-A", str(lib), str(out)],
+                     program="convert-comics")
+        assert rc == 0
+        data, _, _ = _read_cbz(out / "Long.cbz")
+        assert sorted(k for k in data if k.endswith(".avif")) == [
+            "1.avif", "2.avif", "3.avif", "4.avif",
+        ]
+        _meta, bookmarks = comicchapters.read_comic_info(data["ComicInfo.xml"])
+        assert bookmarks == {0: "Opening", 2: "Act 2"}
+
+    def test_empty_finishes_before_parallel_ads_and_chapters_wave(
+            self, tmp_path, monkeypatch):
+        """empty runs in wave 1; ads and chapters run concurrently in wave 2
+        on the post-empty pages."""
+        import threading
+
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        big = b"B" * (12 * 1024)
+        tiny = b"z" * 100
+        _make_cbz(lib / "Combo.cbz", {
+            "01.avif": big, "02.avif": tiny, "03.avif": big,
+            "04.avif": big, "05.avif": big,
+        })
+
+        seen_counts: list[int] = []
+        barrier = threading.Barrier(2, timeout=5)
+        monkeypatch.setattr(aicomicpage, "resolve_models", lambda: [])
+        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
+        monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 3)
+        monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
+
+        def fake_are_ads(paths, **_kw):
+            seen_counts.append(len(paths))
+            barrier.wait()
+            return [False] * len(paths)
+
+        def fake_find_chapters(paths, **_kw):
+            seen_counts.append(len(paths))
+            barrier.wait()
+            return [
+                comicchapters.ComicChapter(0, "One"),
+                comicchapters.ComicChapter(2, "Two"),
+            ]
+
+        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
+                            fake_find_chapters)
+
+        rc = cc.main(["-O", "empty,ads,chapters", "-A", str(lib), str(out)],
+                     program="convert-comics")
+        assert rc == 0
+        # Both ads and chapters saw the 4 surviving pages after empty dropped 1.
+        assert seen_counts == [4, 4]
+
+    def test_completed_book_written_immediately_even_if_another_fails(
+            self, tmp_path, monkeypatch):
+        """A book that finishes is written to <outputDir> right away rather
+        than waiting for all books to finish, aiding resumability."""
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        big = b"G" * (12 * 1024)
+        tiny = b"z" * 100
+        _make_cbz(lib / "01 Good.cbz", {"01.avif": big, "02.avif": tiny})
+        _make_cbz(lib / "02 AllEmpty.cbz", {"01.avif": tiny, "02.avif": tiny})
+        monkeypatch.setattr(aicomicpage, "resolve_models", lambda: [])
+
+        rc = cc.main(["-O", "empty", str(lib), str(out)],
+                     program="convert-comics")
+        assert rc == 1
+        assert (out / "01 Good.cbz").exists()
+        assert not (out / "02 AllEmpty.cbz").exists()
+
+    def test_unchanged_books_skipped_on_rerun_and_rechecked_when_widened(
+            self, tmp_path, monkeypatch):
+        """An unchanged book is recorded in convert-comics-only-skipped.txt
+        so a rerun with the same phases skips it without calling the model;
+        widening phases, modifying the input, or passing -c processes it."""
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        big = b"C" * (12 * 1024)
+        book = lib / "Clean.cbz"
+        _make_cbz(book, {"1.avif": big, "2.avif": big, "3.avif": big,
+                         "4.avif": big})
+
+        ads_calls = 0
+        chapter_calls = 0
+        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
+        monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 2)
+        monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
+
+        def fake_are_ads(paths, **_kw):
+            nonlocal ads_calls
+            ads_calls += 1
+            return [False] * len(paths)
+
+        def fake_find_chapters(paths, **_kw):
+            nonlocal chapter_calls
+            chapter_calls += 1
+            return []
+
+        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
+                            fake_find_chapters)
+
+        # 1st run: -O ads -A checks Clean.cbz, finds no ads, records skip.
+        assert cc.main(["-O", "ads", "-A", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert ads_calls == 1
+        assert not out.exists()
+
+        # 2nd run with same phases: skipped from log, model not called again.
+        assert cc.main(["-O", "ads", "-A", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert ads_calls == 1
+
+        # 3rd run widening phases to ads,chapters: re-checked!
+        assert cc.main(["-O", "ads,chapters", "-A", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert ads_calls == 2
+        assert chapter_calls == 1
+
+        # 4th run with same widened phases: skipped again.
+        assert cc.main(["-O", "ads,chapters", "-A", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert ads_calls == 2
+        assert chapter_calls == 1
+
+        # 5th run after modifying the input file: key changed -> re-checked.
+        _make_cbz(book, {"1.avif": big + b"X", "2.avif": big, "3.avif": big,
+                         "4.avif": big})
+        assert cc.main(["-O", "ads", "-A", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert ads_calls == 3
+
+        # 6th run with -c copies the unchanged book even though it was logged.
+        assert cc.main(["-O", "ads", "-A", "-c", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert (out / "Clean.cbz").exists()
+
+    def test_failed_book_not_recorded_in_skipped_log(
+            self, tmp_path, monkeypatch):
+        """A book that failed (all pages empty) must not be added to the
+        skipped log, so a subsequent run retries it."""
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        tiny = b"z" * 100
+        _make_cbz(lib / "Bad.cbz", {"01.avif": tiny, "02.avif": tiny})
+        monkeypatch.setattr(aicomicpage, "resolve_models", lambda: [])
+
+        assert cc.main(["-O", "empty", str(lib), str(out)],
+                       program="convert-comics") == 1
+        assert cc.main(["-O", "empty", str(lib), str(out)],
+                       program="convert-comics") == 1
+

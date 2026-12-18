@@ -45,12 +45,14 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Sequence
 from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
     ThreadPoolExecutor,
     wait,
 )
+from dataclasses import dataclass
 
 from medialib import commands
 from medialib.cli.convert_comics_archive import (
@@ -799,7 +801,7 @@ class Run:
         # converted - it wrote a file and exited 0 - and only its size
         # afterwards says it holds nothing. -k pages keeps the page as it came
         # in, and the small ones are among the pages it keeps.
-        empty = kept_small = ads_dropped = 0
+        empty = kept_small = 0
         if not self.keep_pages:
             # The book's model checks under one time limit, started once the
             # model has the card: a page the model had no time for falls back
@@ -807,22 +809,10 @@ class Run:
             empty, kept_small = drop_empty_pages(
                 book_avif, file_name, meter_file=self.model_meter,
                 turn=lambda: self._model_turn(llmroster.item_seconds()))
-        # Read before the numbering renames the pages it knows them by.
-        kept = _input_chapters(book_avif, source)
-        if not self.keep_pages:
-            ads_dropped = drop_ad_pages(
-                book_avif, file_name, chapters=kept,
-                meter_file=self.ads_meter,
-                turn=lambda pages: self._model_turn(_ads_time_limit(pages)))
-            if ads_dropped:
-                kept = _input_chapters(book_avif, source)
         if empty:
             self.counters.bump("pagesEmpty", empty)
         if kept_small:
             self.counters.bump("pagesSmallKept", kept_small)
-        if ads_dropped:
-            self.counters.bump("pagesAds", ads_dropped)
-        _number_pages(book_avif)
 
         # The pages the lane could not encode at all - the card left them to
         # the CPU, and the CPU wrote nothing - are missing from the book: an
@@ -858,9 +848,28 @@ class Run:
             return
 
         # Asked only of a book that is being packaged: a model's time is not
-        # spent on one left out above.
-        self._write_chapters(book_avif, file_name, kept=kept, source=source,
-                             partial_path=partial_path, out_rel=out_rel)
+        # spent on one left out above. Selected per-book phases run in
+        # dependency waves via llmclient.at_once.
+        post_phases = ("ads", "chapters", "repack") if not self.keep_pages \
+            else ("chapters", "repack")
+        phase_result = apply_book_phases(
+            book_avif, file_name, post_phases,
+            source=source,
+            source_path=os.path.join(self.in_path, partial_path or file_name),
+            out_name=os.path.basename(out_rel),
+            ads_meter=self.ads_meter,
+            chapter_meter=self.chapter_meter,
+            contents_meter=self.contents_meter,
+            ads_turn=lambda pages: self._model_turn(_ads_time_limit(pages)),
+            chapter_turn=self._model_turn,
+            on_chapter_search=lambda n: self.counters.note(
+                "Looking for chapters (%d pages): %s" % (n, file_name)),
+            extensions=("avif",),
+        )
+        if phase_result.ads_dropped:
+            self.counters.bump("pagesAds", phase_result.ads_dropped)
+        self._record_chapter_outcome(file_name, phase_result.chapter_outcome,
+                                     phase_result.chapter_count)
         if package_book(book_avif, self.out_path, out_rel, partial_path,
                         self.avif_path, self.counters):
             self.counters.bump("packaged")
@@ -887,19 +896,26 @@ class Run:
             "Repackaged unconverted (%d of %d page(s) already starved): %s"
             % (starved, measured, file_name))
         source = comicchapters.take_source(self._source_path(partial_path))
-        kept = _input_chapters(book_temp, source)
-        if not self.keep_pages:
-            ads_dropped = drop_ad_pages(
-                book_temp, file_name, chapters=kept,
-                meter_file=self.ads_meter,
-                turn=lambda pages: self._model_turn(_ads_time_limit(pages)),
-                extensions=enums.IMAGE_EXTENSIONS)
-            if ads_dropped:
-                self.counters.bump("pagesAds", ads_dropped)
-                kept = _input_chapters(book_temp, source)
-        _number_pages(book_temp)
-        self._write_chapters(book_temp, file_name, kept=kept, source=source,
-                             partial_path=partial_path, out_rel=out_rel)
+        post_phases = ("ads", "chapters", "repack") if not self.keep_pages \
+            else ("chapters", "repack")
+        phase_result = apply_book_phases(
+            book_temp, file_name, post_phases,
+            source=source,
+            source_path=os.path.join(self.in_path, partial_path or file_name),
+            out_name=os.path.basename(out_rel),
+            ads_meter=self.ads_meter,
+            chapter_meter=self.chapter_meter,
+            contents_meter=self.contents_meter,
+            ads_turn=lambda pages: self._model_turn(_ads_time_limit(pages)),
+            chapter_turn=self._model_turn,
+            on_chapter_search=lambda n: self.counters.note(
+                "Looking for chapters (%d pages): %s" % (n, file_name)),
+            extensions=enums.IMAGE_EXTENSIONS,
+        )
+        if phase_result.ads_dropped:
+            self.counters.bump("pagesAds", phase_result.ads_dropped)
+        self._record_chapter_outcome(file_name, phase_result.chapter_outcome,
+                                     phase_result.chapter_count)
         if package_book(book_temp, self.out_path, out_rel, partial_path,
                         self.temp_path, self.counters):
             self.counters.bump("packaged")
@@ -914,6 +930,16 @@ class Run:
         unpacking to its packaging (comicchapters.source_record)."""
         return (os.path.join(self.avif_path, partial_path)
                 + comicchapters.SOURCE_SUFFIX)
+
+    def _record_chapter_outcome(self, file_name: str, outcome: str,
+                                count: int) -> None:
+        if outcome == "kept":
+            self.counters.bump("booksChaptersKept")
+            runlog.detail("%s: its own %d chapter(s) kept"
+                          % (file_name, count))
+        elif outcome == "written":
+            self.counters.bump("booksChaptered")
+            runlog.detail("%s: %d chapter(s) written" % (file_name, count))
 
     def _write_chapters(self, book_dir: str, file_name: str, *,
                         kept: list | None = None, source: dict | None = None,
@@ -1465,6 +1491,315 @@ def apply_chapters(
     return "none", 0
 
 
+def remap_chapters_after_drops(
+    chapters,
+    total_pages: int,
+    dropped_indices: set[int],
+) -> list:
+    """Shift chapter start indices after removing ``dropped_indices`` from a
+    ``total_pages``-page book. A chapter starting on a dropped page moves to
+    the next surviving page; duplicate starts collapse to one."""
+    if not chapters or not dropped_indices:
+        return list(chapters)
+    surviving = [i for i in range(total_pages) if i not in dropped_indices]
+    if not surviving:
+        return []
+    new_index = {orig: pos for pos, orig in enumerate(surviving)}
+    remapped = []
+    seen_pos: set[int] = set()
+    for chapter in chapters:
+        pos = None
+        for orig in range(chapter.first_page, total_pages):
+            if orig in new_index:
+                pos = new_index[orig]
+                break
+        if pos is None or pos in seen_pos:
+            continue
+        seen_pos.add(pos)
+        remapped.append(comicchapters.ComicChapter(pos, chapter.title))
+    return remapped
+
+
+def _ordered_pages(book_dir: str,
+                   extensions: tuple[str, ...] = ("avif",)) -> list[str]:
+    wanted = tuple("." + ext.lower() for ext in extensions)
+    return sorted(
+        (
+            os.path.join(parent, name)
+            for parent, _dirs, names in os.walk(book_dir)
+            for name in names
+            if name.lower().endswith(wanted)
+        ),
+        key=page_key,
+    )
+
+
+def _detect_ads(
+    pages: list[str], file_name: str, *,
+    chapters=(), models=(), meter_file: str = "", turn=None,
+) -> list[bool]:
+    names = [os.path.basename(path) for path in pages]
+    verdicts: list[bool] = [False] * len(pages)
+    turn_ctx = (
+        turn(len(pages)) if turn is not None else contextlib.nullcontext()
+    )
+    with turn_ctx, llmclient.guarded("the ad check of %s" % file_name, log):
+        verdicts = aicomicads.are_ads(
+            pages, book_name=file_name, page_names=names,
+            chapters=chapters, models=models, meter_file=meter_file)
+    return verdicts
+
+
+def _apply_ad_verdicts(pages: list[str], verdicts: list[bool],
+                       file_name: str) -> set[int]:
+    to_drop = [
+        (index, path, os.path.basename(path))
+        for index, (path, is_ad) in enumerate(zip(pages, verdicts, strict=True))
+        if is_ad
+    ]
+    if not to_drop:
+        return set()
+    if len(to_drop) >= len(pages):
+        log("%s: every page looked like an ad; keeping all %d page(s)"
+            % (file_name, len(pages)))
+        return set()
+    dropped: set[int] = set()
+    for index, path, name in to_drop:
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        dropped.add(index)
+        runlog.detail("%s: %s - dropped ad page" % (file_name, name))
+    return dropped
+
+
+def _find_chapters(
+    pages: list[str], file_name: str, *,
+    source: dict | None = None, source_path: str = "", out_name: str = "",
+    chapter_meter: str = "", contents_meter: str = "",
+    turn=None, on_search=None,
+) -> list:
+    if on_search is not None:
+        on_search(len(pages))
+    chapters: list = []
+    with (turn() if turn is not None else contextlib.nullcontext()), \
+            llmclient.guarded("the chapter search of %s" % file_name, log):
+        account = aicomicchapters.account(
+            source_path or file_name, out_name or file_name,
+            (source or {}).get("metadata") or {})
+        chapters = aicomicchapters.find_comic_chapters(
+            pages, book_name=file_name, account=account,
+            meter_file=chapter_meter,
+            contents_meter_file=contents_meter)
+    return list(chapters or ())
+
+
+@dataclass(frozen=True)
+class BookPhase:
+    """One per-book phase with its prerequisite phase names."""
+
+    name: str
+    after: tuple[str, ...]
+    run: Callable[[], None]
+
+
+@dataclass
+class BookPhaseResult:
+    """Outcome of :func:`apply_book_phases` for one unpacked book."""
+
+    empty_dropped: int = 0
+    small_kept: int = 0
+    all_empty: bool = False
+    ads_dropped: int = 0
+    chapter_outcome: str = "off"
+    chapter_count: int = 0
+
+
+def run_phase_waves(phases: Sequence[BookPhase]) -> None:
+    """Run ``phases`` respecting each phase's ``after`` dependencies.
+
+    Phases whose prerequisites (among the selected phases) are satisfied form
+    a wave and run concurrently through :func:`llmclient.at_once`, sharing the
+    model's request lanes via :mod:`medialib.lib.runcontext`.
+    """
+    remaining = {phase.name: phase for phase in phases}
+    done: set[str] = set()
+    while remaining:
+        ready = [
+            phase for phase in remaining.values()
+            if all(dep not in remaining or dep in done for dep in phase.after)
+        ]
+        if not ready:
+            raise ValueError("cyclic book phases: %s"
+                             % ", ".join(sorted(remaining)))
+        llmclient.at_once(ready, lambda phase: phase.run(), len(ready))
+        for phase in ready:
+            done.add(phase.name)
+            remaining.pop(phase.name, None)
+
+
+def apply_book_phases(
+    book_dir: str, file_name: str, phases: Sequence[str], *,
+    source: dict | None = None,
+    source_path: str = "",
+    out_name: str = "",
+    empty_meter: str = "",
+    ads_meter: str = "",
+    chapter_meter: str = "",
+    contents_meter: str = "",
+    empty_turn=None,
+    ads_turn=None,
+    chapter_turn=None,
+    on_chapter_search=None,
+    extensions: tuple[str, ...] = ("avif",),
+    finalize: bool = False,
+) -> BookPhaseResult:
+    """Run the selected per-book ``phases`` (a subset of ``empty``, ``ads``,
+    ``chapters``, ``repack``) on ``book_dir`` in dependency waves via
+    :func:`run_phase_waves`.
+
+    Shared by full ``convert-comics`` runs and ``-O`` phase runs. Independent
+    inspection phases whose prerequisites have finished (such as ``ads`` and
+    ``chapters`` after ``empty``) run in the same wave through
+    :func:`llmclient.at_once`; page drops, chapter remapping, numbering, and
+    chapter writing are applied in the finalization step after them.
+    """
+    selected = frozenset(phases)
+    do_empty = "empty" in selected
+    do_ads = "ads" in selected
+    do_chapters = "chapters" in selected
+    do_repack = "repack" in selected
+    ways = comicchapters.styles()
+
+    result = BookPhaseResult()
+    state: dict = {
+        "pages": [],
+        "kept": [],
+        "ad_verdicts": [],
+        "raw_chapters": [],
+    }
+
+    def snapshot_pages() -> None:
+        state["pages"] = _ordered_pages(book_dir, extensions)
+        state["kept"] = _input_chapters(book_dir, source) if source else []
+
+    def step_empty() -> None:
+        dropped, kept_small = drop_empty_pages(
+            book_dir, file_name, meter_file=empty_meter,
+            turn=empty_turn, extensions=extensions)
+        result.empty_dropped = dropped
+        result.small_kept = kept_small
+        if dropped and not _files_matching(book_dir, extensions):
+            result.all_empty = True
+            return
+        snapshot_pages()
+
+    def step_ads() -> None:
+        if result.all_empty:
+            return
+        pages = state["pages"]
+        ads_models = aicomicads.resolve_models() if pages else []
+        if not ads_models:
+            return
+        state["ad_verdicts"] = _detect_ads(
+            pages, file_name, chapters=state["kept"], models=ads_models,
+            meter_file=ads_meter, turn=ads_turn)
+
+    def step_chapters() -> None:
+        if result.all_empty:
+            return
+        pages = state["pages"]
+        if (not ways or state["kept"] or not pages
+                or not aicomicchapters.enabled()
+                or not aicomicchapters.wanted(len(pages))):
+            return
+        state["raw_chapters"] = _find_chapters(
+            pages, file_name,
+            source=source, source_path=source_path, out_name=out_name,
+            chapter_meter=chapter_meter, contents_meter=contents_meter,
+            turn=chapter_turn, on_search=on_chapter_search)
+
+    def step_finalize() -> None:
+        if result.all_empty:
+            return
+        pages = state["pages"]
+        kept = state["kept"]
+        dropped_indices: set[int] = set()
+        if state["ad_verdicts"]:
+            dropped_indices = _apply_ad_verdicts(pages, state["ad_verdicts"],
+                                                 file_name)
+            result.ads_dropped = len(dropped_indices)
+            if dropped_indices and source:
+                kept = _input_chapters(book_dir, source)
+
+        found_chapters: list = []
+        if state["raw_chapters"]:
+            remapped = remap_chapters_after_drops(
+                state["raw_chapters"], len(pages), dropped_indices)
+            if len(remapped) >= 2:
+                found_chapters = remapped
+
+        should_finalize = (
+            finalize or do_repack or result.empty_dropped > 0
+            or result.ads_dropped > 0 or bool(found_chapters)
+        )
+        if should_finalize:
+            _number_pages(book_dir)
+
+        if not do_chapters:
+            if should_finalize and kept and ways:
+                comicchapters.write_comic_chapters(book_dir, kept, ways)
+            result.chapter_outcome = "off"
+            result.chapter_count = 0
+            return
+
+        if not ways:
+            result.chapter_outcome = "off"
+            return
+        if kept:
+            if should_finalize:
+                if comicchapters.write_comic_chapters(book_dir, kept, ways):
+                    result.chapter_outcome = "kept"
+                    result.chapter_count = len(kept)
+                else:
+                    result.chapter_outcome = "none"
+            else:
+                result.chapter_outcome = "kept"
+                result.chapter_count = len(kept)
+            return
+        if found_chapters:
+            if comicchapters.write_comic_chapters(book_dir, found_chapters,
+                                                  ways):
+                result.chapter_outcome = "written"
+                result.chapter_count = len(found_chapters)
+            else:
+                result.chapter_outcome = "none"
+            return
+        surviving_count = len(pages) - len(dropped_indices)
+        if not surviving_count or not aicomicchapters.wanted(surviving_count):
+            result.chapter_outcome = "short"
+        elif not aicomicchapters.enabled():
+            result.chapter_outcome = "off"
+        else:
+            result.chapter_outcome = "none"
+
+    if not do_empty:
+        snapshot_pages()
+
+    steps: list[BookPhase] = []
+    if do_empty:
+        steps.append(BookPhase("empty", (), step_empty))
+    if do_ads:
+        steps.append(BookPhase("ads", ("empty",), step_ads))
+    if do_chapters:
+        steps.append(BookPhase("chapters", ("empty",), step_chapters))
+    steps.append(BookPhase("finalize", ("empty", "ads", "chapters"),
+                           step_finalize))
+    run_phase_waves(steps)
+    return result
+
+
 class _Reader:
     """The input's one reader: every archive of the run read whole into
     <read_path>, in the order given, back to back, up to
@@ -1509,7 +1844,8 @@ class _Reader:
                        and not safety.abort_requested()):
                     self.room.wait(0.5)
                 halted = self.stopping or safety.abort_requested()
-            copy = (source, 0) if halted or not self.read_path \
+            copy = (source, 0) if (halted or not self.read_path
+                                   or os.path.isdir(source)) \
                 else self._copy(source)
             with self.room:
                 self.held += copy[1]
