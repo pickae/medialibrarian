@@ -16,6 +16,8 @@ line, or the file, has the film or every film done again.
 from __future__ import annotations
 
 import os
+import tempfile
+import threading
 
 from medialib.lib import languages, plexnames
 
@@ -24,7 +26,7 @@ def _ordered(codes: set | tuple) -> tuple:
     """``codes`` in :data:`languages.NAMED`'s order, any other code after them."""
     order = {code: index for index, code in enumerate(languages.NAMED)}
     return tuple(sorted(set(codes),
-                        key=lambda code: order.get(code, len(order))))
+                        key=lambda code: (order.get(code, len(order)), code)))
 
 
 class DoneLog:
@@ -42,6 +44,7 @@ class DoneLog:
         # What a file is known by: a film's id key, or the key another
         # command's files carry (ingest-series' episodes, seriesnames.series_key).
         self._key = key or plexnames.id_key
+        self._lock = threading.Lock()
         self._scope: dict = {}
         self._lines: list = []
         self._line: dict = {}
@@ -66,9 +69,12 @@ class DoneLog:
         """Is ``movie`` recorded as done for every code in ``wanted`` - the
         codes a run wants, ``()`` for one that wants none in particular?"""
         key = self._key(movie)
-        if not key or key not in self._scope:
+        if not key:
             return False
-        return set(wanted) <= self._scope[key]
+        with self._lock:
+            if key not in self._scope:
+                return False
+            return set(wanted) <= self._scope[key]
 
     def add(self, movie: str, codes: tuple = ()) -> bool:
         """Record ``movie`` as done for ``codes``, and say whether it could
@@ -78,27 +84,39 @@ class DoneLog:
         key = self._key(movie)
         if not key:
             return False
-        scope = self._scope.get(key, frozenset()) | set(codes)
-        if key in self._line:
-            if set(codes) <= self._scope[key]:
+        with self._lock:
+            scope = self._scope.get(key, frozenset()) | set(codes)
+            if key in self._line:
+                if set(codes) <= self._scope[key]:
+                    return True
+                self._lines[self._line[key]] = (
+                    "%s\t%s\t%s\n" % (key, movie, ",".join(_ordered(scope))))
+                self._scope[key] = scope
+                self._write()
                 return True
-            self._lines[self._line[key]] = (
-                "%s\t%s\t%s\n" % (key, movie, ",".join(_ordered(scope))))
+            if codes:
+                line = "%s\t%s\t%s\n" % (key, movie, ",".join(_ordered(codes)))
+            else:
+                line = "%s\t%s\n" % (key, movie)
+            self._lines.append(line)
+            self._line[key] = len(self._lines) - 1
             self._scope[key] = scope
             self._write()
             return True
-        if codes:
-            line = "%s\t%s\t%s\n" % (key, movie, ",".join(_ordered(codes)))
-        else:
-            line = "%s\t%s\n" % (key, movie)
-        self._lines.append(line)
-        self._line[key] = len(self._lines) - 1
-        self._scope[key] = scope
-        self._write()
-        return True
 
     def _write(self) -> None:
         """The lines back to the file, one film per line as read."""
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        with open(self.path, "w", encoding="utf-8") as handle:
-            handle.writelines(self._lines)
+        parent = os.path.dirname(self.path) or "."
+        os.makedirs(parent, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(prefix=".donelog.", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.writelines(self._lines)
+            os.replace(temp_path, self.path)
+            temp_path = ""
+        finally:
+            if temp_path:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
