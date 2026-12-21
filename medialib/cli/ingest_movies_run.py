@@ -2631,7 +2631,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     }
     for folder, lines in cut_suggestions.items():
         all_suggestions.setdefault(folder, []).extend(lines)
-    if all_suggestions:
+    if ambiguous or cut_entries or all_suggestions:
         seen_folders = {entry[0] for entry in ambiguous}
         report_entries = list(ambiguous) + [
             entry for entry in cut_entries if entry[0] not in seen_folders
@@ -2641,7 +2641,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         if tmdbworklists.write_ambiguous_list(
                 listing, report_entries, root, log,
                 suggestions=all_suggestions):
-            log('Ambiguous folder and edition suggestions written to "%s"'
+            log('Ambiguous folders and editions are listed in "%s"'
                 % listing)
     if editions_meter:
         spans, tally = modelmeter.gathered(editions_meter)
