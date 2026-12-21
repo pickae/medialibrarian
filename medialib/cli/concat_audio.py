@@ -167,6 +167,8 @@ FORMATS = {
     "mp3": ("mp3", "mp3", "demuxer", "copy"),
     "opus": ("opus", "opus", "demuxer", "copy"),
     "flac": ("flac", "flac", "demuxer", "flac"),
+    # To FLAC: a WAV holds neither chapters nor a cover, and no more than 4 GB.
+    "wav": ("wav", "flac", "demuxer", "flac"),
     "aac": ("aac", "m4b", "rawRemux", "copy"),
     "m4a": ("m4a", "m4b", "mp4Demuxer", "copy"),
 }
@@ -175,7 +177,7 @@ FORMATS = {
 # folder is announced with - and the order the per-format counts are listed in
 # when a folder holding more than one of them is passed over.
 FORMAT_ORDER = (("mp3", "MP3"), ("opus", "Opus"), ("aac", "AAC"),
-                ("m4a", "M4A"), ("flac", "FLAC"))
+                ("m4a", "M4A"), ("flac", "FLAC"), ("wav", "WAV"))
 
 
 def _mixed_formats_note(scan: "Scan") -> str:
