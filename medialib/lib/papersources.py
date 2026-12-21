@@ -402,10 +402,11 @@ class Sources:
                 self.pacer.wait(url)
                 answer = self.fetch_file(url, headers, staged)
             if answer.status == 429:
-                webqueue.rest(url, answer.retry_after or _SHORT_WAIT)
+                webqueue.complained(url, answer.retry_after, why="HTTP 429")
                 return False
             if answer.status != 200:
                 return False
+            webqueue.answered(url)
             with open(staged, "rb") as check:
                 if check.read(5) != b"%PDF-":
                     return False
@@ -456,11 +457,20 @@ class Sources:
             if self.pacer.ready_in(url) > _LONGEST_WAIT:
                 answer = Answer(429)
                 break
-            self.pacer.wait(url)
+            try:
+                self.pacer.wait(url)
+            except webqueue.SiteResting:
+                answer = Answer(429)
+                break
             answer = self.fetch(address, headers)
             if answer.status not in (0, 429, 500, 502, 503, 504):
+                webqueue.answered(url)
                 return answer
-            webqueue.rest(url, answer.retry_after or _SHORT_WAIT)
+            if answer.status == 429:
+                webqueue.complained(url, answer.retry_after or _SHORT_WAIT,
+                                    why="HTTP 429")
+            else:
+                webqueue.rest(url, answer.retry_after or _SHORT_WAIT)
         self._down.add(host)
         self.log("%s %s: it is not asked again this run" % (
             host, "asks for fewer requests" if answer.status == 429

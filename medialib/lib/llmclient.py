@@ -818,6 +818,17 @@ class Llm:
                 raise _UnavailableError("the model server at %s could not be "
                                         "started again" % self.url)
 
+    def _step_tokens(self) -> int:
+        """The most tokens one step of a harness session may write: a local
+        model's :data:`llmharness.STEP_TOKENS`, or a quarter of its window
+        where that is less; 0, the harness's own limit, for a hosted one,
+        whose API may refuse a limit above the model's."""
+        if not self.local:
+            return 0
+        if not self.context_tokens:
+            return llmharness.STEP_TOKENS
+        return min(llmharness.STEP_TOKENS, self.context_tokens // 4)
+
     def _ask_once(
         self, system: str, prompt: str,
         pictures: Sequence[tuple[str, str]] = (), *, numbered: bool = False,
@@ -839,7 +850,8 @@ class Llm:
                 answer = llmharness.ask_counted(
                     self.harness, self.harness_model, system, prompt,
                     _request_seconds(), llmharness.session_title(self.purpose),
-                    self.effort, subagents=bool(subagents))
+                    self.effort, subagents=bool(subagents),
+                    step_tokens=self._step_tokens())
                 return answer.text, answer.written, answer.read
             except llmharness.HarnessUnavailable as error:
                 raise _UnavailableError(str(error)) from error

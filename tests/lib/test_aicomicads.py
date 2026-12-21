@@ -27,6 +27,9 @@ class _FakeBound:
         self.context_window = context_window
         self.calls: list[dict] = []
 
+    def lanes(self):
+        return 1
+
     def sees_images(self) -> bool:
         return self._sees
 

@@ -781,10 +781,10 @@ def curl_text(url: str) -> str | None:
     try:
         done = subprocess.run(
             ["curl", "-fsSL", "--max-time", "30", "-A", USER_AGENT, url],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, capture_output=True)
     except OSError:
         return None
+    webqueue.heard(url, done)
     if done.returncode != 0:
         return None
     return done.stdout.decode("utf-8", "replace")
@@ -853,9 +853,10 @@ def curl_download(url: str, dest: str) -> bool:
              "--max-time", str(DOWNLOAD_SECONDS), "-A", USER_AGENT,
              "-o", dest, url],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL)
+            stderr=subprocess.PIPE)
     except OSError:
         return False
+    webqueue.heard(url, done)
     if done.returncode == 0 and image_kind(dest):
         return True
     try:
@@ -919,16 +920,16 @@ class CoverSearch:
             if not address or address in tried:
                 continue
             tried.add(address)
-            if self.pace:
-                _PACER.wait(_site(address))
+            if self.pace and not _turn(_site(address)):
+                continue
             self.asked.append(address)
             coverattempts.catalogue(row.provider, address)
             for candidate in PROVIDERS[row.provider](self.fetch(address)):
                 if not accepts(row.match, subject, candidate):
                     continue
                 for url in candidate.images:
-                    if self.pace:
-                        _PACER.wait(url)
+                    if self.pace and not _turn(url):
+                        continue
                     raw = dest_base + ".download"
                     if not self.download(url, raw):
                         continue
@@ -938,6 +939,16 @@ class CoverSearch:
                     return image, "%s, %s match: %s" % (
                         row.provider, row.match, candidate.title)
         return "", ""
+
+
+def _turn(url: str) -> bool:
+    """Wait for the turn of a request to ``url``; False when its site is to be
+    left alone."""
+    try:
+        _PACER.wait(url)
+    except webqueue.SiteResting:
+        return False
+    return True
 
 
 def _search(subject: Subject, dest_base: str,

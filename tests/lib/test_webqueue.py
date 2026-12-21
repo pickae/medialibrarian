@@ -103,6 +103,77 @@ def test_a_site_that_asks_for_quiet_gets_it_from_everyone():
                                            ) <= webqueue.RETAIN
 
 
+def _complain(at, asked=0.0, url="https://a.example/"):
+    return webqueue.complained(url, asked, at=at)
+
+
+def test_a_site_that_keeps_complaining_is_left_alone_longer_each_time():
+    at, rests = 100.0, []
+    for _ in range(6):
+        rests.append(_complain(at))
+        at += rests[-1] + 1
+    assert rests == [30, 120, 480, 1920, 3600, 3600]
+
+
+def test_a_site_is_believed_about_how_long():
+    assert _complain(100.0, asked=7.0) == 7.0
+    # But not where it complains again right after what it asked for.
+    assert _complain(110.0, asked=7.0) == 120.0
+
+
+def test_complaints_of_requests_already_sent_count_once():
+    assert _complain(100.0) == 30.0
+    assert _complain(110.0) == 20.0
+    assert _complain(131.0) == 120.0
+
+
+def test_an_answer_after_the_rest_starts_the_count_over():
+    _complain(100.0)
+    webqueue.answered("https://a.example/late", at=110.0)
+    assert webqueue.resting(at=110.0) == {"a.example": 20.0}
+    webqueue.answered("https://a.example/", at=131.0)
+    assert _complain(132.0) == 30.0
+
+
+def test_a_short_rest_is_waited_out_and_a_long_one_is_not():
+    clock = _Clock()
+    pacer = _pacer(clock)
+    _complain(clock.time, asked=20.0)
+    assert pacer.ready_in("https://a.example/") == 20.0
+    pacer.wait("https://a.example/1")
+    assert clock.slept == [20.0]
+    _complain(clock.time, asked=300.0)
+    with pytest.raises(webqueue.SiteResting, match="a.example"):
+        pacer.wait("https://www.a.example/2")
+    pacer.wait("https://b.example/")
+    assert clock.slept == [20.0]
+
+
+@pytest.mark.parametrize("status,stderr,closed", [
+    (22, b"curl: (22) The requested URL returned error: 429", True),
+    (22, b"curl: (22) The requested URL returned error: 503", True),
+    (22, b"curl: (22) The requested URL returned error: 404", False),
+    (6, b"curl: (6) Could not resolve host", False),
+    (0, b"", False),
+])
+def test_a_curls_outcome_is_heard(status, stderr, closed):
+    webqueue.heard("https://a.example/", subprocess.CompletedProcess(
+        [], status, b"", stderr))
+    assert ("a.example" in webqueue.resting()) is closed
+
+
+def test_a_rest_in_the_file_is_every_process_own(tmp_path):
+    path = str(tmp_path / "queue.sqlite")
+    script = ("import sys; from medialib.lib import webqueue; "
+              "webqueue.use(sys.argv[1]); "
+              "webqueue.complained('https://a.example/', 500, at=100.0)")
+    subprocess.run([sys.executable, "-c", script, path], check=True)
+    webqueue.use(path)
+    assert webqueue.resting(at=200.0) == {"a.example": 400.0}
+    webqueue.answered("https://a.example/", at=700.0)
+    assert webqueue.resting(at=200.0) == {}
+
+
 def test_ready_in_says_the_wait_without_taking_a_slot():
     clock = _Clock()
     pacer = _pacer(clock, 5.0)

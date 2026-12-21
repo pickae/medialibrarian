@@ -117,15 +117,21 @@ def _fetch(where: str, name: str, log: Callable[[str], None]) -> None:
     log("Fetching %s from %s" % (name, BASE_URL))
     part = path + ".part"
     argv = ["curl", "-fsS", "-R", "-o", part]
-    _PACER.wait(BASE_URL + name)
+    try:
+        _PACER.wait(BASE_URL + name)
+    except webqueue.SiteResting as error:
+        log("WARNING: could not fetch %s - %s" % (name, error))
+        return
     if os.path.isfile(path):
         argv += ["-z", path]
-    done = subprocess.run(argv + [BASE_URL + name])
+    done = subprocess.run(argv + [BASE_URL + name], stderr=subprocess.PIPE)
+    webqueue.heard(BASE_URL + name, done)
     if done.returncode != 0:
         # curl may have written part of the list before it failed: a
         # truncated copy would be built into the database as the whole.
-        log("WARNING: could not fetch %s - keeping the copy there is, if any"
-            % name)
+        log("WARNING: could not fetch %s (%s) - keeping the copy there is, if "
+            "any" % (name, done.stderr.decode("utf-8", "replace").strip()
+                     or "curl exited %d" % done.returncode))
         try:
             os.remove(part)
         except OSError:

@@ -152,6 +152,7 @@ def read_feed(user: str) -> list[Film]:
     _PACER.wait(feed_url(user))
     proc = subprocess.run(["curl", "-fsSL", "--max-time", "30", feed_url(user)],
                           capture_output=True)
+    webqueue.heard(feed_url(user), proc)
     if proc.returncode != 0:
         raise OSError(proc.stderr.decode("utf-8", "replace").strip()
                       or "curl exited %d" % proc.returncode)

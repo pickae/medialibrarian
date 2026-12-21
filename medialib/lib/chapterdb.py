@@ -190,16 +190,16 @@ def ask_archive(path: str, params=()) -> str | None:
     argv.
     """
     site = os.environ.get(SITE_VARIABLE) or SITE
-    _PACER.wait(site + path)
     argv = ["curl", "-fsSG", "--max-time", "30", site + path]
     for key, value in params:
         argv += ["--data-urlencode", "%s=%s" % (key, value)]
     try:
-        done = subprocess.run(argv, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,
+        _PACER.wait(site + path)
+        done = subprocess.run(argv, capture_output=True,
                               stdin=subprocess.DEVNULL)
     except OSError:
         return None
+    webqueue.heard(site + path, done)
     if done.returncode != 0:
         return None
     return done.stdout.decode("utf-8", "replace")
