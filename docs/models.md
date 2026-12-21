@@ -214,6 +214,17 @@ goes to that model through opencode, which can fetch web pages:
   and fetch the web and do nothing else: no shell, no files, no skills. The
   rules your own opencode config gives its agents do not reach it, so a
   lookup cannot start a medialib command again.
+- **A site that complains is closed to it.** One that answers 429, 403 or 503
+  is left alone for 30 seconds, and four times longer each time it complains
+  again, up to an hour; so is the web search when it is rate limited. Every
+  run on the machine keeps to it. The model is told not
+  to ask again, and opencode denies the fetch for as long as the site rests: in
+  the session it complained to, and in every other.
+- **A local model may write 24,000 tokens a step** (a quarter of its context
+  window where that is less), whatever output limit your own opencode config
+  gives it: a small model caught in a reasoning loop is cut off there and told
+  to go on. Your config is left as it is, and a hosted model keeps its own
+  limit.
 - **The effort goes as the model's variant** (`provider/model#high`); see
   `llmHarnessModel` in the [settings](settings.md) for an effort opencode
   does not define by itself.

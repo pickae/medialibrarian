@@ -84,6 +84,7 @@ from medialib.lib import (
     aicomiccrop,
     aicomicpage,
     aicomicpdf,
+    aicomicscan,
     archives,
     av1gpu,
     clioptions,
@@ -1550,6 +1551,21 @@ def _detect_ads(
     return verdicts
 
 
+def _scan_pages(pages: list[str], file_name: str, *, models,
+                meter_file: str = "", turn=None) -> aicomicscan.Scan:
+    """Which of a book's ``pages`` are ads and what each starts, from one look
+    at each (aicomicscan); no ads and nothing read when that fails."""
+    scan = aicomicscan.Scan([False] * len(pages), None)
+    turn_ctx = (
+        turn(len(pages)) if turn is not None else contextlib.nullcontext()
+    )
+    with turn_ctx, llmclient.guarded(
+            "the ad and chapter check of %s" % file_name, log):
+        scan = aicomicscan.scan_pages(
+            pages, book_name=file_name, models=models, meter_file=meter_file)
+    return scan
+
+
 def _apply_ad_verdicts(pages: list[str], verdicts: list[bool],
                        file_name: str) -> set[int]:
     to_drop = [
@@ -1578,9 +1594,11 @@ def _find_chapters(
     pages: list[str], file_name: str, *,
     source: dict | None = None, source_path: str = "", out_name: str = "",
     chapter_meter: str = "", contents_meter: str = "",
-    turn=None, on_search=None,
+    turn=None, on_search=None, reads=None,
 ) -> list:
-    if on_search is not None:
+    """The chapters of a book's ``pages``; ``reads`` are the pages as a scan
+    already read them (:func:`_scan_pages`), which are not looked at again."""
+    if on_search is not None and reads is None:
         on_search(len(pages))
     chapters: list = []
     with (turn() if turn is not None else contextlib.nullcontext()), \
@@ -1591,7 +1609,7 @@ def _find_chapters(
         chapters = aicomicchapters.find_comic_chapters(
             pages, book_name=file_name, account=account,
             meter_file=chapter_meter,
-            contents_meter_file=contents_meter)
+            contents_meter_file=contents_meter, reads=reads)
     return list(chapters or ())
 
 
@@ -1659,10 +1677,10 @@ def apply_book_phases(
     ``chapters``, ``repack``) on ``book_dir`` in dependency waves via
     :func:`run_phase_waves`.
 
-    Shared by full ``convert-comics`` runs and ``-O`` phase runs. Independent
-    inspection phases whose prerequisites have finished (such as ``ads`` and
-    ``chapters`` after ``empty``) run in the same wave through
-    :func:`llmclient.at_once`; page drops, chapter remapping, numbering, and
+    Shared by full ``convert-comics`` runs and ``-O`` phase runs. Where
+    ``ads`` and ``chapters`` are both to look at the book's pages, one scan
+    (:func:`_scan_pages`) answers for both, and ``chapters`` only researches
+    what it read. Page drops, chapter remapping, numbering, and
     chapter writing are applied in the finalization step after them.
     """
     selected = frozenset(phases)
@@ -1678,6 +1696,7 @@ def apply_book_phases(
         "kept": [],
         "ad_verdicts": [],
         "raw_chapters": [],
+        "scan": None,
     }
 
     def snapshot_pages() -> None:
@@ -1695,8 +1714,27 @@ def apply_book_phases(
             return
         snapshot_pages()
 
+    def looks_for_chapters() -> bool:
+        pages = state["pages"]
+        return bool(ways and not state["kept"] and pages
+                    and aicomicchapters.enabled()
+                    and aicomicchapters.wanted(len(pages)))
+
+    def step_scan() -> None:
+        if result.all_empty or not looks_for_chapters():
+            return
+        models = aicomicads.resolve_models()
+        if not models:
+            return
+        pages = state["pages"]
+        if on_chapter_search is not None:
+            on_chapter_search(len(pages))
+        state["scan"] = _scan_pages(pages, file_name, models=models,
+                                    meter_file=ads_meter, turn=ads_turn)
+        state["ad_verdicts"] = state["scan"].ads
+
     def step_ads() -> None:
-        if result.all_empty:
+        if result.all_empty or state["scan"] is not None:
             return
         pages = state["pages"]
         ads_models = aicomicads.resolve_models() if pages else []
@@ -1707,15 +1745,14 @@ def apply_book_phases(
             meter_file=ads_meter, turn=ads_turn)
 
     def step_chapters() -> None:
-        if result.all_empty:
+        if result.all_empty or not looks_for_chapters():
             return
-        pages = state["pages"]
-        if (not ways or state["kept"] or not pages
-                or not aicomicchapters.enabled()
-                or not aicomicchapters.wanted(len(pages))):
+        scan = state["scan"]
+        if scan is not None and scan.reads is None:
             return
         state["raw_chapters"] = _find_chapters(
-            pages, file_name,
+            state["pages"], file_name,
+            reads=scan.reads if scan is not None else None,
             source=source, source_path=source_path, out_name=out_name,
             chapter_meter=chapter_meter, contents_meter=contents_meter,
             turn=chapter_turn, on_search=on_chapter_search)
@@ -1790,10 +1827,15 @@ def apply_book_phases(
     steps: list[BookPhase] = []
     if do_empty:
         steps.append(BookPhase("empty", (), step_empty))
+    if do_ads and do_chapters:
+        steps.append(BookPhase("scan", ("empty",), step_scan))
     if do_ads:
-        steps.append(BookPhase("ads", ("empty",), step_ads))
+        steps.append(BookPhase("ads", ("empty", "scan"), step_ads))
     if do_chapters:
-        steps.append(BookPhase("chapters", ("empty",), step_chapters))
+        # Not beside the ads: where both are asked for, the scan leaves only
+        # one of them anything to ask, which then has all the book's lanes.
+        steps.append(BookPhase("chapters", ("empty", "scan", "ads"),
+                               step_chapters))
     steps.append(BookPhase("finalize", ("empty", "ads", "chapters"),
                            step_finalize))
     run_phase_waves(steps)

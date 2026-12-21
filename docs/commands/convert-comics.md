@@ -194,6 +194,8 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
   `unsure`, low-confidence answers, or errors keep the page, and a book whose
   every page looks like an ad is left untouched. Existing chapters are kept
   aligned with the surviving pages.
+- A long book whose chapters are looked for too has each page shown once, for
+  both ([Chapters of long books](#chapters-of-long-books)).
 
 ## Crop review
 
@@ -237,7 +239,12 @@ in two steps:
    `comic-chapters` task, `comicChapterLlm`), a batch at a time
    (`comicChapterBatch`): does the page start a new book (a cover, the title
    page of a separate story), a chapter, or neither - and what title is
-   printed on it.
+   printed on it. Where the book is checked for ads as well, one request asks
+   both at the ad check's picture size: is the page an ad, the start of a book
+   or chapter, or neither. It holds no more pages than the smaller of
+   `comicAdsBatch` and `comicChapterBatch`, and is counted with the ad check
+   in the closing report. Either way a book's requests go out side by side, as
+   many as its share of `llmJobs`.
 2. **Research.** The starts it read, sure or not, with their titles and how
    many pages each runs, go to a model that can search the web (the
    `comic-contents` task, `comicContentsLlm`), together with what is known of
@@ -339,8 +346,8 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
 - Books are processed in parallel through the same per-book pipeline as a full
   run: `names` settles collective names up front, then each book is unpacked
   once into RAM and its selected per-book phases run in dependency waves
-  (independent phases such as `ads` and `chapters` run concurrently, sharing
-  the model's request lanes).
+  (`ads` and `chapters` selected together look at each page of a long book
+  once, for both).
 - A book they change (or rename, or under `repack` turn from another container
   into a stored `.cbz`) is written atomically as a stored `.cbz` into its
   mirrored folder under `<outputDir>` as soon as that book finishes, so an

@@ -8,6 +8,9 @@
 # One TAB-separated row per site, three columns. Blank lines and # lines are
 # ignored.
 #
+# A site that answers that it is asked too much is left alone for longer than
+# its gap, by every command, whatever this table says.
+#
 # The columns:
 #   site     the host, without "www.". A row also covers every host under it:
 #            amazon.com is www.amazon.com and m.media-amazon.com is not. Where

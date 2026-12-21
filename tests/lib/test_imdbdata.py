@@ -175,6 +175,7 @@ class TestTheFetch:
         calls = []
 
         class Done:
+            stderr = b""
             def __init__(self, code):
                 self.returncode = code
 

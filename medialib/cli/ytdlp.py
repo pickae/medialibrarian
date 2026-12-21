@@ -377,7 +377,14 @@ class Run:
         # The feed's site takes its turn in the request queue first: two feeds
         # on one podcast host, or a feed right after a page a model read
         # there, are not asked back to back.
-        _FEED_PACER.wait(fields[5])
+        try:
+            _FEED_PACER.wait(fields[5])
+        except webqueue.SiteResting as resting:
+            log("%s: left for the next run - %s" % (podcast, resting))
+            if temp_dir:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            self._finished(index, "blocked")
+            return
 
         # The resolved call for this feed. -p says it and runs nothing; a
         # real run under -v says it too, one line per feed, so the call it
@@ -425,9 +432,15 @@ class Run:
                 else "",
                 shown_if=_worth_replaying)
 
-        # An interrupt can take the scratch away underneath a feed that was
-        # already dispatched; its status is then simply absent, which reads as
-        # "never finished" rather than as a failure - and is exactly right.
+        if self._finished(index, status):
+            self._queue_for_library(index, podcast, profile, manifest)
+
+    def _finished(self, index: int, status: int | str) -> bool:
+        """Record a feed's outcome for the parent; whether it could be.
+
+        An interrupt can take the scratch away underneath a feed that was
+        already dispatched; its status is then simply absent, which reads as
+        "never finished" rather than as a failure - and is exactly right."""
         try:
             part = os.path.join(self.status_dir, "%d.part" % index)
             with open(part, "w") as handle:
@@ -436,8 +449,8 @@ class Run:
             # presence of <index> is a reliable "this feed is finished" signal.
             os.replace(part, os.path.join(self.status_dir, str(index)))
         except OSError:
-            return
-        self._queue_for_library(index, podcast, profile, manifest)
+            return False
+        return True
 
     def _queue_for_library(self, index: int, podcast: str, profile: str,
                            manifest: str) -> None:

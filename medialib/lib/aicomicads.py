@@ -365,9 +365,10 @@ def are_ads(
                                         % labels[at]
                                     )
                     asked = [at for at in pending if pictures[at]]
-                    for group in llmbatch.split(
-                        asked, llmroster.batch_size(llmroster.COMIC_ADS, bound)
-                    ):
+
+                    def ask(group: Sequence[int],
+                            bound: llmclient.Llm = bound,
+                            name: str = llm.name) -> None:
                         page_nums = [at + 1 for at in group]
                         with spans.timing():
                             found = bound.ask_pictures(
@@ -386,7 +387,12 @@ def are_ads(
                                 answers[at] = text
                             else:
                                 _log("%s: ad check failed on %s: no answer"
-                                     % (labels[at], llm.name))
+                                     % (labels[at], name))
+
+                    llmclient.at_once(
+                        llmbatch.split(asked, llmroster.batch_size(
+                            llmroster.COMIC_ADS, bound)),
+                        ask, bound.lanes())
             except llmclient.LlmError as error:
                 _log("%s: ad check failed on %s: %s"
                      % (book_name or "book", llm.name, error))

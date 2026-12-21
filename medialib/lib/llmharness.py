@@ -31,9 +31,16 @@ before it can be removed - or a user opening the harness for real would find
 it buried in hundreds of chapter or cover requests.
 
 The pages a session fetches are its model's to choose, and it is told nothing
-of the request queue (:mod:`webqueue`) the code's own requests wait in. Each
-fetch is recorded there as the harness reports it, so a request the run sends
-to the same site soon after waits out its gap from the model's.
+of the pace the code's own requests keep to (:mod:`webqueue`). Each fetch is
+recorded there as the harness reports it, so a request the run sends to the
+same site soon after waits out its gap from the model's.
+
+A site that complains - too many requests, or it refuses the fetch - is left
+alone there too, and the web search (:data:`SEARCH_SITE`) like a site. The
+model is told not to ask one again (:data:`WEB_MANNERS`), and need not be
+trusted to: a session may not fetch from a site that is being left alone, for
+as long as it is (:class:`_Session`), whichever session or command it
+complained to.
 
 What the session did - the prompt, the tools it called, the pages it fetched,
 the answer - is what a run's author needs to judge it, so each session is
@@ -53,6 +60,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from medialib import commands
@@ -61,7 +69,7 @@ from medialib.lib import errorlog, runlog, webqueue
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
            "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
            "subagent_hint", "ask", "ask_counted", "LOOKUP_AGENT",
-           "LOOKUP_HELPER"]
+           "LOOKUP_HELPER", "STEP_TOKENS", "WEB_MANNERS", "SEARCH_SITE"]
 
 HARNESS_VARIABLE = "llmHarness"
 MODEL_VARIABLE = "llmHarnessModel"
@@ -82,6 +90,22 @@ _MESSAGE = ("The attached file is your complete task: read it and do exactly "
             "what it says. You may look things up online with your tools where "
             "its instructions call for it. Reply with the answer the file asks "
             "for, in the form it asks for, and nothing else.")
+
+
+# What every session is told of the sites it asks. The code holds it to it
+# (:func:`_web_rules`), which the model sees as a tool that is denied.
+WEB_MANNERS = (
+    "Be polite to the sites you ask. One that answers 429 (too many requests), "
+    "403 (forbidden) or 503 is asking to be left alone: do not ask it again, "
+    "in other words or at another address, and do not go through a proxy to "
+    "it. The same goes for the web search when it is rate limited. \"Permission "
+    "denied\" means the site, or the search, is closed to you for now. Go on "
+    "with other sources, and when they do not have it, answer from what you "
+    "have.")
+
+# What the harness's web search is called in the request queue: which site is
+# behind it is the harness's to know.
+SEARCH_SITE = "web-search"
 
 
 class HarnessError(Exception):
@@ -181,25 +205,29 @@ class Answer(NamedTuple):
 
 def ask(harness: Harness, model: str, system: str, prompt: str,
         timeout: float, title: str = SESSION_TITLE, effort: str = "",
-        subagents: bool = False) -> str:
+        subagents: bool = False, step_tokens: int = 0) -> str:
     """The text ``harness`` answers to ``system`` and ``prompt`` with ``model``
     reasoning at ``effort`` (:func:`model_at`), in a session called ``title``
     that is gone again when this returns. Where the harness has no such
     variant, it is asked again at the model's default, and that is said.
     ``subagents`` lets the session start subagents, for a request whose
-    system prompt carries :func:`subagent_hint`. HarnessError when it cannot
-    be run, fails, or says nothing."""
+    system prompt carries :func:`subagent_hint`. ``step_tokens`` is the most
+    the model may write in one step (:data:`STEP_TOKENS`), 0 for what the
+    harness gives it. HarnessError when it cannot be run, fails, or says
+    nothing."""
     return ask_counted(harness, model, system, prompt, timeout, title,
-                       effort, subagents).text
+                       effort, subagents, step_tokens).text
 
 
 def ask_counted(harness: Harness, model: str, system: str, prompt: str,
                 timeout: float, title: str = SESSION_TITLE,
-                effort: str = "", subagents: bool = False) -> Answer:
+                effort: str = "", subagents: bool = False,
+                step_tokens: int = 0) -> Answer:
     """:func:`ask`, with the tokens the session's model wrote and read."""
     asked = model_at(model, effort)
     try:
-        return _ask(harness, asked, system, prompt, timeout, title, subagents)
+        return _ask(harness, asked, system, prompt, timeout, title, subagents,
+                    step_tokens)
     except _VariantUnavailable:
         if asked == model:
             raise
@@ -211,19 +239,23 @@ def ask_counted(harness: Harness, model: str, system: str, prompt: str,
             "model in opencode.json: \"variants\": {\"%s\": "
             "{\"reasoningEffort\": \"%s\"}}" % (
                 harness.program, effort, model, effort, effort, effort, effort))
-    return _ask(harness, model, system, prompt, timeout, title, subagents)
+    return _ask(harness, model, system, prompt, timeout, title, subagents,
+                step_tokens)
 
 
 def _ask(harness: Harness, model: str, system: str, prompt: str,
-         timeout: float, title: str, subagents: bool = False) -> Answer:
+         timeout: float, title: str, subagents: bool = False,
+         step_tokens: int = 0) -> Answer:
     work = tempfile.mkdtemp(prefix="llmharness.")
     session = ""
     try:
         with open(os.path.join(work, "task.md"), "w", encoding="utf-8") as handle:
-            handle.write("%s\n\n---\n\n%s\n" % (system, prompt))
+            handle.write("%s\n\n%s\n\n---\n\n%s\n"
+                         % (system, _manners(), prompt))
         try:
             if harness is Harness.OPENCODE:
-                proc = _opencode(work, model, timeout, title, subagents)
+                proc = _opencode(work, model, timeout, title, subagents,
+                                 step_tokens)
                 session = _opencode_session(proc.stdout)
                 if proc.returncode != 0:
                     _raise_session_error(proc.stdout)
@@ -270,11 +302,58 @@ LOOKUP_AGENT = "medialib-lookup"
 LOOKUP_HELPER = "medialib-lookup-helper"
 
 
-def _opencode_config(subagents: bool) -> dict:
+# The most tokens a local model may write in one step of a session, its
+# reasoning included. A small model can fall into a loop - weighing one choice
+# over and over, or repeating a word - and then writes until it is stopped: at
+# the limit a user's opencode.json gives the model for their own work, that is
+# minutes a step, and a few such steps are the whole lookup's time. A step of a
+# lookup is some 600 tokens, and 99 in 100 are under 22000. Past the limit
+# opencode tells the model it was cut off and lets it go on.
+STEP_TOKENS = 24000
+
+
+def _manners() -> str:
+    """:data:`WEB_MANNERS`, and which sites are being left alone now."""
+    closed = sorted(webqueue.resting())
+    if not closed:
+        return WEB_MANNERS
+    sites = [host for host in closed if host != SEARCH_SITE]
+    said = []
+    if len(sites) < len(closed):
+        said.append("The web search is closed now: fetch pages you know of.")
+    if sites:
+        said.append("Closed now: %s." % ", ".join(sites))
+    return " ".join([WEB_MANNERS, *said])
+
+
+def _web_rules(closed: Iterable[str] = ()) -> dict:
+    """:data:`_WEB_ONLY`, less the sites in ``closed``."""
+    rules: dict = dict(_WEB_ONLY)
+    closed = sorted(closed)
+    if SEARCH_SITE in closed:
+        rules["websearch"] = "deny"
+    fetch = {"*": "allow"}
+    for host in closed:
+        if host != SEARCH_SITE:
+            # The last rule that matches wins. host_of drops a "www.".
+            for name in (host, "www." + host):
+                fetch["*://" + name] = fetch["*://%s/*" % name] = "deny"
+    if len(fetch) > 1:
+        rules["webfetch"] = fetch
+    return rules
+
+
+def _opencode_config(subagents: bool, model: str = "",
+                     step_tokens: int = 0,
+                     closed: Iterable[str] = ()) -> dict:
     """The opencode.json a session's folder holds: web search and fetch for
     every agent, and the session's own agent, which may start
-    :data:`LOOKUP_HELPER` and no other subagent when ``subagents``."""
-    lookup: dict = dict(_WEB_ONLY)
+    :data:`LOOKUP_HELPER` and no other subagent when ``subagents``.
+    ``step_tokens`` is the output limit of ``model``, for this session only:
+    opencode lays the folder's file over the user's own. ``closed`` are the
+    sites it may not fetch from."""
+    closed = tuple(closed)
+    lookup = _web_rules(closed)
     agents: dict = {LOOKUP_AGENT: {
         "mode": "primary",
         "description": "A medialib lookup: web search and fetch only.",
@@ -284,13 +363,50 @@ def _opencode_config(subagents: bool) -> dict:
         agents[LOOKUP_HELPER] = {
             "mode": "subagent",
             "description": "Looks up part of a medialib lookup on the web.",
-            "permission": dict(_WEB_ONLY)}
-    return {"$schema": "https://opencode.ai/config.json",
-            "permission": dict(_WEB_ONLY), "agent": agents}
+            "permission": _web_rules(closed)}
+    config = {"$schema": "https://opencode.ai/config.json",
+              "permission": _web_rules(closed), "agent": agents}
+    provider, _, name = model.partition("#")[0].partition("/")
+    if step_tokens and provider and name:
+        config["provider"] = {provider: {"models": {
+            name: {"limit": {"output": step_tokens}}}}}
+    return config
+
+
+class _Session:
+    """What one session may ask the web, kept up with the sites that are being
+    left alone: opencode reads its folder's opencode.json again whenever it
+    changes, so a site that complains is closed to the session's next step,
+    and open again once its rest is over."""
+
+    def __init__(self, work: str, subagents: bool, model: str,
+                 step_tokens: int) -> None:
+        self.path = os.path.join(work, "opencode.json")
+        self.given = (subagents, model, step_tokens)
+        self.closed: frozenset[str] | None = None
+        self.settle()
+
+    def settle(self) -> None:
+        """Write the config where the closed sites have changed: put in place
+        whole, so that opencode never reads half of one."""
+        closed = frozenset(webqueue.resting())
+        if closed == self.closed:
+            return
+        part = self.path + ".part"
+        with open(part, "w", encoding="utf-8") as handle:
+            json.dump(_opencode_config(*self.given, closed), handle)
+        os.replace(part, self.path)
+        self.closed = closed
+
+    def hear(self, line: bytes) -> None:
+        """A line of the session's events."""
+        if _record_lookup(line):
+            self.settle()
 
 
 def _opencode(work: str, model: str, timeout: float,
-              title: str = SESSION_TITLE, subagents: bool = False):
+              title: str = SESSION_TITLE, subagents: bool = False,
+              step_tokens: int = 0):
     """One ``opencode run`` in ``work``, as the finished process.
 
     ``--auto`` because a run with nobody to ask turns every permission request
@@ -300,16 +416,14 @@ def _opencode(work: str, model: str, timeout: float,
     ``subagents``. The session runs as :data:`LOOKUP_AGENT`. It is created
     archived and titled, so a run that dies before :func:`_forget` leaves one
     that is out of the way and can be told apart."""
-    with open(os.path.join(work, "opencode.json"), "w",
-              encoding="utf-8") as handle:
-        json.dump(_opencode_config(subagents), handle)
+    session = _Session(work, subagents, model, step_tokens)
     argv = ["opencode", "run", "--format", "json", "--archived",
             "--title", title, "--auto", "--agent", LOOKUP_AGENT,
             "--file", os.path.join(work, "task.md")]
     if model:
         argv += ["--model", model]
     argv.append(_MESSAGE)
-    return _run_reporting(argv, work, timeout, _record_fetch)
+    return _run_reporting(argv, work, timeout, session.hear)
 
 
 def _run_reporting(argv: list[str], cwd: str, timeout: float,
@@ -355,18 +469,43 @@ def _run_reporting(argv: list[str], cwd: str, timeout: float,
                                        b"".join(out), b"".join(err))
 
 
-def _record_fetch(line: bytes) -> None:
-    """A page the session's model fetched, recorded in the request queue."""
+# A page or a search the site turned away: "status code (429 GET ...)", "Web
+# search rate limited (HTTP 429)".
+_REFUSED = re.compile(r"(?:status code \(|HTTP )(403|429|503)\b")
+
+
+def _record_lookup(line: bytes) -> bool:
+    """What the session's model asked the web, recorded in the request queue
+    with how its site took it; whether ``line`` told of any."""
+    found = False
     for event in _events(line):
         part = event.get("part")
-        if (event.get("type") != "tool_use" or not isinstance(part, dict)
-                or part.get("tool") != "webfetch"):
+        if event.get("type") != "tool_use" or not isinstance(part, dict):
             continue
         state = part.get("state")
-        given = state.get("input") if isinstance(state, dict) else None
-        url = given.get("url") if isinstance(given, dict) else None
-        if isinstance(url, str) and url:
-            webqueue.record(url)
+        if not isinstance(state, dict):
+            continue
+        given = state.get("input")
+        url: object = None
+        if part.get("tool") == "websearch":
+            url = SEARCH_SITE
+        elif part.get("tool") == "webfetch" and isinstance(given, dict):
+            url = given.get("url")
+        else:
+            continue
+        found = True
+        error = str(state.get("error") or "")
+        # A denied fetch never reached its site.
+        if not isinstance(url, str) or not url \
+                or error.startswith("Permission denied"):
+            continue
+        webqueue.record(url)
+        refused = _REFUSED.search(error)
+        if refused:
+            webqueue.complained(url, why="HTTP " + refused.group(1))
+        elif state.get("status") == "completed":
+            webqueue.answered(url)
+    return found
 
 
 def _events(output: bytes):

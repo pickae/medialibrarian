@@ -14,7 +14,9 @@ Asked only under -A, of a book of more than :data:`MIN_PAGES_VARIABLE` pages
             model, a batch of them a request (:data:`llmroster.COMIC_CHAPTERS`,
             ``comicChapterBatch`` pages): for each, whether it starts a new
             BOOK, a new CHAPTER, or neither, the title printed on it, and how
-            sure it is (:data:`SWITCH_VARIABLE`).
+            sure it is (:data:`SWITCH_VARIABLE`). Where the book is checked
+            for ads too, one look at each page answers both
+            (:mod:`medialib.lib.aicomicscan`).
   research  the starts it read - sure or not - with their titles and how
             many pages each start runs, and what is known of the book
             (:func:`account`: its name and folders, the comics beside it,
@@ -73,7 +75,9 @@ __all__ = ["SWITCH_VARIABLE", "CONTENTS_VARIABLE", "MIN_PAGES_VARIABLE",
            "PURPOSE", "CONTENTS_PURPOSE", "LOOK_GEOMETRY", "SHORTEST_CHAPTER",
            "SYSTEM", "CONTENTS_SYSTEM", "PageRead", "enabled",
            "contents_enabled", "min_pages", "wanted", "group_prompt",
-           "page_prompt", "parse_page", "read_comic_pages", "pick_starts",
+           "page_prompt", "parse_page", "ask_of_pages", "all_answered",
+           "read_comic_pages",
+           "pick_starts",
            "account", "contents_prompt", "settled_chapters", "research_comic_chapters",
            "find_comic_chapters"]
 
@@ -168,6 +172,10 @@ out a listed page that is not a start. Check the choice against the page \
 counts: a comic issue runs some 20 to 40 pages. Where you cannot confirm \
 what the file collects, answer with no chapters: the vision model's sure \
 starts are then used as they are.
+
+Spend at most some ten searches and page reads. A search or page that fails \
+(rate limited, blocked, not found) will fail again: do not retry it or try \
+other search sites, answer from what you have.
 
 Answer with JSON only, in this form:
 {"chapters": [{"page": <a listed page number>, "title": "<title>"}, ...], \
@@ -397,22 +405,28 @@ def settled_chapters(answer: str, reads: Sequence[PageRead],
     return chapters, why
 
 
-def read_comic_pages(
+def ask_of_pages(
     paths: Sequence[str],
     *,
-    book_name: str = "",
     models: Sequence[llmclient.Llm],
+    system: str,
+    group: Callable[[Sequence[int]], str],
+    alone: Callable[[int], str],
+    batch: Callable[[llmclient.Llm], int],
+    prepare: Callable[[str, str], str],
+    purpose: str,
+    failed: str,
     meter_file: str = "",
-    prepare: Callable[[str, str], str] | None = None,
-) -> list[PageRead] | None:
-    """What the vision ``models`` read off each page of ``paths``, in order;
-    None when a page got no answer from any of them - a book read in part
-    would be divided in part. A page one model did not answer is asked of
-    the next."""
-    prepare = prepare or (lambda path, dest: aicomicpage._for_looking(
-        path, dest, LOOK_GEOMETRY))
+) -> list[str]:
+    """The vision ``models``' answer about each page of ``paths``, in order,
+    "" for a page none of them answered. ``batch`` pages are shown a request,
+    asked about with ``group`` of their page numbers (counted from 1), or
+    ``alone`` of one, as many requests at once as the model takes
+    (:meth:`llmclient.Llm.lanes`). A page one model did not answer is asked of the next.
+    ``failed`` is said, with the model's name and the error, of one that
+    fails; the requests are counted under ``purpose``."""
     count = len(paths)
-    dests = [path + ".chapter.jpg" for path in paths]
+    dests = [path + ".look.jpg" for path in paths]
     pictures = [""] * count
     answers: list[str] = [""] * count
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
@@ -435,25 +449,26 @@ def read_comic_pages(
                                 strict=True):
                             pictures[at] = picture
                     asked = [at for at in pending if pictures[at]]
-                    for group in llmbatch.split(asked, llmroster.batch_size(
-                            llmroster.COMIC_CHAPTERS, bound)):
+
+                    def ask(some: Sequence[int],
+                            bound: llmclient.Llm = bound) -> None:
                         with spans.timing():
                             found = bound.ask_pictures(
-                                SYSTEM,
-                                group_prompt(group[0] + 1, len(group), count,
-                                             book_name),
-                                [page_prompt(at + 1, count, book_name)
-                                 for at in group],
-                                [pictures[at] for at in group],
+                                system,
+                                group([at + 1 for at in some]),
+                                [alone(at + 1) for at in some],
+                                [pictures[at] for at in some],
                                 tally,
                                 objects=True,
                             )
-                        for at, text in zip(group, found, strict=True):
+                        for at, text in zip(some, found, strict=True):
                             if text:
                                 answers[at] = text
+
+                    llmclient.at_once(llmbatch.split(asked, batch(bound)),
+                                      ask, bound.lanes())
             except llmclient.LlmError as error:
-                _log("%s: the chapter search failed on %s: %s"
-                     % (book_name or "book", llm.name, error))
+                _log(failed % (llm.name, error))
     finally:
         for path, dest, picture in zip(paths, dests, pictures, strict=True):
             if dest != path:
@@ -461,14 +476,45 @@ def read_comic_pages(
             if picture and picture not in (path, dest):
                 safety.remove_quietly(picture)
         if tally.requests:
-            _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
+            _detail("    " + modelmeter.rate_line(purpose, spans.seconds, tally))
         if meter_file and tally.requests:
             modelmeter.record(meter_file, spans, tally)
+    return answers
 
-    unanswered = answers.count("")
+
+def all_answered(answers: Sequence[str], book_name: str = "") -> bool:
+    """Whether every page got an answer, saying so where one did not: a book
+    read in part would be divided in part."""
+    unanswered = sum(1 for text in answers if not text)
     if unanswered:
         _log("%s: no chapters written - %d of %d page(s) got no answer from "
-             "the chapter search" % (book_name or "book", unanswered, count))
+             "the chapter search"
+             % (book_name or "book", unanswered, len(answers)))
+    return not unanswered
+
+
+def read_comic_pages(
+    paths: Sequence[str],
+    *,
+    book_name: str = "",
+    models: Sequence[llmclient.Llm],
+    meter_file: str = "",
+    prepare: Callable[[str, str], str] | None = None,
+) -> list[PageRead] | None:
+    """What the vision ``models`` read off each page of ``paths``, in order;
+    None when a page got no answer from any of them (:func:`all_answered`)."""
+    count = len(paths)
+    answers = ask_of_pages(
+        paths, models=models, system=SYSTEM,
+        group=lambda pages: group_prompt(pages[0], len(pages), count, book_name),
+        alone=lambda page: page_prompt(page, count, book_name),
+        batch=lambda llm: llmroster.batch_size(llmroster.COMIC_CHAPTERS, llm),
+        prepare=prepare or (lambda path, dest: aicomicpage._for_looking(
+            path, dest, LOOK_GEOMETRY)),
+        purpose=PURPOSE, meter_file=meter_file,
+        failed="%s: the chapter search failed on %%s: %%s"
+               % (book_name or "book").replace("%", "%%"))
+    if not all_answered(answers, book_name):
         return None
     return [parse_page(text) for text in answers]
 
@@ -524,16 +570,21 @@ def find_comic_chapters(
     contents_meter_file: str = "",
     prepare: Callable[[str, str], str] | None = None,
     account: Sequence[str] = (),
+    reads: Sequence[PageRead] | None = None,
 ) -> list[ComicChapter]:
     """The chapters of the book whose pages are ``paths``, in reading order:
     read off the pages by the vision ``models``, settled by the searching
     ``searchers`` where they can (:func:`research_comic_chapters`), else the
     read step's own (:func:`pick_starts`). Empty when there is no vision
-    model, a page went unanswered, or fewer than two chapters are found."""
+    model, a page went unanswered, or fewer than two chapters are found.
+    ``reads`` are the pages as already read (:mod:`aicomicscan`): no vision
+    model is asked then."""
     count = len(paths)
     if count < 2:
         return []
-    if models is None:
+    if reads is not None:
+        models = ()
+    elif models is None:
         if not enabled():
             _detail("    Chapters not looked for: the %s setting is off"
                     % SWITCH_VARIABLE)
@@ -548,10 +599,11 @@ def find_comic_chapters(
     # Every page is looked at, so a 300-page omnibus is three items' worth of
     # reading; the research has RESEARCH_ITEMS of its own, so a long read
     # cannot leave it none.
-    reading = llmroster.item_seconds() * -(-count // PAGES_PER_ITEM)
-    with llmclient.time_limit(reading):
-        reads = read_comic_pages(paths, book_name=book_name, models=models,
-                                 meter_file=meter_file, prepare=prepare)
+    if reads is None:
+        reading = llmroster.item_seconds() * -(-count // PAGES_PER_ITEM)
+        with llmclient.time_limit(reading):
+            reads = read_comic_pages(paths, book_name=book_name, models=models,
+                                     meter_file=meter_file, prepare=prepare)
     if reads is None:
         return []
     with llmclient.time_limit(llmroster.item_seconds() * RESEARCH_ITEMS):

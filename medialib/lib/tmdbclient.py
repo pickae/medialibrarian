@@ -88,7 +88,10 @@ def _curl(url: str, params) -> str | None:
     with _ANSWERS_LOCK:
         if _ANSWERS is not None and question in _ANSWERS:
             return _ANSWERS[question]
-    _PACER.wait(url)
+    try:
+        _PACER.wait(url)
+    except webqueue.SiteResting:
+        return None
     lines = ["url = " + _config_value(url), "get", "fail", "silent",
              "show-error", "max-time = 30"]
     for key, value in params:
@@ -96,7 +99,8 @@ def _curl(url: str, params) -> str | None:
                      + _config_value("{}={}".format(key, value)))
     proc = subprocess.run(["curl", "--config", "-"],
                           input="\n".join(lines).encode("utf-8"),
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                          capture_output=True)
+    webqueue.heard(url, proc)
     if proc.returncode != 0:
         return None
     answer = proc.stdout.decode("utf-8", "replace")

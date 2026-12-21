@@ -65,8 +65,8 @@ it allows, across every run on the machine, and while one has to rest the next
 is asked. Answers, a model's included, are kept for 30 days in the [data
 directory](../../README.md): a run after a `-p` asks next to nothing and does
 what the preview showed. A catalogue that keeps refusing is left alone for the
-rest of the run, and one that says for how long is left alone by every other run
-too. Google Scholar is not asked: it forbids it.
+rest of the run, and one that asks for fewer requests is left alone by every
+other run too: for as long as it says, and longer each time it asks again. Google Scholar is not asked: it forbids it.
 
 Unmatched PDFs can be resolved on a rerun with `-i <file>`: the run writes
 still-unmatched PDFs to `<file>` as `path<TAB><TAB>reason`, and on the next run

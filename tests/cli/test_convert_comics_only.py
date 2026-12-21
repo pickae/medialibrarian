@@ -14,6 +14,7 @@ from medialib.lib import (
     aicomicads,
     aicomicchapters,
     aicomicpage,
+    aicomicscan,
     comicchapters,
     comicpdf,
     llmroster,
@@ -651,16 +652,46 @@ class TestSharedDiscoveryAndWidenedInputs:
         assert sorted(data) == ["1.avif", "2.avif"]
 
 
+def _not_asked(*_args, **_kwargs):
+    raise AssertionError("the pages were looked at apart")
+
+
 class TestOnlyParallelPhasesAndResumability:
     """Per-book dependency waves, immediate output, and skipped-book log."""
 
-    def test_ads_and_chapters_run_in_parallel_and_remap_chapters(
+    def _scanning(self, monkeypatch, ads, seen):
+        """A stubbed scan that calls the pages at ``ads`` ads, and a chapter
+        search handed what it read; either separate look fails the test."""
+        monkeypatch.setattr(aicomicpage, "resolve_models", lambda: [])
+        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
+        monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 3)
+        monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
+
+        def fake_scan(paths, **_kw):
+            seen.append(len(paths))
+            return aicomicscan.Scan(
+                [i in ads for i in range(len(paths))],
+                [aicomicchapters.PageRead()] * len(paths))
+
+        def fake_find_chapters(paths, *, reads=None, **_kw):
+            assert reads is not None and len(reads) == len(paths)
+            return [
+                comicchapters.ComicChapter(0, "Opening"),
+                comicchapters.ComicChapter(3, "Act 2"),
+            ]
+
+        monkeypatch.setattr(aicomicscan, "scan_pages", fake_scan)
+        monkeypatch.setattr(aicomicads, "are_ads", _not_asked)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
+                            fake_find_chapters)
+
+    def test_ads_and_chapters_share_one_look_and_remap_chapters(
             self, tmp_path, monkeypatch):
         """When ads and chapters are both selected on an unchaptered long
-        book, both inspect the pages in the same wave concurrently, and
-        chapter indices are remapped after ad drops."""
-        import threading
-
+        book, its pages are looked at once for both, and chapter indices are
+        remapped after ad drops."""
         lib = tmp_path / "in"
         out = tmp_path / "out"
         big = b"B" * (12 * 1024)
@@ -669,32 +700,13 @@ class TestOnlyParallelPhasesAndResumability:
         # indices 0 (orig 1) and 2 (orig 4).
         _make_cbz(lib / "Long.cbz",
                   {"%02d.avif" % i: big + bytes([i]) for i in range(6)})
-
-        barrier = threading.Barrier(2, timeout=5)
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
-        monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
-        monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 3)
-        monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
-        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
-
-        def fake_are_ads(paths, **_kw):
-            barrier.wait()
-            return [i in (0, 3) for i in range(len(paths))]
-
-        def fake_find_chapters(paths, **_kw):
-            barrier.wait()
-            return [
-                comicchapters.ComicChapter(0, "Opening"),
-                comicchapters.ComicChapter(3, "Act 2"),
-            ]
-
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
-        monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
-                            fake_find_chapters)
+        seen: list[int] = []
+        self._scanning(monkeypatch, (0, 3), seen)
 
         rc = cc.main(["-O", "ads,chapters", "-A", str(lib), str(out)],
                      program="convert-comics")
         assert rc == 0
+        assert seen == [6]
         data, _, _ = _read_cbz(out / "Long.cbz")
         assert sorted(k for k in data if k.endswith(".avif")) == [
             "1.avif", "2.avif", "3.avif", "4.avif",
@@ -702,12 +714,9 @@ class TestOnlyParallelPhasesAndResumability:
         _meta, bookmarks = comicchapters.read_comic_info(data["ComicInfo.xml"])
         assert bookmarks == {0: "Opening", 2: "Act 2"}
 
-    def test_empty_finishes_before_parallel_ads_and_chapters_wave(
+    def test_empty_finishes_before_the_shared_look(
             self, tmp_path, monkeypatch):
-        """empty runs in wave 1; ads and chapters run concurrently in wave 2
-        on the post-empty pages."""
-        import threading
-
+        """empty runs first; ads and chapters look at the pages it left."""
         lib = tmp_path / "in"
         out = tmp_path / "out"
         big = b"B" * (12 * 1024)
@@ -716,38 +725,51 @@ class TestOnlyParallelPhasesAndResumability:
             "01.avif": big, "02.avif": tiny, "03.avif": big,
             "04.avif": big, "05.avif": big,
         })
-
-        seen_counts: list[int] = []
-        barrier = threading.Barrier(2, timeout=5)
-        monkeypatch.setattr(aicomicpage, "resolve_models", lambda: [])
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
-        monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
-        monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 3)
-        monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
-        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
-
-        def fake_are_ads(paths, **_kw):
-            seen_counts.append(len(paths))
-            barrier.wait()
-            return [False] * len(paths)
-
-        def fake_find_chapters(paths, **_kw):
-            seen_counts.append(len(paths))
-            barrier.wait()
-            return [
-                comicchapters.ComicChapter(0, "One"),
-                comicchapters.ComicChapter(2, "Two"),
-            ]
-
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
-        monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
-                            fake_find_chapters)
+        seen: list[int] = []
+        self._scanning(monkeypatch, (), seen)
 
         rc = cc.main(["-O", "empty,ads,chapters", "-A", str(lib), str(out)],
                      program="convert-comics")
         assert rc == 0
-        # Both ads and chapters saw the 4 surviving pages after empty dropped 1.
-        assert seen_counts == [4, 4]
+        assert seen == [4]
+
+    def test_a_short_book_is_checked_for_ads_alone(
+            self, tmp_path, monkeypatch):
+        """A book too short for chapters has the ad check's own look."""
+        lib = tmp_path / "in"
+        big = b"B" * (12 * 1024)
+        _make_cbz(lib / "Short.cbz", {"1.avif": big, "2.avif": big})
+        seen: list[int] = []
+        self._scanning(monkeypatch, (), seen)
+        checked: list[int] = []
+
+        def fake_are_ads(paths, **_kw):
+            checked.append(len(paths))
+            return [False] * len(paths)
+
+        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        assert cc.main(["-O", "ads,chapters", "-A", str(lib),
+                        str(tmp_path / "out")], program="convert-comics") == 0
+        assert (seen, checked) == ([], [2])
+
+    def test_a_scan_that_fails_leaves_the_book_as_it_was(
+            self, tmp_path, monkeypatch):
+        """No page is dropped and no chapter looked for again."""
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        big = b"B" * (12 * 1024)
+        _make_cbz(lib / "Long.cbz",
+                  {"%d.avif" % i: big for i in range(1, 6)})
+        self._scanning(monkeypatch, (), [])
+
+        def broken(_paths, **_kw):
+            raise RuntimeError("the scan broke")
+
+        monkeypatch.setattr(aicomicscan, "scan_pages", broken)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters", _not_asked)
+        assert cc.main(["-O", "ads,chapters", "-A", str(lib), str(out)],
+                       program="convert-comics") == 0
+        assert not out.exists()
 
     def test_completed_book_written_immediately_even_if_another_fails(
             self, tmp_path, monkeypatch):
@@ -792,11 +814,17 @@ class TestOnlyParallelPhasesAndResumability:
             ads_calls += 1
             return [False] * len(paths)
 
+        def fake_scan(paths, **_kw):
+            return aicomicscan.Scan(
+                fake_are_ads(paths),
+                [aicomicchapters.PageRead()] * len(paths))
+
         def fake_find_chapters(paths, **_kw):
             nonlocal chapter_calls
             chapter_calls += 1
             return []
 
+        monkeypatch.setattr(aicomicscan, "scan_pages", fake_scan)
         monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
         monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
                             fake_find_chapters)

@@ -839,8 +839,8 @@ def _fetch(file: str, language_code: str, imdb: str, provider: Provider,
 
     A provider's login travels in the environment the helper inherits, where
     argv would show it to every account on the machine."""
-    _PACER.wait(provider.site or provider.name)
     try:
+        _PACER.wait(provider.site or provider.name)
         done = subprocess.run(
             ["pipx", "run", helpers.path_of("subliminal_download.py"),
              language_code, imdb, file, provider.name, *thrown],
@@ -862,8 +862,8 @@ def _first_tries(file: str, codes: list, imdb: str,
     and a subliminal start before it asks anything, and the provider is asked
     for every language in the one search. A helper that answers nothing usable
     answers for no language, and each is then tried on its own."""
-    _PACER.wait(provider.site or provider.name)
     try:
+        _PACER.wait(provider.site or provider.name)
         done = subprocess.run(
             ["pipx", "run", helpers.path_of("subliminal_download.py"),
              ",".join(codes), imdb, file, provider.name],

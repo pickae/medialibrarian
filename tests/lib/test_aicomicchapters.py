@@ -46,6 +46,9 @@ class _Vision:
     def serving(self, _log):
         yield self
 
+    def lanes(self):
+        return 1
+
     def sees_images(self):
         return True
 
@@ -275,6 +278,17 @@ class TestFind:
             paths, models=[_Vision()], searchers=[searcher],
             prepare=_as_is) == []
         assert searcher.asked == []
+
+    def test_pages_already_read_are_not_looked_at_again(self, tmp_path):
+        vision = _Vision()
+        reads = [PageRead()] * 24
+        reads[0] = PageRead("book", "One", True)
+        reads[12] = PageRead("book", "Two", True)
+        chapters = acc.find_comic_chapters(
+            _pages(tmp_path, 24, {}), models=[vision], reads=reads,
+            searchers=[_Searcher("", can_search=False)], prepare=_as_is)
+        assert chapters == [ComicChapter(0, "One"), ComicChapter(12, "Two")]
+        assert vision.requests == 0
 
     def test_no_vision_model_is_no_chapters(self, tmp_path):
         assert acc.find_comic_chapters(

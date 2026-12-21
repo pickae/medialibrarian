@@ -34,8 +34,18 @@ What the code does not send itself is still worth knowing about: a language
 model's harness fetching pages for it is told of no queue, and asks when its
 model decides to. The harness's fetches are :func:`record` ed as they are
 reported, so a request the code sends right after one waits out the gap from
-it. A site that answers "come back in a minute" is given its minute in the
-queue too (:func:`rest`), where every run on the machine sees it.
+it.
+
+A site that complains - "429 Too Many Requests", a 503 - is left alone
+(:func:`complained`; a curl's outcome is read by :func:`heard`): for as long
+as it asked, or for :data:`FIRST_REST`, and :data:`REST_GROWTH` times longer
+each time it complains again after that rest, up to :data:`LONGEST_REST`. An
+answer from it (:func:`answered`) starts the count over. The rest is in the
+queue, so every thread, worker and run on the machine keeps to it, and so do
+the pages a language model's session may fetch (:mod:`llmharness`). A request
+to a resting site waits the rest out where that is under :data:`PATIENCE`;
+otherwise :meth:`Pacer.wait` raises :class:`SiteResting`, and its caller goes
+on without that site as it would had it not answered.
 
 Code that knows its requests ahead - a list of feeds, of pages - can order
 them so that no site's turn comes round before its gap has (:func:`interleave`),
@@ -47,7 +57,9 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import sqlite3
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -56,12 +68,34 @@ from typing import NamedTuple, TypeVar
 
 __all__ = ["RETAIN", "DEFAULT_PACE", "FILE_VARIABLE", "TABLE_VARIABLE", "Pace", "Pacer",
            "host_of", "pace_of", "read_table", "table_path", "record",
-           "rest", "interleave", "use", "use_memory", "forget"]
+           "rest", "complained", "answered", "heard", "resting", "SiteResting",
+           "FIRST_REST", "REST_GROWTH", "LONGEST_REST", "PATIENCE",
+           "interleave", "use", "use_memory", "forget"]
 
 # How long a site's last request is remembered: longer than any gap a site is
 # given, so a site leaves the queue only once no request to it can still be
 # waiting on it.
 RETAIN = 600.0
+
+# How long a site that complains without saying for how long is left alone the
+# first time, how many times longer each time after, and the longest that gets.
+# A quota that is spent for the day is so asked once an hour.
+FIRST_REST = 30.0
+REST_GROWTH = 4.0
+LONGEST_REST = 3600.0
+
+# The longest rest a site is believed about, whatever it asks for.
+_LONGEST_ASKED = 86400.0
+
+# How long after a rest a site's next complaint still counts as the same
+# trouble, and is answered with a longer one.
+_REST_MEMORY = 7200.0
+
+# The longest rest a request waits out rather than being given up.
+PATIENCE = 60.0
+
+# The answers that ask for fewer requests.
+_COMPLAINTS = (429, 503)
 
 _FILE_NAME = "webqueue.sqlite"
 
@@ -92,13 +126,46 @@ def host_of(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
+class SiteResting(OSError):
+    """A request was not sent: its site complained of too many, and is left
+    alone for longer than a request waits."""
+
+    def __init__(self, host: str, seconds: float) -> None:
+        super().__init__("%s asked for fewer requests: it is left alone for "
+                         "another %d seconds" % (host, seconds))
+        self.host = host
+        self.seconds = seconds
+
+
 # --- where the queue is kept ----------------------------------------------------
+
+class _Rest(NamedTuple):
+    """A site left alone: how often it has complained in a row, and until
+    when."""
+    times: int
+    until: float
+
+
+def _after_complaint(known: _Rest | None, now: float, asked: float) -> _Rest:
+    """The rest of a site that complained at ``now``, asking for ``asked``
+    seconds (0 where it did not say). One that comes while the site is already
+    resting is of a request sent before, and does not count again."""
+    asked = min(max(asked, 0.0), _LONGEST_ASKED)
+    if known is not None and now < known.until:
+        return known._replace(until=max(known.until, now + asked))
+    if known is None or now > known.until + _REST_MEMORY:
+        return _Rest(1, now + (asked or FIRST_REST))
+    # No further than the longest: the power of a long count overflows.
+    grown = FIRST_REST * REST_GROWTH ** min(known.times, 10)
+    return _Rest(known.times + 1, now + max(asked, min(grown, LONGEST_REST)))
+
 
 class _Memory:
     """The queue in this process alone."""
 
     def __init__(self) -> None:
         self._last: dict[str, float] = {}
+        self._rests: dict[str, _Rest] = {}
         self._lock = threading.Lock()
 
     def reserve(self, host: str, gap: float, now: float) -> float:
@@ -119,6 +186,22 @@ class _Memory:
             self._prune(now)
             return self._last.get(host)
 
+    def complain(self, host: str, asked: float, now: float) -> _Rest:
+        with self._lock:
+            rest = _after_complaint(self._rests.get(host), now, asked)
+            self._rests[host] = rest
+            return rest
+
+    def answer(self, host: str, now: float) -> None:
+        with self._lock:
+            known = self._rests.get(host)
+            if known is not None and now >= known.until:
+                del self._rests[host]
+
+    def rests(self) -> dict[str, _Rest]:
+        with self._lock:
+            return dict(self._rests)
+
     def _prune(self, now: float) -> None:
         for host, last in list(self._last.items()):
             if not now - RETAIN <= last <= now + RETAIN:
@@ -134,6 +217,8 @@ class _File:
         with self._open() as db:
             db.execute("CREATE TABLE IF NOT EXISTS hosts "
                        "(host TEXT PRIMARY KEY, last REAL NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS rests (host TEXT PRIMARY "
+                       "KEY, count INTEGER NOT NULL, until REAL NOT NULL)")
 
     def _open(self) -> _Closing:
         # A connection a call: the threads of a run each make their own, and
@@ -186,6 +271,33 @@ class _File:
             self._prune(db, now)
             return self._read(db, host)
         return self._locked(work)
+
+
+    def complain(self, host: str, asked: float, now: float) -> _Rest:
+        def work(db: sqlite3.Connection) -> _Rest:
+            db.execute("DELETE FROM rests WHERE until < ?",
+                       (now - _REST_MEMORY,))
+            row = db.execute("SELECT count, until FROM rests WHERE host = ?",
+                             (host,)).fetchone()
+            rest = _after_complaint(_Rest(*row) if row else None, now, asked)
+            db.execute("INSERT OR REPLACE INTO rests VALUES (?, ?, ?)",
+                       (host, *rest))
+            return rest
+        return self._locked(work)
+
+    def answer(self, host: str, now: float) -> None:
+        # Read before anything is locked: nearly every answer is from a site
+        # that never complained.
+        if host in self.rests():
+            self._locked(lambda db: db.execute(
+                "DELETE FROM rests WHERE host = ? AND until <= ?",
+                (host, now)))
+
+    def rests(self) -> dict[str, _Rest]:
+        with self._open() as db:
+            return {str(host): _Rest(int(count), float(until))
+                    for host, count, until
+                    in db.execute("SELECT host, count, until FROM rests")}
 
 
 class _Closing:
@@ -267,6 +379,7 @@ def forget() -> None:
     with _STORE_LOCK:
         if isinstance(_STORE, _Memory):
             _STORE._last.clear()
+            _STORE._rests.clear()
 
 
 # --- asking ---------------------------------------------------------------------
@@ -287,6 +400,60 @@ def rest(url: str, seconds: float) -> None:
     the machine asks it sooner. :data:`RETAIN` is the longest it is held."""
     now = time.time()
     record(url, now + min(max(seconds, 0.0), RETAIN - 1))
+
+
+def complained(url: str, asked: float = 0.0, *, why: str = "",
+               at: float | None = None) -> float:
+    """Leave the site of ``url`` alone, which answered that it is asked too
+    much: for ``asked`` seconds where it said (its Retry-After), else for a
+    rest that grows with each complaint in a row. How long that is, said once
+    a rest; ``why`` is the answer it gave."""
+    host = host_of(url)
+    if not host:
+        return 0.0
+    now = time.time() if at is None else at
+    before = _guarded(lambda store: store.rests()).get(host)
+    rest = _guarded(lambda store: store.complain(host, asked, now))
+    if before is None or rest.times != before.times:
+        from medialib.lib import runlog
+        runlog.log("    %s asks for fewer requests%s: not asked for %s"
+                   % (host, " (%s)" % why if why else "",
+                      "%.0f seconds" % (rest.until - now)))
+    return rest.until - now
+
+
+def answered(url: str, *, at: float | None = None) -> None:
+    """The site of ``url`` answered: its next complaint is a first one. An
+    answer that comes while it rests is to a request sent before, and changes
+    nothing."""
+    host = host_of(url)
+    if host:
+        now = time.time() if at is None else at
+        _guarded(lambda store: store.answer(host, now))
+
+
+# What curl -f says of an answer that is an error.
+_CURL_ERROR = re.compile(rb"returned error: (\d{3})")
+
+
+def heard(url: str, done: subprocess.CompletedProcess) -> None:
+    """What the site of ``url`` answered a finished ``curl -fS`` whose error
+    output was kept: a complaint, an answer, or - no network, a page that is
+    not there - neither."""
+    if done.returncode == 0:
+        answered(url)
+        return
+    found = _CURL_ERROR.search(done.stderr or b"")
+    if found and int(found.group(1)) in _COMPLAINTS:
+        complained(url, why="HTTP %s" % found.group(1).decode("ascii"))
+
+
+def resting(*, at: float | None = None) -> dict[str, float]:
+    """The sites being left alone, and for how many more seconds each."""
+    now = time.time() if at is None else at
+    return {host: rest.until - now for host, rest
+            in _guarded(lambda store: store.rests()).items()
+            if rest.until > now}
 
 
 class Pace(NamedTuple):
@@ -422,29 +589,35 @@ class Pacer:
 
     def wait(self, url: str) -> None:
         """Hold a request to ``url`` back until its site's gap has run out,
-        and count it as sent. A site nobody asked lately is asked at once."""
+        and count it as sent. A site nobody asked lately is asked at once.
+        SiteResting, and nothing counted, for one that complained and is left
+        alone for longer than :data:`PATIENCE`."""
         host = host_of(url)
         if not host:
             return
         now = self.now or time.time
         gap = self._gap(url)
         started = now()
-        slot = _guarded(lambda store: store.reserve(host, gap, started))
+        rest = resting(at=started).get(host, 0.0)
+        if rest > PATIENCE:
+            raise SiteResting(host, rest)
+        slot = _guarded(lambda store: store.reserve(host, gap, started + rest))
         waiting = slot - now()
         if waiting > 0:
             (self.sleep or time.sleep)(waiting)
 
     def ready_in(self, url: str) -> float:
         """How many seconds a request to ``url`` would wait now, at its pace
-        without the jitter; 0 for a site it may ask at once. Nothing is
-        reserved."""
+        without the jitter, or for its site's rest to end; 0 for a site it may
+        ask at once. Nothing is reserved."""
         host = host_of(url)
         if not host:
             return 0.0
         now = (self.now or time.time)()
         last = _guarded(lambda store: store.last(host, now))
         gap = self.pace(url).gap
-        return 0.0 if last is None else max(0.0, last + gap - now)
+        rest = resting(at=now).get(host, 0.0)
+        return rest if last is None else max(rest, last + gap - now)
 
 
 def interleave(items: Iterable[T], url_of: Callable[[T], str]) -> list[T]:

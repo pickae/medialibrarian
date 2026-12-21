@@ -596,8 +596,11 @@ class Site:
             pass
         if self.down:
             return None
-        self.pacer.wait(url)
-        text = self.fetch(url, form)
+        try:
+            self.pacer.wait(url)
+            text = self.fetch(url, form)
+        except webqueue.SiteResting:
+            text = None
         if text is None:
             self.down = True
             self.log("WARNING: dvdcompare did not answer for %s - nothing more "
@@ -624,10 +627,10 @@ def _curl(url: str, form) -> str | None:
         argv += ["--data-urlencode", "%s=%s" % (field, value)]
     try:
         done = subprocess.run(argv + [url], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
+                              capture_output=True)
     except OSError:
         return None
+    webqueue.heard(url, done)
     if done.returncode != 0:
         return None
     try:

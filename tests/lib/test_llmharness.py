@@ -139,6 +139,81 @@ class TestAsking:
         assert agents[llmharness.LOOKUP_AGENT]["permission"] == {
             "*": "deny", "websearch": "allow", "webfetch": "allow"}
 
+    def test_a_step_limit_is_the_models_for_this_session(self, opencode,
+                                                         tmp_path):
+        llmharness.ask(llmharness.Harness.OPENCODE, "router/lab/qwen",
+                       "SYSTEM", "PROMPT", 20, effort="low", step_tokens=5000)
+        config = json.loads((tmp_path / "log.config").read_text())
+        assert config["provider"] == {"router": {"models": {
+            "lab/qwen": {"limit": {"output": 5000}}}}}
+
+    def test_without_one_the_harness_keeps_its_own(self, opencode, tmp_path):
+        _ask()
+        config = json.loads((tmp_path / "log.config").read_text())
+        assert "provider" not in config
+
+    @pytest.mark.parametrize("url,context,expected", [
+        ("http://localhost:8080/v1", "200000", llmharness.STEP_TOKENS),
+        ("http://localhost:8080/v1", "32000", 8000),
+        # A hosted API may refuse a limit above its model's own.
+        ("https://8.8.8.8/v1", "200000", 0),
+    ])
+    def test_only_a_local_model_is_limited(self, url, context, expected):
+        llm = llmclient.from_environment({
+            "llmUrl": url, "llmModel": "qwen", "llmContext": context,
+            "llmHarness": "opencode", "llmHarnessModel": "ninfer/qwen"})
+        assert llm._step_tokens() == expected
+
+    def test_a_site_left_alone_is_closed_to_a_session(self, opencode,
+                                                      tmp_path):
+        webqueue.complained("https://a.example/page", 500)
+        webqueue.complained(llmharness.SEARCH_SITE, 500)
+        _ask()
+        config = json.loads((tmp_path / "log.config").read_text())
+        rules = config["agent"][llmharness.LOOKUP_AGENT]["permission"]
+        assert rules == config["permission"]
+        assert rules["websearch"] == "deny"
+        assert list(rules["webfetch"].items())[0] == ("*", "allow")
+        assert rules["webfetch"]["*://a.example/*"] == "deny"
+        assert rules["webfetch"]["*://www.a.example/*"] == "deny"
+        assert "Closed now: a.example." in opencode.task()
+        assert "The web search is closed now" in opencode.task()
+
+    def test_every_session_is_told_to_leave_a_complaining_site(self, opencode):
+        _ask()
+        assert llmharness.WEB_MANNERS in opencode.task()
+        assert "Closed now" not in opencode.task()
+
+    def test_a_complaint_closes_the_site_to_the_running_session(self,
+                                                                tmp_path):
+        session = llmharness._Session(str(tmp_path), False, "ninfer/qwen", 0)
+
+        def tool(name, given, error=""):
+            state = {"status": "error" if error else "completed",
+                     "input": given, "error": error}
+            session.hear(json.dumps({"type": "tool_use", "part": {
+                "tool": name, "state": state}}).encode())
+            return json.loads((tmp_path / "opencode.json").read_text()
+                              )["permission"]
+
+        page = {"url": "https://www.a.example/x"}
+        assert tool("webfetch", page) == llmharness._WEB_ONLY
+        rules = tool("webfetch", page, "StatusCode: non 2xx status code "
+                                       "(429 GET https://www.a.example/x)")
+        assert rules["webfetch"]["*://a.example/*"] == "deny"
+        assert rules["websearch"] == "allow"
+        rules = tool("websearch", {"query": "x"},
+                     "Web search rate limited (HTTP 429)")
+        assert rules["websearch"] == "deny"
+        rested = webqueue.resting()
+        # A page that is not there is no complaint, nor is the session's own
+        # refusal, which no site was asked for.
+        tool("webfetch", {"url": "https://b.example/"},
+             "StatusCode: non 2xx status code (404 GET https://b.example/)")
+        tool("webfetch", page, "Permission denied: webfetch")
+        assert set(webqueue.resting()) == set(rested) \
+            == {"a.example", llmharness.SEARCH_SITE}
+
     def test_told_of_subagents_it_may_start_only_the_web_only_helper(
             self, opencode, tmp_path):
         # opencode starts a subagent through its task tool, which "*": "deny"

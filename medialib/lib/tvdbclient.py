@@ -71,15 +71,15 @@ def _config_value(text: str) -> str:
 def _curl(lines: list[str]) -> str | None:
     """One curl call, configured on stdin; the body, or None when it failed.
     Every call is to :data:`BASE`'s host, and waits its turn there."""
-    _PACER.wait(BASE)
     lines = lines + ["fail", "silent", "show-error", "max-time = 30"]
     try:
+        _PACER.wait(BASE)
         proc = subprocess.run(["curl", "--config", "-"],
                               input="\n".join(lines).encode("utf-8"),
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
+                              capture_output=True)
     except OSError:
         return None
+    webqueue.heard(BASE, proc)
     if proc.returncode != 0:
         return None
     return proc.stdout.decode("utf-8", "replace")
