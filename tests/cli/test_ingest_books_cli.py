@@ -341,7 +341,9 @@ class TestQuiet:
         shelf.with_tool("ebook-convert",
                         r'[[ "$1" == *broken* ]] && exit 1; cat "$1" > "$2"')
         log = shelf.ingest("-q", expect=1)
-        assert re.fullmatch(r"\[\d/2\] FAILED \(convert\): broken\.mobi\n",
+        assert re.fullmatch(r"\[\d/2\] FAILED \(convert\): broken\.mobi\n"
+                            r"1 item\(s\) were not finished:\n"
+                            r"  broken\.mobi \(failed\)\n",
                             self._own(log)), log
 
 
