@@ -77,6 +77,7 @@ from medialib.cli.convert_images import (
     threads_per_conversion,
     trim_verdict,
 )
+from medialib.launch import launch
 from medialib.lib import (
     adequacy,
     aicomicads,
@@ -2328,22 +2329,17 @@ def split_packaged(state: Run,
 def main(argv: list, program: str = "convert-comics",
          script_dir: str = "") -> int:
     declaration = spec(program)
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
     try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-        # The -k parts this run is told to keep, settled with the rest of the
-        # command line: a part the run will not keep is refused with the page,
-        # like a bad option. A bare -k keeps them all; without the flag the
-        # run takes its normal measures and keeps none.
+        # A part the run will not keep is refused with the page, like a bad
+        # option. A bare -k keeps them all; without the flag none is kept.
         keep_parts = (keepparts.parse(result.values["keepParts"],
                                       ("pages", "input"))
                       if "k" in result.given else frozenset())
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
     except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
+        clioptions.refuse_usage(declaration, error.message)
         return 1
 
     script_dir = script_dir or commands.script_dir()
@@ -2818,15 +2814,7 @@ def _settle_fdupes() -> bool:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

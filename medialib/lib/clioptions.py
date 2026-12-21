@@ -766,6 +766,31 @@ def parse(
     return result
 
 
+def read_command_line(
+    spec: Spec,
+    argv: list[str],
+    minimum: int = 0,
+    maximum: int | None = None,
+    on_opt: Callable[[str, str], None] | None = None,
+) -> tuple[Result | None, int]:
+    """The command line parsed and its shared options settled, or None and the
+    status to exit with - the help page, a refusal or, with fewer or more than
+    ``minimum`` to ``maximum`` positionals, the usage page already printed."""
+    try:
+        result = parse(spec, argv, on_opt)
+        settle_verbosity(result)
+    except HelpRequested:
+        sys.stdout.write(help_text(spec))
+        return None, 0
+    except UsageError as error:
+        refuse_usage(spec, error.message)
+        return None, 1
+    if args_out_of_range(len(result.positionals), minimum, maximum):
+        sys.stdout.write(no_args_text(spec))
+        return None, 1
+    return result, 0
+
+
 def _variable_for(spec: Spec, letter: str) -> str | None:
     """The variable a letter assigns to: the first of its pairs, the same
     rule the assignment below follows."""

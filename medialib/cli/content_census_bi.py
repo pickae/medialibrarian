@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     censusviewer,
     clioptions,
@@ -26,7 +26,6 @@ from medialib.lib import (
     ramscratch,
     runlog,
     safety,
-    settings,
     tooldeps,
 )
 from medialib.lib.runlog import log
@@ -444,20 +443,9 @@ def _human_size(path: str) -> str:
 
 def main(argv: list, program: str = "content-census-bi") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
-
-    if clioptions.args_out_of_range(len(result.positionals), 1, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, 1)
+    if result is None:
+        return status
 
     if tooldeps.require_tools(
             program, tooldeps.command_tools("content-census-bi")):
@@ -548,14 +536,7 @@ def main(argv: list, program: str = "content-census-bi") -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name))
+    return launch(main, __spec__.name, argv, script_dir=False)
 
 
 if __name__ == "__main__":

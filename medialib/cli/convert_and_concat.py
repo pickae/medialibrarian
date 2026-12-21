@@ -28,6 +28,7 @@ import shutil
 import sys
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     archives,
     clioptions,
@@ -39,7 +40,6 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
-    settings,
     tooldeps,
     xheaac,
 )
@@ -335,20 +335,9 @@ def _copy_cue_files(source: str, destination: str) -> None:
 def main(argv: list, program: str = "convert-and-concat",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
-
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, 2)
+    if result is None:
+        return status
 
     # The load other processes put on the machine, read before this run's own
     # phases add to it - the unpacking can keep every core busy - and handed
@@ -777,15 +766,7 @@ def _failed_concatenations(failed: list, total: int) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":
