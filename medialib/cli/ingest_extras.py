@@ -115,11 +115,8 @@ class AskedRecord:
         if not self.path:
             return
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            with open(self.path + ".part", "w", encoding="utf-8") as handle:
-                handle.write("".join("%s\t%s\n" % item
-                                     for item in sorted(self.keys.items())))
-            os.replace(self.path + ".part", self.path)
+            safety.write_text(self.path, "".join(
+                "%s\t%s\n" % item for item in sorted(self.keys.items())))
         except OSError as error:
             log("WARNING: the record of the extras asked about could not be "
                 "written (%s): the next run asks again" % error)

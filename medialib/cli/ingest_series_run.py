@@ -659,7 +659,10 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
         if os.path.lexists(old):
             return '"%s" is already there' % os.path.basename(old)
         for piece, target in targets:
-            shutil.move(piece, target)
+            failure = safety.put_in_place(piece, target)
+            if failure:
+                return "%s could not be written: %s" % (
+                    os.path.basename(target), failure)
         os.rename(path, old)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

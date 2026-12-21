@@ -428,16 +428,11 @@ class Run:
                 percent = ("%s%%" % percent) if percent else "..."
             text += "  [%s] %s" % (number, percent)
 
-        # Written through a temporary and renamed, so a reader never catches the
-        # cache half written - and two workers rebuilding it at once cannot
-        # interleave.
-        staged = "%s.%d" % (cache, os.getpid())
+        # Whole: two workers may rebuild it at once, and a third read it.
         try:
-            with open(staged, "w") as handle:
-                handle.write(text)
-            os.replace(staged, cache)
+            safety.write_text(cache, text)
         except OSError:
-            safety.remove_quietly(staged)
+            pass
         return text
 
     def reading_status_text(self) -> str:

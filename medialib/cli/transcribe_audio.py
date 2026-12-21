@@ -691,15 +691,15 @@ def _has_content(path: str) -> bool:
 
 
 def _move_whole(source: str, target: str) -> None:
-    """``source`` moved in under another name and renamed in place, so that
-    ``target`` appears whole: a chapter run reading the folder as it fills
+    """``source`` moved in whole: a chapter run reading the folder as it fills
     never sees half of one."""
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-    staged = target + ".part"
-    # Before the move, which would copy into a name it cannot have.
-    open(staged, "w").close()
-    shutil.move(source, staged)
-    os.replace(staged, target)
+    # A name the disk cannot take is told apart from a failed move.
+    with contextlib.suppress(FileNotFoundError):
+        os.lstat(target)
+    failure = safety.put_in_place(source, target)
+    if failure:
+        raise OSError("%s could not be written: %s" % (target, failure))
 
 
 def _discard(ready: tuple) -> None:

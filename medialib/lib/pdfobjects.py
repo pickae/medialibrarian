@@ -26,7 +26,7 @@ import tempfile
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
-from medialib.lib import toolcapture
+from medialib.lib import safety, toolcapture
 
 __all__ = ["Document", "Page", "PdfError", "file_of", "text"]
 
@@ -265,7 +265,10 @@ class Document:
                 if ran.returncode not in (0, 3):
                     return False
             if os.path.isfile(done):
-                shutil.move(done, dest)
+                failure = safety.put_in_place(done, dest)
+                if failure:
+                    raise OSError("%s could not be written: %s"
+                                  % (dest, failure))
         return True
 
     def turn(self, number: int, degrees: int) -> None:

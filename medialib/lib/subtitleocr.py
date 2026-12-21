@@ -64,6 +64,7 @@ from medialib.lib import (
     modelmeter,
     ocrengines,
     pendingedits,
+    safety,
     subtitletracks,
     toolcapture,
     tooldeps,
@@ -500,7 +501,11 @@ def recognise(image: str, row, srt: str,
             except gpu.TurnAborted:
                 return ""
             if written and subtitletracks.cue_texts(written):
-                shutil.move(written, srt)
+                failure = safety.put_in_place(written, srt)
+                if failure:
+                    log("  WARNING: the read subtitle could not be written: "
+                        + failure)
+                    return ""
                 return ocrengines.said(engine, device)
             log("  %s OCR read nothing of the %s subtitle, trying the next "
                 "engine" % (ocrengines.said(engine, device), row.sub_word))
