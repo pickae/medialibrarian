@@ -503,6 +503,17 @@ class TestTheRemuxAsksForTheFilmsLanguages:
         assert state.film_languages("/f/F (2001)/F (2001).mkv") == answer
         assert asked == ["{tmdb-9}"]
 
+    def test_no_answer_is_said_and_is_not_a_film_with_no_languages(
+            self, monkeypatch, capfd):
+        state, _asked, _answer = self._state(monkeypatch, lambda movie: "")
+
+        def down(_tag):
+            raise run_module.webqueue.NoAnswer("TMDb did not answer")
+        monkeypatch.setattr(run_module.tmdbidentify, "film_languages", down)
+        found = state.film_languages("/f/F {tmdb-9}/F {tmdb-9}.mkv")
+        assert found.unanswered
+        assert "keeping every track" in "".join(capfd.readouterr())
+
     def test_not_at_all_for_a_film_nothing_names(self, monkeypatch):
         state, asked, _answer = self._state(monkeypatch, lambda movie: "")
         assert state.film_languages("/f/F/F.mkv") \

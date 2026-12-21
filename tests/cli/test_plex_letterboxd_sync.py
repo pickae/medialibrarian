@@ -6,7 +6,7 @@ import csv
 import pytest
 
 from medialib.cli import plex_letterboxd_sync as sync
-from medialib.lib import jellyfinserver, letterboxd
+from medialib.lib import jellyfinserver, letterboxd, webqueue
 from medialib.lib.filmmatch import Film
 from medialib.lib.letterboxd import Row
 from medialib.lib.plexserver import Library, Movie, Wanted
@@ -258,6 +258,15 @@ def test_tmdb_names_only_what_titles_do_not_settle(monkeypatch):
     assert unnamed == ["Asked Before (1990)", "Not in Plex (1990)"]
     # With the id, the film Plex holds under another title is found.
     assert sorted(m.key for m, _f in sync.plan(plex, films, []).mark) == ["1", "2"]
+
+
+def test_a_film_tmdb_did_not_answer_about_is_asked_again(monkeypatch):
+    monkeypatch.setenv("tmdbApiKey", "k")
+
+    def identify(_title, _year):
+        raise webqueue.NoAnswer("TMDb did not answer")
+    films = [Film("Not in Plex", "1990")]
+    assert sync.name_films(films, [], [], identify) == (films, [])
 
 
 def test_no_key_no_lookups(monkeypatch):
