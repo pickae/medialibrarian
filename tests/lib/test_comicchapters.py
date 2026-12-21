@@ -314,20 +314,32 @@ def test_a_chaptered_book_keeps_its_chapters_through_a_second_unpacking(
 
 
 class TestConvertComicsWritesChapters:
-    def _run(self, tmp_path=None):
-        return cc.Run(counters=_Counters(), chapter_meter="", contents_meter="",
-                      in_path=str(tmp_path or "."))
+    @pytest.fixture(autouse=True)
+    def _model(self, monkeypatch):
+        monkeypatch.setattr(cc.aicomicchapters, "enabled", lambda: True)
+        monkeypatch.setattr(cc.aicomicads, "resolve_models", lambda: [])
+
+    def _chapters(self, book, name, **settings):
+        result = cc.apply_book_phases(str(book), name, ("chapters",),
+                                      **settings)
+        return result.chapter_outcome, result.chapter_count
+
+    def _never_asked(self, monkeypatch):
+        monkeypatch.setattr(cc.aicomicchapters, "find_comic_chapters",
+                            lambda *_a, **_k: pytest.fail("asked"))
 
     def test_its_own_chapters_are_kept_without_asking(self, tmp_path,
                                                       monkeypatch):
+        monkeypatch.setenv("comicChapterMinPages", "1")
         book = _book(tmp_path, 6)
-        monkeypatch.setattr(cc.aicomicchapters, "find_comic_chapters",
-                            lambda *_a, **_k: pytest.fail("asked"))
-        run = self._run(tmp_path)
-        run._write_chapters(str(book), "Issue.cbz",
-                            kept=[ComicChapter(0, "A"), ComicChapter(2, "B")])
-        assert run.counters.bumped == ["booksChaptersKept"]
-        assert "02 B/003.avif" in _tree(book)
+        self._never_asked(monkeypatch)
+        monkeypatch.setattr(
+            cc, "_input_chapters",
+            lambda *_a: [ComicChapter(0, "A"), ComicChapter(2, "B")])
+        assert self._chapters(book, "Issue.cbz",
+                              source={"metadata": {}},
+                              finalize=True) == ("kept", 2)
+        assert "02 B/3.avif" in _tree(book)
 
     def test_the_research_is_given_the_account(self, tmp_path, monkeypatch):
         monkeypatch.setenv("comicChapterMinPages", "5")
@@ -339,9 +351,10 @@ class TestConvertComicsWritesChapters:
             return []
 
         monkeypatch.setattr(cc.aicomicchapters, "find_comic_chapters", found)
-        self._run(tmp_path)._write_chapters(
-            str(book), "Omnibus.cbr", source={"metadata": {"Series": "Ember"}},
-            partial_path="Harbour/Omnibus.cbr", out_rel="Harbour/Omnibus.cbz")
+        self._chapters(book, "Omnibus.cbr",
+                       source={"metadata": {"Series": "Ember"}},
+                       source_path="Harbour/Omnibus.cbr",
+                       out_name="Omnibus.cbz")
         assert "Its name: Omnibus.cbr" in told[0]
         assert "- Series: Ember" in told[0]
         assert "It is written out as: Omnibus.cbz" in told[0]
@@ -356,24 +369,18 @@ class TestConvertComicsWritesChapters:
             return [ComicChapter(0, "A"), ComicChapter(3, "B")]
 
         monkeypatch.setattr(cc.aicomicchapters, "find_comic_chapters", found)
-        run = self._run()
-        run._write_chapters(str(book), "Omnibus.cbz")
+        assert self._chapters(book, "Omnibus.cbz") == ("written", 2)
         assert asked == [(6, "Omnibus.cbz")]
-        assert run.counters.bumped == ["booksChaptered"]
-        assert "01 A/001.avif" in _tree(book)
+        assert "01 A/1.avif" in _tree(book)
 
     def test_a_book_at_the_cutoff_is_not_looked_through(self, tmp_path,
                                                         monkeypatch):
         monkeypatch.setenv("comicChapterMinPages", "6")
-        book = _book(tmp_path, 6)
-        monkeypatch.setattr(cc.aicomicchapters, "find_comic_chapters",
-                            lambda *_a, **_k: pytest.fail("asked"))
-        self._run()._write_chapters(str(book), "Issue.cbz")
+        self._never_asked(monkeypatch)
+        self._chapters(_book(tmp_path, 6), "Issue.cbz")
 
     def test_style_off_asks_nothing(self, tmp_path, monkeypatch):
         monkeypatch.setenv("comicChapterMinPages", "1")
         monkeypatch.setenv(comicchapters.STYLE_VARIABLE, "off")
-        book = _book(tmp_path, 6)
-        monkeypatch.setattr(cc.aicomicchapters, "find_comic_chapters",
-                            lambda *_a, **_k: pytest.fail("asked"))
-        self._run()._write_chapters(str(book), "Omnibus.cbz")
+        self._never_asked(monkeypatch)
+        assert self._chapters(_book(tmp_path, 6), "Omnibus.cbz") == ("off", 0)

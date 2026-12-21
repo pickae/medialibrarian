@@ -1697,10 +1697,6 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
         list_pattern=phasemodes.SUBTITLES_LIST, log=log)
 
 
-def _subtitle_totals(totals: dict) -> str:
-    return ingest_only.subtitle_totals(totals)
-
-
 def _layout_only(program: str, script_dir: str, roots: list,
                  fragments_file: str) -> int:
     """The layout phase on its own for films."""
@@ -2128,20 +2124,6 @@ def _report_unsure_commentaries(lines: list) -> None:
         "said so. Listen, and flag the track by hand if it is one.\n")
     for line in lines:
         sys.stderr.write("  " + line + "\n")
-
-
-def _write_unfixed_movies(script_dir: str, movies: list) -> None:
-    """The movies a -a run left untranscribed because their name carried no dot
-    before its extension, one absolute path per line. An empty run writes
-    nothing, so a run with nothing to report leaves no file behind."""
-    if not movies:
-        return
-    path = commands.logs_file(script_dir, phasemodes.UNFIXED_MOVIES_LIST)
-    with open(path, "w", encoding="utf-8") as handle:
-        for movie in movies:
-            handle.write(movie + "\n")
-    log("Movie(s) left untranscribed - no dot before the extension in the "
-        "name, written to %s" % path)
 
 
 def _commentary_only(program: str, script_dir: str, roots: list,

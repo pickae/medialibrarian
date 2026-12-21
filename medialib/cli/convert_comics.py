@@ -942,39 +942,6 @@ class Run:
             self.counters.bump("booksChaptered")
             runlog.detail("%s: %d chapter(s) written" % (file_name, count))
 
-    def _write_chapters(self, book_dir: str, file_name: str, *,
-                        kept: list | None = None, source: dict | None = None,
-                        partial_path: str = "", out_rel: str = "") -> None:
-        """A long book's chapters, read off its pages by a vision model and
-        researched by one that can search (aicomicchapters), and written
-        into its folder of numbered pages as comicChapterStyle says
-        (comicchapters) - for a book over comicChapterMinPages pages,
-        under -A. Nothing found, or anything going wrong, leaves the folder
-        as it was: the book is packaged without chapters.
-
-        A book that arrived with chapters of its own (<kept>, from
-        _input_chapters) is given those instead, with or without -A and
-        however long it is: nothing is asked, and converting a chaptered
-        book again does not lose them."""
-        outcome, count = apply_chapters(
-            book_dir, file_name,
-            kept=kept, source=source,
-            source_path=os.path.join(self.in_path, partial_path or file_name),
-            out_name=os.path.basename(out_rel),
-            chapter_meter=self.chapter_meter,
-            contents_meter=self.contents_meter,
-            turn=self._model_turn,
-            on_search=lambda n: self.counters.note(
-                "Looking for chapters (%d pages): %s" % (n, file_name)),
-        )
-        if outcome == "kept":
-            self.counters.bump("booksChaptersKept")
-            runlog.detail("%s: its own %d chapter(s) kept"
-                          % (file_name, count))
-        elif outcome == "written":
-            self.counters.bump("booksChaptered")
-            runlog.detail("%s: %d chapter(s) written" % (file_name, count))
-
     def _review_crops(self, book_temp: str, file_name: str) -> str:
         """The crop review of one book's pages (aicomiccrop), before they are
         encoded: the file of the crops it changed, for convert-images
@@ -1309,79 +1276,6 @@ def _ads_time_limit(page_count: int) -> float:
     return llmroster.item_seconds() * items
 
 
-def drop_ad_pages(book_dir: str, file_name: str, *,
-                  chapters=(),
-                  meter_file: str = "",
-                  check_ads=None,
-                  turn=None,
-                  extensions: tuple[str, ...] = ("avif",)) -> int:
-    """Drop advertisement pages in ``book_dir`` judged by the ``comic-ads``
-    vision model, returning the number of pages dropped.
-
-    Pages are inspected in natural reading order (:func:`page_key`) so the
-    model receives accurate 1-based page ranges and chapter-overlap context.
-    Without AI (``comicAdsLlm=off`` or no vision model configured), nothing is
-    dropped and no image is touched. If every page in the book were flagged as
-    an ad, none are removed so a model failure cannot empty a book.
-    """
-    models: list[llmclient.Llm] = []
-    if check_ads is None:
-        models = aicomicads.resolve_models()
-        if not models:
-            return 0
-
-    wanted = tuple("." + ext.lower() for ext in extensions)
-    pages = sorted(
-        (
-            os.path.join(parent, name)
-            for parent, _dirs, names in os.walk(book_dir)
-            for name in names
-            if name.lower().endswith(wanted)
-        ),
-        key=page_key,
-    )
-    if not pages:
-        return 0
-
-    names = [os.path.basename(path) for path in pages]
-    verdicts: list[bool] = [False] * len(pages)
-    turn_ctx = (
-        turn(len(pages)) if turn is not None else contextlib.nullcontext()
-    )
-    if check_ads is not None:
-        with turn_ctx, llmclient.guarded("the ad check of %s" % file_name, log):
-            verdicts = list(check_ads(
-                pages, book_name=file_name, page_names=names,
-                chapters=chapters, meter_file=meter_file))
-    else:
-        with turn_ctx, llmclient.guarded("the ad check of %s" % file_name, log):
-            verdicts = aicomicads.are_ads(
-                pages, book_name=file_name, page_names=names,
-                chapters=chapters, models=models, meter_file=meter_file)
-
-    to_drop = [
-        (path, name)
-        for path, name, is_ad in zip(pages, names, verdicts, strict=True)
-        if is_ad
-    ]
-    if not to_drop:
-        return 0
-    if len(to_drop) >= len(pages):
-        log("%s: every page looked like an ad; keeping all %d page(s)"
-            % (file_name, len(pages)))
-        return 0
-
-    dropped = 0
-    for path, name in to_drop:
-        try:
-            os.remove(path)
-        except OSError:
-            continue
-        dropped += 1
-        runlog.detail("%s: %s - dropped ad page" % (file_name, name))
-    return dropped
-
-
 def report_empty_page_model(meter_file: str) -> None:
     """What the vision model was asked about small pages over the run, said
     only when at least one request was made."""
@@ -1448,48 +1342,6 @@ def _number_pages(book_dir: str) -> None:
         book_dir,
         [entry.path for entry in os.scandir(book_dir) if entry.is_file()],
         announce=False, key=page_key)
-
-
-def apply_chapters(
-    book_dir: str, file_name: str, *,
-    kept: list | None = None, source: dict | None = None,
-    source_path: str = "", out_name: str = "",
-    chapter_meter: str = "", contents_meter: str = "",
-    turn=None, on_search=None,
-) -> tuple[str, int]:
-    """Write a book's chapters into <book_dir> (shared by full runs and ``-O``).
-
-    Returns ``(outcome, count)`` where ``outcome`` is ``"off"``, ``"kept"``,
-    ``"short"``, ``"written"``, or ``"none"``.
-    """
-    ways = comicchapters.styles()
-    if not ways:
-        return "off", 0
-    if kept:
-        if comicchapters.write_comic_chapters(book_dir, kept, ways):
-            return "kept", len(kept)
-        return "none", 0
-    pages = sorted(entry.path for entry in os.scandir(book_dir)
-                   if entry.is_file())
-    if not aicomicchapters.wanted(len(pages)):
-        return "short", 0
-    if on_search is not None:
-        on_search(len(pages))
-    chapters: list = []
-    # Each of its two steps keeps to a time limit of its own.
-    with (turn() if turn is not None else contextlib.nullcontext()), \
-            llmclient.guarded("the chapter search of %s" % file_name, log):
-        account = aicomicchapters.account(
-            source_path or file_name, out_name or file_name,
-            (source or {}).get("metadata") or {})
-        chapters = aicomicchapters.find_comic_chapters(
-            pages, book_name=file_name, account=account,
-            meter_file=chapter_meter,
-            contents_meter_file=contents_meter)
-    if chapters and comicchapters.write_comic_chapters(
-            book_dir, chapters, ways):
-        return "written", len(chapters)
-    return "none", 0
 
 
 def remap_chapters_after_drops(

@@ -71,7 +71,6 @@ __all__ = [
     "batch_prompt",
     "parse_verdict",
     "should_drop",
-    "classify_image",
     "classify_images",
     "junk_images",
 ]
@@ -281,32 +280,6 @@ def _for_looking(path: str, dest: str) -> str:
         path, dest, geometry=LOOK_GEOMETRY, fallback_to_source=True,
         runner=subprocess.run,
     )
-
-
-def classify_image(path: str, relative_path: str, bound: llmclient.Llm, *,
-                   book_name: str = "", title: str = "", author: str = "",
-                   matched_substring: bool = False,
-                   tally: modelmeter.Tally | None = None,
-                   spans: modelmeter.Spans | None = None,
-                   prepare: Prepare | None = None,
-                   scratch_dir: str = "") -> Verdict | None:
-    """Ask ``bound`` whether one e-book image at ``path`` is book content or
-    advertising. Logs every decision and returns ``None`` on any error or
-    unreadable verdict (which keeps the image)."""
-    prepare = prepare or _for_looking
-    temp_ctx = (contextlib.nullcontext(scratch_dir) if scratch_dir
-                else tempfile.TemporaryDirectory(prefix="aibookimg."))
-    with temp_ctx as work:
-        dest = os.path.join(work, "look.jpg")
-        picture = prepare(path, dest)
-        try:
-            return _ask_alone(picture, relative_path, matched_substring,
-                              _size(path), bound, book_name=book_name,
-                              title=title, author=author, tally=tally,
-                              spans=spans)
-        finally:
-            if picture != path:
-                safety.remove_quietly(picture)
 
 
 def classify_images(images: Sequence[tuple[str, str, bool]],
