@@ -25,10 +25,12 @@ def _cues() -> list[aichapters.Cue]:
 
 
 class _FakeBound:
-    def __init__(self, replies: list[str], *, fail: bool = False):
+    def __init__(self, replies: list[str], *, fail: bool = False,
+                 context_tokens: int = 128000):
         self.replies = list(replies)
         self.fail = fail
         self.calls: list[tuple[str, str]] = []
+        self.context_tokens = context_tokens
 
     def ask(self, system: str, user: str, tally=None) -> str:
         self.calls.append((system, user))
@@ -44,7 +46,8 @@ class _FakeLlm:
                  context_tokens: int = 32768, fail: bool = False):
         self.name = name
         self.context_tokens = context_tokens
-        self.bound = _FakeBound(replies, fail=fail)
+        self.bound = _FakeBound(replies, fail=fail,
+                                context_tokens=context_tokens)
 
     def serving(self, _detail=None):
         bound = self.bound
@@ -507,3 +510,15 @@ def test_ytdlp_library_queue_checks_ads_only_for_eligible_profile(monkeypatch, t
     queue._convert("Music")
 
     assert seen == [("ep1.opus", "rssAudio")]
+
+
+def test_the_transcript_is_divided_for_the_model_the_server_holds(monkeypatch):
+    """The roster says one window, the server may hold a model with another."""
+    monkeypatch.setenv(aipodcastads.SWITCH_VARIABLE, "on")
+    cues = [aichapters.Cue(n * 1000, n * 1000 + 900, "spoken words " * 20)
+            for n in range(200)]
+    model = _FakeLlm([], context_tokens=128000)
+    model.bound.context_tokens = 6000
+    aipodcastads.detect_ads(cues, 200_000, models=[model],
+                            log=lambda _line: None)
+    assert len(model.bound.calls) > 1

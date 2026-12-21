@@ -67,6 +67,13 @@ class _QueueFullError(_UnavailableError):
     (:meth:`Llm.ask`'s ``queue_waits``)."""
 
 
+# The errors that say the model cannot be asked now, whatever it is asked: a
+# step that shared one request out among its items does not ask item by item
+# after one of these.
+NOT_NOW = (_UnavailableError, NoServerError, RunInterruptedError,
+           OutOfTimeError)
+
+
 @contextlib.contextmanager
 def time_limit(seconds: float) -> Iterator[None]:
     """Every request asked inside the block - waiting for a slot, waiting
@@ -74,11 +81,19 @@ def time_limit(seconds: float) -> Iterator[None]:
     ``seconds`` of the block starting: what is left of it is each request's
     timeout, and once it is spent a request is not sent (OutOfTimeError).
     0 or less is no limit. Inside another limit, the earlier one stands.
-    For the thread it is set on: a thread started inside the block asks
-    without one."""
+    For the thread it is set on, and the threads
+    :func:`medialib.lib.llmclient.at_once` starts inside the block."""
+    until = time.monotonic() + seconds if seconds > 0 else None
+    with _limited_to(until):
+        yield
+
+
+@contextlib.contextmanager
+def _limited_to(until: float | None) -> Iterator[None]:
+    """This thread's requests done by ``until`` (a :func:`_deadline` reading),
+    or by the limit it is already under where that is earlier."""
     before = _deadline()
-    if seconds > 0:
-        until = time.monotonic() + seconds
+    if until is not None:
         _limit.until = until if before is None else min(before, until)
     try:
         yield
