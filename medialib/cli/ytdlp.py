@@ -1260,9 +1260,7 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
                 "podcastManifests")
             status_dir, ok_two = ramscratch.ram_scratch_dir("podcastStatus")
             if ok_one != 0 or ok_two != 0 or not manifest_dir or not status_dir:
-                sys.stderr.write("\nError: no scratch directory could be made "
-                                 "for this run.\nNothing was changed.\n")
-                return 1
+                return safety.no_scratch()
             ramscratch.add_exit_cleanup([manifest_dir, status_dir])
             counter_file = os.path.join(status_dir, "episodeCounter")
             native_manifest_dir = _native_path(manifest_dir, platform)

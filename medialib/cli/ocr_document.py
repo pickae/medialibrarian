@@ -257,10 +257,10 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             if not tooldeps.require_tools(
                     "recreating documents in LaTeX (-l)",
                     ["|".join(latexbuild.ENGINES)]):
-                sys.stderr.write(
-                    "\nError: no TeX here has all that -%s takes: %s\n"
-                    "See docs/requirements.md for what to install.\n"
-                    % ("t" if tikz else "l", why))
+                safety.refuse(
+                    "no TeX here has all that -%s takes: %s\n"
+                    "See docs/requirements.md for what to install."
+                    % ("t" if tikz else "l", why), kind="tool-missing")
             return 1
         llm = llmroster.require(program, llmroster.DOCUMENT_LATEX)
         if llm is None:

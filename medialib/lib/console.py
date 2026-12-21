@@ -220,6 +220,7 @@ class Console:
         left out under -q unless ``always``."""
         if always:
             self.emit(text)
+            runlog.keep(text, runlog.QUIET)
             return
         if runlog.verbosity() >= runlog.NORMAL:
             self.emit(text)

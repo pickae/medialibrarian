@@ -314,9 +314,7 @@ def _chapter(program: str, script_dir: str, input_dir: str, output_dir: str,
     if untranscribed:
         stage, status = ramscratch.ram_scratch_dir("generateChapters.stage")
         if status != 0 or not stage:
-            sys.stderr.write("\nError: no scratch directory could be made for this "
-                             "run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([stage])
 
         def transcribe() -> None:

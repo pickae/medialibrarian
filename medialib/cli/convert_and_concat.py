@@ -41,6 +41,7 @@ from medialib.lib import (
     safety,
     settings,
     tooldeps,
+    workerpool,
     xheaac,
 )
 from medialib.lib.runlog import log
@@ -279,6 +280,7 @@ class Staging:
                 else os.path.join(self.path, base)
             if archives.extract_archive_as_folder(path, dest) != 0:
                 shortfall("  could not unpack, skipping: " + name)
+                workerpool.item_failed(name)
                 continue
             claimed_by[base] = name
             self.unpacked += 1
@@ -399,9 +401,7 @@ def main(argv: list, program: str = "convert-and-concat",
             temp_path, on_disk, status = ramscratch.ram_scratch_dir_for(
                 str(input_bytes) if input_bytes else "", "convertAndConcat")
             if status != 0 or not temp_path:
-                sys.stderr.write("\nError: no scratch directory could be made "
-                                 "for this run.\nNothing was changed.\n")
-                return 1
+                return safety.no_scratch()
             ramscratch.add_exit_cleanup([temp_path])
             if on_disk:
                 progress("Input too large for RAM scratch, staging on disk: "
@@ -455,7 +455,7 @@ def main(argv: list, program: str = "convert-and-concat",
             shortfall("Finished with books missing. Output in: " + out_path)
             return 1
         progress("Done. Output in: " + out_path)
-        return 0
+        return workerpool.exit_status()
     finally:
         ramscratch.run_exit_cleanup()
 

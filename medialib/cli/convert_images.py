@@ -1465,9 +1465,7 @@ def main(argv: list, program: str = "convert-images") -> int:
         ramscratch.init_ram_base()
         counter_dir, status = ramscratch.ram_scratch_dir("counters")
         if status != 0 or not counter_dir:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([counter_dir])
         if own_safety_log:
             safety.init_safety_log(os.path.join(counter_dir, "safetySkips.log"))

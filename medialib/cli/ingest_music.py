@@ -1779,14 +1779,16 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
     # tracks fall under its long-file split threshold so they are encoded whole.
     log('Creating %s kbps Opus copies in "%s"'
         % (OPUS_COPY_BITRATE, opus_copy_dir))
-    _run_child("convert-audio",
-               ["-cb", OPUS_COPY_BITRATE, "-j", jobs, "-c",
-                ingest_dir, opus_copy_dir], script_dir)
+    copies_failed = _run_child(
+        "convert-audio", ["-cb", OPUS_COPY_BITRATE, "-j", jobs, "-c",
+                          ingest_dir, opus_copy_dir], script_dir)
 
     state.run_end = time.time()
     safety.print_run_footer()
     return workerpool.exit_status(
-        1 if durationcheck.failures() or state.beets_failed else 0)
+        1 if durationcheck.failures() or state.beets_failed or copies_failed
+        or any(state.counters.value(name) for name in (
+            "failed", "videosFailed", "chaptersFailed", "discsFailed")) else 0)
 
 
 def _read_library_folders(state: Run, download_dir: str, ingest_dir: str,

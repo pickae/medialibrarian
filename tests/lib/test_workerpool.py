@@ -360,6 +360,20 @@ class _Recorder:
         return item.upper()
 
 
+class _Failing:
+    """Work that raises on "boom" and calls "short" failed."""
+
+    def __init__(self, directory: str) -> None:
+        self.directory = directory
+
+    def __call__(self, name: str) -> None:
+        if name == "boom":
+            raise ValueError("no such thing")
+        if name == "short":
+            workerpool.item_failed(name)
+        _mark(self.directory, name)
+
+
 def ramscratch_base_seen() -> str:
     from medialib.lib import ramscratch
     return ramscratch.ram_base()
@@ -374,6 +388,25 @@ class TestMap:
         outcome = workerpool.map(["a", "b"], 1, _Recorder(str(tmp_path)))
         assert outcome.results == ["A", "B"]
         assert (tmp_path / "a").read_text().split()[0] == str(os.getpid())
+
+    @pytest.mark.parametrize("jobs", [1, 2])
+    def test_an_item_that_raises_does_not_end_the_queue(self, tmp_path, jobs,
+                                                        capsys):
+        outcome = workerpool.map(["one", "boom", "two"], jobs,
+                                 _Failing(str(tmp_path)))
+        assert (tmp_path / "one").exists() and (tmp_path / "two").exists()
+        assert [name for name, _reason in outcome.failed] == ["boom"]
+        assert workerpool.exit_status() == 1
+        assert "boom" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("jobs", [1, 2])
+    def test_an_item_its_work_calls_failed_ends_the_run_with_1(
+            self, tmp_path, jobs, capsys):
+        workerpool.map(["one", "short", "two"], jobs, _Failing(str(tmp_path)))
+        assert workerpool.failed_workers() == [("short", "failed")]
+        assert workerpool.exit_status() == 1
+        # The work said what went wrong itself: no worker died.
+        assert "a worker" not in capsys.readouterr().err
 
     def test_at_width_one_an_interrupt_stops_the_queue(self, tmp_path,
                                                        monkeypatch):

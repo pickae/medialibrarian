@@ -1013,9 +1013,7 @@ def _settle_and_read(result, program: str, script_dir: str, in_path: str,
         "readLibrary.counters")
     if temp_status != 0 or counter_status != 0 or not temp_path \
             or not counter_dir:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([temp_path, counter_dir])
 
     try:
@@ -1193,7 +1191,7 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
 
     state.run_end = time.time()
     safety.print_run_footer()
-    return workerpool.exit_status()
+    return workerpool.exit_status(1 if counters.read("failed") else 0)
 
 
 def _order_the_queue(state: Run, scan: list, total: int) -> list:

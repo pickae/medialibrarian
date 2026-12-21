@@ -572,6 +572,7 @@ class Run:
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
                 "untouched: " + movie)
+            workerpool.item_failed(movie)
             return
         ramscratch.add_exit_cleanup([scratch])
         if on_disk:
@@ -924,6 +925,7 @@ class Run:
             log("  WARNING: %s, left original untouched: %s" % (reject, movie))
             if output:
                 log("    mkvmerge output: " + output)
+            workerpool.item_failed(movie)
             return ""
 
         if toolcapture.warnings_at_most(status):
@@ -933,6 +935,7 @@ class Run:
                 safety.remove_quietly(out)
                 log("  WARNING: the improved copy could not be put in place "
                     "(%s), left original untouched: %s" % (failure, movie))
+                workerpool.item_failed(movie)
                 return ""
             log('  Improved copy written (original kept as "%s"): %s'
                 % (os.path.basename(old), target))
@@ -943,6 +946,7 @@ class Run:
             safety.remove_quietly(out)
             log("  WARNING: mkvmerge failed, left original untouched: " + movie)
             log("    reason: " + (output or "<no output>"))
+            workerpool.item_failed(movie)
         return ""
 
     def _after_carrying(self, movie: str, base: str, carried,
@@ -2215,13 +2219,13 @@ def _resolve_roots(declaration, arguments: list):
         name = os.path.basename(absolute)
         name = _capitalise(name) if name not in ("", "/") else "root"
         if name in names:
-            sys.stderr.write(
-                '\nError: two of the folders given are both named "%s":\n'
+            safety.refuse(
+                'two of the folders given are both named "%s":\n'
                 "  %s\n  %s\n"
                 "Their lists would be written to one file, and the second would "
                 "replace the\nfirst. Rename one, or tag them in separate runs "
-                "from separate folders.\nNothing was changed.\n"
-                % (name, roots[names.index(name)], absolute))
+                "from separate folders.\nNothing was changed."
+                % (name, roots[names.index(name)], absolute), kind="usage")
             return None, None
         roots.append(absolute)
         names.append(name)

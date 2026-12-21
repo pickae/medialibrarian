@@ -1079,9 +1079,7 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
     ramscratch.init_ram_base()
     ram_dir, status = ramscratch.ram_scratch_dir("concatAudio")
     if status != 0 or not ram_dir:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([ram_dir])
     return _run_with_scratch(ram_dir, input_dir, output_dir, pretreat,
                              script_dir, have_mkvtoolnix,

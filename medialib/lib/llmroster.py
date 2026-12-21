@@ -48,12 +48,19 @@ that is even, so the order the user wrote is the last word.
 from __future__ import annotations
 
 import os
-import sys
 import threading
 import tomllib
 from dataclasses import dataclass
 
-from medialib.lib import llmbatch, llmclient, llmtraits, runcontext, runlog, settings
+from medialib.lib import (
+    llmbatch,
+    llmclient,
+    llmtraits,
+    runcontext,
+    runlog,
+    safety,
+    settings,
+)
 
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
@@ -645,9 +652,9 @@ def require(program: str, task: Task) -> llmclient.Llm | None:
 
 
 def _refuse(why: str) -> None:
-    sys.stderr.write("\nError: no language model to ask: %s.\n"
-                     "See the llm settings in docs/settings.md, and docs/models.md.\n"
-                     "Nothing was changed.\n" % why)
+    safety.refuse("no language model to ask: %s.\n"
+                  "See the llm settings in docs/settings.md, and docs/models.md.\n"
+                  "Nothing was changed." % why, kind="config")
 
 
 def optional(task: Task, environ=None) -> tuple[list[llmclient.Llm], str]:

@@ -384,6 +384,8 @@ class Run:
         Under -q only a FAILED line is printed; the counting goes on regardless.
         """
         failed = line.startswith("FAILED")
+        if failed:
+            workerpool.item_failed(line.partition(": ")[2])
         self.console.counted(line, self.total, name="current", always=failed,
                              after=said if failed else "")
 
@@ -749,9 +751,7 @@ def main(argv: list, program: str = "ingest-books",
             "ingestBooks.counter")
         if status != 0 or counter_status != 0 or not temp_path \
                 or not counter_dir:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([temp_path, counter_dir])
 
         # An emitted epub or pdf is itself an ingestible book, so an output
@@ -888,6 +888,8 @@ def _archive(out_path: str, archive_root: str) -> None:
                            % archive_root)
     if done.ok:
         runlog.say("Archive written: %s\n" % archive)
+    else:
+        workerpool.item_failed(archive)
 
 
 def cli(argv: list | None = None) -> int:
