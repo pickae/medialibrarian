@@ -20,7 +20,7 @@ import tempfile
 import typing
 from collections.abc import Callable, Sequence
 
-from medialib.lib import settings, tmdbclient
+from medialib.lib import settings, webfetch
 from medialib.lib.llmrequest import (
     LlmError,
     _PermanentLlmError,
@@ -167,7 +167,7 @@ def _post_openai(
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(body)
-        value = tmdbclient._config_value
+        value = webfetch.config_value
         lines = ["url = " + value(llm.url + "/chat/completions"),
                  "request = \"POST\"", "silent", "show-error",
                  "max-time = %d" % _request_seconds(),

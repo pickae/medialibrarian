@@ -14,10 +14,9 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import threading
 
-from medialib.lib import webqueue
+from medialib.lib import webfetch, webqueue
 
 __all__ = ["BASE", "available", "remember_answers", "reset", "search_series",
            "series_extended", "series_episodes", "SEASON_TYPES"]
@@ -61,29 +60,13 @@ def reset() -> None:
     webqueue.forget()
 
 
-def _config_value(text: str) -> str:
-    for character, escape in (("\\", "\\\\"), ('"', '\\"'), ("\t", "\\t"),
-                              ("\n", "\\n"), ("\r", "\\r"), ("\v", "\\v")):
-        text = text.replace(character, escape)
-    return '"' + text + '"'
-
-
-def _curl(lines: list[str]) -> str | None:
-    """One curl call, configured on stdin; the body, "" for a thing TheTVDB
-    says it does not have, or None when there was no answer.
-    Every call is to :data:`BASE`'s host, and waits its turn there."""
-    lines = lines + ["fail", "silent", "show-error", "max-time = 30"]
-    try:
-        _PACER.wait(BASE)
-        proc = subprocess.run(["curl", "--config", "-"],
-                              input="\n".join(lines).encode("utf-8"),
-                              capture_output=True)
-    except OSError:
-        return None
-    webqueue.heard(BASE, proc)
-    if proc.returncode != 0:
-        return "" if webqueue.not_there(proc) else None
-    return proc.stdout.decode("utf-8", "replace")
+def _ask(url: str, params=(), **how) -> str:
+    """One request's answer, "" for a thing TheTVDB says it does not have.
+    Raises :class:`webqueue.NoAnswer` when nothing came back."""
+    reply = webfetch.fetch(url, params, pacer=_PACER, **how)
+    if reply.body is None and not reply.not_there:
+        raise webqueue.NoAnswer("TheTVDB did not answer")
+    return reply.text or ""
 
 
 def _token() -> str:
@@ -98,12 +81,8 @@ def _token() -> str:
     pin = os.environ.get("tvdbPin", "").strip()
     if pin:
         body["pin"] = pin
-    answer = _curl(["url = " + _config_value(BASE + "/login"),
-                    'request = "POST"',
-                    'header = "Content-Type: application/json"',
-                    "data = " + _config_value(json.dumps(body))])
-    if answer is None:
-        raise webqueue.NoAnswer("TheTVDB did not answer")
+    answer = _ask(BASE + "/login", method="POST", data=json.dumps(body),
+                  headers=["Content-Type: application/json"])
     token = ""
     try:
         token = (json.loads(answer or "{}").get("data") or {}).get("token", "")
@@ -125,14 +104,8 @@ def _get(path: str, params=()) -> dict:
     token = _token()
     if not token:
         return {}
-    lines = ["url = " + _config_value(BASE + path), "get",
-             "header = " + _config_value("Authorization: Bearer " + token)]
-    for key, value in params:
-        lines.append("data-urlencode = "
-                     + _config_value("{}={}".format(key, value)))
-    body = _curl(lines)
-    if body is None:
-        raise webqueue.NoAnswer("TheTVDB did not answer")
+    body = _ask(BASE + path, params,
+                headers=["Authorization: Bearer " + token])
     try:
         parsed = json.loads(body) if body else {}
     except ValueError:

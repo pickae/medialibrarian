@@ -34,6 +34,8 @@
 # requests a second.
 themoviedb.org	0.1	0
 thetvdb.com	0.1	0
+# Plex's own catalogue and watchlist, asked once a film.
+provider.plex.tv	0.2	0
 
 # Volunteer-run sites, asked thousands of times over a library.
 chapterdb.plex.tv	3	1

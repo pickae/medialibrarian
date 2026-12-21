@@ -26,11 +26,10 @@ import datetime
 import json
 import os
 import re
-import subprocess
 import time
 import urllib.parse
 
-from medialib.lib import mediaserver, tmdbclient
+from medialib.lib import mediaserver, webfetch
 from medialib.lib.filmmatch import Film
 from medialib.lib.mediaserver import Copy, Library, Movie, Wanted
 
@@ -69,26 +68,20 @@ class Server:
         address = self.url + path
         if params:
             address += "?" + urllib.parse.urlencode(list(params))
-        lines = ["url = " + tmdbclient._config_value(address),
-                 "request = " + tmdbclient._config_value(method),
-                 "fail", "silent", "show-error", "max-time = 120",
-                 'header = "Accept: application/json"']
+        headers = ["Accept: application/json"]
         if self.key:
-            lines.append("header = " + tmdbclient._config_value(
-                'Authorization: MediaBrowser Token="%s"' % self.key))
+            headers.append('Authorization: MediaBrowser Token="%s"' % self.key)
         if body is not None:
-            lines.append('header = "Content-Type: application/json"')
-            lines.append("data-binary = " + tmdbclient._config_value(json.dumps(body)))
-        proc = subprocess.run(["curl", "--config", "-"],
-                              input="\n".join(lines).encode("utf-8"),
-                              capture_output=True)
-        if proc.returncode != 0:
-            raise JellyfinError("%s%s: %s" % (self.url, path, proc.stderr.decode(
-                "utf-8", "replace").strip() or "curl exited %d" % proc.returncode))
-        if not proc.stdout.strip():
+            headers.append("Content-Type: application/json")
+        reply = webfetch.fetch(
+            address, method=method, headers=headers, own=True, seconds=120,
+            data=None if body is None else json.dumps(body))
+        if reply.body is None:
+            raise JellyfinError("%s%s: %s" % (self.url, path, reply.error))
+        if not reply.body.strip():
             return None
         try:
-            return json.loads(proc.stdout)
+            return json.loads(reply.body)
         except ValueError as error:
             raise JellyfinError("%s%s: not an answer from Jellyfin (%s)"
                                 % (self.url, path, error)) from error

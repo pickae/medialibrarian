@@ -9,10 +9,9 @@ the answers MEAN is :mod:`medialib.lib.tmdbidentify`.
 
 import json
 import os
-import subprocess
 import threading
 
-from medialib.lib import webqueue
+from medialib.lib import webfetch, webqueue
 
 # The TMDb endpoint everything is relative to.
 _BASE = "https://api.themoviedb.org/3"
@@ -50,19 +49,6 @@ def reset_rate_limit() -> None:
     webqueue.forget()
 
 
-# The escapes a curl config file's double-quoted value has, and all it has.
-_CONFIG_ESCAPES = (("\\", "\\\\"), ('"', '\\"'), ("\t", "\\t"),
-                   ("\n", "\\n"), ("\r", "\\r"), ("\v", "\\v"))
-
-
-def _config_value(text: str) -> str:
-    """One value as a curl config file spells it: double-quoted, with the six
-    escapes that syntax has applied."""
-    for character, escape in _CONFIG_ESCAPES:
-        text = text.replace(character, escape)
-    return '"' + text + '"'
-
-
 def _curl(url: str, params) -> str | None:
     """One ``curl -fsSG`` call, the module's only way out to the network.
 
@@ -75,37 +61,18 @@ def _curl(url: str, params) -> str | None:
     the whole module's traffic is metered: every question reaching TMDb is one
     of these calls.
 
-    Handed to curl through ``--config -`` rather than as argv, because one of
-    those params is the API key and argv is not private: /proc/<pid>/cmdline is
-    readable by every account on the machine, and a run over a library opens
-    that window once per candidate folder. On stdin it reaches curl and nothing
-    else.
-
-    Given up on after thirty seconds, as the other catalogue lookups are: a
-    stalled connection would otherwise hold the whole run, and a curl that
-    gave up is no answer like any other failure.
+    Given up on after thirty seconds: a stalled connection would otherwise
+    hold the whole run, and a curl that gave up is no answer like any other
+    failure.
     """
     question = (url, tuple(tuple(pair) for pair in params))
     with _ANSWERS_LOCK:
         if _ANSWERS is not None and question in _ANSWERS:
             return _ANSWERS[question]
-    try:
-        _PACER.wait(url)
-    except webqueue.SiteResting:
+    reply = webfetch.fetch(url, params, pacer=_PACER)
+    if reply.body is None and not reply.not_there:
         return None
-    lines = ["url = " + _config_value(url), "get", "fail", "silent",
-             "show-error", "max-time = 30"]
-    for key, value in params:
-        lines.append("data-urlencode = "
-                     + _config_value("{}={}".format(key, value)))
-    proc = subprocess.run(["curl", "--config", "-"],
-                          input="\n".join(lines).encode("utf-8"),
-                          capture_output=True)
-    webqueue.heard(url, proc)
-    if proc.returncode != 0 and not webqueue.not_there(proc):
-        return None
-    answer = ("" if proc.returncode != 0
-              else proc.stdout.decode("utf-8", "replace"))
+    answer = reply.text or ""
     with _ANSWERS_LOCK:
         if _ANSWERS is not None:
             _ANSWERS[question] = answer
