@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator, Sequence
 
 from medialib.lib import (
     aicover,
+    errorlog,
     formatting,
     imagecodecs,
     imagemagick,
@@ -116,7 +117,9 @@ def _iname(name: str, pattern: str) -> bool:
 
 
 def _is_image_name(name: str) -> bool:
-    return any(_iname(name, pattern) for pattern in _IMAGE_PATTERNS)
+    # "._cover.jpg" is what macOS keeps beside "cover.jpg" on a foreign disk:
+    # the picture's name on a file that holds no picture.
+    return not name.startswith("._") and any(_iname(name, pattern) for pattern in _IMAGE_PATTERNS)
 
 
 def _matches_conditions(name: str, conditions: tuple[tuple[str, bool], ...]) -> bool:
@@ -145,19 +148,13 @@ def _first_file(top: str, predicate) -> str | None:
     return None
 
 
-def _move_over(src: str, dst: str) -> int:
-    """``mv -f``: ``src`` takes ``dst``'s place; a move that lands on nothing
-    fails, answered with its status and its one line about why.
-
-    shutil.move rather than os.replace, because the source is in the RAM
-    scratch and the destination on disk: a rename across filesystems.
-    """
+def _is_jpeg(path: str) -> bool:
+    """Whether ``path`` holds a JPEG, by its first bytes rather than its name."""
     try:
-        shutil.move(src, dst)
-    except OSError as error:
-        _log("    %s" % error)
-        return 1
-    return 0
+        with open(path, "rb") as handle:
+            return handle.read(3) == b"\xff\xd8\xff"
+    except OSError:
+        return False
 
 
 def _stem_of(name: str) -> str:
@@ -417,7 +414,6 @@ def embed_thumbnail(input_path: str, file_name: str, image_size_limit: int,
     m4b_file = f"{file_name}.m4b"
     flac_file = f"{file_name}.flac"
     ram_base = f"{ram_dir}/{os.path.basename(file_name)}"
-    m4b_temp_file = f"{ram_base}.temp.m4b"
 
     # Under convert-and-concat the folder is its intermediate tree, which
     # holds the transcoded audio alone: the images and the booklet beside the
@@ -450,7 +446,10 @@ def embed_thumbnail(input_path: str, file_name: str, image_size_limit: int,
 
     if os.path.isfile(thumb_file):
         file_size = os.stat(thumb_file).st_size
-        if file_size >= image_size_limit or thumb_file[-4:] != ".jpg":
+        # A file only named .jpg goes through the converter too, which makes a
+        # JPEG of a picture and nothing of anything else.
+        if (file_size >= image_size_limit or thumb_file[-4:] != ".jpg"
+                or not _is_jpeg(thumb_file)):
             run(imagemagick.convert_argv(
                 ["-quiet", imagecodecs.coder_prefixed(thumb_file),
                  "-quality", str(jpg_quality_level),
@@ -458,35 +457,19 @@ def embed_thumbnail(input_path: str, file_name: str, image_size_limit: int,
         else:
             shutil.copyfile(thumb_file, output_thumb)
 
-    # The block ends at zero, whatever branch it took or skipped - only a
-    # move that lands on nothing fails it.
+    # The tag alone is rewritten, in the book itself: a cover that cannot be
+    # written costs the cover, never the audio.
     if os.path.isfile(output_thumb):
-        if os.path.isfile(opus_file):
-            mutagentags.embed_cover(opus_file, output_thumb)
-            safety.remove_quietly(output_thumb)
-            return 0
-        if os.path.isfile(flac_file):
-            mutagentags.embed_cover(flac_file, output_thumb)
-            safety.remove_quietly(output_thumb)
-            return 0
-        if os.path.isfile(mp3_file):
-            mp3_temp_file = f"{ram_base}.temp.mp3"
-            run(["ffmpeg", "-nostdin", "-hide_banner",
-                 *toolcapture.ffmpeg_loglevel(),
-                 "-i", mp3_file, "-i", output_thumb,
-                 "-c", "copy", "-map", "0", "-map", "1", mp3_temp_file])
-            safety.remove_quietly(mp3_file)
-            safety.remove_quietly(output_thumb)
-            return _move_over(mp3_temp_file, mp3_file)
-        if os.path.isfile(m4b_file):
-            run(["ffmpeg", "-nostdin", "-hide_banner",
-                 *toolcapture.ffmpeg_loglevel(),
-                 "-i", m4b_file, "-i", output_thumb,
-                 "-c", "copy", "-disposition:v:0", "attached_pic",
-                 m4b_temp_file])
-            safety.remove_quietly(m4b_file)
-            safety.remove_quietly(output_thumb)
-            return _move_over(m4b_temp_file, m4b_file)
+        for book in (opus_file, flac_file, mp3_file, m4b_file):
+            if os.path.isfile(book):
+                if mutagentags.embed_cover(book, output_thumb):
+                    said = ("the cover could not be written into %s, which "
+                            "keeps what it had" % os.path.basename(book))
+                    _log("    WARNING: %s" % said)
+                    errorlog.record("tool-skipped", said, files=[book],
+                                    stack=False)
+                safety.remove_quietly(output_thumb)
+                break
     return 0
 
 

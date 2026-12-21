@@ -525,7 +525,7 @@ class Run:
                 unpacked = os.path.join(work, "unpacked")
                 os.makedirs(unpacked, exist_ok=True)
                 toolcapture.run(
-                    ["unzip", "-q", "-o", "-d", unpacked, "--", epub], base,
+                    ["unzip", "-q", "-o", "-P", "", "-d", unpacked, "--", epub], base,
                     warning="could not unpack %s to clean it" % base)
                 # A link member allowed in, one pointing inside the book, is
                 # still a link on disk; a book is files in folders.

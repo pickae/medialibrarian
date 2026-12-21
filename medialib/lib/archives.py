@@ -489,7 +489,7 @@ def _list_members(file: str, ext: str) -> tuple[list | None,
         binary = seven_zip_command()
         if not binary:
             return None, None
-        listed = _listing([binary, "l", "-slt", "--", file])
+        listed = _listing([binary, "l", "-p", "-slt", "--", file])
         members = _seven_zip_members(listed.stdout) if listed.ok else []
         return members or None, listed
     return [], None
@@ -660,6 +660,16 @@ def prune_irregular(dest: str) -> int:
     return found
 
 
+def _zip_wants_password(file: str) -> bool:
+    """Whether any member of a zip is encrypted; False for one that cannot be
+    read, which is the unpacker's to report."""
+    try:
+        with zipfile.ZipFile(file) as archive:
+            return any(info.flag_bits & 0x1 for info in archive.infolist())
+    except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile):
+        return False
+
+
 def extract_archive(file: str, dest: str) -> int:
     """Unpack ``file`` into ``dest``, which must already exist. Returns the
     extractor's status - non-zero when the suffix is not one this knows, the
@@ -694,17 +704,26 @@ def extract_archive(file: str, dest: str) -> int:
         if len(refused) > 10:
             sys.stderr.write("  ... and %d more\n" % (len(refused) - 10))
         return 1
+    # Each is given an empty password, so a protected archive fails: asked for
+    # none, the tools prompt on the terminal and wait.
     if ext == "zip":
-        status = _run(["unzip", "-qq", "-o", "-d", dest, "--", file])
+        if _zip_wants_password(file):
+            errorlog.record("error", "the archive is password-protected",
+                            files=[file], stack=False)
+            sys.stderr.write('\nNot unpacking "%s": it is password-protected.\n'
+                             % file)
+            return 1
+        status = _run(["unzip", "-qq", "-o", "-P", "", "-d", dest, "--", file])
     elif ext == "rar":
         # x, not e: the archive's own folder layout is kept, which a multi-disc
         # book needs. The destination is handed with a trailing slash so unrar
         # reads it as one.
-        status = _run(["unrar", "x", "-o+", "-idq", "--", file, dest + "/"])
+        status = _run(["unrar", "x", "-o+", "-idq", "-p-", "--", file, dest + "/"])
     elif ext == "7z":
         # A host without 7-Zip never gets here: it cannot list the members, so
         # the archive was refused above.
-        status = _run([seven_zip_command(), "x", "-y", "-o" + dest, "--", file])
+        status = _run([seven_zip_command(), "x", "-y", "-p", "-o" + dest,
+                       "--", file])
     else:
         # The tar family, compression and all.
         status = _extract_tar(file, dest, ext)
