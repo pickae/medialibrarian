@@ -346,8 +346,8 @@ def main(argv: list, program: str = "convert-and-concat",
                                 error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
     # The load other processes put on the machine, read before this run's own
@@ -368,18 +368,10 @@ def main(argv: list, program: str = "convert-and-concat",
     codec = result.values["outputCodec"] or DEFAULT_CODEC
     script_dir = script_dir or commands.script_dir()
 
-    in_path = result.positionals[0].rstrip("/")
-    out_path = result.positionals[1].rstrip("/")
+    in_path, out_path = paths
     if not os.path.isdir(in_path):
-        clioptions.refuse_missing_dir(declaration, in_path)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
-
-    # Absolute, because the concatenating phase runs from INSIDE the tree it
-    # reads and takes its work list from a walk of it: a relative path handed on
-    # from there would be read against the new working directory. Resolved after
-    # the existence check, so that message still quotes the path as typed.
-    in_path = os.path.abspath(in_path)
-    out_path = os.path.abspath(out_path)
 
     # The concatenating phase writes the same kind of file the transcoding one
     # reads, so an output inside the input would hand the next run its own books.
