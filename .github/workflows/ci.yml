@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   # Weekly, the Linux suite runs again in a shuffled order (see the step in
   # default-suite); every other job sits that run out. workflow_dispatch starts

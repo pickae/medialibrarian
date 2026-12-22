@@ -1,5 +1,11 @@
 # Working on medialib
 
+## Branches
+
+Branch from `dev` and open pull requests against `dev`. `main` holds the last
+release and only moves when there is a new one; `.github/workflows/release.yml`
+has the steps.
+
 ## Commands, docs and skills
 
 When you change a command's options or behaviour, update its doc page
