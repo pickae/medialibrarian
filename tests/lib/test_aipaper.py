@@ -213,29 +213,6 @@ class TestChoosingCollections:
             '{"folders": [], "confidence": "high"}', folders) == []
         assert aipaper.parse_collections("not json", folders) is None
 
-    def test_choose_collections_asks_and_caches(self, monkeypatch, tmp_path):
-        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
-        model = _Model('{"folders": [3], "confidence": "high"}')
-        kept = Kept(str(tmp_path))
-        lib = self._library()
-        first = aipaper.choose_collections(
-            self.PAPER, lib, models=[model], kept=kept, log=lambda _l: None)
-        second = aipaper.choose_collections(
-            self.PAPER, lib, models=[model], kept=kept, log=lambda _l: None)
-        assert first == ["C2"] and second == ["C2"] and len(model.asked) == 1
-        assert "Oceanography / Tides" in model.asked[0]
-        assert "Tidal Resonance in Basins" in model.asked[0]
-
-    def test_choose_collections_skips_when_off_or_no_folders(self, monkeypatch):
-        model = _Model('{"folders": [1], "confidence": "high"}')
-        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "off")
-        assert aipaper.choose_collections(
-            self.PAPER, self._library(), models=[model]) == []
-        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
-        assert aipaper.choose_collections(
-            self.PAPER, Library([]), models=[model]) == []
-        assert not model.asked
-
     PAPER_ML = Paper("Sparse Attention", [Creator("Ada", "Lin")], "2024",
                      "conferencePaper", abstract="Fast transformers.")
 
@@ -281,9 +258,9 @@ class TestChoosingCollections:
         assert first == [["C2"], ["C3"]]
         assert second == [["C2"], ["C3"]]
         assert len(model.asked) == 1
-        assert aipaper.choose_collections(
-            self.PAPER, lib, models=[model], kept=kept,
-            log=lambda _l: None) == ["C2"]
+        assert aipaper.choose_collections_batch(
+            items[:1], lib, models=[model], kept=kept,
+            log=lambda _l: None) == [["C2"]]
         assert len(model.asked) == 1
 
     def test_choose_collections_batch_empty_or_disabled(self, monkeypatch):

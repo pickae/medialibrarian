@@ -155,14 +155,6 @@ class AdSpan:
     kind: str
 
     @property
-    def start_seconds(self) -> float:
-        return self.start_ms / _MS_PER_SECOND
-
-    @property
-    def end_seconds(self) -> float:
-        return self.end_ms / _MS_PER_SECOND
-
-    @property
     def duration_ms(self) -> int:
         return self.end_ms - self.start_ms
 

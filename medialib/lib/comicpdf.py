@@ -24,7 +24,6 @@ from medialib.lib import (
 from medialib.lib.formatting import awk_number
 
 __all__ = [
-    "comic_pdf_stats",
     "is_comic_pdf",
     "render_comic_pdf_pages",
     "comic_pdf_missing_tools",
@@ -102,10 +101,9 @@ def _page_count(info: bytes) -> str:
 
 
 def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
-    """The three-number line and its status, without printing it: the half of
-    ``comic_pdf_stats`` that ``is_comic_pdf`` and ``render_comic_pdf_pages``
-    want only the fields of.
-    """
+    """``<pages> <fullPagePages> <dpi>`` - how many pages, how many are a single
+    full-page image, and the dpi the pages should be rendered at - and a
+    status: ``0 0 0`` and 1 for a file whose page count cannot be read."""
     pages = _page_count(_capture(["pdfinfo", pdf]))
     if not _A_NUMBER.fullmatch(pages) or int(pages) < 1:
         return "0 0 0", 1
@@ -169,18 +167,6 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
         dpi = max_dpi
 
     return f"{pages_n} {good} {int(dpi + 0.999)}", 0
-
-
-def comic_pdf_stats(pdf: str, max_height_px: str = "0") -> int:
-    """``<pages> <fullPagePages> <dpi>`` - how many pages, how many are a single
-    full-page image, and the dpi the pages should be rendered at.
-
-    Prints ``0 0 0`` and returns 1 for a file whose page count cannot even be
-    read, so a caller never has to parse an error.
-    """
-    line, status = _stats_line(pdf, max_height_px)
-    print(line)
-    return status
 
 
 def comic_pdf_verdict(pdf: str, max_height_px: str = "0") -> tuple:

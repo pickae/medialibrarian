@@ -13,7 +13,7 @@ that page (:func:`papers.on_page`) before it is believed. Only for a paper no
 catalogue holds is the answer itself the record, and then only one the model
 is sure of and gives a source for.
 
-:func:`choose_collections` shows a model the library's Zotero folder structure
+:func:`choose_collections_batch` shows a model the library's Zotero folder structure
 and sample papers already in each folder, and asks which folder(s) a new paper
 naturally fits into.
 
@@ -46,7 +46,7 @@ from medialib.lib.zotero import Item, Library
 __all__ = ["COLLECTION_PURPOSE", "COLLECTION_SWITCH_VARIABLE", "DATE_PURPOSE",
            "DATE_SWITCH_VARIABLE", "PURPOSE", "READ_PURPOSE",
            "READ_SWITCH_VARIABLE", "SWITCH_VARIABLE", "Reading",
-           "choose_collections", "choose_collections_batch",
+           "choose_collections_batch",
            "collection_batch_prompt", "collection_prompt", "date_prompt",
            "enabled", "find_date", "folder_listing", "fuller_date",
            "identify", "parse_answer", "parse_collections",
@@ -448,7 +448,7 @@ def _paper_summary_lines(paper: Paper, excerpt: str = "") -> list[str]:
 
 
 def collection_prompt(paper: Paper, listing: str, excerpt: str = "") -> str:
-    """The user message for :func:`choose_collections`."""
+    """One paper's question, which its answer is kept under."""
     lines = ["## New paper", *_paper_summary_lines(paper, excerpt), "",
              "## Zotero folders and what is already in them", listing]
     return "\n".join(lines) + "\n"
@@ -539,40 +539,6 @@ def parse_collections_batch(
         if picked is not None:
             results[paper_idx - 1] = picked
     return results
-
-
-def choose_collections(
-    paper: Paper, library: Library, *, excerpt: str = "",
-    listing: tuple[list[tuple[str, str]], str] | None = None,
-    models: Sequence[llmclient.Llm] | None = None,
-    kept: Kept | None = None,
-    log: Callable[[str], None] = runlog.log,
-) -> list[str]:
-    """The keys of existing Zotero collections ``paper`` naturally fits into,
-    or []. ``kept`` as :func:`identify`'s."""
-    if not settings.switched_on(COLLECTION_SWITCH_VARIABLE) or not library.collections:
-        return []
-    folders, text = listing if listing is not None else folder_listing(library)
-    if not folders:
-        return []
-    user = collection_prompt(paper, text, excerpt)
-
-    def _ask(llm: llmclient.Llm, tally: modelmeter.Tally,
-             spans: modelmeter.Spans) -> str:
-        with llm.serving(runlog.detail) as bound, spans.timing():
-            return bound.ask(COLLECTION_SYSTEM, user, tally)
-
-    found = _run_models(
-        models, llmroster.PAPER_COLLECTION, COLLECTION_PURPOSE, _ask,
-        lambda raw: parse_collections(raw, folders),
-        kept=kept, question=COLLECTION_SYSTEM + user,
-        on_none=lambda why: runlog.detail(
-            '  no model filed "%s": %s' % (paper.title, why)),
-        on_error=lambda llm, error: log(
-            '  "%s": no folder pick from %s: %s' % (
-                paper.title, llm.name, error)),
-        empty=None)
-    return found or []
 
 
 def choose_collections_batch(
