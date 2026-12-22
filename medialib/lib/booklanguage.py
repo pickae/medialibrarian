@@ -155,7 +155,7 @@ def _raw_metadata_language(src: str,
     """The raw language tag the book states about itself, or ""."""
     raw = ""
     if lower_extension(src) == "epub" and which("unzip"):
-        proc = run(["unzip", "-p", "--", src, "*.opf"], stdout=subprocess.PIPE,
+        proc = run(["unzip", "-P", "", "-p", "--", src, "*.opf"], stdout=subprocess.PIPE,
                    stderr=subprocess.DEVNULL)
         raw = _first_opf_language(proc.stdout.decode("utf-8", "replace"))
         raw = re.sub(r"[ \t\r\n\f\v]", "", raw)

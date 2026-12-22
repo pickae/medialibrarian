@@ -228,3 +228,15 @@ class TestTheSettingOverrideInARealRun:
         files = list(log_dir.iterdir())
         assert len(files) == 1, files
         assert "keeps:    verbose" in files[0].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", [
+    "concat-audio", "convert-and-concat", "convert-audio", "convert-comics",
+    "convert-images", "convert-video", "find-covers", "generate-chapters",
+    "ingest-books", "ocr-document", "read-library", "transcribe-audio"])
+def test_an_unquoted_path_is_refused_and_nothing_is_written(sandbox, command):
+    (sandbox.work / "My").mkdir()
+    done = sandbox.run(command, "My", "Photos", "out")
+    assert done.returncode == 1
+    assert "Too many arguments" in done.stderr
+    assert sorted(entry.name for entry in sandbox.work.iterdir()) == ["My"]

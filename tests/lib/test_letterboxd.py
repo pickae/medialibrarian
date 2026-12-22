@@ -105,6 +105,22 @@ def test_the_state_round_trips(tmp_path):
     assert letterboxd.read_state(str(path)) == state
 
 
+def test_a_state_that_cannot_be_written_leaves_the_one_there(tmp_path,
+                                                              monkeypatch):
+    path = tmp_path / "state.json"
+    before = State([Film("Sandfall", "2021")], [], [], [], [])
+    letterboxd.write_state(str(path), before)
+
+    def full(*_args):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(letterboxd.safety.os, "replace", full)
+    with pytest.raises(OSError):
+        letterboxd.write_state(str(path), State([], [], [], [], []))
+    monkeypatch.undo()
+    assert letterboxd.read_state(str(path)) == before
+    assert [entry.name for entry in tmp_path.iterdir()] == ["state.json"]
+
+
 def test_a_file_that_is_not_a_state_is_refused(tmp_path):
     path = tmp_path / "state.json"
     path.write_text(json.dumps(["39 lanterns|1935"]))
