@@ -197,6 +197,21 @@ class TestOnlyEmpty:
         assert len(data) == 1
         assert sorted(os.listdir(out)) == ["Blank.cbz", "Clean.cbz", "sub"]
 
+    def test_a_folder_that_cannot_be_copied_whole_is_not_there_at_all(
+            self, tmp_path, monkeypatch):
+        source = tmp_path / "Book"
+        source.mkdir()
+        (source / "01.jpg").write_bytes(b"page")
+        out = tmp_path / "out"
+        out.mkdir()
+
+        def full(_source, target):
+            os.makedirs(target)
+            raise OSError("No space left on device")
+        monkeypatch.setattr(cco.shutil, "copytree", full)
+        assert not cco._copy_book_folder(str(source), str(out / "Book"))
+        assert os.listdir(out) == []
+
     def test_c_refused_without_only(self, tmp_path, capsys):
         rc = cc.main(["-c", str(tmp_path), str(tmp_path / "out")],
                      program="convert-comics")

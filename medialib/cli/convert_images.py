@@ -1372,11 +1372,15 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
 
 def main(argv: list, program: str = "convert-images") -> int:
     declaration = spec(program)
-    result, status = clioptions.read_command_line(declaration, argv, 2)
+    result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
         return status
 
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
+        return 1
+
+    input_dir, output_dir = paths
     if safety.require_separate_output(input_dir, output_dir):
         return 1
 

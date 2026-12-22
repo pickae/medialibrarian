@@ -2388,11 +2388,10 @@ def main(argv: list, program: str = "convert-comics",
 
 def _run(result, declaration, program: str, script_dir: str,
          counter_dir: str, keep_parts: frozenset) -> int:
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
-    in_path = result.positionals[0].rstrip("/")
-    out_path = result.positionals[1].rstrip("/")
+    in_path, out_path = paths
 
     # A full conversion writes every book, so there is nothing left over to copy.
     if "c" in result.given:

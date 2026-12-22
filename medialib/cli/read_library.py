@@ -896,19 +896,11 @@ def main(argv: list, program: str = "read-library",
     # it did not.
     resume_extensions = ["opus"] if opus_bitrate != 0 else ["flac", "m4b"]
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    # Both made ABSOLUTE, whatever was typed, because one step of this run does
-    # not happen in the directory it was started in: the narration drives the
-    # checkout's app.py from INSIDE that checkout, so a relative path would be
-    # looked for under the checkout and every book refused as missing. Done once,
-    # where the arguments are read: these two travel into the workers, the resume
-    # check and the output tree, and one place forgetting would be the same bug
-    # again.
-    in_path = os.path.abspath(result.positionals[0].rstrip("/"))
-    out_path = os.path.abspath(result.positionals[1].rstrip("/"))
+    in_path, out_path = paths
 
     if not os.path.isdir(in_path):
         clioptions.refuse_missing_dir(declaration, in_path)

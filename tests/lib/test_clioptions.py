@@ -422,6 +422,29 @@ class TestTheArgumentCountGate:
         assert not cli.args_out_of_range(3, 1, 3)
 
 
+class TestPathArguments:
+    def test_they_come_back_absolute(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        assert cli.path_arguments(spec(), ["in/", "Show: One"], 2, 2) == [
+            str(tmp_path / "in"), str(tmp_path / "Show: One")]
+
+    def test_the_root_folder_stays_the_root_folder(self):
+        assert cli.path_arguments(spec(), ["/"], 1, 1) == ["/"]
+
+    def test_a_word_too_many_is_refused_by_name(self, capsys):
+        assert cli.path_arguments(spec(), ["My", "Photos", "out"], 2, 2) is None
+        said = capsys.readouterr().err
+        assert "Too many arguments" in said and '"Photos"' in said
+
+    def test_too_few_print_the_page(self, capsys):
+        assert cli.path_arguments(spec(), ["in"], 2, 2) is None
+        assert capsys.readouterr().out
+
+    def test_an_empty_path_is_not_the_current_folder(self, capsys):
+        assert cli.path_arguments(spec(), ["", "out"], 2, 2) is None
+        assert "empty path" in capsys.readouterr().err
+
+
 class TestTheHelpPathWritesNothingAnybodyCanRead:
     def test_the_help_exception_discards_the_result_it_was_building(self):
         """parse() does not catch HelpRequested, so the Result it had half-built

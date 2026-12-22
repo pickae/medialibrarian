@@ -1473,19 +1473,17 @@ def main(argv: list, program: str = "ingest-music",
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 3)
+    if paths is None:
         return 1
 
     script_dir = script_dir or commands.script_dir()
 
     jobs = int(result.values["jobs"] or runlog.cpu_count())
-    download_dir = result.positionals[0]
-    ingest_dir = result.positionals[1].rstrip("/")
+    download_dir, ingest_dir = paths[:2]
     # The Opus copies land in an optional third argument, defaulting to a sibling
     # folder next to the lossless library.
-    opus_copy_dir = (result.positionals[2] if len(result.positionals) > 2
-                     else ingest_dir + "opus")
+    opus_copy_dir = paths[2] if len(paths) > 2 else ingest_dir + "opus"
 
     offline = "o" in result.given
     try:
@@ -1518,8 +1516,7 @@ def main(argv: list, program: str = "ingest-music",
     runcontext.settle("LOG_TIMESTAMPS", "1")
 
     if not os.path.isdir(download_dir):
-        clioptions.refuse_missing_dir(declaration,
-                                      download_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
 
     # Three folders, so three ways to nest one inside another, and all three

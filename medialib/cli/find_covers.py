@@ -1442,9 +1442,13 @@ def cli(argv: list | None = None) -> int:
 def main(argv: list, program: str = "find-covers",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    result, status = clioptions.read_command_line(declaration, argv, 2, 2)
+    result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
         return status
+
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
+        return 1
     if "f" in result.given and "k" in result.given:
         clioptions.refuse_usage(
             declaration, "-f looks for nothing but what -k leaves alone: "
@@ -1458,9 +1462,9 @@ def main(argv: list, program: str = "find-covers",
             "-%s has nothing to do with it" % beside_the_point[0])
         return 1
 
-    input_arg, output_arg = result.positionals
+    input_arg, output_arg = paths
     if not os.path.isdir(input_arg):
-        clioptions.refuse_missing_dir(declaration, input_arg)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
     input_dir = os.path.realpath(input_arg)
     output_dir = os.path.realpath(output_arg)

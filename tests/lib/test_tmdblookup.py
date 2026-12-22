@@ -251,8 +251,23 @@ class TestTmdbImdbId:
 
     def test_a_failed_search_is_no_answer(self, monkeypatch):
         calls = _install(monkeypatch, None, {}, {})
-        assert tmdbidentify.tmdb_imdb_id("Nighthawk", "1999") == ""
+        with pytest.raises(webqueue.NoAnswer):
+            tmdbidentify.tmdb_imdb_id("Nighthawk", "1999")
         assert len(calls) == 1 and calls[0][0] == _BASE + "/search/movie"
+
+    def test_a_namesake_that_did_not_answer_leaves_the_question_open(
+            self, monkeypatch):
+        """Two films of one title and year, one document that never came: the
+        other one is not the film for want of a rival."""
+        search = json.dumps({"results": [_row(1, "Nighthawk"),
+                                         _row(2, "Nighthawk")]})
+        _install(monkeypatch, search, {1: [], 2: []}, {1: "tt1", 2: "tt2"})
+        answering = tmdbclient._curl
+        monkeypatch.setattr(
+            tmdbclient, "_curl", lambda url, params:
+            None if url == _detail_url(2) else answering(url, params))
+        with pytest.raises(webqueue.NoAnswer):
+            tmdbidentify.tmdb_imdb_id("Nighthawk", "1999")
 
     def test_the_search_argv(self, monkeypatch):
         calls = _install(monkeypatch, json.dumps({"results": []}), {}, {})
@@ -383,7 +398,7 @@ class TestTmdbImdbId:
 
     def test_a_document_that_cannot_be_read_is_no_answer(self, monkeypatch):
         """The one call carries the titles, the id and the dates together, so a
-        candidate whose document fails is a candidate nothing is known about -
+        candidate TMDb no longer has is a candidate nothing is known about -
         and nothing is what it matches on."""
         calls = []
 
@@ -391,7 +406,7 @@ class TestTmdbImdbId:
             calls.append(url)
             if url == _BASE + "/search/movie":
                 return json.dumps({"results": [_row(1, "Nighthawk")]})
-            return None  # the document call fails
+            return ""  # the document is not there
         monkeypatch.setattr(tmdbclient, "_curl", fake_curl)
         monkeypatch.setenv("tmdbApiKey", "apikey")
         assert tmdbidentify.tmdb_imdb_id("Nighthawk", "1999") == ""
@@ -425,7 +440,7 @@ class TestImdbOfTmdb:
         assert calls == []
 
     @pytest.mark.parametrize("body", [
-        None, "", "not json", '{"imdb_id": null}', '{"imdb_id": ""}',
+        "", "not json", '{"imdb_id": null}', '{"imdb_id": ""}',
         '{"imdb_id": "nm0000001"}', '{"imdb_id": "tt../../etc"}',
         '{"imdb_id": "tt"}', '{"imdb_id": "tt0000003\\n"}'])
     def test_no_usable_answer_is_no_id(self, monkeypatch, body):
@@ -2238,7 +2253,7 @@ class TestHowCloseItCame:
         twice, and the ambiguous list is where this one belongs."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("tmdbApiKey", "apikey")
-        monkeypatch.setattr(tmdbclient, "_curl", lambda *_a, **_k: None)
+        monkeypatch.setattr(tmdbclient, "_curl", lambda *_a, **_k: "{}")
         _tree(tmp_path, ("Box (1999)", ["Box (1999).mkv", "Other Film.mkv"]))
         near, ambiguous = [], []
         tmdblookup.tag_plex_ids(".", lambda _line: None, SkipLog(),
@@ -2247,6 +2262,21 @@ class TestHowCloseItCame:
         assert near == []
         assert [reason for _p, reason, _n in ambiguous] \
             == ["holds a film that is not its own"]
+
+    def test_a_folder_nothing_was_answered_about_is_in_no_list(
+            self, monkeypatch, tmp_path):
+        """A row with no id tells the next run not to ask, and this film was
+        never answered for."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("tmdbApiKey", "apikey")
+        monkeypatch.setattr(tmdbclient, "_curl", lambda *_a, **_k: None)
+        _tree(tmp_path, ("Box (1999)", ["Box (1999).mkv"]))
+        near, unmatched, said = [], [], []
+        tmdblookup.tag_plex_ids(".", said.append, SkipLog(),
+                                near_misses=near, unmatched=unmatched)
+        assert near == [] and unmatched == []
+        assert any("TMDb did not answer" in line for line in said)
+        assert (tmp_path / "Box (1999)" / "Box (1999).mkv").exists()
 
     def test_and_the_folds_are_shown_where_it_IS_listed(self, tmp_path):
         """The comparison that says whether it was really unfixable goes with

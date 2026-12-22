@@ -112,9 +112,13 @@ def spec(program: str) -> clioptions.Spec:
 
 def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int:
     declaration = spec(program)
-    result, status = clioptions.read_command_line(declaration, argv, 2, 2)
+    result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
         return status
+
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
+        return 1
     tikz = "t" in result.given
     latex = tikz or "l" in result.given
     if latex and not runcontext.get(runcontext.AI_VARIABLE):
@@ -122,11 +126,10 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
             declaration, "Option -%s needs -A: a language model reads the pages"
             % ("t" if tikz else "l"))
         return 1
-    input_dir, output_dir = result.positionals
+    input_dir, output_dir = paths
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
-    input_dir, output_dir = os.path.abspath(input_dir), os.path.abspath(output_dir)
     if safety.require_separate_output(input_dir, output_dir):
         return 1
     try:

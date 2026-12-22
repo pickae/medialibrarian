@@ -36,7 +36,7 @@ import zipfile
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from medialib.lib import webqueue
+from medialib.lib import safety, webqueue
 from medialib.lib.filmmatch import Film, FilmIndex
 
 # The feeds, one an account, a run's handful, at the site's pace.
@@ -290,9 +290,5 @@ def write_state(path: str, state: State) -> None:
                "unnamed": sorted(set(state.unnamed)),
                "watchlist": [_film_entry(film) for film in state.watchlist],
                "wanted": [_row_entry(row) for row in state.wanted]}
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(entries, handle, indent=1, ensure_ascii=False)
-        handle.write("\n")
+    safety.write_text(path, json.dumps(entries, indent=1, ensure_ascii=False)
+                      + "\n")

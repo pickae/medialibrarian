@@ -999,17 +999,21 @@ def _has_audio_subfolder(input_dir: str) -> bool:
 def main(argv: list, program: str = "concat-audio",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    result, status = clioptions.read_command_line(declaration, argv, 2)
+    result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
         return status
 
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
+        return 1
+
     pretreat = "p" in result.given
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    input_dir, output_dir = paths
 
     script_dir = script_dir or commands.script_dir()
 
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
 
     # The two folders, checked before anything runs: the concatenated book is

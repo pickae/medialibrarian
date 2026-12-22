@@ -546,6 +546,33 @@ def args_out_of_range(count: int, minimum: int, maximum: int | None) -> bool:
     return count < minimum or (maximum is not None and count > maximum)
 
 
+def path_arguments(spec: Spec, words: list[str], least: int,
+                   most: int) -> list[str] | None:
+    """A command's path arguments made absolute, or None once the command line
+    has been refused.
+
+    Absolute here, at the door, so nothing later depends on the folder a phase
+    happens to run in, and no name opening on a dash or holding a colon reaches
+    a tool that would read it as an option or a protocol. More words than the
+    command takes are refused rather than dropped: a path with a space in it
+    that was not quoted arrives as two, and the run would write to the wrong
+    place.
+    """
+    if len(words) < least:
+        sys.stdout.write(no_args_text(spec))
+        return None
+    if len(words) > most:
+        refuse_usage(spec, "Too many arguments: at most %d expected, got %d "
+                     "(%s).\nPut quotes around a path that holds a space."
+                     % (most, len(words),
+                        ", ".join('"%s"' % word for word in words)))
+        return None
+    if "" in words:
+        refuse_usage(spec, "An empty path was given.")
+        return None
+    return [os.path.abspath(word) for word in words]
+
+
 class _Getopts:
     """``getopts`` in silent mode, over one list of words.
 

@@ -63,9 +63,11 @@ from medialib.lib import (
     subtitleocr,
     titlematch,
     tmdbclient,
+    tmdbidentify,
     tooldeps,
     treewalk,
     tvdbclient,
+    webqueue,
     workerpool,
 )
 from medialib.lib import whisper as whisper_lib
@@ -107,6 +109,14 @@ class Shows:
         self._shows[_key(folder)] = show
 
     def of(self, folder: str):
+        """The show ``folder`` is of, or None where none settles it - or
+        no catalogue answered, which the next asking may."""
+        try:
+            return self._ask(folder)
+        except webqueue.NoAnswer:
+            return None
+
+    def _ask(self, folder: str):
         key = _key(folder)
         if key not in self._shows:
             self._shows[key] = _show_for(folder)
@@ -115,7 +125,11 @@ class Shows:
     def languages_of(self, episode: str):
         """What the show an episode is of is spoken in."""
         try:
-            show = self.of(seriesnames.series_folder_of(episode))
+            show = self._ask(seriesnames.series_folder_of(episode))
+        except webqueue.NoAnswer as error:
+            log("  WARNING: %s about the show's languages; keeping every "
+                "track: %s" % (error, episode))
+            return tmdbidentify.FilmLanguages(unanswered=True)
         except Exception as error:  # noqa: BLE001 - the first track's stands
             log("  WARNING: could not ask the catalogue for the show's "
                 "languages (%s); keeping the first audio track's: %s"
@@ -421,7 +435,21 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
         if seen is not None:
             seen.add(name)
         notes: list = []
-        show = _show_for(show_path, ids, notes)
+        try:
+            show = _show_for(show_path, ids, notes)
+            if show is not None:
+                dated = any(episodes.date_of(os.path.basename(path))
+                            and not episodes.has_episode_token(
+                                os.path.basename(path))
+                            for path in rules.all_episode_files(show_path))
+                seasons = (sorted(show.seasons) if dated else sorted(
+                    rules.episodes_on_disk(show_path).episodes))
+                show = seriesidentify.with_episodes(show, seasons)
+        except webqueue.NoAnswer as error:
+            # In none of the lists: a row there says the catalogue was asked.
+            say("WARNING: %s about %s - left as it is for a later run"
+                % (error, name))
+            continue
         if show is None:
             if "AMBIGUOUS" in notes:
                 lists["ambiguous"].append(name)
@@ -432,12 +460,6 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
             continue
         if shows is not None:
             shows.remember(show_path, show)
-        dated = any(episodes.date_of(os.path.basename(path))
-                    and not episodes.has_episode_token(os.path.basename(path))
-                    for path in rules.all_episode_files(show_path))
-        seasons = (sorted(show.seasons) if dated
-                   else sorted(rules.episodes_on_disk(show_path).episodes))
-        show = seriesidentify.with_episodes(show, seasons)
         read = seriesfolders.read_series_folder(name)
         provider, number = show.tag_provider()
         if tagged is not None:
@@ -597,11 +619,15 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     kept as "<name> - old.mkv"; "" when done, else why not."""
     name = os.path.basename(path)
     found = episodes.episodes_of(name)
-    show = _show_for(seriesnames.series_folder_of(path))
-    if show is None:
-        return "its show is not identified, so there are no runtimes to go by"
     season = found[0][0]
-    show = seriesidentify.with_episodes(show, [season])
+    try:
+        show = _show_for(seriesnames.series_folder_of(path))
+        if show is None:
+            return ("its show is not identified, so there are no runtimes to "
+                    "go by")
+        show = seriesidentify.with_episodes(show, [season])
+    except webqueue.NoAnswer as error:
+        return "%s, so there are no runtimes to go by" % error
     runtimes = []
     for _season, number in found:
         episode = show.episode(season, number)

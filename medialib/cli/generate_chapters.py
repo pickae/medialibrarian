@@ -127,15 +127,17 @@ def _inputs(input_dir: str) -> list[str]:
 def main(argv: list, program: str = "generate-chapters",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    result, status = clioptions.read_command_line(declaration, argv, 2, 2)
+    result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
         return status
-    input_dir, output_dir = result.positionals
-    if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
-    input_dir = os.path.abspath(input_dir)
-    output_dir = os.path.abspath(output_dir)
+    input_dir, output_dir = paths
+    if not os.path.isdir(input_dir):
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
+        return 1
 
     force = "f" in result.given
     min_minutes = float(result.values["minMinutes"] or aichapters.DEFAULT_MIN_MINUTES)

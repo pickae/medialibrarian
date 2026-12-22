@@ -7,6 +7,7 @@ PATH, because the container is the only thing that differs between the cases and
 what is being tested is everything after it.
 """
 
+import errno
 import io
 import os
 import stat
@@ -156,7 +157,7 @@ exit 0
         """x, not e: the archive's own folders are kept, and the flattening above
         is what deals with them - together with the collisions it can produce."""
         destination, log = book
-        assert "x -y -o%s" % destination in log.read_text()
+        assert "x -y -p -o%s" % destination in log.read_text()
 
 
 class TestRar:
@@ -784,6 +785,31 @@ printf a > "$dest/01.jpg"
         cca.extract(str(_zip_named(tmp_path / "b.cbr")), str(destination), 2960,
                     threads=cc.PREPARE_THREADS)
         assert (destination / "01.jpg").exists()
+
+
+class TestABookIsPublishedWhole:
+    def test_a_disk_that_fills_up_leaves_nothing_under_the_name(
+            self, tmp_path, monkeypatch, capsys):
+        pages = tmp_path / "pages"
+        pages.mkdir()
+        (pages / "01.avif").write_bytes(b"page")
+        stage, out = tmp_path / "stage", tmp_path / "out"
+        stage.mkdir()
+        out.mkdir()
+
+        def other_disk(*_args):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+        def full(_source, target):
+            with open(target, "wb") as handle:
+                handle.write(b"PK")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        monkeypatch.setattr(cca.safety.os, "rename", other_disk)
+        monkeypatch.setattr(cca.safety.shutil, "copy2", full)
+        assert not cca.package_book(str(pages), str(out), "Book.cbz", "Book.cbr",
+                                    str(stage), cc.Counters(str(tmp_path)))
+        assert os.listdir(out) == []
+        assert "No space left" in capsys.readouterr().err
 
 
 _PAGES = tuple("Book/%02d.jpg" % page for page in range(1, 9))

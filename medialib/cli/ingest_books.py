@@ -526,7 +526,7 @@ class Run:
                 unpacked = os.path.join(work, "unpacked")
                 os.makedirs(unpacked, exist_ok=True)
                 toolcapture.run(
-                    ["unzip", "-q", "-o", "-d", unpacked, "--", epub], base,
+                    ["unzip", "-q", "-o", "-P", "", "-d", unpacked, "--", epub], base,
                     warning="could not unpack %s to clean it" % base)
                 # A link member allowed in, one pointing inside the book, is
                 # still a link on disk; a book is files in folders.
@@ -718,12 +718,15 @@ def discard_summary(discard_extras: bool, image_resolution: str,
 def main(argv: list, program: str = "ingest-books",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    result, status = clioptions.read_command_line(declaration, argv, 2)
+    result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
         return status
 
-    in_path = result.positionals[0].rstrip("/")
-    out_path = result.positionals[1].rstrip("/")
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
+        return 1
+
+    in_path, out_path = paths
     text_mode = "t" in result.given
     zpaq_archive = "z" in result.given
     clean_structure = "c" in result.given

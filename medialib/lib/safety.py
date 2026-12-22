@@ -26,6 +26,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -355,6 +356,27 @@ def replace_file(source: str, target: str) -> str:
         return _reason(error)
     phaselog.worked()
     return ""
+
+
+def write_text(path: str, text: str) -> None:
+    """Write ``text`` to ``path`` as UTF-8, whole or not at all: a write that
+    stops half way leaves the file that was there. Its folder is made where it
+    is missing, a link is followed, and a failure raises ``OSError``."""
+    path = os.path.realpath(path)
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    staged = "%s.%d-%d.partial" % (os.path.join(
+        folder, "." + os.path.basename(path)), os.getpid(),
+        threading.get_ident())
+    try:
+        with open(staged, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if os.path.exists(path):
+            shutil.copymode(path, staged)
+        os.replace(staged, path)
+    except BaseException:
+        remove_quietly(staged)
+        raise
 
 
 def _split_extension(base: str) -> tuple[str, str]:
