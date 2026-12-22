@@ -20,11 +20,12 @@ jobs:
     # published for each image, and 3.11.4 - the floor below - was never built
     # for 26.04, which ubuntu-latest became. 24.04 is the newest image that has it.
     runs-on: ubuntu-24.04
-    # Well clear of the ~4.5 minutes this job takes, and far under the 6 HOURS
-    # GitHub allows a step by default. A suite this full of child processes can
-    # wait on one that never returns, and the default turns that into a runner
-    # held all day rather than a red job somebody reads.
-    timeout-minutes: 20
+    # Room for the 9 to 13 minutes the suite takes on top of the 12 the tool
+    # install may use, and far under the 6 HOURS GitHub allows a step by
+    # default. A suite this full of child processes can wait on one that never
+    # returns, and the default turns that into a runner held all day rather than
+    # a red job somebody reads.
+    timeout-minutes: 30
     # Both ends of the range pyproject.toml declares, because only the ends can
     # differ: a call that arrived after the floor passes on the newer one and
     # fails on the older, and nobody would find out. 3.11.4 exactly, rather than
