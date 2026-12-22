@@ -1040,16 +1040,9 @@ def _consolidate(declaration: clioptions.Spec, result) -> int:
                 if line.strip():
                     lines.add(line.rstrip())
     target = files[0]
-    directory = os.path.dirname(target)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    # Written beside the target and moved over it, because the target is one
-    # of the inputs: a run cut short leaves the old archive, never half of one.
-    temporary = target + ".consolidating"
-    with open(temporary, "w", encoding="utf-8", errors="surrogateescape",
-              newline="\n") as handle:
-        handle.writelines(line + "\n" for line in sorted(lines))
-    os.replace(temporary, target)
+    # The target is one of the inputs: a run cut short leaves the old archive.
+    safety.write_text(target, "".join(line + "\n" for line in sorted(lines)),
+                      newline="\n", errors="surrogateescape")
     log("Consolidated %d file(s) into %s: %d line(s)"
         % (len(files), target, len(lines)))
     return 0

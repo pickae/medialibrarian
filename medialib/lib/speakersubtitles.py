@@ -20,11 +20,10 @@ way: its plain SubRip is written beside it from its events -
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
 
-from medialib.lib import aispeakernames, cuetimes
+from medialib.lib import aispeakernames, cuetimes, safety
 
 __all__ = [
     "ASS_EXTENSION",
@@ -188,14 +187,6 @@ def ass_text(text: str, called: Mapping[str, str]) -> str:
     return "".join(lines)
 
 
-def _write(path: str, text: str) -> None:
-    """``text`` in place of the file at ``path``, whole or not at all."""
-    staged = path + ".part"
-    with open(staged, "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
-    os.replace(staged, path)
-
-
 def write_speaker_copies(srt: str, called: Mapping[str, str]) -> bool:
     """The labelled transcript at ``srt`` written two ways: its ASS copy
     with the speakers' names (:func:`ass_path`), and itself, in place, as
@@ -213,9 +204,9 @@ def write_speaker_copies(srt: str, called: Mapping[str, str]) -> bool:
     heard = aispeakernames.labels(text)
     named = len({called.get(label, label) for label in heard}) > 1
     if named:
-        _write(ass_path(srt), ass_text(text, called))
+        safety.write_text(ass_path(srt), ass_text(text, called), newline="")
     if heard:
-        _write(srt, plain_text(text))
+        safety.write_text(srt, plain_text(text), newline="")
     return named
 
 

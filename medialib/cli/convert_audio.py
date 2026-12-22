@@ -1595,8 +1595,12 @@ class Run:
             _touch_from(source, stage)
             os.makedirs(os.path.dirname(out) or self.output_dir,
                         exist_ok=True)
-            shutil.move(stage, out)
-            _touch_from(source, out)
+            failure = safety.put_in_place(stage, out)
+            if failure:
+                runlog.error("%s could not be written: %s"
+                             % (relative, failure), files=[source, out])
+            else:
+                _touch_from(source, out)
         except OSError:
             pass
         finally:

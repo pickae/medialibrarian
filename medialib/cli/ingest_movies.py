@@ -48,9 +48,9 @@ from medialib.lib import (
     languages,
     objectaudio,
     pendingedits,
-    phaselog,
     plexnames,
     releaseyear,
+    runlog,
     safety,
     speakersubtitles,
     subtitleocr,
@@ -1415,27 +1415,13 @@ def _size_of(path: str) -> int:
 
 
 def _rename_quiet(source: str, target: str) -> None:
-    """``mv``: a rename where that works, a copy where it cannot.
-
-    The scratch is a tmpfs and the library is on disk, so the move that puts an
-    improved copy in its original's place crosses a file system - which
-    ``os.replace`` refuses and ``mv`` does not.
-    """
-    if safety.would_hide(target):
+    """:func:`safety.replace_file`, a failure said and the run going on."""
+    if not os.path.lexists(source):
         return
-    try:
-        os.replace(source, target)
-        phaselog.worked()
-        return
-    except OSError as error:
-        import errno
-        if error.errno != errno.EXDEV:
-            return
-    try:
-        shutil.move(source, target)
-    except (OSError, shutil.Error):
-        return
-    phaselog.worked()
+    failure = safety.replace_file(source, target)
+    if failure:
+        runlog.warn("%s could not be moved to %s: %s"
+                    % (source, target, failure))
 
 
 def _names_in(directory: str) -> list:

@@ -53,6 +53,7 @@ from medialib.lib import (
     dvdaudio,
     enums,
     isofiles,
+    safety,
     toolcapture,
 )
 from medialib.lib.runlog import log
@@ -539,7 +540,9 @@ def _put(state, made: str, target: str, dated_like: str, label: str) -> bool:
                             "next run: %s" % (target, label))
         return False
     try:
-        shutil.move(made, target)
+        failure = safety.put_in_place(made, target)
+        if failure:
+            raise OSError(failure)
         stamp = os.stat(os.path.join(state.download_dir, dated_like))
         os.utime(target, (stamp.st_atime, stamp.st_mtime))
     except (OSError, shutil.Error):

@@ -413,14 +413,7 @@ def _said(outcome: ailatex.Outcome) -> str:
 
 def _copy(source: str, dest: str) -> str:
     """``source`` copied to ``dest``, whole or not at all: what went wrong."""
-    staged = dest + ".part"
-    try:
-        shutil.copyfile(source, staged)
-        os.replace(staged, dest)
-    except OSError as error:
-        safety.remove_quietly(staged)
-        return str(error)
-    return ""
+    return safety.copy_in_place(source, dest)
 
 
 def _put_folder(made: str, place: str) -> None:

@@ -645,7 +645,10 @@ class Run:
                           + "\n")
                 with open(rows[content]) as handle:
                     shutil.copyfileobj(handle, out)
-            shutil.move(staged, report)
+            failure = safety.put_in_place(staged, report)
+            if failure:
+                raise OSError("%s could not be written: %s"
+                              % (report, failure))
             log('Wrote %d %s row(s) to "%s"' % (row_count, content, report))
             written += 1
             _append_bytes(reports_path, os.fsencode(report) + b"\0")

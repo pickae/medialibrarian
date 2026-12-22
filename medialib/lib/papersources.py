@@ -152,11 +152,7 @@ class Kept:
     def put(self, question: str, answer: str) -> None:
         """Keep an answer, whole or not at all: another run may be reading."""
         try:
-            os.makedirs(self.where, exist_ok=True)
-            handle, staged = tempfile.mkstemp(dir=self.where)
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
-                out.write(answer)
-            os.replace(staged, self._path(question))
+            safety.write_text(self._path(question), answer)
         except OSError:
             pass
 
