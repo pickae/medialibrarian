@@ -116,7 +116,7 @@ The reverse nesting is allowed: an input **inside** the output (`<library>` and
 
 `ytdlp` downloads, and `plex-letterboxd-sync` talks to a Plex server, plex.tv
 (for the account's watchlist), Letterboxd and — once `tmdbApiKey` is set —
-TheMovieDB, so both obviously reach the network. Four other commands do too,
+TheMovieDB, so both obviously reach the network. These commands do too,
 which is less obvious:
 
 - **`ingest-music`** runs beets with the config that ships beside it (another
@@ -138,6 +138,14 @@ which is less obvious:
   (OpenSubtitles.org, OpenSubtitles.com, SubDL); the logins reach the download
   helper through its environment, and SubDL's API key goes to SubDL in the
   request's address, which is where its API takes it.
+- **`ingest-series`** asks TheMovieDB and TheTVDB what a show is and what its
+  episodes are called, each only with its key set, and downloads subtitles from
+  the same catalogues as `ingest-movies`.
+- **`find-covers`** sends the names of an album, book or show, taken from tags
+  and folder names, to the catalogues of the `coverSearch` setting. Under `-A`
+  the file's whole path goes to your language model and its web search instead
+  ([docs](commands/find-covers.md#the-search)), and the candidate covers it
+  finds are shown to your vision model.
 - **`ingest-papers`** sends arXiv, Crossref, DataCite, OpenAlex and (with a key)
   Semantic Scholar an identifier read off a PDF, or its title and an author's
   name - never the file. A PDF that does not read like a paper is not looked up
