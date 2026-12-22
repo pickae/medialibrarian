@@ -139,11 +139,10 @@ def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
                 "-O %s asks a language model, and one is asked only under -A."
                 % phase)
             return None
-    if clioptions.args_out_of_range(len(result.positionals), 2, 2):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return None
-    in_path, out_path = (path.rstrip("/\\") or path
-                         for path in result.positionals)
+    in_path, out_path = paths
     if not os.path.exists(in_path):
         sys.stderr.write(
             '\nError: path not found: "%s"\nNothing was changed.\n' % in_path)
@@ -673,7 +672,9 @@ def _handle_unchanged(
         return
     os.makedirs(os.path.dirname(target), exist_ok=True)
     if book.folder:
-        shutil.copytree(book.src, target)
+        if not _copy_book_folder(book.src, target):
+            stats.add(failed=1)
+            return
     elif not _copy_book(book.src, target):
         stats.add(failed=1)
         return
@@ -783,6 +784,22 @@ def _copy_book(src: str, target: str) -> bool:
     finally:
         if sibling:
             safety.remove_quietly(sibling)
+
+
+def _copy_book_folder(src: str, target: str) -> bool:
+    """:func:`_copy_book` for a book that is a folder of pages."""
+    sibling = tempfile.mkdtemp(prefix=".copy.", dir=os.path.dirname(target) or ".")
+    copied = os.path.join(sibling, os.path.basename(target))
+    try:
+        shutil.copytree(src, copied)
+        os.rename(copied, target)
+        return True
+    except (OSError, shutil.Error) as error:
+        runlog.error("could not copy %s: %s" % (os.path.basename(src), error),
+                     files=[src, target])
+        return False
+    finally:
+        shutil.rmtree(sibling, ignore_errors=True)
 
 
 def _pack_archive_to_cbz(src: str, target: str, work_dir: str,

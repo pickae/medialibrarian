@@ -89,6 +89,7 @@ from medialib.lib import (
     toolcapture,
     tooldeps,
     treewalk,
+    webqueue,
     workerpool,
 )
 from medialib.lib import whisper as whisper_lib
@@ -151,9 +152,12 @@ class Run(runstate.State):
         rules._object_flags(movie, tracks)
 
         keep_parts: frozenset = self.keep_parts
-        keep_tracks = "tracks" in keep_parts
         kept = self.keep_languages
         film = self.film_languages(movie)
+        if film.unanswered:
+            # Which soundtrack is the original's is not known, so none may go.
+            keep_parts = keep_parts | {"tracks"}
+        keep_tracks = "tracks" in keep_parts
         changed = rules.decide_actions(tracks, movie, self.ram_root,
                                        film.original, film.spoken, keep_parts,
                                        kept)
@@ -345,7 +349,7 @@ class Run(runstate.State):
         kept = self.keep_languages
 
         def keeps(audio) -> bool:
-            if "tracks" in self.keep_parts:
+            if film.unanswered or "tracks" in self.keep_parts:
                 return True
             return trackmodel._language_kept(
                 trackmodel.Track(language=audio.language,
@@ -370,7 +374,8 @@ class Run(runstate.State):
 
     def film_languages(self, movie: str) -> tmdbidentify.FilmLanguages:
         """What TMDb says the film is spoken in, or nothing - which keeps the
-        first audio track's language.
+        first audio track's language. Where it did not answer, every track is
+        kept.
 
         The film is known by the id tag its own name or its folder's carries,
         and before the tagging has put one there by what the tagging would
@@ -406,6 +411,11 @@ class Run(runstate.State):
                        else film_tags.known_tag_of(movie))
             return (tmdbidentify.film_languages(tag) if tag
                     else tmdbidentify.FilmLanguages())
+        except webqueue.NoAnswer as error:
+            if wait:
+                log("  WARNING: %s about the film's languages; keeping every "
+                    "track: %s" % (error, movie))
+            return tmdbidentify.FilmLanguages(unanswered=True)
         except Exception as error:  # noqa: BLE001 - the first track's language stands
             log("  WARNING: could not ask TMDb for the film's languages "
                 "(%s); keeping the first audio track's: %s" % (error, movie))

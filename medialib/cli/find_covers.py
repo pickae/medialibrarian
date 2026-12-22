@@ -1458,8 +1458,8 @@ def main(argv: list, program: str = "find-covers",
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, 2):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
     if "f" in result.given and "k" in result.given:
         clioptions.refuse_usage(
@@ -1474,9 +1474,9 @@ def main(argv: list, program: str = "find-covers",
             "-%s has nothing to do with it" % beside_the_point[0])
         return 1
 
-    input_arg, output_arg = result.positionals
+    input_arg, output_arg = paths
     if not os.path.isdir(input_arg):
-        clioptions.refuse_missing_dir(declaration, input_arg)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
     input_dir = os.path.realpath(input_arg)
     output_dir = os.path.realpath(output_arg)

@@ -162,6 +162,16 @@ def test_a_curls_outcome_is_heard(status, stderr, closed):
     assert ("a.example" in webqueue.resting()) is closed
 
 
+@pytest.mark.parametrize("stderr, gone", [
+    (b"curl: (22) The requested URL returned error: 404", True),
+    (b"curl: (22) The requested URL returned error: 500", False),
+    (b"curl: (28) Operation timed out", False),
+])
+def test_a_page_that_is_not_there_is_an_answer(stderr, gone):
+    assert webqueue.not_there(
+        subprocess.CompletedProcess([], 22, b"", stderr)) is gone
+
+
 def test_a_rest_in_the_file_is_every_process_own(tmp_path):
     path = str(tmp_path / "queue.sqlite")
     script = ("import sys; from medialib.lib import webqueue; "

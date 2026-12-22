@@ -1017,16 +1017,16 @@ def main(argv: list, program: str = "convert-video",
                                 error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
     script_dir = script_dir or commands.script_dir()
 
     settings = rules.Settings(
         script_dir=script_dir,
-        input_dir=result.positionals[0],
-        output_dir=result.positionals[1],
+        input_dir=paths[0],
+        output_dir=paths[1],
         cores=int(result.values["CORES"] or runlog.cpu_count()),
         # -A picks the profile per file, unless -p names one.
         video_profile=(result.values["videoProfile"]
@@ -1106,8 +1106,7 @@ def main(argv: list, program: str = "convert-video",
         return 1
 
     if not os.path.isdir(settings.input_dir):
-        clioptions.refuse_missing_dir(declaration,
-                                      settings.input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
     # Before the output folder is created: a re-encode written inside the input is
     # a video this script would find and re-encode again on the next run.

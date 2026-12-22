@@ -436,6 +436,19 @@ def answered(url: str, *, at: float | None = None) -> None:
 _CURL_ERROR = re.compile(rb"returned error: (\d{3})")
 
 
+class NoAnswer(Exception):
+    """A site was asked and nothing came back: no network, a timeout, a server
+    error, a site left alone. Not the same as an answer of nothing - the
+    question is still open, and a later run may ask it again."""
+
+
+def not_there(done: subprocess.CompletedProcess) -> bool:
+    """Whether a finished ``curl -fS`` was told the thing asked for does not
+    exist, which is an answer."""
+    found = _CURL_ERROR.search(done.stderr or b"")
+    return bool(found and int(found.group(1)) in (404, 410))
+
+
 def heard(url: str, done: subprocess.CompletedProcess) -> None:
     """What the site of ``url`` answered a finished ``curl -fS`` whose error
     output was kept: a complaint, an answer, or - no network, a page that is
