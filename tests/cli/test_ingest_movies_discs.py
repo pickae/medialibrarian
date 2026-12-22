@@ -12,6 +12,7 @@ import pytest
 
 from medialib.cli import ingest_discs
 from medialib.cli import ingest_movies_discs as discphase
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli.ingest_discs import Source
 from medialib.lib import safety
 from medialib.lib.discimages import Disc, Title
@@ -48,7 +49,7 @@ class _Listing:
 
 
 def _state(tmp_path, listing=()):
-    return SimpleNamespace(script_dir=str(tmp_path / "data"),
+    return runstate.State(script_dir=str(tmp_path / "data"),
                            fragments_file="", skips=safety.RunSkipLog(),
                            disc_listing_site=_Listing(listing))
 

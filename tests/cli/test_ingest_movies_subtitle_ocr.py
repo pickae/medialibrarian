@@ -11,6 +11,7 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import languages
 
@@ -189,7 +190,8 @@ class TestTheRemuxReadsThem:
         assert usage.seconds == 16.0
         logged = []
         monkeypatch.setattr(run_module, "log", logged.append)
-        run_module._report_ocr_usage(usage)
+        monkeypatch.setattr(startup, "log", logged.append)
+        startup.report_ocr_usage(usage)
         assert logged == [
             "Model time over the run (subtitle OCR):\n"
             "    ocr:        4 request(s) in    16.0s, 200 token(s) written, "

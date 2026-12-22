@@ -33,6 +33,7 @@ from medialib.cli import ingest_discs as discs
 from medialib.cli import ingest_extras as extras
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_state as runstate
 from medialib.lib import (
     discimages,
     dvdcompare,
@@ -54,12 +55,12 @@ ASKED_RECORD = os.path.join("ingest-movies", "ingest-movies-extras-asked.txt")
 
 # --- the chain -------------------------------------------------------------------
 
-def listing(state, film: str, year: str, kind: str) -> list[str]:
+def listing(state: runstate.State, film: str, year: str, kind: str) -> list[str]:
     """dvdcompare.net's extras lines for the film, or [] where it cannot be
     asked or does not know the film."""
     if not film or not year:
         return []
-    site = getattr(state, "disc_listing_site", None)
+    site = state.disc_listing_site
     if site is None:
         if not tooldeps.tool_present("curl"):
             return []
@@ -80,10 +81,10 @@ def by_listing(lengths: dict, lines: list[str]) -> dict:
     return discimages.match_listing(lengths, listed)
 
 
-def film_of(state, folder: str) -> tuple[str, str]:
+def film_of(state: runstate.State, folder: str) -> tuple[str, str]:
     """The film's title and year, read off its folder's cleaned name."""
     name = os.path.basename(os.path.normpath(folder))
-    cleaned = layoutphase.rename(name, getattr(state, "fragments_file", ""))
+    cleaned = layoutphase.rename(name, state.fragments_file)
     film, year = rules._film_title_year(cleaned)
     return film or cleaned, year
 
@@ -125,7 +126,7 @@ def generic_extras(root: str) -> dict[str, list[str]]:
     return found
 
 
-def _names_for(state, film: str, files: list[str]) -> dict[str, str]:
+def _names_for(state: runstate.State, film: str, files: list[str]) -> dict[str, str]:
     """The names the chain gives ``files``, the extras of the film in the
     folder ``film``, by path."""
     title, year = film_of(state, film)
@@ -163,7 +164,7 @@ def _folder_for(film: str, path: str, name: str) -> str:
     return folder
 
 
-def name_extras(state, root: str) -> int:
+def name_extras(state: runstate.State, root: str) -> int:
     """Every extra under ``root`` whose file name says nothing named, where
     the listing or the model knows it; how many were renamed."""
     found = generic_extras(root)

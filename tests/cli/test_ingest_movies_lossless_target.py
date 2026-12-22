@@ -18,6 +18,7 @@ from medialib.cli import ingest_movies as im
 from medialib.cli import ingest_movies_carry as carry
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import clioptions
 
@@ -280,6 +281,7 @@ class TestThePhase:
         monkeypatch.setattr(run, "improve_main_movies",
                             lambda *a, **k: None)
         monkeypatch.setattr(run, "log", said.append)
+        monkeypatch.setattr(startup, "log", said.append)
         state = run.Run(whisper={"device": "cpu"})
         run._films_in_lanes(state, str(tmp_path), False, lanes.FilmLocks())
         assert any("Phase: transcoding lossless audio to flac" in line

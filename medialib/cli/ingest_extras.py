@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from medialib import commands
 from medialib.cli import ingest_discs as discs
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli.ingest_discs import Source
 from medialib.lib import (
     aidiscextras,
@@ -122,10 +123,10 @@ class AskedRecord:
                 "written (%s): the next run asks again" % error)
 
 
-def asked_record(state, record_path: str) -> AskedRecord:
+def asked_record(state: runstate.State, record_path: str) -> AskedRecord:
     """The run's record of the extras the model was asked about, kept at
     ``record_path`` under the data directory's logs - read once a run."""
-    record = getattr(state, "extras_asked", None)
+    record = state.extras_asked
     if record is None:
         record = AskedRecord(commands.logs_file(state.script_dir, record_path)
                              if state.script_dir else "")
@@ -136,7 +137,7 @@ def asked_record(state, record_path: str) -> AskedRecord:
     return record
 
 
-def ask_model(state, record_path: str, what: str, year: str, kind: str,
+def ask_model(state: runstate.State, record_path: str, what: str, year: str, kind: str,
               names_of_discs: list[str], items: dict, listing: Sequence[str] = (),
               subject: str = "Film") -> dict:
     """The names the web-searching model is sure of for ``items`` - each a
@@ -159,7 +160,7 @@ def ask_model(state, record_path: str, what: str, year: str, kind: str,
                             items[path].source, "", tuple(items[path].audio),
                             tuple(items[path].subtitles))
          for key, path in asked.items()],
-        list(listing), meter_file=getattr(state, "disc_meter", ""),
+        list(listing), meter_file=state.disc_meter,
         subject=subject, on_answer=lambda: replied.append(True))
     if replied:
         record.add({keys[path]: path for path in unasked})
@@ -191,7 +192,7 @@ def disc_names(folder: str) -> list[str]:
 
 # --- renaming ------------------------------------------------------------------
 
-def rename(state, path: str, name: str, into: str = "") -> bool:
+def rename(state: runstate.State, path: str, name: str, into: str = "") -> bool:
     """``path`` renamed to ``name`` - in its folder, or in ``into`` - with
     the sidecars that share its name; whether it was."""
     folder, old = os.path.split(path)

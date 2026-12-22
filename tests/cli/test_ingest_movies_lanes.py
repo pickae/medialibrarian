@@ -10,6 +10,7 @@ import pytest
 
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
 from medialib.lib import console, tmdblookup
 from medialib.lib import whisper as whisper_lib
 
@@ -327,6 +328,7 @@ class TestTheMiddleOfTheIngest:
         monkeypatch.setattr(run_module.commentarytranscription,
                             "export_commentary", export_commentary)
         monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
         state = run_module.Run(
             script_dir="", ram_root=str(tmp_path), skips=None,
             fragments_file="",
@@ -368,6 +370,7 @@ class TestTheMiddleOfTheIngest:
                             lambda *a, **k: None)
         monkeypatch.setattr(run_module, "main_movies", lambda root: [])
         monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
         state = run_module.Run(whisper={"device": "cpu"})
         run_module._films_in_lanes(state, str(tmp_path), False,
                                    lanes.FilmLocks(), fetching=Fetching())
@@ -412,6 +415,7 @@ def test_an_interrupt_still_waits_for_the_lanes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(run_module, "_transcode_lossless", interrupted)
     monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+    monkeypatch.setattr(startup, "log", lambda *a, **k: None)
     state = run_module.Run(whisper={"device": "cpu"})
     with pytest.raises(SystemExit):
         run_module._films_in_lanes(state, str(tmp_path), False,
@@ -545,5 +549,6 @@ class TestTheRemuxAsksForTheFilmsLanguages:
             raise RuntimeError("no network")
         state, _asked, _answer = self._state(monkeypatch, broken)
         monkeypatch.setattr(run_module, "log", lambda line: None)
+        monkeypatch.setattr(startup, "log", lambda line: None)
         assert state.film_languages("/f/F/F.mkv") \
             == run_module.tmdbidentify.FilmLanguages()

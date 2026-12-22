@@ -27,6 +27,7 @@ from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_run as movierun
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli import ingest_series as rules
@@ -233,7 +234,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
 
     script_dir = script_dir or commands.script_dir()
     runcontext.settle("LOG_TIMESTAMPS", "1")
-    roots, names = movierun._resolve_roots(declaration, result.positionals)
+    roots, names = startup.resolve_roots(declaration, result.positionals)
     if roots is None:
         return 1
 
@@ -338,7 +339,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 
 # --- the layout ------------------------------------------------------------------
 
-def _lay_out(state, root: str, omit: frozenset = frozenset(),
+def _lay_out(state: movierun.Run, root: str, omit: frozenset = frozenset(),
             remux_ahead: bool = False) -> set:
     """The layout phases: the junk gone, every video Matroska, each loose
     episode and season pack in its show's folder, every season in a
@@ -350,9 +351,9 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     episode into Matroska as part of the one copy it makes: the episodes are
     left as they are, and only the rest is muxed, once the layout is done."""
     if "junk" in omit:
-        phaselog.omitted(movierun.JUNK_PHASE, "-o junk", log)
+        phaselog.omitted(startup.JUNK_PHASE, "-o junk", log)
     else:
-        with phaselog.Phase(movierun.JUNK_PHASE, log=log):
+        with phaselog.Phase(startup.JUNK_PHASE, log=log):
             layoutphase.cleanup(root)
     seriesdiscs.rip_discs(state, root)
     if not remux_ahead:
@@ -360,7 +361,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
                             log=log):
             muxphase.mkv_mux(root)
     named = (convertphase.named_remuxes(root)
-             if getattr(state, "convert_remuxes", False) else set())
+             if state.convert_remuxes else set())
     with phaselog.Phase("normalising file extensions to lower case", log=log):
         safety.lower_case_extensions(root, state.skips)
     with phaselog.Phase("sorting loose episodes and season packs into their "
@@ -390,7 +391,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
 
 
 def _layout_only(program: str, script_dir: str, roots: list) -> int:
-    def run_root(state, root: str) -> None:
+    def run_root(state: movierun.Run, root: str) -> None:
         _lay_out(state, root)
         layoutphase.cleanup(root)
 
@@ -728,7 +729,7 @@ def _read_srt(path: str) -> list:
     return cues
 
 
-def _split_phase(state, root: str, name: str, script_dir: str) -> None:
+def _split_phase(state: movierun.Run, root: str, name: str, script_dir: str) -> None:
     files = multi_episode_files(root)
     if not files:
         log("  No file holds more than one episode")
@@ -737,7 +738,7 @@ def _split_phase(state, root: str, name: str, script_dir: str) -> None:
     for path in files:
         log("Splitting: " + path)
         why = split_file(path, state.ram_root, log,
-                         getattr(state, "split_meter", ""))
+                         state.split_meter)
         if why:
             log("  Left whole: " + why)
             left.append("%s\n    %s" % (path, why))
@@ -813,7 +814,7 @@ def _names_only(roots: list, names: list, write: bool,
         ingest_only.abort_trap_dir("ingestSeriesNames.", scratch_dirs)
         for root, name in zip(roots, names, strict=True):
             with phaselog.Phase(
-                    '%s in "%s"' % (movierun.NAMING_PHASE, root)
+                    '%s in "%s"' % (startup.NAMING_PHASE, root)
                     + ("" if write else " - DRY RUN, nothing will be renamed"),
                     log=say):
                 _names_in(None, root, name, write, script_dir, usage, whisper)
@@ -1207,7 +1208,7 @@ def found_episode(shows: Shows | None, episode: str, index: _EpisodeIndex,
             for copy, _matched in _copies_of(episode, index, shows)]
 
 
-def start_carry(state, root: str):
+def start_carry(state: movierun.Run, root: str):
     """The carry-over of every episode under ``root`` from the media
     server's copy, looked up on a thread of its own from now on."""
     carry = carryphase.LibraryCarry(
@@ -1379,12 +1380,12 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
             "-A", log)
         if extras_llm is None:
             return 1
-    subtitle_work = movierun._settle_subtitle_work()
-    quality = movierun._settle_ffsubsync_quality() if subtitle_work else "no"
+    subtitle_work = startup.settle_subtitle_work()
+    quality = startup.settle_ffsubsync_quality() if subtitle_work else "no"
     if subtitle_work:
-        movierun._warn_without_subcleaner()
+        startup.warn_without_subcleaner()
     if "ocr" not in omit:
-        movierun._warn_without_seconv()
+        startup.warn_without_seconv()
     if not tvdbclient.available():
         log("tvdbApiKey is not set: a show TMDb cannot name is not asked of "
             "TheTVDB")
@@ -1430,12 +1431,12 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         durationcheck.report()
         whisper_lib.report_fallbacks(ram_root)
         movierun._report_commentary_orphans(orphans)
-        movierun._report_unsure_commentaries(unsure)
+        startup.report_unsure_commentaries(unsure)
         if judge_usage.requests:
-            movierun._report_commentary_judge_usage(judge_usage)
+            startup.report_commentary_judge_usage(judge_usage)
         if ocr_usage.requests:
-            movierun._report_ocr_usage(ocr_usage)
-        movierun._report_subtitle_ads_usage(ads_meter)
+            startup.report_ocr_usage(ocr_usage)
+        startup.report_subtitle_ads_usage(ads_meter)
         if names_usage.requests:
             commentarynaming._report_commentary_names_usage(names_usage)
 
@@ -1444,6 +1445,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     if subtitle_work:
         whisper = commentarytranscription.whisper_plan(ram_root)
     shows = Shows()
+    tagged: dict = {}
     state = movierun.Run(
         script_dir=script_dir, ram_root=ram_root, skips=skips,
         fragments_file="", whisper=whisper,
@@ -1456,7 +1458,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         keep_parts=keep_parts, omit_phases=omit, extras_llm=extras_llm,
         film_year_meter="", film_tags=None, carry=None,
         keep_languages=kept, subtitle_languages=wanted,
-        tagged={}, commentary_orphans=orphans,
+        tagged=tagged, commentary_orphans=orphans,
         items=rules.episode_files, languages_of=shows.languages_of,
         shows=shows, split_meter=os.path.join(ram_root, "split.meter"),
         ai=bool(result.values.get("extrasChapters")))
@@ -1466,11 +1468,11 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
             for root in ingestable:
                 _ingest(state, root, subtitle_work, listed[root])
         if "tagging" not in omit:
-            _write_duplicates(script_dir, state.tagged, log)
+            _write_duplicates(script_dir, tagged, log)
         if rules.write_lines(
                 commands.logs_file(script_dir, COMMENTARY_ORPHANS_LIST),
                 "Commentary transcripts with no matching track:",
-                state.commentary_orphans):
+                orphans):
             log('Commentary transcript(s) with no matching track in the '
                 'episode, listed in "%s"' % commands.logs_file(
                     script_dir, COMMENTARY_ORPHANS_LIST))
@@ -1493,7 +1495,7 @@ class _NoTags(lanes.FilmTags):
         return {}
 
 
-def _start_sidecar_lane(state, root: str, locks, row):
+def _start_sidecar_lane(state: movierun.Run, root: str, locks, row):
     """The subtitles that arrived beside the episodes tested and synced on a
     thread of their own, each before its episode's remux takes it in - or
     None, without an ffsubsync that can say how sure it is."""
@@ -1515,7 +1517,7 @@ def _start_sidecar_lane(state, root: str, locks, row):
     return lane
 
 
-def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
+def _ingest(state: movierun.Run, root: str, subtitle_work: bool, name: str) -> None:
     omit: frozenset = state.omit_phases
     log("Starting ingest: " + root)
     held = len(state.skips.skips)
@@ -1523,7 +1525,8 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
 
     # Each show asked for now, so the remux keeps the language the show was
     # made in; the names are written only at the end.
-    if os.environ.get("tmdbApiKey") or tvdbclient.available():
+    if state.shows is not None and (os.environ.get("tmdbApiKey")
+                                    or tvdbclient.available()):
         for show in rules.shows_in(root):
             state.shows.of(show)
 
@@ -1541,7 +1544,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # The server's copies looked up and measured against while the phases up
     # to the lanes run, as ingest-movies does.
     state.carry = None
-    if movierun._has_tool("curl") and "plex" not in omit:
+    if startup.has_tool("curl") and "plex" not in omit:
         state.carry = start_carry(state, root)
 
     if "roles" in omit:
@@ -1560,7 +1563,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     elif subtitle_work:
         phaselog.omitted(listening, "-o commentary", log)
     else:
-        phaselog.missing(listening, movierun.NO_SUBTITLE_TOOLS, log)
+        phaselog.missing(listening, startup.NO_SUBTITLE_TOOLS, log)
 
     carrying = ("settling what each episode carries over from the media "
                 "server's copy")
@@ -1606,27 +1609,27 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                              state.skips.skips[held:], True, False, log)
 
     if "subtitles" in omit:
-        phaselog.omitted(movierun.DOWNLOAD_PHASE, "-o subtitles", log)
+        phaselog.omitted(startup.DOWNLOAD_PHASE, "-o subtitles", log)
     elif subtitle_work:
-        with phaselog.Phase(movierun.DOWNLOAD_PHASE, log=log):
+        with phaselog.Phase(startup.DOWNLOAD_PHASE, log=log):
             subtitlefiles.download_subs(
                 root, subtitlefiles.providers_to_ask(),
                 movierules.MAX_SYNC_OFFSET, movierules.MAX_SYNC_QUALITY_OFFSET,
                 state.ffsubsync_quality, log, wanted=state.subtitle_languages)
     else:
-        phaselog.missing(movierun.DOWNLOAD_PHASE, movierun.NO_SUBTITLE_TOOLS,
+        phaselog.missing(startup.DOWNLOAD_PHASE, startup.NO_SUBTITLE_TOOLS,
                          log)
 
     if "commentary" in omit:
-        phaselog.omitted(movierun.NAMING_PHASE, "-o commentary", log)
+        phaselog.omitted(startup.NAMING_PHASE, "-o commentary", log)
     else:
-        with phaselog.Phase(movierun.NAMING_PHASE, log=log):
+        with phaselog.Phase(startup.NAMING_PHASE, log=log):
             _names_in(state.whisper or None, root, name, True,
                       state.script_dir, state.commentary_names_usage)
     chapters = "looking up chapters"
     if "chapters" in omit:
         phaselog.omitted(chapters, "-o chapters", log)
-    elif not movierun._has_tool("curl"):
+    elif not startup.has_tool("curl"):
         phaselog.missing(chapters, "curl is not installed", log)
     else:
         _chapter_phase(root, os.path.join(state.ram_root,
@@ -1635,7 +1638,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     comparing = "comparing with the media server"
     if "plex" in omit:
         phaselog.omitted(comparing, "-o plex", log)
-    elif not movierun._has_tool("curl"):
+    elif not startup.has_tool("curl"):
         phaselog.missing(comparing, "curl is not installed", log)
     else:
         with phaselog.Phase(comparing, log=log):

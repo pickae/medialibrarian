@@ -16,6 +16,7 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 
 pytestmark = pytest.mark.pure
@@ -47,10 +48,11 @@ def decide(monkeypatch):
                             lambda path, **_: info)
         monkeypatch.setattr(run_module.dolbyvision, "stream_has_rpu",
                             lambda path: has_rpu)
-        monkeypatch.setattr(run_module, "_has_tool",
+        monkeypatch.setattr(startup, "has_tool",
                             lambda name: has_dovi_tool)
         if logs is not None:
             monkeypatch.setattr(run_module, "log", logs.append)
+            monkeypatch.setattr(startup, "log", logs.append)
         state = run_module.Run(script_dir="")
         return state.decide_dolby_vision_job("/x/Film (2020).mkv",
                                              tracks or _tracks())
@@ -268,6 +270,7 @@ class TestWhenThePreparationFails:
         with open(movie, "wb") as handle:
             handle.write(rules.MATROSKA_MAGIC)
         monkeypatch.setattr(run_module, "log", lambda line: None)
+        monkeypatch.setattr(startup, "log", lambda line: None)
         monkeypatch.setattr(run_module.dolbyvision, "convert_to_profile81",
                             lambda movie, out, **k: open(out, "w").close() or 0)
         state = run_module.Run(script_dir="")
@@ -283,6 +286,7 @@ class TestWhenThePreparationFails:
             handle.write(rules.MATROSKA_MAGIC)
         logs = []
         monkeypatch.setattr(run_module, "log", logs.append)
+        monkeypatch.setattr(startup, "log", logs.append)
         # A shell STATUS, so a failure is non-zero - `False` would read as the
         # 0 that means it worked.
         monkeypatch.setattr(run_module.dolbyvision, "convert_to_profile81",

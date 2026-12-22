@@ -15,6 +15,7 @@ import pytest
 
 from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import chapterdb, dvdcompare, tmdblookup, webqueue
 from medialib.lib.commentarynames import Disc, Release
@@ -36,8 +37,9 @@ def library(tmp_path, monkeypatch):
     root = tmp_path / "Films"
     (root / FILM).mkdir(parents=True)
     (root / FILM / (FILM + ".mkv")).write_bytes(b"")
-    monkeypatch.setattr(run, "_has_tool", lambda _name: True)
+    monkeypatch.setattr(startup, "has_tool", lambda _name: True)
     monkeypatch.setattr(run, "log", lambda *a, **k: None)
+    monkeypatch.setattr(startup, "log", lambda *a, **k: None)
     return root
 
 

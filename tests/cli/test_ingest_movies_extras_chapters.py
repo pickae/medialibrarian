@@ -16,6 +16,7 @@ import pytest
 from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 from medialib.lib import llmclient
 
 pytestmark = pytest.mark.fs
@@ -50,6 +51,7 @@ def work(monkeypatch, tmp_path):
         (folder / "Featurettes" / name).touch()
     logs: list = []
     monkeypatch.setattr(run, "log", logs.append)
+    monkeypatch.setattr(startup, "log", logs.append)
     written: list = []
     monkeypatch.setattr(run.chapterdb, "write_chapters",
                         lambda movie, chosen: written.append((movie, chosen))

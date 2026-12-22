@@ -22,6 +22,7 @@ from medialib.cli import ingest_movies as movierules
 from medialib.cli import ingest_movies_convert as convertphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_mux as muxphase
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     aisubtitleads,
@@ -326,7 +327,7 @@ def ocr_only(program: str, script_dir: str, roots: list,
             safety.exit_if_aborted()
     finally:
         if usage.requests:
-            movierun._report_ocr_usage(usage)
+            startup.report_ocr_usage(usage)
         ramscratch.run_exit_cleanup()
     return 0
 
@@ -476,8 +477,7 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
     tools = ["ffmpeg", "ffprobe", "ffsubsync"] + (["pipx"] if write else [])
     if tooldeps.require_tools(program, tools):
         return 1
-    from medialib.cli import ingest_movies_run as movierun
-    ffsubsync_quality = movierun._settle_ffsubsync_quality(
+    ffsubsync_quality = startup.settle_ffsubsync_quality(
         judged="a subtitle", say_unchecked=False)
     if ffsubsync_quality == "no":
         sys.stderr.write("This ffsubsync cannot refuse an alignment, so every "
@@ -490,7 +490,7 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
         say(subtitlefiles.missing_login_warning(providers)
             + ("" if download else ", the subtitles already here are only "
                "tested"))
-    movierun._warn_without_subcleaner()
+    startup.warn_without_subcleaner()
     done_file = commands.logs_file(script_dir, done_path)
     done = (donelog.DoneLog(done_file, key=done_key) if done_key is not None
             else donelog.DoneLog(done_file))
@@ -512,11 +512,11 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
                         write, say, providers or None, done, wanted=wanted)
                 for verdict, found in verdicts.items():
                     totals[verdict] += len(found)
-                movierun._write_subtitle_list(
+                startup.write_subtitle_list(
                     commands.logs_file(script_dir, list_pattern % name),
                     root, verdicts, write)
         say(subtitle_totals(totals, item_singular=item_singular))
-        movierun._report_subtitle_ads_usage(ads_meter)
+        startup.report_subtitle_ads_usage(ads_meter)
     if not write:
         steps = []
         if totals["kept"]:
@@ -637,10 +637,10 @@ def commentary_only(program: str, script_dir: str, roots: list, *,
     if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge"]):
         return 1
     from medialib.cli import ingest_movies_run as movierun
-    if not movierun._settle_subtitle_work(commentary_only=True):
+    if not startup.settle_subtitle_work(commentary_only=True):
         log("Commentary-only has no other phase to run - nothing was done.")
         return 0
-    ffsubsync_quality = movierun._settle_ffsubsync_quality(judged="")
+    ffsubsync_quality = startup.settle_ffsubsync_quality(judged="")
     ramscratch.init_ram_base()
     ram_root, status = ramscratch.ram_scratch_dir(ram_prefix)
     if status != 0:
@@ -678,7 +678,7 @@ def commentary_only(program: str, script_dir: str, roots: list, *,
                     state, producer),
                 movierules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
                 lambda prefix, movie, _durations=durations:
-                movierun._sidecar_too_small(prefix, movie, _durations),
+                startup.sidecar_too_small(prefix, movie, _durations),
                 same_commentary_name=movierules._same_commentary,
                 orphans=root_orphans,
                 unfixed=root_unfixed if unfixed_list else None)

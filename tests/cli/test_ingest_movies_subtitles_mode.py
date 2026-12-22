@@ -15,6 +15,7 @@ import pytest
 
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 
 pytestmark = pytest.mark.fs
 
@@ -40,16 +41,17 @@ def stubbed(monkeypatch, tmp_path):
     tools: list = []
     monkeypatch.setattr(run.tooldeps, "require_tools",
                         lambda _program, specs: tools.append(specs) or 0)
-    monkeypatch.setattr(run, "_settle_ffsubsync_quality",
+    monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                         lambda **_k: "confidence")
     monkeypatch.setenv("openSubtitlesUser", "u")
     monkeypatch.setenv("openSubtitlesPassword", "p")
     monkeypatch.delenv("openSubtitlesComUser", raising=False)
     monkeypatch.delenv("openSubtitlesComPassword", raising=False)
     monkeypatch.delenv("subDlApiKey", raising=False)
-    monkeypatch.setattr(run.subtitleads, "available", lambda: True)
+    monkeypatch.setattr(startup.subtitleads, "available", lambda: True)
     logs: list = []
     monkeypatch.setattr(run, "log", logs.append)
+    monkeypatch.setattr(startup, "log", logs.append)
     monkeypatch.setattr(phasemodes, "log", logs.append)
 
     for name in ("cleanup", "movies_into_subfolders",
@@ -180,7 +182,7 @@ class TestThePhaseRunsAndNothingElse:
 
     def test_without_subcleaner_it_says_so_once_and_goes_on(
             self, stubbed, tmp_path, monkeypatch):
-        monkeypatch.setattr(run.subtitleads, "available", lambda: False)
+        monkeypatch.setattr(startup.subtitleads, "available", lambda: False)
         films = _library(tmp_path, "Films")
         docs = _library(tmp_path, "Documentaries")
         assert _main(stubbed, "-wO", "subtitles", str(films), str(docs)) == 0
@@ -193,7 +195,7 @@ class TestThePhaseRunsAndNothingElse:
 
     def test_an_ffsubsync_that_cannot_refuse_has_nothing_to_test_with(
             self, stubbed, tmp_path, monkeypatch, capsys):
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality",
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                             lambda **_k: "no")
         films = _library(tmp_path, "Films")
         assert _main(stubbed, "-wO", "subtitles", str(films)) == 1

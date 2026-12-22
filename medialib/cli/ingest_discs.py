@@ -33,6 +33,7 @@ from dataclasses import dataclass
 
 from medialib import commands
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_state as runstate
 from medialib.lib import (
     discimages,
     episodes,
@@ -251,10 +252,10 @@ class DoneRecord:
                 "(%s): the next run rips them again" % error)
 
 
-def record_for(state, done_record: str) -> DoneRecord:
+def record_for(state: runstate.State, done_record: str) -> DoneRecord:
     """The run's record of ripped discs, kept at ``done_record`` under the
     data directory's logs - read once a run."""
-    record = getattr(state, "disc_record", None)
+    record = state.disc_record
     if record is None:
         record = DoneRecord(commands.logs_file(state.script_dir, done_record)
                             if state.script_dir else "")
@@ -339,7 +340,7 @@ def within(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder + os.sep)
 
 
-def keep_discs(state, sources: list[Source], folder: str) -> None:
+def keep_discs(state: runstate.State, sources: list[Source], folder: str) -> None:
     """Loose discs moved into the folder what was ripped from them went to,
     once it is there, so each disc is kept with its rips. A disc already
     inside it, or holding it, stays; a name taken is a skip."""
@@ -369,7 +370,7 @@ class Job:
     pick: discimages.Pick | None = None
 
 
-def rip_jobs(state, root: str, folder: str, jobs: list[Job],
+def rip_jobs(state: runstate.State, root: str, folder: str, jobs: list[Job],
              placed: Callable[[Job], None]) -> int:
     """Each title of ``jobs`` ripped into a scratch directory - in RAM, or
     beside ``folder`` on its disk when it is too large - checked for its
@@ -415,7 +416,7 @@ def rip_scratch(byte_count: int, folder: str) -> Iterator[str]:
         ramscratch.release_exit_cleanup([scratch])
 
 
-def _rip_one(state, root: str, job: Job, into: str) -> bool:
+def _rip_one(state: runstate.State, root: str, job: Job, into: str) -> bool:
     """One title ripped and put in place; whether it was."""
     item, target = job.title, job.target
     log("Ripping title %d of %s (%s), %s -> ./%s" % (
@@ -440,13 +441,13 @@ def _rip_one(state, root: str, job: Job, into: str) -> bool:
 
 # --- one group of discs, end to end ----------------------------------------------
 
-def ripped_titles(state, done_record: str, sources: list[Source]) -> list[set[int]]:
+def ripped_titles(state: runstate.State, done_record: str, sources: list[Source]) -> list[set[int]]:
     """The titles of each of ``sources`` already in place, by the record."""
     record = record_for(state, done_record)
     return [record.done(disc_key(source)) for source in sources]
 
 
-def all_ripped(state, done_record: str, sources: list[Source]) -> bool:
+def all_ripped(state: runstate.State, done_record: str, sources: list[Source]) -> bool:
     """Whether every one of ``sources`` has all its titles in place - and so
     is not read again."""
     record = record_for(state, done_record)
@@ -471,7 +472,7 @@ def say_dropped(discs: list[discimages.Disc], dropped: list) -> None:
                       % (title, discs[disc_index].label, why))
 
 
-def rip_plan(state, root: str, folder: str, sources: list[Source],
+def rip_plan(state: runstate.State, root: str, folder: str, sources: list[Source],
              discs: list[discimages.Disc], picks: list[discimages.Pick],
              targets: dict, done_record: str,
              describe: Callable[[discimages.Pick], str]) -> tuple[int, int]:

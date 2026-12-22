@@ -13,6 +13,8 @@ import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import commentarydetection as cd
 
@@ -52,7 +54,7 @@ def ingest(monkeypatch):
         monkeypatch.setattr(cd, "probe", probe)
         monkeypatch.setattr(rules, "_run_capture",
                             lambda argv: edits.append(argv) or "")
-        state = SimpleNamespace(whisper={"modelMulti": "x"},
+        state = runstate.State(whisper={"modelMulti": "x"},
                                 unsure_commentaries=[])
         run_module._detect_commentaries(state, "/library")
         return state
@@ -116,7 +118,7 @@ def test_unnamed_commentaries_are_numbered_when_the_probe_failed(monkeypatch):
     edits = []
     monkeypatch.setattr(rules, "_run_capture",
                         lambda argv: edits.append(argv) or "")
-    state = SimpleNamespace(whisper={},
+    state = runstate.State(whisper={},
                             unsure_commentaries=[])
     run_module._detect_commentaries(state, "/library")
     assert edits == [["mkvpropedit", MOVIE, "--edit", "track:3",
@@ -152,7 +154,7 @@ def test_a_probe_that_failed_leaves_the_film_as_it_is(monkeypatch, capsys):
     edits = []
     monkeypatch.setattr(rules, "_run_capture",
                         lambda argv: edits.append(argv) or "")
-    state = SimpleNamespace(whisper={},
+    state = runstate.State(whisper={},
                             unsure_commentaries=[])
     run_module._detect_commentaries(state, "/library")
     assert edits == []
@@ -160,10 +162,10 @@ def test_a_probe_that_failed_leaves_the_film_as_it_is(monkeypatch, capsys):
 
 
 def test_the_unsure_tracks_are_named_at_the_end_of_the_run(capsys):
-    run_module._report_unsure_commentaries(["film.mkv: audio track 2 - x"])
+    startup.report_unsure_commentaries(["film.mkv: audio track 2 - x"])
     assert "  film.mkv: audio track 2 - x" in capsys.readouterr().err
 
 
 def test_no_unsure_track_says_nothing(capsys):
-    run_module._report_unsure_commentaries([])
+    startup.report_unsure_commentaries([])
     assert capsys.readouterr().err == ""

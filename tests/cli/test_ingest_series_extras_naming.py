@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from medialib.cli import ingest_extras
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_series as rules
 from medialib.cli import ingest_series_extras as seriesextras
 from medialib.lib import aidiscextras, safety
@@ -26,7 +27,7 @@ def _touch(path, content: bytes = b"x") -> str:
 
 
 def _state(tmp_path):
-    return SimpleNamespace(script_dir=str(tmp_path / "data"),
+    return runstate.State(script_dir=str(tmp_path / "data"),
                            fragments_file="", skips=safety.RunSkipLog())
 
 

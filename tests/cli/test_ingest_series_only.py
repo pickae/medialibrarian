@@ -9,7 +9,7 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies_commentary as commentarynaming
-from medialib.cli import ingest_movies_run as movierun
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_only
 from medialib.cli import ingest_series as rules
 from medialib.cli import ingest_series_run as run
@@ -109,9 +109,9 @@ class TestIngestSeriesOnlyPhases:
         monkeypatch.setattr(ffmpegselect, "select_ffmpeg", lambda: None)
         monkeypatch.setattr(ffmpegselect, "report_ffmpeg_selection", lambda: None)
         monkeypatch.setattr(tooldeps, "require_tools", lambda *_a: 0)
-        monkeypatch.setattr(movierun, "_settle_subtitle_work",
+        monkeypatch.setattr(startup, "settle_subtitle_work",
                             lambda **_kw: True)
-        monkeypatch.setattr(movierun, "_settle_ffsubsync_quality",
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                             lambda **_kw: "yes")
         monkeypatch.setattr(ramscratch, "init_ram_base", lambda: None)
         scratch = tmp_path / "ram"
@@ -195,10 +195,10 @@ class TestIngestSeriesOnlyPhases:
         monkeypatch.setattr(ffmpegselect, "select_ffmpeg", lambda: None)
         monkeypatch.setattr(ffmpegselect, "report_ffmpeg_selection", lambda: None)
         monkeypatch.setattr(tooldeps, "require_tools", lambda *_a: 0)
-        monkeypatch.setattr(movierun, "_settle_ffsubsync_quality",
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                             lambda **_kw: "yes")
-        monkeypatch.setattr(movierun, "_warn_without_subcleaner", lambda: None)
-        monkeypatch.setattr(movierun, "_report_subtitle_ads_usage",
+        monkeypatch.setattr(startup, "warn_without_subcleaner", lambda: None)
+        monkeypatch.setattr(startup, "report_subtitle_ads_usage",
                             lambda _m: None)
 
         def fake_check(root, *_a, **_kw):

@@ -12,12 +12,13 @@ no-model paths, and ingest_movies_run's flagging and recap behaviour.
 from __future__ import annotations
 
 import contextlib
-from types import SimpleNamespace
 
 import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     aicommentary,
@@ -231,7 +232,7 @@ class TestIngestMoviesWiring:
             return opinion
 
         monkeypatch.setattr(aicommentary, "judge", fake_judge)
-        state = SimpleNamespace(
+        state = runstate.State(
             whisper={"modelMulti": "x"},
             unsure_commentaries=[],
             commentary_judge_usage=modelmeter.Usage(),
@@ -308,11 +309,11 @@ class TestIngestMoviesWiring:
         usage = modelmeter.Usage()
         usage.tally.add(1.0, 25, 300)
         usage.spans.add(0.0, 1.0)
-        run_module._report_commentary_judge_usage(usage)
+        startup.report_commentary_judge_usage(usage)
         assert capsys.readouterr().err == ""
         usage.tally.add(2.0, 30, 350)
         usage.spans.add(2.0, 4.0)
-        run_module._report_commentary_judge_usage(usage)
+        startup.report_commentary_judge_usage(usage)
         err = capsys.readouterr().err
         assert "Model time over the run (commentary judgement):" in err
         assert "commentary:" in err

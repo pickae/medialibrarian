@@ -32,7 +32,7 @@ def ingest(monkeypatch, tmp_path):
     for name in ("_detect_commentaries", "_films_in_lanes",
                  "mux_what_is_left"):
         monkeypatch.setattr(run.movierun, name, phase(name))
-    monkeypatch.setattr(run.movierun, "_has_tool", lambda _tool: True)
+    monkeypatch.setattr(run.startup, "has_tool", lambda _tool: True)
     monkeypatch.setattr(run.layoutphase, "cleanup", phase("cleanup"))
     monkeypatch.setattr(run.subtitlefiles, "download_subs", phase("download"))
     monkeypatch.setattr(run, "_names_in", phase("names"))
@@ -122,8 +122,8 @@ def test_a_folder_of_nothing_but_discs_is_ingested(monkeypatch, tmp_path,
     disc.mkdir(parents=True)
     (disc / "VIDEO_TS.IFO").write_bytes(b"x")
     monkeypatch.setattr(run.tooldeps, "require_tools", lambda *_a, **_k: 0)
-    monkeypatch.setattr(run.movierun, "_settle_subtitle_work", lambda: False)
-    monkeypatch.setattr(run.movierun, "_warn_without_seconv", lambda: None)
+    monkeypatch.setattr(run.startup, "settle_subtitle_work", lambda: False)
+    monkeypatch.setattr(run.startup, "warn_without_seconv", lambda: None)
     monkeypatch.setattr(run.console.Console, "activate", lambda _self: None)
     ingested = []
     monkeypatch.setattr(run, "_ingest",

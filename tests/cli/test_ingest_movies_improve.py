@@ -10,6 +10,7 @@ survive both.
 """
 
 import errno
+import functools
 import os
 import sys
 
@@ -18,6 +19,7 @@ import pytest
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import runlog
 
@@ -943,6 +945,7 @@ class TestWhatAFilmSays:
             logs: list = []
             details: list = []
             monkeypatch.setattr(run_module, "log", logs.append)
+            monkeypatch.setattr(startup, "log", logs.append)
             monkeypatch.setattr(runlog, "detail", details.append)
             run_module.Run(script_dir="",
                            ram_root=str(tmp_path / "ram")).improve_main_movie(
@@ -983,13 +986,13 @@ class TestWhatAFilmSays:
         """The run's kept languages keep what they name: with de in place of
         the default en, the German track is kept and the English one is not,
         and the run says the list it kept by."""
-        monkeypatch.setattr(run_module.Run, "keep_languages", ("de",),
-                            raising=False)
         monkeypatch.setattr(
             run_module.Run, "film_languages",
             lambda self, movie: run_module.tmdbidentify.FilmLanguages(
                 "ja", ("ja", "de")))
         monkeypatch.setattr(run_module.Run, "remux", lambda *a: None)
+        monkeypatch.setattr(run_module, "Run", functools.partial(
+            run_module.Run, keep_languages=("de",)))
         tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
                   trackmodel.Track(id="1", type="audio", codec="A_AC3",
                                    channels="6", language="ger",
@@ -1123,8 +1126,8 @@ class TestWhatAFilmSays:
         """The keeps are the ordinary case, so the rule says them under -v
         only, on the same figures it drops on - and says nothing it does not
         judge: the video track and the text subtitle are not in its way."""
-        monkeypatch.setattr(run_module.Run, "keep_languages", ("en", "de"),
-                            raising=False)
+        monkeypatch.setattr(run_module, "Run", functools.partial(
+            run_module.Run, keep_languages=("en", "de")))
         tracks = [trackmodel.Track(id="0", type="video", codec="V_MPEG4/ISO/AVC"),
                   trackmodel.Track(id="1", type="audio", codec="A_AC3",
                                    channels="6", language="eng", name="AC3 5.1"),

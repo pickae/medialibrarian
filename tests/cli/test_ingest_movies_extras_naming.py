@@ -12,6 +12,7 @@ import pytest
 
 from medialib.cli import ingest_extras
 from medialib.cli import ingest_movies_extras as extrasnames
+from medialib.cli import ingest_movies_state as runstate
 from medialib.lib import aidiscextras, filmrecord, safety
 from medialib.lib.discimages import Title
 
@@ -36,7 +37,7 @@ class _Listing:
 
 
 def _state(tmp_path, listing=()):
-    return SimpleNamespace(script_dir=str(tmp_path / "data"),
+    return runstate.State(script_dir=str(tmp_path / "data"),
                            fragments_file="", skips=safety.RunSkipLog(),
                            disc_listing_site=_Listing(listing))
 

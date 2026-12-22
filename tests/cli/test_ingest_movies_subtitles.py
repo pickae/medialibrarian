@@ -11,6 +11,7 @@ import pytest
 
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
 from medialib.lib import tmdblookup
 from medialib.lib import whisper as whisper_lib
 
@@ -25,10 +26,11 @@ def probe(monkeypatch):
         monkeypatch.setattr(run_module.subtitlefiles, "can_measure_confidence",
                             lambda: watchable)
         monkeypatch.setattr(run_module, "log", logs.append)
-        monkeypatch.setattr(run_module, "_has_tool",
+        monkeypatch.setattr(startup, "log", logs.append)
+        monkeypatch.setattr(startup, "has_tool",
                             lambda name: help_text is not None)
-        monkeypatch.setattr(run_module, "_tool_help", lambda name: help_text)
-        return run_module._settle_ffsubsync_quality(**asked), logs
+        monkeypatch.setattr(startup, "tool_help", lambda name: help_text)
+        return startup.settle_ffsubsync_quality(**asked), logs
     return run
 
 
@@ -61,9 +63,10 @@ def gate(monkeypatch):
         logs: list[str] = []
         monkeypatch.delenv("SKIP_TOOL_PREFLIGHT", raising=False)
         monkeypatch.setattr(run_module, "log", logs.append)
-        monkeypatch.setattr(run_module, "_has_tool",
+        monkeypatch.setattr(startup, "log", logs.append)
+        monkeypatch.setattr(startup, "has_tool",
                             lambda name: name not in missing)
-        return run_module._settle_subtitle_work(**asked), logs
+        return startup.settle_subtitle_work(**asked), logs
     return run
 
 
@@ -141,6 +144,7 @@ def ingested(monkeypatch):
                      "check_folders"):
             monkeypatch.setattr(run_module, name, lambda *a, **k: None)
         monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
 
         def download_subs(directory, providers, max_offset,
                           max_quality_offset, ffsubsync_quality, log,
