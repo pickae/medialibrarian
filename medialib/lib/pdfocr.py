@@ -237,7 +237,8 @@ def missing_tools() -> list[str]:
 
 
 def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
-                   pictures: str = "", extras: Collection[str] | None = None,
+                   pictures: str = "", max_height: int = 0,
+                   extras: Collection[str] | None = None,
                    log: Callable[[str], None] = runlog.log,
                    environ=None) -> str:
     """Write ``src`` to ``dest`` with a text layer on its pages that have no
@@ -252,7 +253,8 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
     ``extras`` are what is added beside the text, of :data:`EXTRAS`; without
     it the ``pdfOcrExtras`` setting's, or all. ``pictures`` is how the scans
     are stored, one of :data:`medialib.lib.pdfpictures.WAYS`; without it the
-    ``pdfOcrPictures`` setting's.
+    ``pdfOcrPictures`` setting's. With a ``max_height`` they are scaled down
+    to pages of at most so many pixels in height, once they are read.
 
     ``dest``'s folder holds the pages' pictures while they are read. A vision
     model is asked only under -A."""
@@ -279,7 +281,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
             if not pages:
                 return ""
             _write(scan, dest, pages, title, extras,
-                   pictures or settings.value(PICTURES_VARIABLE))
+                   pictures or settings.value(PICTURES_VARIABLE), max_height)
         except (gpu.TurnAborted, llmclient.RunInterruptedError):
             return ""
         except pdfobjects.PdfError as error:
@@ -292,7 +294,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
 
 
 def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
-           extras: Collection[str], pictures: str) -> None:
+           extras: Collection[str], pictures: str, max_height: int) -> None:
     """Write the PDF with what was read from it and made of that."""
     document = pdfobjects.Document(scan.src)
     for number, degrees in scan.turned.items():
@@ -324,8 +326,9 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                       "described" % (len(found.headings), len(found.contents),
                                      len(found.pictures)))
     pdftextlayer.lay(document, pages, tagged)
-    saved = pdfpictures.shrink_pictures(document, pictures, scan.folder)
-    if saved:
+    saved = pdfpictures.shrink_pictures(document, pictures, scan.folder,
+                                        max_height)
+    if saved > 0:
         runlog.detail("  the scans take %.1f MB less" % (saved / 1e6))
     pdfarchive.describe(document)
     document.write(dest)

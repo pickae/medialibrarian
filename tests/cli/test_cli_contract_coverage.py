@@ -231,6 +231,18 @@ class TestTheSettingOverrideInARealRun:
 
 
 @pytest.mark.parametrize("command", [
+    "convert-comics", "convert-images", "ocr-document"])
+@pytest.mark.parametrize("limit", ["tall", "0"])
+def test_a_maximum_resolution_that_is_no_height_is_refused(sandbox, command,
+                                                           limit):
+    (sandbox.work / "in").mkdir()
+    done = sandbox.run(command, "-m", limit, "in", "out")
+    assert done.returncode == 1
+    assert "-m maximum resolution must be a whole number" in done.stderr
+    assert not (sandbox.work / "out").exists()
+
+
+@pytest.mark.parametrize("command", [
     "concat-audio", "convert-and-concat", "convert-audio", "convert-comics",
     "convert-images", "convert-video", "find-covers", "generate-chapters",
     "ingest-books", "ocr-document", "read-library", "transcribe-audio"])

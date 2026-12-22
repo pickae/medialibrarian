@@ -16,6 +16,7 @@ from medialib.lib import (
     latexbuild,
     llmroster,
     pdfocr,
+    pdfpictures,
     runcontext,
     tooldeps,
 )
@@ -133,6 +134,29 @@ class TestSearchable:
         assert self._run(tmp_path, "-f") == 0
         assert self._held(tmp_path) == {"report.pdf": "read x"}
 
+    def test_the_limit_is_put_on_every_document(self, tmp_path, tools,
+                                                monkeypatch):
+        _touch(tmp_path / "in", "report.pdf", "digital.pdf", "digital-signed.pdf")
+        limits = []
+        read = pdfocr.add_text_layer
+        monkeypatch.setattr(pdfocr, "add_text_layer", lambda src, dest, **told: (
+            limits.append(told["max_height"]), read(src, dest, **told))[1])
+        monkeypatch.setattr(pdfocr, "is_signed", lambda path: "signed" in path)
+
+        def shrink(src, dest, way, *, max_height):
+            Path(dest).write_text("%s %d %s" % (
+                way, max_height, Path(src).read_text(encoding="utf-8")),
+                encoding="utf-8")
+            return True
+
+        monkeypatch.setattr(pdfpictures, "shrink", shrink)
+        assert self._run(tmp_path, "-m", "2960") == 0
+        assert limits == [2960] * 3
+        assert self._held(tmp_path) == {
+            "report.pdf": "read x", "digital.pdf": "keep 2960 x",
+            "digital-signed.pdf": "x"}
+        assert (tmp_path / "in" / "digital.pdf").read_bytes() == b"x"
+
     def test_ad_pages_dropped_from_images_and_pdfs(self, tmp_path, tools,
                                                    monkeypatch, capsys):
         _touch(tmp_path / "in", "scans/1.jpg", "scans/2.jpg", "book.pdf",
@@ -175,7 +199,7 @@ class TestLatex:
             def lanes():
                 return 4
 
-        def recreate(src, folder, *, tikz, tally):
+        def recreate(src, folder, *, tikz, max_height, tally):
             self.asked.append((os.path.basename(src), tikz))
             os.makedirs(os.path.join(folder, "figures"))
             for name in ("main.tex", "main.pdf", "figures/fig-1.png"):

@@ -204,6 +204,7 @@ OPT_CHECKS = """
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
 g | enum:{grayscales} | grayscale mode
+m | posInt | maximum resolution
 """.format(chromas="\\|".join(CHROMAS),
            grayscales="\\|".join(GRAYSCALE_MODES),
            top=MAX_SPEED)

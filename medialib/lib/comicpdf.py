@@ -158,7 +158,7 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
     # The cap is worked out on the TALLEST page, so no page renders past the
     # height the caller keeps.
     if max_height > 0 and tallest > 0:
-        cap = max_height * 72 / tallest
+        cap = pdfprobe.dpi_at_height(max_height, tallest)
         if cap < dpi:
             dpi = cap
     if dpi < min_dpi:

@@ -157,6 +157,7 @@ e | enum:{formats} | output encoding
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
 g | enum:{grayscales} | grayscale mode
+m | posInt | maximum resolution
 """.format(formats="\\|".join(enums.IMAGE_CODECS), top=MAX_SPEED,
            chromas="\\|".join(CHROMAS),
            grayscales="\\|".join(GRAYSCALE_MODES))
