@@ -936,7 +936,8 @@ def write_lines(path: str, header: str, lines: list) -> bool:
         return False
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
+        with open(path, "w", encoding="utf-8",
+                  errors="surrogateescape") as handle:
             handle.write("# " + header + "\n")
             handle.write("\n".join(lines) + "\n")
     except OSError:
