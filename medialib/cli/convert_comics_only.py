@@ -673,7 +673,9 @@ def _handle_unchanged(
         return
     os.makedirs(os.path.dirname(target), exist_ok=True)
     if book.folder:
-        shutil.copytree(book.src, target)
+        if not _copy_book_folder(book.src, target):
+            stats.add(failed=1)
+            return
     elif not _copy_book(book.src, target):
         stats.add(failed=1)
         return
@@ -783,6 +785,22 @@ def _copy_book(src: str, target: str) -> bool:
     finally:
         if sibling:
             safety.remove_quietly(sibling)
+
+
+def _copy_book_folder(src: str, target: str) -> bool:
+    """:func:`_copy_book` for a book that is a folder of pages."""
+    sibling = tempfile.mkdtemp(prefix=".copy.", dir=os.path.dirname(target) or ".")
+    copied = os.path.join(sibling, os.path.basename(target))
+    try:
+        shutil.copytree(src, copied)
+        os.rename(copied, target)
+        return True
+    except (OSError, shutil.Error) as error:
+        runlog.error("could not copy %s: %s" % (os.path.basename(src), error),
+                     files=[src, target])
+        return False
+    finally:
+        shutil.rmtree(sibling, ignore_errors=True)
 
 
 def _pack_archive_to_cbz(src: str, target: str, work_dir: str,

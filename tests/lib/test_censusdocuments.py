@@ -233,7 +233,7 @@ class TestComicArchiveRow:
         doc.say("unzip", "PAGE")
         row, reason = cd.census_comic_archive_row(comic, "cbz")
         assert reason is None
-        extraction = [call for call in doc.calls() if call[1] == "-p"]
+        extraction = [call for call in doc.calls() if "-p" in call]
         assert extraction[0][-1] == "1.jpg"
         assert row.split(",")[2] == "3"
 
@@ -449,7 +449,7 @@ class TestFirstPage:
         doc.install("unrar")
         doc.say("unrar", "PAGE")
         assert cd.census_first_page(str(comic), "cbr", "01 [s].jpg") == b"PAGE"
-        assert doc.calls()[0] == ["unrar", "p", "-inul", str(comic),
+        assert doc.calls()[0] == ["unrar", "p", "-inul", "-p-", str(comic),
                                   "01 [s].jpg"]
 
     def test_an_extraction_that_printed_and_then_failed_is_still_the_page(

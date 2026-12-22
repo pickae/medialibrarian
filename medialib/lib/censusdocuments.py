@@ -337,14 +337,14 @@ def census_first_page(file, extension, member):
     """That ONE archive member's bytes. Extracted to a pipe, never to disk:
     ImageMagick reads the header and answers from it."""
     if extension == "cbz":
-        return _capture(["unzip", "-p", "--", file, census_zip_pattern(member)])
+        return _capture(["unzip", "-P", "", "-p", "--", file, census_zip_pattern(member)])
     if extension == "cbr":
-        return _capture(["unrar", "p", "-inul", file, member])
+        return _capture(["unrar", "p", "-inul", "-p-", file, member])
     if extension == "cb7":
         sevenzip = _config("CENSUS_SEVENZIP", "")
         if not sevenzip:
             return b""
-        return _capture([sevenzip, "x", "-so", file, member])
+        return _capture([sevenzip, "x", "-so", "-p", file, member])
     if extension == "cbt":
         return _tar_member(file, member)
     return b""
