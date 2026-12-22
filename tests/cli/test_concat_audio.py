@@ -82,7 +82,7 @@ class TestScan:
 
     def test_it_counts_each_format_at_every_depth(self, folder):
         assert folder.counts == {"mp3": 3, "opus": 1, "aac": 0, "m4a": 1,
-                                 "flac": 1}
+                                 "flac": 1, "wav": 0}
 
     def test_a_cue_matches_in_either_case(self, folder):
         """Deliberately unlike the audio extensions, which match exactly."""
@@ -101,6 +101,9 @@ class TestFormats:
         assert ca.FORMATS["flac"][3] == "flac"
         assert ca.FORMATS["mp3"][3] == "copy"
         assert ca.FORMATS["opus"][3] == "copy"
+
+    def test_wav_becomes_a_flac_which_holds_chapters_and_a_cover(self):
+        assert ca.FORMATS["wav"] == ("wav", "flac", "demuxer", "flac")
 
     def test_aac_comes_out_as_an_m4b_through_the_raw_remux(self):
         """Raw ADTS has no container to demux."""

@@ -6,9 +6,13 @@ import json
 
 import pytest
 
-from medialib.lib import seriesidentify, tmdbclient, tvdbclient
+from medialib.lib import seriesidentify, tmdbclient, tvdbclient, webqueue
 
 pytestmark = pytest.mark.pure
+
+
+# The answer of a path TMDb does not answer for.
+DOWN = object()
 
 
 class Catalogue:
@@ -39,7 +43,9 @@ class Catalogue:
         answer = self.tmdb.get("%s&%s" % (key, year)) if year else None
         if answer is None:
             answer = self.tmdb.get(key)
-        return None if answer is None else json.dumps(answer)
+        if answer is None:
+            return ""
+        return None if answer is DOWN else json.dumps(answer)
 
     def _tvdb(self, path, params=()):
         query = dict(params).get("query")
@@ -90,6 +96,27 @@ class TestTheLadder:
         assert result.show.tag_provider() == ("tmdb", "11")
         assert result.show.imdb == "tt1"
         assert result.show.tvdb == "9"
+
+    def test_a_show_that_did_not_answer_leaves_the_question_open(
+            self, monkeypatch):
+        """The namesake left over is not the show for want of the other."""
+        answers = {"/search/tv?Moss Harbour": {"results": [
+            {"id": 11, "name": "Moss Harbour"},
+            {"id": 12, "name": "Moss Harbour"}]}}
+        answers.update(_tmdb_show(11, "Moss Harbour", 1990, {1: 10}))
+        answers["/tv/12"] = DOWN
+        Catalogue(monkeypatch, tmdb=answers)
+        with pytest.raises(webqueue.NoAnswer):
+            seriesidentify.identify("Moss Harbour", "", _disk({1: {1}}))
+
+    def test_a_season_that_did_not_answer_is_not_a_season_without_titles(
+            self, monkeypatch):
+        answers = _tmdb_show(11, "Moss Harbour", 2005, {1: 10})
+        answers["/tv/11/season/1"] = DOWN
+        Catalogue(monkeypatch, tmdb=answers)
+        show = seriesidentify.by_tag("tmdb", "11")
+        with pytest.raises(webqueue.NoAnswer):
+            seriesidentify.with_episodes(show, [1])
 
     def test_a_namesake_whose_seasons_do_not_fit_is_passed_over(self, monkeypatch):
         answers = {"/search/tv?Moss Harbour": {"results": [

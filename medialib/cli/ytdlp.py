@@ -29,6 +29,7 @@ from typing import Any
 from medialib import commands
 from medialib.cli import ytdlp_library as librarycopy
 from medialib.cli import ytdlp_report as report
+from medialib.launch import launch
 from medialib.lib import (
     clioptions,
     downloadcleanup,
@@ -828,16 +829,10 @@ def _lanes(profiles):
 
 def main(argv: list, program: str = "ytdlp", script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv, _on_opt)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(
+        declaration, argv, on_opt=_on_opt)
+    if result is None:
+        return status
 
     if result.values["consolidate"]:
         return _consolidate(declaration, result)
@@ -1045,16 +1040,9 @@ def _consolidate(declaration: clioptions.Spec, result) -> int:
                 if line.strip():
                     lines.add(line.rstrip())
     target = files[0]
-    directory = os.path.dirname(target)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    # Written beside the target and moved over it, because the target is one
-    # of the inputs: a run cut short leaves the old archive, never half of one.
-    temporary = target + ".consolidating"
-    with open(temporary, "w", encoding="utf-8", errors="surrogateescape",
-              newline="\n") as handle:
-        handle.writelines(line + "\n" for line in sorted(lines))
-    os.replace(temporary, target)
+    # The target is one of the inputs: a run cut short leaves the old archive.
+    safety.write_text(target, "".join(line + "\n" for line in sorted(lines)),
+                      newline="\n", errors="surrogateescape")
     log("Consolidated %d file(s) into %s: %d line(s)"
         % (len(files), target, len(lines)))
     return 0
@@ -1260,9 +1248,7 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
                 "podcastManifests")
             status_dir, ok_two = ramscratch.ram_scratch_dir("podcastStatus")
             if ok_one != 0 or ok_two != 0 or not manifest_dir or not status_dir:
-                sys.stderr.write("\nError: no scratch directory could be made "
-                                 "for this run.\nNothing was changed.\n")
-                return 1
+                return safety.no_scratch()
             ramscratch.add_exit_cleanup([manifest_dir, status_dir])
             counter_file = os.path.join(status_dir, "episodeCounter")
             native_manifest_dir = _native_path(manifest_dir, platform)
@@ -1332,15 +1318,7 @@ def _lane_worker(state, lane_tables, tables, profiles, jobs_of) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

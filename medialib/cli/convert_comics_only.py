@@ -139,14 +139,13 @@ def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
                 "-O %s asks a language model, and one is asked only under -A."
                 % phase)
             return None
-    if clioptions.args_out_of_range(len(result.positionals), 2, 2):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return None
-    in_path, out_path = (path.rstrip("/\\") or path
-                         for path in result.positionals)
+    in_path, out_path = paths
     if not os.path.exists(in_path):
-        sys.stderr.write(
-            '\nError: path not found: "%s"\nNothing was changed.\n' % in_path)
+        safety.refuse('path not found: "%s"\nNothing was changed.' % in_path,
+                      kind="input-missing", files=[in_path])
         return None
     return phases, in_path, out_path
 
@@ -673,7 +672,9 @@ def _handle_unchanged(
         return
     os.makedirs(os.path.dirname(target), exist_ok=True)
     if book.folder:
-        shutil.copytree(book.src, target)
+        if not _copy_book_folder(book.src, target):
+            stats.add(failed=1)
+            return
     elif not _copy_book(book.src, target):
         stats.add(failed=1)
         return
@@ -765,24 +766,28 @@ def _vetted_pdfs(pdfs: Sequence[str]) -> list[str]:
 
 
 def _copy_book(src: str, target: str) -> bool:
-    """``src`` copied to ``target`` through a temporary beside it, so a
-    stopped run never leaves a half-written book under the final name."""
-    sibling = ""
+    """``src`` copied to ``target`` whole or not at all."""
+    failure = safety.copy_in_place(src, target)
+    if failure:
+        runlog.error("could not copy %s: %s" % (os.path.basename(src), failure),
+                     files=[src, target])
+    return not failure
+
+
+def _copy_book_folder(src: str, target: str) -> bool:
+    """:func:`_copy_book` for a book that is a folder of pages."""
+    sibling = tempfile.mkdtemp(prefix=".copy.", dir=os.path.dirname(target) or ".")
+    copied = os.path.join(sibling, os.path.basename(target))
     try:
-        fd, sibling = tempfile.mkstemp(prefix=".copy.", suffix=".cbz",
-                                       dir=os.path.dirname(target) or ".")
-        os.close(fd)
-        shutil.copyfile(src, sibling)
-        os.replace(sibling, target)
-        sibling = ""
+        shutil.copytree(src, copied)
+        os.rename(copied, target)
         return True
-    except OSError as error:
+    except (OSError, shutil.Error) as error:
         runlog.error("could not copy %s: %s" % (os.path.basename(src), error),
                      files=[src, target])
         return False
     finally:
-        if sibling:
-            safety.remove_quietly(sibling)
+        shutil.rmtree(sibling, ignore_errors=True)
 
 
 def _pack_archive_to_cbz(src: str, target: str, work_dir: str,
@@ -893,8 +898,6 @@ def repack_cbz_in_place(book_dir: str, cbz_path: str, stage_root: str,
         return False
     stage_dir = tempfile.mkdtemp(prefix=".repack.", dir=stage_root)
     staged = os.path.join(stage_dir, os.path.basename(cbz_path))
-    parent = os.path.dirname(os.path.abspath(cbz_path)) or "."
-    sibling = ""
     try:
         with zipfile.ZipFile(staged, "w",
                              compression=zipfile.ZIP_STORED) as packed:
@@ -902,29 +905,22 @@ def repack_cbz_in_place(book_dir: str, cbz_path: str, stage_root: str,
                 packed.write(os.path.join(book_dir, rel), arcname=rel)
             if comment:
                 packed.comment = comment
-        fd, sibling = tempfile.mkstemp(prefix=".repack.", suffix=".cbz",
-                                       dir=parent)
-        os.close(fd)
-        shutil.copyfile(staged, sibling)
-        os.replace(sibling, cbz_path)
-        sibling = ""
-        return True
+        failure = safety.put_in_place(staged, cbz_path)
     except OSError as error:
-        runlog.error("could not repack %s: %s"
-                     % (os.path.basename(cbz_path), error),
-                     files=[cbz_path])
-        return False
+        failure = str(error)
     finally:
-        if sibling:
-            safety.remove_quietly(sibling)
         shutil.rmtree(stage_dir, ignore_errors=True)
+    if failure:
+        runlog.error("could not repack %s: %s"
+                     % (os.path.basename(cbz_path), failure),
+                     files=[cbz_path])
+    return not failure
 
 
 def _make_work_dir(prefix: str) -> str | None:
     work_dir, status = ramscratch.ram_scratch_dir(prefix)
     if status != 0 or not work_dir:
-        sys.stderr.write("\nError: no scratch directory could be made for "
-                         "this run.\nNothing was changed.\n")
+        safety.no_scratch()
         return None
     ramscratch.add_exit_cleanup([work_dir])
     return work_dir

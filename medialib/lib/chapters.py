@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -553,14 +552,15 @@ def attach_mp4_chapters(src: str, target: str, tmp_dir: str,
 
 
 def _move_over(src: str, dst: str) -> int:
-    """<src> onto <dst>, across filesystems: the staging file lives in RAM and
-    the target does not, so a rename alone would fail with EXDEV."""
-    try:
-        shutil.move(src, dst)
-        return 0
-    except OSError:
+    """<src>, which goes either way, onto <dst>."""
+    failure = safety.put_in_place(src, dst)
+    if failure:
+        runlog.error("%s could not be written: %s"
+                     % (os.path.basename(dst), failure), files=[dst])
         safety.remove_quietly(src)
         return 1
+    return 0
+
 
 def duration_ms(path: str) -> int:
     """How long a file plays, in milliseconds, by ffprobe's reading of it -

@@ -116,7 +116,9 @@ def _fetch(where: str, name: str, log: Callable[[str], None]) -> None:
         return
     log("Fetching %s from %s" % (name, BASE_URL))
     part = path + ".part"
-    argv = ["curl", "-fsS", "-R", "-o", part]
+    # Given up on when it stalls, not after a time: the lists are large.
+    argv = ["curl", "-fsS", "-R", "--connect-timeout", "30",
+            "--speed-limit", "1000", "--speed-time", "60", "-o", part]
     try:
         _PACER.wait(BASE_URL + name)
     except webqueue.SiteResting as error:

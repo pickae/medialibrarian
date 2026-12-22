@@ -209,13 +209,6 @@ class BookTags:
             result["abridged"] = "true" if self.abridged else "false"
         return result
 
-    def populated_fields(self) -> tuple[str, ...]:
-        """Canonical field names carrying a validated value, in canonical order."""
-        tag_map = self.to_tag_map()
-        return tuple(field for field in mutagentags.BOOK_TAG_FIELDS
-                     if field in tag_map)
-
-
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
     return settings.switched_on(SWITCH_VARIABLE)

@@ -37,6 +37,7 @@ from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli.ingest_movies import log
+from medialib.launch import launch
 from medialib.lib import (
     aibonuscategory,
     aicommentary,
@@ -75,7 +76,6 @@ from medialib.lib import (
     runlog,
     safety,
     seriesfolders,
-    settings,
     statusline,
     subtitleads,
     subtitlefiles,
@@ -88,6 +88,7 @@ from medialib.lib import (
     toolcapture,
     tooldeps,
     treewalk,
+    webqueue,
     workerpool,
 )
 from medialib.lib import whisper as whisper_lib
@@ -222,9 +223,12 @@ class Run:
         rules._object_flags(movie, tracks)
 
         keep_parts: frozenset = getattr(self, "keep_parts", frozenset())
-        keep_tracks = "tracks" in keep_parts
         kept = getattr(self, "keep_languages", ("en",))
         film = self.film_languages(movie)
+        if film.unanswered:
+            # Which soundtrack is the original's is not known, so none may go.
+            keep_parts = keep_parts | {"tracks"}
+        keep_tracks = "tracks" in keep_parts
         changed = rules.decide_actions(tracks, movie, self.ram_root,
                                        film.original, film.spoken, keep_parts,
                                        kept)
@@ -416,7 +420,8 @@ class Run:
         kept = getattr(self, "keep_languages", ("en",))
 
         def keeps(audio) -> bool:
-            if "tracks" in getattr(self, "keep_parts", frozenset()):
+            if film.unanswered \
+                    or "tracks" in getattr(self, "keep_parts", frozenset()):
                 return True
             return trackmodel._language_kept(
                 trackmodel.Track(language=audio.language,
@@ -441,7 +446,8 @@ class Run:
 
     def film_languages(self, movie: str) -> tmdbidentify.FilmLanguages:
         """What TMDb says the film is spoken in, or nothing - which keeps the
-        first audio track's language.
+        first audio track's language. Where it did not answer, every track is
+        kept.
 
         The film is known by the id tag its own name or its folder's carries,
         and before the tagging has put one there by what the tagging would
@@ -477,6 +483,11 @@ class Run:
                        else film_tags.known_tag_of(movie))
             return (tmdbidentify.film_languages(tag) if tag
                     else tmdbidentify.FilmLanguages())
+        except webqueue.NoAnswer as error:
+            if wait:
+                log("  WARNING: %s about the film's languages; keeping every "
+                    "track: %s" % (error, movie))
+            return tmdbidentify.FilmLanguages(unanswered=True)
         except Exception as error:  # noqa: BLE001 - the first track's language stands
             log("  WARNING: could not ask TMDb for the film's languages "
                 "(%s); keeping the first audio track's: %s" % (error, movie))
@@ -571,6 +582,7 @@ class Run:
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
                 "untouched: " + movie)
+            workerpool.item_failed(movie)
             return
         ramscratch.add_exit_cleanup([scratch])
         if on_disk:
@@ -923,6 +935,7 @@ class Run:
             log("  WARNING: %s, left original untouched: %s" % (reject, movie))
             if output:
                 log("    mkvmerge output: " + output)
+            workerpool.item_failed(movie)
             return ""
 
         if toolcapture.warnings_at_most(status):
@@ -932,6 +945,7 @@ class Run:
                 safety.remove_quietly(out)
                 log("  WARNING: the improved copy could not be put in place "
                     "(%s), left original untouched: %s" % (failure, movie))
+                workerpool.item_failed(movie)
                 return ""
             log('  Improved copy written (original kept as "%s"): %s'
                 % (os.path.basename(old), target))
@@ -942,6 +956,7 @@ class Run:
             safety.remove_quietly(out)
             log("  WARNING: mkvmerge failed, left original untouched: " + movie)
             log("    reason: " + (output or "<no output>"))
+            workerpool.item_failed(movie)
         return ""
 
     def _after_carrying(self, movie: str, base: str, carried,
@@ -1240,16 +1255,9 @@ def _has_tool(name: str) -> bool:
 def main(argv: list, program: str = "ingest-movies",
          script_dir: str = "") -> int:
     declaration = rules.spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     if clioptions.args_out_of_range(len(result.positionals), 1, None):
         sys.stderr.write(clioptions.no_args_text(declaration))
@@ -1696,10 +1704,6 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
         list_pattern=phasemodes.SUBTITLES_LIST, log=log)
 
 
-def _subtitle_totals(totals: dict) -> str:
-    return ingest_only.subtitle_totals(totals)
-
-
 def _layout_only(program: str, script_dir: str, roots: list,
                  fragments_file: str) -> int:
     """The layout phase on its own for films."""
@@ -2129,20 +2133,6 @@ def _report_unsure_commentaries(lines: list) -> None:
         sys.stderr.write("  " + line + "\n")
 
 
-def _write_unfixed_movies(script_dir: str, movies: list) -> None:
-    """The movies a -a run left untranscribed because their name carried no dot
-    before its extension, one absolute path per line. An empty run writes
-    nothing, so a run with nothing to report leaves no file behind."""
-    if not movies:
-        return
-    path = commands.logs_file(script_dir, phasemodes.UNFIXED_MOVIES_LIST)
-    with open(path, "w", encoding="utf-8") as handle:
-        for movie in movies:
-            handle.write(movie + "\n")
-    log("Movie(s) left untranscribed - no dot before the extension in the "
-        "name, written to %s" % path)
-
-
 def _commentary_only(program: str, script_dir: str, roots: list,
                      fragments_file: str) -> int:
     """The commentary transcription phase on its own for films."""
@@ -2214,13 +2204,13 @@ def _resolve_roots(declaration, arguments: list):
         name = os.path.basename(absolute)
         name = _capitalise(name) if name not in ("", "/") else "root"
         if name in names:
-            sys.stderr.write(
-                '\nError: two of the folders given are both named "%s":\n'
+            safety.refuse(
+                'two of the folders given are both named "%s":\n'
                 "  %s\n  %s\n"
                 "Their lists would be written to one file, and the second would "
                 "replace the\nfirst. Rename one, or tag them in separate runs "
-                "from separate folders.\nNothing was changed.\n"
-                % (name, roots[names.index(name)], absolute))
+                "from separate folders.\nNothing was changed."
+                % (name, roots[names.index(name)], absolute), kind="usage")
             return None, None
         roots.append(absolute)
         names.append(name)
@@ -2619,7 +2609,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     }
     for folder, lines in cut_suggestions.items():
         all_suggestions.setdefault(folder, []).extend(lines)
-    if all_suggestions:
+    if ambiguous or cut_entries or all_suggestions:
         seen_folders = {entry[0] for entry in ambiguous}
         report_entries = list(ambiguous) + [
             entry for entry in cut_entries if entry[0] not in seen_folders
@@ -2629,7 +2619,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         if tmdbworklists.write_ambiguous_list(
                 listing, report_entries, root, log,
                 suggestions=all_suggestions):
-            log('Ambiguous folder and edition suggestions written to "%s"'
+            log('Ambiguous folders and editions are listed in "%s"'
                 % listing)
     if editions_meter:
         spans, tally = modelmeter.gathered(editions_meter)
@@ -3195,15 +3185,7 @@ def _check_audio(root: str, ram_root: str, lane: str, item: tuple) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

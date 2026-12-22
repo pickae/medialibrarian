@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import pathlib
 
 import pytest
@@ -243,6 +244,36 @@ class TestConvertComics:
         page = reviewed["pages"][str(book / "a.jpg")]
         assert page == Page("a.jpg", W, H, (40, 90, 960, 1410),
                             (50, 100, 950, 1400), "srgb(255,255,255)")
+
+    @pytest.mark.parametrize("mode, measured", [
+        ("auto", True), ("off", False), ("always", False)])
+    def test_the_card_s_call_measures_the_colour_too(
+            self, tmp_path, monkeypatch, mode, measured):
+        """Under -g auto, in the one call; which pages are greyscale is left
+        for convert-images."""
+        book = tmp_path / "book"
+        book.mkdir()
+        for name in ("Cover.jpg", "page.jpg", "odd.png"):
+            (book / name).write_bytes(b"x")
+        chroma = {"Cover.jpg": {"chroma_p99": 90}, "page.jpg": {"chroma_p99": 2},
+                  "odd.png": {}}
+        asked = []
+        monkeypatch.setattr(cc.av1gpu, "supports_identify_chroma",
+                            lambda _encoder: True)
+        monkeypatch.setattr(
+            cc.av1gpu, "identify", lambda _encoder, paths, extra=(): (
+                asked.extend(extra) or {path: chroma[os.path.basename(path)]
+                                        for path in paths
+                                        if "--identify-chroma" in extra}))
+        monkeypatch.setattr(cc, "_crop_page", lambda *_a: None)
+        state = cc.Run(fuzz=10, card="av1gpu", grayscale=mode)
+        state._measure_crops(str(book))
+        assert ("--identify-chroma" in asked) is measured
+        gray = pathlib.Path(cc._gray_file(str(book)))
+        assert gray.exists() is measured
+        if measured:
+            assert json.loads(gray.read_text()) == {"cover.jpg": False,
+                                                    "page.jpg": True}
 
     def test_under_the_lane_the_review_takes_the_model_s_turn(self, tmp_path,
                                                               monkeypatch):

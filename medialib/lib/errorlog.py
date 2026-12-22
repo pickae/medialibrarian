@@ -56,7 +56,7 @@ from medialib.lib.runcontext import (
 
 __all__ = ["CAUSES", "ERROR_DIR", "KINDS", "NOTABLE", "Kind", "Notable",
            "child_environment", "crash_kind", "current_file", "exception_files", "note_origin",
-           "notable_lines", "origin_of", "record", "redact", "settle_run",
+           "origin_of", "record", "redact", "settle_run",
            "subject", "work_item", "working_on", "ITEM_VARIABLE",
            "INPUT_VARIABLE"]
 
@@ -239,19 +239,6 @@ def redact(text: str) -> str:
     text = _SECRET.sub(r"\1***", text)
     text = _FLAG_SECRET.sub(r"\1***", text)
     return _BEARER.sub(r"\1***", text)
-
-
-def notable_lines(lines: Iterable[str]) -> list[tuple[str, str]]:
-    """The notable lines among ``lines``, as (key, line), at most
-    :data:`NOTABLE_LIMIT` of them."""
-    found = []
-    for line in lines:
-        key = notable_key(line)
-        if key:
-            found.append((key, line))
-            if len(found) >= NOTABLE_LIMIT:
-                break
-    return found
 
 
 def notable_key(line: str) -> str:

@@ -7,7 +7,7 @@ carrying over chapters and cover art.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | a folder of audio, and of video whose soundtrack is wanted |
+| **Takes** | a folder of audio (`.m4a`, `.opus`, `.m4b`, `.aac`, `.mp3`, `.mka`, `.ogg`, `.ogx`, `.flac`, `.wav`, `.mpga`), and of video whose soundtrack is wanted |
 | **Writes** | the converted files under `<outputDir>`; with `-c`, the rest copied verbatim beside them |
 | **Input** | file extensions lower-cased and `.jpeg` renamed to `.jpg`; nothing else is changed |
 | **Reruns** | an up-to-date output is skipped |

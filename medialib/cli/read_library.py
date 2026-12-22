@@ -24,6 +24,7 @@ import tempfile
 import time
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     booklanguage,
     booknarration,
@@ -428,16 +429,11 @@ class Run:
                 percent = ("%s%%" % percent) if percent else "..."
             text += "  [%s] %s" % (number, percent)
 
-        # Written through a temporary and renamed, so a reader never catches the
-        # cache half written - and two workers rebuilding it at once cannot
-        # interleave.
-        staged = "%s.%d" % (cache, os.getpid())
+        # Whole: two workers may rebuild it at once, and a third read it.
         try:
-            with open(staged, "w") as handle:
-                handle.write(text)
-            os.replace(staged, cache)
+            safety.write_text(cache, text)
         except OSError:
-            safety.remove_quietly(staged)
+            pass
         return text
 
     def reading_status_text(self) -> str:
@@ -871,16 +867,9 @@ def _weigh_queue(state: Run, scan: list) -> list:
 def main(argv: list, program: str = "read-library",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     keep_lossless = "o" not in result.given
     opus_bitrate = int(result.values["opusBitrate"] or DEFAULT_OPUS_BITRATE)
@@ -902,19 +891,11 @@ def main(argv: list, program: str = "read-library",
     # it did not.
     resume_extensions = ["opus"] if opus_bitrate != 0 else ["flac", "m4b"]
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    # Both made ABSOLUTE, whatever was typed, because one step of this run does
-    # not happen in the directory it was started in: the narration drives the
-    # checkout's app.py from INSIDE that checkout, so a relative path would be
-    # looked for under the checkout and every book refused as missing. Done once,
-    # where the arguments are read: these two travel into the workers, the resume
-    # check and the output tree, and one place forgetting would be the same bug
-    # again.
-    in_path = os.path.abspath(result.positionals[0].rstrip("/"))
-    out_path = os.path.abspath(result.positionals[1].rstrip("/"))
+    in_path, out_path = paths
 
     if not os.path.isdir(in_path):
         clioptions.refuse_missing_dir(declaration, in_path)
@@ -1013,9 +994,7 @@ def _settle_and_read(result, program: str, script_dir: str, in_path: str,
         "readLibrary.counters")
     if temp_status != 0 or counter_status != 0 or not temp_path \
             or not counter_dir:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([temp_path, counter_dir])
 
     try:
@@ -1193,7 +1172,7 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
 
     state.run_end = time.time()
     safety.print_run_footer()
-    return workerpool.exit_status()
+    return workerpool.exit_status(1 if counters.read("failed") else 0)
 
 
 def _order_the_queue(state: Run, scan: list, total: int) -> list:
@@ -1321,15 +1300,7 @@ def _settle_mkvtoolnix(opus_wanted: bool) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

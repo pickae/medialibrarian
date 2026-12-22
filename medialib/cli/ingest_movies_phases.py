@@ -364,11 +364,6 @@ def _drop_backups(program: str, script_dir: str, roots: list, names: list,
         items=items, backups_list=backups_list or BACKUPS_LIST, log=log)
 
 
-def _write_backup_list(listing: str, root: str, held: list,
-                       write: bool) -> None:
-    ingest_only.write_backup_list(listing, root, held, write, log=log)
-
-
 def _roles_only(program: str, roots: list) -> int:
     """The subtitle roles phase on its own for films."""
     return ingest_only.roles_only(program, roots, log=log)

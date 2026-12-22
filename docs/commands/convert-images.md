@@ -54,13 +54,12 @@ cannot do, or did not write, is encoded on the CPU exactly as without it.
 The GPU writes the same 10-bit AVIF as the CPU, at 4:2:0, with `-u 444` at
 4:4:4, or as monochrome (4:0:0) when `-g` encodes an image as greyscale
 (colour and greyscale images are batched into separate GPU chunks). Under
-`-g auto`, when av1gpu supports `--identify-chroma`, chroma is measured on the
-card in one `--identify` pass; otherwise detection runs on the CPU (a header
-ping for 1-channel greyscale files, or a 128×128 thumbnail chroma check for
-RGB files). The card shrinks to `-m` itself, with ImageMagick's size and filter. A
-run with `-c`, `-r` or another
-`-e` is encoded on the CPU throughout, as the trim decides per image what to
-encode. If the
+`-g auto`, a file stored as single-channel greyscale is known from its header.
+When av1gpu supports `--identify-chroma`, the chroma of the others is measured
+on the card at full resolution in one `--identify` pass; otherwise on the CPU,
+from a 128×128 thumbnail. The card shrinks to `-m` itself, with ImageMagick's
+size and filter. A run with `-c`, `-r` or another `-e` is encoded on the CPU
+throughout, as the trim decides per image what to encode. If the
 card cannot start the encoder at all — no driver, or no memory to spare — the
 run warns once and carries on on the CPU.
 

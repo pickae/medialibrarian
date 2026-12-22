@@ -215,10 +215,8 @@ def _in_apply_worker(target, item: tuple) -> None:
     safety.trap_worker_abort()
     _label, index, work, results = item
     answer = target(work)
-    path = os.path.join(results, "%d.json" % index)
-    with open(path + ".part", "w", encoding="utf-8") as handle:
-        json.dump(answer, handle)
-    os.replace(path + ".part", path)
+    safety.write_text(os.path.join(results, "%d.json" % index),
+                      json.dumps(answer))
 
 
 def layout_only(program: str, script_dir: str, roots: list, run_root, *,
@@ -566,6 +564,8 @@ def queued_chapters(root: str, meter_file: str = "", *, movies=None,
     verdicts = apply_as_prepared(prepared(), _write_chapter_set, log=log)
     for movie, verdict in zip(found, verdicts, strict=True):
         outcome[verdict or "failed"].append(movie)
+        if not verdict:
+            workerpool.item_failed(movie)
     return outcome
 
 

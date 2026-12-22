@@ -20,7 +20,7 @@ import sys
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     aidocumentads,
     ailatex,
@@ -39,7 +39,6 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
-    settings,
     tooldeps,
 )
 
@@ -113,17 +112,12 @@ def spec(program: str) -> clioptions.Spec:
 
 def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
-    if clioptions.args_out_of_range(len(result.positionals), 2, 2):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
+
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
     tikz = "t" in result.given
     latex = tikz or "l" in result.given
@@ -132,11 +126,10 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
             declaration, "Option -%s needs -A: a language model reads the pages"
             % ("t" if tikz else "l"))
         return 1
-    input_dir, output_dir = result.positionals
+    input_dir, output_dir = paths
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
-    input_dir, output_dir = os.path.abspath(input_dir), os.path.abspath(output_dir)
     if safety.require_separate_output(input_dir, output_dir):
         return 1
     try:
@@ -257,10 +250,10 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             if not tooldeps.require_tools(
                     "recreating documents in LaTeX (-l)",
                     ["|".join(latexbuild.ENGINES)]):
-                sys.stderr.write(
-                    "\nError: no TeX here has all that -%s takes: %s\n"
-                    "See docs/requirements.md for what to install.\n"
-                    % ("t" if tikz else "l", why))
+                safety.refuse(
+                    "no TeX here has all that -%s takes: %s\n"
+                    "See docs/requirements.md for what to install."
+                    % ("t" if tikz else "l", why), kind="tool-missing")
             return 1
         llm = llmroster.require(program, llmroster.DOCUMENT_LATEX)
         if llm is None:
@@ -420,14 +413,7 @@ def _said(outcome: ailatex.Outcome) -> str:
 
 def _copy(source: str, dest: str) -> str:
     """``source`` copied to ``dest``, whole or not at all: what went wrong."""
-    staged = dest + ".part"
-    try:
-        shutil.copyfile(source, staged)
-        os.replace(staged, dest)
-    except OSError as error:
-        safety.remove_quietly(staged)
-        return str(error)
-    return ""
+    return safety.copy_in_place(source, dest)
 
 
 def _put_folder(made: str, place: str) -> None:
@@ -446,14 +432,7 @@ def _put_folder(made: str, place: str) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name), commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ def catalogue(monkeypatch):
         path = url[len(tmdbclient._BASE):]
         if path == "/search/tv" and dict(params).get("query") != "Moss Harbour":
             return json.dumps({"results": []})
-        return json.dumps(answers[path]) if path in answers else None
+        return json.dumps(answers[path]) if path in answers else ""
 
     monkeypatch.setenv("tmdbApiKey", "k")
     monkeypatch.delenv("tvdbApiKey", raising=False)

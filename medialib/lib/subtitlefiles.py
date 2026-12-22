@@ -618,7 +618,10 @@ def episode_imdb_id(file: str) -> str:
         imdb = number.lower()
     elif provider in ("tmdb", "tvdb"):
         from medialib.lib import seriesidentify
-        imdb = seriesidentify.imdb_of(provider, number).lower()
+        try:
+            imdb = seriesidentify.imdb_of(provider, number).lower()
+        except webqueue.NoAnswer:
+            return ""
     if not imdb:
         return ""
     return "%s:S%02dE%02d" % (imdb, found[0][0], found[0][1])
@@ -631,7 +634,10 @@ def imdb_of_name(name: str) -> str:
     if provider == "imdb":
         return number.lower()
     if provider == "tmdb":
-        return tmdbidentify.imdb_of_tmdb(number)
+        try:
+            return tmdbidentify.imdb_of_tmdb(number)
+        except webqueue.NoAnswer:
+            return ""
     return ""
 
 
@@ -705,13 +711,9 @@ def _srt_from_ass(srt: str, language_code: str,
         return False
     if not text:
         return False
-    staged = srt + ".part"
     try:
-        with open(staged, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-        os.replace(staged, srt)
+        safety.write_text(srt, text, newline="")
     except OSError:
-        safety.remove_quietly(staged)
         return False
     log(_said(language_code, "an ASS subtitle - its plain SubRip copy "
               "written beside it"))
@@ -744,12 +746,9 @@ def _follow_srt(srt: str, language_code: str, max_offset: str,
         return
     if dropped:
         try:
-            with open(ass + ".part", "w", encoding="utf-8",
-                      newline="") as handle:
-                handle.write(text)
-            os.replace(ass + ".part", ass)
+            safety.write_text(ass, text, newline="")
         except OSError:
-            safety.remove_quietly(ass + ".part")
+            pass
     if sync_subtitle(srt, ass, max_offset, max_offset, "no") != 0:
         safety.remove_quietly(ass)
         log(_said(language_code, "WARNING: its ASS copy could not be synced "

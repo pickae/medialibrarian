@@ -28,6 +28,7 @@ from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_source as videosource
 from medialib.cli import convert_video_startup as startup
+from medialib.launch import launch
 from medialib.lib import (
     aivideoprofile,
     clioptions,
@@ -44,7 +45,6 @@ from medialib.lib import (
     safety,
     scenecuts,
     segments,
-    settings,
     statusline,
     tooldeps,
     upscale,
@@ -1006,27 +1006,20 @@ def main(argv: list, program: str = "convert-video",
         if letter == "t" and value:
             saving[0] = value
 
-    try:
-        result = clioptions.parse(declaration, argv, on_opt=on_option)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, on_opt=on_option)
+    if result is None:
+        return status
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
     script_dir = script_dir or commands.script_dir()
 
     settings = rules.Settings(
         script_dir=script_dir,
-        input_dir=result.positionals[0],
-        output_dir=result.positionals[1],
+        input_dir=paths[0],
+        output_dir=paths[1],
         cores=int(result.values["CORES"] or runlog.cpu_count()),
         # -A picks the profile per file, unless -p names one.
         video_profile=(result.values["videoProfile"]
@@ -1106,8 +1099,7 @@ def main(argv: list, program: str = "convert-video",
         return 1
 
     if not os.path.isdir(settings.input_dir):
-        clioptions.refuse_missing_dir(declaration,
-                                      settings.input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
     # Before the output folder is created: a re-encode written inside the input is
     # a video this script would find and re-encode again on the next run.
@@ -1387,15 +1379,7 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

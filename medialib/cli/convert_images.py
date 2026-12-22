@@ -33,7 +33,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
-from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     adequacy,
     av1gpu,
@@ -52,7 +52,6 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
-    settings,
     toolcapture,
     tooldeps,
     treewalk,
@@ -243,6 +242,14 @@ LANE_MANIFEST = "manifest"
 # as it is under <inputDir>, lower-cased. Such a page is cut to that box
 # instead of being trimmed.
 CROP_BOXES_VARIABLE = "imageCropBoxes"
+# Set by a run that already measured some pages' colour: a JSON file of
+# {page: whether it is greyscale}, the page named as above. Under -g auto such a
+# page is not measured again.
+GRAY_PAGES_VARIABLE = "imageGrayPages"
+# Set beside LANE_VARIABLE by a run whose lane measures the colour of the
+# card's pages itself, for many books in one call: under -g auto they are listed
+# undecided rather than each measured here on the CPU.
+LANE_GRAY_VARIABLE = "imageGpuLaneGray"
 
 # The width half of every -resize geometry. Only the height is ever capped (-m),
 # so the width is given a value no page can reach: "no limit" and "cap the height
@@ -789,19 +796,26 @@ class Run:
             self._pixels_by_name[source] = pixels
             return pixels
 
-    def _is_grayscale(self, relative: str) -> bool:
+    def _known_grayscale(self, relative: str) -> bool | None:
         """Whether <relative> should be encoded as monochrome under this run's
-        -g mode, cached per image name."""
+        -g mode, None when that takes measuring it."""
         mode = self.options.get("grayscale", "off")
-        if mode == "off":
-            return False
-        if mode == "always":
-            return True
+        if mode != "auto":
+            return mode == "always"
         cached = self._grayscale_by_name.get(relative)
         if cached is not None:
             return cached
+        return self.options.get("grayPages", {}).get(
+            os.path.normpath(relative).lower())
+
+    def _is_grayscale(self, relative: str) -> bool:
+        """Whether <relative> should be encoded as monochrome under this run's
+        -g mode, measured once per image name."""
+        known = self._known_grayscale(relative)
+        if known is not None:
+            return known
         identified = self._identified.get(os.path.abspath(relative))
-        verdict = imagegray.is_grayscale(relative, mode, identified)
+        verdict = imagegray.is_grayscale(relative, "auto", identified)
         self._grayscale_by_name[relative] = verdict
         return verdict
 
@@ -822,7 +836,7 @@ class Run:
                                  source])
                  if self.options.get("gpuLane") else "")
         words = probe.split()
-        dimensions = (_parse_size(" ".join(words[2:4])) if len(words) == 5
+        dimensions = (_parse_size(" ".join(words[2:4])) if len(words) >= 5
                       else _parse_size(self._identify(
                           ["-ping", "-format", "%w %h", source])))
         if dimensions is None:
@@ -1090,6 +1104,9 @@ class Run:
         trim: the line says so, with the -fuzz,
         and its ImageMagick call is the untrimmed one, which
         :func:`cpu_trim` completes should the CPU take the page.
+
+        A page whose colour the lane measures (:data:`LANE_GRAY_VARIABLE`) is
+        listed with both its ImageMagick calls, for the lane to pick from.
         """
         lane = self.options.get("gpuLane", "")
         if not lane:
@@ -1099,16 +1116,21 @@ class Run:
         if pixels is None:
             return reason
         source, out = os.path.abspath(relative), os.path.abspath(out)
-        gray = self._is_grayscale(relative)
+        gray = (self._known_grayscale(relative)
+                if self.options.get("laneGray")
+                else self._is_grayscale(relative))
         extra = ["-crop", geometry, "+repage"] if geometry else []
         entry = {"input": source, "output": out, "page": relative,
                  "pixels": pixels, "crop": geometry, "maxSize": fit,
                  "note": note,
                  "cpu": imagemagick.convert_argv(
                      self._encode_arguments(source, out, extra,
-                                            grayscale=gray))}
+                                            grayscale=bool(gray)))}
         if gray:
             entry["grayscale"] = True
+        elif gray is None:
+            entry["cpuGray"] = imagemagick.convert_argv(
+                self._encode_arguments(source, out, extra, grayscale=True))
         if size:
             entry.update(trim=True, size=list(size),
                          fuzz=self.options["fuzzCommand"])
@@ -1131,6 +1153,9 @@ class Run:
         probe_text = (probe or self._identify(
             ["-ping", "-format", av1gpu.PROBE_FORMAT,
              imagecodecs.coder_prefixed(relative)]))
+        if av1gpu.probed_gray(probe_text) \
+                and self.options.get("grayscale") == "auto":
+            self._grayscale_by_name[relative] = True
         probed = av1gpu.takes_probe(
             probe_text, jpeg=relative.endswith((".jpg", ".jpeg")))
         if probed is None:
@@ -1321,7 +1346,8 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
     if gpu_work and state.options.get("grayscale") == "auto":
         state._identified = av1gpu.identify_chroma(
             encoder, [os.path.join(state.input_dir, relative)
-                      for relative in gpu_work])
+                      for relative in gpu_work
+                      if state._known_grayscale(relative) is None])
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         gray_of = dict(zip(gpu_work, pool.map(state._is_grayscale, gpu_work),
                            strict=True))
@@ -1373,22 +1399,15 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
 
 def main(argv: list, program: str = "convert-images") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
+
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
-
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    input_dir, output_dir = paths
     if safety.require_separate_output(input_dir, output_dir):
         return 1
 
@@ -1465,9 +1484,7 @@ def main(argv: list, program: str = "convert-images") -> int:
         ramscratch.init_ram_base()
         counter_dir, status = ramscratch.ram_scratch_dir("counters")
         if status != 0 or not counter_dir:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([counter_dir])
         if own_safety_log:
             safety.init_safety_log(os.path.join(counter_dir, "safetySkips.log"))
@@ -1528,9 +1545,9 @@ def main(argv: list, program: str = "convert-images") -> int:
         ramscratch.run_exit_cleanup()
 
 
-def _crop_boxes(path: str) -> dict:
-    """:data:`CROP_BOXES_VARIABLE`'s boxes by lower-cased page name; none when
-    it is unset or cannot be read."""
+def _by_page(path: str) -> dict:
+    """What the JSON file at <path> says of each page, by its lower-cased
+    name; nothing when it is unset or cannot be read."""
     if not path:
         return {}
     try:
@@ -1540,9 +1557,21 @@ def _crop_boxes(path: str) -> dict:
         return {}
     if not isinstance(found, dict):
         return {}
-    return {os.path.normpath(name).lower(): tuple(int(v) for v in box)
-            for name, box in found.items()
+    return {os.path.normpath(name).lower(): said
+            for name, said in found.items()}
+
+
+def _crop_boxes(path: str) -> dict:
+    """:data:`CROP_BOXES_VARIABLE`'s boxes by page."""
+    return {name: tuple(int(v) for v in box)
+            for name, box in _by_page(path).items()
             if isinstance(box, list) and len(box) == 4}
+
+
+def _gray_pages(path: str) -> dict:
+    """:data:`GRAY_PAGES_VARIABLE`'s verdicts by page."""
+    return {name: gray for name, gray in _by_page(path).items()
+            if isinstance(gray, bool)}
 
 
 def _settle_options(values: dict, crop: bool, skip_starved: bool,
@@ -1570,11 +1599,13 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
     # for an -m it could not read as a height. Under a lane the run that set it
     # asks instead, -c included: the trim is measured here and done by the card.
     options["cropBoxes"] = _crop_boxes(os.environ.get(CROP_BOXES_VARIABLE, ""))
+    options["grayPages"] = _gray_pages(os.environ.get(GRAY_PAGES_VARIABLE, ""))
     encoder = ""
     lane = os.environ.get(LANE_VARIABLE, "")
     if image_format == CHROMA_FORMAT and not reverse and options["maxHeight"]:
         if lane:
             options["gpuLane"] = lane
+            options["laneGray"] = bool(os.environ.get(LANE_GRAY_VARIABLE))
         elif not crop:
             encoder = av1gpu.binary()
     options["gpuEncoder"] = encoder
@@ -1721,14 +1752,7 @@ def _road_line(label: str, images: int, pixels: int, seconds: float) -> str:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name))
+    return launch(main, __spec__.name, argv, script_dir=False)
 
 
 if __name__ == "__main__":

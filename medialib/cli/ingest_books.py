@@ -39,6 +39,7 @@ import sys
 import tempfile
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     adequacy,
     aibookimages,
@@ -384,6 +385,8 @@ class Run:
         Under -q only a FAILED line is printed; the counting goes on regardless.
         """
         failed = line.startswith("FAILED")
+        if failed:
+            workerpool.item_failed(line.partition(": ")[2])
         self.console.counted(line, self.total, name="current", always=failed,
                              after=said if failed else "")
 
@@ -525,7 +528,7 @@ class Run:
                 unpacked = os.path.join(work, "unpacked")
                 os.makedirs(unpacked, exist_ok=True)
                 toolcapture.run(
-                    ["unzip", "-q", "-o", "-d", unpacked, "--", epub], base,
+                    ["unzip", "-q", "-o", "-P", "", "-d", unpacked, "--", epub], base,
                     warning="could not unpack %s to clean it" % base)
                 # A link member allowed in, one pointing inside the book, is
                 # still a link on disk; a book is files in folders.
@@ -717,23 +720,15 @@ def discard_summary(discard_extras: bool, image_resolution: str,
 def main(argv: list, program: str = "ingest-books",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
+
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
-
-    in_path = result.positionals[0].rstrip("/")
-    out_path = result.positionals[1].rstrip("/")
+    in_path, out_path = paths
     text_mode = "t" in result.given
     zpaq_archive = "z" in result.given
     clean_structure = "c" in result.given
@@ -749,9 +744,7 @@ def main(argv: list, program: str = "ingest-books",
             "ingestBooks.counter")
         if status != 0 or counter_status != 0 or not temp_path \
                 or not counter_dir:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([temp_path, counter_dir])
 
         # An emitted epub or pdf is itself an ingestible book, so an output
@@ -888,18 +881,12 @@ def _archive(out_path: str, archive_root: str) -> None:
                            % archive_root)
     if done.ok:
         runlog.say("Archive written: %s\n" % archive)
+    else:
+        workerpool.item_failed(archive)
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ import time
 
 from medialib import commands
 from medialib.cli import ingest_music_discs as musicdiscs
+from medialib.launch import launch
 from medialib.lib import (
     aimusic,
     beetsextras,
@@ -1459,37 +1460,30 @@ def footer(state) -> None:
 def main(argv: list, program: str = "ingest-music",
          script_dir: str = "") -> int:
     declaration = spec(program)
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
     try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-        # The -k parts this run is told to keep, settled with the rest of the
-        # command line: a part the run will not keep is refused with the page,
-        # like a bad option. A bare -k keeps them all; without the flag the
-        # run takes its normal measures and keeps none.
+        # A part the run will not keep is refused with the page, like a bad
+        # option. A bare -k keeps them all; without the flag none is kept.
         keep_parts = (keepparts.parse(result.values["keepParts"],
                                       ("covers", "downloads", "resolution"))
                       if "k" in result.given else frozenset())
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
     except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
+        clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 3)
+    if paths is None:
         return 1
 
     script_dir = script_dir or commands.script_dir()
 
     jobs = int(result.values["jobs"] or runlog.cpu_count())
-    download_dir = result.positionals[0]
-    ingest_dir = result.positionals[1].rstrip("/")
+    download_dir, ingest_dir = paths[:2]
     # The Opus copies land in an optional third argument, defaulting to a sibling
     # folder next to the lossless library.
-    opus_copy_dir = (result.positionals[2] if len(result.positionals) > 2
-                     else ingest_dir + "opus")
+    opus_copy_dir = paths[2] if len(paths) > 2 else ingest_dir + "opus"
 
     offline = "o" in result.given
     try:
@@ -1522,8 +1516,7 @@ def main(argv: list, program: str = "ingest-music",
     runcontext.settle("LOG_TIMESTAMPS", "1")
 
     if not os.path.isdir(download_dir):
-        clioptions.refuse_missing_dir(declaration,
-                                      download_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
 
     # Three folders, so three ways to nest one inside another, and all three
@@ -1779,14 +1772,16 @@ def _ingest(script_dir: str, download_dir: str, ingest_dir: str,
     # tracks fall under its long-file split threshold so they are encoded whole.
     log('Creating %s kbps Opus copies in "%s"'
         % (OPUS_COPY_BITRATE, opus_copy_dir))
-    _run_child("convert-audio",
-               ["-cb", OPUS_COPY_BITRATE, "-j", jobs, "-c",
-                ingest_dir, opus_copy_dir], script_dir)
+    copies_failed = _run_child(
+        "convert-audio", ["-cb", OPUS_COPY_BITRATE, "-j", jobs, "-c",
+                          ingest_dir, opus_copy_dir], script_dir)
 
     state.run_end = time.time()
     safety.print_run_footer()
     return workerpool.exit_status(
-        1 if durationcheck.failures() or state.beets_failed else 0)
+        1 if durationcheck.failures() or state.beets_failed or copies_failed
+        or any(state.counters.value(name) for name in (
+            "failed", "videosFailed", "chaptersFailed", "discsFailed")) else 0)
 
 
 def _read_library_folders(state: Run, download_dir: str, ingest_dir: str,
@@ -2208,15 +2203,7 @@ def _run_child(command: str, argv: list, script_dir: str) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

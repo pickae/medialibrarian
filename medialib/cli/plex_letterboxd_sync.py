@@ -33,6 +33,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     ailetterboxd,
     clioptions,
@@ -40,10 +41,10 @@ from medialib.lib import (
     mediaserver,
     plexserver,
     runlog,
-    settings,
     titlematch,
     tmdbidentify,
     tooldeps,
+    webqueue,
 )
 from medialib.lib.filmmatch import Film, FilmIndex, Found
 from medialib.lib.letterboxd import Row
@@ -153,7 +154,8 @@ def name_films(films: list, movies: list, unnamed: Sequence,
     only where it is certain, so an answer is an id both sides can be matched
     by - which finds the film Plex holds under another title altogether, and
     vetoes a reading that found the wrong one. A film TMDb cannot name is
-    remembered, and not asked about again.
+    remembered, and not asked about again; one TMDb did not answer about is
+    asked about by the next run.
     """
     if not os.environ.get("tmdbApiKey", ""):
         runlog.detail("tmdbApiKey is not set: Letterboxd films are matched by "
@@ -169,14 +171,23 @@ def name_films(films: list, movies: list, unnamed: Sequence,
                    "settle" % len(wanted))
     named = list(films)
     unnamed = list(unnamed)
+    unanswered = 0
     for at in wanted:
         film = named[at]
-        match = identify(film.title, film.year)
+        try:
+            match = identify(film.title, film.year)
+        except webqueue.NoAnswer:
+            unanswered += 1
+            continue
         if match.tmdb or match.imdb:
             named[at] = film._replace(tmdb=match.tmdb, imdb=match.imdb)
             runlog.detail("%s - TMDb names it %s" % (film, match.tag))
         else:
             unnamed.append(str(film))
+    if unanswered:
+        runlog.warn("TMDb did not answer about %d film(s): they are matched by "
+                    "their titles alone, and asked about again next time"
+                    % unanswered)
     return named, unnamed
 
 
@@ -388,7 +399,12 @@ def _wanted_in_plex(server, film: Film) -> bool:
     which a Letterboxd export does not carry, so TMDb is asked for it first.
     """
     if not (film.tmdb or film.imdb) and os.environ.get("tmdbApiKey", ""):
-        match = tmdbidentify.identify(film.title, film.year)
+        try:
+            match = tmdbidentify.identify(film.title, film.year)
+        except webqueue.NoAnswer as error:
+            runlog.error("%s: %s, and it is not added to Plex's watchlist"
+                         % (film, error))
+            return False
         film = film._replace(tmdb=match.tmdb, imdb=match.imdb)
     try:
         key = server.catalogue_key(film)
@@ -471,32 +487,15 @@ def report(result: Plan, to_plex_only: bool,
 # --- the run ------------------------------------------------------------------
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name), commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 def main(argv: list, program: str = "plex-letterboxd-sync",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
-
-    if clioptions.args_out_of_range(len(result.positionals), 1, 1):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, 1, 1)
+    if result is None:
+        return status
 
     values = result.values
     simulate = "p" in result.given

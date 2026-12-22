@@ -29,7 +29,14 @@ import os
 import re
 from collections.abc import Callable, Sequence
 
-from medialib.lib import llmclient, llmladder, llmroster, runlog, settings
+from medialib.lib import (
+    llmclient,
+    llmladder,
+    llmroster,
+    runlog,
+    safety,
+    settings,
+)
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -326,16 +333,8 @@ def name_speakers(path: str, about: str, *,
     if not labels(text):
         return {}
     names = _model_names(text, path, about, models, log)
-    _write(path, relabel(text, names))
+    safety.write_text(path, relabel(text, names), newline="")
     return names
-
-
-def _write(path: str, text: str) -> None:
-    """``text`` in place of the file at ``path``, whole or not at all."""
-    staged = path + ".part"
-    with open(staged, "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
-    os.replace(staged, path)
 
 
 def relabel_file(path: str, names: dict[str, str]) -> None:
@@ -347,4 +346,4 @@ def relabel_file(path: str, names: dict[str, str]) -> None:
     except OSError:
         return
     if labels(text):
-        _write(path, relabel(text, names))
+        safety.write_text(path, relabel(text, names), newline="")
