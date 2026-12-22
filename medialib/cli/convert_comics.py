@@ -63,6 +63,7 @@ from medialib.cli.convert_comics_archive import (
     extract,
     package_book,
     plain_archive_verdict,
+    ran_out_of_space,
 )
 from medialib.cli.convert_images import (
     CHROMAS,
@@ -717,6 +718,18 @@ class Run:
                     unpacked, warning="could not unpack %s"
                     % os.path.basename(partial_path))
             self.counters.note("Skip (no pages): %s"
+                               % os.path.basename(partial_path), failed=True)
+            self.counters.bump("failedBooks")
+            self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
+            return None
+        if unpacked is not None and ran_out_of_space(unpacked):
+            # The pages are missing because of this machine, not the archive:
+            # packaged without them, the book would pass for a finished one.
+            unpacked.label = os.path.basename(partial_path)
+            toolcapture.report_failure(unpacked)
+            comicchapters.take_source(self._source_path(partial_path))
+            shutil.rmtree(book_temp, ignore_errors=True)
+            self.counters.note("Not packaged (no space left to unpack it): %s"
                                % os.path.basename(partial_path), failed=True)
             self.counters.bump("failedBooks")
             self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)

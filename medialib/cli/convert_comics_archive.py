@@ -398,6 +398,21 @@ def extract(archive: str, destination: str, max_res: int | str, source: str = ""
     return unpacked
 
 
+# The exit status each of these keeps for a write that failed.
+_WRITE_FAILED_STATUS = {"unzip": 50, "unrar": 5}
+
+
+def ran_out_of_space(unpacked: toolcapture.ToolRun) -> bool:
+    """Whether an unpacker stopped because there was no room for the pages,
+    by its exit status or by what it said."""
+    if unpacked.ok:
+        return False
+    return (_WRITE_FAILED_STATUS.get(os.path.basename(unpacked.argv[0]))
+            == unpacked.returncode
+            or any(key == "disk-full" for key, _line in
+                   unpacked.output.notable))
+
+
 def _untar(archive: str, destination: str) -> toolcapture.ToolRun:
     """A .cbt unpacked by tarfile, its outcome told as a tool's run would be,
     so a damaged one is reported like any other book."""

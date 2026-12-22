@@ -14,6 +14,7 @@ table (``MOUNTS``), both named in the module for that reason - and one is faked,
 share calculation.
 """
 
+import collections
 import os
 import stat
 import sys
@@ -103,6 +104,9 @@ def _as_tmpfs(tmp_path, monkeypatch, directory, total_free=SMALL):
              "shm %s tmpfs rw 0 0\n" % os.path.realpath(directory)])
     monkeypatch.setattr(ramscratch, "_disk_usage",
                         lambda _d: _Usage(*total_free))
+
+
+_DiskUsage = collections.namedtuple("_DiskUsage", "total used free")
 
 
 class TestRamBaseUsable:
@@ -396,6 +400,44 @@ class TestRamDirFreeBytes:
         monkeypatch.setattr(ramscratch.hostmem, "available_ram_bytes",
                             lambda: 1 * 1024 ** 3)
         assert ramscratch.ram_dir_free_bytes(str(tmp_path)) == 5368709120
+
+    def test_a_quota_caps_what_the_filesystem_reports_free(self, tmp_path,
+                                                           monkeypatch):
+        """systemd's 80% per user: at the quota every write fails, with a fifth
+        of the filesystem still reported free."""
+        monkeypatch.setattr(ramscratch.shutil, "disk_usage",
+                            lambda _d: _DiskUsage(1000, 800, 200))
+        for allowed, free in ((0, 0), (50, 50), (900, 200), (None, 200)):
+            monkeypatch.setattr(ramscratch, "quota_free_bytes",
+                                lambda _d, allowed=allowed: allowed)
+            assert ramscratch.free_bytes(str(tmp_path)) == free
+
+    @pytest.mark.parametrize("fields,status,expected", [
+        ((100, 80, 30 * 1024), 0, 50 * 1024),   # the lower limit counts
+        ((100, 0, 30 * 1024), 0, 70 * 1024),
+        ((10, 10, 30 * 1024), 0, 0),            # over it, never negative
+        ((0, 0, 30 * 1024), 0, None),           # a quota with no limit set
+        ((100, 80, 0), -1, None),               # no quota on the filesystem
+    ])
+    def test_the_kernel_s_answer_is_read(self, tmp_path, monkeypatch, fields,
+                                         status, expected):
+        class Libc:
+            @staticmethod
+            def syscall(_number, _handle, _command, _user, answer):
+                answer.raw = ramscratch._DQBLK.pack(*fields, 0, 0, 0, 0, 0, 0)
+                return status
+
+        monkeypatch.setattr(ramscratch.sys, "platform", "linux")
+        monkeypatch.setattr(ramscratch.os, "O_DIRECTORY", 0, raising=False)
+        monkeypatch.setattr(ramscratch.os, "open", lambda *_a: 99)
+        monkeypatch.setattr(ramscratch.os, "close", lambda _h: None)
+        monkeypatch.setattr(ramscratch.os, "getuid", lambda: 1000,
+                            raising=False)
+        monkeypatch.setattr(ramscratch.ctypes, "CDLL", lambda _n: Libc)
+        assert ramscratch.quota_free_bytes(str(tmp_path)) == expected
+
+    def test_a_missing_directory_has_no_quota(self, tmp_path):
+        assert ramscratch.quota_free_bytes(str(tmp_path / "absent")) is None
 
     def test_tree_size_bytes_sums_nested_files(self, tmp_path):
         sub = tmp_path / "book"

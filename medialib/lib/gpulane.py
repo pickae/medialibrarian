@@ -93,6 +93,7 @@ from medialib.lib import (
     errorlog,
     hostmem,
     imagegray,
+    ramscratch,
     runlog,
     safety,
     toolcapture,
@@ -442,10 +443,10 @@ class Lane:
 
     def _ram_free(self) -> int:
         """What is left for another book: the RAM the kernel says is
-        available, and the scratch filesystem's own free space, whichever is
-        less. Both are read afresh - other programs use the machine too."""
-        stat = os.statvfs(self.root)
-        free = stat.f_bavail * stat.f_frsize
+        available, and what this user can still write to the scratch
+        filesystem, whichever is less. Both are read afresh - other programs
+        use the machine too."""
+        free = ramscratch.free_bytes(self.root)
         available = hostmem.available_ram_bytes()
         if available:
             free = min(free, available)
@@ -674,6 +675,7 @@ class Lane:
                       entry.get("maxSize", "")) for _book, entry in chunk]
             report: dict = {}
             workdir = ""
+            scratch_full = False
             # A call that raises - the encoder cannot be started, its inputs
             # cannot be linked, the scratch disk is full - is one that wrote
             # nothing and failed: its pages go to the CPU like any other's.
@@ -693,6 +695,9 @@ class Lane:
                 self.log("WARNING: %s could not be run: %s"
                          % (self.encoder, error))
                 written, status, report = [], 1, {}
+                scratch_full = "disk-full" in (
+                    errorlog.crash_kind(error),
+                    errorlog.notable_key(str(error)))
             finally:
                 if workdir:
                     shutil.rmtree(workdir, ignore_errors=True)
@@ -702,6 +707,9 @@ class Lane:
                     len(chunk),
                     sum(entry["pixels"] for _book, entry in chunk) / 1e6,
                     report.get("seconds", 0.0), report.get("waited", 0.0)))
+            # Images encoded and then not written say the scratch is full, not
+            # that the card cannot encode: it keeps the run's other pages.
+            scratch_full = scratch_full or bool(report.get("write_failures"))
             done = set(written)
             blank = set(report.get("blank", ()))
             blank_lines = report.get("blank_lines", {})
@@ -709,7 +717,8 @@ class Lane:
             lines = []
             with self.room:
                 self.calls += 1
-                if not written and status > 0 and not self.broken:
+                if (not written and status > 0 and not scratch_full
+                        and not self.broken):
                     self.broken = True
                     self.log("WARNING: %s could not encode (exit status %d) - "
                              "the rest of this run is encoded on the CPU."

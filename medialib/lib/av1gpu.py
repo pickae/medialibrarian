@@ -289,6 +289,8 @@ def chunks(sized, budget: int = CHUNK_MEGAPIXELS * 1_000_000):
 _BLANK = re.compile(r"^\[av1gpu\] skipped (.+): blank \((.*)\)\s*$")
 _BLANK_PREFIX = re.compile(r"^\[av1gpu\] skipped (.+): blank \(")
 _TRIMMED = re.compile(r"^\[av1gpu\] trim: (\d+) images trimmed")
+# Its closing line counts the images it encoded and could not write.
+_WRITE_FAILURES = re.compile(r"^\[av1gpu\] .*\bwrite failures (\d+)")
 
 
 class _Listener(toolcapture.ToolOutput):
@@ -303,6 +305,7 @@ class _Listener(toolcapture.ToolOutput):
         self.blank: set[str] = set()
         self.blank_lines: dict[str, str] = {}
         self.trimmed = 0
+        self.write_failures = 0
 
     def _add(self, line: str) -> None:
         super()._add(line)
@@ -315,6 +318,10 @@ class _Listener(toolcapture.ToolOutput):
         if found:
             self.blank.add(found.group(1))
             self.blank_lines[found.group(1)] = line
+            return
+        found = _WRITE_FAILURES.match(line)
+        if found:
+            self.write_failures += int(found.group(1))
             return
         found = _TRIMMED.match(line)
         if found:
@@ -340,7 +347,8 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
     card trimmed into ``report["trimmed"]``, and what the call found blank about
     each skipped image into ``report["blank_lines"]``, when there is a <report>,
     and how long the call waited for its turn on the GPU and then ran, in
-    seconds, into ``report["waited"]`` and ``report["seconds"]``.
+    seconds, into ``report["waited"]`` and ``report["seconds"]``. The number of
+    images encoded but not written goes into ``report["write_failures"]``.
 
     Returns the indices into <items> whose destination was written, and the
     encoder's exit status. A destination is only written once the encoder has
@@ -411,6 +419,7 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
     if report is not None:
         report["blank"] = sorted(blank)
         report["trimmed"] = said.trimmed
+        report["write_failures"] = said.write_failures
         # Per index, what the call found blank about the image it skipped -
         # the caller's own words for the figure its page was dropped on.
         report["blank_lines"] = {

@@ -711,14 +711,16 @@ class TestAnArchiveThatUnpackedOnlyInPart:
         counters = tmp_path / "counters"
         counters.mkdir()
 
-        def run(status):
+        def run(status, tool="unrar", line="", goes_on=True):
             def extract(_source, destination, _max_res, source="",
                         threads=0, record=""):
+                output = toolcapture.ToolOutput()
+                output.feed(line)
                 os.makedirs(destination)
                 with open(os.path.join(destination, "01.jpg"), "wb") as page:
                     page.write(b"x")
                 return toolcapture.ToolRun(
-                    ["unrar"], status, toolcapture.ToolOutput(),
+                    [tool], status, output,
                     failure="exited with status %d" % status if status else "")
             monkeypatch.setattr(cc, "extract", extract)
             state = cc.Run(in_path=str(tmp_path / "in"),
@@ -726,8 +728,11 @@ class TestAnArchiveThatUnpackedOnlyInPart:
                            avif_path=str(tmp_path / "avif"), max_res=2960,
                            out_path=str(tmp_path / "out"),
                            counters=cc.Counters(str(counters)))
-            assert state.prepare_book("Series/Book.cbr" + cc.UNIT
-                                      + "Book.cbz") is not None
+            prepared = state.prepare_book("Series/Book.cbr" + cc.UNIT
+                                          + "Book.cbz")
+            assert (prepared is not None) == goes_on
+            assert os.path.isdir(tmp_path / "temp/Series/Book.cbr") == goes_on
+            assert state.counters.read("failedBooks") == (0 if goes_on else 1)
             return said
         return run
 
@@ -736,6 +741,19 @@ class TestAnArchiveThatUnpackedOnlyInPart:
 
     def test_status_1_is_the_unpackers_own_warning(self, prepare):
         assert prepare(1) == [("warning", "Book.cbr")]
+
+    @pytest.mark.parametrize("status,tool,line", [
+        (50, "unzip", ""),
+        (5, "unrar", ""),
+        (2, "7z", "ERROR: 01.jpg : Disk quota exceeded\n"),
+        (2, "tar", "[Errno 28] No space left on device\n"),
+    ])
+    def test_a_book_there_was_no_room_for_is_not_gone_on_with(
+            self, prepare, status, tool, line):
+        """Packaged without the pages that did not fit, it would be skipped
+        as finished by every later run."""
+        assert prepare(status, tool, line, goes_on=False) \
+            == [("error", "Book.cbr")]
 
     def test_a_clean_unpack_says_nothing(self, prepare):
         assert prepare(0) == []
