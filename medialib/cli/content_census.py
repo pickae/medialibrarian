@@ -10,7 +10,8 @@ import sys
 
 from medialib import commands
 from medialib.cli import census_run
-from medialib.lib import clioptions, runlog, settings, tooldeps
+from medialib.launch import launch
+from medialib.lib import clioptions
 
 # The name is the caller's to supply: a command started by another one prints the
 # name that command was told, not its own.
@@ -86,15 +87,7 @@ def spec(program: str) -> clioptions.Spec:
 
 def cli(argv: list[str] | None = None) -> int:
     """The module's own entry point, and the console script's."""
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 def main(argv: list[str], program: str = "content-census",
@@ -106,19 +99,9 @@ def main(argv: list[str], program: str = "content-census",
     exits 130, the repo's interrupt convention.
     """
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
-
-    if clioptions.args_out_of_range(len(result.positionals), 1, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, 1)
+    if result is None:
+        return status
 
     # -t is a flag the script acts on itself rather than a value, so it is read
     # from what the parse recorded as given.

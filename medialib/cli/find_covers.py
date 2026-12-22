@@ -80,6 +80,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     clioptions,
     coverattempts,
@@ -1438,28 +1439,15 @@ def _judge_run(run: Run, relatives: list[str], dry_run: bool) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name))
+    return launch(main, __spec__.name, argv)
 
 
 def main(argv: list, program: str = "find-covers",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:

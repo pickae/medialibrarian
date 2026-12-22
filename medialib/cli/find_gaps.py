@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 
 from medialib import commands
 from medialib.cli.clean_folder_structure import DATE_PREFIX
+from medialib.launch import launch
 from medialib.lib import (
     aigaps,
     cleannamesindividually,
@@ -45,10 +46,7 @@ from medialib.lib import (
     episodes,
     overwrite,
     prefixes,
-    runlog,
     safety,
-    settings,
-    tooldeps,
 )
 from medialib.lib.versionsort import version_key
 
@@ -566,33 +564,15 @@ def report_name(directory: str) -> str:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name))
+    return launch(main, __spec__.name, argv)
 
 
 def main(argv: list, program: str = "find-gaps",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
-
-    if clioptions.args_out_of_range(len(result.positionals), 1, 1):
-        sys.stdout.write(clioptions.no_args_text(declaration))
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, 1, 1)
+    if result is None:
+        return status
 
     argument = result.positionals[0]
     if not os.path.isdir(argument):

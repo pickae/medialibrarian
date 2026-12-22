@@ -29,6 +29,7 @@ from typing import Any
 from medialib import commands
 from medialib.cli import ytdlp_library as librarycopy
 from medialib.cli import ytdlp_report as report
+from medialib.launch import launch
 from medialib.lib import (
     clioptions,
     downloadcleanup,
@@ -828,16 +829,10 @@ def _lanes(profiles):
 
 def main(argv: list, program: str = "ytdlp", script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv, _on_opt)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(
+        declaration, argv, on_opt=_on_opt)
+    if result is None:
+        return status
 
     if result.values["consolidate"]:
         return _consolidate(declaration, result)
@@ -1330,15 +1325,7 @@ def _lane_worker(state, lane_tables, tables, profiles, jobs_of) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ from medialib.cli import ingest_only
 from medialib.cli import ingest_series as rules
 from medialib.cli import ingest_series_discs as seriesdiscs
 from medialib.cli import ingest_series_extras as seriesextras
+from medialib.launch import launch
 from medialib.lib import (
     aicommentarynames,
     aisubtitleads,
@@ -52,13 +53,11 @@ from medialib.lib import (
     plexnames,
     ramscratch,
     runcontext,
-    runlog,
     safety,
     seriesfolders,
     seriesidentify,
     seriesnames,
     seriessplit,
-    settings,
     statusline,
     subtitlefiles,
     subtitleocr,
@@ -175,15 +174,9 @@ def _show_for(folder: str, ids: dict | None = None, notes: list | None = None):
 def main(argv: list, program: str = "ingest-series",
          script_dir: str = "") -> int:
     declaration = rules.spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration, error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
     if clioptions.args_out_of_range(len(result.positionals), 1, None):
         sys.stderr.write(clioptions.no_args_text(declaration))
         return 1
@@ -1662,15 +1655,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":
