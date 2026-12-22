@@ -165,6 +165,11 @@ class Document:
             stdout=subprocess.PIPE)
         return done.stdout if done.returncode in (0, 3) and done.stdout else None
 
+    @property
+    def changed(self) -> bool:
+        """Whether there is anything to write."""
+        return bool(self._changed)
+
     def streams(self) -> Iterator[tuple[str, dict]]:
         """Each stream's reference and dictionary."""
         for ref, held in list(self._objects.items()):

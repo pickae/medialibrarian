@@ -22,6 +22,13 @@ Options:
     -t, --tikz      Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
                     Includes -l.
+    -m, --max-resolution <maxRes>
+                    The largest a scan is kept; larger ones are scaled down,
+                    none is scaled up: a page's height in pixels (2960h or
+                    2960) or width (2000w), a resolution (300dpi), or none
+                    for no limit. The text is read at full resolution first.
+                    With -l it is the figures that are limited. Default: the
+                    documentMaxResolution setting, 300dpi as shipped.
     -f, --force     Make the documents again that are in <outputDir> already,
                     over what is there.
     -A, --ai        Let language models help (docs/models.md). Without -A no

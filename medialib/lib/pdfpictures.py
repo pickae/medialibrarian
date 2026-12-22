@@ -18,6 +18,9 @@ in the place of another that looks like it.
 A picture is replaced only where that saves space, and only where the new one
 was checked: the same pixels for ``lossless``, near ones for ``jpeg2000``. What a tool that is not
 installed would have done is left out.
+
+With a ``limit``, a picture finer than that allows on its page is scaled down
+to it first, and is then replaced whatever its size. None is ever scaled up.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import os
 import re
 import subprocess
 import tempfile
+import zlib
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -33,6 +37,7 @@ from medialib.lib import (
     imagemagick,
     llmclient,
     pdfobjects,
+    resolutionlimit,
     runcontext,
     runlog,
     toolcapture,
@@ -70,6 +75,11 @@ _GROUND = "33.3%"
 _INK = "12.5%"
 
 _JPEG = "/DCTDecode"
+# The codings that lose detail, and the quality of the JPEG that a picture in
+# one of them becomes when it is scaled down.
+_LOSSY = (_JPEG, "/JPXDecode")
+_SCALED_QUALITY = "90"
+_PNM = re.compile(rb"P([456])\s+(\d+)\s+(\d+)\s+(?:255\s)?")
 
 
 class _Where(NamedTuple):
@@ -78,6 +88,15 @@ class _Where(NamedTuple):
 
     page: int
     place: int
+
+
+class _Drawn(NamedTuple):
+    """A picture's use on a page: the page, and the resolution across and down
+    that it is drawn at there, in whole dpi as poppler tells it."""
+
+    page: int
+    across: float
+    down: float
 
 
 class _Picture(NamedTuple):
@@ -101,12 +120,15 @@ class _Coded(NamedTuple):
 
 
 def shrink(src: str, dest: str, way: str = "lossless",
-           log: Callable[[str], None] = runlog.log) -> bool:
-    """Write ``src`` to ``dest`` with its pictures in less space. False, and
-    nothing at ``dest``, where there is nothing to be gained or it fails."""
+           log: Callable[[str], None] = runlog.log, *,
+           limit: resolutionlimit.Limit = resolutionlimit.NONE) -> bool:
+    """Write ``src`` to ``dest`` with its pictures in less space, and none
+    finer than ``limit`` allows. False, and nothing at ``dest``, where
+    there is nothing to be gained or it fails."""
     try:
         document = pdfobjects.Document(src)
-        if not shrink_pictures(document, way, os.path.dirname(dest) or "."):
+        shrink_pictures(document, way, os.path.dirname(dest) or ".", limit)
+        if not document.changed:
             return False
         document.write(dest)
     except pdfobjects.PdfError as error:
@@ -116,31 +138,42 @@ def shrink(src: str, dest: str, way: str = "lossless",
 
 
 def shrink_pictures(document: pdfobjects.Document, way: str,
-                    folder: str) -> int:
+                    folder: str, limit: resolutionlimit.Limit = resolutionlimit.NONE
+                    ) -> int:
     """Put the pictures of ``document`` in less space, with scratch files in
-    ``folder``: how many bytes that saves."""
-    if way not in WAYS or way == "keep":
+    ``folder``: how many bytes that saves. With a ``limit``, those finer
+    than it allows are scaled down to it."""
+    way = way if way in WAYS else "keep"
+    if way == "keep" and not limit:
         return 0
     pictures = [picture for ref, entries in document.streams()
                 if entries.get("/Subtype") == "/Image"
                 and (picture := _picture(document, ref, entries))]
 
-    where = _listed(document.path)
+    where, drawn = _listed(document.path)
     pictures = [picture for picture in pictures if picture.ref in where]
+    sizes = {picture.ref: size for picture in pictures
+             if (size := _limited(document, picture, drawn.get(picture.ref, []),
+                                  limit))} if limit else {}
+    if way == "keep":
+        pictures = [picture for picture in pictures if picture.ref in sizes]
 
     def one(picture: _Picture) -> tuple[_Coded | None, list[_Coded]]:
         if runcontext.interrupted():
             return None, []
         with tempfile.TemporaryDirectory(dir=folder) as scratch:
             try:
-                return _coded(document, picture, where[picture.ref], way, scratch)
+                return _coded(document, picture, where[picture.ref], way, scratch,
+                              sizes.get(picture.ref))
             except (OSError, subprocess.SubprocessError, ValueError):
                 return None, []
 
     saved = 0
+    unscaled = 0
     for picture, (coded, parts) in zip(pictures, llmclient.at_once(
             pictures, one, runlog.jobs_per_core()), strict=True):
         if coded is None:
+            unscaled += picture.ref in sizes
             continue
         entries = dict(coded.entries)
         if parts:
@@ -153,7 +186,47 @@ def shrink_pictures(document: pdfobjects.Document, way: str,
         document.add_stream(coded.data, entries, picture.ref)
         saved += picture.size - len(coded.data) - sum(
             len(part.data) for part in parts)
+    if unscaled and not runcontext.interrupted():
+        runlog.log("  %s: %d picture(s) could not be scaled down and stay as "
+                   "they are" % (os.path.basename(document.path), unscaled))
     return saved
+
+
+def _limited(document: pdfobjects.Document, picture: _Picture,
+             uses: list[_Drawn], limit: resolutionlimit.Limit
+             ) -> tuple[int, int] | None:
+    """The width and height that bring the picture down to the resolution that
+    ``limit`` allows on its page, None where it is no finer. Drawn more than
+    once, it keeps what its largest use needs."""
+    mask = document.resolved(picture.entries.get("/SMask"))
+    if isinstance(mask, dict) and "/Matte" in mask:
+        # Such a mask has to have the picture's very size.
+        return None
+    width, height = (picture.entries.get(name) for name in ("/Width", "/Height"))
+    if not uses or not isinstance(width, int) or not isinstance(height, int) \
+            or min(width, height) <= 0:
+        return None
+    sides = (width, height)
+    shares = [0.0, 0.0]
+    for use in uses:
+        if not 0 < use.page <= len(document.pages):
+            return None
+        page = document.pages[use.page - 1]
+        left, bottom, right, top = page.crop
+        wide, high = right - left, top - bottom
+        if page.turned % 180:
+            wide, high = high, wide
+        for at, (side, dpi) in enumerate(zip(sides, use[1:], strict=True)):
+            if dpi <= 0:
+                return None
+            # Poppler rounds. A side as long as one of the page's tells it
+            # exactly; any other gets the benefit of the doubt.
+            dpi = next((exact for exact in (side * 72 / high, side * 72 / wide)
+                        if abs(exact - dpi) < 1), dpi - 0.5)
+            shares[at] = max(shares[at], limit.share(dpi, wide, high))
+    size = tuple(max(1, round(side * share))
+                 for side, share in zip(sides, shares, strict=True))
+    return (size[0], size[1]) if size != sides else None
 
 
 def _picture(document: pdfobjects.Document, ref: str,
@@ -171,9 +244,13 @@ def _picture(document: pdfobjects.Document, ref: str,
 
 
 def _coded(document: pdfobjects.Document, picture: _Picture, where: _Where,
-           way: str, folder: str) -> tuple[_Coded | None, list[_Coded]]:
+           way: str, folder: str, size: tuple[int, int] | None = None
+           ) -> tuple[_Coded | None, list[_Coded]]:
     """The picture in less space, with the pictures it is made up of where it
-    is split; None where there is nothing to gain."""
+    is split; None where there is nothing to gain. With a ``size`` it is
+    scaled to that first, and None is a failure."""
+    if size:
+        return _coded_smaller(document, picture, where, way, folder, size)
     entries, limit = picture.entries, int(picture.size * _WORTH)
     channels = _channels(document, entries)
     black_and_white = channels == 1 and (
@@ -193,23 +270,69 @@ def _coded(document: pdfobjects.Document, picture: _Picture, where: _Where,
         coded = _in_black_and_white(entries, pixels, folder)
         return (coded, []) if coded and len(coded.data) < limit \
             and _same(coded, pixels, folder) else (None, [])
-    if way == "layers" and coloured and not entries.get("/SMask") \
+    if coloured:
+        coded, parts = _coded_again(entries, pixels, way, folder, limit)
+        if coded:
+            return coded, parts
+    if jpeg:
+        coded = _packed_again(document, picture, folder)
+        if coded and len(coded.data) < limit and _same(coded, pixels, folder):
+            return coded, []
+    return None, []
+
+
+def _coded_again(entries: dict, pixels: str, way: str, folder: str,
+                 limit: int) -> tuple[_Coded | None, list[_Coded]]:
+    """A picture in colour or grey as ``layers`` or ``jpeg2000`` has it; None
+    where the way is another, or that takes ``limit`` bytes or more."""
+    if way == "layers" and not entries.get("/SMask") \
             and min(entries["/Width"], entries["/Height"]) >= _PAGE_SIDE:
         form, parts = _split(entries, pixels, folder)
         if form and sum(len(part.data) for part in parts) < limit:
             return form, parts
-    if way == "jpeg2000" and coloured:
+    if way == "jpeg2000":
         for likeness in _LIKENESS:
             coded = _in_jpeg2000(entries, pixels, folder, likeness)
             if not coded or len(coded.data) >= limit:
                 break
             if _alike(coded, pixels, folder):
                 return coded, []
-    if jpeg:
-        coded = _packed_again(document, picture, folder)
-        if coded and len(coded.data) < limit and _same(coded, pixels, folder):
-            return coded, []
     return None, []
+
+
+def _coded_smaller(document: pdfobjects.Document, picture: _Picture,
+                   where: _Where, way: str, folder: str, size: tuple[int, int]
+                   ) -> tuple[_Coded | None, list[_Coded]]:
+    """The picture scaled down to ``size``, coded as ``way`` has it where that
+    is smaller than its own kind of coding; None where it cannot be."""
+    channels = _channels(document, picture.entries)
+    pixels = _pixels(document.path, where, folder, channels)
+    if not pixels:
+        return None, []
+    if picture.entries.get("/ImageMask"):
+        _negate(pixels)
+    kind = _start(pixels)
+    pixels = _scaled(pixels, size, folder)
+    entries = _kept(picture.entries, Width=size[0], Height=size[1])
+    entries.pop("/SMaskInData", None)
+    if not entries.get("/ImageMask"):
+        entries["/BitsPerComponent"] = 1 if kind == b"P4" else 8
+        if channels != (3 if kind == b"P6" else 1):
+            # Poppler wrote a palette's colours, or a printer's, as plain ones.
+            entries["/ColorSpace"] = "/DeviceRGB" if kind == b"P6" \
+                else "/DeviceGray"
+    lossy = any(one in _LOSSY for one in picture.filters)
+    plain = _in_jpeg(entries, pixels, folder) if lossy and kind != b"P4" \
+        else _in_flate(entries, pixels)
+    if plain is None:
+        return None, []
+    limit = int(len(plain.data) * _WORTH)
+    if kind == b"P4":
+        coded = _in_black_and_white(entries, pixels, folder)
+        return (coded if coded and len(coded.data) < limit
+                and _same(coded, pixels, folder) else plain), []
+    coded, parts = _coded_again(entries, pixels, way, folder, limit)
+    return coded or plain, parts
 
 
 def _channels(document: pdfobjects.Document, entries: dict) -> int:
@@ -230,9 +353,11 @@ def _channels(document: pdfobjects.Document, entries: dict) -> int:
 
 # --- the pixels
 
-def _listed(path: str) -> dict[str, _Where]:
-    """Where poppler counts each picture, by its object's reference."""
+def _listed(path: str) -> tuple[dict[str, _Where], dict[str, list[_Drawn]]]:
+    """Where poppler counts each picture, and every use of it, by its object's
+    reference."""
     found: dict[str, _Where] = {}
+    drawn: dict[str, list[_Drawn]] = {}
     first: dict[int, int] = {}
     for line in _told(["pdfimages", "-list", "--", path]).splitlines():
         cells = line.split()
@@ -241,9 +366,15 @@ def _listed(path: str) -> dict[str, _Where]:
             continue
         page, number = int(cells[0]), int(cells[1])
         first.setdefault(page, number)
-        found.setdefault("%s %s R" % (cells[10], cells[11]),
-                         _Where(page, number - first[page]))
-    return found
+        ref = "%s %s R" % (cells[10], cells[11])
+        found.setdefault(ref, _Where(page, number - first[page]))
+        if cells[2] != "smask":
+            try:
+                across, down = map(float, cells[12:14])
+            except ValueError:
+                across = down = 0.0
+            drawn.setdefault(ref, []).append(_Drawn(page, across, down))
+    return found, drawn
 
 
 def _told(argv: list[str]) -> str:
@@ -267,6 +398,21 @@ def _pixels(path: str, where: _Where, folder: str, channels: int) -> str:
                     _in_grey(kept)
                 return kept
     return ""
+
+
+def _scaled(pixels: str, size: tuple[int, int], folder: str) -> str:
+    """A PNM file's picture scaled to ``size``, as one of the same kind."""
+    out = os.path.join(folder, "scaled" + os.path.splitext(pixels)[1])
+    kind = _start(pixels)
+    if kind == b"P5":
+        out = os.path.join(folder, "scaled.pgm")
+    if _made(imagemagick.convert_argv([
+            pixels, *(["-colorspace", "Gray", "-depth", "8"] if kind == b"P4" else []),
+            "-resize", "%dx%d!" % size,
+            *(["-threshold", "50%", "-type", "bilevel"] if kind == b"P4"
+              else ["-depth", "8"]), out]), out) is None or _start(out) != kind:
+        raise ValueError("the picture could not be scaled")
+    return out
 
 
 def _in_grey(path: str) -> None:
@@ -414,6 +560,32 @@ def _packed_again(document: pdfobjects.Document, picture: _Picture,
     entries = dict(picture.entries)
     entries.pop("/Length", None)
     return _Coded(data, entries) if data else None
+
+
+def _in_flate(entries: dict, pixels: str) -> _Coded:
+    """The picture packed as it is."""
+    with open(pixels, "rb") as handle:
+        data = handle.read()
+    header = _PNM.match(data)
+    if header is None:
+        raise ValueError("no PNM picture")
+    held = data[header.end():]
+    if header[1] == b"4":
+        # A bitmap's 1 is black, a PDF's is white.
+        held = held.translate(bytes(255 - value for value in range(256)))
+    return _Coded(zlib.compress(held, 9), _kept(entries, Filter="/FlateDecode"))
+
+
+def _in_jpeg(entries: dict, pixels: str, folder: str) -> _Coded | None:
+    out = os.path.join(folder, "scaled.jpg")
+    data = _made(imagemagick.convert_argv(
+        [pixels, "-strip", "-quality", _SCALED_QUALITY, out]), out)
+    if not data:
+        return None
+    if jpeg_size(data)[2] == 1 and _start(pixels) == b"P6":
+        # A colour picture without a colour in it is written in greys.
+        entries = {**entries, "/ColorSpace": "/DeviceGray"}
+    return _Coded(data, _kept(entries, Filter=_JPEG))
 
 
 def _in_jpeg2000(entries: dict, pixels: str, folder: str,

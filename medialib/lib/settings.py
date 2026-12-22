@@ -868,6 +868,15 @@ SETTINGS: tuple[Setting, ...] = (
             "a smaller one is copied as it is", ("ingest-music",)),
     Setting("musicCoverAvifQuality", "The AVIF quality such an album cover is "
             "converted at", ("ingest-music",)),
+    # --- the largest an image is kept
+    Setting("comicMaxResolution", "The largest a comic's pages are kept, unless "
+            "`-m` says otherwise; larger ones are scaled down: a height "
+            "(`2960h`), a width (`2000w`), a resolution (`300dpi`) or `none`",
+            ("convert-comics",)),
+    Setting("documentMaxResolution", "The same for the scans in a document",
+            ("ocr-document",)),
+    Setting("imageMaxResolution", "The same for images", ("convert-images",),
+            "unset, which is no limit"),
     # --- comic PDFs
     Setting("comicPdfExtensions", "The file suffixes that may be comic PDFs, "
             "space-separated", ("content-census",), "pdf"),

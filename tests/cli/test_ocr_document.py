@@ -16,6 +16,8 @@ from medialib.lib import (
     latexbuild,
     llmroster,
     pdfocr,
+    pdfpictures,
+    resolutionlimit,
     runcontext,
     tooldeps,
 )
@@ -133,6 +135,33 @@ class TestSearchable:
         assert self._run(tmp_path, "-f") == 0
         assert self._held(tmp_path) == {"report.pdf": "read x"}
 
+    @pytest.mark.parametrize("said,limit", [
+        ("2960", resolutionlimit.Limit(2960)),
+        ("2000w", resolutionlimit.Limit(width=2000)),
+        ("", resolutionlimit.Limit(dpi=300))])
+    def test_the_limit_is_put_on_every_document(self, tmp_path, tools,
+                                                monkeypatch, said, limit):
+        _touch(tmp_path / "in", "report.pdf", "digital.pdf", "digital-signed.pdf")
+        limits = []
+        read = pdfocr.add_text_layer
+        monkeypatch.setattr(pdfocr, "add_text_layer", lambda src, dest, **told: (
+            limits.append(told["limit"]), read(src, dest, **told))[1])
+        monkeypatch.setattr(pdfocr, "is_signed", lambda path: "signed" in path)
+
+        def shrink(src, dest, way, *, limit):
+            Path(dest).write_text("%s %s %s" % (
+                way, str(limit), Path(src).read_text(encoding="utf-8")),
+                encoding="utf-8")
+            return True
+
+        monkeypatch.setattr(pdfpictures, "shrink", shrink)
+        assert self._run(tmp_path, *(["-m", said] if said else [])) == 0
+        assert limits == [limit] * 3
+        assert self._held(tmp_path) == {
+            "report.pdf": "read x", "digital.pdf": "keep %s x" % str(limit),
+            "digital-signed.pdf": "x"}
+        assert (tmp_path / "in" / "digital.pdf").read_bytes() == b"x"
+
     def test_ad_pages_dropped_from_images_and_pdfs(self, tmp_path, tools,
                                                    monkeypatch, capsys):
         _touch(tmp_path / "in", "scans/1.jpg", "scans/2.jpg", "book.pdf",
@@ -175,7 +204,7 @@ class TestLatex:
             def lanes():
                 return 4
 
-        def recreate(src, folder, *, tikz, tally):
+        def recreate(src, folder, *, tikz, limit, tally):
             self.asked.append((os.path.basename(src), tikz))
             os.makedirs(os.path.join(folder, "figures"))
             for name in ("main.tex", "main.pdf", "figures/fig-1.png"):

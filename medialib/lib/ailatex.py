@@ -51,6 +51,7 @@ from medialib.lib import (
     ocrengines,
     pdfocr,
     pdfprobe,
+    resolutionlimit,
     runcontext,
     runlog,
     toolcapture,
@@ -226,13 +227,16 @@ def missing_tools() -> list[str]:
 
 
 def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
-             title: str = "", log: Callable[[str], None] = runlog.log,
+             title: str = "",
+             limit: resolutionlimit.Limit = resolutionlimit.NONE,
+             log: Callable[[str], None] = runlog.log,
              tally: modelmeter.Tally | None = None, environ=None
              ) -> Outcome | None:
     """Recreate the PDF ``src`` as a LaTeX project in ``folder``, which is
     made; None - and no folder - where no model could read it. ``languages``
     are tesseract's names for the languages the text may be in; ``title`` the
-    document's, where the pages name none."""
+    document's, where the pages name none. The figures are cut out no
+    finer than ``limit`` allows."""
     environ = os.environ if environ is None else environ
     name = os.path.basename(src)
     tex, why = latexbuild.engine(tikz, environ)
@@ -250,7 +254,7 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
                         dir=os.path.dirname(folder) or ".") as scratch:
                     work = _Work(src, folder, scratch, served, tex, log,
                                  languages or pdfocr.languages_told(environ),
-                                 title, tally)
+                                 title, tally, limit)
                     return work.done(tikz, environ)
         except llmclient.RunInterruptedError:
             raise
@@ -266,8 +270,10 @@ class _Work:
 
     def __init__(self, src: str, folder: str, scratch: str, llm: llmclient.Llm,
                  tex: latexbuild.Engine, log: Callable[[str], None], languages: str, title: str,
-                 tally: modelmeter.Tally | None) -> None:
+                 tally: modelmeter.Tally | None,
+                 limit: resolutionlimit.Limit = resolutionlimit.NONE) -> None:
         self.src = src
+        self.limit = limit
         self.folder = folder
         self.scratch = scratch
         self.llm = llm
@@ -492,10 +498,11 @@ class _Work:
                     self.log("  %s: the figure %s of page %d was not found"
                              % (self.name, figure.name, page.number))
                     return None
-            wide, high = (side / 72 * _CUT_DPI / 1000
+            dpi = self._cut_dpi(page)
+            wide, high = (side / 72 * dpi / 1000
                           for side in self.sizes[page.number])
             left, top, right, bottom = _unturned(box, page.turned)
-            _told(["pdftoppm", "-r", str(_CUT_DPI), "-cropbox", "-png",
+            _told(["pdftoppm", "-r", "%.3f" % dpi, "-cropbox", "-png",
                    "-x", "%d" % (left * wide), "-y", "%d" % (top * high),
                    "-W", "%d" % ((right - left) * wide),
                    "-H", "%d" % ((bottom - top) * high), "-f", str(page.number),
@@ -507,7 +514,7 @@ class _Work:
                 stem + ".png",
                 *(["-rotate", str(page.turned)] if page.turned else []),
                 "+repage",
-                *([] if photo else _blanked(text, box, _CUT_DPI, self.sizes[
+                *([] if photo else _blanked(text, box, dpi, self.sizes[
                     page.number], page.turned)),
                 *(["-quality", "90"] if photo else _whitened(picture, box)),
                 dest]))
@@ -515,6 +522,15 @@ class _Work:
             raise pdfocr.GaveUpError("a figure of page %d could not be cut out"
                                      % page.number)
         return box
+
+    def _cut_dpi(self, page: _Page) -> float:
+        """The resolution the page's figures are cut out at."""
+        wide, high = self.sizes[page.number]
+        if page.turned % 180:
+            wide, high = high, wide
+        if not self.limit or min(wide, high) <= 0:
+            return _CUT_DPI
+        return min(_CUT_DPI, self.limit.dpi_on(wide, high))
 
     def _greys(self, page: _Page, stem: str) -> pdfocr.Greys:
         _told(["pdftoppm", "-r", str(_MEASURE_DPI), "-cropbox", "-gray",
@@ -1271,7 +1287,7 @@ def _unturned(box: tuple[float, float, float, float], degrees: int
 
 
 def _blanked(text: Sequence[tuple[float, float, float, float]],
-             box: tuple[float, float, float, float], dpi: int,
+             box: tuple[float, float, float, float], dpi: float,
              size: tuple[float, float], turned: int) -> list[str]:
     """What paints out the lines of text that reach into a cut-out box."""
     wide, high = (side / 72 * dpi / 1000

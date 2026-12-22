@@ -35,7 +35,9 @@ from medialib.lib import (
     modelmeter,
     pageorder,
     pdfocr,
+    pdfpictures,
     ramscratch,
+    resolutionlimit,
     runcontext,
     runlog,
     safety,
@@ -68,13 +70,26 @@ l |  | Recreate each document in LaTeX: text, formulas, tables,
 t |  | Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
                     Includes -l.
+m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
+                    none is scaled up: a page's height in pixels (2960h or
+                    2960) or width (2000w), a resolution (300dpi), or none
+                    for no limit. The text is read at full resolution first.
+                    With -l it is the figures that are limited. Default: the
+                    documentMaxResolution setting, 300dpi as shipped.
 f |  | Make the documents again that are in <outputDir> already,
                     over what is there.
 """
 
-OPT_VARS = "l:latex t:tikz f:force"
+OPT_CHECKS = """
+m | resolution | maximum resolution
+"""
+
+# The setting -m overrides.
+MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
+
+OPT_VARS = "l:latex t:tikz m:maxRes f:force"
 OPT_COLUMN = 20
-OPT_LONG = "h:help l:latex t:tikz f:force"
+OPT_LONG = "h:help l:latex t:tikz m:max-resolution f:force"
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
 _COMICS = frozenset(enums.COMIC_EXTENSIONS)
@@ -103,7 +118,7 @@ def spec(program: str) -> clioptions.Spec:
         options=OPT_SPEC,
         long=OPT_LONG,
         vars=OPT_VARS,
-        checks="",
+        checks=OPT_CHECKS,
         column=OPT_COLUMN,
         credits=CREDITS,
         tail="\n",
@@ -134,7 +149,9 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
         return 1
     try:
         return _run(program, input_dir, output_dir, latex, tikz,
-                    "f" in result.given)
+                    "f" in result.given,
+                    resolutionlimit.asked(result.values["maxRes"],
+                                          MAX_RESOLUTION_VARIABLE))
     finally:
         ramscratch.run_exit_cleanup()
 
@@ -222,7 +239,7 @@ def _made(output_dir: str, document: Document, latex: bool) -> str:
 # --- the run
 
 def _run(program: str, input_dir: str, output_dir: str, latex: bool,
-         tikz: bool, force: bool) -> int:
+         tikz: bool, force: bool, limit: resolutionlimit.Limit) -> int:
     found = documents(input_dir)
     if not found:
         return safety.fail_no_relevant_input(
@@ -236,7 +253,7 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
     if not todo:
         return 0
     missing = ailatex.missing_tools() if latex else pdfocr.missing_tools()
-    if any(one.members for one in todo):
+    if limit or any(one.members for one in todo):
         missing.append(imagemagick.CONVERT_SPEC)
     missing += [tool for one in todo if one.archived
                 for tool in archives.archive_tool_specs(
@@ -264,7 +281,7 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
     safety.init_abort_flag()
     safety.trap_run_abort()
     ramscratch.init_ram_base()
-    run = _Run(output_dir, latex, tikz, len(todo))
+    run = _Run(output_dir, latex, tikz, limit, len(todo))
     llmclient.at_once(todo, run.one, at_once)
     safety.exit_if_aborted()
     return run.report()
@@ -274,10 +291,11 @@ class _Run:
     """The documents of a run, and what became of them."""
 
     def __init__(self, output_dir: str, latex: bool, tikz: bool,
-                 total: int) -> None:
+                 limit: resolutionlimit.Limit, total: int) -> None:
         self.output_dir = output_dir
         self.latex = latex
         self.tikz = tikz
+        self.limit = limit
         self.total = total
         self.done = 0
         self.copied = 0
@@ -325,6 +343,7 @@ class _Run:
         if self.latex:
             made = os.path.join(scratch, "project")
             outcome = ailatex.recreate(source, made, tikz=self.tikz,
+                                       limit=self.limit,
                                        tally=self.tally)
             if outcome is None:
                 self._fail(document, "it could not be recreated")
@@ -332,21 +351,32 @@ class _Run:
             _put_folder(made, place)
             return _said(outcome) + ads_note
         made = os.path.join(scratch, "made.pdf")
-        engine = pdfocr.add_text_layer(source, made, title=title)
+        engine = pdfocr.add_text_layer(source, made, title=title,
+                                       limit=self.limit)
         if safety.abort_requested():
             return ""
         if not engine and pdfocr.pages_to_read(source) \
                 and not pdfocr.is_signed(source):
             self._fail(document, "its pages could not be read")
             return ""
+        # What has its text already is not written by the OCR, so its limit is
+        # put on here.
+        scaled = not engine and bool(self.limit) \
+            and not pdfocr.is_signed(source) and pdfpictures.shrink(
+                source, made, "keep", limit=self.limit)
+        if safety.abort_requested():
+            return ""
         os.makedirs(os.path.dirname(place), exist_ok=True)
-        why = safety.replace_file(made if engine else source, place + ".pdf") \
-            if engine or source.startswith(scratch) \
+        ready = made if engine or scaled else source
+        why = safety.replace_file(ready, place + ".pdf") \
+            if ready.startswith(scratch) \
             else _copy(source, place + ".pdf")
         if why:
             self._fail(document, why)
             return ""
         if not engine:
+            if scaled:
+                return "has its text already, scaled down" + ads_note
             if ads_dropped:
                 return "has its text already" + ads_note
             self.copied += 1

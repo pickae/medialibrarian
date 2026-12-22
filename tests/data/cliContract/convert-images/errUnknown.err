@@ -28,8 +28,12 @@ Options:
     -s, --speed <speed>
                     av1 speed preset 0-9, lower is slower, default 5
     -m, --max-resolution <maxRes>
-                    Scale an image taller than <maxRes> pixels down to that
-                    height. Default: no limit.
+                    The largest an image is kept; larger ones are scaled down,
+                    none is scaled up: a height in pixels (2960h or 2960) or
+                    width (2000w), a resolution (300dpi), or none for no
+                    limit. An image that names no resolution counts as an A4
+                    sheet. Default: the imageMaxResolution setting, and no
+                    limit without it.
     -f, --fuzz <fuzz>
                     With -c: how many percent a colour may differ from the margin
                     and still be trimmed. Default 10.

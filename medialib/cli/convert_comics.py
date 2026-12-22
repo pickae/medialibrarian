@@ -109,6 +109,7 @@ from medialib.lib import (
     modelserver,
     numbering,
     ramscratch,
+    resolutionlimit,
     runcontext,
     runlog,
     safety,
@@ -147,10 +148,8 @@ Options:"""
 # 50 did.
 DEFAULT_CHROMA = "444"
 DEFAULT_QUALITY = 45
-# Height ceiling for a converted page, in pixels: the long edge of the display
-# these are read on. A page is shown fitted to that edge, so pixels past it are
-# ones the screen cannot put anywhere - they only cost bytes in every book.
-DEFAULT_MAX_RES = 2960
+# More than a page of an AVIF can be high.
+ANY_HEIGHT = 65536
 DEFAULT_SPEED_PRESET = 4
 DEFAULT_FUZZ = 10
 
@@ -177,7 +176,11 @@ g | <mode> | monochrome encoding: {grayscales}. auto encodes greyscale pages
                     colour; always forces monochrome; off leaves colour planes
                     on every page. Default {grayscale}.
 s | <speed> | av1 speed preset, lower is slower, default {speed}
-m | <maxRes> | maximum resolution (height) to keep, default {max_res}
+m | <maxRes> | maximum resolution to keep: a page's height in pixels
+                    (2960h or 2960) or width (2000w), a resolution (300dpi),
+                    for which the pages of an archive count as A4, or none for
+                    no limit. Default: the comicMaxResolution setting, 2960h
+                    as shipped.
 f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
 O | <phases> | do only these lossless phases on <input>, comma-separated, in
@@ -196,7 +199,7 @@ c |  | with -O, copy the books the phases left as they were from <input>
                                     GRAYSCALE_MODES[-1]),
            grayscale=DEFAULT_GRAYSCALE,
            speed=DEFAULT_SPEED_PRESET,
-           max_res=DEFAULT_MAX_RES, fuzz=DEFAULT_FUZZ)
+           fuzz=DEFAULT_FUZZ)
 
 # Checked here rather than left to convert-images, where a bad value would be
 # refused once per book, deep into the run.
@@ -204,9 +207,13 @@ OPT_CHECKS = """
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
 g | enum:{grayscales} | grayscale mode
+m | resolution | maximum resolution
 """.format(chromas="\\|".join(CHROMAS),
            grayscales="\\|".join(GRAYSCALE_MODES),
            top=MAX_SPEED)
+
+# The setting -m overrides.
+MAX_RESOLUTION_VARIABLE = "comicMaxResolution"
 
 OPT_VARS = ("Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz "
             "k:keepParts O:onlyPhases c:copyOthers")
@@ -569,6 +576,23 @@ def book_is_starved(starved: int, measured: int) -> bool:
     return measured > 0 and starved * 100 > STARVED_PAGE_PERCENT * measured
 
 
+def _page_limit(max_res: int | str, book: str) -> str:
+    """The -m convert-images is given for the pages of <book> under one of
+    <max_res>, in pixels.
+
+    For a resolution, an archive's pages count as an A4 sheet high, whatever
+    their files name: that is seldom the paper's, and a double page is as high
+    as a single one. A PDF knows its paper and was rendered at the resolution
+    already, so its pages are held to no less than any page is high."""
+    limit = resolutionlimit.parse(str(max_res))
+    if not limit.dpi:
+        return str(limit)
+    if book.lower().endswith(".pdf"):
+        return str(ANY_HEIGHT)
+    return str(resolutionlimit.Limit(
+        max(1, round(limit.dpi * resolutionlimit.A4))))
+
+
 class Run:
     """One run's settings, and the per-book work that reads them."""
 
@@ -585,7 +609,8 @@ class Run:
     grayscale: str = DEFAULT_GRAYSCALE
     speed_preset: str
     pages_per_book: int
-    max_res: int
+    # What -m or its setting says, as resolutionlimit.parse() reads it.
+    max_res: int | str
     fuzz: str
     # -k pages: the trim and the blank-page drop it ends with are both skipped.
     keep_pages: bool
@@ -1088,8 +1113,8 @@ class Run:
             # got this far is one being converted.
             "-a", "-u", self.chroma, "-g", self.grayscale,
             "-j", self.pages_per_book,
-            "-m", self.max_res, "-Q", self.quality, "-s", self.speed_preset,
-            "-f", self.fuzz, book_temp, book_avif]
+            "-m", _page_limit(self.max_res, file_name),
+            "-Q", self.quality, "-s", self.speed_preset, "-f", self.fuzz, book_temp, book_avif]
         argv, env = commands.command_line(
                 "convert-images", flags,
                 script_dir=self.script_dir, env=environment)
@@ -2289,7 +2314,8 @@ def _run(result, declaration, program: str, script_dir: str,
     grayscale = result.values["grayscale"] or DEFAULT_GRAYSCALE
     speed_preset = result.values["speedPreset"] or DEFAULT_SPEED_PRESET
     speed = int(speed_preset)
-    max_res = int(result.values["maxRes"] or DEFAULT_MAX_RES)
+    max_res = str(resolutionlimit.asked(result.values["maxRes"],
+                                        MAX_RESOLUTION_VARIABLE))
     fuzz = result.values["fuzz"] or DEFAULT_FUZZ
 
     # A .cbz written inside the input tree is exactly what this script converts,

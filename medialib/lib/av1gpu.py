@@ -257,13 +257,14 @@ def fitted_size(width: int, height: int, max_height: int) -> tuple[int, int]:
     return max(1, round(width * max_height / height)), max_height
 
 
-def max_size(max_height: int, orientation: str) -> str:
-    """av1gpu's max-size for a cap of <max_height> stored rows. Its box is the
-    DISPLAYED size, ImageMagick's -resize the stored one, so for a picture its
-    EXIF orientation turns a quarter the cap is put on the displayed width."""
-    if orientation in QUARTER_TURNS:
-        return "%dx" % max_height
-    return "x%d" % max_height
+def max_size(cap: int, orientation: str, across: bool = False) -> str:
+    """av1gpu's max-size for a cap of <cap> stored rows, or with <across> of
+    stored columns. Its box is the DISPLAYED size, ImageMagick's -resize the
+    stored one, so for a picture its EXIF orientation turns a quarter the cap
+    is put on the other side."""
+    if (orientation in QUARTER_TURNS) != across:
+        return "%dx" % cap
+    return "x%d" % cap
 
 
 def chunks(sized, budget: int = CHUNK_MEGAPIXELS * 1_000_000):

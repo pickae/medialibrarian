@@ -38,7 +38,11 @@ Options:
     -s, --speed <speed>
                     av1 speed preset, lower is slower, default 4
     -m, --max-resolution <maxRes>
-                    maximum resolution (height) to keep, default 2960
+                    maximum resolution to keep: a page's height in pixels
+                    (2960h or 2960) or width (2000w), a resolution (300dpi),
+                    for which the pages of an archive count as A4, or none for
+                    no limit. Default: the comicMaxResolution setting, 2960h
+                    as shipped.
     -f, --fuzz <fuzz>
                     when trimming, how many percent color difference gets still
                     trimmed, default 10

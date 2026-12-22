@@ -172,6 +172,18 @@ def test_an_image_at_the_coverage_counts(capsys, comic, monkeypatch):
     assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 150", 0)
 
 
+@pytest.mark.parametrize("limit,dpi", [
+    ("2200", 200), ("1700w", 200), ("200dpi", 200), ("600dpi", 300),
+    # The least a height leads to, which a resolution may go below.
+    ("1100", 150), ("100dpi", 100)])
+def test_a_limit_lowers_the_dpi_pages_are_rendered_at(comic, limit, dpi):
+    comic.install("pdfinfo")
+    comic.install("pdfimages")
+    comic.say("pdfinfo", _info(1))
+    comic.say("pdfimages", _images(_img(1, *_FULL.split())))
+    assert comicpdf._stats_line("/book.pdf", limit) == ("1 1 %d" % dpi, 0)
+
+
 def test_a_sideways_image_counts_by_area(capsys, comic):
     comic.install("pdfinfo")
     comic.install("pdfimages")

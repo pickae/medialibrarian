@@ -21,7 +21,7 @@ With no options, a run:
 
 - writes pages as **AVIF** at quality 45, speed 4, colour at full resolution (4:4:4) (`-Q`, `-s`, `-u`)
 - encodes greyscale pages as **monochrome** while keeping colour covers and inserts in colour (`-g auto`)
-- **scales pages taller than 2960 px down** to that height (`-m`)
+- **scales pages taller than 2960 px down** to that height (`-m`, or the `comicMaxResolution` setting: [below](#limiting-the-size--m))
 - **trims light, plain margins off every page**, treating colours within 10% of the edge as margin (`-f`; the trim is what `-k` keeps in); dust specks in the margin are left out, so a speck does not hold the trim out on its side
 - **drops blank pages** (what the trim ends with deciding, so `-k` keeps them in with it); when a vision model is configured, small pages under 40 KiB are judged by the model instead of the 10 KiB size-only rule ([below](#empty-page-check))
 - under `-A`, **drops advertisement and promotional pages** — including series-overview grids of cover thumbnails and unofficial online distributor/scanlator pages — using a vision model with page-range and chapter-overlap context ([below](#ad-page-check)); `-k pages` keeps them in
@@ -29,6 +29,21 @@ With no options, a run:
 - takes a `.rar`, `.zip`, `.7z`, `.tar` or `.ace` that holds a comic's pages, and names and skips one that does not ([below](#plain-archives))
 - inspects every PDF and skips one that is not a scanned comic ([below](#pdfs))
 - under `-A`, finds the books or chapters of a book over 100 pages and writes them into its `.cbz` ([below](#chapters-of-long-books))
+
+## Limiting the size (`-m`)
+
+`-m` takes a page's height (`2960h`, or `2960`), its width (`2000w`), a resolution
+(`300dpi`) or `none`, as [`convert-images`](convert-images.md#limiting-the-size--m)
+does. Without it the `comicMaxResolution` setting applies, shipped as `2960h`. Pages
+over it are scaled down, and none is scaled up.
+
+A width holds a double page to the same as a single one, so it comes out half as
+high; a height does not.
+
+A PDF knows how large its paper is, so its pages are rendered at that resolution
+at most. The pages of an archive count as an A4 sheet high, whatever resolution
+their files name, as that is seldom the paper's: `300dpi` keeps them at 3507
+pixels, and a double page as high as a single one.
 
 ## How a book is converted
 

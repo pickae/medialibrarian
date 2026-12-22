@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from medialib.lib import pdfobjects, pdfpictures
+from medialib.lib import pdfobjects, pdfpictures, resolutionlimit
 from tests import pdfs
 
 _needs = pytest.mark.skipif(
@@ -146,6 +146,107 @@ class TestShrink:
 
 
 @pytest.mark.pure
+def _pictures(path: str) -> list[tuple[int, int, str]]:
+    """The width, height and coding of each picture in a PDF."""
+    listing = subprocess.run(["pdfimages", "-list", path], check=True,
+                             capture_output=True, text=True).stdout
+    return [(int(row[3]), int(row[4]), row[8])
+            for row in map(str.split, listing.splitlines()[2:])]
+
+
+@pytest.mark.media
+@_needs
+@pytest.mark.skipif(not (shutil.which("convert") or shutil.which("magick")),
+                    reason="needs ImageMagick")
+class TestMaxHeight:
+    @pytest.fixture
+    def grey(self, tmp_path):
+        src = str(tmp_path / "in.pdf")
+        pdfs.scanned(src, b"".join(_print(1203, 1601)), 1203, 1601, 150)
+        return src
+
+    @pytest.mark.parametrize("way", ["keep", "lossless", "jpeg2000", "layers"])
+    def test_a_page_is_scaled_down_to_the_limit(self, tmp_path, grey, way):
+        dest = str(tmp_path / "out.pdf")
+        assert pdfpictures.shrink(grey, dest, way, limit=resolutionlimit.Limit(1400))
+        assert max(high for _wide, high, _kind in _pictures(dest)) == 1400
+        shown = [subprocess.run(
+            ["pdftoppm", "-r", "36", "-gray", path], check=True,
+            capture_output=True).stdout for path in (grey, dest)]
+        assert len(shown[0]) == len(shown[1])
+        assert sum(abs(one - other) for one, other in
+                   zip(*shown, strict=True)) < 8 * len(shown[0])
+
+    def test_a_width_is_a_limit_too(self, tmp_path, grey):
+        dest = str(tmp_path / "out.pdf")
+        assert pdfpictures.shrink(grey, dest, "keep",
+                                  limit=resolutionlimit.Limit(width=401))
+        wide, high, _kind = _pictures(dest)[0]
+        assert wide == 401 and abs(high - 1601 / 3) < 1
+
+    def test_a_resolution_is_a_limit_too(self, tmp_path, grey):
+        dest = str(tmp_path / "out.pdf")
+        assert pdfpictures.shrink(grey, dest, "keep",
+                                  limit=resolutionlimit.Limit(dpi=75))
+        wide, high, _kind = _pictures(dest)[0]
+        assert abs(wide - 601.5) <= 0.5 and abs(high - 800.5) <= 0.5
+
+    @pytest.mark.parametrize("limit", [
+        resolutionlimit.Limit(1601), resolutionlimit.Limit(5000),
+        resolutionlimit.Limit(dpi=149),
+        resolutionlimit.Limit(width=1203), resolutionlimit.Limit(dpi=600)])
+    def test_nothing_is_scaled_up(self, tmp_path, grey, limit):
+        dest = tmp_path / "out.pdf"
+        assert not pdfpictures.shrink(grey, str(dest), "keep", limit=limit)
+        assert not dest.exists()
+
+    def test_a_turned_page_is_as_high_as_it_is_shown(self, tmp_path, grey):
+        document = pdfobjects.Document(grey)
+        document.turn(1, 90)
+        pdfpictures.shrink_pictures(document, "keep", str(tmp_path),
+                                    resolutionlimit.Limit(602))
+        dest = str(tmp_path / "out.pdf")
+        document.write(dest)
+        wide, high, _kind = _pictures(dest)[0]
+        assert (wide, high) == (602, 801)
+
+    @pytest.mark.parametrize("kind", [
+        b"/ColorSpace /DeviceGray", b"/ImageMask true",
+        b"/ColorSpace [/Indexed /DeviceRGB 1 <000000FFFFFF>]"])
+    @pytest.mark.parametrize("jbig2", [True, False])
+    def test_black_and_white_stays_so(self, tmp_path, monkeypatch, kind, jbig2):
+        if not jbig2:
+            there = pdfpictures.tooldeps.tool_present
+            monkeypatch.setattr(pdfpictures.tooldeps, "tool_present",
+                                lambda tool: tool != "jbig2" and there(tool))
+        # Black but for a white band at the top.
+        src, dest = str(tmp_path / "in.pdf"), str(tmp_path / "out.pdf")
+        bits = b"\xff" * 151 * 400 + b"\0" * 151 * 1000
+        pdfs.scanned(src, bits, 1203, 1400, 150, bits=1, kind=kind)
+        assert pdfpictures.shrink(src, dest, "keep", limit=resolutionlimit.Limit(700))
+        wide, high, _coding = _pictures(dest)[0]
+        assert (wide, high) == (602, 700)
+        shown = [subprocess.run(
+            ["pdftoppm", "-r", "36", "-gray", path], check=True,
+            capture_output=True).stdout[-289 * 336:] for path in (src, dest)]
+        unlike = sum(abs(one - other) > 60
+                     for one, other in zip(*shown, strict=True))
+        assert unlike <= 2 * 289
+        assert shown[1][289 * 20 + 100] > 200 and shown[1][289 * 300 + 100] < 50
+
+    def test_a_jpeg_stays_one_in_colour(self, tmp_path):
+        from medialib.lib import imagemagick
+        photo = tmp_path / "in.jpg"
+        subprocess.run(imagemagick.convert_argv(
+            ["-size", "900x1200", "gradient:red-blue", str(photo)]), check=True)
+        src, dest = str(tmp_path / "in.pdf"), str(tmp_path / "out.pdf")
+        pdfs.scanned(src, photo.read_bytes(), 900, 1200, 150, packed=False,
+                     kind=b"/ColorSpace /DeviceRGB /Filter /DCTDecode")
+        assert pdfpictures.shrink(src, dest, "keep", limit=resolutionlimit.Limit(800))
+        assert _pictures(dest) == [(600, 800, "jpeg")]
+        assert os.path.getsize(dest) < os.path.getsize(src)
+
+
 def test_the_size_a_jpeg_states():
     data = (b"\xff\xd8\xff\xe0\0\4\0\0\xff\xc0\0\x11\x08"
             b"\x00\x1e\x00\x28\x03" + b"\0" * 12)

@@ -42,7 +42,31 @@ those of `ingest-papers -O ocr`, with the same settings (`pdfOcrEngines`,
 each engine gets wrong and how small each storage is.
 
 A PDF that has its text already, or a digital signature, which any change would
-break, is copied as it is.
+break, is copied as it is - but for the pictures of an unsigned one that are over
+the [limit](#limiting-the-resolution--m).
+
+## Limiting the resolution (`-m`)
+
+Scans finer than 300 dpi are scaled down to that, and none is ever scaled up.
+`-m` sets another limit: a page's height (`2960h`, or `2960`), its width
+(`2000w`), a resolution (`200dpi`) or `none`, as
+[`convert-images`](convert-images.md#limiting-the-size--m) takes them. Without it
+the `documentMaxResolution` setting applies, shipped as `300dpi`. An A4 page is
+3508 pixels high at 300 dpi, 2339 at 200 and 1754 at 150.
+
+- **The text is read first**, at full resolution, so a low limit does not make
+  the OCR worse.
+- **A picture that fills only part of a page** is held to the same resolution
+  as one that fills it. So is one in a PDF that has its text already;
+  only a signed PDF is still copied as it is.
+- Black and white stays black and white, and what was a JPEG is coded as a JPEG
+  again, before `pdfOcrPictures` has its say. A picture with parts masked out
+  is left as it is.
+- With `-l` it is the figures cut out of the scan that are limited; they are
+  cut at 300 dpi at most in any case.
+
+Documents already in the output are skipped with another `-m` too; `-f` makes
+them again.
 
 ## Ad-page check
 

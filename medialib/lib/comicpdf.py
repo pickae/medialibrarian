@@ -16,6 +16,7 @@ from medialib.lib import (
     llmclient,
     llmroster,
     pdfprobe,
+    resolutionlimit,
     runcontext,
     runlog,
     settings,
@@ -100,7 +101,7 @@ def _page_count(info: bytes) -> str:
     return ""
 
 
-def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
+def _stats_line(pdf: str, max_res: str) -> tuple[str, int]:
     """``<pages> <fullPagePages> <dpi>`` - how many pages, how many are a single
     full-page image, and the dpi the pages should be rendered at - and a
     status: ``0 0 0`` and 1 for a file whose page count cannot be read."""
@@ -121,10 +122,11 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
     min_dpi = _knob("comicPdfMinDpi")
     max_dpi = _knob("comicPdfMaxDpi")
     fallback_dpi = _knob("comicPdfFallbackDpi")
-    max_height = awk_number(max_height_px)
+    limit = resolutionlimit.parse(max_res)
 
     page_sizes = pdfprobe.parse_page_sizes(info_out)
     tallest = max((h for _w, h in page_sizes.values()), default=0.0)
+    narrowest = min((w for w, _h in page_sizes.values()), default=0.0)
     images: dict[int, int] = {}
     last_row: dict[int, pdfprobe.ImageRow] = {}
     for row in pdfprobe.parse_pdfimages_list(images_out):
@@ -156,11 +158,16 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
 
     dpi = native_dpi if native_dpi > 0 else fallback_dpi
     # The cap is worked out on the TALLEST page, so no page renders past the
-    # height the caller keeps.
-    if max_height > 0 and tallest > 0:
-        cap = max_height * 72 / tallest
+    # height the caller keeps. A width is worked out on the narrowest, so that
+    # a double page does not make the others coarser: it is scaled down after
+    # the render.
+    if limit and tallest > 0 and narrowest > 0:
+        cap = limit.dpi_on(narrowest, tallest)
         if cap < dpi:
             dpi = cap
+    # A resolution asked for by name may be lower than that.
+    if limit.dpi:
+        min_dpi = min(min_dpi, limit.dpi)
     if dpi < min_dpi:
         dpi = min_dpi
     if dpi > max_dpi:
@@ -169,7 +176,7 @@ def _stats_line(pdf: str, max_height_px: str) -> tuple[str, int]:
     return f"{pages_n} {good} {int(dpi + 0.999)}", 0
 
 
-def comic_pdf_verdict(pdf: str, max_height_px: str = "0") -> tuple:
+def comic_pdf_verdict(pdf: str, max_res: str = "0") -> tuple:
     """``(is_a_comic, pages, full_page_pages, dpi)`` - the verdict and the three
     numbers it was reached on, for a caller that wants them rather than a line.
 
@@ -181,7 +188,7 @@ def comic_pdf_verdict(pdf: str, max_height_px: str = "0") -> tuple:
     agree; anything else is a magazine or a text document, which rasterising
     page by page would only turn into a large, unreadable .cbz.
     """
-    stats, _ = _stats_line(pdf, max_height_px)
+    stats, _ = _stats_line(pdf, max_res)
     if not stats:
         stats = "0 0 0"
     fields = stats.split()
@@ -211,10 +218,10 @@ def comic_pdf_verdict(pdf: str, max_height_px: str = "0") -> tuple:
     return False, pages, good, dpi
 
 
-def is_comic_pdf(pdf: str, max_height_px: str = "0") -> int:
+def is_comic_pdf(pdf: str, max_res: str = "0") -> int:
     """The verdict as an exit status, the stats line printed either way - so one
     probe answers both "is it?" and "why not?"."""
-    comic, pages, good, dpi = comic_pdf_verdict(pdf, max_height_px)
+    comic, pages, good, dpi = comic_pdf_verdict(pdf, max_res)
     print("%d %d %d" % (pages, good, dpi))
     return 0 if comic else 1
 
@@ -233,14 +240,14 @@ def comic_pdf_has_pages(directory: str) -> bool:
     return False
 
 
-def render_comic_pdf_pages(pdf: str, dest: str, max_height_px: str = "0") -> int:
+def render_comic_pdf_pages(pdf: str, dest: str, max_res: str = "0") -> int:
     """One JPEG per page of the comic, in ``dest``, named so they sort in
     reading order.
 
     Returns 1 when the file yielded no page at all, which is the caller's cue
     to treat the book as it treats an archive that held nothing.
     """
-    stats, _ = _stats_line(pdf, max_height_px)
+    stats, _ = _stats_line(pdf, max_res)
     fields = stats.split()
     dpi = fields[2] if len(fields) > 2 else ""
     if not _A_NUMBER.fullmatch(dpi) or int(dpi) < 1:
