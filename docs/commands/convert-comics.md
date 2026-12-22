@@ -62,7 +62,11 @@ pixels, and a double page as high as a single one.
    AVIF does not compress further) `.cbz` in its mirrored parent folder.
 
 Pages and AVIFs are intermediate and never leave RAM: the `.cbz` files are the
-only thing written to disk.
+only thing written to disk. Books are unpacked ahead only while the RAM scratch
+has room, and systemd's limit on it counts: 80% of `/dev/shm` per user, however
+much is reported free. A book there was no room to unpack whole is reported as
+failed and not packaged, so the next run converts it. This does not cover PDFs:
+`pdftoppm` does not say that it ran out of room.
 
 ### Following a run
 

@@ -180,7 +180,8 @@ NOTABLE = (
         r"Output file #\d+ does not contain any stream"),
         "the tool wrote an empty output", True),
     Notable("disk-full", re.compile(
-        r"No space left on device|Disk quota exceeded|ENOSPC"),
+        r"No space left on device|Disk quota exceeded|ENOSPC|"
+        r"write error \(disk full\?\)"),
         "the disk or the RAM scratch is full", False),
     Notable("out-of-memory", re.compile(
         r"CUDA out of memory|CUDA_ERROR_OUT_OF_MEMORY|out of memory|"

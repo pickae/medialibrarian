@@ -186,6 +186,8 @@ class TestKinds:
         ("ERROR: Data Error : 01.jpg", "archive-damaged"),
         ("  bad CRC 1a2b3c4d  (should be 5e6f7a8b)", "archive-damaged"),
         ("av_interleaved_write_frame(): No space left on device", "disk-full"),
+        ("/s/14.jpg:  write error (disk full?).  Continue? (y/n/^C) ",
+         "disk-full"),
         ("RuntimeError: CUDA out of memory. Tried to allocate", "out-of-memory"),
         ("ERROR: [youtube] x: Sign in to confirm you're not a bot", "blocked"),
         ("frame= 100 fps= 25 q=28.0 size= 1024kB", ""),

@@ -8,6 +8,7 @@ stand-in medialib/lib/av1gpu.py is tested with.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -51,6 +52,10 @@ while [ $# -gt 0 ]; do
     case "$1" in --batch) list=$2 ;; --outdir) out=$2 ;; --trim) trim=1 ;; esac; shift
 done
 echo "called${trim:+ trim}" >> "$(dirname "$0")/calls"
+if [ -n "$STUB_WRITE_FAILURES" ]; then
+    echo "[av1gpu] 1 images (1.0 MP) in 1.0 ms; write failures 1"
+    exit 1
+fi
 [ -n "$STUB_STATUS" ] && exit "$STUB_STATUS"
 while IFS= read -r input; do
     target=$(readlink "$input")
@@ -340,6 +345,48 @@ def test_an_encoder_that_cannot_start_sends_it_all_to_the_cpu(lane_run):
     assert finished == ["one", "two"]
     assert set(outputs.values()) == {"CPU"} and len(outputs) == 3
     assert called >= 1
+
+
+def test_images_the_card_could_not_write_do_not_count_against_it(lane_run):
+    """A full scratch: the pages went through the card, only the writing
+    failed. They go to the CPU, and the card keeps the pages after them."""
+    finished, outputs, _called, lane = lane_run({"one": ["p1.jpg"]},
+                                                STUB_WRITE_FAILURES="1")
+    assert finished == ["one"] and outputs == {"p1.jpg": "CPU"}
+    assert not lane.broken
+
+
+@pytest.mark.parametrize("error", [
+    OSError(errno.EDQUOT, "Disk quota exceeded"),
+    OSError("/x.avif could not be written: No space left on device"),
+])
+def test_a_call_stopped_by_a_full_scratch_does_not_count_against_the_card(
+        lane_run, monkeypatch, error):
+    def full(*_args, **_options):
+        raise error
+
+    monkeypatch.setattr(gpulane.av1gpu, "encode_chunk", full)
+    finished, outputs, _called, lane = lane_run({"one": ["p1.jpg"]})
+    assert finished == ["one"] and outputs == {"p1.jpg": "CPU"}
+    assert not lane.broken
+
+
+def test_no_book_is_unpacked_once_the_scratch_quota_is_nearly_used(
+        tmp_path, monkeypatch):
+    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
+                        lambda item: None, 2, lambda line: None)
+    try:
+        monkeypatch.setattr(gpulane.hostmem, "available_ram_bytes",
+                            lambda: 2 * gpulane.RAM_RESERVE)
+        lane._total_ram_bytes = lambda: 16 * gpulane.RAM_RESERVE
+        monkeypatch.setattr(gpulane.ramscratch, "free_bytes",
+                            lambda _root: 2 * gpulane.RAM_RESERVE)
+        assert lane.has_room()
+        monkeypatch.setattr(gpulane.ramscratch, "free_bytes",
+                            lambda _root: gpulane.RAM_RESERVE - 1)
+        assert not lane.has_room()
+    finally:
+        _close(lane)
 
 
 def test_a_book_with_nothing_for_the_card_comes_back_at_once(lane_run):

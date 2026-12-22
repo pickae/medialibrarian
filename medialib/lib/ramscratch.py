@@ -22,10 +22,13 @@ filesystem tmpfs, and only a mount table can say that (see
 figure instead.
 """
 
+import ctypes
 import os
 import re
 import shutil
 import stat as stat_module
+import struct
+import sys
 import tempfile
 import threading
 
@@ -43,6 +46,14 @@ SHM = runcontext.SHM
 # The mount table, which is what names a filesystem "tmpfs" rather than a magic
 # number - statfs has the answer but Python exposes no f_type.
 MOUNTS = "/proc/self/mounts"
+
+# quotactl_fd(2), Linux 5.14: its number is the same on every architecture
+# Python runs on, and glibc has no wrapper for it.
+_SYS_QUOTACTL_FD = 443
+_Q_GETQUOTA_USER = 0x800007 << 8
+# struct if_dqblk: the block limits in 1 KiB units, the use in bytes, then
+# the inode figures and times, which nothing here reads.
+_DQBLK = struct.Struct("=8QI4x")
 
 
 class _State:
@@ -243,13 +254,55 @@ def filesystem_type(directory):
     return found
 
 
+def quota_free_bytes(directory: str) -> "int | None":
+    """What this user's quota on the filesystem holding ``directory`` still
+    allows, or None where there is none or the host cannot say.
+
+    systemd gives each user 80% of ``/dev/shm`` and ``/tmp``: past it every
+    write fails with EDQUOT while the filesystem still reports the other 20%
+    free.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    answer = ctypes.create_string_buffer(_DQBLK.size)
+    try:
+        handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        status = ctypes.CDLL(None).syscall(
+            ctypes.c_long(_SYS_QUOTACTL_FD), ctypes.c_uint(handle),
+            ctypes.c_uint(_Q_GETQUOTA_USER), ctypes.c_uint(os.getuid()),
+            answer)
+    except (OSError, AttributeError):
+        return None
+    finally:
+        os.close(handle)
+    if status != 0:
+        return None
+    hard, soft, used = _DQBLK.unpack(answer.raw)[:3]
+    limits = [limit for limit in (hard, soft) if limit]
+    return max(0, min(limits) * 1024 - used) if limits else None
+
+
 def _disk_usage(directory):
-    """The total and free bytes of the filesystem holding ``directory``.
+    """The total and free bytes of the filesystem holding ``directory``, the
+    free ones no more than this user's quota allows.
 
     Its own function so the white box can stand a filesystem of a chosen size
     in: what the share calculation below does with a size is the point.
     """
-    return shutil.disk_usage(directory)
+    usage = shutil.disk_usage(directory)
+    allowed = quota_free_bytes(directory)
+    if allowed is None:
+        return usage
+    return usage._replace(free=min(usage.free, allowed))
+
+
+def free_bytes(directory: str) -> int:
+    """How many bytes this user can still write to the filesystem holding
+    ``directory``, its quota counted; OSError when it cannot be measured."""
+    return _disk_usage(directory).free
 
 
 def ram_dir_free_bytes(directory):
@@ -258,10 +311,9 @@ def ram_dir_free_bytes(directory):
 
     A share of the file system rather than its free space when the share
     applies at all: the space is memory, occupied for as long as the
-    intermediate lives, and systemd's per-UID quota fails a write that the
-    free-space figure is still reporting room for. On a disk base the ordinary
-    free space is the whole answer - and so is it on a host that cannot name its
-    filesystem at all, which is why a Windows RAM disk gets no share applied.
+    intermediate lives. On a disk base the ordinary free space is the whole
+    answer - and so is it on a host that cannot name its filesystem at all,
+    which is why a Windows RAM disk gets no share applied.
     """
     if not os.path.isdir(directory):
         return None
