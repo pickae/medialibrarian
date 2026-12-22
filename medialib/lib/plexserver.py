@@ -12,11 +12,10 @@ header, so it is in neither the process table nor a URL a log might keep.
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-from medialib.lib import mediaserver, tmdbclient
+from medialib.lib import mediaserver, webfetch, webqueue
 from medialib.lib.filmmatch import Film
 from medialib.lib.mediaserver import Copy, Library, Movie, Wanted, updated
 
@@ -53,6 +52,8 @@ _OVERLAP = 3600
 _DISCOVER = "https://discover.provider.plex.tv"
 _METADATA = "https://metadata.provider.plex.tv"
 
+_PACER = webqueue.Pacer()
+
 # How many watchlist entries one request asks for.
 _PAGE = 200
 
@@ -74,25 +75,18 @@ class Server:
     def _ask(self, path: str, params=(), method: str = "GET") -> ET.Element:
         """``path`` on the server - or, where it is a whole address, there."""
         address = path if path.startswith("https://") else self.url + path
-        lines = ["url = " + tmdbclient._config_value(address), "get",
-                 "request = " + tmdbclient._config_value(method),
-                 "fail", "silent", "show-error", "max-time = 120",
-                 'header = "Accept: application/xml"']
+        headers = ["Accept: application/xml"]
         if self.token:
-            lines.append("header = " + tmdbclient._config_value(
-                "X-Plex-Token: " + self.token))
-        for key, value in params:
-            lines.append("data-urlencode = "
-                         + tmdbclient._config_value("%s=%s" % (key, value)))
-        proc = subprocess.run(["curl", "--config", "-"],
-                              input="\n".join(lines).encode("utf-8"),
-                              capture_output=True)
-        if proc.returncode != 0:
-            raise PlexError("%s%s: %s" % (self.url, path, proc.stderr.decode(
-                "utf-8", "replace").strip() or "curl exited %d"
-                % proc.returncode))
+            headers.append("X-Plex-Token: " + self.token)
+        # The account's own part is on plex.tv, a website like any other.
+        own = address is not path
+        reply = webfetch.fetch(address, params, method=method, headers=headers,
+                               own=own, pacer=None if own else _PACER,
+                               seconds=120)
+        if reply.body is None:
+            raise PlexError("%s%s: %s" % (self.url, path, reply.error))
         try:
-            return ET.fromstring(proc.stdout) if proc.stdout.strip() \
+            return ET.fromstring(reply.body) if reply.body.strip() \
                 else ET.Element("MediaContainer")
         except ET.ParseError as error:
             raise PlexError("%s%s: not an answer from Plex (%s)"

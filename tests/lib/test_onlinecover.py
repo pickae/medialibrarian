@@ -670,16 +670,28 @@ def test_a_download_is_given_up_when_it_stalls_not_after_a_minute(
         tmp_path, monkeypatch):
     seen = []
 
-    def run(argv, **_kwargs):
-        seen.append(argv)
-        with open(argv[argv.index("-o") + 1], "wb") as handle:
+    def run(argv, input=b"", **_kwargs):
+        config = dict(line.split(" = ", 1) for line in
+                      input.decode().split("\n") if " = " in line)
+        seen.append(config)
+        with open(config["output"].strip('"'), "wb") as handle:
             handle.write(b"\xff\xd8\xff" + b"\0" * 4000)
-        return subprocess.CompletedProcess(argv, 0)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
     monkeypatch.setattr(subprocess, "run", run)
     assert onlinecover.curl_download("https://e.test/c.jpg",
                                      str(tmp_path / "c"))
-    argv = seen[0]
+    asked = seen[0]
     # Slow is fine while it keeps arriving; stalled is given up.
-    assert argv[argv.index("--speed-limit") + 1] == str(onlinecover.STALL_BYTES)
-    assert argv[argv.index("--speed-time") + 1] == str(onlinecover.STALL_SECONDS)
-    assert int(argv[argv.index("--max-time") + 1]) > 60
+    assert asked["speed-limit"] == str(onlinecover.STALL_BYTES)
+    assert asked["speed-time"] == str(onlinecover.STALL_SECONDS)
+    assert int(asked["max-time"]) > 60
+
+
+def test_a_download_for_the_model_waits_its_turn(monkeypatch):
+    done = []
+    monkeypatch.setattr(onlinecover._PACER, "wait",
+                        lambda url: done.append(("wait", url)))
+    monkeypatch.setattr(onlinecover, "curl_download",
+                        lambda url, dest: bool(done.append(("get", url))) or True)
+    assert onlinecover.paced_download("https://e.test/c.jpg", "/dest")
+    assert [what for what, _url in done] == ["wait", "get"]

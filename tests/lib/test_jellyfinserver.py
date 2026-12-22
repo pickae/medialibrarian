@@ -9,7 +9,7 @@ import urllib.parse
 
 import pytest
 
-from medialib.lib import jellyfinserver, mediaserver
+from medialib.lib import jellyfinserver, mediaserver, webfetch
 from medialib.lib.mediaserver import Movie
 
 pytestmark = pytest.mark.pure
@@ -65,7 +65,7 @@ def curl(monkeypatch):
         answer = _ANSWERS.get(path)
         return Done(json.dumps(answer).encode() if answer is not None else b"")
 
-    monkeypatch.setattr(jellyfinserver.subprocess, "run", run)
+    monkeypatch.setattr(webfetch.subprocess, "run", run)
     return sent
 
 

@@ -51,6 +51,7 @@ from medialib.lib import (
     subtitlefiles,
     titlematch,
     toolcapture,
+    webfetch,
     webqueue,
 )
 
@@ -184,25 +185,9 @@ class Existing(NamedTuple):
 # --- the network --------------------------------------------------------------
 
 def ask_archive(path: str, params=()) -> str | None:
-    """One GET of the archive, or ``None`` when it did not answer.
-
-    Nothing secret goes with it, so unlike the TMDb lookup the query rides in
-    argv.
-    """
+    """One GET of the archive, or ``None`` when it did not answer."""
     site = os.environ.get(SITE_VARIABLE) or SITE
-    argv = ["curl", "-fsSG", "--max-time", "30", site + path]
-    for key, value in params:
-        argv += ["--data-urlencode", "%s=%s" % (key, value)]
-    try:
-        _PACER.wait(site + path)
-        done = subprocess.run(argv, capture_output=True,
-                              stdin=subprocess.DEVNULL)
-    except OSError:
-        return None
-    webqueue.heard(site + path, done)
-    if done.returncode != 0:
-        return None
-    return done.stdout.decode("utf-8", "replace")
+    return webfetch.fetch(site + path, params, pacer=_PACER).text
 
 
 def parse_search(page: str) -> list:

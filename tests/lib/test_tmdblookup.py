@@ -30,6 +30,7 @@ from medialib.lib import (
     tmdbidentify,
     tmdblookup,
     tmdbworklists,
+    webfetch,
     webqueue,
 )
 from medialib.lib.safety import SkipLog
@@ -141,7 +142,7 @@ class TestTheCallItselfKeepsTheKeyOffArgv:
             self, raw, quoted):
         """A title carries whatever the folder was named, and an unescaped quote
         in one would end the value early and turn the rest into directives."""
-        assert tmdbclient._config_value(raw) == quoted
+        assert webfetch.config_value(raw) == quoted
 
 
 class TestTheIdInAUrlPath:

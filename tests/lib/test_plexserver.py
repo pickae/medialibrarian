@@ -6,7 +6,7 @@ XML a real server answered it with."""
 
 import pytest
 
-from medialib.lib import mediaserver, plexserver
+from medialib.lib import mediaserver, plexserver, webfetch
 from medialib.lib.filmmatch import Film
 
 pytestmark = pytest.mark.pure
@@ -69,7 +69,7 @@ def curl(monkeypatch):
             return Done(_WATCHLIST[start].encode())
         return Done(_ANSWERS.get(path, "").encode())
 
-    monkeypatch.setattr(plexserver.subprocess, "run", run)
+    monkeypatch.setattr(webfetch.subprocess, "run", run)
     return sent
 
 
@@ -89,8 +89,8 @@ def test_only_the_libraries_named(curl):
 
 def test_the_token_goes_to_curl_on_stdin(monkeypatch, curl):
     argv_seen = []
-    real = plexserver.subprocess.run
-    monkeypatch.setattr(plexserver.subprocess, "run",
+    real = webfetch.subprocess.run
+    monkeypatch.setattr(webfetch.subprocess, "run",
                         lambda argv, **kw: argv_seen.append(argv) or real(argv, **kw))
     plexserver.Server("http://plex:32400/", "s3cret").movie_sections()
     assert all("s3cret" not in " ".join(argv) for argv in argv_seen)
@@ -185,7 +185,7 @@ def test_every_version_with_its_files(monkeypatch):
         def __init__(self, stdout):
             self.stdout = stdout
 
-    monkeypatch.setattr(plexserver.subprocess, "run", lambda argv, input=b"", **_kw:
+    monkeypatch.setattr(webfetch.subprocess, "run", lambda argv, input=b"", **_kw:
                         Done(answers[input.decode().split('"')[1]
                                      .split("32400")[1]].encode()))
     one, split = plexserver.Server("http://plex:32400", "t").copies()

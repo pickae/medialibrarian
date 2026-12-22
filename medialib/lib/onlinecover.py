@@ -62,6 +62,7 @@ from medialib.lib import (
     runlog,
     settings,
     titlematch,
+    webfetch,
     webqueue,
 )
 from medialib.lib.enums import lower_extension_of, shell_lower
@@ -778,16 +779,7 @@ def _site(address: str) -> str:
 
 def curl_text(url: str) -> str | None:
     """One GET, its body, or None when it did not answer."""
-    try:
-        done = subprocess.run(
-            ["curl", "-fsSL", "--max-time", "30", "-A", USER_AGENT, url],
-            stdin=subprocess.DEVNULL, capture_output=True)
-    except OSError:
-        return None
-    webqueue.heard(url, done)
-    if done.returncode != 0:
-        return None
-    return done.stdout.decode("utf-8", "replace")
+    return webfetch.fetch(url, agent=USER_AGENT, follow=True).text
 
 
 def _ytdlp_command() -> list[str] | None:
@@ -845,25 +837,28 @@ def curl_download(url: str, dest: str) -> bool:
     Given up once it has stalled - under :data:`STALL_BYTES` a second for
     :data:`STALL_SECONDS` - rather than after a fixed time: a large cover
     from a slow site still arrives, a dead address is left soon."""
-    try:
-        done = subprocess.run(
-            ["curl", "-fsSL", "--connect-timeout", str(STALL_SECONDS),
-             "--speed-limit", str(STALL_BYTES),
-             "--speed-time", str(STALL_SECONDS),
-             "--max-time", str(DOWNLOAD_SECONDS), "-A", USER_AGENT,
-             "-o", dest, url],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE)
-    except OSError:
-        return False
-    webqueue.heard(url, done)
-    if done.returncode == 0 and image_kind(dest):
+    reply = webfetch.fetch(
+        url, agent=USER_AGENT, follow=True, into=dest,
+        seconds=DOWNLOAD_SECONDS,
+        options=["connect-timeout = %d" % STALL_SECONDS,
+                 "speed-limit = %d" % STALL_BYTES,
+                 "speed-time = %d" % STALL_SECONDS])
+    if reply.body is not None and image_kind(dest):
         return True
     try:
         os.remove(dest)
     except OSError:
         pass
     return False
+
+
+def paced_download(url: str, dest: str) -> bool:
+    """:func:`curl_download` once it is the site's turn."""
+    try:
+        _PACER.wait(url)
+    except webqueue.SiteResting:
+        return False
+    return curl_download(url, dest)
 
 
 # --- the search ------------------------------------------------------------------------

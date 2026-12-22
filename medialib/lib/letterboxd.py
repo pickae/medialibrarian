@@ -30,13 +30,12 @@ import datetime
 import io
 import json
 import os
-import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from medialib.lib import safety, webqueue
+from medialib.lib import safety, webfetch, webqueue
 from medialib.lib.filmmatch import Film, FilmIndex
 
 # The feeds, one an account, a run's handful, at the site's pace.
@@ -149,14 +148,10 @@ def read_feed(user: str) -> list[Film]:
 
     OSError when the feed cannot be fetched - no such account, or no network.
     """
-    _PACER.wait(feed_url(user))
-    proc = subprocess.run(["curl", "-fsSL", "--max-time", "30", feed_url(user)],
-                          capture_output=True)
-    webqueue.heard(feed_url(user), proc)
-    if proc.returncode != 0:
-        raise OSError(proc.stderr.decode("utf-8", "replace").strip()
-                      or "curl exited %d" % proc.returncode)
-    return parse_feed(proc.stdout)
+    reply = webfetch.fetch(feed_url(user), pacer=_PACER, follow=True)
+    if reply.body is None:
+        raise OSError(reply.error)
+    return parse_feed(reply.body)
 
 
 def parse_feed(body: bytes) -> list[Film]:
