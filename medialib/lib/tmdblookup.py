@@ -27,6 +27,7 @@ from medialib.lib import (
     titlematch,
     tmdbidentify,
     tmdbworklists,
+    webqueue,
 )
 
 
@@ -457,17 +458,24 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                     unmatched.append(base)
                 continue
             if not tag:
-                lookup = _lookup_folder_catalogue(
-                    directory, folder, base, title, year, names, respelled,
-                    on_disk, edition, notes, offered, imdb, log, meter_file)
+                try:
+                    lookup = _lookup_folder_catalogue(
+                        directory, folder, base, title, year, names, respelled,
+                        on_disk, edition, notes, offered, imdb, log, meter_file)
+                except webqueue.NoAnswer as error:
+                    _say_unanswered(log, base, error)
+                    continue
                 found, tag, base = lookup.found, lookup.tag, lookup.base
                 title, year, also = lookup.title, lookup.year, lookup.also
                 redated, glued = lookup.redated, lookup.glued
                 runtime_fn, written_fn = lookup.runtime_fn, lookup.written_fn
             if not tag:
-                settled, byfile = _named_by_its_files(base, year, folder.path,
-                                                      names, notes, imdb,
-                                                      offered)
+                try:
+                    settled, byfile = _named_by_its_files(
+                        base, year, folder.path, names, notes, imdb, offered)
+                except webqueue.NoAnswer as error:
+                    _say_unanswered(log, base, error)
+                    continue
                 if settled:
                     _claim(tagged, settled, folder.path)
                     _flag_alias(aliases, folder.path, base, settled, byfile)
@@ -885,6 +893,15 @@ def _named_by_its_files(base: str, year: str, path: str, names: list,
 def _one_film_runtime(path: str, name: str) -> float:
     """How long one movie file is, for a lookup asking about that file alone."""
     return durationcheck.total_duration([os.path.join(path, name)])
+
+
+def _say_unanswered(log: Callable[[str], None], base: str,
+                    error: webqueue.NoAnswer) -> None:
+    """The line of a folder nothing could be asked about. It goes in none of
+    the lists: a row there with no id says the catalogue was asked and could
+    not name the film, and keeps the next run from asking."""
+    log('  WARNING: %s about "%s" - left as it is for a later run'
+        % (error, base))
 
 
 def _say_the_files_named_it(log: Callable[[str], None], base: str,

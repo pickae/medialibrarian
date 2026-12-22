@@ -15,7 +15,14 @@ import subprocess
 from collections.abc import Callable
 from typing import NamedTuple
 
-from medialib.lib import imdbdata, plexnames, releaseyear, titlematch, tmdbclient
+from medialib.lib import (
+    imdbdata,
+    plexnames,
+    releaseyear,
+    titlematch,
+    tmdbclient,
+    webqueue,
+)
 from medialib.lib.titlematch import normalize_title, title_keys
 
 # What an IMDb id looks like. The id ends up in folder names and paths, so a
@@ -208,9 +215,7 @@ def imdb_of_tmdb(tmdb_id: str) -> str:
     api_key = os.environ.get("tmdbApiKey", "")
     if not api_key or not tmdb_id.isdigit():
         return ""
-    detail = tmdbclient._as_json(tmdbclient._curl(
-        tmdbclient._BASE + "/movie/" + tmdb_id + "/external_ids",
-        [("api_key", api_key)]))
+    detail = tmdbclient.ask("/movie/" + tmdb_id + "/external_ids")
     return _imdb_id(detail.get("imdb_id"))
 
 
@@ -222,10 +227,12 @@ class FilmLanguages(NamedTuple):
     """What TMDb says a film is spoken in, as ISO 639-1 codes (so "ja", "de",
     and "cn" for Cantonese). Either may be wrong, and the spoken ones list a
     line of dialogue as readily as a soundtrack's worth; both are empty when
-    there was no key, no answer, or nothing TMDb knows."""
+    there was no key or nothing TMDb knows - and when it did not answer, which
+    ``unanswered`` says."""
 
     original: str = ""
     spoken: tuple = ()
+    unanswered: bool = False
 
 
 def film_languages(tag: str) -> FilmLanguages:
@@ -245,17 +252,15 @@ def film_languages(tag: str) -> FilmLanguages:
     if kind == "imdb":
         if not _IMDB_ID.fullmatch(value):
             return FilmLanguages()
-        found = tmdbclient._as_json(tmdbclient._curl(
-            tmdbclient._BASE + "/find/" + value,
-            [("api_key", api_key), ("external_source", "imdb_id")]))
+        found = tmdbclient.ask("/find/" + value,
+                               [("external_source", "imdb_id")])
         movies = found.get("movie_results")
         first = movies[0] if isinstance(movies, list) and movies else {}
         value = (_id_token(first.get("id")) if isinstance(first, dict)
                  else "")
     if not value.isdigit():
         return FilmLanguages()
-    document = tmdbclient._as_json(tmdbclient._curl(
-        tmdbclient._BASE + "/movie/" + value, [("api_key", api_key)]))
+    document = tmdbclient.ask("/movie/" + value)
     spoken = document.get("spoken_languages")
     return FilmLanguages(
         original=_language_code(document.get("original_language")),
@@ -275,10 +280,19 @@ class FilmInfo(NamedTuple):
     aliases: tuple[str, ...] = ()
 
 
+def _ask_or_nothing(path: str, params) -> dict:
+    """:func:`tmdbclient.ask` for what a caller can do without."""
+    try:
+        return tmdbclient.ask(path, params)
+    except webqueue.NoAnswer:
+        return {}
+
+
 def film_info(title: str, year: str, tag: str = "") -> FilmInfo:
     """The TMDb id, IMDb id and alternative titles of a film, for telling two
     matching database pages apart. Reads any id off ``tag`` even when no
-    ``tmdbApiKey`` is set; asks TMDb for the rest when a key is set."""
+    ``tmdbApiKey`` is set; asks TMDb for the rest when a key is set, and goes
+    without it when TMDb does not answer."""
     kind, value = plexnames.id_of(tag or "")
     imdb = _imdb_id(value.strip().lower()) if kind == "imdb" else ""
     tmdb = value.strip() if kind == "tmdb" and value.strip().isdigit() else ""
@@ -286,24 +300,25 @@ def film_info(title: str, year: str, tag: str = "") -> FilmInfo:
     if not api_key:
         return FilmInfo(tmdb=tmdb, imdb=imdb)
     if imdb and not tmdb:
-        found = tmdbclient._as_json(tmdbclient._curl(
-            tmdbclient._BASE + "/find/" + imdb,
-            [("api_key", api_key), ("external_source", "imdb_id")]))
+        found = _ask_or_nothing("/find/" + imdb,
+                                [("external_source", "imdb_id")])
         movies = found.get("movie_results")
         first = movies[0] if isinstance(movies, list) and movies else {}
         tmdb = _id_token(first.get("id")) if isinstance(first, dict) else ""
     if not tmdb and not imdb and title:
-        matched = identify(title, year)
+        try:
+            matched = identify(title, year)
+        except webqueue.NoAnswer:
+            return FilmInfo()
         if matched.tmdb or matched.imdb:
             return FilmInfo(tmdb=matched.tmdb, imdb=matched.imdb,
                             aliases=matched.aliases)
         return FilmInfo()
     if not tmdb:
         return FilmInfo(imdb=imdb)
-    detail = tmdbclient._as_json(tmdbclient._curl(
-        tmdbclient._BASE + "/movie/" + tmdb,
-        [("api_key", api_key),
-         ("append_to_response", "alternative_titles,translations,external_ids")]))
+    detail = _ask_or_nothing(
+        "/movie/" + tmdb,
+        [("append_to_response", "alternative_titles,translations,external_ids")])
     if not detail:
         return FilmInfo(tmdb=tmdb, imdb=imdb)
     if not imdb:
@@ -409,6 +424,9 @@ def identify(title: str, year: str,
     A ``year`` no film can have is not a year: "Kestrel Vane" of 2099 is asked
     as the undated "Kestrel Vane 2099" (:func:`releaseyear.as_read`), so the
     match is dated by the catalogue instead of by the folder.
+
+    Raises :class:`webqueue.NoAnswer` where TMDb did not answer and the local
+    IMDb lists do not name the film either: the question is still open.
     """
     api_key = os.environ.get("tmdbApiKey", "")
     if not api_key:
@@ -442,18 +460,29 @@ def identify(title: str, year: str,
     carried: list = []
     runtime = _measured_once(runtime)
     written = _measured_once(written)
-    for query in _queries(reading):
-        found = _under(api_key, query, want, year, runtime, notes, plainly,
-                       named_for_the_year, latin, subtitles, carried, written,
-                       offered, verify_runtime=verify_runtime)
-        if found.tag:
-            return found
+    unanswered = None
+    try:
+        for query in _queries(reading):
+            found = _under(query, want, year, runtime, notes, plainly,
+                           named_for_the_year, latin, subtitles, carried,
+                           written, offered, verify_runtime=verify_runtime)
+            if found.tag:
+                return found
+    except webqueue.NoAnswer as error:
+        # Not even a wider query is asked: with one candidate unheard, the
+        # one that was heard is not certain to be the film.
+        _note(notes, "%s, so nothing it said is certain" % error)
+        unanswered = error
+    settled = Match()
     if imdb:
-        return _in_the_imdb_lists(imdb, want, year, runtime, notes, plainly,
-                                  named_for_the_year, latin, written,
-                                  bool(carried), offered,
-                                  verify_runtime=verify_runtime)
-    return Match()
+        # What a title nothing carries is read as needs TMDb to have said so.
+        settled = _in_the_imdb_lists(
+            imdb, want, year, runtime, notes, plainly, named_for_the_year,
+            latin, written, bool(carried) or unanswered is not None, offered,
+            verify_runtime=verify_runtime)
+    if unanswered is not None and not settled.tag:
+        raise unanswered
+    return settled
 
 
 def _measured_once(measure: Callable | None):
@@ -680,7 +709,7 @@ def _queries(reading: tuple) -> list:
     return asked
 
 
-def _under(api_key: str, query: str, want: frozenset, year: str,
+def _under(query: str, want: frozenset, year: str,
            runtime: Callable[[], float] | None,
            notes: list | None = None,
            plainly: frozenset = frozenset(),
@@ -714,22 +743,19 @@ def _under(api_key: str, query: str, want: frozenset, year: str,
     by a film carrying its title: once one has, the two last readings are not
     asked again under a wider one.
     """
-    rows = _search(api_key, query, year)
-    if rows is None:
-        _note(notes, 'asked "%s": the search itself failed' % query)
-        return Match()
+    rows = _search(query, year)
     if not rows:
         # Nothing at all for that year: ask again without one, and let the
         # rules below decide what the year is worth. This is the search that
         # finds a film whose folder was named from a year no release of it
         # happened in.
-        rows = _search(api_key, query, "") or []
+        rows = _search(query, "")
 
     _note(notes, 'asked "%s": %d result(s)' % (query, len(rows)))
     worth = _worth_asking(rows, year, want, plainly)
     asking, over_budget = worth[:MAX_CANDIDATES], worth[MAX_CANDIDATES:]
     _note_the_passed_over(notes, rows, asking, over_budget)
-    candidates = [_candidate(api_key, row, latin) for row in asking]
+    candidates = [_candidate(row, latin) for row in asking]
     for candidate in candidates:
         _record_offer(offered, _offer_from_candidate(candidate, "tmdb"))
     for row in over_budget:
@@ -1360,17 +1386,13 @@ def _nameable(title: str) -> bool:
     return bool(title.strip()) and not set(title) & {"/", "\\", "\0"}
 
 
-def _search(api_key: str, title: str, year: str):
-    """The search results for a title, in TMDb's order: a list, or None when
-    the call itself failed - which is not the same as an answer of none."""
-    params = [("api_key", api_key), ("query", title)]
+def _search(title: str, year: str) -> list:
+    """The search results for a title, in TMDb's order."""
+    params = [("query", title)]
     if year:
         params.append(("year", year))
     params.append(("include_adult", "false"))
-    body = tmdbclient._curl(tmdbclient._BASE + "/search/movie", params)
-    if body is None:
-        return None
-    results = tmdbclient._as_json(body).get("results")
+    results = tmdbclient.ask("/search/movie", params).get("results")
     return results if isinstance(results, list) else []
 
 
@@ -1470,7 +1492,7 @@ def _how_near_the_name_is(row: dict, wanted: list) -> tuple:
     return best
 
 
-def _candidate(api_key: str, row: dict, latin: bool = False) -> _Candidate:
+def _candidate(row: dict, latin: bool = False) -> _Candidate:
     """One search result and its own document, read into what the rule asks.
 
     ``latin`` is for a folder named in Latin letters, and leaves out every
@@ -1479,9 +1501,8 @@ def _candidate(api_key: str, row: dict, latin: bool = False) -> _Candidate:
     to "09" met a folder called "Movie 09 - ..." on nothing but the number -
     and would have been the spelling the folder was renamed onto.
     """
-    detail = tmdbclient._as_json(tmdbclient._curl(
-        tmdbclient._BASE + "/movie/" + _id_token(row.get("id")),
-        [("api_key", api_key), ("append_to_response", _APPENDED)]))
+    detail = tmdbclient.ask("/movie/" + _id_token(row.get("id")),
+                            [("append_to_response", _APPENDED)])
     readable = (lambda text: titlematch.in_latin_script(text)) if latin \
         else (lambda _text: True)
     folded: set = set()
