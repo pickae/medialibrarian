@@ -1384,11 +1384,11 @@ def main(argv: list, program: str = "convert-images") -> int:
                                 error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    input_dir, output_dir = paths
     if safety.require_separate_output(input_dir, output_dir):
         return 1
 
