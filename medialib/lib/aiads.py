@@ -12,11 +12,22 @@ only its own book/comic context and where the image appears in the book.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from medialib.lib import imagecodecs, imagemagick, llmclient
+from medialib.lib import (
+    imagecodecs,
+    imagemagick,
+    llmbatch,
+    llmclient,
+    llmroster,
+    modelmeter,
+    runlog,
+    safety,
+)
 
 __all__ = [
     "LOOK_GEOMETRY",
@@ -31,11 +42,15 @@ __all__ = [
     "should_drop",
     "is_direct_picture",
     "prepare_for_looking",
+    "pages_of_ads",
 ]
 
 # Sharp enough to read small cover thumbnails, promotional text, URLs and
 # release-group banners while keeping vision token usage modest.
 LOOK_GEOMETRY = "1024x1024"
+
+# How many pages are made ready to look at side by side.
+_PREPARE_THREADS = 4
 
 VERDICTS = ("book", "ad", "unsure")
 CONFIDENCES = ("high", "medium", "low")
@@ -214,3 +229,135 @@ def prepare_for_looking(
     if is_direct_picture(dest):
         return dest
     return path if fallback_to_source else ""
+
+
+def pages_of_ads(
+    paths: Sequence[str],
+    models: Sequence[llmclient.Llm],
+    task: llmroster.Task,
+    *,
+    name: str,
+    what: str,
+    page_names: Sequence[str] | None,
+    system: str,
+    group_prompt: Callable[[Sequence[int]], str],
+    page_prompt: Callable[[int], str],
+    verdict_of: Callable[[str], tuple[bool, str]],
+    prepare: Callable[[str, str], str],
+    purpose: str,
+    meter_file: str = "",
+    tally: modelmeter.Tally | None = None,
+) -> list[bool]:
+    """Whether each page of ``paths`` (in reading order) is a confirmed
+    advertisement page: ``name``, which is a ``what``, shown in batches of
+    :func:`llmroster.batch_size`, with ``group_prompt`` for the 1-based numbers
+    of a batch's pages and ``page_prompt`` for each. A page still unanswered is
+    asked of the next model. ``verdict_of`` reads an answer as whether the page
+    goes, and why."""
+    names = (
+        list(page_names)
+        if page_names is not None
+        else [os.path.basename(path) for path in paths]
+    )
+    labels = [
+        "%s: %s" % (name, page) if name and page
+        else page or os.path.basename(path)
+        for path, page in zip(paths, names, strict=True)
+    ]
+    count = len(paths)
+    verdicts = [False] * count
+    dests = [path + ".ad.jpg" for path in paths]
+    pictures = [""] * count
+    answers = [""] * count
+    unrenderable = [False] * count
+    used = modelmeter.Usage()
+    try:
+        for llm in models:
+            pending = [
+                at for at in range(count)
+                if not unrenderable[at] and not answers[at]
+            ]
+            if not pending:
+                break
+            try:
+                with llm.serving(runlog.detail) as bound:
+                    # The server may hold another model than the roster says.
+                    if not bound.sees_images():
+                        runlog.detail("    %s does not see pictures"
+                                      % (bound.model or llm.name))
+                        continue
+                    todo = [at for at in pending if not pictures[at]]
+                    if todo:
+                        with ThreadPoolExecutor(_PREPARE_THREADS) as pool:
+                            for at, picture in zip(
+                                todo,
+                                pool.map(
+                                    lambda at: prepare(paths[at], dests[at]),
+                                    todo,
+                                ),
+                                strict=True,
+                            ):
+                                if picture:
+                                    pictures[at] = picture
+                                else:
+                                    unrenderable[at] = True
+                                    runlog.log(
+                                        "%s: kept page (could not render image "
+                                        "for ad-check vision model)"
+                                        % labels[at]
+                                    )
+                    asked = [at for at in pending if pictures[at]]
+
+                    def ask(group: Sequence[int],
+                            bound: llmclient.Llm = bound,
+                            model: str = llm.name) -> None:
+                        page_nums = [at + 1 for at in group]
+                        with used.spans.timing():
+                            found = bound.ask_pictures(
+                                system,
+                                group_prompt(page_nums),
+                                [
+                                    page_prompt(num)
+                                    for num in page_nums
+                                ],
+                                [pictures[at] for at in group],
+                                used.tally,
+                                objects=True,
+                            )
+                        for at, text in zip(group, found, strict=True):
+                            if text:
+                                answers[at] = text
+                            else:
+                                runlog.log("%s: ad check failed on %s: no answer"
+                                           % (labels[at], model))
+
+                    llmclient.at_once(
+                        llmbatch.split(asked, llmroster.batch_size(
+                            task, bound)),
+                        ask, bound.lanes())
+            except llmclient.LlmError as error:
+                runlog.log("%s: ad check failed on %s: %s"
+                           % (name or what, llm.name, error))
+    finally:
+        for path, dest, picture in zip(paths, dests, pictures, strict=True):
+            if dest != path:
+                safety.remove_quietly(dest)
+            if picture and picture not in (path, dest):
+                safety.remove_quietly(picture)
+        if used.requests:
+            runlog.detail("    " + used.line(purpose))
+            if meter_file:
+                modelmeter.record(meter_file, used.spans, used.tally)
+            if tally is not None:
+                tally.merge(used.tally)
+
+    for at in range(count):
+        if not answers[at]:
+            continue
+        is_ad, why = verdict_of(answers[at])
+        if is_ad:
+            runlog.log("%s: dropped ad (%s)" % (labels[at], why))
+            verdicts[at] = True
+        else:
+            runlog.detail("    %s: kept page (%s)" % (labels[at], why))
+    return verdicts

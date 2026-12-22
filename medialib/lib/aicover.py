@@ -52,6 +52,7 @@ from medialib.lib import (
     imagecodecs,
     imagemagick,
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     onlinecover,
@@ -471,27 +472,16 @@ def _ask_searchers(system: str, request: str,
     """The answer of the first of ``searchers`` that can search and answers
     ``request``, or ""; what it took said and, with ``meter_file``,
     recorded there."""
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(system, request, tally)
-                coverattempts.model_asked(llm.name)
-                break
-            except llmclient.LlmError as error:
-                _log("    No cover from %s: %s" % (llm.name, error))
-                coverattempts.model_asked(llm.name, str(error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
-    return answer
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    No cover from %s: %s" % (name, error))
+        coverattempts.model_asked(name, str(error))
+
+    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
+        given = llmladder.ask(searchers, system, request, used, PURPOSE,
+                              failed, search=llmladder.ONLY)
+    if given.model:
+        coverattempts.model_asked(given.model)
+    return given.text
 
 
 def _pick(items: list[dict], output_name: str, dest_base: str,

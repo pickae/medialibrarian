@@ -14,6 +14,7 @@ from medialib.cli import ingest_movies_commentary as commentarynaming
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run_module
 from medialib.cli import ingest_movies_tracks as trackmodel
+from medialib.lib import modelmeter
 from medialib.lib.commentarynames import Disc, Release
 
 pytestmark = pytest.mark.fs
@@ -332,7 +333,7 @@ def test_site_page_pick_passes_tmdb_info_and_records_decision(
     lines = []
     _say_to(monkeypatch, lines.append)
     script = str(tmp_path / "script")
-    usage = aicommentarynames.Usage()
+    usage = modelmeter.Usage()
     film_tags: dict[tuple[str, str], str] = {}
     site = commentarynaming._make_dvdcompare_site(script, lines.append, usage, film_tags)
 

@@ -35,7 +35,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from medialib import commands
-from medialib.lib import llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import llmclient, llmladder, llmroster, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -569,25 +569,13 @@ def propose(rows: Sequence[tuple[int, str]],
     samples = sample_names(names, [token for _count, token in batch])
     request = prompt(batch, samples, doc)
 
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used_model = ""
-    try:
-        for llm in models:
-            asker = llm.searching(PURPOSE) or llm
-            try:
-                with asker.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
-                    used_model = bound.model or llm.name
-                break
-            except llmclient.LlmError as error:
-                _log("No fragment classification from %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log(modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("No fragment classification from %s: %s" % (name, error))
+
+    with llmladder.metered(PURPOSE, _log, meter_file) as used:
+        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE,
+                              failed, search=llmladder.FIRST)
+    answer, used_model = given.text, given.served_by
 
     if not answer:
         return None

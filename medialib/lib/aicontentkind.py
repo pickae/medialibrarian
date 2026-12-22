@@ -36,8 +36,8 @@ from dataclasses import dataclass
 from medialib.lib import (
     formatting,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     onlinecover,
     runlog,
     settings,
@@ -329,24 +329,13 @@ def classify(name: str, *, folder_path: str = "",
         name, folder_path=folder_path, tracks=tracks, seconds=seconds,
         stereo=stereo, heuristic=heuristic, list_folder=list_folder,
         probe=probe, folders=folders, measure=lambda _tracks: image)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used = ""
-    try:
-        for llm in classifiers:
-            try:
-                with llm.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
-                    used = bound.model or llm.name
-                break
-            except llmclient.LlmError as error:
-                _log("    No content kind from %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    No content kind from %s: %s" % (name, error))
+
+    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as usage:
+        given = llmladder.ask(classifiers, SYSTEM, request, usage, PURPOSE,
+                              failed)
+    answer, used = given.text, given.served_by
     if not answer:
         return None
     model_label = used or "model"

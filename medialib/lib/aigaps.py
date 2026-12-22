@@ -34,7 +34,7 @@ import urllib.parse
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import llmbatch, llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import llmbatch, llmclient, llmladder, llmroster, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -346,36 +346,25 @@ def check_gaps(root_name: str, runs: Sequence[RunSummary], *,
     first = next(filter(None, (llm.searching(PURPOSE) for llm in searchers)), None)
     batches = llmbatch.split(
         selected, llmroster.batch_size(llmroster.GAPS_CHECK, first))
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
     findings: list[Finding] = []
     seen: set[tuple[str, str, str, str]] = set()
-    try:
+
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("No gap notes from %s: %s" % (name, error))
+
+    with llmladder.metered(PURPOSE, _log, meter_file) as used:
         for batch in batches:
-            request = prompt(root_name, batch)
-            answer = ""
-            for llm in searchers:
-                searcher = llm.searching(PURPOSE)
-                if searcher is None:
-                    continue
-                try:
-                    with spans.timing():
-                        answer = searcher.ask(SYSTEM, request, tally)
-                    break
-                except llmclient.LlmError as error:
-                    _log("No gap notes from %s: %s" % (llm.name, error))
-            if not answer:
+            given = llmladder.ask(searchers, SYSTEM, prompt(root_name, batch),
+                                  used, PURPOSE, failed,
+                                  search=llmladder.ONLY)
+            if not given:
                 continue
             valid = {normalize_folder(run.folder) for run in batch}
-            for item in parse_findings(answer, valid):
+            for item in parse_findings(given.text, valid):
                 if len(findings) >= MAX_FINDINGS:
                     break
                 key = (item.folder, item.kind, item.target, item.note)
                 if key not in seen:
                     seen.add(key)
                     findings.append(item)
-    finally:
-        if tally.requests:
-            _log(modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
     return findings

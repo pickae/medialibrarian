@@ -35,6 +35,7 @@ from typing import NamedTuple
 from medialib.lib import (
     commentarydetection,
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     runlog,
@@ -49,7 +50,6 @@ __all__ = [
     "ACTED_KINDS",
     "TrackSample",
     "Opinion",
-    "Usage",
     "enabled",
     "prompt",
     "parse",
@@ -157,35 +157,6 @@ class Opinion(NamedTuple):
         return text
 
 
-class Usage:
-    """What the model was asked to judge ambiguous audio tracks over a run:
-    the requests and tokens (:class:`modelmeter.Tally`) and the stretches of
-    time it was at work (:class:`modelmeter.Spans`)."""
-
-    def __init__(self) -> None:
-        self.tally = modelmeter.Tally()
-        self.spans = modelmeter.Spans()
-
-    @property
-    def requests(self) -> int:
-        return self.tally.requests
-
-    @property
-    def seconds(self) -> float:
-        return self.spans.seconds
-
-    def merge(self, other: Usage) -> None:
-        self.tally.merge(other.tally)
-        self.spans.merge(other.spans)
-
-    def line(self) -> str:
-        """The usage formatted with :func:`modelmeter.rate_line`; "" when the
-        model was never asked."""
-        if not self.requests:
-            return ""
-        return modelmeter.rate_line(PURPOSE, self.seconds, self.tally)
-
-
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
     return settings.switched_on(SWITCH_VARIABLE)
@@ -260,7 +231,7 @@ def parse(answer: str) -> Opinion | None:
 
 def judge(main: TrackSample, suspect: TrackSample, *, film: str = "",
           why: str = "", models: Sequence[llmclient.Llm] | None = None,
-          usage: Usage | None = None,
+          usage: modelmeter.Usage | None = None,
           meter_file: str = "") -> Opinion | None:
     """Ask a language model what ``suspect`` is, held against ``main`` over
     the same sampled windows; None when the switch is off, no model can be
@@ -280,26 +251,14 @@ def judge(main: TrackSample, suspect: TrackSample, *, film: str = "",
             _detail("    No model asked about the suspect track: %s" % why_none)
             return None
     request = prompt(main, suspect, film=film, why=why)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
-                    break
-            except llmclient.LlmError as error:
-                _log("    No commentary judgement from %s: %s"
-                     % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if usage is not None:
-            usage.spans.merge(spans)
-            usage.tally.merge(tally)
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    No commentary judgement from %s: %s"
+             % (name, error))
+
+    with llmladder.metered(
+            PURPOSE, _log, meter_file, into=usage, indent="    ") as used:
+        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+    answer = given.text
     if not answer:
         return None
     opinion = parse(answer)

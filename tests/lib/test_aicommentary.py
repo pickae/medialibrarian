@@ -157,7 +157,7 @@ class TestJudge:
             '{"kind": "commentary", "confidence": "high", '
             '"reason": "Speakers discuss filming locations over the scene."}'
         )
-        usage = aicommentary.Usage()
+        usage = modelmeter.Usage()
         meter = tmp_path / "meter"
         opinion = aicommentary.judge(
             MAIN_SAMPLE, SUSPECT_SAMPLE, film="Film (1970)",
@@ -167,7 +167,7 @@ class TestJudge:
             "commentary", "high", "Speakers discuss filming locations over the scene.")
         assert len(model.asked) == 1
         assert usage.requests == 1
-        assert "commentary:" in usage.line()
+        assert "commentary:" in usage.line("commentary")
         spans, tally = modelmeter.gathered(str(meter))
         assert tally.requests == 1 and tally.tokens == 35 and tally.read == 600
         assert len(spans.all()) == 1
@@ -191,7 +191,7 @@ class TestJudge:
             '"reason": "Narrator describes visual action between lines."}',
             name="second",
         )
-        usage = aicommentary.Usage()
+        usage = modelmeter.Usage()
         opinion = aicommentary.judge(
             MAIN_SAMPLE, SUSPECT_SAMPLE, models=[broken, backup], usage=usage)
         assert opinion is not None
@@ -202,7 +202,7 @@ class TestJudge:
 
     def test_unparseable_answer_returns_none_and_still_counts_usage(self, capsys):
         model = _Model("I cannot decide.")
-        usage = aicommentary.Usage()
+        usage = modelmeter.Usage()
         assert aicommentary.judge(
             MAIN_SAMPLE, SUSPECT_SAMPLE, models=[model], usage=usage) is None
         assert usage.requests == 1
@@ -234,7 +234,7 @@ class TestIngestMoviesWiring:
         state = SimpleNamespace(
             whisper={"modelMulti": "x"},
             unsure_commentaries=[],
-            commentary_judge_usage=aicommentary.Usage(),
+            commentary_judge_usage=modelmeter.Usage(),
         )
         run_module._detect_commentaries(state, "/library")
         return state, edits, judged
@@ -305,7 +305,7 @@ class TestIngestMoviesWiring:
         assert "model thinks" not in state.unsure_commentaries[0]
 
     def test_report_commentary_judge_usage_prints_for_multiple_tracks(self, capsys):
-        usage = aicommentary.Usage()
+        usage = modelmeter.Usage()
         usage.tally.add(1.0, 25, 300)
         usage.spans.add(0.0, 1.0)
         run_module._report_commentary_judge_usage(usage)

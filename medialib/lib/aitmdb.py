@@ -30,6 +30,7 @@ from typing import NamedTuple
 
 from medialib.lib import (
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     plexnames,
@@ -392,16 +393,6 @@ def evaluate(
     return verdict._replace(accepted=True, hold_reason="")
 
 
-def _ask_one(llm: llmclient.Llm, request: str,
-             spans: modelmeter.Spans, tally: modelmeter.Tally) -> str:
-    searcher = llm.searching(PURPOSE)
-    if searcher is not None:
-        with spans.timing():
-            return searcher.ask(SYSTEM, request, tally)
-    with llm.serving(_detail) as bound, spans.timing():
-        return bound.ask(SYSTEM, request, tally)
-
-
 def identify_film(
     folder_path: str,
     base: str,
@@ -447,26 +438,19 @@ def identify_film(
                      seconds=actual_seconds, written_year=actual_written,
                      year=year)
 
-    spans = modelmeter.Spans()
-    tally = modelmeter.Tally()
-    answer: str | None = None
-    try:
-        for llm in ladder:
-            try:
-                answer = _ask_one(llm, request, spans, tally)
-                break
-            except llmclient.LlmError as error:
-                log("  No film identification from %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter is not None:
-            meter[0].merge(spans)
-            meter[1].merge(tally)
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("  No film identification from %s: %s" % (name, error))
 
-    if answer is None:
+    into = modelmeter.Usage()
+    with llmladder.metered(PURPOSE, log, meter_file, into,
+                           indent="    ") as used:
+        given = llmladder.ask(ladder, SYSTEM, request, used, PURPOSE, failed,
+                              search=llmladder.FIRST)
+    if meter is not None:
+        meter[0].merge(into.spans)
+        meter[1].merge(into.tally)
+
+    if not given:
         return Verdict()
-    verdict = parse(answer, offered)
+    verdict = parse(given.text, offered)
     return evaluate(verdict, actual_seconds, actual_written, year)

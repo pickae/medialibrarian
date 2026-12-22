@@ -38,6 +38,7 @@ from medialib.lib import (
     dvdcompare,
     filmrecord,
     llmroster,
+    modelmeter,
     phaselog,
     plexnames,
     runlog,
@@ -59,7 +60,7 @@ def _film_id_tag(movie: str) -> str:
 
 
 def _make_dvdcompare_site(script_dir: str, log_fn,
-                          usage: aicommentarynames.Usage | None,
+                          usage: modelmeter.Usage | None,
                           film_tags: dict[tuple[str, str], str]) -> dvdcompare.Site:
     """A dvdcompare.net site whose ambiguous disc-page picks fall back to the
     commentary-names model when it is enabled and configured."""
@@ -84,7 +85,7 @@ def _commentary_names(roots: list, names: list, write: bool, lookup,
                       fragments_file: str, script_dir: str,
                       queued: bool = False, *,
                       site: dvdcompare.Site | None = None,
-                      usage: aicommentarynames.Usage | None = None,
+                      usage: modelmeter.Usage | None = None,
                       film_tags: dict[tuple[str, str], str] | None = None,
                       whisper: Mapping | None = None,
                       whisper_provider=None) -> int:
@@ -127,7 +128,7 @@ def _commentary_names_in(root: str, name: str, write: bool, lookup,
                          queued: bool = False,
                          proposal_reasons: list | None = None, *,
                          site: dvdcompare.Site | None = None,
-                         usage: aicommentarynames.Usage | None = None,
+                         usage: modelmeter.Usage | None = None,
                          film_tags: dict[tuple[str, str], str] | None = None,
                          whisper: Mapping | None = None,
                          whisper_provider=None, films=None,
@@ -349,7 +350,7 @@ def _plan_commentary_names(movie: str, base: str, lookup,
                            fragments_file: str,
                            context_out: list[str] | None = None, *,
                            site: dvdcompare.Site | None = None,
-                           usage: aicommentarynames.Usage | None = None,
+                           usage: modelmeter.Usage | None = None,
                            film_tags: dict[tuple[str, str], str] | None = None,
                            fallback=None,
                            intro_namer=None,
@@ -492,7 +493,7 @@ def _plan_commentary_names_from_intro(
         movie_stem: str, fragments_file: str, *,
         title: str, year: str, fallback_reason: str,
         prior_notes: tuple[str, ...] = (),
-        usage: aicommentarynames.Usage | None = None,
+        usage: modelmeter.Usage | None = None,
         intro_namer=None, transcribe_opening=None, extract_subtitle=None,
         whisper: Mapping | None = None, whisper_provider=None,
         defer: bool = False) -> tuple:
@@ -846,8 +847,8 @@ def _write_commentary_names_list(listing: str, root: str, named: list,
            len(refused), listing))
 
 
-def _report_commentary_names_usage(usage: aicommentarynames.Usage) -> None:
+def _report_commentary_names_usage(usage: modelmeter.Usage) -> None:
     """The commentary-naming model's account over the run."""
     if usage.requests:
         log("Model time over the run (commentary names):\n    %s"
-            % usage.line())
+            % usage.line(aicommentarynames.PURPOSE))

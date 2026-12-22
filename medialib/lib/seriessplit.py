@@ -29,7 +29,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
-from medialib.lib import formatting, llmclient, llmroster, modelmeter, scenecuts
+from medialib.lib import formatting, llmclient, llmladder, llmroster, scenecuts
 
 __all__ = ["Candidate", "Plan", "expected_seams", "candidates_near",
            "silences", "agree", "plan_split", "ask_model", "cut",
@@ -44,6 +44,9 @@ CHAPTER_SECONDS = 240.0
 # The silence the seam is looked for in: quieter than this, for this long.
 SILENCE_NOISE = "-45dB"
 SILENCE_SECONDS = "0.4"
+
+# What the requests are accounted for as.
+PURPOSE = "seam"
 
 SYSTEM = """You decide where one television episode ends and the next \
 begins in a video file that holds several episodes back to back.
@@ -233,21 +236,15 @@ def ask_model(expected: float, found: Sequence[Candidate],
             log("  No model to confirm the seam: " + why)
             return None
     request = prompt(expected, found, said)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            try:
-                with llm.serving(log) as bound, spans.timing():
-                    answer = bound.ask(SYSTEM, request, tally)
-            except llmclient.LlmError as error:
-                log("  No answer about the seam from %s: %s" % (llm.name, error))
-                continue
-            pick = parse_pick(answer, len(found))
-            return found[pick] if pick is not None else None
-    finally:
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
-    return None
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("  No answer about the seam from %s: %s" % (name, error))
+
+    with llmladder.metered(PURPOSE, log, meter_file, indent="  ") as used:
+        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+    if not given:
+        return None
+    pick = parse_pick(given.text, len(found))
+    return found[pick] if pick is not None else None
 
 
 def cut(path: str, cuts: Sequence[float], out_pattern: str) -> tuple[int, str]:

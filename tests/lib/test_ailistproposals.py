@@ -33,7 +33,7 @@ class _Model:
 
     def __init__(self, answer: str | Exception, name: str = "local-reasoner"):
         self.answer = answer
-        self.name = name
+        self.name = self.model = name
         self.asked: list[tuple[str, str]] = []
 
     @contextlib.contextmanager

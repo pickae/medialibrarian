@@ -81,6 +81,8 @@ class _Vision:
 class _Searcher:
     """A searching stand-in answering ``answer``, or unable to search."""
 
+    model = ""
+
     def __init__(self, answer, can_search=True):
         self.answer = answer
         self.can_search = can_search
@@ -90,6 +92,10 @@ class _Searcher:
     def searching(self, purpose=""):
         self.purpose = purpose
         return self if self.can_search else None
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system, prompt, tally=None, images=()):
         self.asked.append((system, prompt))

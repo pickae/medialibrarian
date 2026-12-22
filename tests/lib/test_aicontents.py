@@ -8,6 +8,8 @@ are taken only when there is one for every chapter; and what it was asked is
 counted.
 """
 
+import contextlib
+
 import pytest
 
 from medialib.lib import aicontents, llmclient, modelmeter, onlinecover
@@ -17,6 +19,8 @@ pytestmark = pytest.mark.pure
 
 class _Model:
     """A model that can search, answering ``answer`` - or raising it."""
+
+    model = ""
 
     def __init__(self, answer, can_search=True):
         self.answer = answer
@@ -28,6 +32,10 @@ class _Model:
     def searching(self, purpose=""):
         self.purpose = purpose
         return self if self.can_search else None
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system, prompt, tally=None, images=()):
         self.asked.append((system, prompt))

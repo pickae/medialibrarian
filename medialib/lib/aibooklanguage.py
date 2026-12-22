@@ -26,8 +26,8 @@ from collections.abc import Sequence
 from medialib.lib import (
     languages,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     runlog,
     settings,
 )
@@ -272,25 +272,13 @@ def detect_language(
 
     request = prompt(excerpt, title=title, metadata_language=metadata_language,
                      text_language=text_language)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used_model = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
-                    used_model = bound.model or llm.name
-                break
-            except llmclient.LlmError as error:
-                _log("    Book language not checked by %s (%s): %s"
-                     % (llm.name, label, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    Book language not checked by %s (%s): %s"
+             % (name, label, error))
+
+    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
+        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+    answer, used_model = given.text, given.served_by
 
     if not answer:
         _log("    Book language fallback (%s): keeping %s (%s)"

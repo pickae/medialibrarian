@@ -36,7 +36,7 @@ class _Model:
     def __init__(self, answers, *, can_search: bool = True, name: str = "stand-in"):
         self._answers = list(answers) if isinstance(answers, list) else [answers]
         self.can_search = can_search
-        self.name = name
+        self.name = self.model = name
         self.asked: list[tuple[str, str]] = []
         self.purpose = ""
         self.used_search = False

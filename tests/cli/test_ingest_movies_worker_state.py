@@ -13,20 +13,20 @@ import pickle
 import pytest
 
 from medialib.cli import ingest_movies_run as run_module
-from medialib.lib import aicommentary, aicommentarynames, llmclient, subtitleocr
+from medialib.lib import llmclient, modelmeter
 
 pytestmark = pytest.mark.pure
 
 
 def test_the_whisper_lane_s_work_pickles_with_the_run_s_model_usages():
-    ocr = subtitleocr.Usage()
+    ocr = modelmeter.Usage()
     ocr.tally.add(2.0, 40, read=100)
     ocr.spans.add(0.0, 2.0)
     state = run_module.Run(
         script_dir="", ram_root="", skips=None, fragments_file="",
         whisper={"jobs": 1}, ocr_usage=ocr,
-        commentary_judge_usage=aicommentary.Usage(),
-        commentary_names_usage=aicommentarynames.Usage(),
+        commentary_judge_usage=modelmeter.Usage(),
+        commentary_names_usage=modelmeter.Usage(),
         extras_llm=llmclient.Llm(api="openai", url="http://127.0.0.1:1",
                                  model="m", jobs=2))
     work = functools.partial(run_module._transcribe_one, state, lane="whisper")

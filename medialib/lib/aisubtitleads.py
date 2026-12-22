@@ -32,7 +32,15 @@ import tempfile
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import languages, llmbatch, llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import (
+    languages,
+    llmbatch,
+    llmclient,
+    llmladder,
+    llmroster,
+    runlog,
+    settings,
+)
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -548,30 +556,17 @@ def _sample(srt: str) -> _Sample | None:
 
 
 def _ask(models: Sequence[llmclient.Llm], system: str, request: str,
-         log: Callable[[str], None], meter_file: str) -> tuple[str, str]:
-    """The first answer a model in ``models`` gives, and which model gave it;
-    ("", "") when all fail. Each failure is said through ``log``, and the
+         log: Callable[[str], None], meter_file: str) -> llmladder.Answer:
+    """The first answer a model in ``models`` gives. Each failure is said through ``log``, and the
     requests are counted and recorded."""
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used_model = ""
-    target_meter = meter_file or _meter_file
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(system, request, tally)
-                    used_model = bound.model or llm.name
-                break
-            except llmclient.LlmError as error:
-                log("subtitle advert model (%s) failed: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if target_meter:
-            modelmeter.record(target_meter, spans, tally)
-    return answer, used_model
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("subtitle advert model (%s) failed: %s" % (name, error))
+
+    with llmladder.metered(
+            PURPOSE, _detail, meter_file or _meter_file,
+            indent="    ") as used:
+        given = llmladder.ask(models, system, request, used, PURPOSE, failed)
+    return given
 
 
 def _settle(srt: str, sample: _Sample, outcome: tuple[list[int], str, str],
@@ -617,7 +612,8 @@ def _clean_sampled(job: Job, sample: _Sample, models: Sequence[llmclient.Llm],
                    meter_file: str) -> Result:
     """:func:`clean_file` for a subtitle already read and sampled."""
     request = prompt(sample.head, sample.tail, job.language_code, sample.total)
-    answer, used_model = _ask(models, SYSTEM, request, job.log, meter_file)
+    given = _ask(models, SYSTEM, request, job.log, meter_file)
+    answer, used_model = given.text, given.served_by
     if not answer:
         return Result(0, False)
     return _settle(job.srt, sample,
@@ -660,8 +656,10 @@ def clean_files(jobs: Sequence[Job], *,
             request = batch_prompt([
                 (sample.head, sample.tail, jobs[index].language_code,
                  sample.total) for index, sample in batch])
-            answer, used_model = _ask(models, BATCH_SYSTEM, request, _detail,
-                                      meter_file)
+            given = _ask(models, BATCH_SYSTEM, request, _detail, meter_file)
+            if given.not_now:
+                return
+            answer, used_model = given.text, given.served_by
             outcomes = parse_batch_ads(
                 answer, [(sample.allowed, sample.total)
                          for _index, sample in batch]) if answer else None

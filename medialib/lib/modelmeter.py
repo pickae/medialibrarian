@@ -121,6 +121,34 @@ class Spans:
         return joined(self.all())
 
 
+class Usage:
+    """What a model was asked, by one step or over a run: the requests it
+    answered and the tokens their replies report, and the stretches of time it
+    was at work. Safe to count into from many threads."""
+
+    def __init__(self) -> None:
+        self.tally = Tally()
+        self.spans = Spans()
+
+    @property
+    def requests(self) -> int:
+        return self.tally.requests
+
+    @property
+    def seconds(self) -> float:
+        """The wall-clock the model was at work, each moment once."""
+        return self.spans.seconds
+
+    def merge(self, other: Usage) -> None:
+        self.tally.merge(other.tally)
+        self.spans.merge(other.spans)
+
+    def line(self, name: str) -> str:
+        """:func:`rate_line` of it; "" when the model was never asked."""
+        return rate_line(name, self.seconds, self.tally) if self.requests \
+            else ""
+
+
 def joined(spans) -> float:
     """The time the (start, end) stretches cover, each moment once."""
     total, end = 0.0, None

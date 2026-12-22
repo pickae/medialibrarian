@@ -34,6 +34,9 @@ class _FakeBound:
     def sees_images(self) -> bool:
         return self._sees
 
+    def lanes(self) -> int:
+        return 1
+
     def ask_pictures(self, system, group_prompt, alone_prompt, images, tally,
                      *, objects=False):
         self.calls.append({

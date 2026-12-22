@@ -48,6 +48,7 @@ from medialib.lib import (
     languages,
     librarymatch,
     mediaserver,
+    modelmeter,
     phaselog,
     plexcompare,
     plexnames,
@@ -60,7 +61,6 @@ from medialib.lib import (
     seriessplit,
     statusline,
     subtitlefiles,
-    subtitleocr,
     titlematch,
     tmdbclient,
     tmdbidentify,
@@ -805,7 +805,7 @@ def _names_only(roots: list, names: list, write: bool,
     if not aicommentarynames.available():
         say("No model is set up to read who introduces themselves (run with "
             "-A, docs/models.md): every episode's commentaries stay numbered")
-    usage = aicommentarynames.Usage()
+    usage = modelmeter.Usage()
     scratch_dirs: list[str] = []
     whisper = ingest_only.lazy_whisper_provider(
         "ingestSeries", scratch_dirs, log=log)
@@ -1418,11 +1418,10 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     skips = safety.RunSkipLog()
     safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
     safety.trap_run_abort()
-    ocr_usage = subtitleocr.Usage()
+    ocr_usage = modelmeter.Usage()
     ads_meter = os.path.join(ram_root, "subtitleAds.meter")
-    from medialib.lib import aicommentary
-    judge_usage = aicommentary.Usage()
-    names_usage = aicommentarynames.Usage()
+    judge_usage = modelmeter.Usage()
+    names_usage = modelmeter.Usage()
     unsure: list = []
     orphans: list = []
 

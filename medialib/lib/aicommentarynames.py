@@ -49,6 +49,7 @@ from medialib.lib import (
     dvdcompare,
     llmbatch,
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     runlog,
@@ -66,7 +67,6 @@ __all__ = [
     "INTRO_SYSTEM",
     "INTROS_SYSTEM",
     "Intro",
-    "Usage",
     "enabled",
     "available",
     "tracks_prompt",
@@ -201,37 +201,6 @@ _log = runlog.log
 _detail = runlog.detail
 
 
-class Usage:
-    """What the commentary-naming model was asked, over one film or a whole
-    run: the requests it answered and the tokens their replies report
-    (:class:`modelmeter.Tally`), and the stretches of time it was at work
-    (:class:`modelmeter.Spans`). Safe to count into from many threads."""
-
-    def __init__(self) -> None:
-        self.tally = modelmeter.Tally()
-        self.spans = modelmeter.Spans()
-
-    @property
-    def requests(self) -> int:
-        return self.tally.requests
-
-    @property
-    def seconds(self) -> float:
-        """The wall-clock the model was at work, each moment once."""
-        return self.spans.seconds
-
-    def merge(self, other: Usage) -> None:
-        self.tally.merge(other.tally)
-        self.spans.merge(other.spans)
-
-    def line(self) -> str:
-        """The usage said the way generate-chapters says a pass
-        (:func:`modelmeter.rate_line`); "" when the model was never asked."""
-        if not self.requests:
-            return ""
-        return modelmeter.rate_line(PURPOSE, self.seconds, self.tally)
-
-
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
     return settings.switched_on(SWITCH_VARIABLE)
@@ -253,48 +222,29 @@ def available(models: Sequence[llmclient.Llm] | None = None) -> bool:
 
 
 def _ask(models: Sequence[llmclient.Llm] | None, system: str, request: str,
-         *, usage: Usage | None = None, meter_file: str = "",
-         log: Callable[[str], None] = _log) -> tuple[str, str]:
+         *, usage: modelmeter.Usage | None = None, meter_file: str = "",
+         log: Callable[[str], None] = _log) -> llmladder.Answer:
     """Ask the first usable model on the ladder, using web search when the
-    model supports it and direct serving otherwise. Returns
-    ``(answer_text, model_name)``."""
+    model supports it and direct serving otherwise."""
     if not enabled():
         _detail("  No model asked for commentary naming: the %s setting is off"
                 % SWITCH_VARIABLE)
-        return "", ""
+        return llmladder.Answer()
     if models is None:
         models, why = llmroster.optional(llmroster.COMMENTARY_NAMES)
         if not models:
             _detail("  No model asked for commentary naming: %s" % why)
-            return "", ""
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    answered_by = ""
-    try:
-        for llm in models:
-            try:
-                searcher = llm.searching(PURPOSE)
-                if searcher is not None:
-                    with spans.timing():
-                        answer = searcher.ask(system, request, tally)
-                    answered_by = llm.name
-                    break
-                with llm.serving(_detail) as bound, spans.timing():
-                    answer = bound.ask(system, request, tally)
-                answered_by = llm.name
-                break
-            except llmclient.LlmError as error:
-                log("  No commentary naming answer from %s: %s"
-                    % (llm.name, error))
-    finally:
-        if tally.requests:
-            log("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-            if usage is not None:
-                usage.tally.merge(tally)
-                usage.spans.merge(spans)
-            if meter_file:
-                modelmeter.record(meter_file, spans, tally)
-    return answer, answered_by
+            return llmladder.Answer()
+
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("  No commentary naming answer from %s: %s"
+            % (name, error))
+
+    with llmladder.metered(
+            PURPOSE, log, meter_file, into=usage, indent="  ") as used:
+        given = llmladder.ask(models, system, request, used, PURPOSE,
+                              failed, search=llmladder.FIRST)
+    return given
 
 
 # --- matching commentary tracks to candidate listings -------------------------
@@ -395,7 +345,7 @@ def match_tracks(
         candidate_lists: Sequence[tuple[tuple[str, ...], Sequence[str]]],
         transcripts: Sequence[str], title: str = "", *, year: str = "",
         disc_kind: str = "", models: Sequence[llmclient.Llm] | None = None,
-        usage: Usage | None = None, meter_file: str = "",
+        usage: modelmeter.Usage | None = None, meter_file: str = "",
         log: Callable[[str], None] = _log,
         ) -> tuple[int | None, tuple[int, ...] | None, str]:
     """Ask a model which candidate listing and track permutation match the
@@ -413,8 +363,9 @@ def match_tracks(
         return None, None, ""
     request = tracks_prompt(tracks, candidate_lists, openings, title,
                             year=year, disc_kind=disc_kind)
-    answer, answered_by = _ask(models, TRACKS_SYSTEM, request,
-                               usage=usage, meter_file=meter_file, log=log)
+    given = _ask(models, TRACKS_SYSTEM, request,
+                 usage=usage, meter_file=meter_file, log=log)
+    answer, answered_by = given.text, given.model
     if not answer:
         return None, None, ""
     listing_idx, order, why, unsure = parse_tracks_answer(
@@ -502,7 +453,7 @@ def pick_page(
         kind: str, *, tmdb_id: str = "", imdb_id: str = "",
         aliases: Sequence[str] = (),
         models: Sequence[llmclient.Llm] | None = None,
-        usage: Usage | None = None, meter_file: str = "",
+        usage: modelmeter.Usage | None = None, meter_file: str = "",
         log: Callable[[str], None] = _log) -> tuple[str, str]:
     """Ask a model which of the ``fitting`` dvdcompare.net pages is this film.
 
@@ -514,8 +465,9 @@ def pick_page(
         return (fitting[0].fid if len(fitting) == 1 else ""), ""
     request = page_prompt(fitting, title, year, kind, tmdb_id=tmdb_id,
                           imdb_id=imdb_id, aliases=aliases)
-    answer, answered_by = _ask(models, PAGE_SYSTEM, request,
-                               usage=usage, meter_file=meter_file, log=log)
+    given = _ask(models, PAGE_SYSTEM, request,
+                 usage=usage, meter_file=meter_file, log=log)
+    answer, answered_by = given.text, given.model
     if not answer:
         return "", ""
     fid, why, unsure = parse_page_answer(answer, [entry.fid for entry in fitting])
@@ -600,7 +552,7 @@ def _intro_verdict(verdict: dict) -> tuple[str, str, bool]:
 def name_from_intro(
         text: str, *, title: str = "", year: str = "", track_name: str = "",
         models: Sequence[llmclient.Llm] | None = None,
-        usage: Usage | None = None, meter_file: str = "",
+        usage: modelmeter.Usage | None = None, meter_file: str = "",
         log: Callable[[str], None] = _log) -> tuple[str, str]:
     """Ask a model to name one generically named commentary track from speaker
     introductions in its first 5 minutes of subtitles or speech transcript.
@@ -615,8 +567,9 @@ def name_from_intro(
         return "", ""
     request = intro_prompt(opening, title=title, year=year,
                            track_name=track_name)
-    answer, answered_by = _ask(models, INTRO_SYSTEM, request,
-                               usage=usage, meter_file=meter_file, log=log)
+    given = _ask(models, INTRO_SYSTEM, request,
+                 usage=usage, meter_file=meter_file, log=log)
+    answer, answered_by = given.text, given.model
     if not answer:
         return "", ""
     return _intro_result(parse_intro_answer(answer), answered_by)
@@ -710,7 +663,7 @@ def parse_intros_answer(answer: str, count: int
 def names_from_intros(
         intros: Sequence[Intro], *, title: str = "", year: str = "",
         models: Sequence[llmclient.Llm] | None = None,
-        usage: Usage | None = None, meter_file: str = "",
+        usage: modelmeter.Usage | None = None, meter_file: str = "",
         log: Callable[[str], None] = _log) -> list[tuple[str, str]]:
     """Ask a model to name several generically named commentary tracks of
     one film or show (``title`` and ``year``) from their speakers'
@@ -763,9 +716,11 @@ def names_from_intros(
         request = intros_prompt([intros[index] for index in batch],
                                 [openings[index] for index in batch],
                                 title=title, year=year)
-        answer, answered_by = _ask(models, INTROS_SYSTEM, request,
-                                   usage=usage, meter_file=meter_file,
-                                   log=log)
+        given = _ask(models, INTROS_SYSTEM, request, usage=usage,
+                     meter_file=meter_file, log=log)
+        if given.not_now:
+            return
+        answer, answered_by = given.text, given.model
         by_number = parse_intros_answer(answer, len(batch)) if answer else None
         if by_number is None:
             if answer:

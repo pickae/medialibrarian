@@ -4,6 +4,7 @@ classical release needs, the source folder behind convert-and-concat's
 intermediate tree, and the album tags a joined music file is given.
 """
 
+import contextlib
 import json
 import struct
 
@@ -297,6 +298,10 @@ class _Searcher:
 
     def searching(self, purpose=""):
         return self
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system, prompt, tally=None, images=()):
         self.asked.append((system, prompt))

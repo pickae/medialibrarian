@@ -39,8 +39,8 @@ from medialib.lib import (
     formatting,
     languages,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     runlog,
     settings,
 )
@@ -308,24 +308,12 @@ def choose(candidates: Sequence[chapterdb.ChapterSet],
         return best
 
     request = prompt(film_title, candidates, wanted)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    answered_by = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
-                    answered_by = bound.model or llm.name
-                break
-            except llmclient.LlmError as error:
-                log("  Chapter choice not asked of %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            log("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("  Chapter choice not asked of %s: %s" % (name, error))
+
+    with llmladder.metered(PURPOSE, log, meter_file, indent="  ") as used:
+        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+    answer, answered_by = given.text, given.served_by
 
     if not answer:
         log("  No chapter choice from the model; keeping set %s" % best.set_id)

@@ -33,8 +33,8 @@ from medialib.lib import (
     enums,
     imdbdata,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     runlog,
     settings,
 )
@@ -627,24 +627,14 @@ def propose(
 
     live = current_lists() if lists is None else lists
     request = prompt(reasons, live)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used_model = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound, spans.timing():
-                    answer = bound.ask(SYSTEM, request, tally)
-                used_model = llm.name
-                break
-            except llmclient.LlmError as error:
-                log("No curated-list proposals from %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            log("Curated-list proposals model: "
-                + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("No curated-list proposals from %s: %s" % (name, error))
+
+    with llmladder.metered(
+            PURPOSE, log, meter_file,
+            indent="Curated-list proposals model: ") as used:
+        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+    answer, used_model = given.text, given.model
 
     if not answer:
         return ""

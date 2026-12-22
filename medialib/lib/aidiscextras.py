@@ -23,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import formatting, llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import formatting, llmclient, llmladder, llmroster, runlog, settings
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "Asked", "enabled", "prompt",
            "parse_answer", "name_titles"]
@@ -177,27 +177,14 @@ def name_titles(film: str, year: str, kind: str, disc_names: Sequence[str],
                           % why)
             return {}
     request = prompt(film, year, kind, disc_names, titles, listing, subject)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(SYSTEM, request, tally)
-                used = llm.name
-                break
-            except llmclient.LlmError as error:
-                log("  No names for the disc's titles from %s: %s"
-                    % (llm.name, error))
-    finally:
-        if tally.requests:
-            log("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("  No names for the disc's titles from %s: %s"
+            % (name, error))
+
+    with llmladder.metered(PURPOSE, log, meter_file, indent="  ") as usage:
+        given = llmladder.ask(searchers, SYSTEM, request, usage, PURPOSE,
+                              failed, search=llmladder.ONLY)
+    answer, used = given.text, given.model
     if not answer:
         return {}
     if on_answer is not None:

@@ -1,6 +1,7 @@
 """Tests for medialib.lib.aieditions - asking a language model for suggestions
 on ambiguous film folders and differing cuts (>60 s apart)."""
 
+import contextlib
 import json
 
 import pytest
@@ -23,6 +24,8 @@ pytestmark = pytest.mark.pure
 class _Model:
     """Stand-in searcher that records prompts and returns canned JSON."""
 
+    model = ""
+
     def __init__(self, answer, can_search=True, name="stand-in"):
         self.answer = answer
         self.can_search = can_search
@@ -33,6 +36,10 @@ class _Model:
     def searching(self, purpose=""):
         self.purpose = purpose
         return self if self.can_search else None
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system, prompt, tally=None, images=()):
         self.asked.append((system, prompt))

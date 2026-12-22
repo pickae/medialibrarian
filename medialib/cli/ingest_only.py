@@ -304,7 +304,7 @@ def ocr_only(program: str, script_dir: str, roots: list,
     safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
     safety.trap_run_abort()
     from medialib.cli import ingest_movies_run as movierun
-    usage = subtitleocr.Usage()
+    usage = modelmeter.Usage()
     state = movierun.Run(script_dir=script_dir, ram_root=ram_root,
                          subtitle_languages=wanted, ocr_usage=usage)
     try:

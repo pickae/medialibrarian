@@ -29,7 +29,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import llmclient, llmroster, modelmeter, runlog, safety
+from medialib.lib import llmclient, llmladder, llmroster, modelmeter, runlog, safety
 
 __all__ = [
     "AUTO_PROFILE",
@@ -262,8 +262,10 @@ def classify(source: str, relative: str, duration: float, work_dir: str, *,
             return pick
 
     frames_dir = os.path.join(work_dir, "profile_frames")
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("Video profile: %s failed for %s: %s" % (name, relative, error))
+
+    into = modelmeter.Usage()
     try:
         frames = extract_frames(
             source, duration, frames_dir, samples=samples,
@@ -275,31 +277,16 @@ def classify(source: str, relative: str, duration: float, work_dir: str, *,
             _report_pick(pick, relative, log)
             return pick
 
-        user_prompt = prompt(len(frames))
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    if not bound.sees_images():
-                        _detail("Video profile: %s does not see pictures"
-                                % (bound.model or llm.name))
-                        continue
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, user_prompt, tally,
-                                           images=frames)
-                    break
-            except llmclient.LlmError as error:
-                log("Video profile: %s failed for %s: %s"
-                    % (llm.name, relative, error))
+        with llmladder.metered(PURPOSE, log, meter_file, into,
+                               indent="    ") as used:
+            answer = llmladder.ask(models, SYSTEM, prompt(len(frames)), used,
+                                   PURPOSE, failed, images=frames).text
     finally:
         shutil.rmtree(frames_dir, ignore_errors=True)
-        if tally.requests:
-            log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-            if run_spans is not None:
-                run_spans.merge(spans)
-            if run_tally is not None:
-                run_tally.merge(tally)
-            if meter_file:
-                modelmeter.record(meter_file, spans, tally)
+        if run_spans is not None:
+            run_spans.merge(into.spans)
+        if run_tally is not None:
+            run_tally.merge(into.tally)
 
     if not answer:
         pick = Pick(DEFAULT_PROFILE, "", "no vision model answered", fallback=True)

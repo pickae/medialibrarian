@@ -3,6 +3,7 @@ medialib.lib.aidiscextras."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -14,6 +15,8 @@ pytestmark = pytest.mark.pure
 
 
 class _Model:
+    model = ""
+
     def __init__(self, answer, can_search: bool = True) -> None:
         self.answer = answer
         self.can_search = can_search
@@ -24,6 +27,10 @@ class _Model:
     def searching(self, purpose: str = ""):
         self.purpose = purpose
         return self if self.can_search else None
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system: str, prompt: str, tally=None, images=()):
         self.asked.append((system, prompt))

@@ -38,8 +38,8 @@ from medialib.lib import (
     dvdcompare,
     llmbatch,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     runlog,
     settings,
 )
@@ -283,25 +283,16 @@ def _resolved(models: Sequence[llmclient.Llm] | None,
 
 
 def _ask(models: Sequence[llmclient.Llm], system: str, request: str,
-         about: str, meter_file: str) -> tuple[str, str]:
-    """The first answer down the ``models`` ladder and the model that gave
-    it, or ("", "") when every one failed; the request metered and logged."""
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound, spans.timing():
-                    answer = bound.ask(system, request, tally)
-                return answer, llm.name
-            except llmclient.LlmError as error:
-                _log("  No bonus category from %s for %s: %s"
-                     % (llm.name, about, error))
-    finally:
-        if tally.requests:
-            _detail("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
-    return "", ""
+         about: str, meter_file: str) -> llmladder.Answer:
+    """The first answer down the ``models`` ladder; the request metered and
+    logged."""
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("  No bonus category from %s for %s: %s"
+             % (name, about, error))
+
+    with llmladder.metered(PURPOSE, _detail, meter_file, indent="  ") as used:
+        given = llmladder.ask(models, system, request, used, PURPOSE, failed)
+    return given
 
 
 def _logged(answered_by: str, extra_name: str, category: str, why: str) -> str:
@@ -344,7 +335,8 @@ def classify(extra_name: str, *, film_title: str = "", film_year: str = "",
         return ""
     extras = _disc_extras(disc_extras, dvdcompare_dir, film_title, film_year)
     request = prompt(extra_name, film_title, film_year, extras, categories)
-    answer, answered_by = _ask(models, SYSTEM, request, extra_name, meter_file)
+    given = _ask(models, SYSTEM, request, extra_name, meter_file)
+    answer, answered_by = given.text, given.model
     if not answer:
         return ""
     category, why = parse_verdict(answer, categories)
@@ -393,8 +385,10 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
         about = "%d extras" % len(batch)
         _detail("  Asking a model for the bonus category of %s at once" % about)
         request = batch_prompt(batch, film_title, film_year, extras, categories)
-        answer, answered_by = _ask(models, BATCH_SYSTEM, request, about,
-                                   meter_file)
+        given = _ask(models, BATCH_SYSTEM, request, about, meter_file)
+        if given.not_now:
+            return
+        answer, answered_by = given.text, given.model
         verdicts = parse_batch(answer, len(batch), categories) if answer else None
         if verdicts is None:
             if answer:
