@@ -197,6 +197,10 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
   of a comic, with a completely different color scheme or art style from the
   rest of the book). It is instructed to look extra closely at pages towards
   the end of a book or chapter.
+- The book's own covers are kept: a gallery of variant covers, the original
+  covers of the issues it collects, and its own back cover with its blurb and
+  barcode. A back cover given over to other volumes is an ad. A page of
+  comic panels is kept too when a banner in its margin names another book.
 - Only confident `ad` verdicts (medium or high confidence) are dropped; `book`,
   `unsure`, low-confidence answers, or errors keep the page, and a book whose
   every page looks like an ad is left untouched. Existing chapters are kept
@@ -267,6 +271,11 @@ in two steps:
    was given: a start can be wrongly kept or dropped, but never put on a page
    nobody looked at. A local model's lookup takes minutes, so it is given
    three times `llmItemSeconds` (15 minutes by default).
+
+The pages before the first chapter - a cover, a foreword - are part of it when
+they are fewer than 4. Four or more get an entry of their own at page 1,
+named with the title read off the first page, or `Opening pages`, so the
+chapter's title stays where the chapter starts.
 
 Without a model that can search, or without a usable answer, the read step's
 own sure starts are written. When the book holds several books, only those

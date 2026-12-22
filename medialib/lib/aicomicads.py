@@ -74,6 +74,21 @@ _PREPARE_THREADS = 4
 
 _VERDICT_SHAPE = aiads.VERDICT_SHAPE
 
+# The pages of a book that look most like a promotion of other books and are
+# its own. Told to every check of a comic's pages for ads.
+OWN_PAGES = (
+    "this book's own covers, however many share a page: a cover gallery, "
+    "variant or alternative covers (often captioned with an issue number and "
+    "the cover artist), and the original covers of the issues or stories it "
+    "collects",
+    "this book's own back cover, also when it carries a blurb, press quotes, "
+    "a price, an ISBN or barcode, the publisher's logo, or small covers of "
+    "the stories collected in this book - only a back cover given over to "
+    "OTHER volumes or titles is an ad",
+    "a page of comic panels, also with a line or banner in its margin naming "
+    "another book or the next issue: judge the page by its panels",
+)
+
 SYSTEM = aiads.system_prompt(
     role=(
         "You inspect pages from a comic book, shown in reading order, and "
@@ -82,9 +97,8 @@ SYSTEM = aiads.system_prompt(
         '("book").'
     ),
     keep_items=(
-        "this book's own front cover, and a plain back cover showing only "
-        "this book's own artwork or blurb (NOT a series-overview grid of "
-        "other volumes' cover thumbnails)",
+        "this book's own front cover",
+        *OWN_PAGES,
         "story panels, artwork, splash pages, chapter or part openers, title "
         "and half-title pages, table of contents, credits/copyright/colophon "
         "pages for this book, letters pages, and sketches or pin-ups that "

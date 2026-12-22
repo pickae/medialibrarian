@@ -101,6 +101,13 @@ class TestWrite:
         assert [page.get("Image") for page in root.iter("Page")] == \
             ["0", "4", "7"]
 
+    def test_pages_before_a_late_first_chapter_are_their_own(self):
+        late = [ComicChapter(4, "A"), ComicChapter(9, "B")]
+        assert comicchapters.cover_first_page(late) == [
+            ComicChapter(0, comicchapters.OPENING_TITLE), *late]
+        assert comicchapters.cover_first_page([ComicChapter(3, "A"), late[1]]) == [
+            ComicChapter(0, "A"), late[1]]
+
     def test_the_first_chapter_starts_on_the_first_page(self, tmp_path):
         book = _book(tmp_path, 8)
         comicchapters.write_comic_chapters(

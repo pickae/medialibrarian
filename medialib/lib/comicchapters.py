@@ -43,6 +43,7 @@ from medialib.lib.pageorder import page_key
 
 __all__ = ["STYLE_VARIABLE", "STYLES", "COMIC_INFO", "SOURCE_SUFFIX",
            "METADATA_FIELDS", "ComicChapter", "styles", "comic_info_xml",
+           "SHORTEST_CHAPTER", "OPENING_TITLE", "cover_first_page",
            "folder_name", "write_comic_chapters", "read_comic_info",
            "read_unpacked", "source_record", "write_source", "take_source", "input_chapters"]
 
@@ -76,6 +77,14 @@ STYLES = ("comicinfo", "folders")
 # The file name the readers look for, at the root of the archive.
 COMIC_INFO = "ComicInfo.xml"
 
+# The fewest pages a chapter has. A start this close behind the one before is
+# the same start seen twice: a cover, then an inside title page.
+SHORTEST_CHAPTER = 4
+
+# What the pages before the first chapter are called when the book's own title
+# is not known.
+OPENING_TITLE = "Opening pages"
+
 # How long a chapter folder's title may be: past it a folder name is a
 # sentence, and some file systems a .cbz is unpacked onto cap a whole path.
 _FOLDER_TITLE_LIMIT = 60
@@ -100,6 +109,20 @@ def styles() -> tuple[str, ...]:
         return ()
     asked = {word.strip() for word in text.split(",")}
     return tuple(style for style in STYLES if style in asked)
+
+
+def cover_first_page(chapters: list[ComicChapter],
+                     title: str = "") -> list[ComicChapter]:
+    """``chapters``, in page order, with no page left before the first one.
+    A cover or so (under :data:`SHORTEST_CHAPTER` pages) joins the first
+    chapter; more than that is an entry of its own, called ``title`` or
+    :data:`OPENING_TITLE`, so the first chapter's title stays on the page the
+    chapter starts on."""
+    if not chapters or chapters[0].first_page == 0:
+        return chapters
+    if chapters[0].first_page < SHORTEST_CHAPTER:
+        return [chapters[0]._replace(first_page=0), *chapters[1:]]
+    return [ComicChapter(0, title or OPENING_TITLE), *chapters]
 
 
 def comic_info_xml(chapters: list[ComicChapter], page_count: int) -> str:
@@ -143,10 +166,7 @@ def write_comic_chapters(book_dir: str, chapters: list[ComicChapter],
                      if 0 <= chapter.first_page < len(pages)}.values())
     if len(starts) < 2:
         return False
-    # The first chapter starts on the first page, so no page is left outside
-    # every chapter.
-    if starts[0].first_page != 0:
-        starts[0] = starts[0]._replace(first_page=0)
+    starts = cover_first_page(starts)
 
     if "folders" in ways:
         width = max(2, len(str(len(starts))))

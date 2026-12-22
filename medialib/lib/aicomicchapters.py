@@ -57,6 +57,7 @@ from typing import NamedTuple
 from medialib.lib import (
     aicomicpage,
     aicontents,
+    comicchapters,
     comicpdf,
     enums,
     formatting,
@@ -98,9 +99,7 @@ CONTENTS_PURPOSE = "comic-contents"
 # a title's big lettering; small enough that a 300-page omnibus is affordable.
 LOOK_GEOMETRY = "640x640"
 
-# The fewest pages a chapter has. A start this close behind the one before is
-# the same start seen twice: a cover, then an inside title page.
-SHORTEST_CHAPTER = 4
+SHORTEST_CHAPTER = comicchapters.SHORTEST_CHAPTER
 
 # The read step is given one item's time (llmItemSeconds) for every this
 # many pages.
@@ -372,9 +371,10 @@ def contents_prompt(book_name: str, page_count: int,
 def settled_chapters(answer: str, reads: Sequence[PageRead],
                      page_count: int) -> tuple[list[ComicChapter] | None, str]:
     """The chapters the research answered with - each on a listed page, in
-    page order, with a title - else None; and why, or where from. A first
-    chapter on a later page is moved to the first: no page is left before
-    every chapter."""
+    page order, with a title - else None; and why, or where from. Pages
+    before the first of them are covered by
+    :func:`comicchapters.cover_first_page`, under the title read off the
+    book's first page."""
     found = llmclient.longest_json(answer or "")
     why = ""
     if isinstance(found, dict):
@@ -400,9 +400,7 @@ def settled_chapters(answer: str, reads: Sequence[PageRead],
     chapters = [ComicChapter(at, title) for at, title in sorted(chosen.items())]
     if len(chapters) < 2:
         return None, "it kept fewer than two chapters"
-    if chapters[0].first_page != 0:
-        chapters[0] = chapters[0]._replace(first_page=0)
-    return chapters, why
+    return comicchapters.cover_first_page(chapters, reads[0].title), why
 
 
 def ask_of_pages(

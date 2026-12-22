@@ -22,7 +22,7 @@ import pathlib
 import pytest
 
 from medialib.lib import aicomicchapters as acc
-from medialib.lib import llmclient, llmrequest, llmroster, modelmeter
+from medialib.lib import comicchapters, llmclient, llmrequest, llmroster, modelmeter
 from medialib.lib.aicomicchapters import PageRead
 from medialib.lib.comicchapters import ComicChapter
 
@@ -175,6 +175,17 @@ class TestSettled:
         assert chapters == [ComicChapter(0, "Ember Coast #1: Salt"),
                             ComicChapter(24, "Ember Coast #2: Rope")]
         assert why == "a contents page"
+
+    @pytest.mark.parametrize(("cover", "opening"), [
+        ("EC 1", "EC 1"), ("", comicchapters.OPENING_TITLE)])
+    def test_a_late_first_chapter_keeps_its_page(self, cover, opening):
+        self.reads[0] = PageRead("book", cover, True)
+        self.reads[40] = PageRead("chapter", "", True)
+        chapters, _why = acc.settled_chapters(self._answer(
+            [{"page": 25, "title": "Salt"}, {"page": 41, "title": "Rope"}]),
+            self.reads, 50)
+        assert chapters == [ComicChapter(0, opening), ComicChapter(24, "Salt"),
+                            ComicChapter(40, "Rope")]
 
     @pytest.mark.parametrize("chapters", [
         [{"page": 1, "title": "A"}, {"page": 13, "title": "not listed"}],
