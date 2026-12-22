@@ -64,9 +64,10 @@ SYSTEM = "\n\n".join((
     + "\n".join("- " + item for item in aiads.COMMON_AD_CRITERIA)
     + "\n- A page that only lists other publications by the same authors or "
     "publisher, with or without pictures.",
-    'Answer "story" for every other page: story pages that continue, a plain '
-    "back cover, tables of contents, credits and copyright pages, letters "
-    "pages, sketches, pin-ups and blank pages.",
+    'Answer "story" for every other page: story pages that continue, tables '
+    "of contents, credits and copyright pages, letters pages, sketches, "
+    "pin-ups, blank pages, and:\n"
+    + "\n".join("- " + item for item in aicomicads.OWN_PAGES),
     aiads.COMMON_POSITION_GUIDANCE,
     "Safety rule: when in doubt whether a page is an ad, or when it could "
     "plausibly belong to this book's own content, do not answer \"ad\".",
