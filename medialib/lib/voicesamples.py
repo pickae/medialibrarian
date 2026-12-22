@@ -16,7 +16,7 @@ import shutil
 import stat
 import subprocess
 
-from medialib.lib import runcontext, toolcapture
+from medialib.lib import mediaprobe, runcontext, toolcapture
 from medialib.lib.booklanguage import book_language_code
 from medialib.lib.booknarration import _media_duration
 from medialib.lib.enums import lower_extension_of, shell_lower
@@ -167,14 +167,7 @@ def _select_window(silence_text, search_start, search_length):
 
 def _probe_codec(src):
     """The file's first audio codec name, or "" when there is none."""
-    proc = _run(["ffprobe", "-v", "quiet", "-select_streams", "a:0",
-                 "-show_entries", "stream=codec_name", "-of",
-                 "default=nk=1:nw=1", src],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if proc is None:
-        return ""
-    lines = proc.stdout.decode("utf-8", "replace").split("\n")
-    return lines[0] if lines else ""
+    return mediaprobe.value(src, "stream=codec_name", "a:0")
 
 
 def prepare_voice_sample(src, scratch_dir, log=None):

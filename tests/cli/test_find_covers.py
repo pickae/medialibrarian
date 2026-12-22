@@ -19,6 +19,7 @@ from medialib.lib import (
     onlinecover,
     runlog,
     thumbnails,
+    toolcapture,
 )
 
 pytestmark = pytest.mark.fs
@@ -695,13 +696,11 @@ class TestAlbums:
         assert run.albums == {}
 
     def test_length_and_chapters_reads_ffprobe(self, monkeypatch):
-        class Done:
-            stdout = (b'{"chapters": [{}, {}, {}],'
-                      b' "format": {"duration": "4321.5"}}')
-        monkeypatch.setattr(find_covers.subprocess, "run",
-                            lambda *_a, **_k: Done())
+        said = ['{"chapters": [{}, {}, {}], "format": {"duration": "4321.5"}}',
+                "not json"]
+        monkeypatch.setattr(toolcapture, "stdout_of",
+                            lambda *_a, **_k: said.pop(0))
         assert find_covers.length_and_chapters("x.m4b") == (4321.5, 3)
-        Done.stdout = b"not json"
         assert find_covers.length_and_chapters("x.m4b") == (0.0, 0)
 
     @pytest.fixture

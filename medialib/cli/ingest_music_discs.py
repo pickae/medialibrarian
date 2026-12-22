@@ -39,7 +39,6 @@ in :mod:`medialib.lib.discimages` and :mod:`medialib.cli.ingest_discs`.
 from __future__ import annotations
 
 import array
-import json
 import os
 import re
 import shutil
@@ -53,6 +52,7 @@ from medialib.lib import (
     dvdaudio,
     enums,
     isofiles,
+    mediaprobe,
     safety,
     toolcapture,
 )
@@ -554,18 +554,10 @@ def _put(state, made: str, target: str, dated_like: str, label: str) -> bool:
 
 # --- a Blu-ray's and a DVD-Audio's audio -------------------------------------------
 
-def _probe_json(argv: list[str]) -> dict:
-    try:
-        return json.loads(toolcapture.stdout_of(argv) or "{}")
-    except ValueError:
-        return {}
-
-
 def _streams(path: str, extra: tuple[str, ...] = ()) -> list[dict]:
     """The audio streams of a file, as ffprobe describes them."""
-    return _probe_json(["ffprobe", "-v", "quiet", *extra, "-print_format",
-                        "json", "-show_streams", "-select_streams", "a",
-                        path]).get("streams", [])
+    return mediaprobe.document(path, *extra, "-show_streams",
+                               "-select_streams", "a").get("streams", [])
 
 
 def _lossless(stream: dict) -> bool:
@@ -591,13 +583,7 @@ def best_stream(streams: list[dict]) -> dict | None:
 
 
 def _duration(path: str) -> float:
-    text = toolcapture.stdout_of(["ffprobe", "-v", "quiet", "-show_entries",
-                                  "format=duration", "-of",
-                                  "default=nk=1:nw=1", path]).strip()
-    try:
-        return float(text)
-    except ValueError:
-        return 0.0
+    return mediaprobe.seconds(path)
 
 
 def _to_flac(state, source: str, stream: int, made: str, label: str,
@@ -617,9 +603,9 @@ def _to_flac(state, source: str, stream: int, made: str, label: str,
 def _chapters(path: str) -> list[tuple[float, str]]:
     """A file's chapters: where each starts, in seconds, and its title."""
     found = []
-    for chapter in _probe_json(["ffprobe", "-v", "quiet", "-print_format",
-                                "json", "-show_chapters", path]).get(
-                                    "chapters", []):
+    for chapter in mediaprobe.document(
+            path, "-show_chapters",
+            errors="surrogateescape").get("chapters", []):
         try:
             start = float(chapter.get("start_time", 0))
         except (TypeError, ValueError):

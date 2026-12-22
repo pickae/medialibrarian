@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import html
 import itertools
-import json
 import os
 import re
 import subprocess
@@ -45,6 +44,7 @@ from typing import NamedTuple
 
 from medialib.lib import (
     filmrecord,
+    mediaprobe,
     pendingedits,
     plexnames,
     runlog,
@@ -398,26 +398,16 @@ def film_title(movie: str) -> str:
 def existing_chapters(movie: str) -> Existing | None:
     """The film's length and its chapters' names and starts, or ``None``
     when ffprobe cannot read it."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_chapters", "-show_entries",
-             "format=duration", "-of", "json", movie],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL)
-    except OSError:
-        return None
-    if done.returncode != 0:
-        return None
-    try:
-        probe = json.loads(done.stdout.decode("utf-8", "replace"))
-        seconds = float(probe.get("format", {}).get("duration") or 0)
-    except (ValueError, AttributeError):
+    probe = mediaprobe.document(movie, "-show_chapters",
+                                "-show_entries", "format=duration")
+    if "format" not in probe:
         return None
     chapters = probe.get("chapters") or []
     try:
+        seconds = float(probe["format"].get("duration") or 0)
         starts = tuple(float(chapter.get("start_time") or 0)
                        for chapter in chapters)
-    except ValueError:
+    except (ValueError, AttributeError):
         return None
     names = tuple((chapter.get("tags") or {}).get("title", "")
                   for chapter in chapters)

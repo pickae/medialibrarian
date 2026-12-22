@@ -22,10 +22,8 @@ whisper fills the GPU on its own and a local model shares it.
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import shutil
-import subprocess
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -35,6 +33,7 @@ from medialib.lib import (
     chapters,
     languages,
     llmroster,
+    mediaprobe,
     safety,
     subtitletracks,
     toolcapture,
@@ -107,18 +106,11 @@ def model(program: str, instructions: str, flag: str,
 
 def probe_streams(source: str) -> list[dict]:
     """The source's streams as ffprobe reports them, [] when it cannot."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries",
-             "stream=index,codec_type,codec_name:stream_tags=title,language"
-             ":stream_disposition=comment,forced,hearing_impaired,"
-             "visual_impaired", "-of", "json", source],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-        return list(json.loads(done.stdout.decode("utf-8", "surrogateescape")
-                               or "{}").get("streams") or [])
-    except (OSError, ValueError):
-        return []
+    return list(mediaprobe.document(
+        source, "-show_entries",
+        "stream=index,codec_type,codec_name:stream_tags=title,language"
+        ":stream_disposition=comment,forced,hearing_impaired,visual_impaired",
+        errors="surrogateescape").get("streams") or [])
 
 
 def candidates(streams: list[dict]) -> list[Candidate]:

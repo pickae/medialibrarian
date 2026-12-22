@@ -788,16 +788,16 @@ class TestDownloadSrt:
         # the sidecar's format, then the film's subtitle tracks for a picture
         # subtitle to sync to - the stub has none to give -
         assert by_tool["ffprobe"] == [
-            ["ffprobe", "-v", "error", "-select_streams", "s:0",
-             "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1",
-             "Movie.en.srt"],
-            ["ffprobe", "-v", "error", "-select_streams", "s",
+            ["ffprobe", "-v", "quiet", "-select_streams", "s:0",
+             "-show_entries", "stream=codec_name", "-of", "default=nk=1:nw=1",
+             str(tree / "Movie.en.srt")],
+            ["ffprobe", "-v", "quiet", "-select_streams", "s",
              "-show_entries",
              "stream=index,codec_name"
              ":stream_disposition=forced,comment,hearing_impaired:stream_tags",
              "-of", "json", str(tree / "Movie.mkv")],
             # and, with none, the film's streams for the one to align to
-            ["ffprobe", "-v", "error", "-show_entries",
+            ["ffprobe", "-v", "quiet", "-show_entries",
              "stream=index,codec_type,codec_name"
              ":stream_disposition=forced,comment,hearing_impaired:stream_tags",
              "-of", "json", str(tree / "Movie.mkv")]]

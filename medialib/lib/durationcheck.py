@@ -27,11 +27,10 @@ started it.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import tempfile
 
-from medialib.lib import errorlog, formatting, runcontext, runlog, safety
+from medialib.lib import errorlog, formatting, mediaprobe, runcontext, runlog, safety
 
 __all__ = [
     "TOLERANCE_SECONDS",
@@ -91,15 +90,7 @@ def media_duration(path: str) -> float:
     in this library is asked - so the two sides of the comparison are measured
     the same way and a container convention cannot look like a lost hour.
     """
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=nk=1:nw=1", path],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return 0.0
-    return formatting.awk_number(
-        done.stdout.decode("utf-8", "surrogateescape").strip())
+    return mediaprobe.seconds(path)
 
 
 def total_duration(paths) -> float:
