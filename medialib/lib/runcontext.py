@@ -101,8 +101,10 @@ class Run:
         state["failures"] = []
         values = dict(self.values)
         for name in HANDED_DOWN:
-            if name not in values and name in os.environ:
-                values[name] = os.environ[name]
+            if name not in values:
+                # Unset is handed on too: the forkserver may have been started
+                # with a value, such as the flag of a run that was interrupted.
+                values[name] = os.environ.get(name)
         state["values"] = values
         return state
 
