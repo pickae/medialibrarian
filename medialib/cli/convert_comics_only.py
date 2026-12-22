@@ -766,24 +766,12 @@ def _vetted_pdfs(pdfs: Sequence[str]) -> list[str]:
 
 
 def _copy_book(src: str, target: str) -> bool:
-    """``src`` copied to ``target`` through a temporary beside it, so a
-    stopped run never leaves a half-written book under the final name."""
-    sibling = ""
-    try:
-        fd, sibling = tempfile.mkstemp(prefix=".copy.", suffix=".cbz",
-                                       dir=os.path.dirname(target) or ".")
-        os.close(fd)
-        shutil.copyfile(src, sibling)
-        os.replace(sibling, target)
-        sibling = ""
-        return True
-    except OSError as error:
-        runlog.error("could not copy %s: %s" % (os.path.basename(src), error),
+    """``src`` copied to ``target`` whole or not at all."""
+    failure = safety.copy_in_place(src, target)
+    if failure:
+        runlog.error("could not copy %s: %s" % (os.path.basename(src), failure),
                      files=[src, target])
-        return False
-    finally:
-        if sibling:
-            safety.remove_quietly(sibling)
+    return not failure
 
 
 def _copy_book_folder(src: str, target: str) -> bool:
@@ -910,8 +898,6 @@ def repack_cbz_in_place(book_dir: str, cbz_path: str, stage_root: str,
         return False
     stage_dir = tempfile.mkdtemp(prefix=".repack.", dir=stage_root)
     staged = os.path.join(stage_dir, os.path.basename(cbz_path))
-    parent = os.path.dirname(os.path.abspath(cbz_path)) or "."
-    sibling = ""
     try:
         with zipfile.ZipFile(staged, "w",
                              compression=zipfile.ZIP_STORED) as packed:
@@ -919,22 +905,16 @@ def repack_cbz_in_place(book_dir: str, cbz_path: str, stage_root: str,
                 packed.write(os.path.join(book_dir, rel), arcname=rel)
             if comment:
                 packed.comment = comment
-        fd, sibling = tempfile.mkstemp(prefix=".repack.", suffix=".cbz",
-                                       dir=parent)
-        os.close(fd)
-        shutil.copyfile(staged, sibling)
-        os.replace(sibling, cbz_path)
-        sibling = ""
-        return True
+        failure = safety.put_in_place(staged, cbz_path)
     except OSError as error:
-        runlog.error("could not repack %s: %s"
-                     % (os.path.basename(cbz_path), error),
-                     files=[cbz_path])
-        return False
+        failure = str(error)
     finally:
-        if sibling:
-            safety.remove_quietly(sibling)
         shutil.rmtree(stage_dir, ignore_errors=True)
+    if failure:
+        runlog.error("could not repack %s: %s"
+                     % (os.path.basename(cbz_path), failure),
+                     files=[cbz_path])
+    return not failure
 
 
 def _make_work_dir(prefix: str) -> str | None:

@@ -35,7 +35,7 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from medialib.lib import av1gpu, settings
+from medialib.lib import av1gpu, safety, settings
 
 __all__ = [
     "GPU_PRESETS",
@@ -322,11 +322,7 @@ def path() -> str:
 
 def save(calibration: Calibration) -> str:
     target = path()
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    partial = target + ".part"
-    with open(partial, "w") as handle:
-        handle.write(calibration.to_json())
-    os.replace(partial, target)
+    safety.write_text(target, calibration.to_json())
     return target
 
 

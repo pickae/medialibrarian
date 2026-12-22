@@ -702,29 +702,12 @@ def _is_video_path(path: str) -> bool:
 def _atomic_replace(staged: str, target: str) -> int:
     """Atomically replace ``target`` with ``staged``, preserving mtime even
     when ``staged`` lives on another filesystem (e.g. RAM scratch)."""
-    parent = os.path.dirname(os.path.abspath(target)) or "."
     try:
-        orig_stat = os.stat(target)
+        before = os.stat(target)
+        os.utime(staged, (before.st_atime, before.st_mtime))
     except OSError:
-        orig_stat = None
-    fd, sibling = tempfile.mkstemp(prefix=".adcut.", suffix=os.path.splitext(target)[1],
-                                   dir=parent)
-    os.close(fd)
-    try:
-        shutil.copyfile(staged, sibling)
-        if orig_stat is not None:
-            try:
-                os.utime(sibling, (orig_stat.st_atime, orig_stat.st_mtime))
-            except OSError:
-                pass
-        os.replace(sibling, target)
-        return 0
-    except OSError:
-        try:
-            os.remove(sibling)
-        except OSError:
-            pass
-        return 1
+        pass
+    return 1 if safety.put_in_place(staged, target) else 0
 
 
 def cut_ads(

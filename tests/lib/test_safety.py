@@ -1046,6 +1046,49 @@ class TestRemoveQuietly:
         safety.remove_quietly("")
 
 
+@pytest.mark.fs
+class TestPuttingAFinishedFileInPlace:
+    def test_the_source_moves_or_stays_as_asked(self, tmp_path):
+        made, target = tmp_path / "made", tmp_path / "target"
+        made.write_text("new")
+        target.write_text("old")
+        assert safety.copy_in_place(str(made), str(target)) == ""
+        assert (made.read_text(), target.read_text()) == ("new", "new")
+        target.write_text("old")
+        assert safety.put_in_place(str(made), str(target)) == ""
+        assert target.read_text() == "new" and not made.exists()
+
+    def test_a_hidden_name_is_taken(self, tmp_path):
+        """An output is named as its input is."""
+        (tmp_path / "made").write_text("new")
+        assert safety.put_in_place(str(tmp_path / "made"),
+                                   str(tmp_path / ".01.opus")) == ""
+        assert (tmp_path / ".01.opus").read_text() == "new"
+
+    def test_a_name_as_long_as_the_file_system_takes(self, tmp_path):
+        (tmp_path / "made").write_text("new")
+        target = tmp_path / ("x" * 250 + ".mkv")
+        assert safety.put_in_place(str(tmp_path / "made"), str(target)) == ""
+        safety.write_text(str(target), "text")
+        assert target.read_text() == "text"
+
+    def test_a_copy_that_fails_leaves_the_target_and_nothing_else(
+            self, tmp_path, monkeypatch):
+        (tmp_path / "made").write_text("new")
+        (tmp_path / "target").write_text("old")
+
+        def full(source, staged):
+            open(staged, "w").close()
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(safety.shutil, "copy2", full)
+        assert "No space" in safety.copy_in_place(
+            str(tmp_path / "made"), str(tmp_path / "target"))
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            "made", "target"]
+        assert (tmp_path / "target").read_text() == "old"
+
+
 def test_a_refusal_is_said_and_kept_in_the_error_log(monkeypatch, capsys):
     kept: list = []
     monkeypatch.setattr(safety.errorlog, "record",

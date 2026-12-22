@@ -7,12 +7,16 @@ handed - never from an environment it would share with a forkserver started
 before the value was settled.
 """
 
+import multiprocessing
 import os
 import pickle
+import subprocess
+import sys
 
 import pytest
 
 from medialib.lib import ramscratch, runcontext, statusline, workerpool
+from tests import blackbox
 
 pytestmark = pytest.mark.pure
 
@@ -90,3 +94,28 @@ def test_a_worker_sees_a_value_settled_after_the_first_worker_started(
     second.join()
     assert second.exitcode == 0
     assert (tmp_path / "second").read_text() == "20260101|20260101"
+
+
+@pytest.mark.fs
+@pytest.mark.skipif("forkserver" not in multiprocessing.get_all_start_methods(),
+                    reason="the platform has no forkserver")
+def test_a_worker_drops_what_its_forkserver_was_started_with(tmp_path):
+    """The forkserver may date from an earlier run in this process, one that
+    was interrupted: its flag is not this run's, and a worker that took it for
+    one would leave without doing its item. In an interpreter of its own, whose
+    forkserver starts with the environment this test needs."""
+    (tmp_path / "flag").touch()
+    done = subprocess.run([sys.executable, "-c", (
+        "import multiprocessing, os\n"
+        "from multiprocessing import forkserver\n"
+        "from medialib.lib import workerpool\n"
+        "from tests.lib.test_runcontext import _report\n"
+        "multiprocessing.set_start_method('forkserver', force=True)\n"
+        "forkserver.ensure_running()\n"
+        "del os.environ['ABORT_FLAG']\n"
+        "workerpool.map([%r, %r], 2, _report)\n"
+        % (str(tmp_path / "a"), str(tmp_path / "b")))],
+        cwd=blackbox.REPO, env=dict(os.environ, ABORT_FLAG=str(tmp_path / "flag")),
+        capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "a").exists() and (tmp_path / "b").exists()

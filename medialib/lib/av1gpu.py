@@ -60,7 +60,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -427,9 +426,10 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
         except OSError:
             continue
         destination = items[index][1]
-        partial = destination + ".part"
-        shutil.move(produced, partial)
-        os.replace(partial, destination)
+        failure = safety.put_in_place(produced, destination)
+        if failure:
+            raise OSError("%s could not be written: %s"
+                          % (destination, failure))
         done.append(index)
     _report_unwritten(argv, status, said, items, set(done) | blank)
     return done, status

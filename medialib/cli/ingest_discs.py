@@ -245,10 +245,7 @@ class DoneRecord:
             self._where.get(disc, ""))
             for disc, indexes in sorted(self._done.items())]
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            with open(self.path + ".part", "w", encoding="utf-8") as handle:
-                handle.write("\n".join(lines) + "\n")
-            os.replace(self.path + ".part", self.path)
+            safety.write_text(self.path, "\n".join(lines) + "\n")
         except OSError as error:
             log("WARNING: the record of the ripped discs could not be written "
                 "(%s): the next run rips them again" % error)

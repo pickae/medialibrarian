@@ -636,14 +636,10 @@ class FailLog:
         lines += ["\t".join(failure.cells()) for failure in sorted(
             self.entries.values(), key=lambda failure: version_key(
                 failure.what))]
-        partial = os.path.join(os.path.dirname(self.path), PARTIAL_PREFIX
-                               + os.path.basename(self.path))
         try:
-            with open(partial, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write("\n".join(lines) + "\n")
-            os.replace(partial, self.path)
+            safety.write_text(self.path, "\n".join(lines) + "\n",
+                              newline="\n")
         except OSError as error:
-            safety.remove_quietly(partial)
             runlog.warn('the fail log "%s" could not be written: %s; the run '
                         "goes on without it" % (self.path, error))
             self.readonly = True
@@ -1153,15 +1149,14 @@ class Run:
         target_dir = self.copy_of(folder)
         name = stem + _suffix(found)
         target = os.path.join(target_dir, name)
-        partial = os.path.join(target_dir, PARTIAL_PREFIX + name)
         try:
             os.makedirs(target_dir, exist_ok=True)
-            safety.remove_at_exit(partial)
-            shutil.copyfile(found, partial)
-            os.replace(partial, target)
+            failure = safety.copy_in_place(found, target)
         except OSError as error:
+            failure = str(error)
+        if failure:
             runlog.warn("%s: the cover found could not be written: %s"
-                        % (self.label(relative), error))
+                        % (self.label(relative), failure))
             if counted:
                 self.tally.unwritten.append(relative)
             return False
