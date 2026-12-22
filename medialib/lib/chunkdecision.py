@@ -142,6 +142,11 @@ CENSUS = {
         ("flac", 1, 596, 0.060), ("flac", 2, 251, 0.006),
         ("flac", 2, 284, 0.934),
     ),
+    # Not sampled: 16 bits at 44.1 kHz, the two channel counts taken as even.
+    # Weighed as FLAC, the nearest decoder measured.
+    "wav": (
+        ("flac", 1, 706, 0.500), ("flac", 2, 1411, 0.500),
+    ),
 }
 # Extensions that are another's under a different name.
 CENSUS_ALIASES = {"aac": "m4a", "mpga": "mp3", "ogx": "ogg"}
