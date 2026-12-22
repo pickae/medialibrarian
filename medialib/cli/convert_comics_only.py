@@ -144,8 +144,8 @@ def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
         return None
     in_path, out_path = paths
     if not os.path.exists(in_path):
-        sys.stderr.write(
-            '\nError: path not found: "%s"\nNothing was changed.\n' % in_path)
+        safety.refuse('path not found: "%s"\nNothing was changed.' % in_path,
+                      kind="input-missing", files=[in_path])
         return None
     return phases, in_path, out_path
 
@@ -940,8 +940,7 @@ def repack_cbz_in_place(book_dir: str, cbz_path: str, stage_root: str,
 def _make_work_dir(prefix: str) -> str | None:
     work_dir, status = ramscratch.ram_scratch_dir(prefix)
     if status != 0 or not work_dir:
-        sys.stderr.write("\nError: no scratch directory could be made for "
-                         "this run.\nNothing was changed.\n")
+        safety.no_scratch()
         return None
     ramscratch.add_exit_cleanup([work_dir])
     return work_dir

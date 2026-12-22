@@ -2219,9 +2219,7 @@ def main(argv: list, program: str = "convert-comics",
     try:
         counter_dir, status = ramscratch.ram_scratch_dir("counters")
         if status != 0 or not counter_dir:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([counter_dir])
         # The model servers held here rather than in the workers: one a
         # worker started would stop with it, under every other worker.
@@ -2482,8 +2480,7 @@ def _settle_scratch() -> "tuple | None":
     avif_path, avif_status = ramscratch.ram_scratch_dir("convertComics.avif")
     read_path, read_status = ramscratch.ram_scratch_dir("convertComicsRead")
     if temp_status != 0 or avif_status != 0 or not temp_path or not avif_path:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
+        safety.no_scratch()
         return None
     ramscratch.add_exit_cleanup([temp_path, avif_path])
     if read_status == 0 and read_path:

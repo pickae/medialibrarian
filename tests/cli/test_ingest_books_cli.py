@@ -107,10 +107,10 @@ def books(sandbox, tmp_path):
 
     outputs = tmp_path / "out"
 
-    def run(*flags):
+    def run(*flags, expect=0):
         done = sandbox.run("ingest-books", *flags, source, outputs,
                            timeout=600)
-        assert done.returncode == 0, done.stdout + done.stderr
+        assert done.returncode == expect, done.stdout + done.stderr
         return done.stdout + done.stderr
 
     def discarded():
@@ -262,10 +262,10 @@ def shelf(sandbox, tmp_path):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
 
-    def run(*flags):
+    def run(*flags, expect=0):
         done = sandbox.run("ingest-books", *flags, source, outputs,
                            timeout=600)
-        assert done.returncode == 0, done.stdout + done.stderr
+        assert done.returncode == expect, done.stdout + done.stderr
         return done.stdout + done.stderr
 
     sandbox.source = source
@@ -290,7 +290,7 @@ class TestABookThatFailsIsStillCountedOnce:
                      "other.epub": "ok"})
         shelf.with_tool("ebook-convert",
                         r'[[ "$1" == *broken* ]] && exit 1; cat "$1" > "$2"')
-        log = shelf.ingest()
+        log = shelf.ingest(expect=1)
         _counts_each_book_once(log, 3)
         assert re.search(r"^\[\d/3\] FAILED \(convert\): broken\.mobi$", log,
                          re.MULTILINE), log
@@ -300,7 +300,7 @@ class TestABookThatFailsIsStillCountedOnce:
     def test_ghostscript_failing_under_d(self, shelf):
         shelf.stock({"scan.pdf": "pages", "novel.epub": "words"})
         shelf.with_tool("gs", "exit 1")
-        log = shelf.ingest("-d")
+        log = shelf.ingest("-d", expect=1)
         _counts_each_book_once(log, 2)
         assert re.search(r"^\[\d/2\] FAILED \(pdf\): scan\.pdf$", log,
                          re.MULTILINE), log
@@ -340,8 +340,10 @@ class TestQuiet:
         shelf.stock({"good.mobi": "fine", "broken.mobi": "bad"})
         shelf.with_tool("ebook-convert",
                         r'[[ "$1" == *broken* ]] && exit 1; cat "$1" > "$2"')
-        log = shelf.ingest("-q")
-        assert re.fullmatch(r"\[\d/2\] FAILED \(convert\): broken\.mobi\n",
+        log = shelf.ingest("-q", expect=1)
+        assert re.fullmatch(r"\[\d/2\] FAILED \(convert\): broken\.mobi\n"
+                            r"1 item\(s\) were not finished:\n"
+                            r"  broken\.mobi \(failed\)\n",
                             self._own(log)), log
 
 

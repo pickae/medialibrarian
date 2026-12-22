@@ -785,12 +785,11 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
     lyrics = bool(result.values["lyrics"])
     diarize = bool(result.values["diarize"])
     if diarize and not whisper.diarize_token():
-        sys.stderr.write(
-            "\nError: -d tells the speakers apart with a model that is "
-            "fetched with\na Hugging Face token, and the %s setting holds "
-            "none\n(docs/requirements.md says how to get one).\nNothing "
-            "was changed.\n" % whisper.TOKEN_VARIABLE)
-        return 1
+        return safety.refuse(
+            "-d tells the speakers apart with a model that is fetched with\n"
+            "a Hugging Face token, and the %s setting holds none\n"
+            "(docs/requirements.md says how to get one).\n"
+            "Nothing was changed." % whisper.TOKEN_VARIABLE, kind="config")
     # Nought stands for "not overridden": the settlement that fills it in
     # cannot run until the scratch its probe writes into exists.
     jobs = int(result.values["whisperJobs"] or 0)
@@ -831,9 +830,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.init_ram_base()
     ram_root, status = ramscratch.ram_scratch_dir("transcribeAudio")
     if status != 0 or not ram_root:
-        sys.stderr.write("\nError: no scratch directory could be made for "
-                         "this run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([ram_root])
 
     cores = str(runlog.cpu_count())
@@ -862,9 +859,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     counter_dir, status = ramscratch.ram_scratch_dir(
         "transcribeAudio.progress")
     if status != 0 or not counter_dir:
-        sys.stderr.write("\nError: no scratch file could be made for this "
-                         "run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([counter_dir])
 
     state = Run(input_dir, output_dir, fmt, model, ram_root, counter_dir,

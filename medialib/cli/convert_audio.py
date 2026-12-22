@@ -868,6 +868,12 @@ class Run:
             made.failure = "exited 0, but its output fell short"
         toolcapture.report_failure(made)
 
+    def _no_scratch_for(self, relative: str,
+                        left: str = "it was not converted") -> None:
+        runlog.error("no scratch directory for %s, so %s" % (relative, left),
+                     files=[relative])
+        workerpool.item_failed(relative)
+
     def output_path(self, relative: str) -> str:
         """Where a track's converted file goes: the mirrored path under the
         output tree, with the run's own extension on it.
@@ -1066,6 +1072,7 @@ class Run:
 
         tmp_dir, status = ramscratch.ram_scratch_dir("convertAudio")
         if status != 0 or not tmp_dir:
+            self._no_scratch_for(relative)
             return
         errorlog.note_origin(tmp_dir, source)
         try:
@@ -1492,6 +1499,7 @@ class Run:
             return
         tmp_dir, status = ramscratch.ram_scratch_dir("convertAudio")
         if status != 0 or not tmp_dir:
+            self._no_scratch_for(relative, "its cover was not renewed")
             return
         try:
             thumbnails.apply_cover(relative, None, thumbnails.cover_threshold(),
@@ -1536,6 +1544,7 @@ class Run:
         tmp_dir, _on_disk, status = ramscratch.ram_scratch_dir_for(
             str(chunk_bytes) if chunk_bytes else "", "convertAudio.rc")
         if status != 0 or not tmp_dir:
+            self._no_scratch_for(relative)
             return
         stage = os.path.join(tmp_dir, "out." + self.extension)
         try:
@@ -1846,9 +1855,9 @@ def main(argv: list, program: str = "convert-audio",
     if safety.require_separate_output(input_dir, output_dir):
         return 1
     if os.path.exists(output_dir) and not os.path.isdir(output_dir):
-        sys.stderr.write('\nError: the output folder "%s" is not a folder.\n'
-                         "Nothing was changed.\n" % output_dir)
-        return 1
+        return safety.refuse('the output folder "%s" is not a folder.\n'
+                             "Nothing was changed." % output_dir,
+                             kind="usage", files=[output_dir])
 
     script_dir = script_dir or commands.script_dir()
 
@@ -2236,8 +2245,7 @@ def _settle_scratch(state: Run) -> bool:
         str(input_bytes) if input_bytes else "", "convertAudio.chunks")
     plan_root, plan_status = ramscratch.ram_scratch_dir("convertAudio.plans")
     if chunk_status != 0 or plan_status != 0 or not chunk_root or not plan_root:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
+        safety.no_scratch()
         return False
     if on_disk:
         log("Input too large for RAM scratch, keeping audio chunks on disk: "

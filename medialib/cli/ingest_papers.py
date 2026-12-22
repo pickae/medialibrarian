@@ -1439,9 +1439,7 @@ def main(argv: list, program: str = "ingest-papers",
         ramscratch.init_ram_base()
         scratch, status = ramscratch.ram_scratch_dir("ingestPapers")
         if status != 0 or not scratch:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([scratch])
         safety.init_abort_flag(os.path.join(scratch, "abortRequested"))
         safety.trap_run_abort()

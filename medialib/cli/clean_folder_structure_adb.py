@@ -249,6 +249,7 @@ class Plan:
         self.dry_run = dry_run
         self.moves = 0
         self.skips = 0
+        self.failed = 0
         self.planned = 0
         self._printed = False
 
@@ -355,6 +356,7 @@ def replay(device: Device, device_root: str, mapping, plan: Plan) -> None:
             plan.moves += 1
         else:
             warn("move failed, left in place: " + old)
+            plan.failed += 1
             plan.skips += 1
 
 
@@ -446,7 +448,7 @@ def main(argv: list, program: str = "clean-folder-structure-adb",
             if not dry_run:
                 prune(device, device_root, directories, kept)
             plan.footer()
-            return 0
+            return 1 if plan.failed else 0
         finally:
             shutil.rmtree(sandbox, ignore_errors=True)
     except Died as died:

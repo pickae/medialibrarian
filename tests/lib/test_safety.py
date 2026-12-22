@@ -1044,3 +1044,15 @@ class TestRemoveQuietly:
     def test_a_file_never_there_is_no_error(self, tmp_path):
         safety.remove_quietly(str(tmp_path / "missing"))
         safety.remove_quietly("")
+
+
+def test_a_refusal_is_said_and_kept_in_the_error_log(monkeypatch, capsys):
+    kept: list = []
+    monkeypatch.setattr(safety.errorlog, "record",
+                        lambda kind, message, **more: kept.append(
+                            (kind, message)))
+    assert safety.refuse("the shelf is full.\nNothing was changed.",
+                         kind="disk-full") == 1
+    assert capsys.readouterr().err \
+        == "\nError: the shelf is full.\nNothing was changed.\n"
+    assert kept == [("disk-full", "the shelf is full.")]
