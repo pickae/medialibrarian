@@ -69,7 +69,8 @@ def _config_value(text: str) -> str:
 
 
 def _curl(lines: list[str]) -> str | None:
-    """One curl call, configured on stdin; the body, or None when it failed.
+    """One curl call, configured on stdin; the body, "" for a thing TheTVDB
+    says it does not have, or None when there was no answer.
     Every call is to :data:`BASE`'s host, and waits its turn there."""
     lines = lines + ["fail", "silent", "show-error", "max-time = 30"]
     try:
@@ -81,13 +82,12 @@ def _curl(lines: list[str]) -> str | None:
         return None
     webqueue.heard(BASE, proc)
     if proc.returncode != 0:
-        return None
+        return "" if webqueue.not_there(proc) else None
     return proc.stdout.decode("utf-8", "replace")
 
 
 def _token() -> str:
-    """The bearer token, asked for once per run; "" without a key or an
-    answer."""
+    """The bearer token, asked for once per run; "" without a key."""
     with _LOCK:
         if _TOKEN:
             return _TOKEN[0]
@@ -102,6 +102,8 @@ def _token() -> str:
                     'request = "POST"',
                     'header = "Content-Type: application/json"',
                     "data = " + _config_value(json.dumps(body))])
+    if answer is None:
+        raise webqueue.NoAnswer("TheTVDB did not answer")
     token = ""
     try:
         token = (json.loads(answer or "{}").get("data") or {}).get("token", "")
@@ -114,7 +116,8 @@ def _token() -> str:
 
 
 def _get(path: str, params=()) -> dict:
-    """``GET`` one path, as a dict - empty when there was no answer."""
+    """``GET`` one path, as a dict - empty for a thing TheTVDB does not have.
+    Raises :class:`webqueue.NoAnswer` when nothing came back."""
     question = (path, tuple(tuple(pair) for pair in params))
     with _LOCK:
         if _ANSWERS is not None and question in _ANSWERS:
@@ -128,15 +131,16 @@ def _get(path: str, params=()) -> dict:
         lines.append("data-urlencode = "
                      + _config_value("{}={}".format(key, value)))
     body = _curl(lines)
+    if body is None:
+        raise webqueue.NoAnswer("TheTVDB did not answer")
     try:
         parsed = json.loads(body) if body else {}
     except ValueError:
         parsed = {}
     answer = parsed if isinstance(parsed, dict) else {}
-    if body is not None:
-        with _LOCK:
-            if _ANSWERS is not None:
-                _ANSWERS[question] = answer
+    with _LOCK:
+        if _ANSWERS is not None:
+            _ANSWERS[question] = answer
     return answer
 
 

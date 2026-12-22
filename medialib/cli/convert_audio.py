@@ -1828,20 +1828,15 @@ def main(argv: list, program: str = "convert-audio",
     # mode has said no by here, and that is an answer, not a default.
     chunk_over_ceiling = codec == "xheaac" and not adaptive
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    input_dir, output_dir = paths
 
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
 
-    # Both made absolute, once: the run later chdirs into the input folder, so a
-    # relative path from the command line would resolve against that directory
-    # instead of the caller's and point at itself.
-    input_dir = os.path.abspath(input_dir)
-    output_dir = os.path.abspath(output_dir)
     for folder in only:
         inside = os.path.abspath(os.path.join(input_dir, folder))
         if os.path.commonpath([inside, input_dir]) != input_dir \

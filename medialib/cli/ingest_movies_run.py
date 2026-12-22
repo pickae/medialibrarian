@@ -89,6 +89,7 @@ from medialib.lib import (
     toolcapture,
     tooldeps,
     treewalk,
+    webqueue,
     workerpool,
 )
 from medialib.lib import whisper as whisper_lib
@@ -223,9 +224,12 @@ class Run:
         rules._object_flags(movie, tracks)
 
         keep_parts: frozenset = getattr(self, "keep_parts", frozenset())
-        keep_tracks = "tracks" in keep_parts
         kept = getattr(self, "keep_languages", ("en",))
         film = self.film_languages(movie)
+        if film.unanswered:
+            # Which soundtrack is the original's is not known, so none may go.
+            keep_parts = keep_parts | {"tracks"}
+        keep_tracks = "tracks" in keep_parts
         changed = rules.decide_actions(tracks, movie, self.ram_root,
                                        film.original, film.spoken, keep_parts,
                                        kept)
@@ -417,7 +421,8 @@ class Run:
         kept = getattr(self, "keep_languages", ("en",))
 
         def keeps(audio) -> bool:
-            if "tracks" in getattr(self, "keep_parts", frozenset()):
+            if film.unanswered \
+                    or "tracks" in getattr(self, "keep_parts", frozenset()):
                 return True
             return trackmodel._language_kept(
                 trackmodel.Track(language=audio.language,
@@ -442,7 +447,8 @@ class Run:
 
     def film_languages(self, movie: str) -> tmdbidentify.FilmLanguages:
         """What TMDb says the film is spoken in, or nothing - which keeps the
-        first audio track's language.
+        first audio track's language. Where it did not answer, every track is
+        kept.
 
         The film is known by the id tag its own name or its folder's carries,
         and before the tagging has put one there by what the tagging would
@@ -478,6 +484,11 @@ class Run:
                        else film_tags.known_tag_of(movie))
             return (tmdbidentify.film_languages(tag) if tag
                     else tmdbidentify.FilmLanguages())
+        except webqueue.NoAnswer as error:
+            if wait:
+                log("  WARNING: %s about the film's languages; keeping every "
+                    "track: %s" % (error, movie))
+            return tmdbidentify.FilmLanguages(unanswered=True)
         except Exception as error:  # noqa: BLE001 - the first track's language stands
             log("  WARNING: could not ask TMDb for the film's languages "
                 "(%s); keeping the first audio track's: %s" % (error, movie))
@@ -2620,7 +2631,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     }
     for folder, lines in cut_suggestions.items():
         all_suggestions.setdefault(folder, []).extend(lines)
-    if all_suggestions:
+    if ambiguous or cut_entries or all_suggestions:
         seen_folders = {entry[0] for entry in ambiguous}
         report_entries = list(ambiguous) + [
             entry for entry in cut_entries if entry[0] not in seen_folders
@@ -2630,7 +2641,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         if tmdbworklists.write_ambiguous_list(
                 listing, report_entries, root, log,
                 suggestions=all_suggestions):
-            log('Ambiguous folder and edition suggestions written to "%s"'
+            log('Ambiguous folders and editions are listed in "%s"'
                 % listing)
     if editions_meter:
         spans, tally = modelmeter.gathered(editions_meter)

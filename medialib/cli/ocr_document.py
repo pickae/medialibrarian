@@ -122,8 +122,8 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
-    if clioptions.args_out_of_range(len(result.positionals), 2, 2):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
     tikz = "t" in result.given
     latex = tikz or "l" in result.given
@@ -132,11 +132,10 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
             declaration, "Option -%s needs -A: a language model reads the pages"
             % ("t" if tikz else "l"))
         return 1
-    input_dir, output_dir = result.positionals
+    input_dir, output_dir = paths
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
-    input_dir, output_dir = os.path.abspath(input_dir), os.path.abspath(output_dir)
     if safety.require_separate_output(input_dir, output_dir):
         return 1
     try:

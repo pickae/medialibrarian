@@ -772,22 +772,14 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
                                 error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    input_dir, output_dir = paths
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
-
-    # Both paths absolute here, once: the run reads the input tree relative to
-    # itself, and a relative output path would otherwise resolve against it.
-    # $PWD rather than realpath, because the output folder need not exist yet.
-    if not input_dir.startswith("/"):
-        input_dir = os.path.join(os.getcwd(), input_dir)
-    if not output_dir.startswith("/"):
-        output_dir = os.path.join(os.getcwd(), output_dir)
 
     fmt = result.values["fmt"] or "txt"
     lyrics = bool(result.values["lyrics"])

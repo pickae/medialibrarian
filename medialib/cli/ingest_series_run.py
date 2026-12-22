@@ -64,9 +64,11 @@ from medialib.lib import (
     subtitleocr,
     titlematch,
     tmdbclient,
+    tmdbidentify,
     tooldeps,
     treewalk,
     tvdbclient,
+    webqueue,
     workerpool,
 )
 from medialib.lib import whisper as whisper_lib
@@ -108,6 +110,14 @@ class Shows:
         self._shows[_key(folder)] = show
 
     def of(self, folder: str):
+        """The show ``folder`` is of, or None where none settles it - or
+        no catalogue answered, which the next asking may."""
+        try:
+            return self._ask(folder)
+        except webqueue.NoAnswer:
+            return None
+
+    def _ask(self, folder: str):
         key = _key(folder)
         if key not in self._shows:
             self._shows[key] = _show_for(folder)
@@ -116,7 +126,11 @@ class Shows:
     def languages_of(self, episode: str):
         """What the show an episode is of is spoken in."""
         try:
-            show = self.of(seriesnames.series_folder_of(episode))
+            show = self._ask(seriesnames.series_folder_of(episode))
+        except webqueue.NoAnswer as error:
+            log("  WARNING: %s about the show's languages; keeping every "
+                "track: %s" % (error, episode))
+            return tmdbidentify.FilmLanguages(unanswered=True)
         except Exception as error:  # noqa: BLE001 - the first track's stands
             log("  WARNING: could not ask the catalogue for the show's "
                 "languages (%s); keeping the first audio track's: %s"
@@ -428,7 +442,21 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
         if seen is not None:
             seen.add(name)
         notes: list = []
-        show = _show_for(show_path, ids, notes)
+        try:
+            show = _show_for(show_path, ids, notes)
+            if show is not None:
+                dated = any(episodes.date_of(os.path.basename(path))
+                            and not episodes.has_episode_token(
+                                os.path.basename(path))
+                            for path in rules.all_episode_files(show_path))
+                seasons = (sorted(show.seasons) if dated else sorted(
+                    rules.episodes_on_disk(show_path).episodes))
+                show = seriesidentify.with_episodes(show, seasons)
+        except webqueue.NoAnswer as error:
+            # In none of the lists: a row there says the catalogue was asked.
+            say("WARNING: %s about %s - left as it is for a later run"
+                % (error, name))
+            continue
         if show is None:
             if "AMBIGUOUS" in notes:
                 lists["ambiguous"].append(name)
@@ -439,12 +467,6 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
             continue
         if shows is not None:
             shows.remember(show_path, show)
-        dated = any(episodes.date_of(os.path.basename(path))
-                    and not episodes.has_episode_token(os.path.basename(path))
-                    for path in rules.all_episode_files(show_path))
-        seasons = (sorted(show.seasons) if dated
-                   else sorted(rules.episodes_on_disk(show_path).episodes))
-        show = seriesidentify.with_episodes(show, seasons)
         read = seriesfolders.read_series_folder(name)
         provider, number = show.tag_provider()
         if tagged is not None:
@@ -516,21 +538,14 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
             skips = safety.RunSkipLog()
             lists = tag_shows(root, write, say, skips, ids, tagged=tagged,
                               seen=seen)
-            _write_tag_lists(script_dir, name, root, lists, skips, write,
-                             bool(id_list), say)
+            _write_tag_lists(script_dir, name, root, lists,
+                             skips.skips, write, bool(id_list), say)
             unmatched_all += lists["unmatched"]
     finally:
         tmdbclient.remember_answers(False)
         tvdbclient.remember_answers(False)
         phase.end()
-    duplicates = ["%s\n    %s" % (tag, "\n    ".join(folders))
-                  for tag, folders in sorted(tagged.items())
-                  if len(folders) > 1]
-    if rules.write_lines(commands.logs_file(script_dir, DUPLICATES_LIST),
-                         "Shows kept in more than one folder:", duplicates):
-        say("WARNING: %d show(s) are kept in more than one folder - listed in "
-            '"%s"' % (len(duplicates),
-                      commands.logs_file(script_dir, DUPLICATES_LIST)))
+    _write_duplicates(script_dir, tagged, say)
     if id_list and write:
         rules.write_id_list(id_list, unmatched_all, ids, program)
     stale = sorted(set(ids or {}) - seen) if id_list else []
@@ -542,17 +557,28 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
     return 0
 
 
+def _write_duplicates(script_dir: str, tagged: dict, say) -> None:
+    listing = commands.logs_file(script_dir, DUPLICATES_LIST)
+    duplicates = ["%s\n    %s" % (tag, "\n    ".join(folders))
+                  for tag, folders in sorted(tagged.items())
+                  if len(folders) > 1]
+    if rules.write_lines(listing, "Shows kept in more than one folder:",
+                         duplicates):
+        say("WARNING: %d show(s) are kept in more than one folder - listed in "
+            '"%s"' % (len(duplicates), listing))
+
+
 def _write_tag_lists(script_dir: str, name: str, root: str, lists: dict,
-                     skips, write: bool, id_list: bool, say) -> None:
+                     held_back: list, write: bool, id_list: bool, say) -> None:
     def path(pattern: str) -> str:
         return commands.logs_file(script_dir, pattern % name)
 
-    if skips.skips:
+    if held_back:
         rules.write_lines(path(CONFLICTS_LIST), "Renames held back, the name "
                           "already taken:", ["%s\n    -> %s" % pair
-                                             for pair in skips.skips])
+                                             for pair in held_back])
         say('%d rename(s) in "%s" were held back, the name already taken - '
-            'listed in "%s"' % (len(skips.skips), root, path(CONFLICTS_LIST)))
+            'listed in "%s"' % (len(held_back), root, path(CONFLICTS_LIST)))
     if id_list:
         return
     if lists["unmatched"]:
@@ -604,11 +630,15 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     kept as "<name> - old.mkv"; "" when done, else why not."""
     name = os.path.basename(path)
     found = episodes.episodes_of(name)
-    show = _show_for(seriesnames.series_folder_of(path))
-    if show is None:
-        return "its show is not identified, so there are no runtimes to go by"
     season = found[0][0]
-    show = seriesidentify.with_episodes(show, [season])
+    try:
+        show = _show_for(seriesnames.series_folder_of(path))
+        if show is None:
+            return ("its show is not identified, so there are no runtimes to "
+                    "go by")
+        show = seriesidentify.with_episodes(show, [season])
+    except webqueue.NoAnswer as error:
+        return "%s, so there are no runtimes to go by" % error
     runtimes = []
     for _season, number in found:
         episode = show.episode(season, number)
@@ -633,7 +663,6 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     if not plan.cuts:
         return plan.reason
     say("  Cutting at " + plan.reason)
-    stem = os.path.splitext(path)[0]
     scratch = tempfile.mkdtemp(prefix="split-", dir=ram_root)
     try:
         pattern = os.path.join(scratch, "piece.mkv")
@@ -655,7 +684,7 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
             if os.path.lexists(target):
                 return "%s is already there" % os.path.basename(target)
             targets.append((piece, target))
-        old = stem + plexnames.OLD_SUFFIX
+        old = plexnames.old_name_for(path)
         if os.path.lexists(old):
             return '"%s" is already there' % os.path.basename(old)
         for piece, target in targets:
@@ -1248,10 +1277,11 @@ def _rescan_folder(path: str) -> str:
             if seriesfolders.season_of(path) is not None else path)
 
 
-def compare_roots(roots: list, say) -> int:
+def compare_roots(roots: list, say, state=None) -> int:
     """Every episode under ``roots`` held up against the media server's copy
     of it, found by the show's id and the season and episode; 1 where the
-    server could not be asked."""
+    server could not be asked. ``state`` is the full ingest's, whose episodes
+    are said with what they carried over from their copy."""
     provider = mediaserver.provider()
     server = provider.local()
     say("%s: reading the show libraries at %s" % (provider.display, server.url))
@@ -1270,7 +1300,7 @@ def compare_roots(roots: list, say) -> int:
     for root in roots:
         for path in rules.all_episode_files(root):
             verdict, places = _compare_episode(path, index, say, shows,
-                                               mismatches)
+                                               mismatches, state)
             tally.setdefault(verdict, []).append((path, places))
     plexphase._report(tally, say)
     librarymatch.ask_rescans(server, provider.display, mismatches.rescans,
@@ -1281,8 +1311,8 @@ def compare_roots(roots: list, say) -> int:
 
 def _compare_episode(path: str, index: _EpisodeIndex, say,
                      shows: Shows | None = None,
-                     mismatches: librarymatch.MismatchLog | None = None) \
-        -> tuple:
+                     mismatches: librarymatch.MismatchLog | None = None,
+                     state=None) -> tuple:
     say("%s: %s" % (mediaserver.provider().display, os.path.basename(path)))
     folder = os.path.basename(seriesnames.series_folder_of(path))
     match = plexnames.ID_TAG_RE.search(folder)
@@ -1303,6 +1333,8 @@ def _compare_episode(path: str, index: _EpisodeIndex, say,
     read = seriesnames.read_episode_name(os.path.basename(path))
     part = read.part if read else ""
     new = None if part else plexcompare.read_profile(path, "")
+    carry = getattr(state, "carry", None)
+    made = carry.plans.get(episode_key(path)) if carry is not None else None
     verdicts = []
     for copy in elsewhere:
         say("  in the library (%s):" % copy.section)
@@ -1311,7 +1343,9 @@ def _compare_episode(path: str, index: _EpisodeIndex, say,
         verdicts.append(plexphase._against(
             path, new, part, mediaserver.Copy(copy.key, Film(copy.show_title),
                                               copy.section, "", copy.files),
-            say))
+            say, state.carry_keeps if state is not None else None,
+            made if made is not None and made.library in copy.files else None,
+            getattr(state, "keep_parts", frozenset())))
     places = [file for copy in elsewhere for file in copy.files]
     for verdict in plexphase._INTEREST:
         if verdict in verdicts:
@@ -1362,13 +1396,16 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         log("tvdbApiKey is not set: a show TMDb cannot name is not asked of "
             "TheTVDB")
 
-    ingestable = [root for root in roots if movierules._files_below(
-        root, matches=seriesfolders.is_video)]
+    ingestable = [root for root in roots
+                  if movierules._files_below(root,
+                                             matches=seriesfolders.is_video)
+                  or ("layout" not in omit and discs.has_discs([root]))]
     for root in roots:
         if root not in ingestable:
             if len(roots) == 1:
-                return safety.fail_no_relevant_input(root, "episodes (.mkv, "
-                                                     "or a video to remux)")
+                return safety.fail_no_relevant_input(
+                    root, "episodes (.mkv, a video to remux, or a season's "
+                    "discs)")
             log('Nothing this ingest can read under "%s" - skipped' % root)
     if not ingestable:
         return 1
@@ -1394,11 +1431,13 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     judge_usage = aicommentary.Usage()
     names_usage = aicommentarynames.Usage()
     unsure: list = []
+    orphans: list = []
 
     def recap() -> None:
         safety.report_safety_skips()
         durationcheck.report()
         whisper_lib.report_fallbacks(ram_root)
+        movierun._report_commentary_orphans(orphans)
         movierun._report_unsure_commentaries(unsure)
         if judge_usage.requests:
             movierun._report_commentary_judge_usage(judge_usage)
@@ -1425,6 +1464,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         keep_parts=keep_parts, omit_phases=omit, extras_llm=extras_llm,
         film_year_meter="", film_tags=None, carry=None,
         keep_languages=kept, subtitle_languages=wanted,
+        tagged={}, commentary_orphans=orphans,
         items=rules.episode_files, languages_of=shows.languages_of,
         shows=shows, split_meter=os.path.join(ram_root, "split.meter"),
         ai=bool(result.values.get("extrasChapters")))
@@ -1433,6 +1473,15 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         with aisubtitleads.metering(ads_meter):
             for root in ingestable:
                 _ingest(state, root, subtitle_work, listed[root])
+        if "tagging" not in omit:
+            _write_duplicates(script_dir, state.tagged, log)
+        if rules.write_lines(
+                commands.logs_file(script_dir, COMMENTARY_ORPHANS_LIST),
+                "Commentary transcripts with no matching track:",
+                state.commentary_orphans):
+            log('Commentary transcript(s) with no matching track in the '
+                'episode, listed in "%s"' % commands.logs_file(
+                    script_dir, COMMENTARY_ORPHANS_LIST))
     finally:
         tmdbclient.remember_answers(False)
         tvdbclient.remember_answers(False)
@@ -1441,9 +1490,43 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
     return workerpool.exit_status(1 if durationcheck.failures() else 0)
 
 
+class _NoTags(lanes.FilmTags):
+    """What the subtitle lane asks for ids, for a run that only has it test
+    what is on the disk: an episode is searched for once its show is named."""
+
+    def __init__(self) -> None:
+        super().__init__("")
+
+    def tags(self) -> dict:
+        return {}
+
+
+def _start_sidecar_lane(state, root: str, locks, row):
+    """The subtitles that arrived beside the episodes tested and synced on a
+    thread of their own, each before its episode's remux takes it in - or
+    None, without an ffsubsync that can say how sure it is."""
+    if state.ffsubsync_quality == "no":
+        return None
+
+    def test(films: list) -> list:
+        return subtitlefiles.download_subs_for(
+            films, (), movierules.MAX_SYNC_OFFSET,
+            movierules.MAX_SYNC_QUALITY_OFFSET, state.ffsubsync_quality, log,
+            wanted=state.subtitle_languages, check_existing=True)
+
+    lane = lanes.SubtitleLane(root, rules.episode_files(root), test, locks,
+                              log, row, film_tags=_NoTags(),
+                              check_existing=True)
+    log("Subtitles: testing pre-existing sidecars ahead, on a thread of "
+        "their own")
+    lane.start()
+    return lane
+
+
 def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     omit: frozenset = state.omit_phases
     log("Starting ingest: " + root)
+    held = len(state.skips.skips)
     named_remuxes = _lay_out(state, root, omit, remux_ahead=True)
 
     # Each show asked for now, so the remux keeps the language the show was
@@ -1451,6 +1534,17 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     if os.environ.get("tmdbApiKey") or tvdbclient.available():
         for show in rules.shows_in(root):
             state.shows.of(show)
+
+    # Before anything is made of the files: what follows treats each episode as
+    # a file of its own, and a file already improved is not split.
+    if "split" in omit:
+        phaselog.omitted(SPLIT_PHASE, "-o split", log)
+    elif state.ai:
+        with phaselog.Phase(SPLIT_PHASE, log=log):
+            _split_phase(state, root, name, state.script_dir)
+    else:
+        # Each file keeps its range name.
+        phaselog.not_opted_in(SPLIT_PHASE, "-A", log)
 
     # The server's copies looked up and measured against while the phases up
     # to the lanes run, as ingest-movies does.
@@ -1492,23 +1586,19 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                            "remux", "subs", "chapters"))
     run_console = console.current()
     run_console.show(row.render, travels=False)
+    testing = None
+    if subtitle_work and "subtitles" not in omit:
+        testing = _start_sidecar_lane(state, root, locks, row)
     try:
         movierun._films_in_lanes(state, root, subtitle_work, locks, row,
-                                 fetching=None,
+                                 fetching=testing,
                                  commentary_work=subtitle_work
                                  and "commentary" not in omit)
     finally:
+        if testing is not None:
+            testing.finish()
         run_console.hide()
     movierun.mux_what_is_left(root)
-
-    if "split" in omit:
-        phaselog.omitted(SPLIT_PHASE, "-o split", log)
-    elif state.ai:
-        with phaselog.Phase(SPLIT_PHASE, log=log):
-            _split_phase(state, root, name, state.script_dir)
-    else:
-        # Each file keeps its range name.
-        phaselog.not_opted_in(SPLIT_PHASE, "-A", log)
 
     naming = "naming shows and episodes (Plex/Jellyfin naming)"
     if "tagging" in omit:
@@ -1518,9 +1608,10 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                          log)
     else:
         with phaselog.Phase(naming, log=log):
-            lists = tag_shows(root, True, log, state.skips, shows=state.shows)
-            _write_tag_lists(state.script_dir, name, root, lists, state.skips,
-                             True, False, log)
+            lists = tag_shows(root, True, log, state.skips, shows=state.shows,
+                              tagged=state.tagged)
+            _write_tag_lists(state.script_dir, name, root, lists,
+                             state.skips.skips[held:], True, False, log)
 
     if "subtitles" in omit:
         phaselog.omitted(movierun.DOWNLOAD_PHASE, "-o subtitles", log)
@@ -1556,7 +1647,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
         phaselog.missing(comparing, "curl is not installed", log)
     else:
         with phaselog.Phase(comparing, log=log):
-            compare_roots([root], log)
+            compare_roots([root], log, state)
 
     if state.convert_remuxes:
         convertphase.convert_remuxes(root, named_remuxes, state.ram_root,
