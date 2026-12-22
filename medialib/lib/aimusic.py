@@ -43,6 +43,7 @@ from medialib.lib import (
     enums,
     formatting,
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     runlog,
@@ -557,26 +558,13 @@ def find_release(
             return ModelDecision()
 
     request = prompt(folder, probe=probe, targets=targets)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    answered_by = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(SYSTEM, request, tally)
-                answered_by = llm.name
-                break
-            except llmclient.LlmError as error:
-                _log("    No MusicBrainz match from %s: %s" % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    No MusicBrainz match from %s: %s" % (name, error))
+
+    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
+        given = llmladder.ask(searchers, SYSTEM, request, used, PURPOSE,
+                              failed, search=llmladder.ONLY)
+    answer, answered_by = given.text, given.model
     if not answer:
         return ModelDecision()
     return parse_answer(answer, model=answered_by)

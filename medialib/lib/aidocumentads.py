@@ -28,11 +28,9 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 
 from medialib.lib import (
     aiads,
-    llmbatch,
     llmclient,
     llmroster,
     modelmeter,
@@ -72,8 +70,6 @@ PURPOSE = "document-ads"
 
 LOOK_GEOMETRY = aiads.LOOK_GEOMETRY
 _LOOK_SIDE = LOOK_GEOMETRY.split("x", 1)[0]
-
-_PREPARE_THREADS = 4
 
 _VERDICT_SHAPE = aiads.VERDICT_SHAPE
 
@@ -194,120 +190,27 @@ def are_ads(
         )
     )
     count = len(paths)
-    verdicts: list[bool] = [False] * count
     if not count:
-        return verdicts
+        return []
     if not enabled():
         _detail("    Document pages not checked for ads: the %s setting is off"
                 % SWITCH_VARIABLE)
-        return verdicts
+        return [False] * count
     if models is None:
         models, why = llmroster.optional(llmroster.DOCUMENT_ADS)
         if not models:
             _detail("    Document pages not checked for ads: %s" % why)
-            return verdicts
+            return [False] * count
     elif not models:
-        return verdicts
+        return [False] * count
 
-    names = (
-        list(page_names)
-        if page_names is not None
-        else [os.path.basename(path) for path in paths]
-    )
-    labels = [
-        "%s: %s" % (doc_name, name) if doc_name and name
-        else name or os.path.basename(path)
-        for path, name in zip(paths, names, strict=True)
-    ]
-    dests = [path + ".ad.jpg" for path in paths]
-    pictures = [""] * count
-    answers = [""] * count
-    unrenderable = [False] * count
-    local_tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            pending = [
-                at for at in range(count)
-                if not unrenderable[at] and not answers[at]
-            ]
-            if not pending:
-                break
-            try:
-                with llm.serving(_detail) as bound:
-                    if not bound.sees_images():
-                        _detail("    %s does not see pictures"
-                                % (bound.model or llm.name))
-                        continue
-                    todo = [at for at in pending if not pictures[at]]
-                    if todo:
-                        with ThreadPoolExecutor(_PREPARE_THREADS) as pool:
-                            for at, picture in zip(
-                                todo,
-                                pool.map(
-                                    lambda at: prepare(paths[at], dests[at]),
-                                    todo,
-                                ),
-                                strict=True,
-                            ):
-                                if picture:
-                                    pictures[at] = picture
-                                else:
-                                    unrenderable[at] = True
-                                    _log(
-                                        "%s: kept page (could not render image "
-                                        "for ad-check vision model)"
-                                        % labels[at]
-                                    )
-                    asked = [at for at in pending if pictures[at]]
-                    for group in llmbatch.split(
-                        asked, llmroster.batch_size(llmroster.DOCUMENT_ADS, bound)
-                    ):
-                        page_nums = [at + 1 for at in group]
-                        with spans.timing():
-                            found = bound.ask_pictures(
-                                SYSTEM,
-                                group_prompt(page_nums, count, doc_name),
-                                [
-                                    page_prompt(num, count, doc_name)
-                                    for num in page_nums
-                                ],
-                                [pictures[at] for at in group],
-                                local_tally,
-                                objects=True,
-                            )
-                        for at, text in zip(group, found, strict=True):
-                            if text:
-                                answers[at] = text
-                            else:
-                                _log("%s: ad check failed on %s: no answer"
-                                     % (labels[at], llm.name))
-            except llmclient.LlmError as error:
-                _log("%s: ad check failed on %s: %s"
-                     % (doc_name or "document", llm.name, error))
-    finally:
-        for path, dest, picture in zip(paths, dests, pictures, strict=True):
-            if dest != path:
-                safety.remove_quietly(dest)
-            if picture and picture not in (path, dest):
-                safety.remove_quietly(picture)
-        if local_tally.requests:
-            _detail("    " + modelmeter.rate_line(
-                PURPOSE, spans.seconds, local_tally))
-            if tally is not None:
-                tally.merge(local_tally)
-            if meter_file:
-                modelmeter.record(meter_file, spans, local_tally)
-
-    for at in range(count):
-        if not answers[at]:
-            continue
-        is_ad, why = parse_verdict(answers[at])
-        if is_ad:
-            _log("%s: dropped ad (%s)" % (labels[at], why))
-            verdicts[at] = True
-        else:
-            _detail("    %s: kept page (%s)" % (labels[at], why))
-    return verdicts
+    return aiads.pages_of_ads(
+        paths, models, llmroster.DOCUMENT_ADS,
+        name=doc_name, what="document", page_names=page_names, system=SYSTEM,
+        group_prompt=lambda numbers: group_prompt(numbers, count, doc_name),
+        page_prompt=lambda number: page_prompt(number, count, doc_name),
+        verdict_of=parse_verdict, prepare=prepare, purpose=PURPOSE,
+        meter_file=meter_file, tally=tally)
 
 
 def format_page_ranges(pages: Sequence[int]) -> str:

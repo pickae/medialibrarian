@@ -21,6 +21,8 @@ from medialib.lib import (
     commentarynames,
     dvdcompare,
     llmclient,
+    llmladder,
+    modelmeter,
 )
 from medialib.lib.commentarynames import FileCommentary
 
@@ -55,7 +57,7 @@ class _StubServer:
 
     def install(self, monkeypatch, model: llmclient.Llm) -> None:
         @contextmanager
-        def _serve(detail=None):
+        def _serve(detail=None, **_kwargs):
             self.calls.append({"mode": "serving", "model": model.name})
             yield model
 
@@ -243,7 +245,7 @@ class TestMatchTracksAndPickPage:
         ], web=True)
         stub.install(monkeypatch, model)
 
-        usage = aicommentarynames.Usage()
+        usage = modelmeter.Usage()
         logged: list[str] = []
         listing, order, note = aicommentarynames.match_tracks(
             [FileCommentary("2", "Commentary 1"),
@@ -259,9 +261,8 @@ class TestMatchTracksAndPickPage:
         assert "claude-web" in note
         assert "German intro" in note
         assert any(c.get("mode") == "searching" for c in stub.calls)
-        assert not any(c.get("mode") == "serving" for c in stub.calls)
         assert usage.requests == 1
-        assert "commentary" in usage.line()
+        assert "commentary" in usage.line(aicommentarynames.PURPOSE)
         assert meter.is_file() and meter.read_text(encoding="utf-8").strip()
 
     def test_match_tracks_uses_serving_when_no_web_and_falls_back_on_error(
@@ -276,7 +277,7 @@ class TestMatchTracksAndPickPage:
         stub1.install(monkeypatch, first)
         stub2.install(monkeypatch, second)
 
-        usage = aicommentarynames.Usage()
+        usage = modelmeter.Usage()
         logged: list[str] = []
         listing, order, note = aicommentarynames.match_tracks(
             [FileCommentary("2", "Commentary 1"),
@@ -320,7 +321,7 @@ class TestMatchTracksAndPickPage:
             dvdcompare.SearchEntry("101", ("Nightfall Harbour",), "bluray", "1987", False),
             dvdcompare.SearchEntry("202", ("Nightfall Harbour",), "bluray", "1987", False),
         ]
-        usage = aicommentarynames.Usage()
+        usage = modelmeter.Usage()
         logged: list[str] = []
         fid, note = aicommentarynames.pick_page(
             fitting, "Nightfall Harbour", "1987", "bluray",
@@ -465,10 +466,10 @@ class TestIntroLanes:
             tracks = request.count("Track ")
             with lock:
                 asked.append(tracks)
-            return _batch_answer(*[
+            return llmladder.Answer(_batch_answer(*[
                 {"n": n, "name": "Commentary by Speaker %d" % n,
                  "confidence": "high", "why": "named"}
-                for n in range(1, tracks + 1)]), "lane-model"
+                for n in range(1, tracks + 1)]), "lane-model")
 
         monkeypatch.setattr(aicommentarynames, "_ask", ask)
         monkeypatch.setattr(aicommentarynames, "name_from_intro",
@@ -599,7 +600,7 @@ class TestIntroBatching:
             '{"name": null, "confidence": "low", "why": "nobody named"}',
         ])
         stub.install(monkeypatch, model)
-        usage = aicommentarynames.Usage()
+        usage = modelmeter.Usage()
 
         results = aicommentarynames.names_from_intros(
             self.INTROS[:2], title="Quillfeather Lane", models=[model],

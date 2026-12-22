@@ -24,18 +24,13 @@ recorded for the run's closing total when ``meter_file`` is given.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 
 from medialib.lib import (
     aiads,
-    llmbatch,
     llmclient,
     llmroster,
-    modelmeter,
     runlog,
-    safety,
     settings,
 )
 from medialib.lib.comicchapters import ComicChapter
@@ -69,8 +64,6 @@ LOOK_GEOMETRY = aiads.LOOK_GEOMETRY
 # The ad check is given one item's time (llmItemSeconds) for every this many
 # pages so long omnibuses are not cut off partway through.
 PAGES_PER_ITEM = 100
-
-_PREPARE_THREADS = 4
 
 _VERDICT_SHAPE = aiads.VERDICT_SHAPE
 
@@ -299,121 +292,26 @@ def are_ads(
         )
     )
     count = len(paths)
-    verdicts: list[bool] = [False] * count
     if not count:
-        return verdicts
+        return []
     if not enabled():
         _detail("    Comic pages not checked for ads: the %s setting is off"
                 % SWITCH_VARIABLE)
-        return verdicts
+        return [False] * count
     if models is None:
         models, why = llmroster.optional(llmroster.COMIC_ADS)
         if not models:
             _detail("    Comic pages not checked for ads: %s" % why)
-            return verdicts
+            return [False] * count
     elif not models:
-        return verdicts
+        return [False] * count
 
-    names = (
-        list(page_names)
-        if page_names is not None
-        else [os.path.basename(path) for path in paths]
-    )
-    labels = [
-        "%s: %s" % (book_name, name) if book_name and name
-        else name or os.path.basename(path)
-        for path, name in zip(paths, names, strict=True)
-    ]
-    dests = [path + ".ad.jpg" for path in paths]
-    pictures = [""] * count
-    answers = [""] * count
-    unrenderable = [False] * count
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            pending = [
-                at for at in range(count)
-                if not unrenderable[at] and not answers[at]
-            ]
-            if not pending:
-                break
-            try:
-                with llm.serving(_detail) as bound:
-                    # The server may hold another model than the roster says.
-                    if not bound.sees_images():
-                        _detail("    %s does not see pictures"
-                                % (bound.model or llm.name))
-                        continue
-                    todo = [at for at in pending if not pictures[at]]
-                    if todo:
-                        with ThreadPoolExecutor(_PREPARE_THREADS) as pool:
-                            for at, picture in zip(
-                                todo,
-                                pool.map(
-                                    lambda at: prepare(paths[at], dests[at]),
-                                    todo,
-                                ),
-                                strict=True,
-                            ):
-                                if picture:
-                                    pictures[at] = picture
-                                else:
-                                    unrenderable[at] = True
-                                    _log(
-                                        "%s: kept page (could not render image "
-                                        "for ad-check vision model)"
-                                        % labels[at]
-                                    )
-                    asked = [at for at in pending if pictures[at]]
-
-                    def ask(group: Sequence[int],
-                            bound: llmclient.Llm = bound,
-                            name: str = llm.name) -> None:
-                        page_nums = [at + 1 for at in group]
-                        with spans.timing():
-                            found = bound.ask_pictures(
-                                SYSTEM,
-                                group_prompt(page_nums, count, book_name, chapters),
-                                [
-                                    page_prompt(num, count, book_name, chapters)
-                                    for num in page_nums
-                                ],
-                                [pictures[at] for at in group],
-                                tally,
-                                objects=True,
-                            )
-                        for at, text in zip(group, found, strict=True):
-                            if text:
-                                answers[at] = text
-                            else:
-                                _log("%s: ad check failed on %s: no answer"
-                                     % (labels[at], name))
-
-                    llmclient.at_once(
-                        llmbatch.split(asked, llmroster.batch_size(
-                            llmroster.COMIC_ADS, bound)),
-                        ask, bound.lanes())
-            except llmclient.LlmError as error:
-                _log("%s: ad check failed on %s: %s"
-                     % (book_name or "book", llm.name, error))
-    finally:
-        for path, dest, picture in zip(paths, dests, pictures, strict=True):
-            if dest != path:
-                safety.remove_quietly(dest)
-            if picture and picture not in (path, dest):
-                safety.remove_quietly(picture)
-        if tally.requests:
-            _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file and tally.requests:
-            modelmeter.record(meter_file, spans, tally)
-
-    for at in range(count):
-        if not answers[at]:
-            continue
-        is_ad, why = parse_verdict(answers[at])
-        if is_ad:
-            _log("%s: dropped ad (%s)" % (labels[at], why))
-            verdicts[at] = True
-        else:
-            _detail("    %s: kept page (%s)" % (labels[at], why))
-    return verdicts
+    return aiads.pages_of_ads(
+        paths, models, llmroster.COMIC_ADS,
+        name=book_name, what="book", page_names=page_names, system=SYSTEM,
+        group_prompt=lambda numbers: group_prompt(
+            numbers, count, book_name, chapters),
+        page_prompt=lambda number: page_prompt(
+            number, count, book_name, chapters),
+        verdict_of=parse_verdict, prepare=prepare, purpose=PURPOSE,
+        meter_file=meter_file)

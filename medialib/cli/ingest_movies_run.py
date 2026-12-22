@@ -40,7 +40,6 @@ from medialib.cli.ingest_movies import log
 from medialib.lib import (
     aibonuscategory,
     aicommentary,
-    aicommentarynames,
     aieditions,
     aifilmyear,
     ailistproposals,
@@ -169,14 +168,14 @@ class Run:
     # the run does its first phases. Read with a default too.
     carry: carryphase.LibraryCarry | None
     # What the vision model reading picture subtitles was asked over the run
-    # (subtitleocr.Usage). Read with a default too.
-    ocr_usage: subtitleocr.Usage | None
+    # (modelmeter.Usage). Read with a default too.
+    ocr_usage: modelmeter.Usage | None
     # What the language model judging ambiguous audio tracks was asked over
-    # the run (aicommentary.Usage). Read with a default too.
-    commentary_judge_usage: aicommentary.Usage | None
+    # the run (modelmeter.Usage). Read with a default too.
+    commentary_judge_usage: modelmeter.Usage | None
     # What the commentary-naming model was asked over the run
-    # (aicommentarynames.Usage). Read with a default too.
-    commentary_names_usage: aicommentarynames.Usage | None
+    # (modelmeter.Usage). Read with a default too.
+    commentary_names_usage: modelmeter.Usage | None
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -373,7 +372,7 @@ class Run:
                         "be taken out of the film to read"
                         % (job.row.sub_word, job.track.id))
                     continue
-                usage = subtitleocr.Usage()
+                usage = modelmeter.Usage()
                 engine = subtitleocr.recognise(image, job.row, job.srt, say,
                                                usage=usage)
                 if not engine:
@@ -389,7 +388,7 @@ class Run:
                 # The vision model's account, as generate-chapters gives its
                 # own: also where it was asked and another engine read.
                 if usage.requests:
-                    say("    model %s" % usage.line())
+                    say("    model %s" % usage.line("ocr"))
                     run_usage = getattr(self, "ocr_usage", None)
                     if run_usage is not None:
                         run_usage.merge(usage)
@@ -1418,7 +1417,7 @@ def _names_only(result, program: str, script_dir: str, roots: list,
     if not phasemodes._may_overwrite(script_dir, names,
                                      (phasemodes.COMMENTARY_NAMES_LIST,)):
         return 1
-    usage = aicommentarynames.Usage()
+    usage = modelmeter.Usage()
     film_tags: dict[tuple[str, str], str] = {}
     site = commentarynaming._make_dvdcompare_site(script_dir, log, usage,
                                                   film_tags)
@@ -1605,13 +1604,13 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     untested_subtitle_movies: set = set()
     tagged: dict = {}
     # What the vision model reading picture subtitles was asked, over the run.
-    ocr_usage = subtitleocr.Usage()
+    ocr_usage = modelmeter.Usage()
     ads_meter = os.path.join(ram_root, "subtitleAds.meter")
     # What the language model judging ambiguous audio tracks was asked.
-    commentary_judge_usage = aicommentary.Usage()
+    commentary_judge_usage = modelmeter.Usage()
     bonus_meter = os.path.join(ram_root, "bonusCategoryMeter.jsonl")
     # What the commentary-naming model was asked, over the run.
-    commentary_names_usage = aicommentarynames.Usage()
+    commentary_names_usage = modelmeter.Usage()
 
     # Named above the phases a Ctrl+C can cut short, so an ingest stopped halfway
     # still recaps the renames it held back instead of leaving them buried in
@@ -2080,21 +2079,21 @@ def _flag_commentaries(movie: str, tracks: list, names: dict,
             pass
 
 
-def _report_commentary_judge_usage(usage: aicommentary.Usage) -> None:
+def _report_commentary_judge_usage(usage: modelmeter.Usage) -> None:
     """The language model's account over the run for judging ambiguous audio
     tracks: only where it judged more than one, since one track's line already
     said it all."""
     if len(usage.spans.all()) > 1:
         log("Model time over the run (commentary judgement):\n    %s"
-            % usage.line())
+            % usage.line(aicommentary.PURPOSE))
 
 
-def _report_ocr_usage(usage: subtitleocr.Usage) -> None:
+def _report_ocr_usage(usage: modelmeter.Usage) -> None:
     """The vision model's account over the run, the way generate-chapters
     closes a run of several files: only where it read more than one
     subtitle, since one subtitle's line already said it all."""
     if len(usage.spans.all()) > 1:
-        log("Model time over the run (subtitle OCR):\n    %s" % usage.line())
+        log("Model time over the run (subtitle OCR):\n    %s" % usage.line("ocr"))
 
 
 def _report_subtitle_ads_usage(meter_file: str) -> None:

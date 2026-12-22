@@ -51,6 +51,7 @@ from dataclasses import dataclass
 from medialib.lib import (
     llmbatch,
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     plexserver,
@@ -569,54 +570,54 @@ def parse_batch_answer(answer: str, entries: Sequence[Entry],
 
 
 def _ask_one(entry: Entry, models: Sequence[llmclient.Llm],
-             spans: modelmeter.Spans, tally: modelmeter.Tally) -> Suggestion:
-    request = prompt(entry)
-    last_error = ""
-    for llm in models:
-        try:
-            with llm.serving(_detail) as bound:
-                asker = bound.searching(PURPOSE) or bound
-                with spans.timing():
-                    answer = asker.ask(SYSTEM, request, tally)
-            return parse_answer(answer, entry, model=llm.name)
-        except llmclient.LlmError as error:
-            last_error = str(error)
-            _log("No Letterboxd match suggestion from %s for %s: %s"
-                 % (llm.name, entry.subject, error))
+             usage: modelmeter.Usage) -> Suggestion:
+    errors: list[str] = []
+
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        errors.append(str(error))
+        _log("No Letterboxd match suggestion from %s for %s: %s"
+             % (name, entry.subject, error))
+
+    given = llmladder.ask(models, SYSTEM, prompt(entry), usage, PURPOSE,
+                          failed, search=llmladder.FIRST)
+    if given.model:
+        return parse_answer(given.text, entry, model=given.model)
     return Suggestion(
         entry=entry,
-        rejected="model error: %s" % (last_error or "no model answered"),
+        rejected="model error: %s" % (errors[-1] if errors
+                                      else "no model answered"),
     )
 
 
 def _ask_batch(batch: Sequence[Entry], models: Sequence[llmclient.Llm],
-               spans: modelmeter.Spans, tally: modelmeter.Tally
-               ) -> list[Suggestion]:
+               usage: modelmeter.Usage) -> list[Suggestion]:
     """A suggestion for each entry of ``batch``, asked of the first model of
     the ladder that answers in one request - or, where none answers or the
-    answer is not one per numbered entry, of each entry one at a time."""
+    answer is not one per numbered entry, of each entry one at a time. Where no
+    model can be asked now, none is asked again for each entry."""
     if len(batch) == 1:
-        return [_ask_one(batch[0], models, spans, tally)]
-    request = batch_prompt(batch)
-    for llm in models:
-        try:
-            with llm.serving(_detail) as bound:
-                asker = bound.searching(PURPOSE) or bound
-                with spans.timing():
-                    answer = asker.ask(BATCH_SYSTEM, request, tally)
-        except llmclient.LlmError as error:
-            _log("No Letterboxd match suggestions from %s for %d entry(s) "
-                 "at once: %s" % (llm.name, len(batch), error))
-            continue
-        suggestions = parse_batch_answer(answer, batch, model=llm.name)
+        return [_ask_one(batch[0], models, usage)]
+    errors: list[str] = []
+
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        errors.append(str(error))
+        _log("No Letterboxd match suggestions from %s for %d entry(s) "
+             "at once: %s" % (name, len(batch), error))
+
+    given = llmladder.ask(models, BATCH_SYSTEM, batch_prompt(batch), usage,
+                          PURPOSE, failed, search=llmladder.FIRST)
+    if given.not_now:
+        return [Suggestion(entry=entry, rejected="model error: " + errors[-1])
+                for entry in batch]
+    if given.model:
+        suggestions = parse_batch_answer(given.text, batch, model=given.model)
         if suggestions is not None:
             return suggestions
         _log("%s's answer for %d Letterboxd entry(s) at once was not one "
-             "per entry" % (llm.name, len(batch)))
-        break
+             "per entry" % (given.model, len(batch)))
     _detail("Asking about those %d Letterboxd entry(s) one at a time"
             % len(batch))
-    return [_ask_one(entry, models, spans, tally) for entry in batch]
+    return [_ask_one(entry, models, usage) for entry in batch]
 
 
 def suggest_matches(entries: Sequence[Entry], *,
@@ -647,18 +648,12 @@ def suggest_matches(entries: Sequence[Entry], *,
     if not models:
         return []
 
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
     suggestions: list[Suggestion] = []
     count = llmroster.batch_size(llmroster.LETTERBOXD_MATCH,
                                  models[0].searching(PURPOSE) or models[0])
-    try:
+    with llmladder.metered(PURPOSE, _log, meter_file) as usage:
         for batch in llmbatch.split(entries, count):
-            suggestions.extend(_ask_batch(batch, models, spans, tally))
-    finally:
-        if tally.requests:
-            _log(modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+            suggestions.extend(_ask_batch(batch, models, usage))
     return suggestions
 
 

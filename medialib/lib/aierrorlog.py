@@ -28,7 +28,16 @@ import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
-from medialib.lib import errorlog, llmclient, llmroster, modelmeter, runcontext, runlog, settings
+from medialib.lib import (
+    errorlog,
+    llmclient,
+    llmladder,
+    llmroster,
+    modelmeter,
+    runcontext,
+    runlog,
+    settings,
+)
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -559,28 +568,20 @@ def _triage_file_inner(path: str, *,
         return []
 
     request = prompt(unique, omitted=omitted)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used_model = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    with spans.timing():
-                        answer = bound.ask(SYSTEM, request, tally)
-                    used_model = bound.model or llm.name
-                break
-            except llmclient.LlmError as error:
-                _detail("Error triage skipped by %s: %s" % (llm.name, error))
-    finally:
-        if meter_file and tally.requests:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _detail("Error triage skipped by %s: %s" % (name, error))
+
+    used = modelmeter.Usage()
+    given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+    if meter_file and used.tally.requests:
+        modelmeter.record(meter_file, used.spans, used.tally)
+    answer, used_model = given.text, given.served_by
 
     advice = parse_advice(answer, [record.index for record in unique])
     if not advice:
-        if tally.requests:
+        if used.tally.requests:
             _detail("Error triage gave no usable advice (%s)"
-                    % modelmeter.rate_line(PURPOSE, spans.seconds, tally))
+                    % modelmeter.rate_line(PURPOSE, used.spans.seconds, used.tally))
         return []
 
     if append:
@@ -590,6 +591,6 @@ def _triage_file_inner(path: str, *,
         _log("Advisory triage for %d unexplained error(s) in %s%s (advisory only):"
              % (len(advice), path, who))
         _say(format_console(unique, advice, log_path=path, model_name=used_model))
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
+        if used.tally.requests:
+            _log("    " + modelmeter.rate_line(PURPOSE, used.spans.seconds, used.tally))
     return advice

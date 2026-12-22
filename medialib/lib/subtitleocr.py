@@ -69,7 +69,7 @@ from medialib.lib import (
     tooldeps,
 )
 
-__all__ = ["TOOL", "Usage", "available", "engines",
+__all__ = ["TOOL", "available", "engines",
            "extract", "group_size", "recognise"]
 
 TOOL = "seconv"
@@ -127,37 +127,6 @@ _READ_FROM = {".sup": ".sup", ".sub": ".idx"}
 
 # The engines already said to be unusable, so a run says it once each.
 _said: set = set()
-
-
-class Usage:
-    """What the vision model was asked, on one subtitle or over a run: the
-    requests it answered and the tokens their replies report
-    (:class:`modelmeter.Tally`), and the stretches of time it was at work
-    (:class:`modelmeter.Spans`). Safe to count into from many threads."""
-
-    def __init__(self) -> None:
-        self.tally = modelmeter.Tally()
-        self.spans = modelmeter.Spans()
-
-    @property
-    def requests(self) -> int:
-        return self.tally.requests
-
-    @property
-    def seconds(self) -> float:
-        """The wall-clock the model was at work, each moment once."""
-        return self.spans.seconds
-
-    def merge(self, other: Usage) -> None:
-        self.tally.merge(other.tally)
-        self.spans.merge(other.spans)
-
-    def line(self) -> str:
-        """The usage said the way generate-chapters says a pass
-        (:func:`modelmeter.rate_line`); "" when the model was never asked."""
-        if not self.requests:
-            return ""
-        return modelmeter.rate_line("ocr", self.seconds, self.tally)
 
 
 def group_size(context_tokens: int) -> int:
@@ -340,7 +309,7 @@ def _line_height(lines: list) -> int:
 
 
 def _read_group(llm: llmclient.Llm, row, group: list, line_height: int,
-                options: dict | None, usage: Usage) -> list[str | None]:
+                options: dict | None, usage: modelmeter.Usage) -> list[str | None]:
     """The text of each picture of ``group``, in order - None for one the
     model would not read. Asked in one numbered request; a group answered
     with no usable array, and a picture whose answer is short of its lines,
@@ -372,7 +341,7 @@ def _read_group(llm: llmclient.Llm, row, group: list, line_height: int,
 
 def _read_by_vision(image: str, row, out: str, environ,
                     log: Callable[[str], None],
-                    usage: Usage | None = None,
+                    usage: modelmeter.Usage | None = None,
                     models: Sequence[llmclient.Llm] | None = None) -> str:
     """The picture subtitle read into a SubRip in ``out`` by the first vision
     model of the roster's ``subtitle-ocr`` ladder that can be had now; ""
@@ -411,7 +380,7 @@ def _read_by_vision(image: str, row, out: str, environ,
 
 def _read_with(llm: llmclient.Llm, lines: list, row, out: str,
                log: Callable[[str], None],
-               usage: Usage | None = None) -> str:
+               usage: modelmeter.Usage | None = None) -> str:
     """The picture subtitle read by ``llm``: see :func:`_read_by_vision`.
     Its requests are timed into ``usage`` as one stretch, from the first
     one's start to the last one's end, however many ran at once."""
@@ -420,7 +389,7 @@ def _read_with(llm: llmclient.Llm, lines: list, row, out: str,
     line_height = _line_height(lines)
     groups = llmbatch.split(lines, llmroster.batch_size(llmroster.SUBTITLE_OCR, llm))
     options = ocrengines.vision_options(llm)
-    usage = Usage() if usage is None else usage
+    usage = modelmeter.Usage() if usage is None else usage
     with usage.spans.timing():
         texts = [text for found in llmclient.at_once(
                      groups,
@@ -468,7 +437,7 @@ def _written(stdout: str, out: str) -> str:
 
 def recognise(image: str, row, srt: str,
               log: Callable[[str], None], environ=None,
-              usage: Usage | None = None) -> str:
+              usage: modelmeter.Usage | None = None) -> str:
     """The picture subtitle ``image``, in the language of ``row`` (one of
     :func:`languages.recognised`), read into ``srt`` by the first engine
     that manages it; the engine's name, or "" when none did. An engine that

@@ -438,7 +438,7 @@ class TestLlmFallback:
         }
 
         class _StandIn:
-            name = "stand-in"
+            name = model = "stand-in"
             asked = []
 
             def lanes(self):
@@ -496,7 +496,7 @@ class TestLlmFallback:
         _write(os.path.join(folder, "Other", "Photo Gallery.mkv"), "existing")
 
         class _StandIn:
-            name = "stand-in"
+            name = model = "stand-in"
 
             def lanes(self):
                 return 1

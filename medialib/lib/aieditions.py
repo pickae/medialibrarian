@@ -38,6 +38,7 @@ from medialib.lib import (
     filmfolders,
     formatting,
     llmclient,
+    llmladder,
     llmroster,
     modelmeter,
     plexnames,
@@ -492,32 +493,19 @@ def _ask(system: str, request: str, *,
     if not ladder:
         return ""
 
-    call_tally = modelmeter.Tally()
-    call_spans = modelmeter.Spans()
-    answer = ""
-    try:
-        for llm in ladder:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with call_spans.timing():
-                    answer = searcher.ask(system, request, call_tally)
-                break
-            except llmclient.LlmError as error:
-                log("    No edition suggestion from %s: %s" % (
-                    llm.name, error))
-    finally:
-        if call_tally.requests:
-            log("    " + modelmeter.rate_line(
-                PURPOSE, call_spans.seconds, call_tally))
-        if meter_file:
-            modelmeter.record(meter_file, call_spans, call_tally)
-        if tally is not None:
-            tally.merge(call_tally)
-        if spans is not None:
-            spans.merge(call_spans)
-    return answer
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("    No edition suggestion from %s: %s" % (name, error))
+
+    into = modelmeter.Usage()
+    with llmladder.metered(PURPOSE, log, meter_file, into,
+                           indent="    ") as used:
+        given = llmladder.ask(ladder, system, request, used, PURPOSE, failed,
+                              search=llmladder.ONLY)
+    if tally is not None:
+        tally.merge(into.tally)
+    if spans is not None:
+        spans.merge(into.spans)
+    return given.text
 
 
 def classify_strays(folder_path: str, reason: str, strays: Sequence[str], *,

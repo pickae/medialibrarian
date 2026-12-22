@@ -32,8 +32,8 @@ from medialib.lib import (
     formatting,
     languages,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     mutagentags,
     onlinecover,
     settings,
@@ -517,27 +517,14 @@ def tag_book(joined: str, input_path: str, output_name: str,
                      existing_tags=existing, cover_hints=cover_hints,
                      probe=probe, fields=fields)
     system = _SYSTEMS.get(subject.content, SYSTEM)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    model_used = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(system, request, tally)
-                model_used = llm.name
-                break
-            except llmclient.LlmError as error:
-                _log("    No %s tags from %s"
-                     % ("music" if music else "book", llm.name) + ": %s" % error)
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    No %s tags from %s"
+             % ("music" if music else "book", name) + ": %s" % error)
+
+    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
+        given = llmladder.ask(searchers, system, request, used, PURPOSE,
+                              failed, search=llmladder.ONLY)
+    answer, model_used = given.text, given.model
 
     if music:
         found = parse_music_tags(answer, fields) if answer else {}

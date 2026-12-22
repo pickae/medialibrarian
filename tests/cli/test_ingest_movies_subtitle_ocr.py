@@ -172,7 +172,7 @@ class TestTheRemuxReadsThem:
             self, monkeypatch, tmp_path):
         """Said the way generate-chapters says a pass, and added up over the
         run with the time two subtitles shared counted once."""
-        usage = run_module.subtitleocr.Usage()
+        usage = run_module.modelmeter.Usage()
         state = run_module.Run(subtitle_languages=(ENGLISH, FRENCH),
                                omit_phases=frozenset(), ocr_usage=usage)
         _calls, lines = self._read(monkeypatch, tmp_path, engine="vision",

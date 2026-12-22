@@ -29,7 +29,7 @@ import os
 import re
 from collections.abc import Callable, Sequence
 
-from medialib.lib import llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import llmclient, llmladder, llmroster, runlog, settings
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -250,23 +250,14 @@ def _ask(system: str, request: str, *,
         if not models:
             _detail("  No model asked who the speakers are: %s" % why)
             return "", ""
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            try:
-                searcher = llm.searching(PURPOSE)
-                if searcher is not None:
-                    with spans.timing():
-                        return searcher.ask(system, request, tally), llm.name
-                with llm.serving(_detail) as bound, spans.timing():
-                    return bound.ask(system, request, tally), llm.name
-            except llmclient.LlmError as error:
-                log("  No answer about the speakers from %s: %s"
-                    % (llm.name, error))
-    finally:
-        if tally.requests:
-            log("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-    return "", ""
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log("  No answer about the speakers from %s: %s"
+            % (name, error))
+
+    with llmladder.metered(PURPOSE, log, indent="  ") as used:
+        given = llmladder.ask(models, system, request, used, PURPOSE,
+                              failed, search=llmladder.FIRST)
+    return given.text, given.model
 
 
 def models_asked() -> list[llmclient.Llm]:

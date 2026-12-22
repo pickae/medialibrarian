@@ -12,6 +12,7 @@ untouched.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pathlib
 
@@ -29,6 +30,8 @@ class _Model:
     """A stand-in model that records prompts and returns ``answer`` (or raises
     it)."""
 
+    model = ""
+
     def __init__(self, answer, *, can_search: bool = True, name: str = "stand-in"):
         self.answer = answer
         self.can_search = can_search
@@ -39,6 +42,10 @@ class _Model:
     def searching(self, purpose: str = ""):
         self.purpose = purpose
         return self if self.can_search else None
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system: str, prompt: str, tally=None):
         self.asked.append((system, prompt))

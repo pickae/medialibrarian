@@ -31,7 +31,7 @@ import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import formatting, llmclient, llmroster, modelmeter, runlog, settings
+from medialib.lib import formatting, llmclient, llmladder, llmroster, runlog, settings
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "MIN_YEAR", "YearLookup", "enabled",
            "prompt", "parse_answer", "lookup_year", "remember_answers"]
@@ -260,27 +260,14 @@ def lookup_year(folder_name: str, title: str,
 
     request = prompt(folder_name, title, file_names, runtime_seconds=seconds,
                      written_year=written, parent_name=parent_name)
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    used_model = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(PURPOSE)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(SYSTEM, request, tally)
-                used_model = llm.name
-                break
-            except llmclient.LlmError as error:
-                log('  "%s": no release year from %s: %s' % (
-                    folder_name, llm.name, error))
-    finally:
-        if tally.requests:
-            log("  " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        log('  "%s": no release year from %s: %s' % (
+            folder_name, name, error))
+
+    with llmladder.metered(PURPOSE, log, meter_file, indent="  ") as used:
+        given = llmladder.ask(searchers, SYSTEM, request, used, PURPOSE,
+                              failed, search=llmladder.ONLY)
+    answer, used_model = given.text, given.model
 
     if not answer:
         return YearLookup()

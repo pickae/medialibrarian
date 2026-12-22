@@ -5,6 +5,7 @@ medialib.lib.tmdblookup / medialib.lib.tmdbidentify.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 
@@ -27,6 +28,8 @@ pytestmark = pytest.mark.pure
 class _Model:
     """Stand-in web-searching model that records prompts and answers or raises."""
 
+    model = ""
+
     def __init__(self, answer, can_search: bool = True,
                  name: str = "stand-in") -> None:
         self.answer = answer
@@ -38,6 +41,10 @@ class _Model:
     def searching(self, purpose: str = ""):
         self.purpose = purpose
         return self if self.can_search else None
+
+    @contextlib.contextmanager
+    def serving(self, log, *, announce=True):
+        yield self
 
     def ask(self, system: str, prompt: str, tally=None, images=()):
         self.asked.append((system, prompt))

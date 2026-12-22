@@ -22,6 +22,7 @@ from medialib.lib import (
     llmproviders,
     llmroster,
     llmtraits,
+    modelmeter,
     ocrengines,
     runcontext,
     subtitleocr,
@@ -593,7 +594,7 @@ class TestTheVisionModel:
 
     def _counted(self, monkeypatch, tmp_path, server, jobs="2"):
         """The pictures read straight off the server, seconv's part stood
-        in for, into a fresh :class:`subtitleocr.Usage`."""
+        in for, into a fresh :class:`modelmeter.Usage`."""
         folder = tmp_path / "pictures"
         folder.mkdir()
         lines = []
@@ -606,7 +607,7 @@ class TestTheVisionModel:
                             lambda *a, **k: None)
         llm = llmclient.Llm("openai", server["url"] + "/v1", "vision-35b",
                             jobs=int(jobs), said={"vision": True})
-        usage = subtitleocr.Usage()
+        usage = modelmeter.Usage()
         written = subtitleocr._read_with(
             llm, lines, FRENCH, str(tmp_path), lambda line: None, usage)
         assert written
@@ -624,7 +625,7 @@ class TestTheVisionModel:
         assert (usage.requests, usage.tally.counted) == (2, 2)
         assert (usage.tally.read, usage.tally.tokens) == (400, 14)
         assert len(usage.spans.all()) == 1
-        line = usage.line()
+        line = usage.line("ocr")
         assert line.startswith("ocr:")
         assert "14 token(s) written" in line
         assert "400 read, 414 in all" in line
@@ -633,7 +634,7 @@ class TestTheVisionModel:
                                                       tmp_path, server):
         usage = self._counted(monkeypatch, tmp_path, server)
         assert (usage.requests, usage.tally.counted) == (1, 0)
-        assert usage.line().endswith(", tokens not reported")
+        assert usage.line("ocr").endswith(", tokens not reported")
 
     def test_a_refused_request_is_not_counted(self, monkeypatch, tmp_path,
                                               server):
@@ -700,7 +701,7 @@ class TestGroupSizeAndConcurrency:
         monkeypatch.setattr(subtitleocr.toolcapture, "watched",
                             lambda *a, **k: None)
         srt = subtitleocr._read_with(llm, lines, FRENCH, str(tmp_path),
-                                     lambda line: None, subtitleocr.Usage())
+                                     lambda line: None, modelmeter.Usage())
         assert srt
         assert sorted(batches, reverse=True) == [8, 2]
         assert peak == 1
@@ -746,7 +747,7 @@ class TestVisionRosterAndFallback:
         monkeypatch.setattr(llmproviders, "_post_openai", fake_post)
         monkeypatch.setattr(subtitleocr.toolcapture, "watched",
                             lambda *a, **k: None)
-        usage = subtitleocr.Usage()
+        usage = modelmeter.Usage()
         srt = subtitleocr._read_with(llm, lines, FRENCH, str(tmp_path),
                                      lambda line: None, usage)
         assert srt
@@ -756,8 +757,8 @@ class TestVisionRosterAndFallback:
         assert calls[0][0] == 3 and calls[0][1] is True and calls[0][3] == 600
         assert calls[1][0] == 1 and calls[1][1] is True and calls[1][3] == 200
         assert (usage.requests, usage.tally.read, usage.tally.tokens) == (2, 400, 16)
-        assert "16 token(s) written" in usage.line()
-        assert "400 read, 416 in all" in usage.line()
+        assert "16 token(s) written" in usage.line("ocr")
+        assert "400 read, 416 in all" in usage.line("ocr")
 
     def test_responses_api_token_names_are_reported(self):
         assert llmproviders._reported_tokens(
@@ -920,6 +921,6 @@ def test_a_subtitles_requests_wait_out_a_full_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "ask_pictures", fake_ask_pictures)
     texts = subtitleocr._read_group(
         llm, FRENCH, [("00:00:01,000", "00:00:02,000", str(png), 50)], 50,
-        None, subtitleocr.Usage())
+        None, modelmeter.Usage())
     assert texts == ["a line"]
     assert asked["queue_waits"] == subtitleocr._VISION_QUEUE_WAITS > 0

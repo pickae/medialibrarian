@@ -31,8 +31,8 @@ from medialib.lib import (
     chapters,
     formatting,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     onlinecover,
     runlog,
     settings,
@@ -189,25 +189,13 @@ def ask_searching(searchers: Sequence[llmclient.Llm], purpose: str,
     The book's table of contents here and a comic's (aicomicchapters) are
     both this one question put to a searching model; only what they ask and
     how they read the answer differ."""
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    try:
-        for llm in searchers:
-            searcher = llm.searching(purpose)
-            if searcher is None:
-                continue
-            try:
-                with spans.timing():
-                    answer = searcher.ask(system, request, tally)
-                break
-            except llmclient.LlmError as error:
-                _log(failed % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(purpose, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
-    return answer
+    def said(name: str, error: llmclient.LlmError) -> None:
+        _log(failed % (name, error))
+
+    with llmladder.metered(purpose, _log, meter_file, indent="    ") as used:
+        given = llmladder.ask(searchers, system, request, used, purpose, said,
+                              search=llmladder.ONLY)
+    return given.text
 
 
 def book_titles(input_path: str, output_name: str,

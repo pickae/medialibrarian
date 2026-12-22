@@ -65,6 +65,12 @@ class _StubModel:
         model = self
 
         class _Searcher:
+            model = ""
+
+            @contextlib.contextmanager
+            def serving(self, _log=None):
+                yield self
+
             def ask(self, system: str, user: str,
                     tally: modelmeter.Tally | None = None) -> str:
                 return model._answer("search:" + purpose, system, user, tally)
@@ -76,6 +82,8 @@ class _StubModel:
         model = self
 
         class _Bound:
+            model = ""
+
             def ask(self, system: str, user: str,
                     tally: modelmeter.Tally | None = None) -> str:
                 return model._answer("serve", system, user, tally)

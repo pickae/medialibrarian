@@ -33,8 +33,8 @@ from medialib.lib import (
     enums,
     languages,
     llmclient,
+    llmladder,
     llmroster,
-    modelmeter,
     runlog,
     settings,
 )
@@ -572,22 +572,15 @@ def _ask(
         if not models:
             _detail("    No model asked for track role: %s" % why)
             return None
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound, spans.timing():
-                    answer = bound.ask(SYSTEM, prompt_text, tally)
-                break
-            except llmclient.LlmError as error:
-                _log("    Track role not classified by %s: %s"
-                     % (llm.name, error))
-    finally:
-        if tally.requests:
-            _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file:
-            modelmeter.record(meter_file, spans, tally)
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        _log("    Track role not classified by %s: %s"
+             % (name, error))
+
+    with llmladder.metered(
+            PURPOSE, _detail, meter_file, indent="    ") as used:
+        given = llmladder.ask(models, SYSTEM, prompt_text, used, PURPOSE,
+                              failed)
+    answer = given.text
     if not answer:
         return None
     return parse_verdict(answer, allowed)

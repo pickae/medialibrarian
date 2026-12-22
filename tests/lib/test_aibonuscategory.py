@@ -350,6 +350,12 @@ class TestClassifyMany:
             "Other", ""]
         assert len(model.asked) == 3
 
+    def test_a_batch_no_server_took_is_not_asked_again_one_by_one(self):
+        model = _Model(llmclient.NoServerError("nobody there"))
+        assert aibonuscategory.classify_many(
+            ["Photo Gallery.mkv", "Featurette.mkv"], models=[model]) == ["", ""]
+        assert len(model.asked) == 1
+
     def test_switch_off_never_asks_the_model(self, monkeypatch):
         monkeypatch.setenv(aibonuscategory.SWITCH_VARIABLE, "off")
         model = _Model("")
