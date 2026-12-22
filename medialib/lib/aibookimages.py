@@ -385,6 +385,8 @@ def _classify_prepared(images: Sequence[tuple[str, str, bool]],
                     SYSTEM, request, alone_requests,
                     [pictures[at] for at in together], tally, objects=True,
                     reask=lambda _index, text: parse_verdict(text) is None)
+        except llmclient.NOT_NOW:
+            raise
         except llmclient.LlmError as error:
             _log("    Book images: model error (%s) -> keep" % error)
             answers = [None] * len(together)
@@ -414,12 +416,15 @@ def _ask_alone(picture: str, relative_path: str, matched_substring: bool,
                tally: modelmeter.Tally | None,
                spans: modelmeter.Spans | None) -> Verdict | None:
     """The logged verdict of one prepared picture, asked in a request of its
-    own; None on any error or unreadable verdict."""
+    own; None on any error or unreadable verdict, unless the model cannot be
+    asked at all now (:data:`llmclient.NOT_NOW`, raised)."""
     request = prompt(relative_path, book_name, title=title, author=author,
                      matched_substring=matched_substring, size_bytes=size_bytes)
     try:
         with _timing(spans):
             answer = bound.ask(SYSTEM, request, tally, images=[picture])
+    except llmclient.NOT_NOW:
+        raise
     except llmclient.LlmError as error:
         _log("    Book image %s: model error (%s) -> keep" % (relative_path, error))
         return None
@@ -459,9 +464,9 @@ def junk_images(directory: str, image_paths: Sequence[str],
     see images, falls back cleanly to ``junk_substrings``. Otherwise shows each
     non-cover candidate image (substring matches first, up to
     :data:`MAX_IMAGES_PER_BOOK`) to the first available vision model, in
-    groups of :func:`llmroster.batch_size` (:func:`classify_images`), and
-    returns only those classified as high-confidence ``"ad"``. Any ``LlmError``
-    keeps the affected image(s).
+    groups of :func:`llmroster.batch_size` (:func:`classify_images`), those
+    it gave no verdict on to the next, and returns only those classified as
+    high-confidence ``"ad"``. An image no model gave a verdict on is kept.
     """
     if not image_paths:
         return []
@@ -494,11 +499,14 @@ def junk_images(directory: str, image_paths: Sequence[str],
 
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     dropped: list[str] = []
+    pending = candidates
     checked = False
     had_error = False
     try:
         with tempfile.TemporaryDirectory(prefix="aibookimg.") as scratch_dir:
             for llm in lookers:
+                if not pending:
+                    break
                 try:
                     with llm.serving(_detail) as bound:
                         if not bound.sees_images():
@@ -506,7 +514,7 @@ def junk_images(directory: str, image_paths: Sequence[str],
                                     % (bound.model or llm.name))
                             continue
                         checked = True
-                        groups = llmbatch.split(candidates, llmroster.batch_size(
+                        groups = llmbatch.split(pending, llmroster.batch_size(
                             llmroster.BOOK_IMAGE_CHECK, bound))
                         for group in groups:
                             verdicts = classify_images(
@@ -523,10 +531,13 @@ def junk_images(directory: str, image_paths: Sequence[str],
                                 prepare=prepare,
                                 scratch_dir=scratch_dir,
                             )
-                            dropped.extend(
-                                path for path, verdict in zip(group, verdicts, strict=True)
-                                if should_drop(verdict))
-                        break
+                            for path, verdict in zip(group, verdicts, strict=True):
+                                if verdict is None:
+                                    continue
+                                pending = [left for left in pending
+                                           if left != path]
+                                if should_drop(verdict):
+                                    dropped.append(path)
                 except llmclient.LlmError as error:
                     had_error = True
                     _log("    Book images not checked by %s: %s"

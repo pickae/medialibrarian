@@ -91,11 +91,13 @@ from medialib.lib import (
     tooldeps,
 )
 from medialib.lib.llmrequest import (
+    NOT_NOW,
     LlmError,
     NoServerError,
     OutOfTimeError,
     RunInterruptedError,
     _deadline,
+    _limited_to,
     _out_of_time,
     _PermanentLlmError,
     _QueueFullError,
@@ -733,7 +735,9 @@ class Llm:
         its answer is not a JSON array of ``len(images)`` of them, each picture
         is asked again one at a time with ``alone_prompt`` - one for every
         picture, or a list of one each (None for a picture that still
-        fails). When the batch succeeds and ``reask(index, text)``
+        fails). A server that cannot be asked now (:data:`NOT_NOW`) is not
+        asked picture by picture: LlmError, or None for the pictures left
+        when some were answered already. When the batch succeeds and ``reask(index, text)``
         returns True for a picture, that picture alone is re-asked and its new
         answer replaces the batch's when it comes back. ``queue_waits`` is
         :meth:`ask`'s, for every request of the group."""
@@ -757,6 +761,8 @@ class Llm:
                     queue_waits=queue_waits)
                 found = (json_objects if objects else json_strings)(
                     reply, len(images))
+            except NOT_NOW:
+                raise
             except LlmError:
                 found = None
         if found is None:
@@ -768,6 +774,10 @@ class Llm:
                         numbered=True, options=options,
                         max_tokens=max_tokens_each, allow_empty=allow_empty,
                         retries=retries, queue_waits=queue_waits))
+                except NOT_NOW:
+                    if not any(text is not None for text in results):
+                        raise
+                    return results + [None] * (len(images) - len(results))
                 except LlmError:
                     results.append(None)
             return results
@@ -880,14 +890,16 @@ class Llm:
 def at_once(items: Sequence[T], ask: Callable[[T], R], lanes: int) -> list[R]:
     """``ask`` for each of ``items``, ``lanes`` at a time (a model's
     :meth:`Llm.lanes`); what each gave, in order. One after the other where
-    only one goes at a time."""
+    only one goes at a time. Each keeps to the :func:`time_limit` of the
+    thread that calls this."""
     workers = max(1, min(lanes, len(items)))
     if workers == 1:
         return [ask(item) for item in items]
     width = runcontext.thread_width() * workers
+    until = _deadline()
 
     def one(item: T) -> R:
-        with runcontext.threads_of(width):
+        with runcontext.threads_of(width), _limited_to(until):
             return ask(item)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1184,9 +1196,15 @@ def _strip_thinking(text: str) -> str:
     return text.strip()
 
 
+def _unescaped(text: str) -> str:
+    """``text`` without the backslashes JSON does not know."""
+    return _STRAY_ESCAPE.sub(r"\1", text)
+
+
 def longest_json(text: str):
     """The JSON object or array a model answered with, wherever in the text
-    it is - after a preamble, inside a fenced block. None when there is none.
+    it is - after a preamble, inside a fenced block, its stray backslashes
+    stripped. None when there is none.
 
     Where the text holds several, the longest is the answer: a model that
     talks about its answer quotes bits of it - ``"show": []`` - before
@@ -1196,6 +1214,9 @@ def longest_json(text: str):
     servers refuse: every model that can follow the prompt at all writes the
     JSON, and most of the rest is talk around it.
     """
+    # Repaired before it is read: skipping the object a stray escape is in
+    # would hand back a smaller one from inside it.
+    text = _unescaped(text)
     decoder = json.JSONDecoder()
     found, longest, start = None, 0, 0
     for match in re.finditer(r"[\[{]", text):
@@ -1246,7 +1267,7 @@ def _json_array(text: str) -> list | None:
         items = json.loads(snippet)
     except ValueError:
         try:
-            items = json.loads(_STRAY_ESCAPE.sub(r"\1", snippet))
+            items = json.loads(_unescaped(snippet))
         except ValueError:
             return None
     return items if isinstance(items, list) else None
