@@ -39,6 +39,7 @@ from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli.ingest_movies import log
+from medialib.launch import launch
 from medialib.lib import (
     aibonuscategory,
     aicommentary,
@@ -77,7 +78,6 @@ from medialib.lib import (
     runlog,
     safety,
     seriesfolders,
-    settings,
     statusline,
     subtitlefiles,
     subtitleocr,
@@ -507,6 +507,7 @@ class Run(runstate.State):
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
                 "untouched: " + movie)
+            workerpool.item_failed(movie)
             return
         ramscratch.add_exit_cleanup([scratch])
         if on_disk:
@@ -858,6 +859,7 @@ class Run(runstate.State):
             log("  WARNING: %s, left original untouched: %s" % (reject, movie))
             if output:
                 log("    mkvmerge output: " + output)
+            workerpool.item_failed(movie)
             return ""
 
         if toolcapture.warnings_at_most(status):
@@ -867,6 +869,7 @@ class Run(runstate.State):
                 safety.remove_quietly(out)
                 log("  WARNING: the improved copy could not be put in place "
                     "(%s), left original untouched: %s" % (failure, movie))
+                workerpool.item_failed(movie)
                 return ""
             log('  Improved copy written (original kept as "%s"): %s'
                 % (os.path.basename(old), target))
@@ -877,6 +880,7 @@ class Run(runstate.State):
             safety.remove_quietly(out)
             log("  WARNING: mkvmerge failed, left original untouched: " + movie)
             log("    reason: " + (output or "<no output>"))
+            workerpool.item_failed(movie)
         return ""
 
     def _after_carrying(self, movie: str, base: str, carried,
@@ -1170,16 +1174,9 @@ def _mkvmerge(argv: list) -> tuple:
 def main(argv: list, program: str = "ingest-movies",
          script_dir: str = "") -> int:
     declaration = rules.spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     if clioptions.args_out_of_range(len(result.positionals), 1, None):
         sys.stderr.write(clioptions.no_args_text(declaration))
@@ -2840,15 +2837,7 @@ def _check_audio(root: str, ram_root: str, lane: str, item: tuple) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

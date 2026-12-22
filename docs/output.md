@@ -71,6 +71,20 @@ have gaps or glitches that nothing else would catch. That earns one
 kept in the error log. The rest of what ffmpeg warns about is left out: most of
 it is harmless, and repeating it would bury what is not.
 
+## The exit status
+
+| Status | Meaning |
+| --- | --- |
+| `0` | everything asked for was done |
+| `1` | the run was refused, or at least one item failed |
+| `130` | the run was stopped (see [file-safety.md](file-safety.md)) |
+
+One item that fails does not stop the others: the run works through the rest,
+names what failed at the end and exits `1`. That holds for every command
+(`convert-and-concat` leaves a book out rather than join it from part of its
+tracks). An item passed over on purpose — already done, holding nothing to
+convert, a cover that nothing was found for — is not a failure.
+
 ## The error log
 
 Every error a run reports is also kept, in `logs/error/` in the

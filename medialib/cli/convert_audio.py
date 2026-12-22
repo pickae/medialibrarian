@@ -50,6 +50,7 @@ import time
 from typing import TYPE_CHECKING
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     aichapters,
     bitrates,
@@ -72,7 +73,6 @@ from medialib.lib import (
     runlog,
     safety,
     segments,
-    settings,
     statusline,
     thumbnails,
     toolcapture,
@@ -868,6 +868,12 @@ class Run:
             made.failure = "exited 0, but its output fell short"
         toolcapture.report_failure(made)
 
+    def _no_scratch_for(self, relative: str,
+                        left: str = "it was not converted") -> None:
+        runlog.error("no scratch directory for %s, so %s" % (relative, left),
+                     files=[relative])
+        workerpool.item_failed(relative)
+
     def output_path(self, relative: str) -> str:
         """Where a track's converted file goes: the mirrored path under the
         output tree, with the run's own extension on it.
@@ -1066,6 +1072,7 @@ class Run:
 
         tmp_dir, status = ramscratch.ram_scratch_dir("convertAudio")
         if status != 0 or not tmp_dir:
+            self._no_scratch_for(relative)
             return
         errorlog.note_origin(tmp_dir, source)
         try:
@@ -1492,6 +1499,7 @@ class Run:
             return
         tmp_dir, status = ramscratch.ram_scratch_dir("convertAudio")
         if status != 0 or not tmp_dir:
+            self._no_scratch_for(relative, "its cover was not renewed")
             return
         try:
             thumbnails.apply_cover(relative, None, thumbnails.cover_threshold(),
@@ -1536,6 +1544,7 @@ class Run:
         tmp_dir, _on_disk, status = ramscratch.ram_scratch_dir_for(
             str(chunk_bytes) if chunk_bytes else "", "convertAudio.rc")
         if status != 0 or not tmp_dir:
+            self._no_scratch_for(relative)
             return
         stage = os.path.join(tmp_dir, "out." + self.extension)
         try:
@@ -1766,16 +1775,9 @@ def _scan_tracks(input_dir: str, only=()) -> list:
 def main(argv: list, program: str = "convert-audio",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     mono = "m" in result.given
     surround = "s" in result.given
@@ -1846,9 +1848,9 @@ def main(argv: list, program: str = "convert-audio",
     if safety.require_separate_output(input_dir, output_dir):
         return 1
     if os.path.exists(output_dir) and not os.path.isdir(output_dir):
-        sys.stderr.write('\nError: the output folder "%s" is not a folder.\n'
-                         "Nothing was changed.\n" % output_dir)
-        return 1
+        return safety.refuse('the output folder "%s" is not a folder.\n'
+                             "Nothing was changed." % output_dir,
+                             kind="usage", files=[output_dir])
 
     script_dir = script_dir or commands.script_dir()
 
@@ -2236,8 +2238,7 @@ def _settle_scratch(state: Run) -> bool:
         str(input_bytes) if input_bytes else "", "convertAudio.chunks")
     plan_root, plan_status = ramscratch.ram_scratch_dir("convertAudio.plans")
     if chunk_status != 0 or plan_status != 0 or not chunk_root or not plan_root:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
+        safety.no_scratch()
         return False
     if on_disk:
         log("Input too large for RAM scratch, keeping audio chunks on disk: "
@@ -2632,15 +2633,7 @@ def _warn_mkvtoolnix(tracks: list) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

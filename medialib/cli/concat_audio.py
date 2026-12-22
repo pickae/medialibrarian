@@ -29,6 +29,7 @@ import sys
 import tempfile
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
@@ -51,7 +52,6 @@ from medialib.lib import (
     ramscratch,
     runlog,
     safety,
-    settings,
     thumbnails,
     toolcapture,
     tooldeps,
@@ -1001,16 +1001,9 @@ def _has_audio_subfolder(input_dir: str) -> bool:
 def main(argv: list, program: str = "concat-audio",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
@@ -1081,9 +1074,7 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
     ramscratch.init_ram_base()
     ram_dir, status = ramscratch.ram_scratch_dir("concatAudio")
     if status != 0 or not ram_dir:
-        sys.stderr.write("\nError: no scratch directory could be made for this "
-                         "run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([ram_dir])
     return _run_with_scratch(ram_dir, input_dir, output_dir, pretreat,
                              script_dir, have_mkvtoolnix,
@@ -1247,15 +1238,7 @@ def books_at_once(input_dir: str) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

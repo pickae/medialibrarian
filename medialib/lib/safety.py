@@ -586,6 +586,22 @@ abort_requested = runcontext.abort_requested
 request_abort = runcontext.request_abort
 
 
+def refuse(message: str, kind: str = "error", files=()) -> int:
+    """An ``Error:`` the run ends on, on stderr and in its error log, and the
+    status to exit with. ``message`` may run over several lines; its first
+    is what the log is given."""
+    sys.stderr.write("\nError: %s\n" % message)
+    errorlog.record(kind, message.partition("\n")[0], files=files,
+                    stack=False)
+    return 1
+
+
+def no_scratch() -> int:
+    """:func:`refuse`, for a run with nowhere to put its scratch."""
+    return refuse("no scratch directory could be made for this run.\n"
+                  "Nothing was changed.")
+
+
 def fail_no_relevant_input(path: str, what: str,
                            stream=None) -> int:
     """The refusal a folder gets when it holds nothing this run can work with,

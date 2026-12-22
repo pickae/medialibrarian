@@ -18,6 +18,7 @@ from medialib.lib import (
     clioptions,
     commentarytranscription,
     modelmeter,
+    safety,
     subtitleads,
     subtitlefiles,
     subtitleocr,
@@ -185,13 +186,13 @@ def resolve_roots(declaration, arguments: list):
         name = os.path.basename(absolute)
         name = capitalise(name) if name not in ("", "/") else "root"
         if name in names:
-            sys.stderr.write(
-                '\nError: two of the folders given are both named "%s":\n'
+            safety.refuse(
+                'two of the folders given are both named "%s":\n'
                 "  %s\n  %s\n"
                 "Their lists would be written to one file, and the second would "
                 "replace the\nfirst. Rename one, or tag them in separate runs "
-                "from separate folders.\nNothing was changed.\n"
-                % (name, roots[names.index(name)], absolute))
+                "from separate folders.\nNothing was changed."
+                % (name, roots[names.index(name)], absolute), kind="usage")
             return None, None
         roots.append(absolute)
         names.append(name)

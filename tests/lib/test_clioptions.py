@@ -791,3 +791,26 @@ class TestPosNum:
     def test_refuses_the_rest(self, value):
         with pytest.raises(cli.UsageError, match="a number above 0"):
             cli.validate("m", value, self.tables())
+
+
+class TestReadingACommandLine:
+    """The command line of every command: parsed, or answered on the spot."""
+
+    @staticmethod
+    def _spec():
+        return cli.with_shared_options(cli.Spec(
+            head="Usage: thing <in>\n", options="", long="", vars="",
+            tail=""))
+
+    def test_a_usable_one_comes_back(self):
+        result, status = cli.read_command_line(self._spec(), ["in"], 1, 1)
+        assert result is not None and result.positionals == ["in"]
+        assert status == 0
+
+    @pytest.mark.parametrize("argv, status", [
+        (["-h"], 0), (["-Z", "in"], 1), ([], 1), (["in", "out"], 1)])
+    def test_the_others_are_answered(self, argv, status, capsys):
+        assert cli.read_command_line(self._spec(), argv, 1, 1) \
+            == (None, status)
+        said = capsys.readouterr()
+        assert "Usage: thing" in said.out + said.err
