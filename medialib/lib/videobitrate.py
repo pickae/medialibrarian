@@ -17,12 +17,10 @@ arithmetic over its tables and needs no tool; only measuring a file
 
 from __future__ import annotations
 
-import json
 import math
 import re
-import subprocess
 
-from medialib.lib import adequacy
+from medialib.lib import adequacy, mediaprobe
 from medialib.lib.codecs import (
     MODERN_ERA,
     MPEG2_ERA,
@@ -442,21 +440,9 @@ def video_bitrate_stats(input: str) -> str:
     Runs ffprobe for the document and hands it to :func:`stats_from_json`.
     """
     try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of",
-             "json", input],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    out = proc.stdout.decode(errors="replace")
-    if not out.strip():
-        return ""
-    try:
-        data = json.loads(out)
-        return stats_from_json(data)
+        data = mediaprobe.document(input, "-show_streams", "-show_format")
+        return stats_from_json(data) if data else ""
     except (ValueError, AttributeError, TypeError, KeyError):
-        # The document is not JSON, or it reaches a spot the read cannot
-        # handle - a streams field that is not a list of objects, a stream
-        # that is not one - which fails the whole read and states nothing:
-        # an unreadable file.
+        # A streams field that is not a list of objects, a stream that is not
+        # one: an unreadable file.
         return ""

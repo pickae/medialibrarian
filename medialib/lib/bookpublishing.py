@@ -24,7 +24,7 @@ import shutil
 import subprocess
 
 from medialib import commands
-from medialib.lib import chapters, durationcheck, mutagentags, toolcapture
+from medialib.lib import chapters, durationcheck, mediaprobe, mutagentags, toolcapture
 from medialib.lib.newestfile import newest_file
 
 __all__ = ["audiobook_lossless", "audiobook_to_opus"]
@@ -48,17 +48,7 @@ def _config(name, default):
 def _probe_field(path, entry):
     """One ffprobe field of the first audio stream, or "" - the probe's
     status is never what decides."""
-    try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-select_streams", "a:0",
-             "-show_entries", "stream=" + entry, "-of", "default=nk=1:nw=1",
-             path],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL)
-    except (OSError, ValueError):
-        return ""
-    lines = proc.stdout.decode("utf-8", "replace").split("\n")
-    return lines[0] if lines else ""
+    return mediaprobe.value(path, "stream=" + entry, "a:0")
 
 
 def _nonempty(path):

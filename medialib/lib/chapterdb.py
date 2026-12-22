@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import html
 import itertools
-import json
 import os
 import re
 import subprocess
@@ -45,12 +44,14 @@ from typing import NamedTuple
 
 from medialib.lib import (
     filmrecord,
+    mediaprobe,
     pendingedits,
     plexnames,
     runlog,
     subtitlefiles,
     titlematch,
     toolcapture,
+    webfetch,
     webqueue,
 )
 
@@ -184,25 +185,9 @@ class Existing(NamedTuple):
 # --- the network --------------------------------------------------------------
 
 def ask_archive(path: str, params=()) -> str | None:
-    """One GET of the archive, or ``None`` when it did not answer.
-
-    Nothing secret goes with it, so unlike the TMDb lookup the query rides in
-    argv.
-    """
+    """One GET of the archive, or ``None`` when it did not answer."""
     site = os.environ.get(SITE_VARIABLE) or SITE
-    argv = ["curl", "-fsSG", "--max-time", "30", site + path]
-    for key, value in params:
-        argv += ["--data-urlencode", "%s=%s" % (key, value)]
-    try:
-        _PACER.wait(site + path)
-        done = subprocess.run(argv, capture_output=True,
-                              stdin=subprocess.DEVNULL)
-    except OSError:
-        return None
-    webqueue.heard(site + path, done)
-    if done.returncode != 0:
-        return None
-    return done.stdout.decode("utf-8", "replace")
+    return webfetch.fetch(site + path, params, pacer=_PACER).text
 
 
 def parse_search(page: str) -> list:
@@ -413,26 +398,16 @@ def film_title(movie: str) -> str:
 def existing_chapters(movie: str) -> Existing | None:
     """The film's length and its chapters' names and starts, or ``None``
     when ffprobe cannot read it."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_chapters", "-show_entries",
-             "format=duration", "-of", "json", movie],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL)
-    except OSError:
-        return None
-    if done.returncode != 0:
-        return None
-    try:
-        probe = json.loads(done.stdout.decode("utf-8", "replace"))
-        seconds = float(probe.get("format", {}).get("duration") or 0)
-    except (ValueError, AttributeError):
+    probe = mediaprobe.document(movie, "-show_chapters",
+                                "-show_entries", "format=duration")
+    if "format" not in probe:
         return None
     chapters = probe.get("chapters") or []
     try:
+        seconds = float(probe["format"].get("duration") or 0)
         starts = tuple(float(chapter.get("start_time") or 0)
                        for chapter in chapters)
-    except ValueError:
+    except (ValueError, AttributeError):
         return None
     names = tuple((chapter.get("tags") or {}).get("title", "")
                   for chapter in chapters)

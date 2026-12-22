@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import subprocess
 import threading
 import time
 import unicodedata
@@ -31,7 +30,12 @@ from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import NamedTuple
 
-from medialib.lib import safety, titlematch, webqueue
+from medialib.lib import (
+    safety,
+    titlematch,
+    webfetch,
+    webqueue,
+)
 from medialib.lib.commentarynames import Disc, Release
 
 __all__ = [
@@ -619,18 +623,12 @@ def _curl(url: str, form) -> str | None:
     site = os.environ.get(SITE_VARIABLE)
     if site and url.startswith(BASE):
         url = site + url[len(BASE):]
-    argv = ["curl", "-fsS", "--max-time", "90", "-A", USER_AGENT]
-    for field, value in (form or {}).items():
-        argv += ["--data-urlencode", "%s=%s" % (field, value)]
-    try:
-        done = subprocess.run(argv + [url], stdin=subprocess.DEVNULL,
-                              capture_output=True)
-    except OSError:
-        return None
-    webqueue.heard(url, done)
-    if done.returncode != 0:
+    form = form or {}
+    body = webfetch.fetch(url, form.items(), agent=USER_AGENT, seconds=90,
+                          method="POST" if form else "GET").body
+    if body is None:
         return None
     try:
-        return done.stdout.decode("utf-8")
+        return body.decode("utf-8")
     except UnicodeDecodeError:
-        return done.stdout.decode("cp1252", "replace")
+        return body.decode("cp1252", "replace")

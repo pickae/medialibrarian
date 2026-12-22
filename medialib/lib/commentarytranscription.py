@@ -24,6 +24,7 @@ from medialib.lib import (
     errorlog,
     gpu,
     languages,
+    mediaprobe,
     plexnames,
     runlog,
     safety,
@@ -33,7 +34,6 @@ from medialib.lib import (
     treewalk,
 )
 from medialib.lib import whisper as whisper_lib
-from medialib.lib.census import printf_f0
 from medialib.lib.enums import shell_lower
 from medialib.lib.formatting import awk_number
 from medialib.lib.subtitlefiles import sync_subtitle
@@ -120,20 +120,7 @@ def detect_commentary_language(mka: str, ram_root: str, whisper: Mapping,
     ``--language`` accepts.
     """
     excerpt = os.path.join(ram_root, "languageProbe.wav")
-    dur_raw = ""
-    try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
-             "-of", "default=nk=1:nw=1", mka],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        dur_raw = proc.stdout.decode("utf-8", "replace").rstrip("\n")
-    except OSError:
-        dur_raw = ""
-    # An unreadable figure is zero.
-    try:
-        dur = int(printf_f0(dur_raw if dur_raw else "0"))
-    except ValueError:
-        dur = 0
+    dur = round(mediaprobe.seconds(mka))
     start = 0
     if dur > COMMENTARY_DETECT_SECONDS * 2:
         start = (dur - COMMENTARY_DETECT_SECONDS) // 2

@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Callable, Sequence
 
-from medialib.lib import mutagentags, runlog, safety, toolcapture
+from medialib.lib import mediaprobe, mutagentags, runlog, safety, toolcapture
 from medialib.lib.census import three_decimals
 from medialib.lib.cleannamescollectively import clean_names_collectively
 from medialib.lib.cleannamesindividually import clean_names_individually
@@ -222,14 +221,7 @@ def _probe_duration(path: str) -> str:
     """The duration a probe of this path answers: ffprobe, quiet, one field -
     and its output with the trailing newlines gone, and nothing at all when
     the probe fails."""
-    try:
-        proc = subprocess.run(["ffprobe", "-v", "quiet", "-show_entries",
-                               "format=duration", "-of", "default=nk=1:nw=1",
-                               path], stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
-    return proc.stdout.decode("utf-8", "replace").rstrip("\n")
+    return mediaprobe.value(path, "format=duration")
 
 
 def _clean_titles(raw: Sequence[str]) -> list[str]:
@@ -464,13 +456,7 @@ def _chapters_from_flat(text: str) -> list[str]:
 def _flat_chapters(src: str) -> str:
     """The source's flat chapter stream: ffprobe, stderr to /dev/null. A
     source the probe cannot read answers nothing."""
-    try:
-        proc = subprocess.run(["ffprobe", "-v", "quiet", "-show_chapters",
-                               "-of", "flat", src],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        return proc.stdout.decode("utf-8", "replace")
-    except OSError:
-        return ""
+    return mediaprobe.output(src, "-show_chapters", "-of", "flat")
 
 
 def extract_chapters(src: str, out: str,

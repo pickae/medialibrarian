@@ -613,7 +613,7 @@ def _write_block(out, text: str, lock_file: str = "") -> None:
         out.flush()
 
 
-def stdout_of(argv: list) -> str:
+def stdout_of(argv: list, errors: str = "surrogateescape") -> str:
     """What a probe printed, nothing kept of what it said on stderr: the answer
     to a question such as ffprobe's, and "" when the tool cannot be run."""
     try:
@@ -621,4 +621,4 @@ def stdout_of(argv: list) -> str:
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return ""
-    return done.stdout.decode("utf-8", "surrogateescape")
+    return done.stdout.decode("utf-8", errors)

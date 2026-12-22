@@ -563,7 +563,7 @@ def book_cover(input_path: str, output_name: str, tracks: Sequence[str],
                lookers: Sequence[llmclient.Llm] | None = None,
                meter_file: str = "",
                found_meta: dict[str, str] | None = None,
-               download: Download = onlinecover.curl_download,
+               download: Download = onlinecover.paced_download,
                probe: Callable[[str], dict] = onlinecover.probe_tags,
                prepare: Callable[[str, str], str] | None = None) -> str:
     """An image a model found for the book joined from ``input_path`` and
@@ -602,7 +602,7 @@ def track_cover(source: str, seconds: float, dest_base: str, *,
                 lookers: Sequence[llmclient.Llm] | None = None,
                 meter_file: str = "",
                 found_meta: dict[str, str] | None = None,
-                download: Download = onlinecover.curl_download,
+                download: Download = onlinecover.paced_download,
                 probe: Callable[[str], dict] = onlinecover.probe_tags,
                 prepare: Callable[[str, str], str] | None = None) -> str:
     """An image a model found for one track (typically a podcast episode) at
@@ -766,7 +766,7 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
                   searchers: Sequence[llmclient.Llm] | None = None,
                   lookers: Sequence[llmclient.Llm] | None = None,
                   meter_file: str = "",
-                  download: Download = onlinecover.curl_download,
+                  download: Download = onlinecover.paced_download,
                   prepare: Callable[[str, str], str] | None = None
                   ) -> tuple[dict[str, str], str]:
     """The images a model found for the ``episodes`` of one series - each
