@@ -68,7 +68,9 @@ from medialib.cli.convert_images import (
     CHROMAS,
     CROP_BOXES_VARIABLE,
     DEFAULT_GRAYSCALE,
+    GRAY_PAGES_VARIABLE,
     GRAYSCALE_MODES,
+    LANE_GRAY_VARIABLE,
     LANE_VARIABLE,
     LIGHTNESS_THRESHOLD,
     MAX_SPEED,
@@ -98,6 +100,7 @@ from medialib.lib import (
     formatting,
     gpulane,
     imagebitrate,
+    imagegray,
     imagemagick,
     keepparts,
     llmclient,
@@ -757,6 +760,7 @@ class Run:
         finally:
             if crops:
                 safety.remove_quietly(crops)
+            safety.remove_quietly(_gray_file(book_temp))
         if lane_folder:
             open(os.path.join(lane_folder, gpulane.READY), "w").close()
             return
@@ -970,7 +974,9 @@ class Run:
 
     def _measure_crops(self, book_temp: str) -> list:
         """The book's pages as the crop review sees them, measured on the
-        card where it can, the rest on the CPU."""
+        card where it can, the rest on the CPU. Under -g auto the card's call
+        measures their colour too, left for convert-images
+        (:data:`GRAY_PAGES_VARIABLE`)."""
         paths = _files_matching(book_temp, enums.IMAGE_EXTENSIONS)
         on_card: dict = {}
         with self._card_turn() as card:
@@ -979,7 +985,15 @@ class Run:
                     card, [path for path in paths
                            if path.rpartition(".")[2].lower()
                            in av1gpu.EXTENSIONS],
-                    gpu_trim_arguments("%s%%" % self.fuzz))
+                    [*gpu_trim_arguments("%s%%" % self.fuzz),
+                     *(av1gpu.chroma_arguments(card)
+                       if self.grayscale == "auto" else ())])
+        gray = {os.path.relpath(path, book_temp).lower(): verdict
+                for path, entry in on_card.items()
+                if (verdict := imagegray.from_identify(entry)) is not None}
+        if gray:
+            with open(_gray_file(book_temp), "w", encoding="utf-8") as handle:
+                json.dump(gray, handle)
         on_cpu = [path for path in paths if path not in on_card]
         with ThreadPoolExecutor(CROP_MEASURE_THREADS) as pool:
             measured = list(pool.map(
@@ -1055,8 +1069,13 @@ class Run:
         environment = dict(os.environ, imageStatsFile=self.stats_file)
         if crops:
             environment[CROP_BOXES_VARIABLE] = crops
+        gray = _gray_file(book_temp)
+        if os.path.exists(gray):
+            environment[GRAY_PAGES_VARIABLE] = gray
         if lane_folder:
             environment[LANE_VARIABLE] = lane_folder
+            if self.card and av1gpu.supports_identify_chroma(self.card):
+                environment[LANE_GRAY_VARIABLE] = "1"
         # -c is the trim and the blank-page drop it ends with: the part -k
         # keeps is both, so a kept run hands the pages over without it.
         # Everything the pages still get - the -m cap, the numbering - is on
@@ -1178,6 +1197,11 @@ def _crop_page(path: str, book_temp: str, fuzz):
 def _crops_file(book_temp: str) -> str:
     """Where the crop review leaves the crops it changed in a book."""
     return book_temp.rstrip(os.sep) + ".crops.json"
+
+
+def _gray_file(book_temp: str) -> str:
+    """Where the crop review's measuring leaves which pages are greyscale."""
+    return book_temp.rstrip(os.sep) + ".gray.json"
 
 
 def drop_empty_pages(book_avif: str, file_name: str, *,
