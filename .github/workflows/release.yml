@@ -1,10 +1,18 @@
 name: release
 
-# A release is an annotated SemVer tag on main, pushed:
+# Work collects on dev, and main only moves when there is a release: it is
+# fast-forwarded to dev, and that commit gets an annotated SemVer tag. Once the
+# tests on dev are green:
 #
-#   git switch main && git pull --ff-only
-#   git tag -a v0.1.0 -m v0.1.0
+#   git fetch origin
+#   git push origin origin/dev:main
+#   git tag -a v0.1.0 -m v0.1.0 origin/dev
 #   git push origin v0.1.0
+#
+# A fast-forward rather than a merge commit, so that the tag is in dev's history
+# too: setuptools-scm names dev's builds after the last tag it can reach. A fix
+# that cannot wait for dev goes to main by a pull request of its own and is
+# tagged there; main is then merged into dev, or the next fast-forward refuses.
 #
 # This job builds the sdist and wheel at that tag and publishes them as a GitHub
 # Release, with notes generated from the PRs merged since the previous tag. The
