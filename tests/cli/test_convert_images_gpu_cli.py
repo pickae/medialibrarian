@@ -31,7 +31,8 @@ case "$*" in
 esac
 case "${last##*/}" in
     alpha*) echo "True 8 1000 1500 Undefined" ;;
-    deep*) echo "False 16 1000 1500 Undefined" ;;
+    deep*) echo "False 16 1000 1500 Undefined sRGB" ;;
+    gray*) echo "False 8 1000 1500 Undefined Gray" ;;
     *) echo "False 8 1000 1500 Undefined" ;;
 esac
 '''
@@ -307,3 +308,45 @@ def test_under_a_lane_a_decided_crop_is_the_cards_crop(run, tmp_path,
     boxes_measured = (sandbox.bin / "boxes")
     assert not boxes_measured.exists() or "margin.jpg" not in \
         boxes_measured.read_text().split()
+
+
+def test_a_lane_that_measures_colour_is_left_the_question(run, tmp_path):
+    """The card's pages are listed with both ImageMagick calls, the greyscale
+    one apart - unless the run that set the lane already knows the page. A page
+    for the CPU is settled here."""
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    known = tmp_path / "gray.json"
+    known.write_text(json.dumps({"a/cover.jpg": False, "photo.jpeg": True}))
+    run("-c", imageGpuLane=str(lane), imageGpuLaneGray="1",
+        imageGrayPages=str(known))
+    entries = {os.path.relpath(entry["output"], tmp_path / "out"): entry
+               for entry in map(json.loads,
+                                (lane / "manifest").read_text().splitlines())}
+    assert sorted(name for name, entry in entries.items()
+                  if "cpuGray" in entry) == [
+        "b/cover.avif", "decline.avif", "deep.avif", "flat.avif"]
+    assert "Gray" in entries["b/cover.avif"]["cpuGray"]
+    assert "Gray" not in entries["b/cover.avif"]["cpu"]
+    assert entries["photo.avif"]["grayscale"] is True
+    assert "Gray" in entries["photo.avif"]["cpu"]
+    assert "grayscale" not in entries["a/cover.avif"]
+
+
+def test_a_page_stored_as_greyscale_is_not_left_to_be_measured(run, tmp_path):
+    """The header read that sorts the page already says so."""
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    (tmp_path / "in" / "gray.jpg").write_text("gray.jpg")
+    run("-c", imageGpuLane=str(lane), imageGpuLaneGray="1")
+    entry = _manifest(lane)["gray.avif"]
+    assert entry["grayscale"] is True and "cpuGray" not in entry
+    assert "Gray" in entry["cpu"]
+    assert "cpuGray" in _manifest(lane)["photo.avif"]
+
+
+def test_without_it_every_page_is_settled_here(run, tmp_path):
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    run("-c", imageGpuLane=str(lane))
+    assert "cpuGray" not in (lane / "manifest").read_text()

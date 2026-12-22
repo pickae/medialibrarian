@@ -23,6 +23,12 @@ them as they are listed, pages from every book at once:
   ImageMagick encode of a page takes the CPU about as long as the card takes
   for a book.
 
+Under -g auto the card also measures which of its pages are greyscale: such a
+page is listed undecided (``"cpuGray"`` in its line, the ImageMagick call for
+the greyscale answer), and one av1gpu call measures those that are waiting,
+pages from every book at once, before they are queued for their encode. Only
+the pages it does not answer for are measured on the CPU.
+
 A book is handed back to the run - to be numbered and zipped - once every page
 of it has an output: written by the card, or by the ImageMagick call its
 manifest line names. A page whose trim the card decides (``"trim"`` in its
@@ -82,7 +88,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from medialib.lib import av1gpu, errorlog, hostmem, runlog, safety, toolcapture
+from medialib.lib import (
+    av1gpu,
+    errorlog,
+    hostmem,
+    imagegray,
+    runlog,
+    safety,
+    toolcapture,
+)
 
 __all__ = ["READY", "MANIFEST", "Lane"]
 
@@ -141,6 +155,15 @@ def _unwritten(path: str) -> str:
     return "" if _written(path) else "exited 0 but wrote no image"
 
 
+def _settle_gray(entry: dict, gray: bool) -> None:
+    """The answer to a page listed undecided (``"cpuGray"``): the ImageMagick
+    call that fits it stays, and the card is told of a greyscale one."""
+    argv = entry.pop("cpuGray")
+    if gray:
+        entry["grayscale"] = True
+        entry["cpu"] = argv
+
+
 class _Book:
     def __init__(self, folder: str, item) -> None:
         self.folder = folder
@@ -195,6 +218,11 @@ class Lane:
         self.pending: list = []
         self.pending_pixels = 0
         self.cpu_queue: collections.deque = collections.deque()
+        # The card's pages whose colour is still to be measured, before they
+        # are pending: those waiting, and whether a call has some now.
+        self.undecided: list = []
+        self.undecided_pixels = 0
+        self.deciding = False
         self.running = 0
         # The model's turn: how many are asking it, and how many wait to; and
         # the card's work outside the chunks (the crop review's measuring).
@@ -241,6 +269,7 @@ class Lane:
         self.finishers = ThreadPoolExecutor(max_workers=2)
         targets = [("lane-watch", self._watch)]
         if encoder:
+            targets += [("lane-gray", self._decide_gray)]
             targets += [("lane-gpu-%d" % n, self._feed) for n in range(CALLS)]
         targets += [("lane-cpu-%d" % n, self._encode)
                     for n in range(self.cpu_jobs)]
@@ -315,7 +344,8 @@ class Lane:
             try:
                 while (not self.model_phase and not safety.abort_requested()
                        and not self.failed and not self.broken
-                       and (self.pending or self.running or self.side_jobs
+                       and (self.pending or self._undecided_left()
+                            or self.running or self.side_jobs
                             or self.unmeasured)):
                     self.room.wait(_POLL_SECONDS)
             finally:
@@ -402,7 +432,8 @@ class Lane:
         saved, and the card takes their pages all at once afterwards."""
         gpu = (not self.broken
                and (self.model_phase
-                    or self.pending_pixels < QUEUED_CHUNKS * self.budget))
+                    or self.pending_pixels + self.undecided_pixels
+                    < QUEUED_CHUNKS * self.budget))
         cpu = (self.broken
                and len(self.cpu_queue) < QUEUED_PER_ENCODER * self.cpu_jobs)
         if (gpu or cpu) and self._ram_free() > self._ram_reserve():
@@ -506,6 +537,10 @@ class Lane:
                     # The trim found it blank: no encode is coming for it, so
                     # it is done the moment it is listed.
                     self._page_done(book)
+                elif "input" in entry and "cpuGray" in entry \
+                        and not self.broken:
+                    self.undecided.append((book, entry))
+                    self.undecided_pixels += entry["pixels"]
                 elif "input" in entry and not self.broken:
                     self.pending.append((book, entry))
                     self.pending_pixels += entry["pixels"]
@@ -522,6 +557,69 @@ class Lane:
         if done:
             self._finished(book)
 
+    # --- greyscale or colour ------------------------------------------------
+    def _undecided_left(self) -> bool:
+        """Whether pages are still to come from :meth:`_decide_gray`. Called
+        under the lock."""
+        return bool(self.undecided) or self.deciding
+
+    def _decide_gray(self) -> None:
+        """Settle the undecided pages, those waiting in one call of at most
+        a chunk's pixels, and queue them for their encode. Part of the card's
+        turn: none is measured while the model has the card."""
+        while True:
+            with self.room:
+                while not self.undecided or self.model_phase:
+                    if (safety.abort_requested() or self.failed or self.broken
+                            or (self.closing and not self.expected
+                                and not self.undecided)):
+                        return
+                    self.room.wait(_POLL_SECONDS)
+                if safety.abort_requested() or self.failed:
+                    return
+                taken: list = []
+                pixels = 0
+                while self.undecided and (
+                        not taken or pixels
+                        + self.undecided[0][1]["pixels"] <= self.budget):
+                    taken.append(self.undecided.pop(0))
+                    pixels += taken[-1][1]["pixels"]
+                self.deciding = True
+            started = time.time()
+            try:
+                measured = av1gpu.identify_chroma(
+                    self.encoder, [entry["input"] for _book, entry in taken])
+            except Exception as error:
+                self.log("WARNING: the card could not measure the pages' "
+                         "colour: %s" % error)
+                measured = {}
+            on_cpu = []
+            for _book, entry in taken:
+                gray = imagegray.from_identify(measured.get(entry["input"]))
+                if gray is None:
+                    on_cpu.append(entry)
+                else:
+                    _settle_gray(entry, gray)
+            if on_cpu and not safety.abort_requested():
+                with ThreadPoolExecutor(self.cpu_jobs) as pool:
+                    verdicts = list(pool.map(
+                        lambda entry: imagegray.is_grayscale_cpu(
+                            entry["input"]), on_cpu))
+                for entry, gray in zip(on_cpu, verdicts, strict=True):
+                    _settle_gray(entry, gray)
+            runlog.detail(
+                "greyscale check: %d page(s) in %.1f s, %d of them on the CPU"
+                % (len(taken), time.time() - started, len(on_cpu)))
+            with self.room:
+                self.deciding = False
+                self.undecided_pixels -= pixels
+                if self.broken:
+                    self.cpu_queue.extend(taken)
+                else:
+                    self.pending.extend(taken)
+                    self.pending_pixels += pixels
+                self.room.notify_all()
+
     # --- the card -----------------------------------------------------------
     def _take(self):
         """The next chunk, or None once there is no more for the card. Waits
@@ -535,7 +633,8 @@ class Lane:
                         or self.pending_pixels >= self.budget
                         or self.closing):
                     break
-                if self.closing and not self.pending and not self.expected:
+                if self.closing and not self.pending and not self.expected \
+                        and not self._undecided_left():
                     return None
                 self.room.wait(_POLL_SECONDS)
             # One call is given one set of options, so a chunk is either the
@@ -618,6 +717,10 @@ class Lane:
                 if self.broken:
                     self.cpu_queue.extend(self.pending)
                     self.pending, self.pending_pixels = [], 0
+                    self.cpu_queue.extend(self.undecided)
+                    self.undecided_pixels -= sum(
+                        entry["pixels"] for _book, entry in self.undecided)
+                    self.undecided = []
                 self.trimmed += report.get("trimmed", 0)
                 for index, (book, entry) in enumerate(chunk):
                     if index in done or index in blank:
@@ -655,6 +758,7 @@ class Lane:
                     return self.cpu_queue.popleft()
                 if self.closing and (self.failed or (
                         not self.expected and not self.pending
+                        and not self._undecided_left()
                         and self.running == 0)):
                     return None
                 self.room.wait(_POLL_SECONDS)
@@ -665,6 +769,8 @@ class Lane:
             if taken is None:
                 break
             book, entry = taken
+            if "cpuGray" in entry:
+                _settle_gray(entry, imagegray.is_grayscale_cpu(entry["input"]))
             argv, verdict, note = entry.get("cpu"), "", ""
             if entry.get("trim") and self.resolve is not None:
                 try:
@@ -724,8 +830,9 @@ class Lane:
         # Whatever an abort left waiting is not encoded, but its book still
         # has its folders to give back.
         with self.room:
-            left = list(self.cpu_queue) + self.pending
+            left = list(self.cpu_queue) + self.pending + self.undecided
             self.cpu_queue.clear()
+            self.undecided, self.undecided_pixels = [], 0
             self.pending, self.pending_pixels = [], 0
             finished = [book for book, _entry in left if self._page_done(book)]
         for book in finished:
