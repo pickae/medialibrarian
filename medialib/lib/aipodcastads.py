@@ -155,14 +155,6 @@ class AdSpan:
     kind: str
 
     @property
-    def start_seconds(self) -> float:
-        return self.start_ms / _MS_PER_SECOND
-
-    @property
-    def end_seconds(self) -> float:
-        return self.end_ms / _MS_PER_SECOND
-
-    @property
     def duration_ms(self) -> int:
         return self.end_ms - self.start_ms
 
@@ -829,10 +821,10 @@ def detect_ads(
         for llm in models:
             if safety.abort_requested():
                 return [], "aborted"
-            windows = _windows(lines, _budget(llm))
             window_spans: list[dict[str, object]] = []
             try:
                 with llm.serving(_detail) as bound:
+                    windows = _windows(lines, _budget(bound))
                     for index, window in enumerate(windows, 1):
                         if safety.abort_requested():
                             return [], "aborted"

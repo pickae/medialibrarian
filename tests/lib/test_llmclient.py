@@ -148,6 +148,9 @@ class TestLongestJson:
         ('No show art, so `"show": []`.\n```json\n{"show": [], "n": 1}\n```',
          {"show": [], "n": 1}),
         ("nothing at all", None),
+        (r'{"why": "the show\'s own art", "keep": {"n": 1}}',
+         {"why": "the show's own art", "keep": {"n": 1}}),
+        (r'{"why": "a \\ and a \u00e9 stay"}', {"why": "a \\ and a é stay"}),
     ])
     def test_found_wherever_it_is(self, text, value):
         assert llmclient.longest_json(text) == value
@@ -562,6 +565,27 @@ class TestClaude:
         llmclient.from_environment({"llmApi": "anthropic"}).ask("s", "p", tally)
         assert (tally.requests, tally.tokens) == (1, 42)
 
+    @pytest.mark.parametrize("status,asked", [(401, 1), (400, 1), (429, 3),
+                                              (529, 3)])
+    def test_a_refusal_asking_again_cannot_cure_is_not_asked_again(
+            self, claude, monkeypatch, status, asked):
+        import anthropic
+        monkeypatch.setattr(llmclient.time, "sleep", lambda _seconds: None)
+
+        class Refused(list):
+            """Replies that are every one the same refusal."""
+
+            def pop(self, _at=0):
+                error = anthropic.APIStatusError()
+                error.status_code, error.message = status, "no"
+                raise error
+
+        claude["replies"] = Refused()
+        llm = llmclient.from_environment({"llmApi": "anthropic"})
+        with pytest.raises(llmclient.LlmError, match=str(status)):
+            llm.ask("s", "p", retries=2)
+        assert len(claude["requests"]) == asked
+
 
 class TestSeeingPictures:
     """Which models are shown pictures, and how a picture is sent."""
@@ -920,6 +944,59 @@ class TestAtOnce:
         assert llmclient.at_once(
             [[1], [2]], lambda b: seen.append(b[0]) or b[0], 1) == [1, 2]
         assert seen == [1, 2]
+
+    @pytest.mark.parametrize("lanes", [1, 2])
+    def test_the_time_limit_holds_however_many_go_at_once(self, lanes):
+        with llmclient.time_limit(60):
+            until = llmclient._deadline()
+            assert llmclient.at_once(
+                [1, 2], lambda _item: llmclient._deadline(), lanes) \
+                == [until, until]
+        assert llmclient.at_once(
+            [1, 2], lambda _item: llmclient._deadline(), lanes) == [None, None]
+
+
+class TestAGroupOfPictures:
+    """What a group is asked again as when its request fails."""
+
+    def _llm(self, monkeypatch, *outcomes):
+        llm = llmclient.from_environment(
+            {"llmUrl": "http://localhost:8082/v1", "llmModel": "vision"})
+        left = list(outcomes)
+        asked: list = []
+
+        def ask(_system, _prompt, _tally=None, *, images=(), **_settings):
+            asked.append(len(images))
+            outcome = left.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        monkeypatch.setattr(llm, "ask", ask)
+        return llm, asked
+
+    def test_a_server_that_cannot_be_asked_is_not_asked_picture_by_picture(
+            self, monkeypatch):
+        llm, asked = self._llm(monkeypatch,
+                               llmrequest._UnavailableError("refused"))
+        with pytest.raises(llmclient.LlmError, match="refused"):
+            llm.ask_pictures("S", "B", "A", ["1.jpg", "2.jpg", "3.jpg"])
+        assert asked == [3]
+
+    def test_the_pictures_answered_before_it_went_are_kept(self, monkeypatch):
+        llm, asked = self._llm(monkeypatch, "not an array", "one",
+                               llmrequest._UnavailableError("refused"))
+        assert llm.ask_pictures("S", "B", "A", ["1.jpg", "2.jpg", "3.jpg"]) \
+            == ["one", None, None]
+        assert asked == [3, 1, 1]
+
+    def test_a_group_too_much_for_the_model_is_asked_one_by_one(
+            self, monkeypatch):
+        llm, asked = self._llm(monkeypatch, llmclient.LlmError("too long"),
+                               "one", "two")
+        assert llm.ask_pictures("S", "B", "A", ["1.jpg", "2.jpg"]) \
+            == ["one", "two"]
+        assert asked == [2, 1, 1]
 
 
 class TestHarnessTimeout:

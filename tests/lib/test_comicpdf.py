@@ -117,9 +117,7 @@ def test_the_stats_line_of_a_clean_comic(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(10))
     comic.say("pdfimages", _images(*[_img(n) for n in range(1, 9)]))
-    status = comicpdf.comic_pdf_stats("/book.pdf")
-    assert capsys.readouterr().out == "10 8 300\n"
-    assert status == 0
+    assert comicpdf._stats_line("/book.pdf", "0") == ("10 8 300", 0)
     _expect_calls(comic,
                   ("pdfinfo", ["/book.pdf"]),
                   ("pdfinfo", ["-f", "1", "-l", "10", "/book.pdf"]),
@@ -136,24 +134,20 @@ def test_a_page_count_it_cannot_read(capsys, comic, info):
     comic.install("pdfimages")
     comic.say("pdfinfo", info)
     comic.say("pdfimages", _images(*[_img(n) for n in range(1, 6)]))
-    status = comicpdf.comic_pdf_stats("/book.pdf")
-    assert capsys.readouterr().out == "0 0 0\n"
-    assert status == 1
+    assert comicpdf._stats_line("/book.pdf", "0") == ("0 0 0", 1)
     assert len(comic.calls()) == 1
 
 
 def test_without_pdfinfo(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfimages", _images(*[_img(n) for n in range(1, 4)]))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 1
-    assert capsys.readouterr().out == "0 0 0\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("0 0 0", 1)
 
 
 def test_without_pdfimages_no_page_is_a_full_page_image(capsys, comic):
     comic.install("pdfinfo")
     comic.say("pdfinfo", _info(3))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "3 0 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("3 0 300", 0)
     _expect_calls(comic,
                   ("pdfinfo", ["/book.pdf"]),
                   ("pdfinfo", ["-f", "1", "-l", "3", "/book.pdf"]))
@@ -164,8 +158,7 @@ def test_an_image_short_of_the_coverage(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_HALF.split())))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 0 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 0 300", 0)
 
 
 def test_an_image_at_the_coverage_counts(capsys, comic, monkeypatch):
@@ -176,8 +169,7 @@ def test_an_image_at_the_coverage_counts(capsys, comic, monkeypatch):
     comic.say("pdfimages", _images(_img(1, 72, 144, "72", "72")))
     monkeypatch.setenv("comicPdfMinCoverage", "50")
     monkeypatch.setenv("comicPdfMinPixels", "50")
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 150\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 150", 0)
 
 
 def test_a_sideways_image_counts_by_area(capsys, comic):
@@ -185,8 +177,7 @@ def test_a_sideways_image_counts_by_area(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, 3300, 2550)))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 300", 0)
 
 
 def test_zero_ppi_falls_back_to_the_pixel_floor(capsys, comic):
@@ -194,8 +185,7 @@ def test_zero_ppi_falls_back_to_the_pixel_floor(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_FULL.split(), "0", "0")))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 300", 0)
 
 
 def test_an_old_listing_without_ppi(capsys, comic):
@@ -203,8 +193,7 @@ def test_an_old_listing_without_ppi(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_FULL.split(), old=True)))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 300", 0)
 
 
 def test_an_image_below_the_pixel_floor_is_decoration(capsys, comic):
@@ -212,8 +201,7 @@ def test_an_image_below_the_pixel_floor_is_decoration(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, 100, 120)))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 0 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 0 300", 0)
 
 
 def test_a_stencil_is_the_page_s_image(capsys, comic):
@@ -224,8 +212,7 @@ def test_a_stencil_is_the_page_s_image(capsys, comic):
     comic.say("pdfinfo", _info(2))
     comic.say("pdfimages", _images(_img(1, *_FULL.split(), typ="stencil"),
                                    _img(2, *_FULL.split(), typ="stencil")))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "2 2 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("2 2 300", 0)
 
 
 def test_an_smask_is_not_a_second_image(capsys, comic):
@@ -234,8 +221,7 @@ def test_an_smask_is_not_a_second_image(capsys, comic):
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_FULL.split()),
                                    _img(1, *_FULL.split(), typ="smask")))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 300", 0)
 
 
 def test_a_form_object_is_not_an_image(capsys, comic):
@@ -243,8 +229,7 @@ def test_a_form_object_is_not_an_image(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_FULL.split(), typ="form")))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 0 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 0 300", 0)
 
 
 def test_two_images_is_a_layout(capsys, comic):
@@ -253,8 +238,7 @@ def test_two_images_is_a_layout(capsys, comic):
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_HALF.split()),
                                    _img(1, *_HALF.split())))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 0 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 0 300", 0)
 
 
 def test_a_page_with_no_size_is_judged_by_pixels(capsys, comic):
@@ -262,8 +246,7 @@ def test_a_page_with_no_size_is_judged_by_pixels(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1, without=(1,)))
     comic.say("pdfimages", _images(_img(1, *_FULL.split())))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 300", 0)
 
 
 def test_the_dpi_comes_from_the_good_pages_only(capsys, comic):
@@ -272,8 +255,7 @@ def test_the_dpi_comes_from_the_good_pages_only(capsys, comic):
     comic.say("pdfinfo", _info(2))
     comic.say("pdfimages", _images(_img(1, *_FULL.split()),
                                    _img(2, *_HALF.split(), "1200", "1200")))
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "2 1 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("2 1 300", 0)
 
 
 def test_the_dpi_is_clamped(capsys, comic):
@@ -287,8 +269,8 @@ def test_the_dpi_is_clamped(capsys, comic):
         w, h = round(612 / 72 * int(ppi)), round(792 / 72 * int(ppi))
         comic.say("pdfimages", _images(_img(1, w, h, ppi, ppi)))
         comic.clear()
-        assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-        assert capsys.readouterr().out == f"1 1 {expected}\n"
+        assert comicpdf._stats_line("/book.pdf", "0") == (
+            f"1 1 {expected}", 0)
 
 
 def test_the_dpi_falls_back_when_no_page_is_good(capsys, comic, monkeypatch):
@@ -297,8 +279,7 @@ def test_the_dpi_falls_back_when_no_page_is_good(capsys, comic, monkeypatch):
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_HALF.split())))
     monkeypatch.setenv("comicPdfFallbackDpi", "450")
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 0 450\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 0 450", 0)
 
 
 def test_the_height_cap(capsys, comic):
@@ -306,11 +287,11 @@ def test_the_height_cap(capsys, comic):
     comic.install("pdfimages")
     comic.say("pdfinfo", _info(1))
     comic.say("pdfimages", _images(_img(1, *_FULL.split())))
-    assert comicpdf.comic_pdf_stats("/book.pdf", "2000") == 0
-    assert capsys.readouterr().out == "1 1 182\n"
+    assert comicpdf._stats_line("/book.pdf", "2000") == (
+        "1 1 182", 0)
     comic.clear()
-    assert comicpdf.comic_pdf_stats("/book.pdf", "2959") == 0
-    assert capsys.readouterr().out == "1 1 269\n"
+    assert comicpdf._stats_line("/book.pdf", "2959") == (
+        "1 1 269", 0)
 
 
 def test_an_asymmetric_ppi_takes_the_higher(capsys, comic, monkeypatch):
@@ -320,8 +301,7 @@ def test_an_asymmetric_ppi_takes_the_higher(capsys, comic, monkeypatch):
     # Half the page by area, but the pair's higher column is the dpi.
     comic.say("pdfimages", _images(_img(1, *_FULL.split(), "300", "600")))
     monkeypatch.setenv("comicPdfMinCoverage", "50")
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 600\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 600", 0)
 
 
 @pytest.mark.parametrize("good,share,expected", [
@@ -423,12 +403,10 @@ def test_the_knobs_come_from_the_environment(capsys, comic, monkeypatch):
     comic.say("pdfimages", _images(_img(1, 132, 133, "72", "72")))
     monkeypatch.setenv("comicPdfMinPixels", "100")
     # 84.7 percent of the page: the default 80 takes it, a raised 95 does not.
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 1 150\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 1 150", 0)
     comic.clear()
     monkeypatch.setenv("comicPdfMinCoverage", "95")
-    assert comicpdf.comic_pdf_stats("/book.pdf") == 0
-    assert capsys.readouterr().out == "1 0 300\n"
+    assert comicpdf._stats_line("/book.pdf", "0") == ("1 0 300", 0)
 
 def test_the_document_info_says_what_the_book_is(comic):
     comic.install("pdfinfo")

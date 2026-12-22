@@ -1087,3 +1087,15 @@ class TestPuttingAFinishedFileInPlace:
         assert sorted(p.name for p in tmp_path.iterdir()) == [
             "made", "target"]
         assert (tmp_path / "target").read_text() == "old"
+
+
+def test_a_refusal_is_said_and_kept_in_the_error_log(monkeypatch, capsys):
+    kept: list = []
+    monkeypatch.setattr(safety.errorlog, "record",
+                        lambda kind, message, **more: kept.append(
+                            (kind, message)))
+    assert safety.refuse("the shelf is full.\nNothing was changed.",
+                         kind="disk-full") == 1
+    assert capsys.readouterr().err \
+        == "\nError: the shelf is full.\nNothing was changed.\n"
+    assert kept == [("disk-full", "the shelf is full.")]

@@ -37,6 +37,7 @@ from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli.ingest_movies import log
+from medialib.launch import launch
 from medialib.lib import (
     aibonuscategory,
     aicommentary,
@@ -76,7 +77,6 @@ from medialib.lib import (
     runlog,
     safety,
     seriesfolders,
-    settings,
     statusline,
     subtitleads,
     subtitlefiles,
@@ -583,6 +583,7 @@ class Run:
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
                 "untouched: " + movie)
+            workerpool.item_failed(movie)
             return
         ramscratch.add_exit_cleanup([scratch])
         if on_disk:
@@ -935,6 +936,7 @@ class Run:
             log("  WARNING: %s, left original untouched: %s" % (reject, movie))
             if output:
                 log("    mkvmerge output: " + output)
+            workerpool.item_failed(movie)
             return ""
 
         if toolcapture.warnings_at_most(status):
@@ -944,6 +946,7 @@ class Run:
                 safety.remove_quietly(out)
                 log("  WARNING: the improved copy could not be put in place "
                     "(%s), left original untouched: %s" % (failure, movie))
+                workerpool.item_failed(movie)
                 return ""
             log('  Improved copy written (original kept as "%s"): %s'
                 % (os.path.basename(old), target))
@@ -954,6 +957,7 @@ class Run:
             safety.remove_quietly(out)
             log("  WARNING: mkvmerge failed, left original untouched: " + movie)
             log("    reason: " + (output or "<no output>"))
+            workerpool.item_failed(movie)
         return ""
 
     def _after_carrying(self, movie: str, base: str, carried,
@@ -1252,16 +1256,9 @@ def _has_tool(name: str) -> bool:
 def main(argv: list, program: str = "ingest-movies",
          script_dir: str = "") -> int:
     declaration = rules.spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     if clioptions.args_out_of_range(len(result.positionals), 1, None):
         sys.stderr.write(clioptions.no_args_text(declaration))
@@ -1708,10 +1705,6 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
         list_pattern=phasemodes.SUBTITLES_LIST, log=log)
 
 
-def _subtitle_totals(totals: dict) -> str:
-    return ingest_only.subtitle_totals(totals)
-
-
 def _layout_only(program: str, script_dir: str, roots: list,
                  fragments_file: str) -> int:
     """The layout phase on its own for films."""
@@ -2141,20 +2134,6 @@ def _report_unsure_commentaries(lines: list) -> None:
         sys.stderr.write("  " + line + "\n")
 
 
-def _write_unfixed_movies(script_dir: str, movies: list) -> None:
-    """The movies a -a run left untranscribed because their name carried no dot
-    before its extension, one absolute path per line. An empty run writes
-    nothing, so a run with nothing to report leaves no file behind."""
-    if not movies:
-        return
-    path = commands.logs_file(script_dir, phasemodes.UNFIXED_MOVIES_LIST)
-    with open(path, "w", encoding="utf-8") as handle:
-        for movie in movies:
-            handle.write(movie + "\n")
-    log("Movie(s) left untranscribed - no dot before the extension in the "
-        "name, written to %s" % path)
-
-
 def _commentary_only(program: str, script_dir: str, roots: list,
                      fragments_file: str) -> int:
     """The commentary transcription phase on its own for films."""
@@ -2226,13 +2205,13 @@ def _resolve_roots(declaration, arguments: list):
         name = os.path.basename(absolute)
         name = _capitalise(name) if name not in ("", "/") else "root"
         if name in names:
-            sys.stderr.write(
-                '\nError: two of the folders given are both named "%s":\n'
+            safety.refuse(
+                'two of the folders given are both named "%s":\n'
                 "  %s\n  %s\n"
                 "Their lists would be written to one file, and the second would "
                 "replace the\nfirst. Rename one, or tag them in separate runs "
-                "from separate folders.\nNothing was changed.\n"
-                % (name, roots[names.index(name)], absolute))
+                "from separate folders.\nNothing was changed."
+                % (name, roots[names.index(name)], absolute), kind="usage")
             return None, None
         roots.append(absolute)
         names.append(name)
@@ -3207,15 +3186,7 @@ def _check_audio(root: str, ram_root: str, lane: str, item: tuple) -> None:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

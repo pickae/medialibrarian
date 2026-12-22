@@ -28,6 +28,7 @@ from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_source as videosource
 from medialib.cli import convert_video_startup as startup
+from medialib.launch import launch
 from medialib.lib import (
     aivideoprofile,
     clioptions,
@@ -44,7 +45,6 @@ from medialib.lib import (
     safety,
     scenecuts,
     segments,
-    settings,
     statusline,
     tooldeps,
     upscale,
@@ -1006,16 +1006,9 @@ def main(argv: list, program: str = "convert-video",
         if letter == "t" and value:
             saving[0] = value
 
-    try:
-        result = clioptions.parse(declaration, argv, on_opt=on_option)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv, on_opt=on_option)
+    if result is None:
+        return status
 
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
@@ -1386,15 +1379,7 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, commands.program_name(__spec__.name),
-                commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

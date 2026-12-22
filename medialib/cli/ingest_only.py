@@ -564,6 +564,8 @@ def queued_chapters(root: str, meter_file: str = "", *, movies=None,
     verdicts = apply_as_prepared(prepared(), _write_chapter_set, log=log)
     for movie, verdict in zip(found, verdicts, strict=True):
         outcome[verdict or "failed"].append(movie)
+        if not verdict:
+            workerpool.item_failed(movie)
     return outcome
 
 

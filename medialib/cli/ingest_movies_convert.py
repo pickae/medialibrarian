@@ -41,7 +41,7 @@ from medialib.lib import (
 )
 
 __all__ = ["backup_is_whole", "convert_remuxes", "drop_candidates",
-           "has_ingested_tag", "is_ingested", "kept_original", "mark_ingested",
+           "has_ingested_tag", "kept_original", "mark_ingested",
            "named_remuxes", "remux_reason"]
 
 # The tag the drop-backups sweep writes onto a film whose "(old)" original has
@@ -366,12 +366,3 @@ def mark_ingested(movie: str) -> str:
         return failure
     finally:
         safety.remove_quietly(tag)
-
-
-def is_ingested(movie: str) -> bool:
-    """Whether this film's improved copy is known to exist: the ``(old)`` copy
-    it was kept from, or the tag the drop-backups sweep writes once that copy
-    is gone."""
-    if kept_original(movie):
-        return True
-    return has_ingested_tag(movie)

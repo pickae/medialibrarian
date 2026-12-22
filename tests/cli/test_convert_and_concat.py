@@ -254,3 +254,27 @@ class TestAnInterruptWhileUnpacking:
                             lambda paths: None)
         cac._unpack_phase(str(source), ["zip"], 2)
         assert started == ["Book.zip"]
+
+
+class TestAnArchiveThatCannotBeUnpacked:
+    pytestmark = pytest.mark.fs
+
+    def test_the_others_are_and_the_run_ends_with_1(self, tmp_path,
+                                                    monkeypatch):
+        source = tmp_path / "in"
+        source.mkdir()
+        for name in ("Alpha.zip", "Bravo.zip"):
+            (source / name).touch()
+        monkeypatch.setattr(cac.archives, "archive_root_folder",
+                            lambda path: "")
+        monkeypatch.setattr(cac.archives, "extract_archive_as_folder",
+                            lambda path, dest: int("Alpha" in path))
+        monkeypatch.setattr(cac, "holds_ingestible_audio", lambda *a: True)
+        cac.workerpool.forget_failures()
+        try:
+            stage = cac.Staging(str(tmp_path / "stage"))
+            stage.unpack_in(str(source))
+            assert stage.unpacked == 1
+            assert cac.workerpool.exit_status() == 1
+        finally:
+            cac.workerpool.forget_failures()

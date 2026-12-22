@@ -33,6 +33,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     aipaper,
     clioptions,
@@ -1364,9 +1365,10 @@ def _positive_int(flag: str, raw: str) -> int:
 def main(argv: list, program: str = "ingest-papers",
          script_dir: str = "") -> int:
     declaration = spec(program)
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
     try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
         only = "O" in result.given
         raw_phases = result.values["onlyPhases"] or ""
         phases = _phases(raw_phases) if only else []
@@ -1385,9 +1387,6 @@ def main(argv: list, program: str = "ingest-papers",
                       if "d" in result.given else 0)
         jobs = (_positive_int("j", result.values["jobs"])
                 if "j" in result.given else 0)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -1439,9 +1438,7 @@ def main(argv: list, program: str = "ingest-papers",
         ramscratch.init_ram_base()
         scratch, status = ramscratch.ram_scratch_dir("ingestPapers")
         if status != 0 or not scratch:
-            sys.stderr.write("\nError: no scratch directory could be made for "
-                             "this run.\nNothing was changed.\n")
-            return 1
+            return safety.no_scratch()
         ramscratch.add_exit_cleanup([scratch])
         safety.init_abort_flag(os.path.join(scratch, "abortRequested"))
         safety.trap_run_abort()
@@ -1519,15 +1516,7 @@ def main(argv: list, program: str = "ingest-papers",
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

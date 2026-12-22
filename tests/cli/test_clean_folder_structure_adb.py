@@ -195,3 +195,20 @@ class TestATargetThatAlreadyExistsOnTheDevice:
         _, log = replayed
         assert "Done: 1 rename(s) applied on device, 1 skipped, of 2 " \
             "planned\n" in log
+
+
+@pytest.mark.fs
+def test_a_move_the_device_refuses_is_a_failure(tmp_path, capsys):
+    device = tmp_path / "device"
+    device.mkdir()
+    (device / "A_1.jpg").write_text("a")
+
+    class Refusing(cfsadb.Device):
+        def move(self, source, destination):
+            return False
+
+    plan = cfsadb.Plan(dry_run=False)
+    cfsadb.replay(Refusing("local"), str(device), {"A_1.jpg": "A 1.jpg"},
+                  plan)
+    assert (plan.failed, plan.moves) == (1, 0)
+    assert "move failed" in capsys.readouterr().err
