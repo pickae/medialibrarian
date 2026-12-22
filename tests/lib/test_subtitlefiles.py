@@ -795,7 +795,7 @@ class TestDownloadSrt:
              ":stream_disposition=forced,comment,hearing_impaired:stream_tags",
              "-of", "json", str(tree / "Movie.mkv")],
             # and, with none, the film's streams for the one to align to
-            ["ffprobe", "-v", "error", "-show_entries",
+            ["ffprobe", "-v", "quiet", "-show_entries",
              "stream=index,codec_type,codec_name"
              ":stream_disposition=forced,comment,hearing_impaired:stream_tags",
              "-of", "json", str(tree / "Movie.mkv")]]
