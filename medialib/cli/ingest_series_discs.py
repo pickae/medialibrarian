@@ -43,6 +43,7 @@ import os
 from dataclasses import dataclass, field
 
 from medialib.cli import ingest_discs as discs
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_series as rules
 from medialib.cli.ingest_discs import Source
 from medialib.lib import (
@@ -277,7 +278,7 @@ def _targets(group: Group, plan: discimages.Plan, numbers: dict,
     return targets
 
 
-def rip_group(state, root: str, group: Group) -> int:
+def rip_group(state: runstate.State, root: str, group: Group) -> int:
     """One season's discs ripped into place, as many titles as will; the
     number of titles put in place."""
     members = _ordered(group)
@@ -331,7 +332,7 @@ def rip_group(state, root: str, group: Group) -> int:
     return placed
 
 
-def rip_discs(state, root: str) -> None:
+def rip_discs(state: runstate.State, root: str) -> None:
     """Every disc under ``root`` ripped into its season's episodes and
     extras."""
     sources = discs.find_discs(root)
@@ -339,7 +340,7 @@ def rip_discs(state, root: str) -> None:
         _rip_found(state, root, sources)
 
 
-def _rip_found(state, root: str, sources: list) -> None:
+def _rip_found(state: runstate.State, root: str, sources: list) -> None:
     """:func:`rip_discs` over the discs it found."""
     for group in groups(root, sources):
         if safety.abort_requested():

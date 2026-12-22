@@ -14,6 +14,7 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies as im
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_movies_tracks as trackmodel
 
 pytestmark = pytest.mark.fs
@@ -348,7 +349,6 @@ class TestOnlyTheFilmsToImprove:
 
     def test_only_the_film_still_to_improve_is_walked(self, tmp_path,
                                                       monkeypatch):
-        import types
 
         from medialib.cli import ingest_movies_run as run_module
 
@@ -364,7 +364,7 @@ class TestOnlyTheFilmsToImprove:
         monkeypatch.setattr(im, "check_audio_tracks",
                             lambda movie, root, ram_root: walked.append(
                                 os.path.basename(movie)))
-        run_module._transcode_lossless(types.SimpleNamespace(ram_root="/ram"),
+        run_module._transcode_lossless(runstate.State(ram_root="/ram"),
                                    str(tmp_path), jobs=1, exit_on_abort=False)
         assert walked == ["Film (2020).mkv"]
 
@@ -372,7 +372,6 @@ class TestOnlyTheFilmsToImprove:
 class TestTheKeptAudioTranscodesNothing:
     def test_every_film_is_ready_for_the_remux_at_once(self, tmp_path,
                                                        monkeypatch):
-        import types
 
         from medialib.cli import ingest_movies_run as run_module
 
@@ -384,7 +383,7 @@ class TestTheKeptAudioTranscodesNothing:
         monkeypatch.setattr(im, "check_audio_tracks",
                             lambda movie, root, ram_root: walked.append(movie))
         run_module._transcode_lossless(
-            types.SimpleNamespace(ram_root="/ram",
+            runstate.State(ram_root="/ram",
                                   keep_parts=frozenset({"audio"})),
             str(tmp_path), jobs=1, on_done=ready.append, exit_on_abort=False)
         assert walked == []

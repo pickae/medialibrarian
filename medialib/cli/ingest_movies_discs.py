@@ -42,6 +42,7 @@ from medialib.cli import ingest_discs as discs
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli.ingest_discs import Source
 from medialib.lib import (
     discimages,
@@ -172,7 +173,7 @@ def _title_of(discs: list, pick: discimages.Pick) -> discimages.Title:
                 if item.index == pick.title)
 
 
-def _names(state, group: Group, discs: list, plan: discimages.Plan,
+def _names(state: runstate.State, group: Group, discs: list, plan: discimages.Plan,
            pending: list[discimages.Pick]) -> dict[discimages.Pick, str]:
     """The name of each version and extra of the plan the disc or the
     listing gives; a pick with none is left out."""
@@ -253,7 +254,7 @@ def _targets(group: Group, plan: discimages.Plan,
 
 # --- ripping ---------------------------------------------------------------------
 
-def rip_group(state, root: str, group: Group) -> int:
+def rip_group(state: runstate.State, root: str, group: Group) -> int:
     """One film's discs ripped into place, as many titles as will; the
     number of titles put in place."""
     if discs.all_ripped(state, DONE_RECORD, group.sources):
@@ -300,7 +301,7 @@ def rip_group(state, root: str, group: Group) -> int:
 _ROLES = {"main": "the film", "version": "another cut of the film"}
 
 
-def rip_discs(state, root: str) -> None:
+def rip_discs(state: runstate.State, root: str) -> None:
     """Every disc under ``root`` ripped into its film and extras."""
     sources = discs.find_discs(root)
     with phaselog.Phase("ripping discs", sources, log):

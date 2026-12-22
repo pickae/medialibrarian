@@ -16,6 +16,7 @@ import pytest
 
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 from medialib.lib import clioptions, tmdblookup
 
 pytestmark = pytest.mark.fs
@@ -112,8 +113,8 @@ class TestTheRunThatOmits:
                             lambda: None)
         monkeypatch.setattr(run.tooldeps, "require_tools",
                             lambda *_a, **_k: False)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda: False)
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality", lambda: "")
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda: False)
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality", lambda: "")
         monkeypatch.setattr(run.ramscratch, "init_ram_base", lambda: None)
         monkeypatch.setattr(run.ramscratch, "ram_scratch_dir",
                             lambda _name: (str(scratch), 0))
@@ -201,7 +202,7 @@ class TestTheOmittedPhase:
             run, "_films_in_lanes",
             lambda *a, **k: lane_calls.append(k))
         monkeypatch.setattr(run.plexphase, "compare_roots", note("plex"))
-        monkeypatch.setattr(run, "_has_tool", lambda _name: False)
+        monkeypatch.setattr(startup, "has_tool", lambda _name: False)
         monkeypatch.delenv("tmdbApiKey", raising=False)
         # Under -v, where a phase left out is named.
         monkeypatch.setenv("LOG_VERBOSITY", "verbose")
@@ -331,7 +332,7 @@ class TestTheOmittedPhase:
 
         def with_imdb(monkeypatch_):
             monkeypatch_.setenv("tmdbApiKey", "k")
-            monkeypatch_.setattr(run, "_has_tool",
+            monkeypatch_.setattr(startup, "has_tool",
                                  lambda name: name == "curl")
             monkeypatch_.setattr(run.tmdblookup, "tag_plex_ids", tag)
             monkeypatch_.setattr(lanes.tmdblookup, "tag_plex_ids", tag)
@@ -372,7 +373,7 @@ class TestTheResearchOmissions:
                 pass
 
         monkeypatch.setattr(run.research, "Research", Research)
-        monkeypatch.setattr(run, "_has_tool", lambda _name: True)
+        monkeypatch.setattr(startup, "has_tool", lambda _name: True)
         state = run.Run(script_dir="")
         ahead = run._start_research(state, "/x", omit)
         return built, ahead
@@ -406,7 +407,7 @@ class TestTheResearchOmissions:
 
     def test_without_curl_the_omitted_phases_change_nothing(self,
                                                             monkeypatch):
-        monkeypatch.setattr(run, "_has_tool", lambda _name: False)
+        monkeypatch.setattr(startup, "has_tool", lambda _name: False)
         state = run.Run(script_dir="")
         assert run._start_research(
             state, "/x", frozenset(run.rules.OMIT_PHASES)) == {}
@@ -463,6 +464,7 @@ class TestTheLanePlacement:
         monkeypatch.setattr(run, "improve_main_movies",
                             lambda *a, **k: None)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
         state = run.Run(whisper={"device": "cuda", "jobs": 1},
                         ram_root=str(tmp_path), fragments_file="",
                         ffsubsync_quality="no", unfixed_movies=[])

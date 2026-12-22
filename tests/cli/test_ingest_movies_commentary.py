@@ -11,6 +11,7 @@ import inspect
 import pytest
 
 from medialib.cli import ingest_movies_run as run_module
+from medialib.cli import ingest_movies_startup as startup
 from medialib.lib import tmdblookup
 from medialib.lib import whisper as whisper_lib
 
@@ -44,6 +45,7 @@ def ingested(monkeypatch):
                      "check_folders"):
             monkeypatch.setattr(run_module, name, lambda *a, **k: None)
         monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
 
         def export_commentary(directory, read_track_info, is_bonus_folder,
                               rename, audio_stream_index, ram_root, whisper,
@@ -159,6 +161,7 @@ def test_full_ingest_passes_undersized_check_and_collects_orphans(
                  "_detect_commentaries"):
         monkeypatch.setattr(run_module, name, lambda *a, **k: None)
     monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+    monkeypatch.setattr(startup, "log", lambda *a, **k: None)
 
     seen = {}
 

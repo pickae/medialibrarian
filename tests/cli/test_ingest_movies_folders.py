@@ -14,6 +14,7 @@ import pytest
 
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 from medialib.cli.ingest_movies import spec
 
 pytestmark = pytest.mark.fs
@@ -42,7 +43,7 @@ class TestTheFoldersGiven:
     def test_each_folder_is_a_folder_and_a_name(self, tmp_path):
         _library(tmp_path, "Films")
         _library(tmp_path, "Documentaries")
-        roots, names = run._resolve_roots(
+        roots, names = startup.resolve_roots(
             spec("ingest-movies"),
             [str(tmp_path / "Films"), str(tmp_path / "Documentaries")])
         assert names == ["Films", "Documentaries"]
@@ -51,7 +52,7 @@ class TestTheFoldersGiven:
 
     def test_the_same_folder_twice_is_one_folder(self, tmp_path, capsys):
         _library(tmp_path, "Films")
-        roots, names = run._resolve_roots(
+        roots, names = startup.resolve_roots(
             spec("ingest-movies"),
             [str(tmp_path / "Films"), str(tmp_path / "Films") + "/"])
         assert names == ["Films"]
@@ -62,7 +63,7 @@ class TestTheFoldersGiven:
         silently replace the first."""
         _library(tmp_path / "a", "Films")
         _library(tmp_path / "b", "Films")
-        roots, names = run._resolve_roots(
+        roots, names = startup.resolve_roots(
             spec("ingest-movies"),
             [str(tmp_path / "a/Films"), str(tmp_path / "b/Films")])
         assert (roots, names) == (None, None)
@@ -72,7 +73,7 @@ class TestTheFoldersGiven:
 
     def test_a_folder_that_is_not_there_is_refused(self, tmp_path, capsys):
         _library(tmp_path, "Films")
-        roots, _names = run._resolve_roots(
+        roots, _names = startup.resolve_roots(
             spec("ingest-movies"),
             [str(tmp_path / "Films"), str(tmp_path / "nope")])
         assert roots is None
@@ -92,8 +93,8 @@ class TestTheFullRunWorksThroughThemInTurn:
                             lambda: None)
         monkeypatch.setattr(run.tooldeps, "require_tools",
                             lambda *_a, **_k: False)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda: False)
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality", lambda: "")
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda: False)
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality", lambda: "")
         monkeypatch.setattr(run.ramscratch, "init_ram_base", lambda: None)
         monkeypatch.setattr(run.ramscratch, "ram_scratch_dir",
                             lambda _name: (str(scratch), 0))
@@ -565,6 +566,7 @@ class TestTheListsEachFolderLeaves:
         monkeypatch.setattr(run.ailistproposals, "propose",
                             lambda *a, **k: None)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
         # A key to tag with, and nobody asked ahead with it.
         monkeypatch.setenv("tmdbApiKey", "k")
         monkeypatch.setattr(run.lanes.FilmTags, "start", lambda self: None)

@@ -15,6 +15,7 @@ import os
 import pytest
 
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 from medialib.lib import runlog
 from medialib.lib import whisper as whisper_lib
 
@@ -46,8 +47,8 @@ class TestThePhaseRunsAndNothingElse:
                             lambda: None)
         monkeypatch.setattr(run.tooldeps, "require_tools",
                             lambda *_a, **_k: False)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda **_k: True)
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality",
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda **_k: True)
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                             lambda **_k: "yes")
         monkeypatch.setattr(run.ramscratch, "init_ram_base",
                             lambda: None)
@@ -61,6 +62,7 @@ class TestThePhaseRunsAndNothingElse:
         monkeypatch.setattr(run.workerpool, "exit_status",
                             lambda status: status)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
 
         settled = {}
 
@@ -163,7 +165,7 @@ class TestThePhaseRunsAndNothingElse:
         """There is nothing else in this run to fall back to, so the gate's
         warning is the whole of it: nothing is walked and nothing is queued."""
         _exports, _settled, _scratch = self._stubbed(monkeypatch, tmp_path)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda **_k: False)
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda **_k: False)
         exports = []
 
         def no_export(*_a, **_k):
@@ -198,7 +200,7 @@ class TestTheTooSmallSidecar:
         prefix, movie, folder = self._folder(tmp_path)
         self._write(folder, "The Movie (1999) 0 Commentary.en.srt", 100)
         monkeypatch.setattr(run.rules, "_duration_of", lambda _m: 100 * 60)
-        assert run._sidecar_too_small(prefix, movie, {}) is True
+        assert startup.sidecar_too_small(prefix, movie, {}) is True
 
     def test_at_the_order_of_a_kilobyte_per_minute_is_kept(
             self, monkeypatch, tmp_path):
@@ -206,7 +208,7 @@ class TestTheTooSmallSidecar:
         self._write(folder, "The Movie (1999) 0 Commentary.en.srt",
                     100 * 1024)
         monkeypatch.setattr(run.rules, "_duration_of", lambda _m: 100 * 60)
-        assert run._sidecar_too_small(prefix, movie, {}) is False
+        assert startup.sidecar_too_small(prefix, movie, {}) is False
 
     def test_the_two_language_sidecars_are_judged_together(
             self, monkeypatch, tmp_path):
@@ -217,7 +219,7 @@ class TestTheTooSmallSidecar:
         self._write(folder, "The Movie (1999) 0 Commentary.en.srt", 30 * 1024)
         monkeypatch.setattr(run.rules, "_duration_of", lambda _m: 100 * 60)
         # 60 KB for 100 minutes clears the 50 KB bar.
-        assert run._sidecar_too_small(prefix, movie, {}) is False
+        assert startup.sidecar_too_small(prefix, movie, {}) is False
 
     def test_but_two_that_come_in_short_together_are_not(
             self, monkeypatch, tmp_path):
@@ -226,13 +228,13 @@ class TestTheTooSmallSidecar:
         self._write(folder, "The Movie (1999) 0 Commentary.en.srt", 20 * 1024)
         monkeypatch.setattr(run.rules, "_duration_of", lambda _m: 100 * 60)
         # 40 KB for 100 minutes is under the 50 KB bar.
-        assert run._sidecar_too_small(prefix, movie, {}) is True
+        assert startup.sidecar_too_small(prefix, movie, {}) is True
 
     def test_without_any_sidecar_there_is_nothing_to_discard(
             self, monkeypatch, tmp_path):
         prefix, movie, _folder = self._folder(tmp_path)
         monkeypatch.setattr(run.rules, "_duration_of", lambda _m: 100 * 60)
-        assert run._sidecar_too_small(prefix, movie, {}) is False
+        assert startup.sidecar_too_small(prefix, movie, {}) is False
 
     def test_a_film_whose_length_cannot_be_read_is_left_alone(
             self, monkeypatch, tmp_path):
@@ -241,7 +243,7 @@ class TestTheTooSmallSidecar:
         prefix, movie, folder = self._folder(tmp_path)
         self._write(folder, "The Movie (1999) 0 Commentary.en.srt", 100)
         monkeypatch.setattr(run.rules, "_duration_of", lambda _m: 0)
-        assert run._sidecar_too_small(prefix, movie, {}) is False
+        assert startup.sidecar_too_small(prefix, movie, {}) is False
 
     def test_the_film_s_length_is_read_once_and_not_per_track(
             self, monkeypatch, tmp_path):
@@ -255,8 +257,8 @@ class TestTheTooSmallSidecar:
 
         monkeypatch.setattr(run.rules, "_duration_of", duration)
         cache = {}
-        assert run._sidecar_too_small(prefix, movie, cache) is True
-        assert run._sidecar_too_small(prefix, movie, cache) is True
+        assert startup.sidecar_too_small(prefix, movie, cache) is True
+        assert startup.sidecar_too_small(prefix, movie, cache) is True
         assert reads == [1]
         assert movie in cache
 
@@ -278,8 +280,8 @@ class TestTheOrphanReport:
                             lambda: None)
         monkeypatch.setattr(run.tooldeps, "require_tools",
                             lambda *_a, **_k: False)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda **_k: True)
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality",
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda **_k: True)
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                             lambda **_k: "yes")
         monkeypatch.setattr(run.ramscratch, "init_ram_base",
                             lambda: None)
@@ -293,6 +295,7 @@ class TestTheOrphanReport:
         monkeypatch.setattr(run.workerpool, "exit_status",
                             lambda status: status)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
 
         def fake_init(cores, ram_root, log, floor_mib=0):
             return {"device": "cpu", "computeType": "int8",
@@ -315,6 +318,7 @@ class TestTheOrphanReport:
             self, tmp_path, monkeypatch):
         logs = []
         monkeypatch.setattr(run, "log", logs.append)
+        monkeypatch.setattr(startup, "log", logs.append)
         run._write_commentary_orphans(
             str(tmp_path),
             ["/root/Films/The Movie (1999)/The Movie (1999) 5 "
@@ -377,8 +381,8 @@ class TestTheUnfixedReport:
                             lambda: None)
         monkeypatch.setattr(run.tooldeps, "require_tools",
                             lambda *_a, **_k: False)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda **_k: True)
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality",
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda **_k: True)
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality",
                             lambda **_k: "yes")
         monkeypatch.setattr(run.ramscratch, "init_ram_base",
                             lambda: None)
@@ -392,6 +396,7 @@ class TestTheUnfixedReport:
         monkeypatch.setattr(run.workerpool, "exit_status",
                             lambda status: status)
         monkeypatch.setattr(run, "log", lambda *a, **k: None)
+        monkeypatch.setattr(startup, "log", lambda *a, **k: None)
 
         def fake_init(cores, ram_root, log, floor_mib=0):
             return {"device": "cpu", "computeType": "int8",
@@ -414,6 +419,7 @@ class TestTheUnfixedReport:
             self, tmp_path, monkeypatch):
         logs = []
         monkeypatch.setattr(run, "log", logs.append)
+        monkeypatch.setattr(startup, "log", logs.append)
         run._write_unfixed_movies(
             str(tmp_path),
             ["/root/Films/Hollow Ridge (1981) {imdb-tt0000001}/"

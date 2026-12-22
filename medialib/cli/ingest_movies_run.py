@@ -34,6 +34,8 @@ from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_plex as plexphase
+from medialib.cli import ingest_movies_startup as startup
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli.ingest_movies import log
@@ -77,7 +79,6 @@ from medialib.lib import (
     seriesfolders,
     settings,
     statusline,
-    subtitleads,
     subtitlefiles,
     subtitleocr,
     subtitletracks,
@@ -101,84 +102,12 @@ CORES_PER_JOB = 4
 # next; the cap is only there so a rule that oscillates cannot loop forever.
 MAX_RENAME_PASSES = 10
 
-# The phases named at more than one place.
-JUNK_PHASE = "cleaning up junk files"
-CONFORM_PHASE = "conforming mangled movie names to their folders'"
-TAGGING_PHASE = "tagging movies with IMDb ids (Plex/Jellyfin naming)"
-TRANSCRIBE_PHASE = "extracting and transcribing commentary tracks"
-DOWNLOAD_PHASE = "downloading missing subtitles"
-NAMING_PHASE = "naming numbered commentary tracks"
-CHAPTERS_PHASE = "looking up chapters for films without named ones"
-
-# What the subtitle and commentary phases lack without ffsubsync.
-NO_SUBTITLE_TOOLS = "no ffsubsync/pipx, see the warning at startup"
-
-# A commentary transcript of a film running M minutes weighs on the order of a
-# kilobyte per minute - the words a commentator speaks are proportional to the
-# film's length. A sidecar that comes in under half of that is the transcript a
-# version of the script wrote before it could tell a commentary's language, which
-# forced a non-English commentary through the English model and came back almost
-# empty. Below it, a -a run discards the sidecar and re-transcribes.
-MIN_COMMENTARY_KB_PER_MINUTE = 0.5
 
 
-class Run:
+
+
+class Run(runstate.State):
     """One run's settings, and the work its jobs do."""
-
-    # Declared, not defaulted: the settings dict supplies every one, so a name
-    # it does not carry is still an AttributeError at the read.
-    script_dir: str
-    ram_root: str
-    skips: safety.RunSkipLog
-    fragments_file: str
-    # The plan whisper runs on (whisper.LazyPlan), settled when the first
-    # commentary asks for it: most films have none, and settling it takes the
-    # GPU from whatever is on it.
-    whisper: typing.Mapping
-    ffsubsync_quality: str
-    long_names: tmdblookup.LongNames
-    unfixed_movies: list
-    # The commentary transcripts that name a track their film no longer
-    # numbers a commentary for, gathered across every folder of the run.
-    commentary_orphans: list
-    # The audio tracks that might be a commentary the file does not call one,
-    # but were not sure enough to be flagged: one line each, for the recap.
-    unsure_commentaries: list
-    # Films whose pre-existing subtitles could not be tested in the subtitle
-    # lane (keyed by (st_dev, st_ino) so tagging renames keep them), held out
-    # of SUBTITLES_DONE. Read with a default.
-    untested_subtitle_movies: set
-    # Every folder's id across all roots in a full ingest, for duplicate-film
-    # detection. Read with a default.
-    tagged: dict
-    # Where the disks' turns are shared with the workers (see diskturn), and
-    # the RAM a remux leaves free for other writers into the scratch. Both are
-    # read with a default: a Run made for one phase has neither.
-    disk_turns: str
-    scratch_headroom: int
-    # Which film each folder of the root being ingested is, before the tagging
-    # names them: what the remux reads a film's original language off. Read
-    # with a default too: a Run made for one phase has none.
-    film_tags: lanes.FilmTags | None
-    # The local IMDb lists' database (imdbdata.prepare), or "": what both the
-    # dry run behind film_tags and the tagging ask for a title TMDb's search
-    # cannot reach, a misspelt one above all. Read with a default too.
-    imdb: str
-    # What each film takes from its copy in the Plex library, looked up while
-    # the run does its first phases. Read with a default too.
-    carry: carryphase.LibraryCarry | None
-    # What the vision model reading picture subtitles was asked over the run
-    # (modelmeter.Usage). Read with a default too.
-    ocr_usage: modelmeter.Usage | None
-    # What the language model judging ambiguous audio tracks was asked over
-    # the run (modelmeter.Usage). Read with a default too.
-    commentary_judge_usage: modelmeter.Usage | None
-    # What the commentary-naming model was asked over the run
-    # (modelmeter.Usage). Read with a default too.
-    commentary_names_usage: modelmeter.Usage | None
-
-    def __init__(self, **settings) -> None:
-        self.__dict__.update(settings)
 
     # --- the improved copy ----------------------------------------------------
 
@@ -221,9 +150,9 @@ class Run:
             return
         rules._object_flags(movie, tracks)
 
-        keep_parts: frozenset = getattr(self, "keep_parts", frozenset())
+        keep_parts: frozenset = self.keep_parts
         keep_tracks = "tracks" in keep_parts
-        kept = getattr(self, "keep_languages", ("en",))
+        kept = self.keep_languages
         film = self.film_languages(movie)
         changed = rules.decide_actions(tracks, movie, self.ram_root,
                                        film.original, film.spoken, keep_parts,
@@ -307,7 +236,7 @@ class Run:
                                                           say=say)
         if transcripts:
             changed = True
-        if "ocr" not in getattr(self, "omit_phases", frozenset()):
+        if "ocr" not in self.omit_phases:
             self.read_image_subtitles(movie, base, tracks, say)
         subtitles = rules.gather_downloaded_subtitles(base, tracks, say=say)
         if subtitles:
@@ -351,7 +280,7 @@ class Run:
         for (see :func:`rules.image_subtitles_to_read`), by seconv, for the
         remux to mux in. Without seconv nothing is read; the run said so at
         its start."""
-        wanted = getattr(self, "subtitle_languages", None)
+        wanted = self.subtitle_languages
         if wanted is None:
             wanted = languages.spoken_languages()
         jobs = rules.image_subtitles_to_read(base, tracks, wanted)
@@ -389,7 +318,7 @@ class Run:
                 # own: also where it was asked and another engine read.
                 if usage.requests:
                     say("    model %s" % usage.line("ocr"))
-                    run_usage = getattr(self, "ocr_usage", None)
+                    run_usage = self.ocr_usage
                     if run_usage is not None:
                         run_usage.merge(usage)
         finally:
@@ -398,10 +327,10 @@ class Run:
     def carried_inputs(self, movie: str) -> list:
         """What the film takes from its copy in the Plex library, as remux
         inputs (:class:`carryphase.Input`) - nothing, without a carry-over."""
-        carry = getattr(self, "carry", None)
+        carry = self.carry
         if carry is None:
             return []
-        return carry.inputs_for(movie, getattr(self, "ram_root", ""))
+        return carry.inputs_for(movie, self.ram_root)
 
     def carry_keeps(self, movie: str):
         """Which of a library copy's soundtracks the film's improved copy
@@ -413,10 +342,10 @@ class Run:
                         if track.is_audio), "")
         choice = trackmodel.choose_languages(tracks, film.original,
                                              film.spoken)
-        kept = getattr(self, "keep_languages", ("en",))
+        kept = self.keep_languages
 
         def keeps(audio) -> bool:
-            if "tracks" in getattr(self, "keep_parts", frozenset()):
+            if "tracks" in self.keep_parts:
                 return True
             return trackmodel._language_kept(
                 trackmodel.Track(language=audio.language,
@@ -460,7 +389,7 @@ class Run:
 
     def _film_languages(self, movie: str,
                         wait: bool) -> tmdbidentify.FilmLanguages:
-        languages_of = getattr(self, "languages_of", None)
+        languages_of = self.languages_of
         if languages_of is not None:
             return languages_of(movie)
         if not os.environ.get("tmdbApiKey"):
@@ -470,7 +399,7 @@ class Run:
         found = (plexnames.ID_TAG_RE.search(stem)
                  or plexnames.ID_TAG_RE.search(folder))
         tag = found.group(0) if found else ""
-        film_tags = getattr(self, "film_tags", None)
+        film_tags = self.film_tags
         try:
             if not tag and film_tags is not None:
                 tag = (film_tags.tag_of(movie) if wait
@@ -510,7 +439,7 @@ class Run:
             return job
 
         is_profile7 = dolbyvision.is_profile7(info["PROFILE"], info["SETTINGS"])
-        if not _has_tool("dovi_tool"):
+        if not startup.has_tool("dovi_tool"):
             # Without dovi_tool neither job can even be DECIDED: the RPU probe is
             # what tells a real Dolby Vision file from one that only claims it.
             # Worth a word only for profile 7, the case with a known conversion
@@ -522,7 +451,7 @@ class Run:
             # Real Dolby Vision. Only dual-layer profile 7 has anything to gain;
             # profile 5 and 8.x are left exactly as they are.
             if is_profile7 \
-                    and "dv" in getattr(self, "keep_parts", frozenset()):
+                    and "dv" in self.keep_parts:
                 # Converting drops the enhancement layer.
                 say("  Keeping Dolby Vision profile 7 as it is, enhancement "
                     "layer and all: " + movie)
@@ -607,8 +536,7 @@ class Run:
                 imageattachments.drop_image_attachments(improved, log=log)
                 muxphase.refresh_tags(
                     improved,
-                    roles="roles" not in getattr(self, "omit_phases",
-                                                 frozenset()),
+                    roles="roles" not in self.omit_phases,
                     original_of=self.known_original_language)
         finally:
             # Handed back now rather than at exit, on every outcome: a run over a
@@ -633,7 +561,7 @@ class Run:
         # Room left over for whatever else is writing into the scratch while
         # this remux runs: the commentary extracts, while the transcription
         # still goes on beside the remux lane.
-        headroom = getattr(self, "scratch_headroom", 0)
+        headroom = self.scratch_headroom
         if need and headroom:
             need = str(int(need) + headroom)
         path, on_disk, status = ramscratch.ram_scratch_dir_for(
@@ -1078,7 +1006,7 @@ def _insert_before_commentary_subtitles(placed: list, new: list) -> list:
     return placed[:at] + new + placed[at:]
 
 
-def improve_main_movies(state, root: str, skip=(), around=None) -> None:
+def improve_main_movies(state: "Run", root: str, skip=(), around=None) -> None:
     """Every film folder's main movie, improved.
 
     Extras subfolders are skipped, as are folders already carrying an improved
@@ -1101,11 +1029,11 @@ def improve_main_movies(state, root: str, skip=(), around=None) -> None:
             state.improve_main_movie(movie)
 
 
-def items_of(state, root: str, say=None) -> list:
+def items_of(state: "Run", root: str, say=None) -> list:
     """The files the run's per-file phases work through under ``root``: the
     run's own walker where it was given one (``state.items``, ingest-series'
     episodes), and the films :func:`main_movies` finds where it was not."""
-    walker = getattr(state, "items", None) or main_movies
+    walker = state.items or main_movies
     return walker(root, say=say) if say is not None else walker(root)
 
 
@@ -1230,11 +1158,6 @@ def _mkvmerge(argv: list) -> tuple:
         return 127, "mkvmerge not found"
     return done.returncode, done.stdout.decode("utf-8",
                                                "surrogateescape").strip()
-
-
-def _has_tool(name: str) -> bool:
-    import shutil
-    return shutil.which(name) is not None
 
 
 def main(argv: list, program: str = "ingest-movies",
@@ -1382,7 +1305,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
                          % result.values.get("fragmentsOverride"))
         return 1
 
-    roots, names = _resolve_roots(declaration, result.positionals)
+    roots, names = startup.resolve_roots(declaration, result.positionals)
     if roots is None:
         return 1
 
@@ -1538,14 +1461,14 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         if extras_llm is None:
             return 1
 
-    subtitle_work = _settle_subtitle_work()
+    subtitle_work = startup.settle_subtitle_work()
     # Only the subtitle work syncs anything, so with it off there is no
     # alignment to check and nothing to warn about how well it would be.
-    ffsubsync_quality = _settle_ffsubsync_quality() if subtitle_work else "no"
+    ffsubsync_quality = startup.settle_ffsubsync_quality() if subtitle_work else "no"
     if subtitle_work:
-        _warn_without_subcleaner()
+        startup.warn_without_subcleaner()
     if "ocr" not in omit_phases:
-        _warn_without_seconv()
+        startup.warn_without_seconv()
 
     # Asked of each folder before any of them is set up for, and a folder with
     # nothing to ingest is dropped rather than ending the run: the others were
@@ -1622,12 +1545,12 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         whisper_lib.report_fallbacks(ram_root)
         _report_unfixed_movies(unfixed_movies)
         _report_commentary_orphans(commentary_orphans)
-        _report_unsure_commentaries(unsure_commentaries)
+        startup.report_unsure_commentaries(unsure_commentaries)
         if commentary_judge_usage.requests:
-            _report_commentary_judge_usage(commentary_judge_usage)
+            startup.report_commentary_judge_usage(commentary_judge_usage)
         if ocr_usage.requests:
-            _report_ocr_usage(ocr_usage)
-        _report_subtitle_ads_usage(ads_meter)
+            startup.report_ocr_usage(ocr_usage)
+        startup.report_subtitle_ads_usage(ads_meter)
         _report_bonus_category_usage(bonus_meter)
         if commentary_names_usage.requests:
             commentarynaming._report_commentary_names_usage(
@@ -1703,7 +1626,7 @@ def _subtitle_totals(totals: dict) -> str:
 def _layout_only(program: str, script_dir: str, roots: list,
                  fragments_file: str) -> int:
     """The layout phase on its own for films."""
-    def run_root(state, root: str) -> None:
+    def run_root(state: "Run", root: str) -> None:
         _lay_out(state, root)
         with phaselog.Phase("moving and renaming pre-existing subtitles",
                             log=log):
@@ -1746,9 +1669,9 @@ def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
     would stop the rest of the run without it - asked of the pages its
     research fetched while the run did everything else."""
     if "chapters" not in ahead:
-        phaselog.missing(CHAPTERS_PHASE, "curl is not installed", log)
+        phaselog.missing(startup.CHAPTERS_PHASE, "curl is not installed", log)
         return
-    with phaselog.Phase(CHAPTERS_PHASE, log=log):
+    with phaselog.Phase(startup.CHAPTERS_PHASE, log=log):
         ahead["chapters"].finish(log)
         outcome = chapterdb.add_chapters(root, log, ahead["chapter pages"],
                                          meter_file=meter_file)
@@ -1775,7 +1698,7 @@ def extras(root: str) -> list:
     return found
 
 
-def _chapter_extra(state, root: str, llm, movie: str, whisper: bool) -> str:
+def _chapter_extra(state: "Run", root: str, llm, movie: str, whisper: bool) -> str:
     """One extra chaptered and written, and what came of it for the chapter
     lane: "done", "left", or "later" for one that is yet to be transcribed.
 
@@ -1805,7 +1728,7 @@ def _chapter_extra(state, root: str, llm, movie: str, whisper: bool) -> str:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _plex_phase(root: str, state=None, *,
+def _plex_phase(root: str, state: "Run | None" = None, *,
                 cut_entries: list | None = None,
                 cut_suggestions: dict[str, list[str]] | None = None,
                 meter_file: str = "") -> None:
@@ -1813,93 +1736,22 @@ def _plex_phase(root: str, state=None, *,
     copies of them - last, once the names, tracks and chapters are final, and
     each said with what it carried over from its copy."""
     name = "comparing with the Plex library"
-    if "plex" in getattr(state, "omit_phases", frozenset()):
+    keeps_for = state.carry_keeps if state is not None else None
+    state = state or Run()
+    if "plex" in state.omit_phases:
         phaselog.omitted(name, "-o plex", log)
         return
-    if not _has_tool("curl"):
+    if not startup.has_tool("curl"):
         phaselog.missing(name, "curl is not installed", log)
         return
-    carry = getattr(state, "carry", None)
+    carry = state.carry
     with phaselog.Phase(name, log=log):
         plexphase.compare_roots(
-            [root], log, keeps_for=state.carry_keeps if state else None,
+            [root], log, keeps_for=keeps_for,
             carried=carry.plans if carry is not None else None,
-            keep_parts=getattr(state, "keep_parts", frozenset()),
+            keep_parts=state.keep_parts,
             cut_entries=cut_entries, cut_suggestions=cut_suggestions,
             meter_file=meter_file)
-
-
-def _write_subtitle_list(listing: str, root: str, verdicts: dict,
-                         write: bool) -> None:
-    """The subtitles of one folder found out of step, and the ones that could
-    not be tested, one path per line under a heading each. A folder with none
-    of either leaves no list - and removes the one an earlier run left, which
-    would otherwise read as still standing."""
-    out, untested = verdicts["discarded"], verdicts["untested"]
-    if not out and not untested:
-        try:
-            os.remove(listing)
-        except OSError:
-            pass
-        return
-    with open(listing, "w", encoding="utf-8") as handle:
-        if out:
-            handle.write("# Out of step with their film - %s:\n"
-                         % ("thrown out" if write else "would be thrown out"))
-            for srt in out:
-                handle.write(srt + "\n")
-        if untested:
-            handle.write("# Could not be tested - left alone:\n")
-            for srt in untested:
-                handle.write(srt + "\n")
-    # Only the heading or headings the list actually has.
-    if out and untested:
-        what = "%d subtitle(s) in \"%s\" out of step and %d untested" % (
-            len(out), root, len(untested))
-    elif out:
-        what = '%d subtitle(s) in "%s" out of step' % (len(out), root)
-    else:
-        what = '%d subtitle(s) in "%s" untested' % (len(untested), root)
-    log('%s - listed in "%s"' % (what, listing))
-
-
-def _sidecar_too_small(prefix, movie: str, durations: dict) -> bool:
-    """Whether the commentary sidecar already beside the film is too small to be
-    its real transcript.
-
-    The size is judged against the film's length: a real transcript runs to the
-    order of a kilobyte per minute, so a sidecar under half a kilobyte per
-    minute is the one an older run wrote forcing a non-English commentary
-    through the English model. The .srt files are the only thing this phase
-    writes, and their TOTAL is what is measured - a healthy supported-language
-    commentary is two of them, and their sum clears the bar either way. A film
-    whose length cannot be read is left alone: an existing transcript is not
-    thrown away over a figure that is not there.
-    """
-    seconds = durations.get(movie)
-    if seconds is None:
-        seconds = rules._duration_of(movie)
-        durations[movie] = seconds
-    minutes = seconds / 60.0
-    if minutes <= 0:
-        return False
-    directory, start = commentarytranscription.split_prefixes(prefix)
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return False
-    total = 0
-    found = False
-    for name in names:
-        if name.startswith(start) and name.endswith(".srt"):
-            found = True
-            try:
-                total += os.path.getsize(os.path.join(directory, name))
-            except OSError:
-                pass
-    if not found:
-        return False
-    return (total / 1024.0) < MIN_COMMENTARY_KB_PER_MINUTE * minutes
 
 
 def _write_commentary_orphans(script_dir: str, orphans: list) -> None:
@@ -1944,7 +1796,7 @@ def _report_unfixed_movies(movies: list) -> None:
         sys.stderr.write("  " + movie + "\n")
 
 
-def _detect_commentaries(state, root: str) -> None:
+def _detect_commentaries(state: "Run", root: str) -> None:
     """Every film still to be improved, its suspect audio tracks listened to
     (see :mod:`medialib.lib.commentarydetection`), and each one found to be a
     commentary flagged and named "Commentary N" in place - a header edit, so
@@ -1983,7 +1835,7 @@ def _detect_commentaries(state, root: str) -> None:
                                descriptions)
 
 
-def _listen_for_commentaries(state, movie: str, audio: list,
+def _listen_for_commentaries(state: "Run", movie: str, audio: list,
                              track_languages: dict | None = None
                              ) -> tuple[list[str], list[str]]:
     """The ids of the film's suspect audio tracks that are commentaries and
@@ -2001,7 +1853,7 @@ def _listen_for_commentaries(state, movie: str, audio: list,
         return [], []
     track_languages = track_languages or {}
     film = os.path.splitext(os.path.basename(movie))[0]
-    usage = getattr(state, "commentary_judge_usage", None)
+    usage = state.commentary_judge_usage
     main_sample = aicommentary.TrackSample(
         audio[0].name, track_languages.get(audio[0].id, ""),
         measures[audio[0].id])
@@ -2079,31 +1931,6 @@ def _flag_commentaries(movie: str, tracks: list, names: dict,
             pass
 
 
-def _report_commentary_judge_usage(usage: modelmeter.Usage) -> None:
-    """The language model's account over the run for judging ambiguous audio
-    tracks: only where it judged more than one, since one track's line already
-    said it all."""
-    if len(usage.spans.all()) > 1:
-        log("Model time over the run (commentary judgement):\n    %s"
-            % usage.line(aicommentary.PURPOSE))
-
-
-def _report_ocr_usage(usage: modelmeter.Usage) -> None:
-    """The vision model's account over the run, the way generate-chapters
-    closes a run of several files: only where it read more than one
-    subtitle, since one subtitle's line already said it all."""
-    if len(usage.spans.all()) > 1:
-        log("Model time over the run (subtitle OCR):\n    %s" % usage.line("ocr"))
-
-
-def _report_subtitle_ads_usage(meter_file: str) -> None:
-    """The subtitle-advert model's account over the run, when it was asked."""
-    spans, tally = modelmeter.gathered(meter_file)
-    if tally.requests:
-        log("Model time over the run (subtitle adverts):\n    %s"
-            % modelmeter.rate_line(aisubtitleads.PURPOSE, spans.seconds, tally))
-
-
 def _report_bonus_category_usage(meter_file: str) -> None:
     """The light model's account over the run for unmatched extras, when any
     request was made."""
@@ -2114,19 +1941,6 @@ def _report_bonus_category_usage(meter_file: str) -> None:
         log("Model time over the run (bonus categories):\n    %s"
             % modelmeter.rate_line(aibonuscategory.PURPOSE, spans.seconds,
                                    tally))
-
-
-def _report_unsure_commentaries(lines: list) -> None:
-    """The audio tracks that may be a commentary but were left as they are,
-    named on stderr at the end of a full ingest, beside the other things a
-    person has to look at. An empty list prints nothing."""
-    if not lines:
-        return
-    sys.stderr.write(
-        "\nMaybe a commentary, left unflagged: only one of the two signals\n"
-        "said so. Listen, and flag the track by hand if it is one.\n")
-    for line in lines:
-        sys.stderr.write("  " + line + "\n")
 
 
 def _write_unfixed_movies(script_dir: str, movies: list) -> None:
@@ -2185,165 +1999,7 @@ def _report_shows(shows: list) -> None:
         log("  " + show)
 
 
-def _capitalise(text: str) -> str:
-    """The first character upper-cased, the rest untouched."""
-    return text[:1].upper() + text[1:]
-
-
-def _resolve_roots(declaration, arguments: list):
-    """Every folder given, checked and named before any of them is touched - so
-    a typo in the third of five is found now rather than after the first two
-    have been ingested.
-
-    Returns (roots, names), or (None, None) once it has written the refusal.
-    The name is what a folder's lists are called after, so the same folder named
-    twice is one folder, and two folders of the same name are a refusal: their
-    lists would be written to one path and the second would silently replace the
-    first.
-    """
-    roots: list = []
-    names: list = []
-    for argument in arguments:
-        if not os.path.isdir(argument):
-            clioptions.refuse_missing_dir(declaration, argument)
-            return None, None
-        absolute = os.path.realpath(argument)
-        if absolute in roots:
-            log('Ignoring "%s": that folder is already in this run' % argument)
-            continue
-        name = os.path.basename(absolute)
-        name = _capitalise(name) if name not in ("", "/") else "root"
-        if name in names:
-            sys.stderr.write(
-                '\nError: two of the folders given are both named "%s":\n'
-                "  %s\n  %s\n"
-                "Their lists would be written to one file, and the second would "
-                "replace the\nfirst. Rename one, or tag them in separate runs "
-                "from separate folders.\nNothing was changed.\n"
-                % (name, roots[names.index(name)], absolute))
-            return None, None
-        roots.append(absolute)
-        names.append(name)
-    return roots, names
-
-
-def _settle_subtitle_work(commentary_only: bool = False) -> bool:
-    """The subtitle work is all-or-nothing, and that is not the same as optional.
-
-    Neither source of subtitles is worth muxing in unaligned: a downloaded one is
-    usually cut for a different release, and a whisper transcript is only as
-    trustworthy as the alignment that proves it matches the audio. ffsubsync is
-    what decides that and pipx is what runs the two producers, so missing either,
-    the choice is between muxing subtitles nobody checked and not producing them
-    at all - and both phases are skipped together, said once here rather than as
-    a surprise per movie.
-
-    ``commentary_only`` is the -a run, which has the transcription and nothing
-    else: the warning names only what that run loses, and does not promise the
-    rest of a full ingest it is not going to do.
-    """
-    if tooldeps.preflight_skipped():
-        return True
-    missing = [name for name in ("ffsubsync", "pipx") if not _has_tool(name)]
-    if not missing:
-        return True
-    if commentary_only:
-        log("WARNING: %s not installed - skipping commentary transcription."
-            % " ".join(missing))
-        log("         Only ffsubsync can prove a transcript is in step with "
-            "the audio, and an unverified subtitle")
-        log("         track is worse than none.")
-    else:
-        log("WARNING: %s not installed - skipping subtitle downloading AND "
-            "commentary transcription for this run." % " ".join(missing))
-        log("         Both produce a subtitle that only ffsubsync can prove is "
-            "in step with the audio, and an unverified")
-        log("         subtitle track is worse than none. Everything else "
-            "(naming, tags, lossless transcoding, Dolby Vision, remuxing) runs.")
-    # Only the step that is missing: a host with pipx already on it has no use
-    # for the apt line, and one with ffsubsync already installed for the other.
-    if missing == ["pipx"]:
-        steps = "apt install pipx"
-    elif missing == ["ffsubsync"]:
-        steps = "pipx install ffsubsync"
-    else:
-        steps = "apt install pipx, then pipx install ffsubsync"
-    log("         To enable %s: %s." % ("it" if commentary_only else "them",
-                                        steps))
-    return False
-
-
-def _warn_without_subcleaner() -> None:
-    """Said once at the start: without subcleaner a subtitle keeps the adverts
-    it came with, and the run goes on."""
-    if tooldeps.preflight_skipped() or subtitleads.available():
-        return
-    log("WARNING: subcleaner not installed - subtitles keep the adverts they "
-        "came with.")
-    log("         To enable it: %s."
-        % tooldeps.tool_note(subtitleads.TOOL).split("|", 1)[1])
-
-
-def _warn_without_seconv() -> None:
-    """Said once at the start: without seconv a film's picture subtitles stay
-    pictures, and the run goes on."""
-    if tooldeps.preflight_skipped() or subtitleocr.available():
-        return
-    log("WARNING: seconv not installed - picture subtitles are not read into "
-        "text.")
-    log("         To enable it: %s."
-        % tooldeps.tool_note(subtitleocr.TOOL).split("|", 1)[1])
-
-
-def _tool_help(name: str) -> str:
-    """A tool's help page, or "" if it will not print one."""
-    try:
-        done = subprocess.run([name, "--help"], stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, text=True)
-    except OSError:
-        return ""
-    return done.stdout or ""
-
-
-def _settle_ffsubsync_quality(judged: str = "a downloaded subtitle",
-                              say_unchecked: bool = True) -> str:
-    """Which check this ffsubsync can make of an alignment: "confidence" when
-    the confidence helper can watch it (and it knows
-    ``--skip-sync-on-low-quality``), "yes" when it knows only the flag, "no"
-    when it knows neither - see :func:`subtitlefiles.sync_subtitle`.
-
-    Probed once here rather than per subtitle: an older ffsubsync handed an
-    option it does not know fails argparse and exits non-zero, which BOTH sync
-    call sites would read as a failed sync and answer by discarding a perfectly
-    good subtitle. Captured whole rather than piped into a matcher, because a
-    matcher that stops at its first hit can SIGPIPE the tool and turn a yes into
-    a no.
-
-    ``judged`` is what the run puts to the confidence test, for the warning a
-    confidence-blind ffsubsync gets - and "" for a run that puts nothing to
-    it, which is told nothing. ``say_unchecked`` False is for the caller that
-    refuses the run over a "no" in words of its own.
-    """
-    if not _has_tool("ffsubsync"):
-        return "no"
-    if "--skip-sync-on-low-quality" not in (_tool_help("ffsubsync") or ""):
-        if say_unchecked:
-            log("WARNING: this ffsubsync has no --skip-sync-on-low-quality, "
-                "so a bad alignment gets applied instead of rejected - "
-                "upgrade ffsubsync to enable the check")
-        return "no"
-    if subtitlefiles.can_measure_confidence():
-        return "confidence"
-    if judged:
-        log("WARNING: this ffsubsync cannot be asked how sure an alignment "
-            "is, so %s is believed only within %ss of where it started - "
-            "which throws out right subtitles found further off, and keeps "
-            "wrong ones that land close"
-            % (judged, rules.MAX_SYNC_QUALITY_OFFSET))
-    return "yes"
-
-
-def _lay_out(state, root: str, omit: frozenset = frozenset(),
+def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
             remux_ahead: bool = False) -> set:
     """The layout phases of a full ingest, which -O layout runs on their own:
     the junk gone, every video a Matroska file, each film in a folder of its
@@ -2356,9 +2012,9 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     they are, and only the rest is muxed - once the layout has said which
     files the main movies are."""
     if "junk" in omit:
-        phaselog.omitted(JUNK_PHASE, "-o junk", log)
+        phaselog.omitted(startup.JUNK_PHASE, "-o junk", log)
     else:
-        with phaselog.Phase(JUNK_PHASE, log=log):
+        with phaselog.Phase(startup.JUNK_PHASE, log=log):
             layoutphase.cleanup(root)
     # Before anything looks for films: what a disc image holds is one once
     # it is ripped, and its extras are sorted with the rest below.
@@ -2370,7 +2026,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     # Before the cleaning takes the word out of the names: the films are known
     # again at the end by what the renames keep.
     named_remuxes = (convertphase.named_remuxes(root)
-                     if getattr(state, "convert_remuxes", False) else set())
+                     if state.convert_remuxes else set())
     with phaselog.Phase("sorting loose movies into subfolders", log=log):
         layoutphase.movies_into_subfolders(root)
     with phaselog.Phase("normalising file extensions to lower case", log=log):
@@ -2381,7 +2037,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
         layoutphase.extras_into_subfolders(
             root, state.skips,
             script_dir=state.script_dir,
-            meter_file=getattr(state, "bonus_meter", ""))
+            meter_file=state.bonus_meter)
 
     # Repeated until the names stop changing: some changes around parentheses
     # induce new double spaces, so a pass can create work for the next.
@@ -2395,7 +2051,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     # its mkv can be conformed to the spelling its folder spells it - where the
     # folder already carries the id the file is matched against. Folders that
     # gain their id from the tagging below are conformed again after it.
-    with phaselog.Phase(CONFORM_PHASE, log=log):
+    with phaselog.Phase(startup.CONFORM_PHASE, log=log):
         layoutphase.conform_movie_names(root, state.skips)
     # Once the names have settled, so the parts are read by the names they
     # keep, and before anything works on a film: a split film is one film to
@@ -2406,7 +2062,7 @@ def _lay_out(state, root: str, omit: frozenset = frozenset(),
     return named_remuxes
 
 
-def mux_all_but_main(state, root: str) -> None:
+def mux_all_but_main(state: "Run", root: str) -> None:
     """Every non-Matroska video muxed into Matroska except the main movies
     (ingest-series' episodes), which the improve remux writes into Matroska
     in the same copy it improves them in."""
@@ -2424,11 +2080,11 @@ def mux_what_is_left(root: str) -> None:
         muxphase.mkv_mux(root)
 
 
-def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
+def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
     # The phases the run was told to omit: every phase entry below is
     # guarded by them, and an omitted one is said so at its place, the way
     # a phase skipped for want of its tool is.
-    omit: frozenset = getattr(state, "omit_phases", frozenset())
+    omit: frozenset = state.omit_phases
     log("Starting ingest: " + root)
 
     named_remuxes = _lay_out(state, root, omit, remux_ahead=True)
@@ -2437,9 +2093,9 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # and the carry-over from the Plex library: the remux keeps the language
     # TMDb says the film was made in. Asked as soon as the names have settled.
     state.imdb = (imdbdata.prepare(imdbdata.directory(state.script_dir), log)
-                  if os.environ.get("tmdbApiKey") and _has_tool("curl")
+                  if os.environ.get("tmdbApiKey") and startup.has_tool("curl")
                   else "")
-    state.film_tags = lanes.FilmTags(root, getattr(state, "film_year_meter", ""),
+    state.film_tags = lanes.FilmTags(root, state.film_year_meter,
                                      state.imdb)
     if os.environ.get("tmdbApiKey"):
         state.film_tags.start()
@@ -2447,10 +2103,10 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # the phases up to the lanes run: what each film takes from its copy is
     # settled before any lane writes it.
     state.carry = None
-    if _has_tool("curl") and "plex" not in omit:
+    if startup.has_tool("curl") and "plex" not in omit:
         state.carry = carryphase.LibraryCarry(
             root, lambda: main_movies(root), state.film_tags, log,
-            state.ram_root, getattr(state, "keep_parts", frozenset()))
+            state.ram_root, state.keep_parts)
         state.carry.start()
 
     with phaselog.Phase("moving and renaming pre-existing subtitles",
@@ -2482,7 +2138,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     elif subtitle_work:
         phaselog.omitted(listening, "-o commentary", log)
     else:
-        phaselog.missing(listening, NO_SUBTITLE_TOOLS, log)
+        phaselog.missing(listening, startup.NO_SUBTITLE_TOOLS, log)
 
     # Once the commentaries are flagged, the carry-over is settled: the names
     # it gives the commentaries are what the transcription names their
@@ -2543,13 +2199,13 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     mux_what_is_left(root)
     proposal_reasons: list[ailistproposals.Reason] = []
     editions_meter = (os.path.join(state.ram_root, "editionsModel.meter")
-                      if getattr(state, "ram_root", "") else "")
+                      if state.ram_root else "")
     ambiguous: list = []
     ambiguous_suggestions: dict[str, list[str]] = {}
     if "tagging" in omit:
-        phaselog.omitted(TAGGING_PHASE, "-o tagging", log)
+        phaselog.omitted(startup.TAGGING_PHASE, "-o tagging", log)
     elif not os.environ.get("tmdbApiKey"):
-        phaselog.missing(TAGGING_PHASE, "tmdbApiKey is not set", log)
+        phaselog.missing(startup.TAGGING_PHASE, "tmdbApiKey is not set", log)
     else:
         _tagging_phase(state, root, name, proposal_reasons, ambiguous,
                        ambiguous_suggestions, editions_meter)
@@ -2559,7 +2215,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # already done - what a name still mangled then was left untranscribed and
     # is reported as such - but the name is right for the phases that follow and
     # for the next run.
-    with phaselog.Phase(CONFORM_PHASE, log=log):
+    with phaselog.Phase(startup.CONFORM_PHASE, log=log):
         layoutphase.conform_movie_names(root, state.skips)
     # Asked again, now that the tagging has given the rest of the folders the
     # title they are looked up by: what was asked before is remembered, so this
@@ -2570,9 +2226,9 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # carries rather than by a title a remake or a namesake also answers to.
     if subtitle_work:
         if "subtitles" in omit:
-            phaselog.omitted(DOWNLOAD_PHASE, "-o subtitles", log)
+            phaselog.omitted(startup.DOWNLOAD_PHASE, "-o subtitles", log)
         else:
-            with phaselog.Phase(DOWNLOAD_PHASE, log=log):
+            with phaselog.Phase(startup.DOWNLOAD_PHASE, log=log):
                 done_log = (
                     donelog.DoneLog(commands.logs_file(
                         state.script_dir, phasemodes.SUBTITLES_DONE))
@@ -2581,17 +2237,17 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
                 extra_kw: dict = {}
                 if done_log is not None:
                     extra_kw["done"] = done_log
-                    untested = getattr(state, "untested_subtitle_movies", None)
+                    untested = state.untested_subtitle_movies
                     if untested:
                         extra_kw["skip_record"] = untested
                 subtitlefiles.download_subs(
                     root, subtitlefiles.providers_to_ask(),
                     rules.MAX_SYNC_OFFSET, rules.MAX_SYNC_QUALITY_OFFSET,
                     state.ffsubsync_quality, log,
-                    wanted=getattr(state, "subtitle_languages", None),
+                    wanted=state.subtitle_languages,
                     **extra_kw)
     else:
-        phaselog.missing(DOWNLOAD_PHASE, NO_SUBTITLE_TOOLS, log)
+        phaselog.missing(startup.DOWNLOAD_PHASE, startup.NO_SUBTITLE_TOOLS, log)
 
     # Last of the work on the films, so the research has had the whole run to
     # be asked: after the tagging, so a film is named and looked up by the
@@ -2600,13 +2256,13 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # names and the chapters are written into in place rather than carried
     # through another one.
     if "commentary" in omit:
-        phaselog.omitted(NAMING_PHASE, "-o commentary", log)
+        phaselog.omitted(startup.NAMING_PHASE, "-o commentary", log)
     else:
         _commentary_name_phase(state, root, name, ahead, proposal_reasons)
     if "chapters" in omit:
-        phaselog.omitted(CHAPTERS_PHASE, "-o chapters", log)
+        phaselog.omitted(startup.CHAPTERS_PHASE, "-o chapters", log)
     else:
-        ram_root = getattr(state, "ram_root", "")
+        ram_root = state.ram_root
         meter_file = (os.path.join(ram_root, "chapterdb-model.jsonl")
                       if ram_root else "")
         _chapter_phase(root, ahead, meter_file)
@@ -2640,7 +2296,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     # Last of all, once each film is the file it will stay: its converted copy
     # carries its tracks, names and chapters as they are now, and is written
     # beside it under the name the tagging gave it.
-    if getattr(state, "convert_remuxes", False):
+    if state.convert_remuxes:
         convertphase.convert_remuxes(root, named_remuxes, state.ram_root,
                                      state.script_dir, log)
         safety.exit_if_aborted()
@@ -2652,7 +2308,7 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     with phaselog.Phase("checking for folders without a movie", log=log):
         check_folders(root)
 
-    skips = getattr(state, "skips", None)
+    skips = state.skips
     if skips is not None and skips.skips:
         proposal_reasons.extend(
             ailistproposals.reasons_from_skips(skips.skips, root))
@@ -2663,21 +2319,21 @@ def _ingest(state, root: str, subtitle_work: bool, name: str) -> None:
     log("Ingest complete: " + root)
 
 
-def _tagging_phase(state, root: str, name: str, proposal_reasons: list,
+def _tagging_phase(state: "Run", root: str, name: str, proposal_reasons: list,
                    ambiguous: list, ambiguous_suggestions: dict,
                    editions_meter: str) -> None:
     """The full ingest's tagging: every folder given its id, and what could
     not be settled listed. ``proposal_reasons``, ``ambiguous`` and
     ``ambiguous_suggestions`` are filled in for the run's end."""
-    with phaselog.Phase(TAGGING_PHASE, log=log):
+    with phaselog.Phase(startup.TAGGING_PHASE, log=log):
         tag_unmatched: list = []
         tag_suggestions: dict = {}
         tag_near_misses: list = []
         tag_aliases: list = []
-        shared_tagged = getattr(state, "tagged", None)
+        shared_tagged = state.tagged
         tagged = shared_tagged if shared_tagged is not None else {}
         skips_before = (len(state.skips.skips)
-                        if getattr(state, "skips", None) is not None else 0)
+                        if state.skips is not None else 0)
         id_meter = (modelmeter.Spans(), modelmeter.Tally())
         tmdblookup.tag_plex_ids(root, log, state.skips,
                                 unmatched=tag_unmatched,
@@ -2685,14 +2341,14 @@ def _tagging_phase(state, root: str, name: str, proposal_reasons: list,
                                 near_misses=tag_near_misses,
                                 aliases=tag_aliases,
                                 long_names=state.long_names,
-                                imdb=getattr(state, "imdb", ""),
+                                imdb=state.imdb,
                                 tagged=tagged,
                                 suggestions=tag_suggestions,
                                 model_meter=id_meter,
-                                meter_file=getattr(state, "film_year_meter", ""))
+                                meter_file=state.film_year_meter)
         if state.script_dir:
             tag_skips = (state.skips.skips[skips_before:]
-                         if getattr(state, "skips", None) is not None else [])
+                         if state.skips is not None else [])
             if tag_skips:
                 listing = commands.logs_file(
                     state.script_dir, phasemodes.CONFLICTS_LIST % name)
@@ -2751,14 +2407,14 @@ def _tagging_phase(state, root: str, name: str, proposal_reasons: list,
                 ambiguous, log=log, meter_file=editions_meter))
 
 
-def _films_in_lanes(state, root: str, subtitle_work: bool, locks,
+def _films_in_lanes(state: "Run", root: str, subtitle_work: bool, locks,
                     row=None, fetching=None,
                     commentary_work: bool | None = None) -> None:
     """:func:`_lanes`, with -C's chapter lane running beside it: started first,
     so the extras that need only a read and the model are chaptered from the
     start, and waited for on every way out, since a chapter write cut off
     halfway would leave the extra half-written."""
-    llm = getattr(state, "extras_llm", None)
+    llm = state.extras_llm
     films = extras(root) if llm is not None else []
     if not films:
         _lanes(state, root, subtitle_work, locks, row, fetching,
@@ -2775,7 +2431,7 @@ def _films_in_lanes(state, root: str, subtitle_work: bool, locks,
         chaptering.finish()
 
 
-def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
+def _lanes(state: "Run", root: str, subtitle_work: bool, locks, row=None,
            fetching=None, commentary_work: bool | None = None,
            chaptering=None) -> None:
     """The lossless transcode, the commentary transcription and the
@@ -2798,7 +2454,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
     """
     if commentary_work is None:
         commentary_work = subtitle_work
-    carry = getattr(state, "carry", None)
+    carry = state.carry
     remux = lanes.RemuxLane(items_of(state, root), state.improve_main_movie,
                             locks, commentary_work, log, row,
                             subtitles=fetching, carry=carry)
@@ -2811,7 +2467,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
     # Declared, not lazy: the films are checked by workers, and beside the
     # transcription on a thread of its own.
     transcode_phase = None
-    if "audio" in getattr(state, "keep_parts", frozenset()):
+    if "audio" in state.keep_parts:
         phaselog.omitted(transcode, "-k audio", log)
     else:
         transcode_phase = phaselog.Phase(transcode, items_of(state, root),
@@ -2831,7 +2487,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
             transcode_phase = _closed(transcode_phase)
 
         if commentary_work:
-            transcribing = phaselog.Phase(TRANSCRIBE_PHASE, log=log).start()
+            transcribing = phaselog.Phase(startup.TRANSCRIBE_PHASE, log=log).start()
             tracker = _CarryTracker(
                 lanes.TranscriptTracker(remux.transcripts_done, row), carry)
             state.scratch_headroom = lanes.TRANSCRIBING_RAM_HEADROOM
@@ -2849,7 +2505,7 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                         state, _with_carried(state, producer), tracker),
                     rules.MAX_WHISPER_SYNC_OFFSET, state.ffsubsync_quality,
                     discard_existing=lambda prefix, movie,
-                    _durations=durations: _sidecar_too_small(
+                    _durations=durations: startup.sidecar_too_small(
                         prefix, movie, _durations),
                     same_commentary_name=rules._same_commentary,
                     orphans=root_orphans,
@@ -2857,16 +2513,16 @@ def _lanes(state, root: str, subtitle_work: bool, locks, row=None,
                     film_queued=tracker.film_queued, lane="commentary")
             finally:
                 state.scratch_headroom = 0
-                orphans_out = getattr(state, "commentary_orphans", None)
+                orphans_out = state.commentary_orphans
                 if orphans_out is not None:
                     for relative in root_orphans:
                         orphans_out.append(os.path.normpath(
                             os.path.join(root, relative)))
                 _closed(transcribing)
         elif subtitle_work:
-            phaselog.omitted(TRANSCRIBE_PHASE, "-o commentary", log)
+            phaselog.omitted(startup.TRANSCRIBE_PHASE, "-o commentary", log)
         else:
-            phaselog.missing(TRANSCRIBE_PHASE, NO_SUBTITLE_TOOLS, log)
+            phaselog.missing(startup.TRANSCRIBE_PHASE, startup.NO_SUBTITLE_TOOLS, log)
         # Whisper is the chapter lane's from here: the extras it had to leave
         # for want of it are transcribed while the remux goes on.
         if chaptering is not None:
@@ -2921,11 +2577,11 @@ class _CarryTracker:
         self._tracker.record_done(record)
 
 
-def _with_carried(state, producer):
+def _with_carried(state: "Run", producer):
     """The commentary walk's records, then the carried commentaries' that
     have no transcript beside the library's copy."""
     yield from producer
-    carry = getattr(state, "carry", None)
+    carry = state.carry
     if carry is not None:
         yield from carry.transcription_records(state.ram_root, state.whisper,
                                                log)
@@ -2948,7 +2604,7 @@ def _lossless_jobs_beside_whisper() -> int:
     return max(1, (runlog.cpu_count() - CORES_PER_JOB) // CORES_PER_JOB)
 
 
-def _start_subtitle_lane(state, root: str, subtitle_work: bool, locks,
+def _start_subtitle_lane(state: "Run", root: str, subtitle_work: bool, locks,
                          row=None):
     """The subtitle lane started, or None when there is nothing it could
     fetch or test: no subtitle work, or neither a provider to ask nor a
@@ -2960,24 +2616,24 @@ def _start_subtitle_lane(state, root: str, subtitle_work: bool, locks,
     if not providers and not check_existing:
         return None
 
-    untested = getattr(state, "untested_subtitle_movies", None)
+    untested = state.untested_subtitle_movies
     # The films an earlier run tested every wanted sidecar of, left alone.
     done_log = (donelog.DoneLog(commands.logs_file(
                     state.script_dir, phasemodes.SUBTITLES_DONE))
-                if check_existing and getattr(state, "script_dir", "")
+                if check_existing and state.script_dir
                 else None)
 
     def download(films: list) -> list:
         return subtitlefiles.download_subs_for(
             films, providers, rules.MAX_SYNC_OFFSET,
             rules.MAX_SYNC_QUALITY_OFFSET, state.ffsubsync_quality, log,
-            wanted=getattr(state, "subtitle_languages", None),
+            wanted=state.subtitle_languages,
             check_existing=check_existing,
             untested_movies=untested, done=done_log)
 
     lane = lanes.SubtitleLane(root, subtitlefiles.subtitle_movies(root),
                               download, locks, log, row,
-                              film_tags=getattr(state, "film_tags", None),
+                              film_tags=state.film_tags,
                               check_existing=check_existing)
     if providers:
         log("Subtitles: fetching ahead, on a thread of their own, for every "
@@ -2989,7 +2645,7 @@ def _start_subtitle_lane(state, root: str, subtitle_work: bool, locks,
     return lane
 
 
-def _start_research(state, root: str, omit: frozenset = frozenset()) -> dict:
+def _start_research(state: "Run", root: str, omit: frozenset = frozenset()) -> dict:
     """The chapter archive and the disc database asked about every film under
     ``root`` that will want them, each on a thread of its own - or neither,
     without curl to ask them with, or the phase they serve omitted: the
@@ -3000,7 +2656,7 @@ def _start_research(state, root: str, omit: frozenset = frozenset()) -> dict:
     milliseconds, and the lookup, asked again at the end, has to land on the
     same pages whatever length it is handed.
     """
-    if not _has_tool("curl"):
+    if not startup.has_tool("curl"):
         return {}
     ahead: dict = {}
     if "chapters" not in omit:
@@ -3018,7 +2674,7 @@ def _start_research(state, root: str, omit: frozenset = frozenset()) -> dict:
         film_tags: dict[tuple[str, str], str] = {}
         site = commentarynaming._make_dvdcompare_site(
             state.script_dir, said.append,
-            getattr(state, "commentary_names_usage", None), film_tags)
+            state.commentary_names_usage, film_tags)
         ahead["names"] = research.Research("commentary name", site.releases)
         ahead["site"] = site
         ahead["film_tags"] = film_tags
@@ -3059,24 +2715,24 @@ def _chapter_questions(root: str, fetch) -> None:
             return
 
 
-def _commentary_name_phase(state, root: str, name: str, ahead: dict,
+def _commentary_name_phase(state: "Run", root: str, name: str, ahead: dict,
                            proposal_reasons: list | None = None) -> None:
     """The full ingest's commentary naming: -n's, carried out rather than a
     dry run, asked of what the research learnt while the run did everything
     else."""
     if not ahead:
-        phaselog.missing(NAMING_PHASE, "curl is not installed", log)
+        phaselog.missing(startup.NAMING_PHASE, "curl is not installed", log)
         return
-    with phaselog.Phase(NAMING_PHASE, log=log):
+    with phaselog.Phase(startup.NAMING_PHASE, log=log):
         ahead["names"].finish(log)
         _say_what_was_said(ahead)
         commentarynaming._commentary_names_in(
             root, name, True, ahead["names"], state.fragments_file,
             state.script_dir, proposal_reasons=proposal_reasons,
             site=ahead.get("site"),
-            usage=getattr(state, "commentary_names_usage", None),
+            usage=state.commentary_names_usage,
             film_tags=ahead.get("film_tags"),
-            whisper=getattr(state, "whisper", None))
+            whisper=state.whisper)
         _say_what_was_said(ahead)
 
 
@@ -3088,7 +2744,7 @@ def _say_what_was_said(ahead: dict) -> None:
         log(ahead["said"].pop(0))
 
 
-def _transcribe_one(state, record: str, lane: str = "") -> None:
+def _transcribe_one(state: "Run", record: str, lane: str = "") -> None:
     """One queued transcription; ``lane`` names it beside the other lanes."""
     with console.about(record, lane):
         try:
@@ -3099,7 +2755,7 @@ def _transcribe_one(state, record: str, lane: str = "") -> None:
             return
 
 
-def _drain_commentary(state, producer, tracker=None) -> None:
+def _drain_commentary(state: "Run", producer, tracker=None) -> None:
     """The queue exportCommentary prepared, as wide as whisper's plan says and
     not the core count, one run already spanning the GPU or every CPU thread.
     The plan is settled once the first record is there, and not at all without
@@ -3139,7 +2795,7 @@ def _told_of(tracker, producer):
         yield record, size
 
 
-def _transcode_lossless(state, root: str, jobs: int | None = None,
+def _transcode_lossless(state: "Run", root: str, jobs: int | None = None,
                         on_done=None, exit_on_abort: bool = True,
                         row=None) -> None:
     """Every film's tracks checked, one worker per film: usually only one
@@ -3153,7 +2809,7 @@ def _transcode_lossless(state, root: str, jobs: int | None = None,
     # improved copy and for nothing else, so one for a kept original, an extra
     # or a film already improved would only sit in RAM until the run ends.
     movies = items_of(state, root)
-    if "audio" in getattr(state, "keep_parts", frozenset()):
+    if "audio" in state.keep_parts:
         # Lossless audio stays as it is: nothing to encode, so every film is
         # ready for the remux lane at once.
         for movie in movies:

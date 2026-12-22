@@ -21,6 +21,7 @@ import os
 
 from medialib.cli import ingest_extras as extras
 from medialib.cli import ingest_movies as movies
+from medialib.cli import ingest_movies_state as runstate
 from medialib.cli import ingest_series as rules
 from medialib.lib import enums, phaselog, plexnames, safety, seriesfolders, treewalk
 from medialib.lib.runlog import log
@@ -84,7 +85,7 @@ def _level(show: str, season: int | None) -> str:
     return show
 
 
-def name_extras(state, root: str) -> int:
+def name_extras(state: runstate.State, root: str) -> int:
     """Every extra under ``root`` whose file name says nothing named, where
     the model knows it; how many were renamed."""
     found = generic_extras(root)
@@ -93,7 +94,7 @@ def name_extras(state, root: str) -> int:
         return _name_found(state, found) if found else 0
 
 
-def _name_found(state, found: dict) -> int:
+def _name_found(state: runstate.State, found: dict) -> int:
     """:func:`name_extras` over the extras it found."""
     renamed = 0
     for (show, season), files in sorted(found.items(), key=lambda entry: (

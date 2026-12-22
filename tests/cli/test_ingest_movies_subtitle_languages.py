@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_startup as startup
 
 pytestmark = pytest.mark.fs
 
@@ -76,8 +77,8 @@ class TestTheRunThatIngests:
                             lambda: None)
         monkeypatch.setattr(run.tooldeps, "require_tools",
                             lambda *_a, **_k: False)
-        monkeypatch.setattr(run, "_settle_subtitle_work", lambda: False)
-        monkeypatch.setattr(run, "_settle_ffsubsync_quality", lambda: "")
+        monkeypatch.setattr(startup, "settle_subtitle_work", lambda: False)
+        monkeypatch.setattr(startup, "settle_ffsubsync_quality", lambda: "")
         monkeypatch.setattr(run.ramscratch, "init_ram_base", lambda: None)
         monkeypatch.setattr(run.ramscratch, "ram_scratch_dir",
                             lambda _name: (str(scratch), 0))
