@@ -338,7 +338,7 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
     elif container == "zip":
         if not _unzip_in_threads(archive, destination, threads):
             unpacked = toolcapture.run(
-                ["unzip", "-o", "-d", destination, "--", archive],
+                ["unzip", "-o", "-P", "", "-d", destination, "--", archive],
                 report=False)
     elif container == "7z":
         # 7-Zip's binary has three names in the wild - 7z from p7zip, 7zz in the
@@ -353,7 +353,7 @@ def extract(archive: str, destination: str, max_res: int, source: str = "",
         # x, not e: the archive's own folders are kept and flattened below,
         # together with the name collisions that flattening can produce.
         unpacked = toolcapture.run(
-            [seven, "x", "-y", "-o" + destination, "--", archive],
+            [seven, "x", "-y", "-p", "-o" + destination, "--", archive],
             report=False)
     elif container == "ace":
         # Run from inside the destination rather than told of it: unace 1
@@ -626,8 +626,8 @@ def package_book(book_dir: str, out_path: str, out_rel: str,
     if not pages:
         return False
 
-    # Built in RAM and only the finished file moved to disk, so an interrupted run
-    # never leaves a truncated .cbz the resume check would take for a whole book.
+    # Built in RAM, copied beside its place and renamed into it, so an interrupted
+    # run never leaves a truncated .cbz the resume check would take for a whole book.
     import tempfile
     stage = tempfile.mkdtemp(prefix=".pack.", dir=stage_root)
     staged = os.path.join(stage, book_name + ".cbz")
@@ -652,7 +652,11 @@ def package_book(book_dir: str, out_path: str, out_rel: str,
 
         destination = os.path.dirname(cbz) or out_path
         os.makedirs(destination, exist_ok=True)
-        shutil.move(staged, cbz)
+        failure = safety.replace_file(staged, cbz)
+        if failure:
+            runlog.error("could not write %s: %s" % (out_rel, failure),
+                         files=[source_archive, cbz])
+            return False
         return True
     finally:
         shutil.rmtree(stage, ignore_errors=True)

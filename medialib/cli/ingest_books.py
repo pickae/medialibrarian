@@ -525,7 +525,7 @@ class Run:
                 unpacked = os.path.join(work, "unpacked")
                 os.makedirs(unpacked, exist_ok=True)
                 toolcapture.run(
-                    ["unzip", "-q", "-o", "-d", unpacked, "--", epub], base,
+                    ["unzip", "-q", "-o", "-P", "", "-d", unpacked, "--", epub], base,
                     warning="could not unpack %s to clean it" % base)
                 # A link member allowed in, one pointing inside the book, is
                 # still a link on disk; a book is files in folders.
@@ -728,12 +728,11 @@ def main(argv: list, program: str = "ingest-books",
                                 error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
-    in_path = result.positionals[0].rstrip("/")
-    out_path = result.positionals[1].rstrip("/")
+    in_path, out_path = paths
     text_mode = "t" in result.given
     zpaq_archive = "z" in result.given
     clean_structure = "c" in result.given

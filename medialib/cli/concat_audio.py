@@ -1010,17 +1010,17 @@ def main(argv: list, program: str = "concat-audio",
                                 error.message)
         return 1
 
-    if clioptions.args_out_of_range(len(result.positionals), 2, None):
-        sys.stdout.write(clioptions.no_args_text(declaration))
+    paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
+    if paths is None:
         return 1
 
     pretreat = "p" in result.given
-    input_dir, output_dir = result.positionals[0], result.positionals[1]
+    input_dir, output_dir = paths
 
     script_dir = script_dir or commands.script_dir()
 
     if not os.path.isdir(input_dir):
-        clioptions.refuse_missing_dir(declaration, input_dir)
+        clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
 
     # The two folders, checked before anything runs: the concatenated book is

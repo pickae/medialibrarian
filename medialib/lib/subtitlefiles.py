@@ -610,7 +610,10 @@ def episode_imdb_id(file: str) -> str:
         imdb = number.lower()
     elif provider in ("tmdb", "tvdb"):
         from medialib.lib import seriesidentify
-        imdb = seriesidentify.imdb_of(provider, number).lower()
+        try:
+            imdb = seriesidentify.imdb_of(provider, number).lower()
+        except webqueue.NoAnswer:
+            return ""
     if not imdb:
         return ""
     return "%s:S%02dE%02d" % (imdb, found[0][0], found[0][1])
@@ -623,7 +626,10 @@ def imdb_of_name(name: str) -> str:
     if provider == "imdb":
         return number.lower()
     if provider == "tmdb":
-        return tmdbidentify.imdb_of_tmdb(number)
+        try:
+            return tmdbidentify.imdb_of_tmdb(number)
+        except webqueue.NoAnswer:
+            return ""
     return ""
 
 

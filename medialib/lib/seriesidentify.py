@@ -211,11 +211,7 @@ def _deviation(show: Show, on_disk: OnDisk) -> float | None:
 # --- TMDb ---------------------------------------------------------------------
 
 def _tmdb(path: str, params=()) -> dict:
-    key = os.environ.get("tmdbApiKey", "")
-    if not key:
-        return {}
-    return tmdbclient._as_json(tmdbclient._curl(
-        tmdbclient._BASE + path, [("api_key", key)] + list(params)))
+    return tmdbclient.ask(path, params)
 
 
 def _year(date) -> str:
@@ -520,7 +516,9 @@ def _settle(shows: list[Show], on_disk: OnDisk, notes: list) -> Result:
 def identify(title: str, year: str, on_disk: OnDisk,
              tvdb: bool = True) -> Result:
     """The show a series folder titled ``title`` (``year`` where known)
-    holding ``on_disk`` is - see the module's ladder."""
+    holding ``on_disk`` is - see the module's ladder. Raises
+    :class:`webqueue.NoAnswer` where a catalogue did not answer: what the
+    other rungs would say is not certain without it."""
     notes: list = ['"%s"%s' % (title, " (%s)" % year if year else "")]
     asked = [(one, dated, titlematch.title_keys(one))
              for one, dated in releaseyear.readings(title, year)]

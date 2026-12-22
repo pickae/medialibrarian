@@ -353,7 +353,8 @@ class TestExtractArchive:
         _pack_zip(tmp_path / "Book.zip")
         monkeypatch.chdir(tmp_path)
         assert archives.extract_archive("Book.zip", "out") == 0
-        assert calls == [(["unzip", "-qq", "-o", "-d", "out", "--", "Book.zip"],
+        assert calls == [(["unzip", "-qq", "-o", "-P", "", "-d", "out", "--",
+                           "Book.zip"],
                           archives.subprocess.DEVNULL)]
 
     def test_rar_keeps_the_archive_layout(self, tmp_path, monkeypatch):
@@ -364,8 +365,8 @@ class TestExtractArchive:
         assert archives.extract_archive("Book.rar", "out") == 0
         # x, not e: the trailing slash is what makes unrar read the destination
         # as a folder
-        assert calls == [(["unrar", "x", "-o+", "-idq", "--", "Book.rar",
-                           "out/"], archives.subprocess.DEVNULL)]
+        assert calls == [(["unrar", "x", "-o+", "-idq", "-p-", "--",
+                           "Book.rar", "out/"], archives.subprocess.DEVNULL)]
 
     def test_seven_zip_dispatches_to_the_host_binary(self, tmp_path, monkeypatch):
         calls = _record_calls(monkeypatch)
@@ -374,8 +375,23 @@ class TestExtractArchive:
         dest.mkdir()
         monkeypatch.chdir(tmp_path)
         assert archives.extract_archive("Book.7z", "out") == 0
-        assert calls == [(["7zz", "x", "-y", "-oout", "--", "Book.7z"],
+        assert calls == [(["7zz", "x", "-y", "-p", "-oout", "--",
+                           "Book.7z"],
                           archives.subprocess.DEVNULL)]
+
+    def test_a_password_protected_zip_is_refused_without_asking(
+            self, tmp_path, monkeypatch, capsys):
+        calls = _record_calls(monkeypatch)
+        (tmp_path / "out").mkdir()
+        _pack_zip(tmp_path / "Book.zip")
+        data = bytearray((tmp_path / "Book.zip").read_bytes())
+        # The "encrypted" bit of the member's flags, in the central directory.
+        data[data.index(b"PK\x01\x02") + 8] |= 0x1
+        (tmp_path / "Book.zip").write_bytes(bytes(data))
+        monkeypatch.chdir(tmp_path)
+        assert archives.extract_archive("Book.zip", "out") == 1
+        assert calls == []
+        assert "password-protected" in capsys.readouterr().err
 
     def test_seven_zip_without_a_binary(self, tmp_path, monkeypatch):
         calls = _record_calls(monkeypatch)

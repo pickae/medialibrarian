@@ -8,6 +8,7 @@ the answers MEAN is :mod:`medialib.lib.tmdbidentify`.
 """
 
 import json
+import os
 import subprocess
 import threading
 
@@ -66,9 +67,9 @@ def _curl(url: str, params) -> str | None:
     """One ``curl -fsSG`` call, the module's only way out to the network.
 
     ``params`` is an ordered (key, value) pair list, each becoming a
-    ``--data-urlencode key=value``. Returns the body on success, or ``None``
-    when curl fails (the ``-f`` makes an HTTP error a non-zero exit, which is
-    how the caller tells "no answer" from an answer).
+    ``--data-urlencode key=value``. Returns the body on success, "" for a thing
+    TMDb says it does not have, or ``None`` when there was no answer (the
+    ``-f`` makes an HTTP error a non-zero exit).
 
     Paced to TMDb's limit before it goes out (:data:`_PACER`), which is where
     the whole module's traffic is metered: every question reaching TMDb is one
@@ -101,13 +102,27 @@ def _curl(url: str, params) -> str | None:
                           input="\n".join(lines).encode("utf-8"),
                           capture_output=True)
     webqueue.heard(url, proc)
-    if proc.returncode != 0:
+    if proc.returncode != 0 and not webqueue.not_there(proc):
         return None
-    answer = proc.stdout.decode("utf-8", "replace")
+    answer = ("" if proc.returncode != 0
+              else proc.stdout.decode("utf-8", "replace"))
     with _ANSWERS_LOCK:
         if _ANSWERS is not None:
             _ANSWERS[question] = answer
     return answer
+
+
+def ask(path: str, params=()) -> dict:
+    """What TMDb answers at ``path``, as a dict: empty for a thing it does not
+    have, and without a ``tmdbApiKey``. Raises :class:`webqueue.NoAnswer` when
+    nothing came back, so an outage cannot be read as "nothing found"."""
+    key = os.environ.get("tmdbApiKey", "")
+    if not key:
+        return {}
+    body = _curl(_BASE + path, [("api_key", key)] + list(params))
+    if body is None:
+        raise webqueue.NoAnswer("TMDb did not answer")
+    return _as_json(body)
 
 
 def _as_json(text: str | None):

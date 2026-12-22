@@ -79,19 +79,23 @@ def covers(monkeypatch):
     return recorder
 
 
+JPEG = b"\xff\xd8\xff"
+
+
 def _folder(base, names):
-    """Empty files (a name may hold '/' to nest)."""
+    """Empty files (a name may hold '/' to nest), but for a .jpg, which holds
+    the first bytes of one."""
     for name in names:
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+        path.write_bytes(JPEG if name.endswith(".jpg") else b"")
 
 
 def _file_with_size(base, name, size):
     path = base / name
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as handle:
-        handle.write(b"\0" * size)
+        handle.write(JPEG.ljust(size, b"\0")[:size])
 
 
 def _stub_bin(base, tools):
@@ -452,55 +456,63 @@ def test_a_flac_output_beats_an_mp3_in_the_dispatch(tmp_path, isolated_env,
     assert not run.called("ffmpeg")
 
 
-def test_an_mp3_output_is_rewritten_through_a_temp(tmp_path, isolated_env,
-                                                   monkeypatch):
+@pytest.mark.parametrize("ext", ["mp3", "m4b", "opus", "flac"])
+def test_every_format_has_its_cover_written_into_the_book_itself(
+        tmp_path, isolated_env, monkeypatch, ext):
     d = tmp_path / "case"
-    _folder(d, ["art.jpg", "track01.mp3"])
+    _folder(d, ["art.jpg", "track01." + ext])
     (d / "ram").mkdir()
     monkeypatch.chdir(d)
-    run = _Run(writes={"ffmpeg": ["ram/track01.temp.mp3"]})
-    monkeypatch.setenv("PATH", _stub_bin(tmp_path, ["ffmpeg"]))
-    assert thumbnails.embed_thumbnail(
-        str(d), "track01", 100, 90, "1024x1024", 100, False, "ram", "script",
-        run) == 0
-    assert run.called("ffmpeg") == [
-        ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "info",
-         "-i", "track01.mp3", "-i", "ram/track01.output.jpg",
-         "-c", "copy", "-map", "0", "-map", "1", "ram/track01.temp.mp3"]]
-    assert (d / "track01.mp3").is_file()
-    assert not (d / "ram" / "track01.temp.mp3").exists()
-    assert not (d / "ram" / "track01.output.jpg").exists()
-
-
-def test_an_mp3_embed_the_tool_cannot_write_is_a_status_one(tmp_path,
-                                                             isolated_env,
-                                                             monkeypatch):
-    d = tmp_path / "case"
-    _folder(d, ["art.jpg", "track01.mp3"])
-    (d / "ram").mkdir()
-    monkeypatch.chdir(d)
+    covers = _Covers()
+    monkeypatch.setattr(thumbnails.mutagentags, "embed_cover", covers)
     run = _Run()
     monkeypatch.setenv("PATH", _stub_bin(tmp_path, ["ffmpeg"]))
     assert thumbnails.embed_thumbnail(
         str(d), "track01", 100, 90, "1024x1024", 100, False, "ram", "script",
-        run) == 1
-    assert not (d / "track01.mp3").exists()
+        run) == 0
+    assert covers.calls == [("track01." + ext, "ram/track01.output.jpg")]
+    assert not run.called("ffmpeg")
+    assert not (d / "ram" / "track01.output.jpg").exists()
 
 
-def test_an_m4b_output_gets_the_attached_pic_disposition(tmp_path, isolated_env,
-                                                         monkeypatch):
+@pytest.mark.parametrize("ext", ["mp3", "m4b"])
+def test_a_cover_that_cannot_be_written_leaves_the_book(
+        tmp_path, isolated_env, monkeypatch, capsys, ext):
     d = tmp_path / "case"
-    _folder(d, ["art.jpg", "track01.m4b"])
+    _folder(d, ["art.jpg"])
+    (d / ("track01." + ext)).write_bytes(b"the audio")
     (d / "ram").mkdir()
     monkeypatch.chdir(d)
-    run = _Run(writes={"ffmpeg": ["ram/track01.temp.m4b"]})
-    monkeypatch.setenv("PATH", _stub_bin(tmp_path, ["ffmpeg"]))
+    monkeypatch.setattr(thumbnails.mutagentags, "embed_cover", _Covers([1]))
+    monkeypatch.setenv("PATH", _stub_bin(tmp_path, []))
+    assert thumbnails.embed_thumbnail(
+        str(d), "track01", 100, 90, "1024x1024", 100, False, "ram", "script",
+        _Run()) == 0
+    assert (d / ("track01." + ext)).read_bytes() == b"the audio"
+    assert "keeps what it had" in "".join(capsys.readouterr())
+
+
+def test_a_jpg_that_holds_no_jpeg_goes_through_the_converter(
+        tmp_path, isolated_env, monkeypatch):
+    d = tmp_path / "case"
+    _folder(d, ["track01.mp3"])
+    (d / "cover.jpg").write_bytes(b"not a picture")
+    (d / "ram").mkdir()
+    monkeypatch.chdir(d)
+    covers = _Covers()
+    monkeypatch.setattr(thumbnails.mutagentags, "embed_cover", covers)
+    run = _Run(results={"convert": [1]})
+    monkeypatch.setenv("PATH", _stub_bin(tmp_path, ["convert"]))
     assert thumbnails.embed_thumbnail(
         str(d), "track01", 100, 90, "1024x1024", 100, False, "ram", "script",
         run) == 0
-    assert run.called("ffmpeg")[0][-3:] == ["-disposition:v:0", "attached_pic",
-                                            "ram/track01.temp.m4b"]
-    assert (d / "track01.m4b").is_file()
+    assert run.called("convert")
+    assert covers.calls == []
+
+
+def test_a_macos_resource_fork_is_no_cover(tmp_path):
+    _folder(tmp_path, ["._cover.jpg", "art.jpg"])
+    assert thumbnails.choose_thumbnail(str(tmp_path)) == str(tmp_path / "art.jpg")
 
 
 def test_no_audio_file_is_a_status_zero(tmp_path, isolated_env, monkeypatch):
@@ -1120,8 +1132,8 @@ class TestFolderCoverLook:
             self, tmp_path, isolated_env, monkeypatch):
         d = tmp_path / "case"
         d.mkdir()
-        (d / "scan01.jpg").write_bytes(b"first-img")
-        (d / "scan02.jpg").write_bytes(b"second-img-cover")
+        (d / "scan01.jpg").write_bytes(JPEG + b"first-img")
+        (d / "scan02.jpg").write_bytes(JPEG + b"second-img-cover")
         (d / "track01.opus").touch()
         ordered = self._walk_images(d)
         expected_bytes = pathlib.Path(ordered[1]).read_bytes()
