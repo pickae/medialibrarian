@@ -11,9 +11,9 @@ being blank, a "this page is intentionally blank" notice, just a page number,
 or just a uniform color.
 
 * When :data:`SWITCH_VARIABLE` is off or no vision model is configured,
-  :func:`is_blank` returns ``None`` quietly so the caller keeps its existing
+  :func:`are_blank` returns ``None`` quietly so the caller keeps its existing
   10 KiB size-only rule unchanged.
-* When a vision model is available, :func:`is_blank` relies on the model's
+* When a vision model is available, :func:`are_blank` relies on the model's
   judgment: ``"blank"`` with ``"high"`` or ``"medium"`` confidence (or numeric
   confidence >= 0.6) returns ``True`` (drop). ``"content"``, ``"low"`` or
   missing confidence, ambiguity, malformed JSON, an image that cannot be
@@ -59,7 +59,6 @@ __all__ = [
     "prompt",
     "group_prompt",
     "parse_verdict",
-    "is_blank",
     "are_blank",
 ]
 
@@ -193,99 +192,6 @@ def parse_verdict(answer: str) -> tuple[bool, str]:
     return True, why or "blank page"
 
 
-def is_blank(
-    path: str,
-    *,
-    book_name: str = "",
-    page_name: str = "",
-    models: Sequence[llmclient.Llm] | None = None,
-    meter_file: str = "",
-    prepare: Callable[[str, str], str] | None = None,
-) -> bool | None:
-    """Whether the small comic page at ``path`` is confirmed blank.
-
-    Returns ``None`` when the check is turned off (:data:`SWITCH_VARIABLE`) or
-    no vision model is available (caller falls back to its size-only rule),
-    ``True`` only when a vision model confidently judges the page blank, and
-    ``False`` when the model sees content, is unsure, returns unparseable
-    output, or fails (page should be kept).
-    """
-    prepare = prepare or _for_looking
-    if not enabled():
-        _detail("    Small page not checked by a model: the %s setting is off"
-                % SWITCH_VARIABLE)
-        return None
-    if models is None:
-        models, why = llmroster.optional(llmroster.COMIC_PAGE_CHECK)
-        if not models:
-            _detail("    Small page not checked by a model: %s" % why)
-            return None
-    elif not models:
-        return None
-
-    label = (
-        "%s: %s" % (book_name, page_name)
-        if book_name and page_name
-        else page_name or os.path.basename(path)
-    )
-    dest = path + ".look.jpg"
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    answer = ""
-    attempted = False
-    picture = ""
-    try:
-        for llm in models:
-            try:
-                with llm.serving(_detail) as bound:
-                    # The server may hold another model than the roster says.
-                    if not bound.sees_images():
-                        _detail("    %s does not see pictures"
-                                % (bound.model or llm.name))
-                        continue
-                    if not picture:
-                        picture = prepare(path, dest)
-                        if not picture:
-                            _log("%s: kept small page (could not render image "
-                                 "for vision model)" % label)
-                            return False
-                    attempted = True
-                    with spans.timing():
-                        answer = bound.ask(
-                            SYSTEM,
-                            prompt(page_name or os.path.basename(path),
-                                   book_name),
-                            tally,
-                            images=[picture],
-                        )
-                    break
-            except llmclient.LlmError as error:
-                attempted = True
-                _log("%s: small page check failed on %s: %s"
-                     % (label, llm.name, error))
-    finally:
-        if dest != path:
-            safety.remove_quietly(dest)
-        if picture and picture not in (path, dest):
-            safety.remove_quietly(picture)
-        if tally.requests:
-            _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file and tally.requests:
-            modelmeter.record(meter_file, spans, tally)
-
-    if not attempted:
-        return None
-    if not answer:
-        _log("%s: kept small page (vision model did not answer)" % label)
-        return False
-    blank, why = parse_verdict(answer)
-    if blank:
-        _log("%s: dropped empty (confirmed blank by vision model: %s)"
-             % (label, why))
-        return True
-    _log("%s: kept small page (%s)" % (label, why))
-    return False
-
-
 def are_blank(
     paths: Sequence[str],
     *,
@@ -296,7 +202,10 @@ def are_blank(
     prepare: Callable[[str, str], str] | None = None,
 ) -> list[bool | None]:
     """Whether each small comic page of ``paths`` is confirmed blank, in
-    order: :func:`is_blank`'s verdict for each page, with the same logs.
+    order: ``True`` only when a vision model confidently judges the page blank,
+    ``False`` when it sees content, is unsure or fails (keep the page), and
+    ``None`` when the check is off or no vision model is there to ask (the
+    caller falls back to its size-only rule).
 
     The pages are asked in groups of :func:`llmroster.batch_size`, one
     request a group (:meth:`llmclient.Llm.ask_pictures`), answered as an

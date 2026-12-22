@@ -123,7 +123,7 @@ def test_a_folder_of_nothing_but_discs_is_ingested(monkeypatch, tmp_path,
     (disc / "VIDEO_TS.IFO").write_bytes(b"x")
     monkeypatch.setattr(run.tooldeps, "require_tools", lambda *_a, **_k: 0)
     monkeypatch.setattr(run.startup, "settle_subtitle_work", lambda: False)
-    monkeypatch.setattr(run.movierun, "_warn_without_seconv", lambda: None)
+    monkeypatch.setattr(run.startup, "warn_without_seconv", lambda: None)
     monkeypatch.setattr(run.console.Console, "activate", lambda _self: None)
     ingested = []
     monkeypatch.setattr(run, "_ingest",

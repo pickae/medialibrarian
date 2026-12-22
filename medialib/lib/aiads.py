@@ -101,11 +101,6 @@ class Verdict:
     confidence: str
     why: str = ""
 
-    @property
-    def is_high_confidence_ad(self) -> bool:
-        """True only for an explicit, high-confidence ``"ad"`` verdict."""
-        return self.verdict == "ad" and self.confidence == "high"
-
     def is_confident_ad(self, *, allow_medium: bool = False) -> bool:
         """Whether this verdict is a confident ``"ad"`` judgement."""
         if self.verdict != "ad":

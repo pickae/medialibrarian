@@ -7,7 +7,7 @@ subfolder, with chapters and an embedded cover.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | one subfolder per book, holding only one of mp3, opus, aac, m4a (incl. xHE-AAC) or flac — in folders of any depth |
+| **Takes** | one subfolder per book, holding only one of mp3, opus, aac, m4a (incl. xHE-AAC), flac or wav — in folders of any depth |
 | **Writes** | one audiobook file per subfolder into `<outputDir>` |
 | **Input** | untouched, unless pretreatment (`-p`) is opted into, which renames folders and files in place - except that a cover found online is added beside the audio (see [Chapters and cover](#chapters-and-cover)); nothing there is overwritten |
 | **Network** | none |
@@ -16,7 +16,7 @@ subfolder, with chapters and an embedded cover.
 
 With no options, a run:
 
-- joins each subfolder's audio in name order into one book, **without re-encoding** (FLAC is re-encoded to FLAC); AAC and m4a books come out as `.m4b`
+- joins each subfolder's audio in name order into one book, **without re-encoding** (FLAC and WAV are re-encoded to FLAC, which loses nothing); AAC and m4a books come out as `.m4b`
 - passes over a subfolder holding more than one audio format
 - takes chapters from a cue sheet, else makes one per file, and embeds a cover ([below](#chapters-and-cover))
 - **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped; two subfolders of one run that clean to the same name fail the second
