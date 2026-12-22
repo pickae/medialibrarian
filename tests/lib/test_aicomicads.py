@@ -1,4 +1,4 @@
-"""Tests for :mod:`medialib.lib.aicomicads` and :func:`convert_comics.drop_ad_pages`."""
+"""Tests for :mod:`medialib.lib.aicomicads` and :func:`convert_comics.apply_book_phases`."""
 
 from __future__ import annotations
 
@@ -180,25 +180,35 @@ class TestAreAds:
 
 
 class TestDropAdPages:
-    def test_drops_in_reading_order_and_guards_all_ads(self, tmp_path):
-        for name in ("page_10.avif", "page_2.avif", "page_1.avif"):
-            (tmp_path / name).write_bytes(b"data")
+    def _drop(self, monkeypatch, book, verdicts):
+        """The book through the ``ads`` phase, each page judged as told; the
+        pages in the order they were shown."""
+        shown: list = []
 
-        seen_order = []
+        def judged(pages, **_kwargs):
+            shown.extend(os.path.basename(page) for page in pages)
+            return verdicts
 
-        def fake_check(paths, **kwargs):
-            seen_order.extend(os.path.basename(p) for p in paths)
-            return [False, False, True]
+        monkeypatch.setattr(cc.aicomicads, "resolve_models", lambda: ["model"])
+        monkeypatch.setattr(cc.aicomicads, "are_ads", judged)
+        result = cc.apply_book_phases(str(book), "Book.cbz", ("ads",))
+        return shown, result.ads_dropped
 
-        dropped = cc.drop_ad_pages(str(tmp_path), "Book.cbz", check_ads=fake_check)
-        assert seen_order == ["page_1.avif", "page_2.avif", "page_10.avif"]
+    def test_pages_are_judged_in_reading_order(self, tmp_path, monkeypatch):
+        for name, data in (("page_10.avif", b"ten"), ("page_2.avif", b"two"),
+                           ("page_1.avif", b"one")):
+            (tmp_path / name).write_bytes(data)
+        shown, dropped = self._drop(monkeypatch, tmp_path,
+                                    [False, False, True])
+        assert shown == ["page_1.avif", "page_2.avif", "page_10.avif"]
         assert dropped == 1
-        assert sorted(os.listdir(tmp_path)) == ["page_1.avif", "page_2.avif"]
+        assert [(tmp_path / name).read_bytes()
+                for name in sorted(os.listdir(tmp_path))] == [b"one", b"two"]
 
-        # All-ads safety guard: refuses to delete every remaining page.
-        dropped_all = cc.drop_ad_pages(
-            str(tmp_path), "Book.cbz",
-            check_ads=lambda paths, **kw: [True] * len(paths),
-        )
-        assert dropped_all == 0
-        assert sorted(os.listdir(tmp_path)) == ["page_1.avif", "page_2.avif"]
+    def test_a_book_of_nothing_but_ads_keeps_its_pages(self, tmp_path,
+                                                       monkeypatch):
+        for name in ("page_1.avif", "page_2.avif"):
+            (tmp_path / name).write_bytes(b"data")
+        _shown, dropped = self._drop(monkeypatch, tmp_path, [True, True])
+        assert dropped == 0
+        assert len(os.listdir(tmp_path)) == 2

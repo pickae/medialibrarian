@@ -30,7 +30,12 @@ from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import NamedTuple
 
-from medialib.lib import titlematch, webfetch, webqueue
+from medialib.lib import (
+    safety,
+    titlematch,
+    webfetch,
+    webqueue,
+)
 from medialib.lib.commentarynames import Disc, Release
 
 __all__ = [
@@ -606,10 +611,7 @@ class Site:
                      "is asked of it this run" % url)
             return None
         try:
-            os.makedirs(self.where, exist_ok=True)
-            with open(path + ".part", "w", encoding="utf-8") as handle:
-                handle.write(text)
-            os.replace(path + ".part", path)
+            safety.write_text(path, text)
         except OSError:
             pass
         return text

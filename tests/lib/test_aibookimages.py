@@ -20,7 +20,13 @@ import re
 import pytest
 
 from medialib.cli import ingest_books as ib
-from medialib.lib import aibookimages, llmclient, llmroster, modelmeter
+from medialib.lib import (
+    aibookimages,
+    llmclient,
+    llmrequest,
+    llmroster,
+    modelmeter,
+)
 
 pytestmark = pytest.mark.pure
 
@@ -544,3 +550,34 @@ class TestMeterLoggingAndIntegration:
         assert (tmp_path / "OEBPS/images/teaser_scene.jpg").exists()
         assert (tmp_path / "OEBPS/images/diagram.png").exists()
         assert not (tmp_path / "OEBPS/images/promo_store.jpg").exists()
+
+
+class TestTheNextModel:
+    _AD = '{"verdict": "ad", "confidence": "high", "why": "promo"}'
+
+    def _dropped(self, tmp_path, images, *models):
+        return [pathlib.Path(path).name for path in aibookimages.junk_images(
+            str(tmp_path), images, ib.JUNK_IMAGE_SUBSTRINGS,
+            lookers=list(models), prepare=_as_is)]
+
+    def test_images_the_first_gave_no_verdict_on_go_to_the_next(self, tmp_path):
+        images = _make_book(tmp_path, {"a.jpg": _JPEG, "b.jpg": _JPEG})
+        first = _VisionModel({"a.jpg": self._AD, "b.jpg": "no idea"})
+        second = _VisionModel(self._AD, name="second")
+        assert sorted(self._dropped(tmp_path, images, first, second)) \
+            == ["a.jpg", "b.jpg"]
+        assert len(second.shown) == 1
+
+    def test_a_server_that_is_gone_is_asked_once(self, tmp_path):
+        images = _make_book(tmp_path, {"a.jpg": _JPEG, "b.jpg": _JPEG})
+        gone = _VisionModel(llmrequest._UnavailableError("refused"))
+        second = _VisionModel(
+            {"a.jpg": self._AD, "b.jpg": self._AD}, name="second")
+        assert sorted(self._dropped(tmp_path, images, gone, second)) \
+            == ["a.jpg", "b.jpg"]
+        assert len(gone.shown) == 1
+
+    def test_an_image_no_model_judged_is_kept(self, tmp_path):
+        images = _make_book(tmp_path, {"a.jpg": _JPEG, "b.jpg": _JPEG})
+        assert self._dropped(tmp_path, images, _VisionModel("no idea"),
+                             _VisionModel("nor I", name="second")) == []

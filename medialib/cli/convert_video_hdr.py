@@ -10,7 +10,6 @@ file.
 """
 
 import os
-import shutil
 import subprocess
 
 from medialib.cli import convert_video as rules
@@ -311,16 +310,10 @@ def restore_hdr10plus(relative: str, directory: str, metadata: str,
     elif not hdr10plus.stream_has_hdr10plus(injected):
         reason = "the rewritten video does not signal it"
     else:
-        # Moved in beside the encode first and only then renamed over it, so
-        # there is no moment at which neither is there.
-        staged = video + ".hdr10plus"
-        try:
-            shutil.move(injected, staged)
-            os.replace(staged, video)
-        except OSError as error:
-            safety.remove_quietly(staged)
+        failure = safety.put_in_place(injected, video)
+        if failure:
             reason = "the rewritten video could not replace the encode (%s)" \
-                % error
+                % failure
     ramscratch.release_exit_cleanup([scratch])
     if reason:
         log("HDR10+: %s, keeping HDR10 only: %s" % (reason, relative))

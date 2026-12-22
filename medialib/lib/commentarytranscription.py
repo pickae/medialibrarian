@@ -26,6 +26,7 @@ from medialib.lib import (
     languages,
     plexnames,
     runlog,
+    safety,
     settings,
     speakersubtitles,
     toolcapture,
@@ -701,7 +702,10 @@ def transcribe_commentary(record: str, whisper: Mapping,
             if made and srt_dir:
                 os.makedirs(srt_dir, exist_ok=True)
             if made:
-                shutil.move(whisper_srt, srt)
+                failure = safety.put_in_place(whisper_srt, srt)
+                if failure:
+                    raise OSError("%s could not be written: %s"
+                                  % (srt, failure))
                 time.sleep(SYNC_SETTLE_SECONDS)
                 # A transcript that could not be synced is thrown out rather
                 # than kept out of step: both ways of failing are the discard.

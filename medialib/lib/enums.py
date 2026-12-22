@@ -70,7 +70,7 @@ COMIC_PDF_EXTENSIONS = ("pdf",)
 # joins a folder of it, and this is what every command answers "is there any
 # audio here at all?" from.
 AUDIO_EXTENSIONS = ("m4a", "opus", "m4b", "aac", "mp3", "mka", "ogg", "ogx",
-                    "flac", "mpga",)
+                    "flac", "wav", "mpga",)
 # What audio can be converted TO, as against the AUDIO_EXTENSIONS above, which is
 # what one can be converted FROM. In order of preference, so the first is the one
 # a command writes when it is not told otherwise.
@@ -392,8 +392,10 @@ def extension_list(extensions: Iterable[str]) -> str:
 
     What a script prints when it has to say which files it will act on, so it is
     generated from the same list the filter is built from and cannot drift from it.
+    One that two joined lists share is named once.
     """
-    return " / ".join(f".{extension}" for extension in extensions)
+    return " / ".join(f".{extension}"
+                      for extension in dict.fromkeys(extensions))
 
 
 def _bash_name(python_name: str) -> str:

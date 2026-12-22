@@ -337,11 +337,15 @@ class TestTheSwapFromATmpfsScratch:
         source = scratch / "Film (2020).mkv"
         source.write_bytes(REMUXED)
 
-        def cross_device(*_args, **_kwargs):
-            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        def across(move):
+            def moved(src, dst, **kwargs):
+                if os.path.dirname(src) != os.path.dirname(dst):
+                    raise OSError(errno.EXDEV, "Invalid cross-device link")
+                return move(src, dst, **kwargs)
+            return moved
 
-        monkeypatch.setattr(os, "replace", cross_device)
-        monkeypatch.setattr(os, "rename", cross_device)
+        monkeypatch.setattr(os, "replace", across(os.replace))
+        monkeypatch.setattr(os, "rename", across(os.rename))
 
         rules._rename_quiet(str(source), str(library / "Film (2020).mkv"))
 

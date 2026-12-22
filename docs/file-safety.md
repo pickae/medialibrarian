@@ -67,8 +67,8 @@ end the run the same way:
 - **A worker that dies is not a finished item.** A parallel run whose worker
   process ends abnormally — an uncaught error, a kill, a library that took the
   process down with it — names the item that was lost as it happens, recaps them
-  at the end, and exits non-zero. The per-file failures a command handles itself
-  are reported and deliberately not fatal.
+  at the end, and exits non-zero. An item that fails in any other way ends the
+  same: the run goes on, and [exits `1`](output.md#the-exit-status).
 
 A second `Ctrl+C` during the wind-down is not caught, so an impatient user can
 always get out — even when what is being waited for is a `rm -rf` over a mount that

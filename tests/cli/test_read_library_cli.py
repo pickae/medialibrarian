@@ -330,7 +330,7 @@ class TestAnOpusEncodeThatFails:
 
     def test_nothing_is_published_and_the_book_is_failed(self, library):
         log = library.read("-l", "deu", library.source, library.outputs,
-                           STUB_WRITES_MASTER="1", STUB_OPUS_FAILS="1")
+                           STUB_WRITES_MASTER="1", STUB_OPUS_FAILS="1", expect=1)
         assert "could not be encoded to Opus" in log, log
         assert "Failed:            2" in log, log
         assert [p for p in library.outputs.rglob("*") if p.is_file()] == []
@@ -339,13 +339,13 @@ class TestAnOpusEncodeThatFails:
                                                                 library):
         """Its log is in the book's scratch, which goes with the book."""
         log = library.read("-l", "deu", library.source, library.outputs,
-                           STUB_WRITES_MASTER="1", STUB_OPUS_FAILS="1")
+                           STUB_WRITES_MASTER="1", STUB_OPUS_FAILS="1", expect=1)
         failed = log.index("could not be encoded to Opus")
         assert re.search(r"\n    \| .*Converting", log[failed:]), log
 
     def test_a_run_after_it_reads_the_books_once(self, library):
         library.read("-l", "deu", library.source, library.outputs,
-                     STUB_WRITES_MASTER="1", STUB_OPUS_FAILS="1")
+                     STUB_WRITES_MASTER="1", STUB_OPUS_FAILS="1", expect=1)
         library.calls.write_text("")
         library.read("-l", "deu", library.source, library.outputs,
                      STUB_WRITES_MASTER="1")
@@ -393,14 +393,14 @@ class TestABookThatProducesNothing:
 
     def test_it_is_reported_and_the_run_carries_on(self, library):
         log = library.read("-l", "deu", library.source, library.outputs,
-                           STUB_PRODUCES_NOTHING="1")
+                           STUB_PRODUCES_NOTHING="1", expect=1)
         assert "Failed:            2" in log, log
         assert list(library.outputs.rglob("*.opus")) == []
 
     def test_the_closing_block_has_no_audio_rows_about_no_audio(self, library):
         """Nothing was read, so there is no "0 s" produced at "0x" real time."""
         log = library.read("-l", "deu", library.source, library.outputs,
-                           STUB_PRODUCES_NOTHING="1")
+                           STUB_PRODUCES_NOTHING="1", expect=1)
         assert "Audio produced:" not in log, log
         assert "Real-time speedup:" not in log, log
 
@@ -412,7 +412,7 @@ class TestANarrationThatDiedPartWay:
 
     def test_it_is_reported_failed_and_nothing_is_published(self, library):
         log = library.read("-l", "deu", library.source, library.outputs,
-                           STUB_DIES_PART_WAY="1")
+                           STUB_DIES_PART_WAY="1", expect=1)
         assert "Failed:            2" in log, log
         assert [p for p in library.outputs.rglob("*") if p.is_file()] == []
 
@@ -460,7 +460,7 @@ class TestTheEnginesOwnOutput:
 
     def test_a_failed_books_engine_output_is_replayed_under_it(self, library):
         log = library.read("-l", "deu", library.source, library.outputs,
-                           STUB_ENGINE_CHATTER="1", STUB_PRODUCES_NOTHING="1")
+                           STUB_ENGINE_CHATTER="1", STUB_PRODUCES_NOTHING="1", expect=1)
         assert "Failed:            2" in log, log
         assert "| narrating" in log, log
 
@@ -482,7 +482,7 @@ class TestQuiet:
 
     def test_a_failed_book_is_still_said(self, library):
         log = library.read("-q", "-l", "deu", library.source, library.outputs,
-                           STUB_PRODUCES_NOTHING="1")
+                           STUB_PRODUCES_NOTHING="1", expect=1)
         assert re.search(r"^\[\d/2\] FAILED: plain book\.epub$", log,
                          re.MULTILINE), log
         for progress in ("Reading 2 book(s)", "Reading (", "Stats"):

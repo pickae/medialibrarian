@@ -28,6 +28,7 @@ import shutil
 import sys
 
 from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     archives,
     clioptions,
@@ -39,8 +40,8 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
-    settings,
     tooldeps,
+    workerpool,
     xheaac,
 )
 from medialib.lib.runlog import log
@@ -279,6 +280,7 @@ class Staging:
                 else os.path.join(self.path, base)
             if archives.extract_archive_as_folder(path, dest) != 0:
                 shortfall("  could not unpack, skipping: " + name)
+                workerpool.item_failed(name)
                 continue
             claimed_by[base] = name
             self.unpacked += 1
@@ -335,16 +337,9 @@ def _copy_cue_files(source: str, destination: str) -> None:
 def main(argv: list, program: str = "convert-and-concat",
          script_dir: str = "") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
@@ -391,9 +386,7 @@ def main(argv: list, program: str = "convert-and-concat",
             temp_path, on_disk, status = ramscratch.ram_scratch_dir_for(
                 str(input_bytes) if input_bytes else "", "convertAndConcat")
             if status != 0 or not temp_path:
-                sys.stderr.write("\nError: no scratch directory could be made "
-                                 "for this run.\nNothing was changed.\n")
-                return 1
+                return safety.no_scratch()
             ramscratch.add_exit_cleanup([temp_path])
             if on_disk:
                 progress("Input too large for RAM scratch, staging on disk: "
@@ -447,7 +440,7 @@ def main(argv: list, program: str = "convert-and-concat",
             shortfall("Finished with books missing. Output in: " + out_path)
             return 1
         progress("Done. Output in: " + out_path)
-        return 0
+        return workerpool.exit_status()
     finally:
         ramscratch.run_exit_cleanup()
 
@@ -769,15 +762,7 @@ def _failed_concatenations(failed: list, total: int) -> int:
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name),
-                script_dir=commands.script_dir())
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

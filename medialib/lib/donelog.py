@@ -15,11 +15,9 @@ line, or the file, has the film or every film done again.
 
 from __future__ import annotations
 
-import os
-import tempfile
 import threading
 
-from medialib.lib import languages, plexnames
+from medialib.lib import languages, plexnames, safety
 
 
 def _ordered(codes: set | tuple) -> tuple:
@@ -106,17 +104,4 @@ class DoneLog:
 
     def _write(self) -> None:
         """The lines back to the file, one film per line as read."""
-        parent = os.path.dirname(self.path) or "."
-        os.makedirs(parent, exist_ok=True)
-        fd, temp_path = tempfile.mkstemp(prefix=".donelog.", dir=parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.writelines(self._lines)
-            os.replace(temp_path, self.path)
-            temp_path = ""
-        finally:
-            if temp_path:
-                try:
-                    os.remove(temp_path)
-                except OSError:
-                    pass
+        safety.write_text(self.path, "".join(self._lines))

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import re
+from pathlib import Path
 
 import pytest
 
@@ -132,22 +133,29 @@ def test_the_page_is_the_registry():
         "docs/settings.md is out of date: write settings.page() to it"
 
 
+def _first_statement(function: ast.FunctionDef) -> str:
+    """What a function does first, its docstring aside."""
+    return ast.unparse(next(
+        statement for statement in function.body
+        if not (isinstance(statement, ast.Expr)
+                and isinstance(statement.value, ast.Constant))))
+
+
+def _function(path: Path, name: str) -> ast.FunctionDef:
+    return next(node for node in ast.parse(path.read_text(encoding="utf-8")).body
+                if isinstance(node, ast.FunctionDef) and node.name == name)
+
+
 def test_every_command_reads_its_settings_before_anything_else():
-    """settings.load() as cli()'s first statement - the docstring aside - so
-    nothing a command does, its help page included, runs without them."""
-    late = []
-    for module in sorted(set(commands.COMMANDS.values())):
-        path = blackbox.REPO / (module.replace(".", "/") + ".py")
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        cli = next(node for node in tree.body
-                   if isinstance(node, ast.FunctionDef) and node.name == "cli")
-        body = [statement for statement in cli.body
-                if not (isinstance(statement, ast.Expr)
-                        and isinstance(statement.value, ast.Constant))]
-        first = body[0]
-        if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
-                and ast.unparse(first.value) == "settings.load()"):
-            late.append(module)
+    """Every cli() is launch() and nothing else, and settings.load() is the
+    first thing launch() does, so nothing a command does, its help page
+    included, runs without them."""
+    assert _first_statement(_function(
+        _PACKAGE / "launch.py", "launch")) == "settings.load()"
+    late = [module for module in sorted(set(commands.COMMANDS.values()))
+            if not _first_statement(_function(
+                blackbox.REPO / (module.replace(".", "/") + ".py"), "cli"))
+            .startswith("return launch(main, __spec__.name, argv")]
     assert late == []
 
 

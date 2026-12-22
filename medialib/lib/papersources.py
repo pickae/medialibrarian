@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import http.client
 import json
 import os
 import re
@@ -101,10 +102,10 @@ def _http_get(url: str, headers: dict[str, str]) -> Answer:
     except urllib.error.HTTPError as err:
         try:
             body = err.read().decode("utf-8", "replace")
-        except OSError:
+        except (OSError, http.client.HTTPException):
             body = ""
         return Answer(err.code, body, _retry_after(err.headers))
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, OSError, http.client.HTTPException):
         return Answer(0)
 
 
@@ -123,7 +124,7 @@ def _http_download(url: str, headers: dict[str, str], dest: str) -> Answer:
                           _retry_after(response.headers))
     except urllib.error.HTTPError as err:
         return Answer(err.code, "", _retry_after(err.headers))
-    except (urllib.error.URLError, OSError):
+    except (urllib.error.URLError, OSError, http.client.HTTPException):
         return Answer(0)
 
 
@@ -151,11 +152,7 @@ class Kept:
     def put(self, question: str, answer: str) -> None:
         """Keep an answer, whole or not at all: another run may be reading."""
         try:
-            os.makedirs(self.where, exist_ok=True)
-            handle, staged = tempfile.mkstemp(dir=self.where)
-            with os.fdopen(handle, "w", encoding="utf-8") as out:
-                out.write(answer)
-            os.replace(staged, self._path(question))
+            safety.write_text(self._path(question), answer)
         except OSError:
             pass
 
