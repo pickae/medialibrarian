@@ -695,13 +695,9 @@ def _srt_from_ass(srt: str, language_code: str,
         return False
     if not text:
         return False
-    staged = srt + ".part"
     try:
-        with open(staged, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-        os.replace(staged, srt)
+        safety.write_text(srt, text, newline="")
     except OSError:
-        safety.remove_quietly(staged)
         return False
     log(_said(language_code, "an ASS subtitle - its plain SubRip copy "
               "written beside it"))
@@ -734,12 +730,9 @@ def _follow_srt(srt: str, language_code: str, max_offset: str,
         return
     if dropped:
         try:
-            with open(ass + ".part", "w", encoding="utf-8",
-                      newline="") as handle:
-                handle.write(text)
-            os.replace(ass + ".part", ass)
+            safety.write_text(ass, text, newline="")
         except OSError:
-            safety.remove_quietly(ass + ".part")
+            pass
     if sync_subtitle(srt, ass, max_offset, max_offset, "no") != 0:
         safety.remove_quietly(ass)
         log(_said(language_code, "WARNING: its ASS copy could not be synced "

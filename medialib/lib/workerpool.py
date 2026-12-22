@@ -112,6 +112,8 @@ def run_in_worker(run, target, args: tuple, label: str, width: int = 1) -> None:
                                  item=label):
             try:
                 target(*args)
+                if failed_workers():
+                    raise SystemExit(ITEM_FAILED_EXIT_STATUS)
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException as exc:
@@ -120,6 +122,23 @@ def run_in_worker(run, target, args: tuple, label: str, width: int = 1) -> None:
     except KeyboardInterrupt:
         safety.request_abort()
         raise SystemExit(safety.XARGS_STOP_EXIT_STATUS) from None
+
+
+# What a worker leaves with whose item failed in a way the work itself met and
+# reported (:func:`item_failed`).
+ITEM_FAILED_EXIT_STATUS = 3
+
+_FAILED = "failed"
+
+
+def item_failed(name: str) -> None:
+    """Note that this run did not do what it was asked for ``name``, so that
+    it ends with status 1 (:func:`exit_status`) once the rest is done. For a
+    failure already said on the console; from a worker or the run's own
+    process alike."""
+    failures = runcontext.current().failures
+    if (name, _FAILED) not in failures:
+        failures.append((name, _FAILED))
 
 
 class Outcome:
@@ -176,6 +195,9 @@ def note_exit(worker) -> str:
     if not reason:
         return ""
     label = worker.name or "a worker"
+    if worker.exitcode == ITEM_FAILED_EXIT_STATUS:
+        item_failed(label)
+        return _FAILED
     runcontext.current().failures.append((label, reason))
     sys.stderr.write("\nWARNING: a worker %s and its item was not finished:\n"
                      "  %s\n" % (reason, label))
@@ -202,19 +224,17 @@ def report_failures(stream=None) -> int:
     if not failures:
         return 0
     out = sys.stderr if stream is None else stream
-    out.write("%d item(s) were not finished: a worker ended abnormally on "
-              "each\n" % len(failures))
+    out.write("%d item(s) were not finished:\n" % len(failures))
     for label, reason in failures:
         out.write("  %s (%s)\n" % (label, reason))
     return len(failures)
 
 
 def exit_status(status: int = 0) -> int:
-    """The status a run ends with: its own, unless a worker of it died.
+    """The status a run ends with: its own, unless an item of it failed - its
+    worker died, or the work said so (:func:`item_failed`).
 
-    Called where a command would otherwise ``return 0``. A per-item failure the
-    worker handled itself is not this - those are reported by the worker and are
-    deliberately not fatal - only an exit that bypassed it.
+    Called where a command would otherwise ``return 0``.
     """
     if failed_workers():
         report_failures()
@@ -510,7 +530,8 @@ def map(items, jobs: int, work, on_done=None, *,  # noqa: A001
 
     At width 1 or less the items are worked through in this process, one
     after another, each named for the errors recorded meanwhile, and the
-    queue stops at an interrupt; what ``work`` returns is then kept in the
+    queue stops at an interrupt. One that raises is reported and the next is
+    worked on, as when each has a process of its own. What ``work`` returns is then kept in the
     Outcome's ``results``. A producer is pulled in step with the work there,
     unless <look_ahead> asks for that many items prepared ahead of it on a
     thread (:func:`ahead`, which hands what it never gave out to <discard>).
@@ -535,7 +556,14 @@ def map(items, jobs: int, work, on_done=None, *,  # noqa: A001
                         discard(item)
                     break
                 with errorlog.work_item(item):
-                    outcome.results.append(work(item))
+                    try:
+                        outcome.results.append(work(item))
+                    except Exception as exc:  # noqa: BLE001 - this item's own
+                        name = label(item)
+                        runlog.record_crash(exc, where=name)
+                        item_failed(name)
+                        outcome.failed.append((name, _FAILED))
+                        outcome.results.append(None)
                 if on_done is not None:
                     on_done(item)
         finally:

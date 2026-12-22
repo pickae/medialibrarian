@@ -133,6 +133,13 @@ decoders in phones and tablets do not, so check your reader app.
 | `always` | every page | known black-and-white scans (also strips paper tint) |
 | `off` | never | keep colour planes on every page |
 
+A page stored as single-channel greyscale needs no measuring: its header says
+so. With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
+the GPU encodes on the GPU: together with the crop review's measuring under `-A`,
+otherwise in calls that take pages from several books. Pages the GPU cannot
+read or does not answer for are measured on the CPU, as every page is without
+that option.
+
 ## Starved scans
 
 **A book that is already a starved scan is repackaged rather than converted.**

@@ -38,6 +38,7 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runlog,
+    safety,
     settings,
 )
 
@@ -337,17 +338,7 @@ def write_cache(pdf: str, verdict: Verdict, path: str = "") -> None:
                     runlog.take_lock(lock_handle):
                 entries = _load_entries(target)
                 entries[real_path] = record
-                fd, partial = tempfile.mkstemp(prefix=".comic-pdf-cache.",
-                                               dir=parent)
-                try:
-                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                        json.dump(entries, handle, sort_keys=True)
-                    os.replace(partial, target)
-                except OSError:
-                    try:
-                        os.remove(partial)
-                    except OSError:
-                        pass
+                safety.write_text(target, json.dumps(entries, sort_keys=True))
         except OSError:
             return
 

@@ -759,3 +759,96 @@ def test_a_model_beside_the_card_takes_no_turns(tmp_path):
             lane.running = 0
         lane.broken = True
         _close(lane)
+
+
+class TestThePagesWhoseColourTheCardMeasures:
+    """A page listed with a ``cpuGray`` call is measured before its encode, and
+    the answer picks both the card's call and the ImageMagick one."""
+
+    @pytest.fixture
+    def run(self, tmp_path, monkeypatch):
+        root = tmp_path / "lane"
+        root.mkdir()
+        asked = []
+
+        def run(measured, books=None, encodes=True, thumbnails=None):
+            encoded = []
+
+            def identify_chroma(encoder, paths):
+                asked.append(sorted(os.path.basename(p) for p in paths))
+                return {path: {"chroma_p99": measured[os.path.basename(path)]}
+                        for path in paths if os.path.basename(path) in measured}
+
+            def encode_chunk(encoder, items, workdir, quality, preset,
+                             chroma="420", depth=10, extra=(), report=None):
+                if not encodes:
+                    return [], 1
+                encoded.extend((os.path.basename(item[0]), "Gray" in extra)
+                               for item in items)
+                for item in items:
+                    with open(item[1], "w") as handle:
+                        handle.write("GPU")
+                return list(range(len(items))), 0
+
+            monkeypatch.setattr(gpulane.av1gpu, "identify_chroma",
+                                identify_chroma)
+            monkeypatch.setattr(gpulane.av1gpu, "encode_chunk", encode_chunk)
+            monkeypatch.setattr(
+                gpulane.imagegray, "is_grayscale_cpu",
+                lambda path: (thumbnails or {})[os.path.basename(path)])
+            finished = []
+            lane = gpulane.Lane("av1gpu", str(root), 60, "turbo", "444",
+                                finished.append, 2, lambda line: None)
+            for book, pages in (books or {"book": sorted(
+                    {**measured, **(thumbnails or {})})}).items():
+                folder = lane.folder()
+                with open(f"{folder}/{gpulane.MANIFEST}", "w") as manifest:
+                    for page in pages:
+                        output = str(tmp_path / (page + ".avif"))
+                        manifest.write(json.dumps({
+                            "input": str(tmp_path / page), "output": output,
+                            "page": page, "pixels": 1_000_000,
+                            "cpu": [sys.executable, "-c", _SAY, output,
+                                    "colour"],
+                            "cpuGray": [sys.executable, "-c", _SAY, output,
+                                        "gray"]}) + "\n")
+                open(f"{folder}/{gpulane.READY}", "w").close()
+                lane.expect(folder, book)
+            _close(lane)
+            assert not lane.undecided and not lane.undecided_pixels
+            outputs = {path.name[:-len(".avif")]: path.read_text()
+                       for path in tmp_path.glob("*.avif")}
+            return sorted(finished), sorted(encoded), asked, outputs
+
+        return run
+
+    def test_the_card_s_answer_picks_the_encode(self, run):
+        finished, encoded, asked, _ = run({"cover.jpg": 120, "page.jpg": 3})
+        assert finished == ["book"]
+        assert encoded == [("cover.jpg", False), ("page.jpg", True)]
+        assert asked == [["cover.jpg", "page.jpg"]]
+
+    def test_a_page_it_does_not_answer_for_is_measured_on_the_cpu(self, run):
+        finished, encoded, _, _ = run(
+            {"cover.jpg": 120}, thumbnails={"page.jpg": True})
+        assert finished == ["book"]
+        assert encoded == [("cover.jpg", False), ("page.jpg", True)]
+
+    def test_a_page_the_card_does_not_write_keeps_its_answer(self, run):
+        finished, encoded, _, outputs = run(
+            {"cover.jpg": 120, "page.jpg": 3}, encodes=False,
+            thumbnails={"cover.jpg": False, "page.jpg": True})
+        assert finished == ["book"] and not encoded
+        assert outputs == {"cover.jpg": "colour", "page.jpg": "gray"}
+
+    def test_a_call_takes_a_chunk_s_worth_at_most(self, run, monkeypatch):
+        monkeypatch.setattr(gpulane, "CHUNK_MEGAPIXELS", 2)
+        pages = {"%d.jpg" % n: 0 for n in range(5)}
+        finished, encoded, asked, _ = run(pages)
+        assert finished == ["book"] and len(encoded) == 5
+        assert max(map(len, asked)) == 2
+        assert sorted(sum(asked, [])) == sorted(pages)
+
+
+# A CPU encoder that writes which of the two calls it was.
+_SAY = "import sys; open(sys.argv[1], 'w').write(sys.argv[2])"

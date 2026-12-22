@@ -60,7 +60,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -86,6 +85,8 @@ __all__ = [
     "encode_chunk",
     "identify",
     "supports_identify_chroma",
+    "chroma_arguments",
+    "probed_gray",
     "identify_chroma",
 ]
 
@@ -175,7 +176,7 @@ def small_preset(preset: str) -> str:
     return SMALL_PRESET
 
 
-PROBE_FORMAT = "%A %z %w %h %[orientation]"
+PROBE_FORMAT = "%A %z %w %h %[orientation] %[colorspace]"
 
 # The EXIF orientations that leave a picture as it is stored.
 UPRIGHT = ("Undefined", "TopLeft")
@@ -197,7 +198,7 @@ def takes_probe(text: str, jpeg: bool = True) -> tuple[int, int, str] | None:
     displayed the way they are stored rather than the way they are meant. Such
     a file - not a <jpeg> - with any orientation but upright stays on the CPU.
     """
-    words = text.split()
+    words = text.split()[:5]
     if len(words) != 5:
         return None
     alpha, depth, width, height, orientation = words
@@ -214,12 +215,18 @@ def takes_probe(text: str, jpeg: bool = True) -> tuple[int, int, str] | None:
     return columns, rows, orientation
 
 
+def probed_gray(text: str) -> bool:
+    """Whether the header read behind <text> says the image is stored as
+    greyscale, so that its colour needs no measuring."""
+    return text.split()[5:] == ["Gray"]
+
+
 def probe_reason(text: str, jpeg: bool = True) -> str:
     """What <text> is short of when :func:`takes_probe` answers None - the
     card's own shortfall, in the card's own words: the alpha channel it would
     carry into the AVIF, the orientation it would not honour, the depth it
     reads to 16 of, the 100 MP it encodes to. "" when it takes the image."""
-    words = text.split()
+    words = text.split()[:5]
     if len(words) != 5:
         return "its header could not be read"
     alpha, depth, width, height, _orientation = words
@@ -419,9 +426,10 @@ def encode_chunk(encoder: str, items, workdir: str, quality: int,
         except OSError:
             continue
         destination = items[index][1]
-        partial = destination + ".part"
-        shutil.move(produced, partial)
-        os.replace(partial, destination)
+        failure = safety.put_in_place(produced, destination)
+        if failure:
+            raise OSError("%s could not be written: %s"
+                          % (destination, failure))
         done.append(index)
     _report_unwritten(argv, status, said, items, set(done) | blank)
     return done, status
@@ -486,13 +494,22 @@ def supports_identify_chroma(encoder: str) -> bool:
     return supported
 
 
+def chroma_arguments(encoder: str) -> tuple:
+    """What :func:`identify` is given for <encoder> to measure chroma too, ()
+    when it cannot. In 4:4:4, whatever the encode asks for: at av1gpu's own
+    4:2:0 a 4:4:4 JPEG's chroma is averaged before it is measured, and the
+    figure comes out up to 7 off."""
+    if not supports_identify_chroma(encoder):
+        return ()
+    return (_IDENTIFY_CHROMA_FLAG, "--yuv", "444")
+
+
 def identify_chroma(encoder: str, paths: list) -> dict:
     """Measure chroma on the card via ``--identify --identify-chroma`` when
     <encoder> supports it; otherwise return ``{}`` so callers fall back to CPU
     detection without spawning a batch call."""
-    if not encoder or not paths or not supports_identify_chroma(encoder):
-        return {}
-    return identify(encoder, paths, extra=(_IDENTIFY_CHROMA_FLAG,))
+    extra = chroma_arguments(encoder) if paths else ()
+    return identify(encoder, paths, extra) if extra else {}
 
 
 def _report_unwritten(argv: list, status: int, said, items,

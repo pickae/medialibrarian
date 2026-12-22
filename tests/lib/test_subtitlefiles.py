@@ -45,6 +45,8 @@ def w(tmp_path, monkeypatch):
     that decide what each tool prints, with which code it exits, and which
     file it writes.
     """
+    # Each call waits its turn at its site's pace, which here is a stub's.
+    monkeypatch.setattr(subtitlefiles._PACER, "sleep", lambda _seconds: None)
     bin_dir = tmp_path / "bin"
     out_dir = tmp_path / "out"
     state_dir = tmp_path / "state"

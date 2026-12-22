@@ -126,6 +126,17 @@ class TestTheProbeReason:
         assert av1gpu.probe_reason(text, jpeg=True) == ""
 
 
+@pytest.mark.pure
+@pytest.mark.parametrize("text,gray", [
+    ("False 8 1000 1500 Undefined Gray", True),
+    ("False 8 1000 1500 Undefined sRGB", False),
+    ("False 8 1000 1500 Undefined", False),
+    ("", False),
+])
+def test_the_probe_names_a_page_stored_as_greyscale(text, gray):
+    assert av1gpu.probed_gray(text) is gray
+
+
 class TestTheShrink:
     """The card's -m: ImageMagick's size, and its box turned where av1gpu
     turns it."""
@@ -426,6 +437,27 @@ done < "$2"
 
     def test_nothing_asked_calls_nothing(self, tmp_path):
         assert av1gpu.identify(str(tmp_path / "missing"), []) == {}
+
+    def test_chroma_is_measured_in_444_where_it_can_be(self, tmp_path):
+        """At the encoder's own 4:2:0 a 4:4:4 JPEG's figure is averaged."""
+        tool = self._tool(tmp_path, '''
+[ "$1" = --help ] && { echo "  --identify-chroma  with --identify"; exit; }
+echo "$*" > "$(dirname "$0")/args"
+printf '{"file":"/x/a.jpg","chroma_p99":3}\\n'
+''')
+        assert av1gpu.identify_chroma(tool, ["/x/a.jpg"]) == {
+            "/x/a.jpg": {"file": "/x/a.jpg", "chroma_p99": 3}}
+        assert (tmp_path / "args").read_text().endswith(
+            " --identify-chroma --yuv 444\n")
+
+    def test_an_encoder_that_cannot_measure_chroma_is_not_asked(self,
+                                                                tmp_path):
+        tool = self._tool(tmp_path, '''
+[ "$1" = --help ] && { echo "  --identify"; exit; }
+touch "$(dirname "$0")/ran"
+''')
+        assert av1gpu.identify_chroma(tool, ["/x/a.jpg"]) == {}
+        assert not (tmp_path / "ran").exists()
 
     def test_a_missing_encoder_answers_nothing(self, tmp_path):
         assert av1gpu.identify(str(tmp_path / "missing"), ["/x/a.jpg"]) == {}

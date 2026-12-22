@@ -34,7 +34,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from medialib import commands
+from medialib.launch import launch
 from medialib.lib import (
     aispeakernames,
     clioptions,
@@ -50,7 +50,6 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
-    settings,
     toolcapture,
     tooldeps,
     transcripttags,
@@ -691,15 +690,15 @@ def _has_content(path: str) -> bool:
 
 
 def _move_whole(source: str, target: str) -> None:
-    """``source`` moved in under another name and renamed in place, so that
-    ``target`` appears whole: a chapter run reading the folder as it fills
+    """``source`` moved in whole: a chapter run reading the folder as it fills
     never sees half of one."""
     os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-    staged = target + ".part"
-    # Before the move, which would copy into a name it cannot have.
-    open(staged, "w").close()
-    shutil.move(source, staged)
-    os.replace(staged, target)
+    # A name the disk cannot take is told apart from a failed move.
+    with contextlib.suppress(FileNotFoundError):
+        os.lstat(target)
+    failure = safety.put_in_place(source, target)
+    if failure:
+        raise OSError("%s could not be written: %s" % (target, failure))
 
 
 def _discard(ready: tuple) -> None:
@@ -761,16 +760,9 @@ def _groups(prepared, size: int):
 
 def main(argv: list, program: str = "transcribe-audio") -> int:
     declaration = spec(program)
-    try:
-        result = clioptions.parse(declaration, argv)
-        clioptions.settle_verbosity(result)
-    except clioptions.HelpRequested:
-        sys.stdout.write(clioptions.help_text(declaration))
-        return 0
-    except clioptions.UsageError as error:
-        clioptions.refuse_usage(declaration,
-                                error.message)
-        return 1
+    result, status = clioptions.read_command_line(declaration, argv)
+    if result is None:
+        return status
 
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
@@ -785,12 +777,11 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
     lyrics = bool(result.values["lyrics"])
     diarize = bool(result.values["diarize"])
     if diarize and not whisper.diarize_token():
-        sys.stderr.write(
-            "\nError: -d tells the speakers apart with a model that is "
-            "fetched with\na Hugging Face token, and the %s setting holds "
-            "none\n(docs/requirements.md says how to get one).\nNothing "
-            "was changed.\n" % whisper.TOKEN_VARIABLE)
-        return 1
+        return safety.refuse(
+            "-d tells the speakers apart with a model that is fetched with\n"
+            "a Hugging Face token, and the %s setting holds none\n"
+            "(docs/requirements.md says how to get one).\n"
+            "Nothing was changed." % whisper.TOKEN_VARIABLE, kind="config")
     # Nought stands for "not overridden": the settlement that fills it in
     # cannot run until the scratch its probe writes into exists.
     jobs = int(result.values["whisperJobs"] or 0)
@@ -831,9 +822,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.init_ram_base()
     ram_root, status = ramscratch.ram_scratch_dir("transcribeAudio")
     if status != 0 or not ram_root:
-        sys.stderr.write("\nError: no scratch directory could be made for "
-                         "this run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([ram_root])
 
     cores = str(runlog.cpu_count())
@@ -862,9 +851,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     counter_dir, status = ramscratch.ram_scratch_dir(
         "transcribeAudio.progress")
     if status != 0 or not counter_dir:
-        sys.stderr.write("\nError: no scratch file could be made for this "
-                         "run.\nNothing was changed.\n")
-        return 1
+        return safety.no_scratch()
     ramscratch.add_exit_cleanup([counter_dir])
 
     state = Run(input_dir, output_dir, fmt, model, ram_root, counter_dir,
@@ -923,14 +910,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
 
 
 def cli(argv: list | None = None) -> int:
-    settings.load()
-    runlog.start_run(argv)
-    if tooldeps.require_declared_packages(
-            commands.program_name(__spec__.name)):
-        return 1
-    if argv is None:
-        argv = sys.argv[1:]
-    return main(argv, program=commands.program_name(__spec__.name))
+    return launch(main, __spec__.name, argv, script_dir=False)
 
 
 if __name__ == "__main__":

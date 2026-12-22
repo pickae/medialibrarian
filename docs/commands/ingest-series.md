@@ -68,6 +68,7 @@ With no options, a run goes through every phase over the folders given:
   or season level, and an extra that names an episode is put beside it, named
   after it; subtitles a release kept in a `Subs` folder go beside their episode
   as `<episode>.<xx>.srt`
+- with `-A`, splits a file holding several episodes ([below](#splitting-a-multi-episode-file-split))
 - refreshes track flags and finds the subtitle and audio roles and
   commentaries the file does not flag
 - **carries over** from the media server's copy of each episode what the new
@@ -81,7 +82,8 @@ With no options, a run goes through every phase over the folders given:
   languages) and `keepLanguages`, at most one surround tier survives per
   language, audio descriptions and excess picture subtitles go, the commentary
   moves below the other audio; `-k` keeps what it names
-- with `-A`, splits a file holding several episodes ([below](#splitting-a-multi-episode-file-split))
+- tests and syncs the subtitles that came with an episode before its remux
+  takes them in
 - **names each show and episode** ([below](#identifying-a-show))
 - downloads, syncs and tests the missing subtitles, searched for by the show's
   IMDb id with the season and episode; one that comes as ASS is kept with a

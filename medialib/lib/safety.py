@@ -304,32 +304,47 @@ def stage_beside(source: str, target: str) -> tuple[str, str]:
     so a full disk leaves a stray partial copy at worst, never a short file
     under the real name.
     """
-    folder = _folder_of(target)
-    while True:
-        suffix = "".join(random.choice(_MKTEMP_ALPHABET) for _ in range(10))
-        staged = os.path.join(folder, ".%s.%s.partial"
-                              % (os.path.basename(target), suffix))
-        if not os.path.lexists(staged):
-            break
     try:
+        staged = _staging_name(target)
         os.rename(source, staged)
         return staged, ""
     except OSError as error:
         if error.errno != errno.EXDEV:
             return "", _reason(error)
-    try:
-        shutil.copy2(source, staged)
-    except (OSError, shutil.Error) as error:
-        try:
-            os.remove(staged)
-        except OSError:
-            pass
-        return "", _reason(error)
+    failure = _copy_whole(source, staged)
+    if failure:
+        return "", failure
     try:
         os.remove(source)
     except OSError:
         pass
     return staged, ""
+
+
+def _staging_name(target: str) -> str:
+    """A free hidden name in ``target``'s folder. Only the start of the name is
+    in it: a file system refuses one much longer than ``target``'s own."""
+    folder = _folder_of(target)
+    while True:
+        suffix = "".join(random.choice(_MKTEMP_ALPHABET) for _ in range(10))
+        staged = os.path.join(folder, ".%s.%s.partial"
+                              % (os.path.basename(target)[:40], suffix))
+        if not os.path.lexists(staged):
+            return staged
+
+
+def _copy_whole(source: str, staged: str) -> str:
+    """``source`` copied to ``staged`` with its times, or nothing left there
+    and the reason."""
+    try:
+        shutil.copy2(source, staged)
+    except (OSError, shutil.Error) as error:
+        remove_quietly(staged)
+        return _reason(error)
+    except BaseException:
+        remove_quietly(staged)
+        raise
+    return ""
 
 
 def replace_file(source: str, target: str) -> str:
@@ -343,6 +358,12 @@ def replace_file(source: str, target: str) -> str:
     """
     if would_hide(target):
         return "the name would hide it"
+    return put_in_place(source, target)
+
+
+def put_in_place(source: str, target: str) -> str:
+    """:func:`replace_file` for a ``target`` that may be a hidden name: an
+    output is named as its input is."""
     staged, failure = stage_beside(source, target)
     if failure:
         return failure
@@ -358,18 +379,36 @@ def replace_file(source: str, target: str) -> str:
     return ""
 
 
-def write_text(path: str, text: str) -> None:
+def copy_in_place(source: str, target: str) -> str:
+    """:func:`put_in_place`, with ``source`` left where it is."""
+    staged = _staging_name(target)
+    failure = _copy_whole(source, staged)
+    if failure:
+        return failure
+    try:
+        os.replace(staged, target)
+    except OSError as error:
+        remove_quietly(staged)
+        return _reason(error)
+    phaselog.worked()
+    return ""
+
+
+def write_text(path: str, text: str, newline: str | None = None,
+               errors: str = "strict") -> None:
     """Write ``text`` to ``path`` as UTF-8, whole or not at all: a write that
     stops half way leaves the file that was there. Its folder is made where it
-    is missing, a link is followed, and a failure raises ``OSError``."""
+    is missing, a link is followed, and a failure raises ``OSError``.
+    ``newline`` and ``errors`` are :func:`open`'s."""
     path = os.path.realpath(path)
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     staged = "%s.%d-%d.partial" % (os.path.join(
-        folder, "." + os.path.basename(path)), os.getpid(),
+        folder, "." + os.path.basename(path)[:40]), os.getpid(),
         threading.get_ident())
     try:
-        with open(staged, "w", encoding="utf-8") as handle:
+        with open(staged, "w", encoding="utf-8", newline=newline,
+                  errors=errors) as handle:
             handle.write(text)
         if os.path.exists(path):
             shutil.copymode(path, staged)
@@ -584,6 +623,22 @@ def release_abort_flag() -> None:
 # Kept by the run (`medialib/lib/runcontext.py`), which every worker is handed.
 abort_requested = runcontext.abort_requested
 request_abort = runcontext.request_abort
+
+
+def refuse(message: str, kind: str = "error", files=()) -> int:
+    """An ``Error:`` the run ends on, on stderr and in its error log, and the
+    status to exit with. ``message`` may run over several lines; its first
+    is what the log is given."""
+    sys.stderr.write("\nError: %s\n" % message)
+    errorlog.record(kind, message.partition("\n")[0], files=files,
+                    stack=False)
+    return 1
+
+
+def no_scratch() -> int:
+    """:func:`refuse`, for a run with nowhere to put its scratch."""
+    return refuse("no scratch directory could be made for this run.\n"
+                  "Nothing was changed.")
 
 
 def fail_no_relevant_input(path: str, what: str,

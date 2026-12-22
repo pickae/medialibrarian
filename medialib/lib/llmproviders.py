@@ -283,8 +283,11 @@ def _ask_anthropic(
                     fallbacks="default", **request) as stream:
                 message = stream.get_final_message()
         except anthropic.APIStatusError as error:
-            raise LlmError("the Claude API answered HTTP %d: %s"
-                           % (error.status_code, error.message)) from error
+            refused = (400 <= error.status_code < 500
+                       and error.status_code not in (408, 429))
+            raise (_PermanentLlmError if refused else LlmError)(
+                "the Claude API answered HTTP %d: %s"
+                % (error.status_code, error.message)) from error
         except anthropic.APIConnectionError as error:
             raise LlmError("the Claude API could not be reached: %s" % error) from error
         usage = getattr(message, "usage", None)

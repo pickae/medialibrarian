@@ -94,6 +94,9 @@ class TestTheListsThemselves:
         for name, members in enums.LISTS.items():
             assert len(set(members)) == len(members), f"{name} has a duplicate"
 
+    def test_a_list_of_two_joined_lists_names_what_they_share_once(self):
+        assert enums.extension_list(["flac", "wav", "flac"]) == ".flac / .wav"
+
     def test_every_seek_cheap_extension_is_an_audio_one(self):
         # A name only here would be a typo that quietly sends that format
         # through the seek copy after all.

@@ -64,7 +64,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from medialib import commands
-from medialib.lib import errorlog, runlog, webqueue
+from medialib.lib import errorlog, runlog, safety, webqueue
 
 __all__ = ["HARNESS_VARIABLE", "MODEL_VARIABLE", "Harness", "HarnessError",
            "HarnessUnavailable", "Answer", "parse", "installed", "model_at",
@@ -392,10 +392,8 @@ class _Session:
         closed = frozenset(webqueue.resting())
         if closed == self.closed:
             return
-        part = self.path + ".part"
-        with open(part, "w", encoding="utf-8") as handle:
-            json.dump(_opencode_config(*self.given, closed), handle)
-        os.replace(part, self.path)
+        safety.write_text(self.path, json.dumps(
+            _opencode_config(*self.given, closed)))
         self.closed = closed
 
     def hear(self, line: bytes) -> None:

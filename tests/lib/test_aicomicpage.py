@@ -145,6 +145,12 @@ class TestParseVerdict:
         assert blank is False
 
 
+def _is_blank(path, *, page_name="", **kwargs):
+    """One page on its own through the check."""
+    return aicomicpage.are_blank(
+        [path], page_names=[page_name] if page_name else None, **kwargs)[0]
+
+
 class TestIsBlank:
     def test_confident_blank_returns_true_and_cleans_up_and_meters(self, tmp_path):
         page = tmp_path / "03.avif"
@@ -153,7 +159,7 @@ class TestIsBlank:
         model = _VisionModel(
             '{"verdict": "blank", "confidence": "high", "why": "solid white"}')
 
-        result = aicomicpage.is_blank(
+        result = _is_blank(
             str(page), book_name="Book.cbz", page_name="03.avif",
             models=[model], meter_file=str(meter), prepare=_copy_to_dest)
 
@@ -171,7 +177,7 @@ class TestIsBlank:
         model = _VisionModel(
             '{"verdict": "content", "confidence": "high", "why": "chapter title"}')
 
-        result = aicomicpage.is_blank(
+        result = _is_blank(
             str(page), book_name="Book.cbz", page_name="01.avif",
             models=[model], prepare=_copy_to_dest)
 
@@ -187,7 +193,7 @@ class TestIsBlank:
         page.write_bytes(_AVIF)
         model = _VisionModel(reply)
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[model], prepare=_copy_to_dest) is False
 
     def test_llm_error_keeps_page(self, tmp_path):
@@ -196,7 +202,7 @@ class TestIsBlank:
         model = _VisionModel(llmclient.LlmError("server timed out"))
         meter = tmp_path / "meter"
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[model], meter_file=str(meter),
             prepare=_copy_to_dest) is False
         assert modelmeter.gathered(str(meter))[1].requests == 0
@@ -206,7 +212,7 @@ class TestIsBlank:
         page.write_bytes(_AVIF)
         model = _VisionModel("unused", serve_error=llmclient.LlmError("unreachable"))
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[model], prepare=_copy_to_dest) is False
 
     def test_falls_back_to_next_vision_model_after_llm_error(self, tmp_path):
@@ -217,7 +223,7 @@ class TestIsBlank:
             '{"verdict": "blank", "confidence": "high", "why": "blank"}',
             name="second")
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[broken, working], prepare=_copy_to_dest) is True
         assert len(working.shown) == 1
 
@@ -229,7 +235,7 @@ class TestIsBlank:
         model = _VisionModel(
             '{"verdict": "content", "confidence": "high", "why": "text"}')
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[model], prepare=_copy_to_dest) is None
         assert model.shown == []
 
@@ -242,7 +248,7 @@ class TestIsBlank:
         page = tmp_path / "06.avif"
         page.write_bytes(_AVIF)
 
-        assert aicomicpage.is_blank(str(page), prepare=_copy_to_dest) is None
+        assert _is_blank(str(page), prepare=_copy_to_dest) is None
         out = capsys.readouterr()
         assert out.out == "" and out.err == ""
 
@@ -252,7 +258,7 @@ class TestIsBlank:
         model = _VisionModel('{"verdict": "content"}', sees=False)
         prepared = []
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[model],
             prepare=lambda p, d: prepared.append(p) or d) is None
         assert model.shown == []
@@ -264,7 +270,7 @@ class TestIsBlank:
         model = _VisionModel(
             '{"verdict": "blank", "confidence": "high", "why": "blank"}')
 
-        assert aicomicpage.is_blank(
+        assert _is_blank(
             str(page), models=[model], prepare=lambda p, d: "") is False
         assert model.shown == []
 
