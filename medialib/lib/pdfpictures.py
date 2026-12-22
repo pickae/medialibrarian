@@ -19,9 +19,8 @@ A picture is replaced only where that saves space, and only where the new one
 was checked: the same pixels for ``lossless``, near ones for ``jpeg2000``. What a tool that is not
 installed would have done is left out.
 
-With a ``max_height``, a picture finer than a page of that many pixels in
-height would be is scaled down to it first, and is then replaced whatever its
-size. None is ever scaled up.
+With a ``limit``, a picture finer than that allows on its page is scaled down
+to it first, and is then replaced whatever its size. None is ever scaled up.
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ from medialib.lib import (
     imagemagick,
     llmclient,
     pdfobjects,
-    pdfprobe,
+    resolutionlimit,
     runcontext,
     runlog,
     toolcapture,
@@ -122,13 +121,13 @@ class _Coded(NamedTuple):
 
 def shrink(src: str, dest: str, way: str = "lossless",
            log: Callable[[str], None] = runlog.log, *,
-           max_height: int = 0) -> bool:
+           limit: resolutionlimit.Limit = resolutionlimit.NONE) -> bool:
     """Write ``src`` to ``dest`` with its pictures in less space, and none
-    finer than ``max_height`` allows. False, and nothing at ``dest``, where
+    finer than ``limit`` allows. False, and nothing at ``dest``, where
     there is nothing to be gained or it fails."""
     try:
         document = pdfobjects.Document(src)
-        shrink_pictures(document, way, os.path.dirname(dest) or ".", max_height)
+        shrink_pictures(document, way, os.path.dirname(dest) or ".", limit)
         if not document.changed:
             return False
         document.write(dest)
@@ -139,12 +138,13 @@ def shrink(src: str, dest: str, way: str = "lossless",
 
 
 def shrink_pictures(document: pdfobjects.Document, way: str,
-                    folder: str, max_height: int = 0) -> int:
+                    folder: str, limit: resolutionlimit.Limit = resolutionlimit.NONE
+                    ) -> int:
     """Put the pictures of ``document`` in less space, with scratch files in
-    ``folder``: how many bytes that saves. With a ``max_height``, those finer
-    than a page of that many pixels in height are scaled down to it."""
+    ``folder``: how many bytes that saves. With a ``limit``, those finer
+    than it allows are scaled down to it."""
     way = way if way in WAYS else "keep"
-    if way == "keep" and not max_height:
+    if way == "keep" and not limit:
         return 0
     pictures = [picture for ref, entries in document.streams()
                 if entries.get("/Subtype") == "/Image"
@@ -154,7 +154,7 @@ def shrink_pictures(document: pdfobjects.Document, way: str,
     pictures = [picture for picture in pictures if picture.ref in where]
     sizes = {picture.ref: size for picture in pictures
              if (size := _limited(document, picture, drawn.get(picture.ref, []),
-                                  max_height))} if max_height else {}
+                                  limit))} if limit else {}
     if way == "keep":
         pictures = [picture for picture in pictures if picture.ref in sizes]
 
@@ -193,9 +193,10 @@ def shrink_pictures(document: pdfobjects.Document, way: str,
 
 
 def _limited(document: pdfobjects.Document, picture: _Picture,
-             uses: list[_Drawn], max_height: int) -> tuple[int, int] | None:
-    """The width and height that bring the picture down to the resolution of a
-    page ``max_height`` pixels high, None where it is no finer. Drawn more than
+             uses: list[_Drawn], limit: resolutionlimit.Limit
+             ) -> tuple[int, int] | None:
+    """The width and height that bring the picture down to the resolution that
+    ``limit`` allows on its page, None where it is no finer. Drawn more than
     once, it keeps what its largest use needs."""
     mask = document.resolved(picture.entries.get("/SMask"))
     if isinstance(mask, dict) and "/Matte" in mask:
@@ -215,7 +216,6 @@ def _limited(document: pdfobjects.Document, picture: _Picture,
         wide, high = right - left, top - bottom
         if page.turned % 180:
             wide, high = high, wide
-        cap = pdfprobe.dpi_at_height(max_height, high)
         for at, (side, dpi) in enumerate(zip(sides, use[1:], strict=True)):
             if dpi <= 0:
                 return None
@@ -223,7 +223,7 @@ def _limited(document: pdfobjects.Document, picture: _Picture,
             # exactly; any other gets the benefit of the doubt.
             dpi = next((exact for exact in (side * 72 / high, side * 72 / wide)
                         if abs(exact - dpi) < 1), dpi - 0.5)
-            shares[at] = max(shares[at], min(1.0, cap / dpi))
+            shares[at] = max(shares[at], limit.share(dpi, wide, high))
     size = tuple(max(1, round(side * share))
                  for side, share in zip(sides, shares, strict=True))
     return (size[0], size[1]) if size != sides else None

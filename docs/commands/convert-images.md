@@ -36,6 +36,29 @@ With no options, a run:
 derived from it, so a lower `-s` is a slower encode whichever format is being
 written.
 
+## Limiting the size (`-m`)
+
+`-m` names the largest an image is kept. One over it is scaled down, and none is
+scaled up:
+
+| `-m` | Limits |
+| --- | --- |
+| `2960h`, or `2960` | the height, in pixels |
+| `2000w` | the width, in pixels |
+| `300dpi` | the resolution; up to 2 % over it is let be |
+| `none` | nothing |
+
+`convert-comics` and `ocr-document` take the same. Without `-m` the command's
+setting applies, which takes any of these too: `imageMaxResolution` (unset, so no
+limit), `comicMaxResolution` (`2960h`) or `documentMaxResolution` (`300dpi`). To
+lift a shipped limit for good, set it to `none` in the
+[settings file](../settings.md).
+
+A resolution goes by the one the image file names. Where it names none, or a
+screen's (72 or 96 dpi), or one that no sheet of paper would have, the longer
+side of the image is taken for that of an A4 sheet: `300dpi` then keeps 3507
+pixels of it. A page trimmed by `-c` comes to the same resolution as a whole one.
+
 ## On the GPU
 
 **With [av1gpu](https://github.com/maddog107/av1gpu) installed, a plain AVIF

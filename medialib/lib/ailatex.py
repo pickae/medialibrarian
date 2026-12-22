@@ -51,6 +51,7 @@ from medialib.lib import (
     ocrengines,
     pdfocr,
     pdfprobe,
+    resolutionlimit,
     runcontext,
     runlog,
     toolcapture,
@@ -226,15 +227,16 @@ def missing_tools() -> list[str]:
 
 
 def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
-             title: str = "", max_height: int = 0,
+             title: str = "",
+             limit: resolutionlimit.Limit = resolutionlimit.NONE,
              log: Callable[[str], None] = runlog.log,
              tally: modelmeter.Tally | None = None, environ=None
              ) -> Outcome | None:
     """Recreate the PDF ``src`` as a LaTeX project in ``folder``, which is
     made; None - and no folder - where no model could read it. ``languages``
     are tesseract's names for the languages the text may be in; ``title`` the
-    document's, where the pages name none. With a ``max_height`` the figures
-    are cut out no finer than from pages of so many pixels in height."""
+    document's, where the pages name none. The figures are cut out no
+    finer than ``limit`` allows."""
     environ = os.environ if environ is None else environ
     name = os.path.basename(src)
     tex, why = latexbuild.engine(tikz, environ)
@@ -252,7 +254,7 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
                         dir=os.path.dirname(folder) or ".") as scratch:
                     work = _Work(src, folder, scratch, served, tex, log,
                                  languages or pdfocr.languages_told(environ),
-                                 title, tally, max_height)
+                                 title, tally, limit)
                     return work.done(tikz, environ)
         except llmclient.RunInterruptedError:
             raise
@@ -268,9 +270,10 @@ class _Work:
 
     def __init__(self, src: str, folder: str, scratch: str, llm: llmclient.Llm,
                  tex: latexbuild.Engine, log: Callable[[str], None], languages: str, title: str,
-                 tally: modelmeter.Tally | None, max_height: int = 0) -> None:
+                 tally: modelmeter.Tally | None,
+                 limit: resolutionlimit.Limit = resolutionlimit.NONE) -> None:
         self.src = src
-        self.max_height = max_height
+        self.limit = limit
         self.folder = folder
         self.scratch = scratch
         self.llm = llm
@@ -522,10 +525,12 @@ class _Work:
 
     def _cut_dpi(self, page: _Page) -> float:
         """The resolution the page's figures are cut out at."""
-        high = self.sizes[page.number][0 if page.turned % 180 else 1]
-        if not self.max_height or high <= 0:
+        wide, high = self.sizes[page.number]
+        if page.turned % 180:
+            wide, high = high, wide
+        if not self.limit or min(wide, high) <= 0:
             return _CUT_DPI
-        return min(_CUT_DPI, pdfprobe.dpi_at_height(self.max_height, high))
+        return min(_CUT_DPI, self.limit.dpi_on(wide, high))
 
     def _greys(self, page: _Page, stem: str) -> pdfocr.Greys:
         _told(["pdftoppm", "-r", str(_MEASURE_DPI), "-cropbox", "-gray",

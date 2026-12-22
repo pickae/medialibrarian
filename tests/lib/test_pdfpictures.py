@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from medialib.lib import pdfobjects, pdfpictures
+from medialib.lib import pdfobjects, pdfpictures, resolutionlimit
 from tests import pdfs
 
 _needs = pytest.mark.skipif(
@@ -168,7 +168,7 @@ class TestMaxHeight:
     @pytest.mark.parametrize("way", ["keep", "lossless", "jpeg2000", "layers"])
     def test_a_page_is_scaled_down_to_the_limit(self, tmp_path, grey, way):
         dest = str(tmp_path / "out.pdf")
-        assert pdfpictures.shrink(grey, dest, way, max_height=1400)
+        assert pdfpictures.shrink(grey, dest, way, limit=resolutionlimit.Limit(1400))
         assert max(high for _wide, high, _kind in _pictures(dest)) == 1400
         shown = [subprocess.run(
             ["pdftoppm", "-r", "36", "-gray", path], check=True,
@@ -177,16 +177,34 @@ class TestMaxHeight:
         assert sum(abs(one - other) for one, other in
                    zip(*shown, strict=True)) < 8 * len(shown[0])
 
-    @pytest.mark.parametrize("limit", [1601, 5000])
+    def test_a_width_is_a_limit_too(self, tmp_path, grey):
+        dest = str(tmp_path / "out.pdf")
+        assert pdfpictures.shrink(grey, dest, "keep",
+                                  limit=resolutionlimit.Limit(width=401))
+        wide, high, _kind = _pictures(dest)[0]
+        assert wide == 401 and abs(high - 1601 / 3) < 1
+
+    def test_a_resolution_is_a_limit_too(self, tmp_path, grey):
+        dest = str(tmp_path / "out.pdf")
+        assert pdfpictures.shrink(grey, dest, "keep",
+                                  limit=resolutionlimit.Limit(dpi=75))
+        wide, high, _kind = _pictures(dest)[0]
+        assert abs(wide - 601.5) <= 0.5 and abs(high - 800.5) <= 0.5
+
+    @pytest.mark.parametrize("limit", [
+        resolutionlimit.Limit(1601), resolutionlimit.Limit(5000),
+        resolutionlimit.Limit(dpi=149),
+        resolutionlimit.Limit(width=1203), resolutionlimit.Limit(dpi=600)])
     def test_nothing_is_scaled_up(self, tmp_path, grey, limit):
         dest = tmp_path / "out.pdf"
-        assert not pdfpictures.shrink(grey, str(dest), "keep", max_height=limit)
+        assert not pdfpictures.shrink(grey, str(dest), "keep", limit=limit)
         assert not dest.exists()
 
     def test_a_turned_page_is_as_high_as_it_is_shown(self, tmp_path, grey):
         document = pdfobjects.Document(grey)
         document.turn(1, 90)
-        pdfpictures.shrink_pictures(document, "keep", str(tmp_path), 602)
+        pdfpictures.shrink_pictures(document, "keep", str(tmp_path),
+                                    resolutionlimit.Limit(602))
         dest = str(tmp_path / "out.pdf")
         document.write(dest)
         wide, high, _kind = _pictures(dest)[0]
@@ -205,7 +223,7 @@ class TestMaxHeight:
         src, dest = str(tmp_path / "in.pdf"), str(tmp_path / "out.pdf")
         bits = b"\xff" * 151 * 400 + b"\0" * 151 * 1000
         pdfs.scanned(src, bits, 1203, 1400, 150, bits=1, kind=kind)
-        assert pdfpictures.shrink(src, dest, "keep", max_height=700)
+        assert pdfpictures.shrink(src, dest, "keep", limit=resolutionlimit.Limit(700))
         wide, high, _coding = _pictures(dest)[0]
         assert (wide, high) == (602, 700)
         shown = [subprocess.run(
@@ -224,7 +242,7 @@ class TestMaxHeight:
         src, dest = str(tmp_path / "in.pdf"), str(tmp_path / "out.pdf")
         pdfs.scanned(src, photo.read_bytes(), 900, 1200, 150, packed=False,
                      kind=b"/ColorSpace /DeviceRGB /Filter /DCTDecode")
-        assert pdfpictures.shrink(src, dest, "keep", max_height=800)
+        assert pdfpictures.shrink(src, dest, "keep", limit=resolutionlimit.Limit(800))
         assert _pictures(dest) == [(600, 800, "jpeg")]
         assert os.path.getsize(dest) < os.path.getsize(src)
 

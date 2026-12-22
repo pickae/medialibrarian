@@ -22,7 +22,7 @@ import textwrap
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from medialib.lib import errorlog, runcontext, runlog, settings
+from medialib.lib import errorlog, resolutionlimit, runcontext, runlog, settings
 
 # The C-locale [[:space:]] set. Python's str.strip() with no argument strips a
 # great deal more than this, and a spec field is allowed to hold any of it.
@@ -265,6 +265,10 @@ def validate(letter: str, value: str, tables: Tables) -> None:
         if _POS_INT.fullmatch(value):
             return
         wanted = "a whole number of 1 or more"
+    elif kind == "resolution":
+        if resolutionlimit.PATTERN.fullmatch(value):
+            return
+        wanted = resolutionlimit.WANTED
     elif kind == "posNum":
         if _POS_NUM.fullmatch(value) and float(value) > 0:
             return

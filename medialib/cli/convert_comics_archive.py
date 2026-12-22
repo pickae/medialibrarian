@@ -285,7 +285,7 @@ def discover_comic_inputs(
     )
 
 
-def extract(archive: str, destination: str, max_res: int, source: str = "",
+def extract(archive: str, destination: str, max_res: int | str, source: str = "",
             *, threads: int, record: str = ""):
     """One book's pages into <destination>, whatever container they arrived in.
 

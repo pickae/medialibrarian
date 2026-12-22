@@ -32,6 +32,12 @@ voiceSilenceMinDur=0.3
 voiceSampleRate=24000
 voiceSampleCodec=pcm_s16le
 
+# --- the largest an image is kept, unless -m says otherwise
+# 2960 is the long edge of a high-resolution tablet: a page shown whole on one
+# has no use for more.
+comicMaxResolution=2960h
+documentMaxResolution=300dpi
+
 # --- comic PDFs
 comicPdfMinCoverage=80
 comicPdfMinPixels=400

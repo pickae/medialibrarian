@@ -6,7 +6,7 @@ packed losslessly. A TIFF of several pages gives as many, and a page its camera
 or scanner marked as lying on its side is stood up.
 
 A page is as large as its resolution says. Where the image names none, or one
-no sheet of paper has (the 72 dpi many programs write for want of a better),
+no sheet of paper has (the 72 or 96 dpi many programs write for want of a better),
 its longer side is taken for an A4 sheet's.
 """
 
@@ -26,6 +26,7 @@ from medialib.lib import (
     llmclient,
     pdfobjects,
     pdfpictures,
+    resolutionlimit,
     runcontext,
     runlog,
     toolcapture,
@@ -33,12 +34,6 @@ from medialib.lib import (
 
 __all__ = ["ImageError", "write"]
 
-# The longer side of a sheet, in inches: what is believed, and what is taken
-# where the image says nothing that is.
-_SHEETS = (3.0, 50.0)
-_A4 = 11.69
-
-_PER_INCH = {"PixelsPerInch": 1.0, "PixelsPerCentimeter": 2.54}
 _UPRIGHT = ("Undefined", "TopLeft", "")
 _PNM = re.compile(rb"P([456])\s+(\d+)\s+(\d+)\s+(?:255\s)?")
 
@@ -127,15 +122,7 @@ def _sheets(path: str, folder: str) -> list[_Sheet]:
 
 def _dpi(frame: list[str]) -> float:
     """The resolution an image's page is believed to have."""
-    longer = max(int(frame[1]), int(frame[2]))
-    try:
-        dpi = max(float(re.sub(r"[^\d.]", "", side) or 0) for side in frame[3:5])
-    except ValueError:
-        dpi = 0.0
-    dpi *= _PER_INCH.get(frame[5], 0.0)
-    if dpi == 72 or not dpi or not _SHEETS[0] <= longer / dpi <= _SHEETS[1]:
-        return longer / _A4
-    return dpi
+    return resolutionlimit.believed_dpi(int(frame[1]), int(frame[2]), *frame[3:6])
 
 
 def _unpacked(path: str, dpi: float) -> _Sheet:

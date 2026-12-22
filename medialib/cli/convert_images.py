@@ -49,6 +49,7 @@ from medialib.lib import (
     imagegray,
     imagemagick,
     ramscratch,
+    resolutionlimit,
     runcontext,
     runlog,
     safety,
@@ -132,8 +133,12 @@ j | <jobs> | Caps the number of encoders.
                     the largest image in the input, whichever is fewer.
 Q | <quality> | Encoder quality; higher is better and larger. Default 60.
 s | <speed> | av1 speed preset {speeds}, lower is slower, default {speed}
-m | <maxRes> | Scale an image taller than <maxRes> pixels down to that
-                    height. Default: no limit.
+m | <maxRes> | The largest an image is kept; larger ones are scaled down,
+                    none is scaled up: a height in pixels (2960h or 2960) or
+                    width (2000w), a resolution (300dpi), or none for no
+                    limit. An image that names no resolution counts as an A4
+                    sheet. Default: the imageMaxResolution setting, and no
+                    limit without it.
 f | <fuzz> | With -c: how many percent a colour may differ from the margin
                     and still be trimmed. Default 10.
 k |  | Measure what the GPU encoder has to be asked for to
@@ -157,10 +162,13 @@ e | enum:{formats} | output encoding
 s | int:0:{top} | speed preset
 u | enum:{chromas} | chroma
 g | enum:{grayscales} | grayscale mode
-m | posInt | maximum resolution
+m | resolution | maximum resolution
 """.format(formats="\\|".join(enums.IMAGE_CODECS), top=MAX_SPEED,
            chromas="\\|".join(CHROMAS),
            grayscales="\\|".join(GRAYSCALE_MODES))
+
+# The setting -m overrides.
+MAX_RESOLUTION_VARIABLE = "imageMaxResolution"
 
 OPT_VARS = ("c:crop a:alwaysConvert r:reverse e:outputFormat u:chroma "
             "g:grayscale j:jobs Q:quality s:speedPreset m:maxRes f:fuzz "
@@ -624,11 +632,13 @@ def cpu_trim(entry: dict):
     return argv, verdict, note
 
 
-def encode_arguments(options, source, out, extra=(), grayscale: bool = False):
+def encode_arguments(options, source, out, extra=(), grayscale: bool = False,
+                     resize=None):
     """The conversion, in whichever format <options> asks for.
 
     <extra> goes between the source and the resize, which is where an
-    operation on the loaded image has to sit.
+    operation on the loaded image has to sit. <resize> is what scales the
+    image, where that is not the run's own cap.
 
     -depth is the one setting that must come AFTER the source. Placed before
     it, it is a read setting: it tells the decoder how to read the source
@@ -651,7 +661,8 @@ def encode_arguments(options, source, out, extra=(), grayscale: bool = False):
                                   options["effortLevel"]),
             *chroma,
             imagecodecs.coder_prefixed(source), *extra,
-            "-resize", options["maxResCommand"],
+            *(["-resize", options["maxResCommand"]] if resize is None
+              else resize),
             *color,
             "-depth", str(chosen.depth), out]
 
@@ -671,6 +682,7 @@ class Run:
         self._pixels_by_name = {}
         self._grayscale_by_name: dict[str, bool] = {}
         self._identified: dict[str, dict] = {}
+        self._shares: dict[str, float] = {}
         # When the CPU's pool began, which is when the GPU's chunks ended.
         self.cpu_started = 0.0
 
@@ -823,7 +835,35 @@ class Run:
     def _encode_arguments(self, source, out, extra=(),
                           grayscale: bool = False):
         return encode_arguments(self.options, source, out, extra,
-                                grayscale=grayscale)
+                                grayscale=grayscale,
+                                resize=self._resize(source))
+
+    def _share(self, source: str) -> float:
+        """How much of its size this image keeps under an -m in dpi: 1 where
+        it is no finer than that, or its header cannot be read."""
+        source = imagecodecs.coder_prefixed(source)
+        if source not in self._shares:
+            told = self._identify(["-ping", "-format", "%w|%h|%x|%y|%U\n",
+                                   source]).split("\n")[0].split("|")
+            share = 1.0
+            if len(told) == 5 and told[0].isdigit() and told[1].isdigit():
+                share = resolutionlimit.Limit(dpi=self.options["maxDpi"]).share(
+                    resolutionlimit.believed_dpi(int(told[0]), int(told[1]),
+                                                 *told[2:]), 0, 0)
+            self._shares[source] = share
+        return self._shares[source]
+
+    def _resize(self, source: str) -> list[str]:
+        """What scales this image down to -m. A share rather than a size, so
+        that a trimmed page comes to the same resolution as a whole one; and
+        what is written names the resolution it now has."""
+        if not self.options.get("maxDpi"):
+            return ["-resize", self.options["maxResCommand"]]
+        share = self._share(source)
+        if share >= 1:
+            return []
+        return ["-resize", "%.4f%%" % (100 * share), "-units", "PixelsPerInch",
+                "-density", str(self.options["maxDpi"])]
 
     def crop_convert(self, relative: str) -> None:
         """The -c path: trim, then decide from HOW MUCH came off what the trim
@@ -1171,9 +1211,16 @@ class Run:
             width, height = crop[0], crop[1]
             geometry = "%dx%d+%d+%d" % tuple(crop)
         max_height = self.options["maxHeight"]
+        if self.options.get("maxDpi"):
+            share = self._share(relative)
+            max_height = max(1, round(height * share)) if share < 1 else 0
         fit = (av1gpu.max_size(max_height, orientation)
                if max_height and height > max_height else "")
         width, height = av1gpu.fitted_size(width, height, max_height)
+        max_width = self.options.get("maxWidth", 0)
+        if max_width and width > max_width:
+            fit = av1gpu.max_size(max_width, orientation, across=True)
+            height, width = av1gpu.fitted_size(height, width, max_width)
         if width * height > av1gpu.MAX_PIXELS:
             return (None, "", "", source_width, source_height,
                     "it is %.1f MP after the -m shrink, over the card's "
@@ -1226,12 +1273,11 @@ class Run:
                         stream=sys.stderr)
             return
         quality = self.options["quality"] + JPEG_QUALITY_BONUS
-        geometry = self.options["maxResCommand"]
         trim = (["-fuzz", self.options["fuzzCommand"], "-trim"]
                 if self.options["crop"] else [])
         self._encode([imagecodecs.coder_prefixed(relative), *trim,
                       "-quality", str(quality),
-                      "-resize", geometry, out], relative, out, label="REV",
+                      *self._resize(relative), out], relative, out, label="REV",
                      pixels=self._pixels(relative))
 
 
@@ -1437,7 +1483,7 @@ def main(argv: list, program: str = "convert-images") -> int:
     if reverse:
         grayscale = "off"
     speed = int(result.values["speedPreset"] or DEFAULT_SPEED)
-    max_res = result.values["maxRes"] or str(UNBOUNDED_EDGE)
+    limit = resolutionlimit.asked(result.values["maxRes"], MAX_RESOLUTION_VARIABLE)
     quality = int(result.values["quality"] or 60)
     # -r never asks: converting back to JPEG is about what can open the file, not
     # about what it would cost to store, so the check would only refuse a
@@ -1445,7 +1491,7 @@ def main(argv: list, program: str = "convert-images") -> int:
     skip_starved = not always and not reverse
     options, encoder = _settle_options(result.values, crop, skip_starved,
                                        image_format, chroma, quality, speed,
-                                       max_res, reverse, grayscale)
+                                       limit, reverse, grayscale)
     if result.values["jobs"]:
         jobs = int(result.values["jobs"])
         runlog.detail("%d encoder(s) at once - what -j asked for" % jobs)
@@ -1577,7 +1623,7 @@ def _gray_pages(path: str) -> dict:
 
 def _settle_options(values: dict, crop: bool, skip_starved: bool,
                     image_format: str, chroma: str, quality: int, speed: int,
-                    max_res: str, reverse: bool,
+                    limit: resolutionlimit.Limit, reverse: bool,
                     grayscale: str = DEFAULT_GRAYSCALE) -> tuple:
     """The options every conversion of the run reads, and the av1gpu binary
     this run encodes on itself ("" for none)."""
@@ -1592,18 +1638,25 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
         # run, and the workers that read it are separate processes.
         "effortLevel": FORMATS[image_format].level(speed),
         "fuzzCommand": "%s%%" % (values["fuzz"] or "10"),
-        "maxResCommand": "%dx%s>" % (UNBOUNDED_EDGE, max_res),
-        "maxHeight": int(max_res) if max_res.isdigit() else 0,
+        "maxResCommand": ("%dx>" % limit.width if limit.width else
+                          "%dx%d>" % (UNBOUNDED_EDGE,
+                                      limit.height or UNBOUNDED_EDGE)),
+        "maxHeight": 0 if limit.width or limit.dpi
+                     else limit.height or UNBOUNDED_EDGE,
+        "maxWidth": limit.width,
+        "maxDpi": limit.dpi,
     }
     # This run only asks the GPU where the card can do the whole of what is
-    # wanted: not for -c, whose trim decides per image what to encode, and not
-    # for an -m it could not read as a height. Under a lane the run that set it
-    # asks instead, -c included: the trim is measured here and done by the card.
+    # wanted: not for -c, whose trim decides per image what to encode. Under a
+    # lane the run that set it asks instead, -c included: the trim is measured
+    # here and done by the card - but not with an -m in dpi, as the card, which
+    # is told a height, trims a page to one not known here.
     options["cropBoxes"] = _crop_boxes(os.environ.get(CROP_BOXES_VARIABLE, ""))
     options["grayPages"] = _gray_pages(os.environ.get(GRAY_PAGES_VARIABLE, ""))
     encoder = ""
     lane = os.environ.get(LANE_VARIABLE, "")
-    if image_format == CHROMA_FORMAT and not reverse and options["maxHeight"]:
+    if image_format == CHROMA_FORMAT and not reverse \
+            and not (lane and limit.dpi):
         if lane:
             options["gpuLane"] = lane
             options["laneGray"] = bool(os.environ.get(LANE_GRAY_VARIABLE))

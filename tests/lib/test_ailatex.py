@@ -16,6 +16,7 @@ from medialib.lib import (
     llmclient,
     llmroster,
     pdfocr,
+    resolutionlimit,
 )
 from medialib.lib.pdftextlayer import Box, Word
 from tests import pdfs
@@ -216,16 +217,19 @@ class TestWhole:
                             lambda items, work, _jobs: list(map(work, items)))
         wide = []
         # A letter page is 3300 pixels high at the 300 dpi figures are cut at.
-        for limit in (0, 5000, 1650):
+        for at, limit in enumerate((
+                resolutionlimit.NONE, resolutionlimit.Limit(1650),
+                resolutionlimit.Limit(dpi=150))):
             pages = iter((1, 2))
             self._reader(monkeypatch, lambda _prompt, pages=pages: self._SAID[
                 next(pages)])
-            folder = tmp_path / ("out%d" % limit)
+            folder = tmp_path / ("out%d" % at)
             assert ailatex.recreate(scan, str(folder), languages="eng",
-                                    max_height=limit)
+                                    limit=limit)
             png = (folder / "figures" / "fig-1.png").read_bytes()
             wide.append(int.from_bytes(png[16:20], "big"))
-        assert wide[0] == wide[1] and abs(wide[2] * 2 - wide[0]) <= 2
+        assert wide[1] == wide[2]
+        assert abs(wide[2] * 2 - wide[0]) <= 2
 
     def test_a_page_the_model_fails_on_has_tesseract_s_text(
             self, tmp_path, monkeypatch, scan):

@@ -68,6 +68,7 @@ from medialib.lib import (
     pdfprobe,
     pdfstructure,
     pdftextlayer,
+    resolutionlimit,
     runcontext,
     runlog,
     settings,
@@ -237,7 +238,8 @@ def missing_tools() -> list[str]:
 
 
 def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
-                   pictures: str = "", max_height: int = 0,
+                   pictures: str = "",
+                   limit: resolutionlimit.Limit = resolutionlimit.NONE,
                    extras: Collection[str] | None = None,
                    log: Callable[[str], None] = runlog.log,
                    environ=None) -> str:
@@ -253,8 +255,8 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
     ``extras`` are what is added beside the text, of :data:`EXTRAS`; without
     it the ``pdfOcrExtras`` setting's, or all. ``pictures`` is how the scans
     are stored, one of :data:`medialib.lib.pdfpictures.WAYS`; without it the
-    ``pdfOcrPictures`` setting's. With a ``max_height`` they are scaled down
-    to pages of at most so many pixels in height, once they are read.
+    ``pdfOcrPictures`` setting's. Those finer than ``limit`` allows are
+    scaled down to it, once they are read.
 
     ``dest``'s folder holds the pages' pictures while they are read. A vision
     model is asked only under -A."""
@@ -281,7 +283,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
             if not pages:
                 return ""
             _write(scan, dest, pages, title, extras,
-                   pictures or settings.value(PICTURES_VARIABLE), max_height)
+                   pictures or settings.value(PICTURES_VARIABLE), limit)
         except (gpu.TurnAborted, llmclient.RunInterruptedError):
             return ""
         except pdfobjects.PdfError as error:
@@ -294,7 +296,8 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
 
 
 def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
-           extras: Collection[str], pictures: str, max_height: int) -> None:
+           extras: Collection[str], pictures: str,
+           limit: resolutionlimit.Limit) -> None:
     """Write the PDF with what was read from it and made of that."""
     document = pdfobjects.Document(scan.src)
     for number, degrees in scan.turned.items():
@@ -327,7 +330,7 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                                      len(found.pictures)))
     pdftextlayer.lay(document, pages, tagged)
     saved = pdfpictures.shrink_pictures(document, pictures, scan.folder,
-                                        max_height)
+                                        limit)
     if saved > 0:
         runlog.detail("  the scans take %.1f MB less" % (saved / 1e6))
     pdfarchive.describe(document)

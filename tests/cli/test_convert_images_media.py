@@ -439,3 +439,66 @@ class TestTheTrimLeavesSpecksOut:
                           "rectangle 495,1420 504,1439")
         box, _corners = ci.box_and_corners(page, "10%", 1000, 1500)
         assert box is not None and box[3] + box[1] == 1440
+
+
+class TestTheLimitInDpi:
+    """-m 300dpi: a share of each image's own size, from its own resolution."""
+
+    @staticmethod
+    def _image(path, dpi, size="600x800"):
+        subprocess.run(imagemagick.convert_argv(
+            ["-size", size, "gradient:red-blue", "-units", "PixelsPerInch",
+             "-density", str(dpi), str(path)]), check=True)
+        return str(path)
+
+    @staticmethod
+    def _state(**more):
+        state = _run("avif")
+        state.options.update(maxHeight=0, maxDpi=100, **more)
+        return state
+
+    @pytest.mark.parametrize("dpi,size", [
+        (200, (300, 400)), (100, (600, 800)), (50, (600, 800))])
+    def test_it_scales_down_and_never_up(self, tmp_path, dpi, size):
+        source = self._image(tmp_path / "in.jpg", dpi)
+        out = str(tmp_path / "out.jpg")
+        argv = self._state()._encode_arguments(source, out)
+        subprocess.run(imagemagick.convert_argv(argv), check=True)
+        assert _identify(out, "%w %h") == "%d %d" % size
+        # What is written says so, and is not scaled down a second time.
+        assert _identify(out, "%x") == str(min(dpi, 100))
+
+    def test_a_trimmed_page_comes_to_the_same_resolution(self, tmp_path):
+        source = self._image(tmp_path / "in.jpg", 200)
+        out = str(tmp_path / "out.jpg")
+        subprocess.run(imagemagick.convert_argv(self._state()._encode_arguments(
+            source, out, ["-crop", "500x600+0+0", "+repage"])), check=True)
+        assert _identify(out, "%w %h") == "250 300"
+
+    def test_one_without_a_resolution_counts_as_a4(self, tmp_path):
+        source = self._image(tmp_path / "in.jpg", 72, "1654x2338")
+        assert self._state()._share(source) == pytest.approx(0.5, abs=0.001)
+
+    def test_the_card_is_told_the_height_that_makes(self, tmp_path):
+        source = self._image(tmp_path / "in.jpg", 200)
+        pixels, _crop, fit, *_size, reason = self._state()._gpu_job(source)
+        assert (pixels, fit, reason) == (300 * 400, "x400", "")
+        pixels, _crop, fit, *_size, reason = self._state()._gpu_job(
+            self._image(tmp_path / "small.jpg", 90))
+        assert (pixels, fit, reason) == (600 * 800, "", "")
+
+    @pytest.mark.parametrize("orientation,fit", [
+        ("TopLeft", "300x"), ("RightTop", "x300")])
+    def test_a_width_on_either_road(self, tmp_path, orientation, fit):
+        source = str(tmp_path / "in.jpg")
+        subprocess.run(imagemagick.convert_argv(
+            ["-size", "600x800", "gradient:red-blue", source]), check=True)
+        state = _run("avif")
+        state.options.update(maxHeight=0, maxWidth=300, maxResCommand="300x>")
+        out = str(tmp_path / "out.jpg")
+        subprocess.run(imagemagick.convert_argv(
+            state._encode_arguments(source, out)), check=True)
+        assert _identify(out, "%w %h") == "300 400"
+        pixels, _crop, told, *_size, _reason = state._gpu_job(
+            source, None, "Undefined 8 600 800 %s sRGB" % orientation)
+        assert (pixels, told) == (300 * 400, fit)

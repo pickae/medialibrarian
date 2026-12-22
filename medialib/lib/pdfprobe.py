@@ -14,7 +14,6 @@ from typing import NamedTuple
 
 __all__ = [
     "ImageRow",
-    "dpi_at_height",
     "image_coverage_by_page",
     "parse_page_sizes",
     "parse_pdfimages_list",
@@ -40,11 +39,6 @@ class ImageRow(NamedTuple):
         if self.x_ppi <= 0 or self.y_ppi <= 0:
             return 0.0
         return (self.width / self.x_ppi * 72) * (self.height / self.y_ppi * 72)
-
-
-def dpi_at_height(pixels: float, points: float) -> float:
-    """The resolution at which a page ``points`` high is ``pixels`` high."""
-    return pixels * 72 / points
 
 
 def parse_page_sizes(pdfinfo_out: str) -> dict[int, tuple[float, float]]:

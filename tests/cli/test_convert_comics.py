@@ -475,7 +475,16 @@ class TestTheTrimIsWhatKeepNames:
         argv = TestTheChromaReachesTheConversion._argv(
             tmp_path, monkeypatch, "444", keep_pages=True)
         assert "-c" not in argv
-        assert argv[argv.index("-m") + 1] == 2960, argv
+        assert argv[argv.index("-m") + 1] == "2960h", argv
+
+
+@pytest.mark.parametrize("max_res,book,limit", [
+    (2960, "a.cbz", "2960h"), ("2000w", "a.pdf", "2000w"),
+    ("none", "a.cbz", "none"), ("300dpi", "a.cbz", "3507h"),
+    # It was rendered at that resolution already, however long its pages are.
+    ("300dpi", "a.PDF", str(cc.ANY_HEIGHT))])
+def test_what_a_book_s_pages_are_held_to(max_res, book, limit):
+    assert cc._page_limit(max_res, book) == limit
 
 
 class TestTheClosingReport:
