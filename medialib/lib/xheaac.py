@@ -39,7 +39,7 @@ import subprocess
 import sys
 import tempfile
 
-from medialib.lib import tooldeps
+from medialib.lib import mediaprobe, tooldeps
 
 __all__ = [
     "EXHALE",
@@ -367,14 +367,9 @@ def encoder_timing(preset: str, rate: int, channels: int) -> tuple[int, int]:
 
 def _first_packet(path: str) -> tuple[int, int]:
     """The first packet's timestamp and duration, in samples."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "a:0",
-             "-show_entries", "packet=pts,duration", "-of", "compact=p=0",
-             path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return 0, 0
-    return _parse_first_packet(done.stdout.decode("utf-8", "surrogateescape"))
+    return _parse_first_packet(mediaprobe.output(
+        path, "-select_streams", "a:0", "-show_entries", "packet=pts,duration",
+        "-of", "compact=p=0"))
 
 
 def _parse_first_packet(text: str) -> tuple[int, int]:

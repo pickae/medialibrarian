@@ -57,6 +57,7 @@ from medialib.lib import (
     formatting,
     imagecodecs,
     imagemagick,
+    mediaprobe,
     podcastfeeds,
     runcontext,
     runlog,
@@ -978,31 +979,16 @@ def _search(subject: Subject, dest_base: str,
 
 def probe_tags(path: str) -> dict[str, str]:
     """The container's tags, lower-cased keys; {} when ffprobe will not say."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-show_entries", "format_tags",
-             "-of", "json", path],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-    except OSError:
-        return {}
-    tags = (_json(done.stdout.decode("utf-8", "replace")).get("format")
-            or {}).get("tags") or {}
+    tags = (mediaprobe.document(path, "-show_entries", "format_tags")
+            .get("format") or {}).get("tags") or {}
     return {shell_lower(str(k)): str(v) for k, v in tags.items()}
 
 
 def has_embedded_cover(path: str) -> bool:
     """Whether ``path`` carries a picture: an attached-picture stream, or a
     Matroska attachment."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-show_entries", "stream=codec_type",
-             "-of", "csv=p=0", path],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-    except OSError:
-        return False
-    kinds = done.stdout.decode("utf-8", "replace").split()
+    kinds = mediaprobe.output(path, "-show_entries", "stream=codec_type",
+                              "-of", "csv=p=0").split()
     return "video" in kinds or "attachment" in kinds
 
 
@@ -1010,15 +996,9 @@ def embedded_cover_size(path: str) -> tuple[int, int]:
     """The width and height of the largest picture ``path`` carries as an
     attached-picture stream, or (0, 0) when it carries none or ffprobe cannot
     tell - a Matroska attachment among them."""
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-select_streams", "v",
-             "-show_entries", "stream=width,height", "-of", "csv=p=0", path],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-    except OSError:
-        return 0, 0
-    return largest_size(done.stdout.decode("utf-8", "replace"))
+    return largest_size(mediaprobe.output(
+        path, "-select_streams", "v", "-show_entries", "stream=width,height",
+        "-of", "csv=p=0"))
 
 
 def largest_size(text: str) -> tuple[int, int]:
@@ -1036,28 +1016,14 @@ def largest_size(text: str) -> tuple[int, int]:
 
 
 def media_seconds(path: str) -> float:
-    try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
-             "-of", "default=nk=1:nw=1", path],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-        return float(done.stdout.decode().strip() or 0)
-    except (OSError, ValueError):
-        return 0.0
+    return mediaprobe.seconds(path)
 
 
 def media_channels(path: str) -> int:
     """The channel count of ``path``'s first audio stream; 0 when unknown."""
     try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-select_streams", "a:0",
-             "-show_entries", "stream=channels",
-             "-of", "default=nk=1:nw=1", path],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-        return int(done.stdout.decode().split("\n")[0].strip() or 0)
-    except (OSError, ValueError):
+        return int(mediaprobe.value(path, "stream=channels", "a:0") or 0)
+    except ValueError:
         return 0
 
 

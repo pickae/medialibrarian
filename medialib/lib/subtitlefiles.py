@@ -15,7 +15,6 @@ wherever COLUMNS is unset).
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -33,6 +32,7 @@ from medialib.lib import (
     donelog,
     episodes,
     languages,
+    mediaprobe,
     phaselog,
     plexnames,
     runlog,
@@ -319,16 +319,8 @@ def sync_subtitle(reference: str, srt: str, max_offset: str,
 
 def _probe(args: list, file: str) -> dict:
     """ffprobe's JSON answer about a file, or an empty one for a probe that
-    failed. The file is named from the root: a relative name whose first
-    folder reads ``Name: ...`` is taken by ffprobe for a URL of protocol
-    "Name"."""
-    try:
-        ran = subprocess.run(["ffprobe", "-v", "error", *args, "-of", "json",
-                              os.path.abspath(file)],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        return json.loads(ran.stdout.decode("utf-8", "replace"))
-    except (OSError, ValueError):
-        return {}
+    failed."""
+    return mediaprobe.document(file, *args)
 
 
 def _frames(stream: dict) -> int:
@@ -647,15 +639,7 @@ def _to_subrip(srt: str, language_code: str,
     """A sidecar some provider labelled ``.srt`` but that ffprobe names as
     another format, converted to real SubRip in place. One that cannot be
     converted is left as it was."""
-    try:
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "s:0",
-             "-show_entries", "stream=codec_name",
-             "-of", "default=nw=1:nk=1", srt],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        sub_codec = probe.stdout.decode("utf-8", "replace").rstrip("\n")
-    except OSError:
-        sub_codec = ""
+    sub_codec = mediaprobe.value(srt, "stream=codec_name", "s:0")
     if sub_codec in ("ass", "ssa") and srt.lower().endswith(".srt"):
         ass = speakersubtitles.ass_path(srt)
         if not os.path.lexists(ass):

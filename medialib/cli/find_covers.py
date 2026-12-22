@@ -69,11 +69,9 @@ is only read and a mirrored tree cannot take a file away.
 from __future__ import annotations
 
 import datetime
-import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -88,6 +86,7 @@ from medialib.lib import (
     imagemagick,
     imagesizes,
     llmroster,
+    mediaprobe,
     modelmeter,
     mutagentags,
     onlinecover,
@@ -359,18 +358,11 @@ def is_album(folder: str, names: list[str],
 def length_and_chapters(path: str) -> tuple[float, int]:
     """``path``'s length in seconds and its chapter count; (0, 0) when ffprobe
     will not say."""
+    found = mediaprobe.document(path, "-show_entries", "format=duration",
+                                "-show_chapters")
     try:
-        done = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
-             "-show_chapters", "-of", "json", path],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL)
-    except OSError:
-        return 0.0, 0
-    try:
-        parsed = json.loads(done.stdout.decode("utf-8", "replace") or "{}")
-        seconds = float((parsed.get("format") or {}).get("duration") or 0)
-        return seconds, len(parsed.get("chapters") or [])
+        seconds = float((found.get("format") or {}).get("duration") or 0)
+        return seconds, len(found.get("chapters") or [])
     except (AttributeError, TypeError, ValueError):
         return 0.0, 0
 

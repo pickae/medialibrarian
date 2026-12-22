@@ -11,11 +11,10 @@ leaves it unanswered - a near miss is reported, never renamed.
 import functools
 import os
 import re
-import subprocess
 from collections.abc import Callable
 from typing import NamedTuple
 
-from medialib.lib import imdbdata, plexnames, releaseyear, titlematch, tmdbclient
+from medialib.lib import imdbdata, mediaprobe, plexnames, releaseyear, titlematch, tmdbclient
 from medialib.lib.titlematch import normalize_title, title_keys
 
 # What an IMDb id looks like. The id ends up in folder names and paths, so a
@@ -847,14 +846,7 @@ def _written_year(paths) -> str:
     in, or "" when none says one worth believing."""
     years = []
     for path in paths:
-        try:
-            done = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries",
-                 "format_tags=creation_time", "-of", "default=nk=1:nw=1",
-                 path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError:
-            continue
-        stamp = done.stdout.decode("utf-8", "replace").strip()[:4]
+        stamp = mediaprobe.value(path, "format_tags=creation_time")[:4]
         if stamp.isdigit() and int(stamp) >= FIRST_WRITTEN_YEAR:
             years.append(stamp)
     return min(years) if years else ""

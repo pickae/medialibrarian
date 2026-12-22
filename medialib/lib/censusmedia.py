@@ -22,13 +22,13 @@ unreadable file, and the difference is a skip reason.
 
 import json
 import math
-import subprocess
 
 from medialib.lib import (
     adequacy,
     audiobitrate,
     census,
     dolbyvision,
+    mediaprobe,
     runcontext,
     videobitrate,
 )
@@ -256,17 +256,8 @@ def _field(stream, name):
 def census_probe_json(path):
     """ffprobe's whole answer about a file as JSON text, or "" for a file it
     cannot read. Format, streams and chapters in one call."""
-    try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "quiet", "-print_format", "json",
-             "-show_format", "-show_streams", "-show_chapters", path],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL)
-    except (OSError, ValueError):
-        return ""
-    # The status is discarded, so a probe that printed something and then failed
-    # is read for what it printed.
-    return proc.stdout.decode("utf-8", "replace")
+    return mediaprobe.output(path, "-print_format", "json", "-show_format",
+                             "-show_streams", "-show_chapters")
 
 
 def _document(text):
