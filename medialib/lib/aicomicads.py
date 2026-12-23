@@ -78,6 +78,13 @@ OWN_PAGES = (
     "a price, an ISBN or barcode, the publisher's logo, or small covers of "
     "the stories collected in this book - only a back cover given over to "
     "OTHER volumes or titles is an ad",
+    "the cover art of a volume or chapter collected in this book, also in the "
+    "middle of it: a full-page picture with the series' name on it and nothing "
+    "else to sell is not an ad",
+    "bonus pages between or after the chapters: character designs, drawings "
+    "or designs sent in by readers and the artist's versions of them, "
+    "character profiles, and guides to the story's world - only a page that "
+    "does no more than call for entries or sell something is an ad",
     "a page of comic panels, also with a line or banner in its margin naming "
     "another book or the next issue: judge the page by its panels",
 )

@@ -230,6 +230,34 @@ class TestOnlyEmpty:
         assert not (out / "AllTiny.cbz").exists()
 
 
+class TestNamedCover:
+    def test_it_comes_first_and_is_never_an_ad(self, tmp_path, monkeypatch):
+        """A "cover.jpg" beside numbered pages: shown to the check as page 1,
+        kept though the model calls it an ad, and numbered first."""
+        lib = tmp_path / "in"
+        out = tmp_path / "out"
+        cover, story, promo = (letter * (12 * 1024) for letter in
+                               (b"C", b"S", b"P"))
+        _make_cbz(lib / "Salt.cbz", {
+            "001.jpg": story, "002.jpg": promo, "cover.jpg": cover})
+        shown: list[str] = []
+        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
+
+        def fake_are_ads(paths, **_kw):
+            shown.extend(os.path.basename(path) for path in paths)
+            return [True, False, True]
+
+        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+
+        rc = cc.main(["-O", "ads", "-A", str(lib), str(out)],
+                     program="convert-comics")
+        assert rc == 0
+        assert shown == ["cover.jpg", "001.jpg", "002.jpg"]
+        data, _comp, _comment = _read_cbz(out / "Salt.cbz")
+        assert [data[name] for name in sorted(data)] == [cover, story]
+
+
 class TestOnlyOutput:
     def test_existing_output_book_is_skipped_and_input_left_alone(
             self, tmp_path, monkeypatch):

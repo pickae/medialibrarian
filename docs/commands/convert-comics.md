@@ -57,7 +57,7 @@ pixels, and a double page as high as a single one.
    book with a member that asks to write outside its own folder — spelled
    `/etc/…` or `../…`, or a link pointing out of the tree — is not unpacked at
    all.
-2. The pages are converted to AVIF, trimmed on the sides, skipped if empty, and numbered `01`, `02`, … in their reading order - the natural order of their names, as comic readers sort them: `9` before `10`, upper and lower case alike, and a space before any letter (`-k` keeps the trim and the skipping in, so a kept page is the page it came in as).
+2. The pages are converted to AVIF, trimmed on the sides, skipped if empty, and numbered `01`, `02`, … in their reading order - the natural order of their names, as comic readers sort them: `9` before `10`, upper and lower case alike, and a space before any letter. A page named as the front cover (`cover.jpg`, `front cover.jpg`) comes first (`-k` keeps the trim and the skipping in, so a kept page is the page it came in as).
 3. The finished folder of pages is zipped back into one **stored** (level 0 —
    AVIF does not compress further) `.cbz` in its mirrored parent folder.
 
@@ -220,6 +220,9 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
   covers of the issues it collects, and its own back cover with its blurb and
   barcode. A back cover given over to other volumes is an ad. A page of
   comic panels is kept too when a banner in its margin names another book.
+- So are the cover art of a volume or chapter inside the book, and bonus pages
+  such as character designs, readers' drawings and guides to the story's world.
+- A page named as the front cover (`cover.jpg`) is never dropped as an ad.
 - Only confident `ad` verdicts (medium or high confidence) are dropped; `book`,
   `unsure`, low-confidence answers, or errors keep the page, and a book whose
   every page looks like an ad is left untouched. Existing chapters are kept
