@@ -150,3 +150,9 @@ def test_both_checks_are_told_to_keep_the_books_own_pages():
     for item in aicomicads.OWN_PAGES:
         assert item in aicomicscan.SYSTEM
         assert item in aicomicads.SYSTEM
+
+
+def test_both_checks_are_told_what_only_looks_like_the_books_own_page():
+    for item in (*aicomicads.AD_PAGES, aicomicads.WHOLE_PAGE_RULE):
+        assert item in aicomicscan.SYSTEM
+        assert item in aicomicads.SYSTEM

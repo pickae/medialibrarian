@@ -1450,6 +1450,14 @@ def _ordered_pages(book_dir: str,
     )
 
 
+def _name_in_folder(source_path: str, file_name: str) -> str:
+    """``file_name`` with the folder the book is in, which often is what names
+    the series ("Series/05.cbz"): a model asked for ads has to tell the book's
+    own title from another's."""
+    folder = os.path.basename(os.path.dirname(source_path))
+    return "%s/%s" % (folder, file_name) if folder else file_name
+
+
 def _detect_ads(
     pages: list[str], file_name: str, *,
     chapters=(), models=(), meter_file: str = "", turn=None,
@@ -1646,8 +1654,9 @@ def apply_book_phases(
         pages = state["pages"]
         if on_chapter_search is not None:
             on_chapter_search(len(pages))
-        state["scan"] = _scan_pages(pages, file_name, models=models,
-                                    meter_file=ads_meter, turn=ads_turn)
+        state["scan"] = _scan_pages(
+            pages, _name_in_folder(source_path, file_name), models=models,
+            meter_file=ads_meter, turn=ads_turn)
         state["ad_verdicts"] = state["scan"].ads
 
     def step_ads() -> None:
@@ -1658,7 +1667,8 @@ def apply_book_phases(
         if not ads_models:
             return
         state["ad_verdicts"] = _detect_ads(
-            pages, file_name, chapters=state["kept"], models=ads_models,
+            pages, _name_in_folder(source_path, file_name),
+            chapters=state["kept"], models=ads_models,
             meter_file=ads_meter, turn=ads_turn)
 
     def step_chapters() -> None:

@@ -208,7 +208,8 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
 
 - Each batch is shown to the model as small rendered JPEGs (up to 1024×1024)
   alongside the exact 1-based page range out of the book's total page count
-  (for example, pages 1–8 out of 48) and, when the book already carries
+  (for example, pages 1–8 out of 48), the book's file name and the folder it is
+  in, which often names the series, and, when the book already carries
   chapters, how the batch overlaps those chapters.
 - The model flags publisher promotional pages — including ongoing-series
   overview/checklist pages showing grids of small cover thumbnails — as well as
@@ -216,12 +217,19 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
   of a comic, with a completely different color scheme or art style from the
   rest of the book). It is instructed to look extra closely at pages towards
   the end of a book or chapter.
+- Announcements of the next volume, pages with the cover and blurb of another
+  title or volume, and the publisher's standard notice on how to read the book
+  go as well.
+- A page is judged as a whole: one with content of its own, such as a character
+  guide, the story so far or the credits, is kept when a strip of it sells other
+  books.
 - The book's own covers are kept: a gallery of variant covers, the original
   covers of the issues it collects, and its own back cover with its blurb and
-  barcode. A back cover given over to other volumes is an ad. A page of
-  comic panels is kept too when a banner in its margin names another book.
+  barcode. A page of comic panels that continues the story is kept too when a
+  banner in its margin names another book.
 - So are the cover art of a volume or chapter inside the book, and bonus pages
-  such as character designs, readers' drawings and guides to the story's world.
+  such as character designs, drawings by readers and guest artists, the author's
+  notes and guides to the story's world.
 - A page named as the front cover (`cover.jpg`) is never dropped as an ad.
 - Only confident `ad` verdicts (medium or high confidence) are dropped; `book`,
   `unsure`, low-confidence answers, or errors keep the page, and a book whose

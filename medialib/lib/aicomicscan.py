@@ -61,7 +61,8 @@ SYSTEM = "\n\n".join((
     "story's title over its first page).",
     'Answer "ad" for advertising or promotional material that is not part of '
     "this book's own content, to be removed:\n"
-    + "\n".join("- " + item for item in aiads.COMMON_AD_CRITERIA)
+    + "\n".join("- " + item for item in (
+        *aiads.COMMON_AD_CRITERIA, *aicomicads.AD_PAGES))
     + "\n- A page that only lists other publications by the same authors or "
     "publisher, with or without pictures.",
     'Answer "story" for every other page: story pages that continue, tables '
@@ -70,7 +71,8 @@ SYSTEM = "\n\n".join((
     + "\n".join("- " + item for item in aicomicads.OWN_PAGES),
     aiads.COMMON_POSITION_GUIDANCE,
     "Safety rule: when in doubt whether a page is an ad, or when it could "
-    "plausibly belong to this book's own content, do not answer \"ad\".",
+    "plausibly belong to this book's own content, do not answer \"ad\". "
+    + aicomicads.WHOLE_PAGE_RULE,
     "Give the title of a start as printed on the page - with the series "
     "name, issue or volume number and story title where they are printed - "
     'or "" when there is none or it cannot be read. Do not invent one.',
