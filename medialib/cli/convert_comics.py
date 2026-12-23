@@ -119,7 +119,7 @@ from medialib.lib import (
     tooldeps,
     workerpool,
 )
-from medialib.lib.pageorder import page_key
+from medialib.lib.pageorder import is_cover_name, page_key
 from medialib.lib.runlog import log
 
 # The uses of a model a comic may make, whose servers the run holds for its
@@ -1483,10 +1483,12 @@ def _scan_pages(pages: list[str], file_name: str, *, models,
 
 def _apply_ad_verdicts(pages: list[str], verdicts: list[bool],
                        file_name: str) -> set[int]:
+    """The pages found to be ads deleted, and their indices. A page named as
+    the book's cover stays, whatever the model took it for."""
     to_drop = [
         (index, path, os.path.basename(path))
         for index, (path, is_ad) in enumerate(zip(pages, verdicts, strict=True))
-        if is_ad
+        if is_ad and not is_cover_name(path)
     ]
     if not to_drop:
         return set()
