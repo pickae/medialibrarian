@@ -212,3 +212,17 @@ class TestDropAdPages:
         _shown, dropped = self._drop(monkeypatch, tmp_path, [True, True])
         assert dropped == 0
         assert len(os.listdir(tmp_path)) == 2
+
+    def test_the_model_is_told_the_folder_the_book_is_in(self, tmp_path,
+                                                         monkeypatch):
+        (tmp_path / "page_1.avif").write_bytes(b"one")
+        told = []
+        monkeypatch.setattr(cc.aicomicads, "resolve_models", lambda: ["model"])
+        monkeypatch.setattr(
+            cc.aicomicads, "are_ads",
+            lambda pages, *, book_name, **_kw:
+                told.append(book_name) or [False] * len(pages))
+        for source_path in ("/comics/Ember Coast/05.cbz", "05.cbz", ""):
+            cc.apply_book_phases(str(tmp_path), "05.cbz", ("ads",),
+                                 source_path=source_path)
+        assert told == ["Ember Coast/05.cbz", "05.cbz", "05.cbz"]
