@@ -70,6 +70,7 @@ from medialib.cli.convert_images import (
     CROP_BOXES_VARIABLE,
     DEFAULT_GRAYSCALE,
     GRAY_PAGES_VARIABLE,
+    GRAY_REASONS_VARIABLE,
     GRAYSCALE_MODES,
     LANE_GRAY_VARIABLE,
     LANE_VARIABLE,
@@ -935,6 +936,7 @@ class Run:
                                      phase_result.chapter_count)
         if package_book(book_avif, self.out_path, out_rel, partial_path,
                         self.avif_path, self.counters):
+            self._count_greys(book_avif, file_name)
             self.counters.bump("packaged")
             self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
@@ -1046,9 +1048,14 @@ class Run:
                     [*gpu_trim_arguments("%s%%" % self.fuzz),
                      *(av1gpu.chroma_arguments(card)
                        if self.grayscale == "auto" else ())])
-        gray = {os.path.relpath(path, book_temp).lower(): verdict
-                for path, entry in on_card.items()
-                if (verdict := imagegray.from_identify(entry)) is not None}
+        gray = {}
+        for path, entry in on_card.items():
+            verdict = imagegray.from_identify(entry)
+            if verdict is not None:
+                page = os.path.relpath(path, book_temp)
+                gray[page.lower()] = verdict.gray
+                runlog.detail("%s: %s - %s" % (os.path.basename(book_temp),
+                                               page, verdict))
         if gray:
             with open(_gray_file(book_temp), "w", encoding="utf-8") as handle:
                 json.dump(gray, handle)
@@ -1064,13 +1071,18 @@ class Run:
                       pages: list) -> str:
         """The model's part of the crop review: the file of the crops it
         changed, or "" when it changed none."""
-        changed: dict = {}
+        review = aicomiccrop.Review()
         with self._model_turn(llmroster.item_seconds()), \
                 llmclient.guarded("the crop review of %s" % file_name, log):
-            changed = aicomiccrop.review_book(
+            review = aicomiccrop.review_book(
                 pages, plan=crop_plan, least=SPECK_CELLS,
                 fuzz="%s%%" % self.fuzz, book_name=file_name,
                 meter_file=self.crop_meter)
+        changed = review.boxes
+        if review.looked_at:
+            self.counters.bump("cropsLookedAt", review.looked_at)
+            self.counters.bump("cropsTighter", review.tighter)
+            self.counters.bump("cropsLooser", review.looser)
         if not safety.abort_requested():
             self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
                 file_name, " (%d page(s) recropped)" % len(changed)
@@ -1131,6 +1143,8 @@ class Run:
         gray = _gray_file(book_temp)
         if os.path.exists(gray):
             environment[GRAY_PAGES_VARIABLE] = gray
+        reasons = _gray_reasons_file(book_temp)
+        environment[GRAY_REASONS_VARIABLE] = reasons
         if lane_folder:
             environment[LANE_VARIABLE] = lane_folder
             if self.card and av1gpu.supports_identify_chroma(self.card):
@@ -1154,7 +1168,22 @@ class Run:
                 script_dir=self.script_dir, env=environment)
         done = toolcapture.run(argv, file_name, tool="convert-images", env=env,
                                warning="conversion failed for %s" % file_name)
+        _say_gray_reasons(reasons, file_name)
         return done.ok
+
+    def _count_greys(self, book_avif: str, file_name: str) -> None:
+        """How many of a packaged book's pages went out without colour, read
+        from the pages themselves: one stored in a single channel is written so
+        whatever -g asked for."""
+        written = [imagegray.is_monochrome(path)
+                   for path in _files_matching(book_avif, ("avif",))]
+        greys, colour = written.count(True), written.count(False)
+        if not greys and not colour:
+            return
+        self.counters.bump("pagesInGreys", greys)
+        self.counters.bump("pagesInColour", colour)
+        self.counters.note("%s: %d page(s) in greys, %d in colour"
+                           % (file_name, greys, colour))
 
     def vet_pdf(self, relative: str) -> None:
         """Whether one PDF is a comic, with the numbers the verdict was reached
@@ -1302,6 +1331,25 @@ def _gray_file(book_temp: str) -> str:
     return book_temp.rstrip(os.sep) + ".gray.json"
 
 
+def _gray_reasons_file(book_temp: str) -> str:
+    """Where convert-images leaves what it judged a book's pages' colour on."""
+    return book_temp.rstrip(os.sep) + ".gray-reasons"
+
+
+def _say_gray_reasons(path: str, file_name: str) -> None:
+    """The colour verdicts convert-images left at <path>, said under -v by the
+    book their pages are in, and the file removed."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                page, verdict = json.loads(line)
+                runlog.detail("%s: %s - %s" % (file_name, page, verdict))
+    except (OSError, ValueError):
+        pass
+    safety.remove_quietly(path)
+    safety.remove_quietly(path + ".lock")
+
+
 def drop_empty_pages(book_avif: str, file_name: str, *,
                      meter_file: str = "",
                      check_blank=None,
@@ -1430,6 +1478,20 @@ def report_crop_model(meter_file: str) -> None:
     if tally.requests:
         runlog.say("Crop-review model: %s\n"
                    % modelmeter.rate_line("all", spans.seconds, tally))
+
+
+def report_crops(counters: Counters, meter_file: str) -> None:
+    """What the crop review changed over the run, said only when it looked at
+    a page again."""
+    looked_at = counters.read("cropsLookedAt")
+    if not looked_at:
+        return
+    tighter, looser = counters.read("cropsTighter"), counters.read("cropsLooser")
+    requests = modelmeter.gathered(meter_file)[1].requests if meter_file else 0
+    runlog.say("Crops: %d page(s) looked at again, %d tighter, %d looser, %d "
+               "as they were; %d model request(s)\n"
+               % (looked_at, tighter, looser, looked_at - tighter - looser,
+                  requests))
 
 
 def report_chapter_model(meter_file: str, contents_file: str = "") -> None:
@@ -2133,6 +2195,7 @@ def footer(state: Run) -> None:
                                                  lane.cpu_busy)))
         report_empty_page_model(state.model_meter)
         report_ads_model(state.ads_meter)
+        report_crops(counters, state.crop_meter)
         report_crop_model(state.crop_meter)
         report_chapter_model(state.chapter_meter, state.contents_meter)
         kept_chapters = counters.read("booksChaptersKept")
@@ -2191,6 +2254,10 @@ def footer(state: Run) -> None:
                              counters.read("pagesMissing"), page_total)
             _print_page_stat("of those recropped by the crop review",
                              counters.read("pagesRecropped"), page_total)
+            _print_page_stat("of those written in greys",
+                             counters.read("pagesInGreys"), page_total)
+            _print_page_stat("of those written in colour",
+                             counters.read("pagesInColour"), page_total)
 
         if os.path.isdir(state.out_path):
             for parent, _dirs, _names in os.walk(state.out_path, topdown=False):

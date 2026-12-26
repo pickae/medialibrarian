@@ -255,6 +255,9 @@ CROP_BOXES_VARIABLE = "imageCropBoxes"
 # {page: whether it is greyscale}, the page named as above. Under -g auto such a
 # page is not measured again.
 GRAY_PAGES_VARIABLE = "imageGrayPages"
+# Where this run leaves what it judged each page's colour on, for the run that
+# started it to say: a file of one JSON list a line, the page and the words.
+GRAY_REASONS_VARIABLE = "imageGrayReasons"
 # Set beside LANE_VARIABLE by a run whose lane measures the colour of the
 # card's pages itself, for many books in one call: under -g auto they are listed
 # undecided rather than each measured here on the CPU.
@@ -839,9 +842,21 @@ class Run:
         if known is not None:
             return known
         identified = self._identified.get(os.path.abspath(relative))
-        verdict = imagegray.is_grayscale(relative, "auto", identified)
-        self._grayscale_by_name[relative] = verdict
-        return verdict
+        return self._judged(relative,
+                            imagegray.judge(relative, "auto", identified))
+
+    def _judged(self, relative: str, verdict: imagegray.Verdict) -> bool:
+        """<verdict> on <relative> kept, and said under -v: here, and through
+        :data:`GRAY_REASONS_VARIABLE` by the run that started this one."""
+        self._grayscale_by_name[relative] = verdict.gray
+        runlog.detail("%s: %s" % (relative, verdict))
+        reasons = self.options.get("grayReasons", "")
+        if reasons:
+            with open(reasons + ".lock", "w") as handle, \
+                    runlog.take_lock(handle), \
+                    open(reasons, "a", encoding="utf-8") as out:
+                out.write(json.dumps([relative, str(verdict)]) + "\n")
+        return verdict.gray
 
     def _encode_arguments(self, source, out, extra=(),
                           grayscale: bool = False):
@@ -1206,8 +1221,9 @@ class Run:
             ["-ping", "-format", av1gpu.PROBE_FORMAT,
              imagecodecs.coder_prefixed(relative)]))
         if av1gpu.probed_gray(probe_text) \
-                and self.options.get("grayscale") == "auto":
-            self._grayscale_by_name[relative] = True
+                and self.options.get("grayscale") == "auto" \
+                and not self._known_grayscale(relative):
+            self._judged(relative, imagegray.STORED_SO)
         probed = av1gpu.takes_probe(
             probe_text, jpeg=relative.endswith((".jpg", ".jpeg")))
         if probed is None:
@@ -1664,6 +1680,7 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
     # is told a height, trims a page to one not known here.
     options["cropBoxes"] = _crop_boxes(os.environ.get(CROP_BOXES_VARIABLE, ""))
     options["grayPages"] = _gray_pages(os.environ.get(GRAY_PAGES_VARIABLE, ""))
+    options["grayReasons"] = os.environ.get(GRAY_REASONS_VARIABLE, "")
     encoder = ""
     lane = os.environ.get(LANE_VARIABLE, "")
     if image_format == CHROMA_FORMAT and not reverse \

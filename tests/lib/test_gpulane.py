@@ -841,8 +841,9 @@ class TestThePagesWhoseColourTheCardMeasures:
                                 identify_chroma)
             monkeypatch.setattr(gpulane.av1gpu, "encode_chunk", encode_chunk)
             monkeypatch.setattr(
-                gpulane.imagegray, "is_grayscale_cpu",
-                lambda path: (thumbnails or {})[os.path.basename(path)])
+                gpulane.imagegray, "judge_on_cpu",
+                lambda path: gpulane.imagegray.Verdict(
+                    (thumbnails or {})[os.path.basename(path)], "measured"))
             finished = []
             lane = gpulane.Lane("av1gpu", str(root), 60, "turbo", "444",
                                 finished.append, 2, lambda line: None)
@@ -880,6 +881,16 @@ class TestThePagesWhoseColourTheCardMeasures:
             {"cover.jpg": 120}, thumbnails={"page.jpg": True})
         assert finished == ["book"]
         assert encoded == [("cover.jpg", False), ("page.jpg", True)]
+
+    def test_what_each_page_was_judged_on_is_said_once(self, run, monkeypatch):
+        said = []
+        monkeypatch.setattr(gpulane.runlog, "detail", said.append)
+        run({"cover.jpg": 120, "page.jpg": 3}, thumbnails={"odd.jpg": True})
+        assert sorted(line for line in said if "greys (" in line
+                      or "colour (" in line) == [
+            "book: cover.jpg - colour (chroma 120)",
+            "book: odd.jpg - greys (measured)",
+            "book: page.jpg - greys (chroma 3)"]
 
     def test_a_page_the_card_does_not_write_keeps_its_answer(self, run):
         finished, encoded, _, outputs = run(

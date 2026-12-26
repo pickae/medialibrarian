@@ -20,7 +20,13 @@ class TestFromIdentify:
         (255, False),
     ])
     def test_threshold_boundary(self, p99, expected):
-        assert imagegray.from_identify({"chroma_p99": p99}) is expected
+        verdict = imagegray.from_identify({"chroma_p99": p99})
+        assert verdict is not None and verdict.gray is expected
+
+    def test_the_reason_is_the_chroma_it_was_judged_on(self):
+        said = [str(imagegray.from_identify({"chroma_p99": p99}))
+                for p99 in (6, 36.4)]
+        assert said == ["greys (chroma 6)", "colour (chroma 36)"]
 
     @pytest.mark.parametrize("entry", [
         None,
@@ -37,26 +43,26 @@ class TestFromIdentify:
 
 class TestIsGrayscaleModes:
     def test_off_always_returns_false(self, monkeypatch):
-        monkeypatch.setattr(imagegray, "is_grayscale_cpu",
+        monkeypatch.setattr(imagegray, "judge_on_cpu",
                             lambda _p: pytest.fail("should not probe"))
-        assert imagegray.is_grayscale("page.jpg", "off", {"chroma_p99": 0}) is False
+        assert imagegray.judge("page.jpg", "off", {"chroma_p99": 0}).gray is False
 
     def test_always_returns_true_without_probing(self, monkeypatch):
-        monkeypatch.setattr(imagegray, "is_grayscale_cpu",
+        monkeypatch.setattr(imagegray, "judge_on_cpu",
                             lambda _p: pytest.fail("should not probe"))
-        assert imagegray.is_grayscale("page.jpg", "always", {"chroma_p99": 200}) is True
+        assert imagegray.judge("page.jpg", "always", {"chroma_p99": 200}).gray is True
 
     def test_auto_prefers_identify_when_present(self, monkeypatch):
-        monkeypatch.setattr(imagegray, "is_grayscale_cpu",
+        monkeypatch.setattr(imagegray, "judge_on_cpu",
                             lambda _p: pytest.fail("should not fall back"))
-        assert imagegray.is_grayscale("page.jpg", "auto", {"chroma_p99": 5}) is True
-        assert imagegray.is_grayscale("page.jpg", "auto", {"chroma_p99": 40}) is False
+        assert imagegray.judge("page.jpg", "auto", {"chroma_p99": 5}).gray is True
+        assert imagegray.judge("page.jpg", "auto", {"chroma_p99": 40}).gray is False
 
     def test_auto_falls_back_to_cpu_without_chroma_field(self, monkeypatch):
         seen = []
-        monkeypatch.setattr(imagegray, "is_grayscale_cpu",
-                            lambda p: seen.append(p) or True)
-        assert imagegray.is_grayscale("page.jpg", "auto", {"width": 1000}) is True
+        monkeypatch.setattr(imagegray, "judge_on_cpu",
+                            lambda p: seen.append(p) or imagegray.STORED_SO)
+        assert imagegray.judge("page.jpg", "auto", {"width": 1000}).gray is True
         assert seen == ["page.jpg"]
 
 
@@ -78,29 +84,72 @@ class TestIsGrayscaleCpu:
     def test_true_gray_png_is_grayscale(self, tmp_path):
         p = self._make(tmp_path / "gray.png",
                        "-size", "200x200", "xc:gray(128)", "-colorspace", "Gray")
-        assert imagegray.is_grayscale_cpu(p) is True
+        assert imagegray.judge_on_cpu(p).gray is True
 
     def test_noisy_rgb_gray_scan_is_grayscale(self, tmp_path):
         p = self._make(tmp_path / "noisy.jpg",
                        "-size", "200x200", "xc:rgb(132,128,125)")
-        assert imagegray.is_grayscale_cpu(p) is True
+        assert imagegray.judge_on_cpu(p).gray is True
 
     def test_colour_cover_is_not_grayscale(self, tmp_path):
         p = self._make(tmp_path / "cover.jpg",
                        "-size", "200x200", "xc:rgb(220,40,40)")
-        assert imagegray.is_grayscale_cpu(p) is False
+        assert imagegray.judge_on_cpu(p).gray is False
 
     def test_small_colour_logo_stays_in_colour(self, tmp_path):
         p = self._make(tmp_path / "logo.png",
                        "-size", "200x200", "xc:white",
                        "-fill", "red", "-draw", "rectangle 0,0 24,24")
-        assert imagegray.is_grayscale_cpu(p) is False
+        assert imagegray.judge_on_cpu(p).gray is False
 
     def test_tiny_colour_speck_is_ignored_as_noise(self, tmp_path):
         p = self._make(tmp_path / "speck.png",
                        "-size", "200x200", "xc:white",
                        "-fill", "red", "-draw", "rectangle 0,0 2,2")
-        assert imagegray.is_grayscale_cpu(p) is True
+        assert imagegray.judge_on_cpu(p).gray is True
 
     def test_missing_file_conservatively_returns_false(self, tmp_path):
-        assert imagegray.is_grayscale_cpu(str(tmp_path / "missing.jpg")) is False
+        assert imagegray.judge_on_cpu(str(tmp_path / "missing.jpg")).gray is False
+
+    @pytest.mark.parametrize("draw, said", [
+        ((), "greys (0.0% of it coloured)"),
+        (("-fill", "red", "-draw", "rectangle 0,0 49,199"),
+         "colour (25.0% of it coloured)"),
+    ])
+    def test_the_reason_is_the_share_that_has_colour(self, tmp_path, draw, said):
+        p = self._make(tmp_path / "page.png", "-size", "200x200",
+                       "xc:rgb(128,130,128)", *draw)
+        assert str(imagegray.judge_on_cpu(p)) == said
+
+    def test_a_page_stored_in_one_channel_says_so(self, tmp_path):
+        p = self._make(tmp_path / "gray.png", "-size", "200x200",
+                       "xc:gray(128)", "-colorspace", "Gray")
+        assert str(imagegray.judge_on_cpu(p)) == "greys (stored so)"
+
+
+def _avif(*configurations):
+    """The head of an AVIF with one item per av1C <configurations> byte."""
+    return b"\0\0\0\x1cftypavif" + b"".join(
+        b"\0\0\0\x0cav1C\x81\x08" + bytes([flags]) + b"\0"
+        for flags in configurations)
+
+
+class TestIsMonochrome:
+    """0x10 is the monochrome flag of the AV1 configuration."""
+
+    @pytest.mark.parametrize("configurations, expected", [
+        ((0x5C,), True),            # 10 bits, monochrome
+        ((0x40,), False),           # 10 bits, 4:4:4
+        ((0x4C,), False),           # 10 bits, 4:2:0
+        ((0x4C, 0x1C), False),      # a colour picture with an alpha plane
+        ((0x1C, 0x1C), True),       # a grey one with an alpha plane
+        ((), None),
+    ])
+    def test_it_is_read_from_the_header(self, tmp_path, configurations,
+                                        expected):
+        page = tmp_path / "page.avif"
+        page.write_bytes(_avif(*configurations))
+        assert imagegray.is_monochrome(str(page)) is expected
+
+    def test_a_file_that_cannot_be_read_is_neither(self, tmp_path):
+        assert imagegray.is_monochrome(str(tmp_path / "missing.avif")) is None

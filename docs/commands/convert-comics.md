@@ -159,6 +159,18 @@ otherwise in calls that take pages from several books. Pages the GPU cannot
 read or does not answer for are measured on the CPU, as every page is without
 that option.
 
+The run says how each book went out, `Some Comic 01.cbz: 182 page(s) in
+greys, 6 in colour`, and the closing report adds the books up. The pages
+themselves are counted, so one stored as single-channel greyscale is among the
+greys under `-g off` too: the encoders write it without colour either way. Under
+`-v`, `auto` says what it judged each page on:
+
+| Said | The page |
+| --- | --- |
+| `greys (stored so)` | has a single channel |
+| `greys (chroma 6)`, `colour (chroma 36)` | was measured on the GPU: all but its 1% most colourful pixels have at most this chroma, and up to 16 is grey |
+| `greys (0.4% of it coloured)`, `colour (12.0% of it coloured)` | was measured on the CPU: this share of it is above that chroma, and up to 1% is grey |
+
 ## Starved scans
 
 **A book that is already a starved scan is repackaged rather than converted.**
@@ -268,6 +280,15 @@ on the card where there is one, which measures a book's pages in seconds:
 - A page the model cannot be asked about, or does not answer for, keeps the
   trim's own crop. Pages with dark corners are never touched: their edge is part
   of the picture.
+
+Each page whose crop changes is named with the box the trim found, what the trim
+kept of the page, the new crop and the reason, and whether it is `tighter` or
+`looser` than the trim's by its area, or the `same`: within 0.3%. The closing
+report adds them up, a page of the same size as one that is as it was:
+
+```
+Crops: 14 page(s) looked at again, 9 tighter, 0 looser, 5 as they were; 6 model request(s)
+```
 
 ## Chapters of long books
 

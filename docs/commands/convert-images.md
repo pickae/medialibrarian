@@ -80,7 +80,8 @@ The GPU writes the same 10-bit AVIF as the CPU, at 4:2:0, with `-u 444` at
 `-g auto`, a file stored as single-channel greyscale is known from its header.
 When av1gpu supports `--identify-chroma`, the chroma of the others is measured
 on the card at full resolution in one `--identify` pass; otherwise on the CPU,
-from a 128×128 thumbnail. The card shrinks to `-m` itself, with ImageMagick's
+from a 128×128 thumbnail. `-v` says what each image was judged on
+([the words](convert-comics.md#colour)). The card shrinks to `-m` itself, with ImageMagick's
 size and filter. A run with `-c`, `-r` or another `-e` is encoded on the CPU
 throughout, as the trim decides per image what to encode. If the
 card cannot start the encoder at all — no driver, or no memory to spare — the

@@ -156,15 +156,6 @@ def _unwritten(path: str) -> str:
     return "" if _written(path) else "exited 0 but wrote no image"
 
 
-def _settle_gray(entry: dict, gray: bool) -> None:
-    """The answer to a page listed undecided (``"cpuGray"``): the ImageMagick
-    call that fits it stays, and the card is told of a greyscale one."""
-    argv = entry.pop("cpuGray")
-    if gray:
-        entry["grayscale"] = True
-        entry["cpu"] = argv
-
-
 class _Book:
     def __init__(self, folder: str, item) -> None:
         self.folder = folder
@@ -564,6 +555,18 @@ class Lane:
         under the lock."""
         return bool(self.undecided) or self.deciding
 
+    def _settle_gray(self, book: _Book, entry: dict,
+                     verdict: imagegray.Verdict) -> None:
+        """The answer to a page listed undecided (``"cpuGray"``): the
+        ImageMagick call that fits it stays, and the card is told of a
+        greyscale one."""
+        argv = entry.pop("cpuGray")
+        if verdict.gray:
+            entry["grayscale"] = True
+            entry["cpu"] = argv
+        runlog.detail("%s: %s - %s" % (self.name_of(book.item),
+                                       self._page_name(entry), verdict))
+
     def _decide_gray(self) -> None:
         """Settle the undecided pages, those waiting in one call of at most
         a chunk's pixels, and queue them for their encode. Part of the card's
@@ -595,19 +598,20 @@ class Lane:
                          "colour: %s" % error)
                 measured = {}
             on_cpu = []
-            for _book, entry in taken:
-                gray = imagegray.from_identify(measured.get(entry["input"]))
-                if gray is None:
-                    on_cpu.append(entry)
+            for book, entry in taken:
+                verdict = imagegray.from_identify(measured.get(entry["input"]))
+                if verdict is None:
+                    on_cpu.append((book, entry))
                 else:
-                    _settle_gray(entry, gray)
+                    self._settle_gray(book, entry, verdict)
             if on_cpu and not safety.abort_requested():
                 with ThreadPoolExecutor(self.cpu_jobs) as pool:
                     verdicts = list(pool.map(
-                        lambda entry: imagegray.is_grayscale_cpu(
-                            entry["input"]), on_cpu))
-                for entry, gray in zip(on_cpu, verdicts, strict=True):
-                    _settle_gray(entry, gray)
+                        lambda page: imagegray.judge_on_cpu(
+                            page[1]["input"]), on_cpu))
+                for (book, entry), verdict in zip(on_cpu, verdicts,
+                                                  strict=True):
+                    self._settle_gray(book, entry, verdict)
             runlog.detail(
                 "greyscale check: %d page(s) in %.1f s, %d of them on the CPU"
                 % (len(taken), time.time() - started, len(on_cpu)))
@@ -779,7 +783,8 @@ class Lane:
                 break
             book, entry = taken
             if "cpuGray" in entry:
-                _settle_gray(entry, imagegray.is_grayscale_cpu(entry["input"]))
+                self._settle_gray(book, entry,
+                                  imagegray.judge_on_cpu(entry["input"]))
             argv, verdict, note = entry.get("cpu"), "", ""
             if entry.get("trim") and self.resolve is not None:
                 try:

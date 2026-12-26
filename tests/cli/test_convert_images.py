@@ -319,10 +319,16 @@ class TestEncodeArguments:
 
         monkeypatch.setattr(ci.av1gpu, "identify_chroma", fake_identify)
         monkeypatch.setattr(ci.av1gpu, "encode_chunk", fake_encode)
+        said = []
+        monkeypatch.setattr(ci.runlog, "detail", said.append)
         monkeypatch.chdir(src)
         left = ci._encode_on_gpu(
             state, ["01_cover.jpg", "02_page.jpg", "03_page.jpg"], 2, "av1gpu")
         assert left == []
+        assert sorted(line for line in said if "chroma" in line) == [
+            "01_cover.jpg: colour (chroma 120)",
+            "02_page.jpg: greys (chroma 4)",
+            "03_page.jpg: greys (chroma 0)"]
         assert len(identified_paths) == 3
         assert dict((extra, pages) for pages, extra in calls) == {
             (): ["01_cover.jpg"],
