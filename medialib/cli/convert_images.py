@@ -38,7 +38,6 @@ from medialib.lib import (
     adequacy,
     av1gpu,
     clioptions,
-    comiccrop,
     encodercalibration,
     enums,
     errorlog,
@@ -48,6 +47,7 @@ from medialib.lib import (
     imagecodecs,
     imagegray,
     imagemagick,
+    pageink,
     ramscratch,
     resolutionlimit,
     runcontext,
@@ -326,6 +326,11 @@ MIN_TRIM_PERCENT = 1
 MAX_TRIM_PERCENT = 20
 BLANK_TRIM_PERCENT = 99
 
+# Ink in a margin smaller than this many cells of the mask is a speck, which
+# the trim leaves out (pageink.ink_mask). A single-cell speck dilates to 9
+# cells, a 2x2 one to 16; the digit of a page number is several dozen.
+SPECK_CELLS = 24
+
 # How light, in percent, the corners around a trimmed margin must be for it to
 # count as paper. The measure is HSL lightness, the mean of a pixel's largest and
 # smallest sRGB channel, so reaching 80 needs every channel at 60% or more: a
@@ -567,7 +572,7 @@ def gpu_trim_arguments(fuzz: str) -> list[str]:
             "--trim-limits", "%d%%,%d%%" % (MIN_TRIM_PERCENT, MAX_TRIM_PERCENT),
             "--trim-lightness", str(LIGHTNESS_THRESHOLD),
             "--skip-blank", str(BLANK_TRIM_PERCENT),
-            "--trim-specks", str(comiccrop.MASK_SCALE)]
+            "--trim-specks", str(pageink.MASK_SCALE)]
 
 
 def box_and_corners(source: str, fuzz: str, width: int, height: int):
@@ -579,7 +584,7 @@ def box_and_corners(source: str, fuzz: str, width: int, height: int):
     it cannot be read, a page of several frames included.
 
     Where the corners are paper, the box leaves out the dust specks in the
-    margin that would hold the trim out (:func:`comiccrop.speck_free`, a
+    margin that would hold the trim out (:func:`pageink.box_without_specks`, a
     second decode), as the card's ``--trim-specks`` does: a page of nothing
     but specks is then blank."""
     answer = subprocess.run(
@@ -599,8 +604,9 @@ def box_and_corners(source: str, fuzz: str, width: int, height: int):
             or 0 in box[:2]):
         return box, corners
     cut_w, cut_h, left, top = box
-    kept = comiccrop.speck_free(source, corners[0], fuzz, width, height,
-                                (left, top, left + cut_w, top + cut_h))
+    kept = pageink.box_without_specks(
+        source, corners[0], fuzz, width, height,
+        (left, top, left + cut_w, top + cut_h), SPECK_CELLS)
     if kept is None:
         return (0, 0, 0, 0), corners
     return (kept[2] - kept[0], kept[3] - kept[1], kept[0], kept[1]), corners

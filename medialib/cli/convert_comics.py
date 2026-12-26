@@ -75,6 +75,8 @@ from medialib.cli.convert_images import (
     LANE_VARIABLE,
     LIGHTNESS_THRESHOLD,
     MAX_SPEED,
+    MIN_TRIM_PERCENT,
+    SPECK_CELLS,
     cpu_trim,
     gpu_trim_arguments,
     threads_per_conversion,
@@ -93,7 +95,6 @@ from medialib.lib import (
     av1gpu,
     clioptions,
     comicchapters,
-    comiccrop,
     comicpdf,
     encodercalibration,
     enums,
@@ -109,6 +110,8 @@ from medialib.lib import (
     modelmeter,
     modelserver,
     numbering,
+    pageframe,
+    pageink,
     ramscratch,
     redo,
     resolutionlimit,
@@ -129,6 +132,12 @@ _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_ADS,
               llmroster.COMIC_CROP_REVIEW,
               llmroster.COMIC_PDF_JUDGE, llmroster.COMIC_CHAPTERS,
               llmroster.COMIC_CONTENTS)
+
+# Content gets the book's frame only when it is less than this share of it in a
+# direction. A page a little smaller than the frame keeps its own tight crop:
+# the frame of a book with many specked pages is itself a little wide, and
+# widening a well-trimmed page to it would only add paper.
+FRAME_SHARE = 0.85
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -1058,7 +1067,8 @@ class Run:
         with self._model_turn(llmroster.item_seconds()), \
                 llmclient.guarded("the crop review of %s" % file_name, log):
             changed = aicomiccrop.review_book(
-                pages, fuzz="%s%%" % self.fuzz, book_name=file_name,
+                pages, plan=crop_plan, least=SPECK_CELLS,
+                fuzz="%s%%" % self.fuzz, book_name=file_name,
                 meter_file=self.crop_meter)
         if not safety.abort_requested():
             self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
@@ -1193,7 +1203,7 @@ def _card_page(path: str, book_temp: str, entry: dict):
     if output is None or len(corners) != 4:
         return None
     colour, lightness = max(corners, key=lambda corner: corner[1])
-    return path, comiccrop.Page(
+    return path, pageframe.Page(
         os.path.relpath(path, book_temp), width, height, output, box,
         colour if lightness >= LIGHTNESS_THRESHOLD else "")
 
@@ -1216,14 +1226,14 @@ def _crop_page(path: str, book_temp: str, fuzz):
     gives it, and the specks in a paper margin left out as the trim leaves
     them out), named as convert-images will know it - None for a page that
     cannot be read or that the trim would drop as blank."""
-    found = comiccrop.measure(path, "%s%%" % fuzz)
+    found = pageink.measure(path, "%s%%" % fuzz)
     if found is None:
         return None
     width, height, box, corners = found
     margin = sorted(corners, key=lambda corner: corner[1])[1]
     if box is not None and margin[1] >= LIGHTNESS_THRESHOLD:
-        box = comiccrop.speck_free(path, margin[0], "%s%%" % fuzz, width,
-                                   height, box)
+        box = pageink.box_without_specks(path, margin[0], "%s%%" % fuzz, width,
+                                         height, box, SPECK_CELLS)
         if box is None:
             return None
     cut = (box[2] - box[0], box[3] - box[1]) if box else (0, 0)
@@ -1237,9 +1247,48 @@ def _crop_page(path: str, book_temp: str, fuzz):
         output = (max(0, box[0] - border), max(0, box[1] - border),
                   min(width, box[2] + border), min(height, box[3] + border))
     colour, lightness = max(corners, key=lambda corner: corner[1])
-    return path, comiccrop.Page(
+    return path, pageframe.Page(
         os.path.relpath(path, book_temp), width, height, output, box,
         colour if lightness >= LIGHTNESS_THRESHOLD else "")
+
+
+def crop_plan(page: pageframe.Page, frame: pageframe.Frame,
+              mask: pageink.Mask) -> aicomiccrop.Plan | None:
+    """The crop that brings <page> in line with its book's <frame>, from its
+    speck-free <mask>; None when the mask holds no ink.
+
+    That is the content plus the margin the trim gives back, or the frame for
+    content smaller than :data:`FRAME_SHARE` of it, so that a page holding one
+    small picture is cropped like its neighbours rather than enlarged to fill
+    the screen. Smaller in one direction is enough: a tall, narrow picture
+    gets the frame's width and keeps its own height. Where the crop is still
+    larger than the frame, the bands at those edges are offered for judging."""
+    cells = mask.bounds()
+    if cells is None:
+        return None
+    content = mask.to_page(cells)
+    if page.trim is not None:
+        content = (max(content[0], page.trim[0]), max(content[1], page.trim[1]),
+                   min(content[2], page.trim[2]), min(content[3], page.trim[3]))
+        if content[0] >= content[2] or content[1] >= content[3]:
+            return None
+    margin = min(page.width * MIN_TRIM_PERCENT // 100,
+                 page.height * MIN_TRIM_PERCENT // 100)
+    usual_w, usual_h = frame.size(page)
+    if (content[2] - content[0] + 2 * margin < FRAME_SHARE * usual_w
+            or content[3] - content[1] + 2 * margin < FRAME_SHARE * usual_h):
+        return aicomiccrop.Plan(
+            page, content, pageframe.framed(content, margin, frame, page),
+            framed=True)
+    box = pageframe.around(content, margin, page)
+    width, height = page.share(box)
+    sides: list[str] = []
+    if width - frame.width > frame.tolerance_w:
+        sides += ["left", "right"]
+    if height - frame.height > frame.tolerance_h:
+        sides += ["top", "bottom"]
+    return aicomiccrop.Plan(page, content, box,
+                            bands=pageframe.bands(mask, content, margin, sides))
 
 
 def _crops_file(book_temp: str) -> str:

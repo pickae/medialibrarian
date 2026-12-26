@@ -3,13 +3,14 @@ from the rest of their book, before :mod:`medialib.cli.convert_comics`
 encodes them.
 
 Only under -A, with a vision model for :data:`llmroster.COMIC_CROP_REVIEW`
-and :data:`SWITCH_VARIABLE` on. :mod:`medialib.lib.comiccrop` finds the pages
-whose crop is out of line with the book's majority and works out, from their
-speck-free ink, the crop that brings them in line. The model is then asked
-two things, each about a picture made for the question:
+and :data:`SWITCH_VARIABLE` on. :mod:`medialib.lib.pageframe` finds the pages
+whose crop is out of line with the book's majority, and the caller's rule
+works out, from their speck-free ink, the crop that brings them in line
+(:class:`Plan`). The model is then asked two things, each about a picture made
+for the question:
 
 * For a band of ink at an edge that plain paper sets apart from the rest
-  (:class:`comiccrop.Strip`), shown on its own and enlarged: is it printed
+  (:class:`pageframe.Band`), shown on its own and enlarged: is it printed
   content - a page number, a title, a signature, art - or dust, hairs,
   scratches and scanner marks? Only marks are cut off.
 * For the crop the page ends up with, shown as the strips it cuts off, one
@@ -24,27 +25,29 @@ model was asked is counted (:mod:`medialib.lib.modelmeter`).
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
 
 from medialib.lib import (
-    comiccrop,
     imagecodecs,
     imagemagick,
     llmclient,
     llmroster,
     modelmeter,
+    pageframe,
+    pageink,
     runlog,
     safety,
     settings,
 )
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "STRIP_GEOMETRY", "STRIP_SYSTEM",
-           "REVIEW_SYSTEM", "Outcome", "enabled", "resolve_models",
+           "REVIEW_SYSTEM", "Outcome", "Plan", "enabled", "resolve_models",
            "strip_prompt", "review_prompt", "parse_strip", "parse_review",
-           "review_book"]
+           "restored", "review_book"]
 
 SWITCH_VARIABLE = "comicCropReviewLlm"
 
@@ -91,12 +94,31 @@ _detail = runlog.detail
 
 
 @dataclass
+class Plan:
+    """What a page's crop becomes: <box>, and the bands that could still come
+    off it. <framed> when the box is the book's usual frame around content
+    smaller than it."""
+
+    page: pageframe.Page
+    content: pageink.Box
+    box: pageink.Box
+    framed: bool = False
+    bands: list[pageframe.Band] = field(default_factory=list)
+
+
+# The crop that brings a page in line with the frame, from its ink; None when
+# there is no ink.
+Planner = Callable[[pageframe.Page, pageframe.Frame, pageink.Mask],
+                   "Plan | None"]
+
+
+@dataclass
 class Outcome:
     """What the review made of one page: <box> when its crop changes (None
     when the trim's stands), and the words for the log."""
 
-    page: comiccrop.Page
-    box: comiccrop.Box | None
+    page: pageframe.Page
+    box: pageink.Box | None
     note: str
 
 
@@ -150,7 +172,7 @@ def parse_review(answer: str) -> tuple[set[str], str] | None:
         return None
     sides = {str(side).strip().lower() for side in found["lost"]}
     why = " ".join(str(found.get("why") or "").split())
-    return sides & set(comiccrop.SIDES), why
+    return sides & set(pageframe.SIDES), why
 
 
 def _render(argv: list[str]) -> bool:
@@ -165,7 +187,7 @@ def _render(argv: list[str]) -> bool:
     return done.returncode == 0
 
 
-def render_strip(path: str, region: comiccrop.Box, dest: str) -> str:
+def render_strip(path: str, region: pageink.Box, dest: str) -> str:
     """The <region> of the page at its own resolution - shrunk only past
     :data:`STRIP_GEOMETRY` - as a JPEG at <dest>; "" when it cannot be
     made."""
@@ -183,8 +205,8 @@ def render_strip(path: str, region: comiccrop.Box, dest: str) -> str:
     return dest if ok else ""
 
 
-def cut_regions(page: comiccrop.Page, keep: comiccrop.Box
-                ) -> list[tuple[str, comiccrop.Box]]:
+def cut_regions(page: pageframe.Page, keep: pageink.Box
+                ) -> list[tuple[str, pageink.Box]]:
     """What a crop to <keep> cuts off <page>, side by side: the top and
     bottom strips across the whole page, the left and right ones between
     them. A side cut by fewer than :data:`MIN_CUT` pixels is left out."""
@@ -200,7 +222,7 @@ def cut_regions(page: comiccrop.Page, keep: comiccrop.Box
     return found
 
 
-def _size(box: comiccrop.Box) -> str:
+def _size(box: pageink.Box) -> str:
     return "%dx%d" % (box[2] - box[0], box[3] - box[1])
 
 
@@ -222,21 +244,22 @@ class _Asker:
                                   max_tokens=ANSWER_TOKENS)
 
 
-def _review_page(path: str, page: comiccrop.Page,
-                 majority: comiccrop.Majority, reason: str, fuzz: str,
-                 asker: _Asker) -> Outcome:
-    mask = comiccrop.ink_mask(path, page.paper, fuzz, page.width, page.height)
+def _review_page(path: str, page: pageframe.Page,
+                 frame: pageframe.Frame, reason: str, fuzz: str,
+                 asker: _Asker, *, plan: Planner, least: int) -> Outcome:
+    mask = pageink.ink_mask(path, page.paper, fuzz, page.width, page.height,
+                            least)
     if mask is None:
         return Outcome(page, None, "kept the trim's crop (its ink could not "
                        "be measured)")
-    found = comiccrop.plan(page, majority, mask)
+    found = plan(page, frame, mask)
     if found is None:
         return Outcome(page, None, "kept the trim's crop (no ink found)")
     box = found.box
     steps = ["framed like the book's other pages" if found.framed
              else "cropped to its ink without specks"]
     before_strips = box
-    for strip in found.strips:
+    for strip in found.bands:
         dest = "%s.strip-%s.jpg" % (path, strip.side)
         try:
             picture = render_strip(path, strip.region, dest)
@@ -247,11 +270,11 @@ def _review_page(path: str, page: comiccrop.Page,
         finally:
             safety.remove_quietly(dest)
         if marks:
-            box = comiccrop.cut(box, strip)
+            box = pageframe.cut(box, strip)
             steps.append("cut the marks at the %s edge" % strip.side)
         elif marks is False:
             steps.append("kept the content at the %s edge" % strip.side)
-    if box == page.output:
+    if box == page.box:
         return Outcome(page, None, "the trim's crop stands (%s)" % reason)
     regions = cut_regions(page, box)
     pictures: list[str] = []
@@ -275,35 +298,55 @@ def _review_page(path: str, page: comiccrop.Page,
     if lost:
         # A side the strips moved goes back to where the ink put it; one the
         # ink itself moved, back to the trim's.
-        moved = {side for at, side in enumerate(comiccrop.SIDES)
+        moved = {side for at, side in enumerate(pageframe.SIDES)
                  if box[at] != before_strips[at]}
-        box = comiccrop.restored(box, before_strips, lost & moved)
-        box = comiccrop.restored(box, page.output, lost - moved)
+        box = restored(box, before_strips, lost & moved)
+        box = restored(box, page.box, lost - moved)
         steps.append("put back the %s side(s) the review found content on (%s)"
                      % (", ".join(sorted(lost)), why))
-    if box == page.output:
+    if box == page.box:
         return Outcome(page, None, "the trim's crop stands (%s)"
                        % "; ".join(steps))
     return Outcome(page, box, "%s -> %s: %s (%s)"
-                   % (_size(page.output), _size(box), "; ".join(steps), reason))
+                   % (_size(page.box), _size(box), "; ".join(steps), reason))
+
+
+def restored(box: pageink.Box, original: pageink.Box,
+             sides: Collection[str]) -> pageink.Box:
+    """<box> with each of <sides> put back at least as far out as it is in
+    <original>: what the review's "content was lost there" undoes."""
+    left, top, right, bottom = box
+    if "left" in sides:
+        left = min(left, original[0])
+    if "top" in sides:
+        top = min(top, original[1])
+    if "right" in sides:
+        right = max(right, original[2])
+    if "bottom" in sides:
+        bottom = max(bottom, original[3])
+    return left, top, right, bottom
 
 
 def review_book(
-    pages: Sequence[tuple[str, comiccrop.Page]],
+    pages: Sequence[tuple[str, pageframe.Page]],
     *,
+    plan: Planner,
+    least: int,
     fuzz: str,
     book_name: str = "",
     models: Sequence[llmclient.Llm] | None = None,
     meter_file: str = "",
     review: Callable[..., Outcome] | None = None,
-) -> dict[str, comiccrop.Box]:
+) -> dict[str, pageink.Box]:
     """The crops that change, by page name, for the book whose pages are
-    ``(path, page)`` - see the module. Empty when nothing stands out, when
-    the review is off, or when no model can be had."""
-    review = review or _review_page
+    ``(path, page)`` - see the module. <plan> works out the crop of a page
+    that stands out, from its ink without the areas of fewer than <least>
+    cells (:func:`pageink.ink_mask`). Empty when nothing stands out, when the
+    review is off, or when no model can be had."""
+    review = review or functools.partial(_review_page, plan=plan, least=least)
     plain = [page for _path, page in pages]
-    majorities = comiccrop.survey(plain)
-    odd = comiccrop.outliers(plain, majorities)
+    frames = pageframe.survey(plain)
+    odd = pageframe.outliers(plain, frames)
     label = book_name or "book"
     if not odd:
         return {}
@@ -314,7 +357,7 @@ def review_book(
     where = {page.name: path for path, page in pages}
     _detail("    %s: %d of %d page(s) cropped out of line with the rest - "
             "looked at again" % (label, len(odd), len(plain)))
-    changed: dict[str, comiccrop.Box] = {}
+    changed: dict[str, pageink.Box] = {}
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     try:
         for llm in models:
@@ -327,9 +370,9 @@ def review_book(
                     asker = _Asker(bound, tally, spans)
 
                     def one(item, asker=asker):
-                        page, majority, reason = item
+                        page, frame, reason = item
                         try:
-                            return review(where[page.name], page, majority,
+                            return review(where[page.name], page, frame,
                                           reason, fuzz, asker)
                         except llmclient.LlmError as error:
                             return Outcome(page, None, "kept the trim's crop "
