@@ -1046,8 +1046,6 @@ def main(argv: list, program: str = "convert-video",
         test_source_bitrate="t" in result.given,
         keep_tracks="k" in result.given,
         ai_chapters="A" in result.given,
-        chapter_instructions=(result.values["chapterInstructions"]
-                              or "").strip(),
         required_saving=saving[0])
     grain = result.values["videoGrain"] or ""
     engines_override = result.values["nvencEnginesOverride"] or ""
@@ -1097,9 +1095,8 @@ def main(argv: list, program: str = "convert-video",
         return 1
 
     # The instructions are for the model -A asks; without it there is none.
-    if "P" in result.given and not settings.ai_chapters:
-        clioptions.refuse_usage(declaration, "-P (instructions for the chapter "
-                                "model) needs -A.")
+    if clioptions.refuse_instructions(declaration, result,
+                                      settings.ai_chapters, "needs -A"):
         return 1
 
     refusal = startup._validate(settings, video_args, grain, engines_override)
@@ -1187,7 +1184,7 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     # encoding rather than found out at the first file's mux.
     llm = None
     if settings.ai_chapters:
-        llm = chapter_model(program, settings)
+        llm = chapterwork.model(program, "-A", log)
         if llm is None:
             return 1
     profile_llm = None
@@ -1230,12 +1227,6 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     startup._summarise(settings, video_args, grain)
 
     return _run_all(settings, llm, profile_llm=profile_llm)
-
-
-def chapter_model(program: str, settings):
-    """-A's chapter model, given -P's instructions for every request, or None when
-    none is set up (which has been said)."""
-    return chapterwork.model(program, settings.chapter_instructions, "-A", log)
 
 
 def _run_all(settings, llm=None, profile_llm=None) -> int:

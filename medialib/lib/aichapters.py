@@ -47,8 +47,10 @@ from medialib.lib import (
     llmroster,
     modelmeter,
     runcontext,
+    runlog,
     safety,
 )
+from medialib.lib import instructions as run_instructions
 
 __all__ = ["TRANSCRIPT_SUFFIXES", "Cue", "read_transcript", "cues_of", "find_transcript",
            "Passage", "passages", "generate", "PHASES", "Meter", "chapter_rows", "time_label",
@@ -268,12 +270,17 @@ _TITLE_RULES = (
     "titled as what it is.")
 
 
-def model(program: str, instructions: str):
-    """The model the roster gives ``program`` for chapters, following the
-    user's own ``instructions`` where there are any; None when none is set up,
-    which has been said."""
-    llm = llmroster.require(program, llmroster.chapters_task(instructions))
-    return llm if llm is None else llm.following(instructions)
+def model(program: str, say: Callable[[str], None] = runlog.log):
+    """The model the roster gives ``program`` for chapters, following the run's
+    instructions where it has any, which is then said; None when none is set
+    up, which has been said."""
+    text = run_instructions.given()
+    task = llmroster.chapters_task(text)
+    llm = llmroster.require(program, task)
+    if llm is None:
+        return None
+    run_instructions.announce([task], say)
+    return llm.following(text)
 
 
 def _asked(instructions: str, what: str) -> str:
@@ -282,7 +289,9 @@ def _asked(instructions: str, what: str) -> str:
     request is to do with them."""
     if not instructions.strip():
         return ""
-    return ("The person these chapters are for asks for this as well. %s Where "
+    return ("The person these chapters are for asks for this as well. It was "
+            "given for the whole run and may also concern other steps: follow "
+            "what concerns the chapters and ignore the rest. %s Where "
             "it differs from the guidance above, it goes first; the answer's "
             "JSON form and the ids stay as asked.\n<<<\n%s\n>>>\n\n"
             % (what, instructions.strip()))

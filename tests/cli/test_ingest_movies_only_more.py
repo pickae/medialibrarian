@@ -65,7 +65,7 @@ def test_extras_chapters_without_a_is_refused(phases, tmp_path, capsys):
 def test_instructions_are_refused_without_extras_chapters(phases, tmp_path,
                                                           capsys):
     assert run.main(["-O", "roles", "-P", "x", str(tmp_path)]) == 1
-    assert "extras-chapters is" in capsys.readouterr().err
+    assert "needs extras-chapters among the phases" in capsys.readouterr().err
     assert phases == []
 
 

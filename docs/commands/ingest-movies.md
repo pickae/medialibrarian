@@ -1328,9 +1328,11 @@ it as `chapters`. The model is asked for up front, so a run whose model is not
 set up is refused before any ingesting. Needs the settings `llm*` and,
 for a transcribed extra, the same whisper set-up as the commentaries.
 
-`-P "<text>"` adds your own instructions to every request the model gets, as
+`-P "<text>"` gives your own instructions for the extras' chapters, as
 [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and works with a full ingest or `-O extras-chapters`.
+needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
+`-A` helps with is given them
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 ## Remux conversion (`-r`)
 
@@ -1452,7 +1454,7 @@ ingest-movies -O tagging ~/Films
 ingest-movies -wO tagging,subtitles ~/Films       # tag, then the subtitles
 ingest-movies -O commentary,names,chapters ~/Films
 ingest-movies -O layout,ocr,roles ~/Films
-ingest-movies -O extras-chapters -P "a chapter per scene" ~/Films
+ingest-movies -A -O extras-chapters -P "a chapter per scene" ~/Films
 ```
 
 Nothing is reordered or checked for sense, so the order is the one the

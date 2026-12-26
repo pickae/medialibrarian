@@ -144,8 +144,10 @@ of its own keeps them and is not sent to the model. A rerun tries again only for
 outputs that still have none. Without a usable model, `-A` is refused before
 anything is encoded.
 
-`-P "<text>"` adds your own instructions for the model, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it needs `-A`.
+`-P "<text>"` gives your own instructions for these chapters, as
+[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
+needs `-A`. The cover search is not given them
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 ## Some folders of the input (`-O`)
 

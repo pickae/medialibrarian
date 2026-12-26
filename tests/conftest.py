@@ -196,6 +196,8 @@ _STATE_KNOBS = (
     "ERROR_LOG_INPUT",
     # Where workers record vision-model usage when judging borderline PDFs.
     "COMIC_PDF_METER",
+    # The instructions a -P settles for the run and its children.
+    "AI_INSTRUCTIONS",
 )
 
 

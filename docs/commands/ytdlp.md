@@ -153,7 +153,7 @@ the two systems and is worked out at run time:
 | [`-c`](#tidying-up-after-a-run--c) | tidies up after the run |
 | [`-i`](#building-the-phones-library-from-the-run--i) | builds the phone's library from the run |
 | [`-A`](#chapters-for-the-library--a) | lets language models help: finds host-read ads in RSS and site episodes, and with `-i` chapters every episode in the library that has none |
-| [`-P`](#chapters-for-the-library--a) | with `-A` and `-i`, your own instructions for the chapter model |
+| [`-P`](#chapters-for-the-library--a) | with `-A` and `-i`, your own instructions for the chapters |
 | [`-l`](#merging-archives--l) | merges archives; downloads nothing |
 
 ### Tidying up after a run (`-c`)
@@ -220,8 +220,10 @@ staging folder as well as the new ones, so the first run with `-A` chapters a
 feed's back catalogue too. A run whose model cannot be reached is refused
 before anything is fetched.
 
-`-P "<text>"` adds your own instructions for the model, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it needs `-A` and `-i`.
+`-P "<text>"` gives your own instructions for these chapters, as
+[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
+needs `-A` and `-i`. Finding ads and covers is not given them
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Where the transcript comes from depends on the feed:
 

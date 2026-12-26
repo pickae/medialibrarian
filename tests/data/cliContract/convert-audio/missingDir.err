@@ -60,10 +60,12 @@ Options:
                     the other steps that ask a model do so. Without -A none
                     is asked.
     -P, --prompt <text>
-                    With -A: more instructions for the model, added to every
-                    request, e.g. "a chapter per speaker, titled with their
-                    name and topic". The model then reasons at medium effort,
-                    and Claude may search the web.
+                    With -A: your own instructions for the chapters made from a
+                    transcript: where they start and how they are titled,
+                    e.g. "a chapter per speaker, titled with their name and
+                    topic". The model then reasons at medium effort and may
+                    search the web where it can. Not used for the cover
+                    search.
     -O, --only <folder>
                     Only the files under <inputDir>/<folder>, converted to
                     where a run over all of <inputDir> would put them. May

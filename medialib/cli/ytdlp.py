@@ -35,6 +35,7 @@ from medialib.lib import (
     clioptions,
     downloadcleanup,
     ffmpegselect,
+    instructions,
     languages,
     podcastfeeds,
     ramscratch,
@@ -124,10 +125,12 @@ A |  | Let language models help (docs/models.md): find host-read ads
                     names it and in English when it does not, and written into
                     the episode even when it has chapters; an RSS episode is
                     transcribed on this machine.
-P | <text> | With -A and -i: more instructions for the chapter model, added to
-                    every request, e.g. "a chapter per speaker, titled with
-                    their name and topic" (convert-audio -P). The model then
-                    reasons at medium effort, and Claude may search the web.
+P | <text> | With -A and -i: your own instructions for the library copy's
+                    chapters: where they start and how they are titled, e.g.
+                    "a chapter per speaker, titled with their name and topic"
+                    (convert-audio -P). The model then reasons at medium
+                    effort and may search the web where it can. Not used for
+                    finding ads or covers.
 l |  | Consolidate archives instead of downloading: every line of
                     every <archiveFile> given, sorted and with duplicates
                     dropped, is written into the FIRST one, which is created if
@@ -858,12 +861,12 @@ def main(argv: list, program: str = "ytdlp", script_dir: str = "") -> int:
         "outputPath": output_path,
         # -A chapters the library copy, which only -i makes.
         "aiChapters": "A" in result.given and bool(result.values["ingest"]),
-        "instructions": (result.values["instructions"] or "").strip(),
+        "instructions": instructions.given(),
         "spoken": (),
     }
-    if "P" in result.given and not options["aiChapters"]:
-        clioptions.refuse_usage(declaration, "-P is for the chapter model, "
-                                "so it needs -A and -i")
+    if clioptions.refuse_instructions(declaration, result,
+                                      options["aiChapters"],
+                                      "needs -A and -i"):
         return 1
     if options["aiChapters"]:
         try:
@@ -981,7 +984,7 @@ def _settle_and_run(options, tables, profiles, jobs_of, rows_of, ingest_of,
     # Asked before anything is fetched: a model that cannot be reached is
     # better found out now than after the first batch has been converted.
     if (options["aiChapters"] and not options["dryRun"]
-            and aichapters.model("ytdlp", options["instructions"]) is None):
+            and aichapters.model("ytdlp") is None):
         return 1
 
     if options["cleanUp"] and not options["dryRun"]:

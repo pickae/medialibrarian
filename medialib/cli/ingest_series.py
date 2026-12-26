@@ -77,15 +77,19 @@ A |  | let language models help (docs/models.md): in a full ingest
                   track, commentary, subtitle and extras steps ask a model.
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
-P | <text> | with -A or -O extras-chapters: more instructions for the
-                  model, added to every request.
+P | <text> | with -A: your own instructions for the extras' chapters:
+                  where they start and how they are titled, e.g. "a chapter
+                  per scene". The model then reasons at medium effort and may
+                  search the web where it can. Not used for any other step -A
+                  helps with. With -O, extras-chapters has to be among the
+                  phases.
 w |  | with -O tagging, subtitles, names or backups: carry out what
                   their dry run only prints. On its own it is refused.
 i | <file> | with -O tagging: the unmatched list, filled in with ids, read
                   back - a TMDb number, tvdb-<number> or an IMDb id. A dry
                   run unless -w is given."""
 
-OPT_VARS = ("r:convertRemuxes P:chapterInstructions "
+OPT_VARS = ("r:convertRemuxes P:instructions "
             "w:writeTags i:idList k:keepParts o:omitPhases "
             "O:onlyPhases")
 OPT_COLUMN = 18

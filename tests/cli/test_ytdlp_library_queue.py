@@ -89,11 +89,11 @@ class TestBatches:
     def test_the_chapter_instructions_go_over_whole(self, library):
         """-P's text is handed to convert-audio as one argument, however many
         spaces it holds."""
-        library.state.ingest["prompt"] = ["-P", "Name each speaker and topic."]
+        library.state.ingest["prompt"] = ["-P", "Name each {speaker},\n100% of \"them\"."]
         library.feed("A", 1)
         library.drain()
         assert _conversions(library.calls)[0][1:-2] == [
-            "-c", "-b", "65", "-A", "-P", "Name each speaker and topic.", "-O", "A"]
+            "-c", "-b", "65", "-A", "-P", "Name each {speaker},\n100% of \"them\".", "-O", "A"]
 
     def test_a_batch_short_of_the_size_still_goes_when_the_downloads_end(self, library):
         library.feed("A", 1)
@@ -204,14 +204,14 @@ class TestTheOption:
         status = ytdlp.main(["-A", "-P", "Name them.", str(tmp_path / "out"),
                              "archive.log"])
         assert status == 1
-        assert "-P is for the chapter model, so it needs -A and -i" in \
+        assert "-P (your own instructions for the model) needs -A and -i" in \
             capsys.readouterr().err
 
     def test_P_without_g_is_refused(self, tmp_path, capsys):
         status = ytdlp.main(["-i", "-P", "Name them.", str(tmp_path / "out"),
                              "archive.log"])
         assert status == 1
-        assert "-P is for the chapter model, so it needs -A and -i" in capsys.readouterr().err
+        assert "-P (your own instructions for the model) needs -A and -i" in capsys.readouterr().err
 
     def test_an_unknown_spoken_language_is_refused(self, tmp_path, capsys, monkeypatch):
         monkeypatch.setenv("spokenLanguages", "xx")

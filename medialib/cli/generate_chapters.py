@@ -75,10 +75,10 @@ w |  | Write the chapters into the input files too, replacing the
                     chapters (raw AAC, WAV) gets the chapter file beside it
                     instead. Chapter files already made are written in
                     without asking the model again.
-P | <text> | More instructions for the model, added to every request,
-                    e.g. "a chapter per speaker, titled with their name and
-                    topic". The model then reasons at medium effort, and Claude
-                    may search the web.
+P | <text> | Your own instructions for the chapters: where they start and
+                    how they are titled, e.g. "a chapter per speaker, titled
+                    with their name and topic". The model then reasons at
+                    medium effort and may search the web where it can.
 """.format(minimum=aichapters.DEFAULT_MIN_MINUTES,
            typical=aichapters.DEFAULT_TYPICAL_MINUTES)
 
@@ -141,20 +141,18 @@ def main(argv: list, program: str = "generate-chapters",
     force = "f" in result.given
     min_minutes = float(result.values["minMinutes"] or aichapters.DEFAULT_MIN_MINUTES)
     typical = int(result.values["typicalMinutes"] or aichapters.DEFAULT_TYPICAL_MINUTES)
-    instructions = (result.values["instructions"] or "").strip()
     embed = "w" in result.given
 
     try:
         return _run(program, script_dir or commands.script_dir(), input_dir,
-                    output_dir, force, min_minutes, typical, instructions,
-                    embed)
+                    output_dir, force, min_minutes, typical, embed)
     finally:
         ramscratch.run_exit_cleanup()
 
 
 def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
          force: bool, min_minutes: float, typical: int,
-         instructions: str = "", embed: bool = False) -> int:
+         embed: bool = False) -> int:
     inputs = _inputs(input_dir)
     if not inputs:
         return safety.fail_no_relevant_input(
@@ -182,7 +180,7 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
     # Only -w over chapter files already made needs no model at all.
     llm = None
     if todo:
-        llm = aichapters.model(program, instructions)
+        llm = aichapters.model(program)
         if llm is None:
             return 1
     os.makedirs(output_dir, exist_ok=True)

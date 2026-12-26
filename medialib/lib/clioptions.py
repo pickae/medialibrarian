@@ -458,6 +458,16 @@ def refuse_usage(spec: Spec, message: str = "") -> None:
                     stack=False)
 
 
+def refuse_instructions(spec: Spec, result: Result, used: bool,
+                        needs: str) -> bool:
+    """Whether a -P typed for a run that has no use for it was refused, saying
+    what it ``needs``. A text the run was handed is not the user's mistake."""
+    if used or "P" not in result.given:
+        return False
+    refuse_usage(spec, "-P (your own instructions for the model) %s." % needs)
+    return True
+
+
 def refuse_missing_dir(spec: Spec, directory: str) -> None:
     """The input-folder refusal written to stderr and kept in the run's error
     log, naming the folder that is not there."""
@@ -522,10 +532,14 @@ def settle_verbosity(result: Result) -> int:
     time they were said, so which step is the slow one reads off the output.
 
     -A is settled here too, for the same reason: what a command another one
-    started may ask a language model is what its parent may.
+    started may ask a language model is what its parent may. So is what -P
+    tells the models, in a command that takes it as "instructions".
     """
     if "A" in result.given:
         runcontext.settle(runcontext.AI_VARIABLE, "1")
+    if "P" in result.given and "instructions" in result.values:
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE,
+                          (result.values["instructions"] or "").strip())
     verbose = "v" in result.given
     quiet = "q" in result.given
     if verbose and quiet:
