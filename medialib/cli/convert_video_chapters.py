@@ -33,7 +33,6 @@ from medialib.lib import (
     chapters,
     editionchapters,
     languages,
-    llmroster,
     mediaprobe,
     safety,
     subtitletracks,
@@ -97,10 +96,9 @@ def model(program: str, instructions: str, flag: str,
     ``instructions`` for every request, or None when none is set up (which has
     been said). ``flag`` names the option that asked for it, for the line that
     says what is used."""
-    llm = llmroster.require(program, llmroster.chapters_task(instructions))
+    llm = aichapters.model(program, instructions)
     if llm is None:
         return None
-    llm = llm.following(instructions)
     log("Chapters (%s): %s" % (flag, llm.describe()))
     return llm
 

@@ -40,11 +40,20 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from medialib import commands
-from medialib.lib import cuechapters, cuetimes, llmclient, modelmeter, runcontext, safety
+from medialib.lib import (
+    cuechapters,
+    cuetimes,
+    llmclient,
+    llmroster,
+    modelmeter,
+    runcontext,
+    safety,
+)
 
 __all__ = ["TRANSCRIPT_SUFFIXES", "Cue", "read_transcript", "cues_of", "find_transcript",
            "Passage", "passages", "generate", "PHASES", "Meter", "chapter_rows", "time_label",
-           "DEFAULT_MIN_MINUTES", "DEFAULT_TYPICAL_MINUTES", "span_label", "transcribe", "as_ready"]
+           "DEFAULT_MIN_MINUTES", "DEFAULT_TYPICAL_MINUTES", "span_label", "transcribe", "as_ready",
+           "model"]
 
 # The transcript formats read, in the order a folder holding several of them is
 # looked through: the two subtitle formats every recogniser can write,
@@ -257,6 +266,14 @@ _TITLE_RULES = (
     "what every title would share - the show's name, its format - and say what "
     "sets this chapter apart. A greeting, a sponsor read or a sign-off may be "
     "titled as what it is.")
+
+
+def model(program: str, instructions: str):
+    """The model the roster gives ``program`` for chapters, following the
+    user's own ``instructions`` where there are any; None when none is set up,
+    which has been said."""
+    llm = llmroster.require(program, llmroster.chapters_task(instructions))
+    return llm if llm is None else llm.following(instructions)
 
 
 def _asked(instructions: str, what: str) -> str:

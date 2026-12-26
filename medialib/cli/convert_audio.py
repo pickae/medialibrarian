@@ -1896,12 +1896,9 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
         _report_encoder(codec, bitrate, mono, adaptive)
     # Asked before anything is encoded: a model that cannot be reached is
     # better found out now than after the last encode.
-    llm = (llmroster.require(program, llmroster.chapters_task(instructions))
-           if ai_chapters else None)
+    llm = aichapters.model(program, instructions) if ai_chapters else None
     if ai_chapters and llm is None:
         return 1
-    if llm is not None:
-        llm = llm.following(instructions)
     runlog.warn_uncounted_progress()
     mkvtoolnix_unsaid = _settle_mkvtoolnix()
 

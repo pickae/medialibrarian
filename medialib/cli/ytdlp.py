@@ -31,11 +31,11 @@ from medialib.cli import ytdlp_library as librarycopy
 from medialib.cli import ytdlp_report as report
 from medialib.launch import launch
 from medialib.lib import (
+    aichapters,
     clioptions,
     downloadcleanup,
     ffmpegselect,
     languages,
-    llmroster,
     podcastfeeds,
     ramscratch,
     runcontext,
@@ -981,8 +981,7 @@ def _settle_and_run(options, tables, profiles, jobs_of, rows_of, ingest_of,
     # Asked before anything is fetched: a model that cannot be reached is
     # better found out now than after the first batch has been converted.
     if (options["aiChapters"] and not options["dryRun"]
-            and llmroster.require("ytdlp", llmroster.chapters_task(
-                options.get("instructions", ""))) is None):
+            and aichapters.model("ytdlp", options["instructions"]) is None):
         return 1
 
     if options["cleanUp"] and not options["dryRun"]:

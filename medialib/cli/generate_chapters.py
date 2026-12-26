@@ -36,7 +36,6 @@ from medialib.lib import (
     clioptions,
     enums,
     llmclient,
-    llmroster,
     ramscratch,
     runlog,
     safety,
@@ -183,10 +182,9 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
     # Only -w over chapter files already made needs no model at all.
     llm = None
     if todo:
-        llm = llmroster.require(program, llmroster.chapters_task(instructions))
+        llm = aichapters.model(program, instructions)
         if llm is None:
             return 1
-        llm = llm.following(instructions)
     os.makedirs(output_dir, exist_ok=True)
     safety.init_abort_flag()
     safety.trap_run_abort()
