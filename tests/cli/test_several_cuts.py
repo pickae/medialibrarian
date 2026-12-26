@@ -358,3 +358,31 @@ def test_two_plain_lists_of_chapters_make_an_ordinary_film(tmp_path,
                 "CHAPTER02=00:00:05.000", "CHAPTER02NAME=Two"],
         str(tmp_path)) == 0
     assert chapterdb.existing_chapters(again).names == ("One", "Two")
+
+
+@pytest.mark.media
+@pytest.mark.skipif(any(shutil.which(tool) is None for tool in
+                        ("ffmpeg", "ffprobe", "mkvmerge", "mkvextract",
+                         "mkvpropedit")),
+                    reason="needs ffmpeg and mkvtoolnix")
+@pytest.mark.parametrize("odd", [b"Har\xffour", b"Har\x01our"],
+                         ids=["not UTF-8", "a control character"])
+def test_an_odd_chapter_title_stops_no_command(tmp_path, odd):
+    """mkvextract prints such a title as it is, which is not XML."""
+    film = multicut.build(tmp_path / "in" / "film.mkv", multicut.CUTS[:1])
+    with open(film, "rb") as handle:
+        content = handle.read()
+    assert b"Harbour" in content
+    with open(film, "wb") as handle:
+        handle.write(content.replace(b"Harbour", odd))
+
+    assert joinphase.mismatch([film, film])[0] == ""
+    assert convertphase.backup_is_whole(film, film) == ""
+    again = str(shutil.copy(film, tmp_path / "again.mkv"))
+    assert chapterdb.write_chapters(film, chapterdb.ChapterSet(
+        "1", "Nordwind", "Blu-Ray", "eng", 5, 15.0,
+        ((0.0, "One"), (5.0, "Two"))))
+    assert chapters.write_chapters(
+        again, ["CHAPTER01=00:00:00.000", "CHAPTER01NAME=One",
+                "CHAPTER02=00:00:05.000", "CHAPTER02NAME=Two"],
+        str(tmp_path)) == 0

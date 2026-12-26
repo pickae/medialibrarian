@@ -26,7 +26,6 @@ index names are missed that way, so a command about to write asks
 from __future__ import annotations
 
 import os
-import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterator, Sequence
 from typing import BinaryIO, NamedTuple
 
@@ -66,6 +65,9 @@ _LARGEST = 16 * 1024 * 1024
 # damaged.
 _MOST_ELEMENTS = 1000
 _MOST_INDEXES = 8
+
+# The seconds mkvextract is given to look for editions.
+_LONGEST_LOOK = 120
 
 _NANOSECONDS = 1e9
 
@@ -331,21 +333,19 @@ def _is_matroska(path: str) -> bool:
 def holds_several(path: str) -> bool:
     """:func:`several` for a command about to replace the file's chapters or
     the file: where that finds no cuts, mkvextract is asked too, which also
-    finds chapters no index names. Without mkvextract the first answer
+    finds chapters no index names. Without an answer from it the first one
     stands."""
     if several(path):
         return True
     if not _is_matroska(path):
         return False
-    said = toolcapture.stdout_of(["mkvextract", path, "chapters", "-"])
-    try:
-        found = ElementTree.fromstring(said[said.find("<"):]).findall(
-            "EditionEntry")
-    except ElementTree.ParseError:
-        return False
-    return len(found) > 1 and any(
-        (edition.findtext("EditionFlagOrdered") or "").strip() == "1"
-        for edition in found)
+    # The tags are counted rather than the XML parsed: a title goes into it as
+    # the file has it, which can be bytes no XML may hold.
+    said = toolcapture.stdout_of(["mkvextract", path, "chapters",
+                                  "--output-charset", "UTF-8", "-"],
+                                 errors="replace", timeout=_LONGEST_LOOK)
+    return (said.count("<EditionEntry>") > 1
+            and "<EditionFlagOrdered>1</EditionFlagOrdered>" in said)
 
 
 def default_edition(found: Sequence[Edition]) -> Edition:

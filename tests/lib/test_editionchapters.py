@@ -163,7 +163,8 @@ class TestAskedBeforeWriting:
         asked = self._asked(monkeypatch, "\ufeff" + multicut.editions_xml())
         assert editionchapters.several(path) == ()
         assert editionchapters.holds_several(path)
-        assert asked == [["mkvextract", path, "chapters", "-"]]
+        assert asked == [["mkvextract", path, "chapters",
+                          "--output-charset", "UTF-8", "-"]]
 
     @pytest.mark.parametrize("answer", [
         "", "not XML", multicut.editions_xml(multicut.CUTS[:1]),
@@ -188,3 +189,36 @@ class TestAskedBeforeWriting:
         path.write_bytes(content)
         assert not editionchapters.holds_several(str(path))
         assert asked == []
+
+
+@pytest.mark.stubbed
+class TestWhatMkvextractMaySay:
+    """holds_several, with a stand-in for the tool itself."""
+
+    def _said(self, tmp_path, monkeypatch, script):
+        path = tmp_path / "film.mkv"
+        path.write_bytes(multicut.container(multicut.cluster(),
+                                            multicut.chapters_element()))
+        tools = tmp_path / "bin"
+        tools.mkdir()
+        (tools / "answer").write_bytes(
+            multicut.editions_xml().encode().replace(b"Harbour",
+                                                     b"\xff\x01"))
+        tool = tools / "mkvextract"
+        tool.write_text("#!/bin/sh\n" + script + "\n")
+        tool.chmod(0o755)
+        monkeypatch.setenv("PATH", "%s:/usr/bin:/bin" % tools)
+        return editionchapters.holds_several(str(path))
+
+    def test_an_odd_title_does_not_hide_the_cuts(self, tmp_path, monkeypatch):
+        assert self._said(tmp_path, monkeypatch, 'cat "${0%/*}/answer"')
+
+    @pytest.mark.parametrize("script", [
+        "echo 'Error: no'; exit 2", "echo '<Chapters><Edition'; exit 1",
+        "kill -9 $$", "printf '\\377\\376\\000'"])
+    def test_a_failing_tool_is_no_answer(self, tmp_path, monkeypatch, script):
+        assert not self._said(tmp_path, monkeypatch, script)
+
+    def test_one_that_hangs_is_given_up_on(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(editionchapters, "_LONGEST_LOOK", 0.2)
+        assert not self._said(tmp_path, monkeypatch, "exec sleep 20")

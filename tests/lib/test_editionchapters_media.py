@@ -131,3 +131,17 @@ def test_audio_taken_out_gets_the_default_cuts_chapters(film, tmp_path,
             "CHAPTER02=00:00:04.000", "CHAPTER02NAME=Crossing",
             "CHAPTER03=00:00:08.000", "CHAPTER03NAME=Landfall"]
     assert chapters.carries_chapters(out, rows)
+
+
+def test_mkvextract_names_every_edition_in_a_plain_locale(tmp_path,
+                                                          monkeypatch):
+    """In the C locale it stops at the first title beyond ASCII, unless told
+    what to write, and says nothing of the editions after it."""
+    first, second = multicut.CUTS
+    cuts = [(*first[:3], [(0, 4, "Überfahrt")]), second]
+    path = tmp_path / "film.mkv"
+    path.write_bytes(multicut.container(multicut.cluster(),
+                                        multicut.chapters_element(cuts)))
+    monkeypatch.setenv("LC_ALL", "C")
+    assert editionchapters.several(str(path)) == ()
+    assert editionchapters.holds_several(str(path))
