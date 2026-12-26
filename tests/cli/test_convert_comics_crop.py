@@ -59,6 +59,16 @@ class TestCropPlan:
         assert plan.box[2] - plan.box[0] == 900
         assert plan.box[1] <= plan.content[1] and plan.box[3] >= plan.content[3]
 
+    @pytest.mark.parametrize("cells, framed", [(182, True), (188, False)])
+    def test_the_frame_is_for_content_below_the_share_of_it(self, cells,
+                                                            framed):
+        # The frame is 900 wide, and 85 % of it 765: with the margin the
+        # content is 748 or 772 wide.
+        left = (W // 4 - cells) // 2
+        plan = cc.crop_plan(_page((0, 0, W, H)), _FRAME,
+                            _mask([(left, 14, left + cells, 336)]))
+        assert plan is not None and plan.framed is framed
+
     def test_a_band_set_apart_at_a_wide_edge_is_offered(self):
         # A hair at the top (rows 1-2), plain paper, then the content.
         page = _page((0, 0, W, H))

@@ -133,6 +133,20 @@ class TestOnePage:
         assert outcome.box[1] == 0
         assert "a title" in outcome.note
 
+    def test_a_side_a_band_moved_goes_back_to_the_ink_not_the_trim(
+            self, monkeypatch, pictures):
+        # The trim kept the whole page. The ink starts at the hair, 48 pixels
+        # down, and the content below it: the sides no band moved go back to
+        # the trim's.
+        page = Page("p.jpg", W, H, (0, 0, W, H), None, "white")
+        mask = _mask([(20, 12, 230, 14), (12, 24, 238, 345)])
+        monkeypatch.setattr(pageink, "ink_mask", lambda *_a: mask)
+        model = _Model(['{"verdict": "marks"}',
+                        '{"lost": ["top", "left"], "why": "a title"}'])
+        outcome = _review(page, model)
+        assert "cut the marks at the top edge" in outcome.note
+        assert outcome.box == (0, 38, 962, 1390)
+
     def test_content_in_a_strip_is_kept(self, monkeypatch, pictures):
         page = _hair_page(monkeypatch)
         model = _Model(['{"verdict": "content"}', '{"lost": []}'])

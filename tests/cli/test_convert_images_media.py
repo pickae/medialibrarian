@@ -426,6 +426,15 @@ class TestTheTrimLeavesSpecksOut:
         assert 96 <= left <= 100 and 146 <= top <= 150
         assert left + width == 900 and top + height == 1350
 
+    @pytest.mark.parametrize("size, kept", [((8, 8), False), ((16, 12), True)])
+    def test_the_smallest_mark_that_counts(self, tmp_path, size, kept):
+        """2 x 2 cells of ink are 16 in the mask, 4 x 3 are 30."""
+        page = self._page(tmp_path, "rectangle 100,152 899,1349",
+                          "rectangle 400,40 %d,%d" % (399 + size[0],
+                                                      39 + size[1]))
+        box, _corners = ci.box_and_corners(page, "10%", 1000, 1500)
+        assert box is not None and (box[3] == 40) is kept
+
     def test_a_page_of_specks_alone_is_blank(self, tmp_path):
         page = self._page(tmp_path, "rectangle 20,20 21,21",
                           "rectangle 900,1400 901,1401")

@@ -189,12 +189,7 @@ def box_without_specks(path: str, paper: str, fuzz: str, width: int,
     left out: brought in to the ink :func:`ink_mask` keeps at <least> - to
     within a cell of the content on the sides a speck held out, the exact box
     on the others. None when only specks were left - the page is blank.
-    <box> itself when the mask cannot be made.
-
-    The CPU's counterpart to av1gpu's ``--trim-specks``: a speck is told by a
-    different rule there, a dense neighbourhood rather than a connected area,
-    and on 4,009 pages the two agreed to within 16 pixels on 98 % at a
-    <least> of 24."""
+    <box> itself when the mask cannot be made."""
     mask = ink_mask(path, paper, fuzz, width, height, least)
     if mask is None:
         return box
