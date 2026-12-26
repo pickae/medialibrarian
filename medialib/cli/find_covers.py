@@ -83,6 +83,7 @@ from medialib.lib import (
     clioptions,
     coverattempts,
     covercheck,
+    editionchapters,
     enums,
     imagemagick,
     imagesizes,
@@ -363,9 +364,14 @@ def length_and_chapters(path: str) -> tuple[float, int]:
                                 "-show_chapters")
     try:
         seconds = float((found.get("format") or {}).get("duration") or 0)
-        return seconds, len(found.get("chapters") or [])
+        count = len(found.get("chapters") or [])
     except (AttributeError, TypeError, ValueError):
         return 0.0, 0
+    cuts = editionchapters.several(path)
+    if cuts:
+        cut = editionchapters.default_edition(cuts)
+        return cut.seconds or seconds, len(cut.played_marks())
+    return seconds, count
 
 
 def _setting_number(name: str) -> float:

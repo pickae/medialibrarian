@@ -34,6 +34,7 @@ from medialib.lib import (
     clioptions,
     console,
     durationcheck,
+    editionchapters,
     enums,
     ffmpegselect,
     formatting,
@@ -220,6 +221,14 @@ class Run:
                 log("Up to date, skipping: " + relative)
                 self.count("skipped")
                 return None
+
+        # Only mkvmerge writes a file with several cuts, and that is found out
+        # here rather than after hours of encoding.
+        if editionchapters.several(source) and not probes._has_tool("mkvmerge"):
+            runlog.error("%s: holds several cuts, which needs mkvmerge "
+                         "(mkvtoolnix) to keep: not converted" % relative)
+            self.count("failed")
+            return None
 
         # A large source (e.g. a 4K Blu-ray remux) can produce chunks plus a
         # rejoined video intermediate that exceed available RAM. Spill this

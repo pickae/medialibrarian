@@ -59,6 +59,7 @@ APPLY_BUFFER_FACTOR = 8
 _CHAPTER_VERDICTS = (("added", "given chapters"),
                      ("replaced", "had numbered ones replaced"),
                      ("kept", "already named"),
+                     ("cuts", "holding several cuts"),
                      ("unmatched", "with no set that fits"),
                      ("untagged", "untagged"), ("failed", "failed"))
 

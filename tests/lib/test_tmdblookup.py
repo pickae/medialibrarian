@@ -583,7 +583,7 @@ class TestTheLengthOfAFolder:
 
     def _measured(self, monkeypatch):
         seen = []
-        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
                             lambda paths: seen.append(list(paths)) or 7200.0)
         return seen
 
@@ -1632,7 +1632,7 @@ class TestTagPlexIds:
                                    "external_ids": {"imdb_id": "tt0000123"}})
             return None
         monkeypatch.setattr(tmdbclient, "_curl", fake_curl)
-        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
                             lambda _paths: 120 * 60.0)
         logs = []
         tmdblookup.tag_plex_ids(".", logs.append, SkipLog())
@@ -2191,7 +2191,7 @@ class TestTheNamesAReportAndAProbeSee:
             opened.extend((name, pathlib.Path(name).is_file()) for name in paths)
             return 7200.0
 
-        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
                             fake_duration)
         search = json.dumps({"results": [_row(1, "The Film", date="1962-01-01"),
                                          _row(2, "The Film", date="1962-01-01")]})
@@ -3707,7 +3707,7 @@ class TestAFolderThatSaysNoYear:
     """
 
     def _measured(self, monkeypatch, minutes):
-        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
                             lambda _paths: minutes * 60.0)
 
     def test_the_length_picks_it_out_and_the_catalogue_dates_it(
@@ -3863,7 +3863,7 @@ class TestAYearNoFilmCanHave:
         _catalogue(monkeypatch, {
             1: ("Moss Harbour 2099", "2017-03-01", 80, "tt0000101", ())},
             found_under={"Moss Harbour 2099"})
-        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
                             lambda _paths: 80 * 60.0)
         tmdblookup.tag_plex_ids(".", [].append, SkipLog())
         folder = tmp_path / "Moss Harbour 2099 (2017) {imdb-tt0000101}"
@@ -3947,7 +3947,7 @@ class TestTheYearTheCatalogueGives:
         _tree(tmp_path, ("Moss Harbour (2021)", ["Moss Harbour (2021).mkv"]))
         _catalogue(monkeypatch, {
             1: ("Moss Harbour", "2018-03-01", 64, "tt0000101", ())})
-        monkeypatch.setattr(tmdblookup.durationcheck, "total_duration",
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
                             lambda _paths: 64 * 60.0)
         logs = []
         tmdblookup.tag_plex_ids(".", logs.append, SkipLog())

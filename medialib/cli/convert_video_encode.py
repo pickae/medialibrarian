@@ -17,6 +17,7 @@ from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
+    editionchapters,
     formatting,
     gpu,
     modelserver,
@@ -318,7 +319,8 @@ def mux_final(relative: str, directory: str, settings, output: str,
               chaptered=None) -> int:
     """The final output: the encoded video, the separately encoded audio, and the
     source's subtitles, attachments, chapters and metadata, all stream-copied into
-    one Matroska.
+    one Matroska - by ffmpeg, or by mkvmerge with -k and for a source that holds
+    several cuts, which ffmpeg would write as one mixed list of chapters.
 
     Input 0 is the encoded video, input 1 the original (for the parts only it
     still has, and for passthrough audio), and any further inputs the encoded audio
@@ -328,10 +330,16 @@ def mux_final(relative: str, directory: str, settings, output: str,
     """
     source = os.path.join(settings.input_dir, relative)
     if settings.keep_tracks:
-        return _mux_keeping_tracks(relative, directory, source, output,
-                                   chaptered)
+        return _mux_with_mkvmerge(relative, directory, source, output,
+                                  chaptered)
     audio_args = rules.profile_args(rules.audio_profiles(),
                                     settings.audio_profile)
+    encoded_audio = [] if "-c:a copy" in audio_args else [
+        os.path.join(directory, name) for name in sorted(os.listdir(directory))
+        if name.startswith("audio") and name.endswith(".mka")]
+    if editionchapters.several(source):
+        return _mux_with_mkvmerge(relative, directory, source, output,
+                                  chaptered, encoded_audio)
 
     argv = ["ffmpeg", "-nostdin", "-hide_banner",
             *toolcapture.ffmpeg_loglevel(), "-nostats", "-y",
@@ -342,10 +350,8 @@ def mux_final(relative: str, directory: str, settings, output: str,
     if "-c:a copy" in audio_args:
         maps += ["-map", "1:a?"]
     else:
-        for name in sorted(os.listdir(directory)):
-            if not (name.startswith("audio") and name.endswith(".mka")):
-                continue
-            argv += ["-i", os.path.join(directory, name)]
+        for path in encoded_audio:
+            argv += ["-i", path]
             maps += ["-map", "%d:a" % next_input]
             next_input += 1
     maps += ["-map", "1:s?"]
@@ -386,12 +392,13 @@ def mux_final(relative: str, directory: str, settings, output: str,
     return 0
 
 
-def _mux_keeping_tracks(relative: str, directory: str, source: str,
-                        output: str, chaptered=None) -> int:
-    """-k's final output: the encoded video, then every other track of the
-    source exactly as it is there - audio, subtitles, attachments, chapters,
-    tags - combined by mkvmerge, which keeps each track's name, language and
-    flags where an ffmpeg remap would translate them.
+def _mux_with_mkvmerge(relative: str, directory: str, source: str,
+                       output: str, chaptered=None, encoded_audio=()) -> int:
+    """The encoded video, then every other track of the source exactly as it is
+    there - audio, subtitles, attachments, chapters, tags - combined by
+    mkvmerge, which keeps each track's name, language and flags where an ffmpeg
+    remap would translate them. The files of ``encoded_audio``, one track each,
+    stand in for the source's audio.
 
     Only the video comes from the encode, and only the source's video is left
     out of it, so a Dolby Vision enhancement layer muxed as a track of its own
@@ -400,8 +407,10 @@ def _mux_keeping_tracks(relative: str, directory: str, source: str,
     argv = ["mkvmerge", "--quiet", "-o", output,
             "--no-audio", "--no-subtitles", "--no-buttons", "--no-attachments",
             "--no-chapters", "--no-track-tags", "--no-global-tags",
-            os.path.join(directory, "video.mkv"),
-            "--no-video", source]
+            os.path.join(directory, "video.mkv")]
+    for path in encoded_audio:
+        argv += ["--no-chapters", "--no-global-tags", path]
+    argv += (["--no-audio"] if encoded_audio else []) + ["--no-video", source]
     # -A's chapters stand in for the source's - it had none to speak of - and
     # its transcript follows the source's subtitles.
     if chaptered is not None and chaptered.rows:

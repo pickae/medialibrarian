@@ -62,6 +62,12 @@ chapters and tags by `mkvmerge`, which keeps each track's name, language and fla
 (commentary, forced, …) unchanged. It needs `mkvmerge` and is refused together
 with `-a`, `-b` or `-s`.
 
+**A file that holds several cuts keeps them.** Such a Matroska file has an
+*edition* for each cut, with chapters of its own. Its converted copy is combined
+by `mkvmerge` with or without `-k`, since ffmpeg would write the chapters of
+every cut as one list. Without `mkvmerge` the file is refused before it is
+encoded.
+
 ## Chapters (`-A`)
 
 A video that has no chapters is given some, worked out by the language model the

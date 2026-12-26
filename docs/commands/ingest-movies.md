@@ -204,6 +204,7 @@ folder that name the same film and edition once the part token (`Part`,
 | a part missing (`Part1`, `Part3`), doubled, or numbered with two words (`Part1`, `cd2`) | left stacked, with a warning naming the part |
 | parts whose joined file is not as long as the parts together (two seconds a part either way), lacks their tracks, or has chapters that do not run on | left stacked: the joined file is thrown away |
 | parts whose joined name, or one of whose `- old` names, is already taken | left stacked: nothing is overwritten |
+| a part that itself holds several cuts (Matroska editions) | left stacked, with a warning naming the part |
 | a lone `Your Film (2020) Part1.mkv` | left as it is |
 | `Your Film (2020) Part1 - old.mkv`, `… Part2 - old.mkv` beside `Your Film (2020).mkv`, from an earlier run | left as they are: a joined film is joined once |
 
@@ -1192,6 +1193,7 @@ be in order, and reach past the middle of the film. Of the sets that fit:
 | no chapters | the best named set, or a numbered one when that is all there is |
 | numbered chapters | **replaced** only by a named set with the same number of chapters, each starting within a second of the film's own: the same marks, now with names. Numbered chapters at other times — a different authoring, or marks a muxer put every five minutes — are kept, since there is no point dropping marks the film already has |
 | named chapters | not looked up at all |
+| several cuts in one file (Matroska editions) | not looked up either: each cut has chapters of its own, and one list would replace them all. The run says so, and the closing count names such films |
 
 Among sets that fit, English names win deterministically, then the set more
 people confirmed. When fitting named sets compete across languages or when
@@ -1257,7 +1259,9 @@ audio, then lossless), a language only one of them has, the number of
 commentaries, the other bonus audio by kind (isolated score, music and effects,
 audio description, interview) and the chapters (named over numbered over
 none). **Subtitles are not weighed.** Whatever either file wins is listed
-under the verdict.
+under the verdict. A file that holds several cuts (Matroska editions) is
+compared by its default one, the cut a player starts with: its length and its
+chapters. Chapters are never carried into such a file.
 
 **A few seconds apart is the same cut.** A length difference under a minute is
 most often a studio logo more or less in front of the film. The offset the
@@ -1373,6 +1377,9 @@ The copy is asked three things:
 | the same length as the original | the library's own length measure — the one the ingest applied when it accepted the copy |
 | a video stream | the copy is the film, not a soundtrack that lost its picture |
 | at least the tracks the rules keep | the rules' own answer for the original's tracks — the same decision the copy was made by. A copy the rules would not have made is not the one that stands in for the original |
+
+Where either file holds several cuts (Matroska editions), its length does not
+say whether the other is all there, so the original is kept.
 
 **A dry run unless `-w` is given.** It says which original would be dropped and
 which would stay, with the reason, and changes nothing on disk. The ones kept

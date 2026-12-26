@@ -43,6 +43,7 @@ from medialib.lib import (
     console,
     diskturn,
     durationcheck,
+    editionchapters,
     episodes,
     ffmpegselect,
     keepparts,
@@ -161,7 +162,7 @@ def _show_for(folder: str, ids: dict | None = None, notes: list | None = None):
     if result.show is None and result.ambiguous:
         # Told apart by the episodes' lengths, measured only now that two
         # shows fit.
-        measured = rules.episodes_on_disk(folder, movierules._duration_of)
+        measured = rules.episodes_on_disk(folder, movierules._running_time_of)
         result = seriesidentify.identify(read.title, read.year, measured)
     if notes is not None:
         notes.extend(result.notes)
@@ -247,7 +248,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
     try:
         with treewalk.holding_out_discs():
             for root, name in zip(roots, names, strict=True):
-                films[name] = rules.films_in(root, movierules._duration_of)
+                films[name] = rules.films_in(root, movierules._running_time_of)
             held = [path for found in films.values() for path in found]
             with treewalk.holding_out(held):
                 return _run_phases(result, program, script_dir, roots, names,
@@ -623,6 +624,9 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     """One multi-episode file cut into one file per episode, the original
     kept as "<name> - old.mkv"; "" when done, else why not."""
     name = os.path.basename(path)
+    if editionchapters.several(path):
+        return ("it holds several cuts, whose chapters point into the whole "
+                "file")
     found = episodes.episodes_of(name)
     season = found[0][0]
     try:

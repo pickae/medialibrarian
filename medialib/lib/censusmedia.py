@@ -28,6 +28,7 @@ from medialib.lib import (
     audiobitrate,
     census,
     dolbyvision,
+    editionchapters,
     mediaprobe,
     runcontext,
     videobitrate,
@@ -237,6 +238,18 @@ def _chapter_count(document):
     return len(chapters)
 
 
+def _of_the_default_cut(path, duration, chapters):
+    """The probe's ``duration`` and ``chapters`` columns, as text - or the
+    default cut's, for a file that holds several: the probe measures all the
+    footage and runs every cut's chapters together."""
+    cuts = editionchapters.several(path)
+    if not cuts:
+        return duration, chapters
+    cut = editionchapters.default_edition(cuts)
+    return (str(cut.seconds) if cut.seconds else duration,
+            str(len(cut.played_marks())))
+
+
 def _format_field(document, name):
     section = document.get("format")
     if section is None:
@@ -322,6 +335,7 @@ def census_audio_row(path, separator=None):
     if video_streams and video_streams != "0":
         return None, "its suffix says audio but it holds a video track"
 
+    duration, chapters = _of_the_default_cut(path, duration, chapters)
     duration = census.to_seconds(duration)
     bitrate = census.to_int(bitrate)
     channels = census.to_int(channels)
@@ -473,6 +487,7 @@ def census_video_row(path, separator=None):
     if (video_streams or "0") == "0":
         return None, "its suffix says video but it holds no video track"
 
+    duration, chapters = _of_the_default_cut(path, duration, chapters)
     duration = census.to_seconds(duration)
     video_bitrate = census.to_int(video_bitrate)
     estimated = census.to_int(estimated)

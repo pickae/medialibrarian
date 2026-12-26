@@ -31,6 +31,7 @@ from medialib.lib import (
     aichapters,
     audiotracks,
     chapters,
+    editionchapters,
     languages,
     llmroster,
     mediaprobe,
@@ -220,7 +221,7 @@ def chapter(source: str, directory: str, llm, label: str, script_dir: str,
     ``allow_audio`` a source that has no dialogue subtitle to read is not
     transcribed but answered :data:`LATER`, for a caller that has whisper's
     turn to wait for."""
-    if chapters.chapter_count(source) > 0:
+    if chapters.chapter_count(source) > 0 or editionchapters.several(source):
         return None
     duration = chapters.duration_ms(source)
     if aichapters.too_short(duration):

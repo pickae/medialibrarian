@@ -104,6 +104,7 @@ picture, which over a library of scans is a run of its own.
 | books | **Counted on their text**: each one is converted with Calibre and counted from that, so epub, mobi, chm, azw3, azw, lit, fb2, docx, rtf, djvu and PDF all answer the same way instead of each needing its own extractor |
 | comics / books | **A `.pdf` is decided, not assumed**: it is in both the comic and the book extension lists, so which report it lands in comes from a look at its pages — a scan goes to comics, a text book to books. When a PDF misses the one-image-per-page scan check near the threshold or with zero matching pages (digitally drawn comics, tiled scans), a vision [model](../models.md) is asked about 2–3 rendered pages if one is configured and `comicPdfLlm` is on; verdicts are cached per file (`comicPdfCache`) so `content-census` and `convert-comics` always agree |
 | the `chapters` column | **A file with no chapter marks counts as one chapter**, not as none: it is one unbroken chapter, itself. So the `chapters` column adds up to how many parts a library holds rather than to how many somebody happened to mark up, and a mean chapter length is not a division by zero |
+| audio / video | **A Matroska file that holds several cuts is reported by its default one**, the cut a player starts with: `durationSeconds` and `chapters` are that cut's, while the size and the bitrates are the whole file's |
 
 **A lying suffix is skipped, not guessed at**: an `.mka` that holds a video
 track, an `.mp4` with no video in it, a `.cbz` that is not an archive or holds

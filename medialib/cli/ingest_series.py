@@ -367,7 +367,7 @@ def episodes_on_disk(show: str, durations=None) -> seriesidentify.OnDisk:
     measure = None
     if durations is None:
         def measure():
-            return episodes_on_disk(show, movies._duration_of)
+            return episodes_on_disk(show, movies._running_time_of)
     return seriesidentify.OnDisk(held, lengths, measure=measure)
 
 

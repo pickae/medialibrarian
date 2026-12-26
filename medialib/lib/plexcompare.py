@@ -102,6 +102,7 @@ class Profile(NamedTuple):
     chapters: int
     named_chapters: bool
     edition: str
+    editions: int = 1    # how many cuts the one file holds
 
 
 class Comparison(NamedTuple):
@@ -245,7 +246,8 @@ def _hdr(video: dict) -> str:
 def read_profile(path: str, edition: str = "") -> Profile | None:
     """What a file holds, read with mkvmerge (the tracks and their flags) and
     mediainfo (HDR, lossless or not, object audio) - None where mkvmerge
-    cannot read it."""
+    cannot read it. A file holding several cuts has the length and the chapters
+    of its default one."""
     identified = _run_json(["mkvmerge", "-J", path])
     tracks = identified.get("tracks")
     if not isinstance(tracks, list) or not tracks:
@@ -293,11 +295,14 @@ def read_profile(path: str, edition: str = "") -> Profile | None:
                       .get("duration"), float) / 1e9
     chapters = chapterdb.existing_chapters(path)
     names = chapters.names if chapters else ()
+    editions = chapters.editions if chapters else 1
+    if chapters and editions > 1:
+        seconds = chapters.seconds
     return Profile(path, seconds or (chapters.seconds if chapters else 0.0),
                    width, height, _hdr(videos[0]) if videos else "SDR",
                    tuple(soundtracks), tuple(commentaries), tuple(others),
                    len(names), chapterdb.is_named(names) if names else False,
-                   edition)
+                   edition, editions)
 
 
 def _other_kind(name: str) -> str:
