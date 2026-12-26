@@ -26,6 +26,7 @@ from medialib.lib import (
     pausecontrol,
     runlog,
     safety,
+    scenecuts,
     segments,
     toolcapture,
     upscale,
@@ -189,18 +190,32 @@ def encode_video_chunk(settings, token: str) -> int:
     return run_quiet_encode(argv, chunk_label, card=card_job(settings, args))
 
 
-def reconcat_video_only(relative: str, total: int, settings) -> int:
-    """The chunks re-joined into the video-only intermediate.
+def reconcat_video_only(relative: str, bounds: list, starts: list,
+                        settings) -> int:
+    """The chunks cut at <bounds> re-joined into the video-only intermediate,
+    each at the time its first frame has in the source (<starts>).
 
     The concat demuxer streams them through verbatim; because every chunk opens
     with a keyframe and the audio is no longer part of them, the join is seamless.
+    Each chunk's length is stated, because the one the demuxer works out for
+    itself is up to a frame too long, which adds up from join to join. It also
+    starts the first chunk at 0, so a video that starts later is moved back
+    to where it was.
     """
     directory = segments.chunk_dir_for(settings.chunk_root, relative)
+    total = len(bounds) - 1
+    chunks = [os.path.join(directory, "%04d.mkv" % index)
+              for index in range(total)]
+    first = starts[0]
+    if first is None:
+        first = videosource.start_time(chunks[0])
+    lengths = scenecuts.chunk_lengths(bounds, [first, *starts[1:]])
     listing = os.path.join(directory, "concat.txt")
     with open(listing, "w") as handle:
-        for index in range(total):
-            handle.write("file '%s'\n"
-                         % os.path.join(directory, "%04d.mkv" % index))
+        for index, chunk in enumerate(chunks):
+            handle.write("file '%s'\n" % chunk)
+            if index < total - 1:
+                handle.write("duration %.6f\n" % lengths[index])
 
     # The status row is still live here - the video pass is not over until the
     # chunks are re-joined - and the console erases it for this line.
@@ -208,7 +223,8 @@ def reconcat_video_only(relative: str, total: int, settings) -> int:
     return toolcapture.run(
         ["ffmpeg", "-nostdin", "-hide_banner", *toolcapture.ffmpeg_loglevel(),
          "-nostats", "-y", "-safe", "0", "-f", "concat",
-         "-i", listing, "-map", "0:v", "-c", "copy", "-f", "matroska",
+         "-i", listing, "-map", "0:v", "-c", "copy",
+         "-output_ts_offset", "%.6f" % first, "-f", "matroska",
          os.path.join(directory, "video.mkv")], relative).returncode
 
 
@@ -320,6 +336,14 @@ def output_path_for(relative: str, settings, replacing: bool) -> str:
     return sibling
 
 
+def _placed_input(path: str) -> list:
+    """An ffmpeg input whose streams keep the time they start at. ffmpeg shifts
+    every input to start at 0, which would pull a track that starts later than
+    the rest of the film forward."""
+    start = videosource.start_time(path)
+    return (["-itsoffset", "%.6f" % start] if start else []) + ["-i", path]
+
+
 def mux_final(relative: str, directory: str, settings, output: str,
               chaptered=None) -> int:
     """The final output: the encoded video, the separately encoded audio, and the
@@ -348,7 +372,7 @@ def mux_final(relative: str, directory: str, settings, output: str,
 
     argv = ["ffmpeg", "-nostdin", "-hide_banner",
             *toolcapture.ffmpeg_loglevel(), "-nostats", "-y",
-            "-i", os.path.join(directory, "video.mkv"),
+            *_placed_input(os.path.join(directory, "video.mkv")),
             "-i", source]
     maps = ["-map", "0:v"]
     next_input = 2
@@ -356,7 +380,7 @@ def mux_final(relative: str, directory: str, settings, output: str,
         maps += ["-map", "1:a?"]
     else:
         for path in encoded_audio:
-            argv += ["-i", path]
+            argv += _placed_input(path)
             maps += ["-map", "%d:a" % next_input]
             next_input += 1
     maps += ["-map", "1:s?"]

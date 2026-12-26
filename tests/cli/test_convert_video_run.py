@@ -20,7 +20,7 @@ from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_run as run_module
 from medialib.cli import convert_video_source as videosource
 from medialib.cli import convert_video_startup as startup
-from medialib.lib import durationcheck, hdr10plus, hostos, runlog
+from medialib.lib import durationcheck, hdr10plus, hostos, runlog, upscale
 
 pytestmark = pytest.mark.fs
 
@@ -912,7 +912,7 @@ class TestTheVerbosePreparation:
                                 lambda path: False)
             monkeypatch.setattr(run_module.scenecuts, "aligned_bounds",
                                 lambda source, bounds, accel="": (
-                                    list(bounds), []))
+                                    list(bounds), [], []))
             monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
             details = []
             monkeypatch.setattr(runlog, "detail", details.append)
@@ -1061,3 +1061,34 @@ class TestSvtBuildPerFile:
     def test_a_non_svt_profile_is_left_alone(self, settle):
         settings = settle("smpte2084", video_profile="x265Fast")
         assert settings.svt_ffmpeg == ""
+
+
+@pytest.mark.pure
+class TestTheChunksOfALateVideo:
+    """The source's times count from where the container starts, and the
+    upscaler's frame numbers from the video's own first frame."""
+
+    def _tokens(self, monkeypatch, tmp_path, **settings_kwargs):
+        seen = []
+        monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        monkeypatch.setattr(run_module.console, "current", lambda: types
+                            .SimpleNamespace(show=lambda *a, **k: None))
+        monkeypatch.setattr(run_module, "_run_chunk_pool",
+                            lambda settings, tokens, width: seen.extend(
+                                token.split(rules.UNIT)[3] for token in tokens))
+        monkeypatch.setattr(encode, "reconcat_video_only",
+                            lambda *a, **k: 0)
+        settings = rules.Settings(**settings_kwargs)
+        run_module.Run(settings)._encode(
+            settings, "clip.mkv", str(tmp_path), 20.0,
+            ["0", "10.490", "20.000"], "", starts=[0.5, 10.5])
+        return seen
+
+    def test_a_seek_is_in_the_sources_times(self, monkeypatch, tmp_path):
+        assert self._tokens(monkeypatch, tmp_path) == ["0", "10.490"]
+
+    def test_the_upscaler_counts_from_the_first_frame(self, monkeypatch,
+                                                      tmp_path):
+        starts = self._tokens(monkeypatch, tmp_path, upscale_size="64x64",
+                              upscale_fps="25/1")
+        assert [upscale.frame_at(start, "25/1") for start in starts] == [0, 250]

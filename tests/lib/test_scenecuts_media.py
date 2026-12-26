@@ -71,9 +71,10 @@ def test_the_black_gap_is_black(source):
 
 def test_the_cuts_move_onto_the_changes(source):
     bounds = ["0", "3.667", "7.333", "11.000"]
-    out, kinds = scenecuts.aligned_bounds(str(source), bounds)
+    out, kinds, starts = scenecuts.aligned_bounds(str(source), bounds)
     assert kinds == ["scene", "black"]
-    assert float(out[1]) == pytest.approx(HARD_CUT - 0.02, abs=0.001)
+    assert float(out[1]) == pytest.approx(HARD_CUT - 0.01, abs=0.001)
+    assert starts[:2] == [0.0, pytest.approx(HARD_CUT, abs=0.001)]
     assert BLACK[0] - 0.04 < float(out[2]) < BLACK[1]
 
 
@@ -88,10 +89,10 @@ def chunked(source, tmp_path_factory):
                               video_profile="x265Fast")
     directory = segments.chunk_dir_for(settings.chunk_root, "clip.mkv")
     os.makedirs(directory, exist_ok=True)
-    bounds, _kinds = scenecuts.aligned_bounds(
+    bounds, _kinds, starts = scenecuts.aligned_bounds(
         str(source), ["0", "3.667", "7.333", "11.000"])
     run_module.Run(settings)._encode(settings, "clip.mkv", directory, LENGTH,
-                                     bounds, "")
+                                     bounds, "", starts=starts)
     yield directory
     patch.undo()
 

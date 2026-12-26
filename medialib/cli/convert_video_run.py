@@ -96,6 +96,8 @@ class Plan:
         # and what each interior one was moved onto.
         self.bounds: list = []
         self.cut_kinds: list = []
+        # The time of each chunk's first frame, None where it was not read.
+        self.starts: list = []
         # The scratch holding a Dolby Vision intermediate, and whether this file
         # holds the run's one slot for it.
         self.scratch = ""
@@ -436,7 +438,7 @@ class Run:
             raise _NotConverted()
         if plan.bounds:
             pausecontrol.wait_while_paused()
-            plan.bounds, plan.cut_kinds = scenecuts.aligned_bounds(
+            plan.bounds, plan.cut_kinds, plan.starts = scenecuts.aligned_bounds(
                 rules.video_source_for(relative, settings.input_dir,
                                        settings.dolby_vision_source),
                 plan.bounds, settings.decode_accel)
@@ -516,7 +518,7 @@ class Run:
             self._encode(settings, relative, directory, plan.video_duration,
                          plan.bounds,
                          plan.size_text, scenecuts.describe(plan.cut_kinds),
-                         plan.position)
+                         plan.position, plan.starts)
             frames, micros, _written = rules.sum_encode_progress(directory)
         finally:
             # The intermediate has been read for the last time - everything
@@ -838,9 +840,10 @@ class Run:
 
     def _encode(self, settings, relative: str, directory: str,
                 duration: float, bounds: list, size_text: str,
-                cuts: str = "", position: str = "") -> int:
+                cuts: str = "", position: str = "", starts=()) -> int:
         """The video pass, whole or cut at <bounds>, with the status row pinned
-        under it. <position> is the file's place in the run (Plan.position).
+        under it. <position> is the file's place in the run (Plan.position),
+        <starts> the time of each chunk's first frame as far as it is known.
 
         A failing pass is deliberately not fatal: the completeness check is the
         single arbiter of whether there is a usable video, so a broken encode skips
@@ -865,9 +868,16 @@ class Run:
         log("%sChunking %s (%s) into %d parts%s..."
             % (position, relative, size_text, total,
                " (cut %s)" % cuts if cuts else ""))
+        starts = list(starts) or [None] * total
+        cut_at = bounds
+        if settings.upscale_size and starts[0]:
+            # The upscaler numbers frames from the video's first one, not from
+            # where the container starts.
+            cut_at = ["%.3f" % max(0.0, formatting.awk_number(bound)
+                                   - starts[0]) for bound in bounds]
         tokens = []
         for index in range(total):
-            start, end = bounds[index], bounds[index + 1]
+            start, end = cut_at[index], cut_at[index + 1]
             span = "%.3f" % (formatting.awk_number(end)
                              - formatting.awk_number(start))
             tokens.append(rules.UNIT.join(
@@ -879,7 +889,7 @@ class Run:
         # half-encoded chunk set.
         if safety.abort_requested():
             return safety.INTERRUPTED_EXIT_STATUS
-        encode.reconcat_video_only(relative, total, settings)
+        encode.reconcat_video_only(relative, bounds, starts, settings)
         return 0
 
     def finish(self, relative: str, directory: str, duration: float,
