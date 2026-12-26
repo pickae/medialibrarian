@@ -416,6 +416,11 @@ def compare(new: Profile, old: Profile,
         elif theirs > mine:
             old_better.append("%s: %s vs %s" % (what, said_old, said_new))
 
+    for more, fewer, better in ((new.editions, old.editions, new_better),
+                                (old.editions, new.editions, old_better)):
+        if more > fewer:
+            better.append("%d cuts in the one file, against %d"
+                          % (more, fewer))
     weigh("resolution", tier(new.width, new.height), tier(old.width, old.height),
           _tier_name(new), _tier_name(old))
     weigh("HDR", _HDR_RANK.get(new.hdr, 0), _HDR_RANK.get(old.hdr, 0),

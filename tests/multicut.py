@@ -27,6 +27,11 @@ CUTS = (
      [(0, 4, "Harbour"), (12, 15, "Short Crossing"), (8, 12, "Landfall")]),
 )
 
+# Two plain lists of chapters, as mkvmerge writes them when both of the files
+# it combines have chapters: an ordinary file, which plays from end to end.
+UNORDERED = tuple((name, default, False, chapters)
+                  for name, default, _ordered, chapters in CUTS)
+
 
 def _element(identifier: int, payload: bytes) -> bytes:
     raw = identifier.to_bytes((identifier.bit_length() + 7) // 8, "big")
@@ -37,6 +42,22 @@ def _number(identifier: int, value: int) -> bytes:
     return _element(identifier, value.to_bytes(8, "big"))
 
 
+def container(*parts: bytes) -> bytes:
+    """A Matroska whose segment holds ``parts``."""
+    return _element(0x1A45DFA3, b"") + _element(0x18538067, b"".join(parts))
+
+
+def cluster() -> bytes:
+    return _element(0x1F43B675, bytes(64))
+
+
+def index(target: int, position: int) -> bytes:
+    """An index saying that ``target`` is at ``position`` in the segment."""
+    return _element(0x114D9B74, _element(
+        0x4DBB, _element(0x53AB, target.to_bytes(4, "big"))
+        + _number(0x53AC, position)))
+
+
 def chapters_element(cuts=CUTS) -> bytes:
     payload = b""
     for name, default, ordered, chapters in cuts:
@@ -44,11 +65,12 @@ def chapters_element(cuts=CUTS) -> bytes:
         if name:
             edition += _element(0x4520, _element(0x4521, name.encode()))
         for chapter in chapters:
-            start, end, title, *extra = chapter
+            start, end, *titles = chapter
             edition += _element(0xB6, b"".join([
                 _number(0x91, round(start * 1e9)),
-                _number(0x92, round(end * 1e9)), *extra,
-                _element(0x80, _element(0x85, title.encode()))]))
+                _number(0x92, round(end * 1e9)),
+                *(_element(0x80, _element(0x85, title.encode()))
+                  for title in titles)]))
         payload += _element(0x45B9, edition)
     return _element(0x1043A770, payload)
 
@@ -58,28 +80,21 @@ def write_skeleton(path, cuts=CUTS, *, at_the_end: bool = True,
     """A Matroska at ``path`` holding ``cuts``: its chapters behind the
     footage, where only the index finds them, or in front of it. With
     ``second_index`` the first index names only a second one."""
-
-    def index(target: int, position: int) -> bytes:
-        return _element(0x114D9B74, _element(
-            0x4DBB, _element(0x53AB, target.to_bytes(4, "big"))
-            + _number(0x53AC, position)))
-
     chapters = chapters_element(cuts) if cuts else b""
-    cluster = _element(0x1F43B675, bytes(64))
+    footage = cluster()
     if not cuts:
-        payload = cluster
+        payload = footage
     elif at_the_end:
         size = len(index(0x1043A770, 0))
-        behind = size + len(cluster)
+        behind = size + len(footage)
         if second_index:
-            payload = (index(0x114D9B74, behind) + cluster
+            payload = (index(0x114D9B74, behind) + footage
                        + index(0x1043A770, behind + size) + chapters)
         else:
-            payload = index(0x1043A770, behind) + cluster + chapters
+            payload = index(0x1043A770, behind) + footage + chapters
     else:
-        payload = _element(0xEC, bytes(16)) + chapters + cluster
-    Path(path).write_bytes(_element(0x1A45DFA3, b"")
-                           + _element(0x18538067, payload))
+        payload = _element(0xEC, bytes(16)) + chapters + footage
+    Path(path).write_bytes(container(payload))
     return str(path)
 
 

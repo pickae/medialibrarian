@@ -27,8 +27,11 @@ from medialib.cli import ingest_series_run as series_run
 from medialib.lib import (
     censusmedia,
     chapterdb,
+    chapters,
+    durationcheck,
     editionchapters,
     mediaprobe,
+    plexcompare,
     toolcapture,
 )
 from tests import multicut
@@ -76,12 +79,13 @@ class TestTheChapterLookup:
         assert said == ["Chapters: 2 film(s) already named, 1 holding several "
                         "cuts"]
 
+    @pytest.mark.parametrize("cuts", [multicut.CUTS[:1], multicut.UNORDERED])
     def test_a_film_of_one_cut_is_looked_up_as_ever(self, tmp_path,
-                                                    monkeypatch):
+                                                    monkeypatch, cuts):
         folder = tmp_path / FILM
         folder.mkdir()
         path = multicut.write_skeleton(folder / (FILM + ".mkv"),
-                                       multicut.CUTS[:1])
+                                       cuts)
         _probed(monkeypatch, chapters=[])
         assert chapterdb.examine(path) == (
             "", "Nordwind", chapterdb.Existing(15.0, ()))
@@ -136,6 +140,45 @@ class TestWhatIsRefused:
         assert joinphase.mismatch([plain, plain])[0] == ""
         assert joinphase.mismatch([plain, cuts])[0] == \
             "part 2 holds several cuts"
+
+    def test_two_plain_lists_of_chapters_are_refused_nothing(self, tmp_path,
+                                                             monkeypatch):
+        """Whether joined, split or checked as an improved copy, the file goes
+        on to what every other file is asked."""
+        path = multicut.write_skeleton(tmp_path / "Harbour s01e02-e03.mkv",
+                                       multicut.UNORDERED)
+        document = json.dumps({
+            "container": {"properties": {"duration": 15_000_000_000}},
+            "tracks": [{"type": "video"}], "chapters": []}).encode()
+        monkeypatch.setattr(joinphase.filmrecord, "output",
+                            lambda *_a: joinphase.filmrecord.Answer(0, document))
+        assert joinphase.mismatch([path, path])[0] == ""
+        assert "length" in convertphase.backup_is_whole(path, path)
+        monkeypatch.setattr(series_run, "_show_for", lambda _folder: None)
+        assert "its show is not identified" in series_run.split_file(
+            path, str(tmp_path), lambda _line: None)
+
+    def test_cuts_only_mkvextract_finds_are_refused_as_well(self, tmp_path,
+                                                            monkeypatch):
+        path = tmp_path / "Harbour s01e02-e03.mkv"
+        path.write_bytes(multicut.container(multicut.cluster(),
+                                            multicut.chapters_element()))
+        path = str(path)
+        monkeypatch.setattr(editionchapters.toolcapture, "stdout_of",
+                            lambda *_a, **_k: multicut.editions_xml())
+        document = json.dumps({
+            "container": {"properties": {"duration": 15_000_000_000}},
+            "tracks": [{"type": "video"}], "chapters": []}).encode()
+        monkeypatch.setattr(joinphase.filmrecord, "output",
+                            lambda *_a: joinphase.filmrecord.Answer(0, document))
+        assert "holds several cuts" in joinphase.mismatch([path, path])[0]
+        assert "holds several cuts" in convertphase.backup_is_whole(path, path)
+        assert "holds several cuts" in series_run.split_file(
+            path, str(tmp_path), lambda _line: None)
+        assert not chapterdb.write_chapters(path, chapterdb.ChapterSet(
+            "", "", "", "", 0, 0.0, ((0.0, "One"),)))
+        assert chapters.write_chapters(path, [], str(tmp_path)) == \
+            chapters.SEVERAL_EDITIONS
 
     def test_an_original_is_kept_whichever_file_holds_the_cuts(self, tmp_path):
         plain = multicut.write_skeleton(tmp_path / "plain.mkv", ())
@@ -203,13 +246,16 @@ class TestTheConversionsMux:
         video = argv.index(os.path.join(chunks, "video.mkv"))
         assert argv[video + 1:] == ["--no-video", source]
 
-    @pytest.mark.parametrize("cuts", [(), multicut.CUTS[:1]])
+    @pytest.mark.parametrize("cuts", [
+        (), multicut.CUTS[:1], multicut.UNORDERED])
     def test_any_other_file_is_muxed_by_ffmpeg(self, conversion, cuts):
         assert conversion(cuts)[0][0] == "ffmpeg"
 
-    def test_without_mkvmerge_it_is_refused_before_the_encode(
-            self, tmp_path, monkeypatch):
-        multicut.write_skeleton(tmp_path / "film.mkv")
+    @pytest.mark.parametrize("cuts, failed", [
+        (multicut.CUTS, 1), (multicut.UNORDERED, 0)])
+    def test_only_several_cuts_are_refused_without_mkvmerge(
+            self, tmp_path, monkeypatch, cuts, failed):
+        multicut.write_skeleton(tmp_path / "film.mkv", cuts)
         run = convert_run.Run(rules.Settings(
             input_dir=str(tmp_path), output_dir=str(tmp_path / "out"),
             script_dir="", chunk_root=str(tmp_path / "chunks")))
@@ -219,8 +265,19 @@ class TestTheConversionsMux:
                             lambda _path: 15.0)
         monkeypatch.setattr(convert_run.videosource, "_video_duration",
                             lambda *_a: 15.0)
-        assert run.prepare("film.mkv") is None
-        assert run.failed == 1
+
+        class Reached(Exception):
+            """Past the refusal, on to what every file is asked."""
+
+        def on(*_a):
+            raise Reached
+        monkeypatch.setattr(convert_run.videosource, "video_dimensions", on)
+        if failed:
+            assert run.prepare("film.mkv") is None
+        else:
+            with pytest.raises(Reached):
+                run.prepare("film.mkv")
+        assert run.failed == failed
 
 
 def _has_svt():
@@ -259,3 +316,45 @@ def test_a_converted_film_keeps_its_cuts(tmp_path, options):
                     capture_output=True).stdout)["tracks"]]
 
     assert tracks(output) == tracks(source)
+
+
+@pytest.mark.media
+@pytest.mark.skipif(any(shutil.which(tool) is None for tool in
+                        ("ffmpeg", "ffprobe", "mkvmerge", "mkvextract",
+                         "mkvpropedit", "mediainfo")),
+                    reason="needs ffmpeg, mkvtoolnix and mediainfo")
+def test_two_plain_lists_of_chapters_make_an_ordinary_film(tmp_path,
+                                                           monkeypatch):
+    """What mkvmerge makes of two files that both have chapters is measured by
+    its whole length and every chapter ffprobe reports, and may be written
+    to."""
+    film = multicut.build(tmp_path / "in" / "film.mkv", multicut.UNORDERED)
+    assert len(editionchapters.editions(film)) == 2
+
+    def read():
+        out = tmp_path / "rows.txt"
+        chapters.extract_chapters(film, str(out))
+        return (find_covers.length_and_chapters(film),
+                vars(ingest_extras.probe(film)),
+                censusmedia.census_video_row(film),
+                chapterdb.existing_chapters(film),
+                plexcompare.read_profile(film),
+                durationcheck.running_time([film]),
+                out.read_text())
+
+    found = read()
+    assert found[0] == (pytest.approx(15.0, abs=0.1), 4)
+    with monkeypatch.context() as patched:
+        patched.setattr(editionchapters, "editions", lambda _path: ())
+        assert read() == found
+
+    one = chapterdb.ChapterSet("1", "Nordwind", "Blu-Ray", "eng", 5, 15.0,
+                               ((0.0, "One"), (5.0, "Two")))
+    again = str(shutil.copy(film, tmp_path / "again.mkv"))
+    assert chapterdb.write_chapters(film, one)
+    assert chapterdb.existing_chapters(film).names == ("One", "Two")
+    assert chapters.write_chapters(
+        again, ["CHAPTER01=00:00:00.000", "CHAPTER01NAME=One",
+                "CHAPTER02=00:00:05.000", "CHAPTER02NAME=Two"],
+        str(tmp_path)) == 0
+    assert chapterdb.existing_chapters(again).names == ("One", "Two")

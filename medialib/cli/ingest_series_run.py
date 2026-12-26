@@ -624,7 +624,7 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     """One multi-episode file cut into one file per episode, the original
     kept as "<name> - old.mkv"; "" when done, else why not."""
     name = os.path.basename(path)
-    if editionchapters.several(path):
+    if editionchapters.holds_several(path):
         return ("it holds several cuts, whose chapters point into the whole "
                 "file")
     found = episodes.episodes_of(name)

@@ -15,6 +15,7 @@ import subprocess
 import pytest
 
 from medialib.lib import chapters
+from tests import multicut
 
 pytestmark = pytest.mark.stubbed
 
@@ -851,3 +852,18 @@ def test_and_the_vorbis_comment_containers_still_do_not(tmp_path, tags, name):
                              run=run, probe=lambda s: FLAT)
     assert len(tags.calls) == 1
     assert run.calls == []
+
+
+@pytest.mark.fs
+def test_a_chapter_of_a_film_of_several_cuts_is_named_as_ffprobe_has_it(
+        tmp_path):
+    """An untitled one by its number, one titled in several languages by the
+    last of them."""
+    path = multicut.write_skeleton(tmp_path / "film.mkv", (
+        ("Extended", True, True, [(0, 4), (4, 8, "Hafen", "Harbour")]),
+        multicut.CUTS[1]))
+    out = tmp_path / "rows.txt"
+    assert chapters.extract_chapters(path, str(out)) == 0
+    assert out.read_text().splitlines() == [
+        "CHAPTER01=00:00:00.000", "CHAPTER01NAME=Chapter 01",
+        "CHAPTER02=00:00:04.000", "CHAPTER02NAME=Harbour"]

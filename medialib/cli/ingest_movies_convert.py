@@ -292,7 +292,7 @@ def backup_is_whole(movie: str, old: str, kept: tuple = ("en",)) -> str:
     whether the other's is all there, and the original stays.
     """
     for path, which in ((movie, "copy"), (old, "original")):
-        if editionchapters.several(path):
+        if editionchapters.holds_several(path):
             return ("the %s holds several cuts, which cannot be checked "
                     "against one length" % which)
     new_length = durationcheck.media_duration(movie)

@@ -223,3 +223,29 @@ def test_another_speed_is_measured(tmp_path):
     assert timing is not None
     assert abs(timing.speed - 48000 / 48048) < 2e-5
     assert abs(timing.start - 2.0) < 0.02
+
+
+@pytest.mark.pure
+class TestAFileOfSeveralCuts:
+    """A file is never dispensable while the other holds fewer cuts."""
+
+    def test_the_library_s_is_not_replaced_by_a_better_single_cut(self):
+        found = pc.compare(_profile(width=3840, height=2160),
+                           _profile()._replace(editions=2))
+        assert found.verdict == "mixed"
+        assert found.old_better == ["2 cuts in the one file, against 1"]
+
+    def test_an_equal_single_cut_adds_nothing(self):
+        assert pc.compare(_profile(),
+                          _profile()._replace(editions=2)).verdict == "old"
+
+    def test_a_new_file_of_several_is_not_nothing(self):
+        found = pc.compare(_profile()._replace(editions=3),
+                           _profile(width=3840, height=2160)._replace(
+                               editions=2))
+        assert found.verdict == "mixed"
+        assert found.new_better == ["3 cuts in the one file, against 2"]
+
+    def test_as_many_cuts_say_nothing(self):
+        two = _profile()._replace(editions=2)
+        assert pc.compare(two, two).verdict == "same"

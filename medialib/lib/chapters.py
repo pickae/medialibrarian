@@ -471,11 +471,15 @@ def _flat_chapters(src: str) -> str:
     editions = editionchapters.several(src)
     if editions:
         marks = editionchapters.default_edition(editions).file_marks()
-        return "\n".join(
-            'chapters.chapter.%d.start_time="%.6f"\n'
-            'chapters.chapter.%d.tags.title="%s"'
-            % (index, start, index, " ".join(name.splitlines()))
-            for index, (start, name) in enumerate(marks))
+        lines = []
+        for index, (start, name) in enumerate(marks):
+            lines.append('chapters.chapter.%d.start_time="%.6f"'
+                         % (index, start))
+            # One without a title is named by its number, as ffprobe's are.
+            if name:
+                lines.append('chapters.chapter.%d.tags.title="%s"'
+                             % (index, " ".join(name.splitlines())))
+        return "\n".join(lines)
     return mediaprobe.output(src, "-show_chapters", "-of", "flat")
 
 
@@ -668,7 +672,7 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
     than whatever the join carried over, so a cover stream cannot displace the
     chapter track and the cover added later is the only one.
     """
-    if editionchapters.several(target):
+    if editionchapters.holds_several(target):
         return SEVERAL_EDITIONS
     rows = os.path.join(tmp_dir, "generated.chapters.txt")
     with open(rows, "w", encoding="utf-8") as handle:

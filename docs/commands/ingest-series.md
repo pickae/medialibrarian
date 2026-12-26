@@ -245,7 +245,7 @@ run is given `-A`. With it, the file is cut into one file per episode:
 4. `mkvmerge` cuts at the chosen times without re-encoding, so the cut lands on
    the nearest keyframe. The original is kept as `<name> - old.mkv`.
 
-A file that holds several cuts (Matroska editions) is left whole.
+A file that holds several cuts (ordered Matroska editions) is left whole.
 
 ## Media server comparison and carry-over (`plex`)
 

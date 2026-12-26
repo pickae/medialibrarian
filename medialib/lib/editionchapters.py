@@ -8,25 +8,32 @@ length is that of all the footage, including pieces only another cut plays,
 and ffprobe runs the chapters of every edition together into one list, leaving
 out each one that does not start later than all before it.
 
-So a file with more than one edition is read here, and spoken of by its
-*default* edition: the one flagged so, else the first, which is what a player
-starts with. A file with one edition or none is what the tools say it is.
+So a file that holds several cuts - more than one edition, an ordered one among
+them - is read here, and spoken of by its *default* edition: the one flagged
+so, else the first, which is what a player starts with. Every other file is what
+the tools say it is, one with several editions of which none is ordered too:
+each of those plays the file from end to end.
 
 The editions are read from the file itself rather than with mkvextract: the
 question is asked of every file a command looks at, and all but a few answer
 no. Following the header's index to the chapters takes a fraction of a
 millisecond where starting mkvextract takes over twenty, and a command that has
-no other use for mkvtoolnix can ask it too.
+no other use for mkvtoolnix can ask it too. Chapters behind the footage that no
+index names are missed that way, so a command about to write asks
+:func:`holds_several`, which has mkvextract look as well.
 """
 
 from __future__ import annotations
 
 import os
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterator, Sequence
 from typing import BinaryIO, NamedTuple
 
+from medialib.lib import toolcapture
+
 __all__ = ["Chapter", "Edition", "default_edition", "editions",
-           "running_time", "several"]
+           "holds_several", "running_time", "several"]
 
 # The Matroska elements read, by id.
 _EBML = 0x1A45DFA3
@@ -55,7 +62,8 @@ _ATOM_STRING = 0x85
 _LARGEST = 16 * 1024 * 1024
 
 # How many elements in front of the footage are stepped over looking for the
-# index, and how many indexes are followed, before a file is taken for damaged.
+# index, and how many of its entries are followed, before a file is taken for
+# damaged.
 _MOST_ELEMENTS = 1000
 _MOST_INDEXES = 8
 
@@ -151,11 +159,19 @@ def _elements(raw: bytes) -> Iterator[tuple[int, bytes]]:
 
 def _header(handle: BinaryIO, at: int) -> tuple[int, int, int]:
     """(id, size, where the payload starts) of the element at ``at``."""
+    if at >= os.fstat(handle.fileno()).st_size:
+        raise _DamagedError
     handle.seek(at)
     raw = handle.read(12)
     element, used = _number(raw, 0, True)
     size, used = _number(raw, used, False)
     return element, size, at + used
+
+
+def _integer(raw: bytes) -> int:
+    if len(raw) > 8:
+        raise _DamagedError
+    return int.from_bytes(raw, "big")
 
 
 def _payload(handle: BinaryIO, at: int, size: int) -> bytes:
@@ -177,8 +193,10 @@ def _indexed(raw: bytes) -> tuple[list[int], list[int]]:
         if element != _SEEK:
             continue
         fields = dict(_elements(entry))
-        target = int.from_bytes(fields.get(_SEEK_ID, b""), "big")
-        position = int.from_bytes(fields.get(_SEEK_POSITION, b""), "big")
+        if _SEEK_POSITION not in fields:
+            continue
+        target = _integer(fields.get(_SEEK_ID, b""))
+        position = _integer(fields[_SEEK_POSITION])
         if target == _CHAPTERS:
             chapters.append(position)
         elif target == _SEEK_HEAD:
@@ -186,54 +204,53 @@ def _indexed(raw: bytes) -> tuple[list[int], list[int]]:
     return chapters, indexes
 
 
-def _chapters_payload(handle: BinaryIO) -> bytes:
-    """The file's chapter element, b"" when it has none: taken from what comes
-    before the footage, or from where the index there says it is."""
+def _chapter_payloads(handle: BinaryIO) -> list[bytes]:
+    """The file's chapter elements, in its own order: those before the
+    footage, and those the index there names. An index entry that leads to
+    anything else is passed over."""
     element, size, at = _header(handle, 0)
     if element != _EBML or size < 0:
-        return b""
+        return []
     element, size, segment = _header(handle, at + size)
     if element != _SEGMENT:
-        return b""
-    whole = os.fstat(handle.fileno()).st_size
-    end = whole if size < 0 else min(whole, segment + size)
+        return []
 
-    indexes: list[int] = []
+    found: dict[int, bytes] = {}
     seen: set[int] = set()
+    named: list[int] = []
+    indexes: list[int] = []
+
+    def read(at: int, element: int, size: int, start: int) -> None:
+        seen.add(at)
+        if element == _CHAPTERS:
+            found[at] = _payload(handle, start, size)
+        elif element == _SEEK_HEAD:
+            chapters, more = _indexed(_payload(handle, start, size))
+            named.extend(segment + position for position in chapters)
+            indexes.extend(segment + position for position in more)
+
     at = segment
     for _ in range(_MOST_ELEMENTS):
-        if at >= end:
+        try:
+            element, size, start = _header(handle, at)
+            read(at, element, size, start)
+        except _DamagedError:
             break
-        element, size, start = _header(handle, at)
-        if element == _CHAPTERS:
-            return _payload(handle, start, size)
-        if element == _SEEK_HEAD:
-            seen.add(at)
-            chapters, more = _indexed(_payload(handle, start, size))
-            if chapters:
-                return _element_at(handle, segment + chapters[0], _CHAPTERS)
-            indexes += more
         if element == _CLUSTER or size < 0:
             break
         at = start + size
 
-    while indexes and len(seen) < _MOST_INDEXES:
-        at = segment + indexes.pop(0)
+    for _ in range(_MOST_INDEXES):
+        if not (named or indexes):
+            break
+        at = (named or indexes).pop(0)
         if at in seen:
             continue
-        seen.add(at)
-        chapters, more = _indexed(_element_at(handle, at, _SEEK_HEAD))
-        if chapters:
-            return _element_at(handle, segment + chapters[0], _CHAPTERS)
-        indexes += more
-    return b""
-
-
-def _element_at(handle: BinaryIO, at: int, wanted: int) -> bytes:
-    element, size, start = _header(handle, at)
-    if element != wanted:
-        raise _DamagedError
-    return _payload(handle, start, size)
+        try:
+            read(at, *_header(handle, at))
+        except _DamagedError:
+            continue
+    return [found[at] for at in sorted(found)]
 
 
 def _text(raw: bytes) -> str:
@@ -251,15 +268,16 @@ def _chapter(raw: bytes) -> Chapter:
     hidden, enabled = False, True
     for element, value in _elements(raw):
         if element == _ATOM_START:
-            start = int.from_bytes(value, "big")
+            start = _integer(value)
         elif element == _ATOM_END:
-            end = int.from_bytes(value, "big")
+            end = _integer(value)
         elif element == _ATOM_HIDDEN:
             hidden = any(value)
         elif element == _ATOM_ENABLED:
             enabled = any(value)
         elif element == _ATOM_DISPLAY:
-            name = name or _first_string(value, _ATOM_STRING)
+            # ffprobe has the last of a chapter's titles too.
+            name = _first_string(value, _ATOM_STRING) or name
     return Chapter(start / _NANOSECONDS, max(start, end) / _NANOSECONDS, name,
                    hidden, enabled)
 
@@ -285,18 +303,49 @@ def editions(path: str) -> tuple[Edition, ...]:
     that is not Matroska, is damaged, or cannot be read."""
     try:
         with open(path, "rb") as handle:
-            return tuple(_edition(value) for element, value
-                         in _elements(_chapters_payload(handle))
+            return tuple(_edition(value)
+                         for payload in _chapter_payloads(handle)
+                         for element, value in _elements(payload)
                          if element == _EDITION)
     except (OSError, _DamagedError):
         return ()
 
 
 def several(path: str) -> tuple[Edition, ...]:
-    """The editions of a file that holds more than one, and nothing for every
-    other file."""
+    """The editions of a file that holds several cuts: more than one edition,
+    an ordered one among them. Nothing for every other file."""
     found = editions(path)
-    return found if len(found) > 1 else ()
+    if len(found) > 1 and any(edition.ordered for edition in found):
+        return found
+    return ()
+
+
+def _is_matroska(path: str) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return _header(handle, 0)[0] == _EBML
+    except (OSError, _DamagedError):
+        return False
+
+
+def holds_several(path: str) -> bool:
+    """:func:`several` for a command about to replace the file's chapters or
+    the file: where that finds no cuts, mkvextract is asked too, which also
+    finds chapters no index names. Without mkvextract the first answer
+    stands."""
+    if several(path):
+        return True
+    if not _is_matroska(path):
+        return False
+    said = toolcapture.stdout_of(["mkvextract", path, "chapters", "-"])
+    try:
+        found = ElementTree.fromstring(said[said.find("<"):]).findall(
+            "EditionEntry")
+    except ElementTree.ParseError:
+        return False
+    return len(found) > 1 and any(
+        (edition.findtext("EditionFlagOrdered") or "").strip() == "1"
+        for edition in found)
 
 
 def default_edition(found: Sequence[Edition]) -> Edition:

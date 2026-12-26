@@ -461,7 +461,7 @@ def write_chapters(movie: str, chapter_set: ChapterSet) -> bool:
     to write into its copy (:mod:`pendingedits`). One that holds several cuts
     is left as it was: the list would take the place of every one of them.
     """
-    if editionchapters.several(movie):
+    if editionchapters.holds_several(movie):
         return False
     if pendingedits.is_not_matroska(movie):
         pendingedits.hold_chapters(movie, chapters_xml(chapter_set))

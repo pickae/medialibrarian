@@ -242,7 +242,7 @@ def mismatch(parts: list) -> tuple:
     chapters = []
     for number, path in enumerate(parts, 1):
         # An append would run each cut of one part into those of the next.
-        if editionchapters.several(path):
+        if editionchapters.holds_several(path):
             return "part %d holds several cuts" % number, [], []
         starts = _chapters(path)
         if starts is None:

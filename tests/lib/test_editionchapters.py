@@ -6,6 +6,8 @@ import pytest
 from medialib.lib import editionchapters
 from tests import multicut
 
+CHAPTERS = 0x1043A770
+
 
 @pytest.mark.pure
 class TestAnEdition:
@@ -73,12 +75,50 @@ class TestReadingAFile:
         assert editionchapters.several(path) == ()
         assert editionchapters.running_time(path, 15.0) == 15.0
 
-    def test_unordered_editions_run_as_long_as_the_file(self, tmp_path):
-        cuts = [(name, default, False, chapters)
-                for name, default, _ordered, chapters in multicut.CUTS]
+    def test_unordered_editions_are_not_cuts(self, tmp_path):
+        """Each plays the file from end to end: lists of chapters, no more."""
+        path = multicut.write_skeleton(tmp_path / "film.mkv",
+                                       multicut.UNORDERED)
+        assert len(editionchapters.editions(path)) == 2
+        assert editionchapters.several(path) == ()
+        assert editionchapters.running_time(path, 15.0) == 15.0
+
+    def test_one_ordered_edition_among_them_makes_cuts(self, tmp_path):
+        cuts = [multicut.UNORDERED[0], multicut.CUTS[1]]
         path = multicut.write_skeleton(tmp_path / "film.mkv", cuts)
         assert len(editionchapters.several(path)) == 2
         assert editionchapters.running_time(path, 15.0) == 15.0
+
+    @pytest.mark.parametrize("parts", [
+        [multicut.index(CHAPTERS, 1 << 40), multicut.chapters_element(),
+         multicut.cluster()],
+        [multicut.index(CHAPTERS, 3), multicut.chapters_element(),
+         multicut.cluster()],
+        [multicut.chapters_element(()), multicut.chapters_element(),
+         multicut.cluster()],
+        [multicut.chapters_element(multicut.CUTS[:1]),
+         multicut.chapters_element(multicut.CUTS[1:]), multicut.cluster()],
+    ], ids=["index past the end", "index to the wrong place",
+            "an empty element first", "an element each"])
+    def test_chapters_before_the_footage_are_found_whatever_the_index_says(
+            self, tmp_path, parts):
+        path = tmp_path / "film.mkv"
+        path.write_bytes(multicut.container(*parts))
+        assert [cut.name for cut in editionchapters.several(str(path))] == [
+            "Extended", "Theatrical"]
+
+    @pytest.mark.parametrize("parts", [
+        [multicut.index(CHAPTERS, (1 << 64) - 1), multicut.cluster()],
+        [multicut.index(0x114D9B74, (1 << 64) - 1), multicut.cluster()],
+        [multicut._element(CHAPTERS, 2 * multicut._element(
+            0x45B9, multicut._element(0xB6, multicut._element(
+                0x91, b"\xff" * 200)))), multicut.cluster()],
+    ], ids=["a position of all ones", "an index at all ones",
+            "a time of 200 bytes"])
+    def test_a_damaged_number_does_not_raise(self, tmp_path, parts):
+        path = tmp_path / "film.mkv"
+        path.write_bytes(multicut.container(*parts))
+        assert editionchapters.editions(str(path)) == ()
 
     @pytest.mark.parametrize("content", [
         b"", b"\0" * 64, b"RIFF....AVI LIST", b"\x1a\x45\xdf\xa3",
@@ -99,3 +139,52 @@ class TestReadingAFile:
         for length in range(len(raw)):
             short.write_bytes(raw[:length])
             assert editionchapters.several(str(short)) == ()
+
+
+@pytest.mark.fs
+class TestAskedBeforeWriting:
+    """holds_several, which has mkvextract confirm that there is one cut."""
+
+    def _asked(self, monkeypatch, answer):
+        asked = []
+        monkeypatch.setattr(editionchapters.toolcapture, "stdout_of",
+                            lambda argv, **_k: asked.append(argv) or answer)
+        return asked
+
+    def _unindexed(self, tmp_path):
+        path = tmp_path / "film.mkv"
+        path.write_bytes(multicut.container(multicut.cluster(),
+                                            multicut.chapters_element()))
+        return str(path)
+
+    def test_cuts_the_index_does_not_name_are_found(self, tmp_path,
+                                                    monkeypatch):
+        path = self._unindexed(tmp_path)
+        asked = self._asked(monkeypatch, "\ufeff" + multicut.editions_xml())
+        assert editionchapters.several(path) == ()
+        assert editionchapters.holds_several(path)
+        assert asked == [["mkvextract", path, "chapters", "-"]]
+
+    @pytest.mark.parametrize("answer", [
+        "", "not XML", multicut.editions_xml(multicut.CUTS[:1]),
+        multicut.editions_xml(multicut.UNORDERED)])
+    def test_no_answer_or_one_cut_is_not_several(self, tmp_path, monkeypatch,
+                                                 answer):
+        self._asked(monkeypatch, answer)
+        assert not editionchapters.holds_several(self._unindexed(tmp_path))
+
+    def test_it_is_not_asked_about_cuts_already_seen(self, tmp_path,
+                                                     monkeypatch):
+        asked = self._asked(monkeypatch, "")
+        assert editionchapters.holds_several(
+            multicut.write_skeleton(tmp_path / "film.mkv"))
+        assert asked == []
+
+    @pytest.mark.parametrize("content", [b"", b"ID3 a song"])
+    def test_nor_about_what_is_not_matroska(self, tmp_path, monkeypatch,
+                                            content):
+        asked = self._asked(monkeypatch, multicut.editions_xml())
+        path = tmp_path / "song.mp3"
+        path.write_bytes(content)
+        assert not editionchapters.holds_several(str(path))
+        assert asked == []
