@@ -370,6 +370,7 @@ def restore_hdr10plus(relative: str, directory: str, metadata: str,
     reason = ""
     if hdr10plus.inject_metadata(video, metadata, injected,
                                  videosource.video_frame_rate(source), scratch,
+                                 start=videosource.start_time(video),
                                  log=log) != 0:
         reason = "it could not be written into the stream"
     elif (videosource._media_duration(injected)

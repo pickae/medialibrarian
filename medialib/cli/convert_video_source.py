@@ -73,6 +73,14 @@ def video_frame_rate(path: str) -> str:
     return first if re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", first) else ""
 
 
+def start_time(path: str) -> float:
+    """The second the first stream of <path> starts at, 0 when it cannot be
+    read."""
+    text = _probe(["ffprobe", "-v", "error", "-show_entries",
+                   "format=start_time", "-of", "default=nk=1:nw=1", path])
+    return formatting.awk_number(text.strip())
+
+
 def video_color_args(path: str) -> str:
     """``videoColorArgs``: colour signalling copied from the source.
 
