@@ -142,15 +142,15 @@ class TestOnePage:
         outcome = _review(page, _Model(['{"verdict": "marks"}',
                                         '{"lost": []}']))
         assert outcome.note == (
-            "990x1390 -> 924x1324: tighter - the trim found 970x1376+10+4 and "
-            "kept 990x1390+0+0, the crop is 924x1324+38+46; cropped to its ink "
-            "without specks; cut the marks at the top edge (taller)")
+            "990x1390 -> 924x1324: tighter - cropped to its ink without specks; "
+            "cut the marks at the top edge (taller); the trim found "
+            "970x1376+10+4 and kept 990x1390+0+0, the crop is 924x1324+38+46")
 
     def test_a_page_the_trim_kept_whole_says_so(self, monkeypatch, pictures):
         page = _hair_page(monkeypatch)
         outcome = _review(page, _Model(['{"verdict": "marks"}',
                                         '{"lost": []}']))
-        assert "tighter - the trim found no box and kept the whole page" \
+        assert "; the trim found no box and kept the whole page, the crop is" \
             in outcome.note
 
     def test_a_side_found_holding_content_goes_back(self, monkeypatch,
@@ -338,8 +338,9 @@ class TestConvertComics:
         gray = pathlib.Path(cc._gray_file(str(book)))
         assert gray.exists() is measured
         if measured:
-            assert json.loads(gray.read_text()) == {"cover.jpg": False,
-                                                    "page.jpg": True}
+            assert json.loads(gray.read_text()) == {
+                "cover.jpg": [False, "chroma 90"],
+                "page.jpg": [True, "chroma 2"]}
 
     def test_under_the_lane_the_review_takes_the_model_s_turn(self, tmp_path,
                                                               monkeypatch):

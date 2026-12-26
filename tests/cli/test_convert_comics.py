@@ -577,7 +577,28 @@ class TestThePagesInGreys:
         assert said == ["Some Comic 01.cbz: 004.jpg - greys (stored so)"]
         assert not reasons.exists()
         cc._say_gray_reasons(str(reasons), "Some Comic 01.cbz")
+        cc._say_gray_reasons("", "Some Comic 01.cbz")
         assert len(said) == 1
+
+    def test_the_reasons_are_asked_for_only_when_they_are_said(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cc.runlog, "verbosity", lambda: cc.runlog.NORMAL)
+        assert cc._gray_reasons_file(str(tmp_path)) == ""
+        monkeypatch.setattr(cc.runlog, "verbosity", lambda: cc.runlog.VERBOSE)
+        assert os.path.dirname(cc._gray_reasons_file(str(tmp_path))) \
+            == str(tmp_path)
+        assert cc._gray_reasons_file(str(tmp_path / "full")) == ""
+
+    def test_a_count_that_cannot_be_kept_costs_no_book(self, tmp_path,
+                                                       monkeypatch):
+        (tmp_path / "01.avif").write_bytes(b"av1C\x81\x08\x5c")
+        state = self._run(tmp_path)
+
+        def full(*_a):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(state.counters, "bump", full)
+        state._count_greys(str(tmp_path), "Some Comic 01.cbz")
 
 
 class TestTheQueueIsFedOnlyUnfinishedBooks:

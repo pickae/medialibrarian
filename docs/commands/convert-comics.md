@@ -159,17 +159,21 @@ otherwise in calls that take pages from several books. Pages the GPU cannot
 read or does not answer for are measured on the CPU, as every page is without
 that option.
 
-The run says how each book went out, `Some Comic 01.cbz: 182 page(s) in
-greys, 6 in colour`, and the closing report adds the books up. The pages
-themselves are counted, so one stored as single-channel greyscale is among the
-greys under `-g off` too: the encoders write it without colour either way. Under
-`-v`, `auto` says what it judged each page on:
+The run says how each book it converts went out, `Some Comic 01.cbz: 182 page(s)
+in greys, 6 in colour`, and the closing report adds the books up. A book
+repackaged with its own pages ([starved scans](#starved-scans)) is not counted.
+The finished pages are read for this, and they do not always follow `-g`: a page
+stored as single-channel greyscale can be written without colour under `-g off`,
+and ImageMagick writes some grey pages in colour, such as transparent ones.
+Under `-v`, `auto` says of each page how it went out and what it was judged on:
 
 | Said | The page |
 | --- | --- |
 | `greys (stored so)` | has a single channel |
 | `greys (chroma 6)`, `colour (chroma 36)` | was measured on the GPU: all but its 1% most colourful pixels have at most this chroma, and up to 16 is grey |
 | `greys (0.4% of it coloured)`, `colour (12.0% of it coloured)` | was measured on the CPU: this share of it is above that chroma, and up to 1% is grey |
+| `colour (it could not be measured)` | could not be read for measuring, so it keeps its colour |
+| `colour, though judged greys (…)` | is grey, but was written in colour all the same |
 
 ## Starved scans
 
@@ -281,10 +285,10 @@ on the card where there is one, which measures a book's pages in seconds:
   trim's own crop. Pages with dark corners are never touched: their edge is part
   of the picture.
 
-Each page whose crop changes is named with the box the trim found, what the trim
-kept of the page, the new crop and the reason, and whether it is `tighter` or
-`looser` than the trim's by its area, or the `same`: within 0.3%. The closing
-report adds them up, a page of the same size as one that is as it was:
+Each page whose crop changes is named, and whether it is `tighter` or `looser`
+than the trim's by its area, or the `same` (within 0.3%); then what was done and
+why, the box the trim found, what the trim kept of the page and the new crop. The
+closing report adds them up, a page of the same size as one that is as it was:
 
 ```
 Crops: 14 page(s) looked at again, 9 tighter, 0 looser, 5 as they were; 6 model request(s)

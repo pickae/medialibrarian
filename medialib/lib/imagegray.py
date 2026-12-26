@@ -39,6 +39,7 @@ __all__ = [
     "is_monochrome",
     "judge",
     "judge_on_cpu",
+    "went_out",
 ]
 
 MODES = ("auto", "off", "always")
@@ -62,6 +63,9 @@ _MONOCHROME_FLAG = 0x10
 _JPEG_HINT = "256x256"
 
 
+_NAMES = {True: "greys", False: "colour"}
+
+
 class Verdict(NamedTuple):
     """Whether an image is greyscale, and what that was told by."""
 
@@ -69,12 +73,20 @@ class Verdict(NamedTuple):
     why: str
 
     def __str__(self) -> str:
-        return "%s (%s)" % ("greys" if self.gray else "colour", self.why)
+        return "%s (%s)" % (_NAMES[self.gray], self.why)
 
 
 # An image of one channel, which its header says.
 STORED_SO = Verdict(True, "stored so")
 _UNMEASURED = Verdict(False, "it could not be measured")
+
+
+def _told(value: float, limit: float, digits: int) -> str:
+    """<value> to <digits> decimals, or to as many as it takes to stand on its
+    own side of <limit>: 16.3 is not told as 16 where 16 is the limit."""
+    while digits < 6 and (round(value, digits) <= limit) != (value <= limit):
+        digits += 1
+    return "%.*f" % (digits, value)
 
 
 def from_identify(entry: dict | None) -> Verdict | None:
@@ -87,7 +99,7 @@ def from_identify(entry: dict | None) -> Verdict | None:
         return None
     if value != value:  # nan
         return None
-    return Verdict(value <= CHROMA_THRESHOLD, "chroma %.0f" % value)
+    return Verdict(value <= CHROMA_THRESHOLD, "chroma " + _told(value, CHROMA_THRESHOLD, 0))
 
 
 def judge_on_cpu(path: str) -> Verdict:
@@ -139,7 +151,8 @@ def judge_on_cpu(path: str) -> Verdict:
     if share != share or not 0.0 <= share <= 1.0:
         return _UNMEASURED
     return Verdict(share <= COLOR_SHARE,
-                   "%.1f%% of it coloured" % (100 * share))
+                   _told(100 * share, 100 * COLOR_SHARE, 1)
+                   + "% of it coloured")
 
 
 def judge(path: str, mode: str,
@@ -170,3 +183,13 @@ def is_monochrome(path: str) -> bool | None:
     if not flags:
         return None
     return all(flag & _MONOCHROME_FLAG for flag in flags)
+
+
+def went_out(verdict: Verdict, path: str) -> str:
+    """What <verdict> came to in the image written at <path>. An encoder told
+    to write greys keeps the colour planes of some images - a transparent one,
+    or one it holds as a palette - and the file has the last word."""
+    written = is_monochrome(path)
+    if written is None or written == verdict.gray:
+        return str(verdict)
+    return "%s, though judged %s" % (_NAMES[written], verdict)

@@ -885,12 +885,26 @@ class TestThePagesWhoseColourTheCardMeasures:
     def test_what_each_page_was_judged_on_is_said_once(self, run, monkeypatch):
         said = []
         monkeypatch.setattr(gpulane.runlog, "detail", said.append)
+        monkeypatch.setattr(gpulane.runlog, "verbosity",
+                            lambda: gpulane.runlog.VERBOSE)
+        # The odd page's encode kept its colour planes.
+        monkeypatch.setattr(gpulane.imagegray, "is_monochrome",
+                            lambda path: "page.jpg" in path)
         run({"cover.jpg": 120, "page.jpg": 3}, thumbnails={"odd.jpg": True})
-        assert sorted(line for line in said if "greys (" in line
-                      or "colour (" in line) == [
+        assert sorted(line for line in said if "- greys" in line
+                      or "- colour" in line) == [
             "book: cover.jpg - colour (chroma 120)",
-            "book: odd.jpg - greys (measured)",
+            "book: odd.jpg - colour, though judged greys (measured)",
             "book: page.jpg - greys (chroma 3)"]
+
+    def test_a_page_left_to_the_cpu_says_it_too(self, run, monkeypatch):
+        said = []
+        monkeypatch.setattr(gpulane.runlog, "detail", said.append)
+        monkeypatch.setattr(gpulane.runlog, "verbosity",
+                            lambda: gpulane.runlog.VERBOSE)
+        run({"page.jpg": 3}, encodes=False, thumbnails={"page.jpg": True})
+        assert len([line for line in said
+                    if line.startswith("book: page.jpg - greys (")]) == 1
 
     def test_a_page_the_card_does_not_write_keeps_its_answer(self, run):
         finished, encoded, _, outputs = run(

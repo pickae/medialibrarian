@@ -28,6 +28,14 @@ class TestFromIdentify:
                 for p99 in (6, 36.4)]
         assert said == ["greys (chroma 6)", "colour (chroma 36)"]
 
+    @pytest.mark.parametrize("p99, said", [
+        (16, "greys (chroma 16)"), (15.6, "greys (chroma 16)"),
+        (16.3, "colour (chroma 16.3)"), (16.04, "colour (chroma 16.04)"),
+        (16.7, "colour (chroma 17)")])
+    def test_the_figure_is_on_the_side_of_the_limit_it_was_judged(self, p99,
+                                                                  said):
+        assert str(imagegray.from_identify({"chroma_p99": p99})) == said
+
     @pytest.mark.parametrize("entry", [
         None,
         {},
@@ -121,6 +129,18 @@ class TestIsGrayscaleCpu:
                        "xc:rgb(128,130,128)", *draw)
         assert str(imagegray.judge_on_cpu(p)) == said
 
+    @pytest.mark.parametrize("share, said", [
+        ("0.01", "greys (1.0% of it coloured)"),
+        ("0.0104", "colour (1.04% of it coloured)"),
+        ("0.0124", "colour (1.2% of it coloured)")])
+    def test_the_share_is_on_the_side_of_the_limit_it_was_judged(
+            self, monkeypatch, share, said):
+        answers = iter((b"sRGB", share.encode()))
+        monkeypatch.setattr(
+            imagegray.subprocess, "run",
+            lambda *_a, **_k: subprocess.CompletedProcess((), 0, next(answers)))
+        assert str(imagegray.judge_on_cpu("page.jpg")) == said
+
     def test_a_page_stored_in_one_channel_says_so(self, tmp_path):
         p = self._make(tmp_path / "gray.png", "-size", "200x200",
                        "xc:gray(128)", "-colorspace", "Gray")
@@ -153,3 +173,20 @@ class TestIsMonochrome:
 
     def test_a_file_that_cannot_be_read_is_neither(self, tmp_path):
         assert imagegray.is_monochrome(str(tmp_path / "missing.avif")) is None
+
+
+class TestWhatAPageWentOutAs:
+    @pytest.mark.parametrize("verdict, flags, said", [
+        (imagegray.STORED_SO, 0x5C, "greys (stored so)"),
+        (imagegray.STORED_SO, 0x4C, "colour, though judged greys (stored so)"),
+        (imagegray.Verdict(False, "chroma 36"), 0x40, "colour (chroma 36)"),
+    ])
+    def test_the_file_has_the_last_word(self, tmp_path, verdict, flags, said):
+        page = tmp_path / "page.avif"
+        page.write_bytes(_avif(flags))
+        assert imagegray.went_out(verdict, str(page)) == said
+
+    def test_a_file_that_does_not_tell_leaves_the_verdict(self, tmp_path):
+        assert imagegray.went_out(imagegray.STORED_SO,
+                                  str(tmp_path / "page.jxl")) == (
+            "greys (stored so)")

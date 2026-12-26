@@ -302,6 +302,16 @@ class Lane:
             lines.append("%s: %s - %s" % (book_name, page, entry["note"]))
         return lines
 
+    def _say_colour(self, book: _Book, entry: dict) -> None:
+        """Whether an encoded page went out in greys, and what that was judged
+        on. Said before the page is counted done: the book is packaged, and its
+        pages gone, as soon as the last one is."""
+        if "judged" in entry and runlog.verbosity() >= runlog.VERBOSE:
+            runlog.detail("%s: %s - %s" % (
+                self.name_of(book.item), self._page_name(entry),
+                imagegray.went_out(imagegray.Verdict(*entry["judged"]),
+                                   entry["output"])))
+
     def _card_blank_line(self, book: _Book, entry, reason: str) -> str:
         """A page the encoder's own trim found blank: dropped with what the
         encoder said it found blank about it, the page's own words."""
@@ -555,8 +565,8 @@ class Lane:
         under the lock."""
         return bool(self.undecided) or self.deciding
 
-    def _settle_gray(self, book: _Book, entry: dict,
-                     verdict: imagegray.Verdict) -> None:
+    @staticmethod
+    def _settle_gray(entry: dict, verdict: imagegray.Verdict) -> None:
         """The answer to a page listed undecided (``"cpuGray"``): the
         ImageMagick call that fits it stays, and the card is told of a
         greyscale one."""
@@ -564,8 +574,7 @@ class Lane:
         if verdict.gray:
             entry["grayscale"] = True
             entry["cpu"] = argv
-        runlog.detail("%s: %s - %s" % (self.name_of(book.item),
-                                       self._page_name(entry), verdict))
+        entry["judged"] = list(verdict)
 
     def _decide_gray(self) -> None:
         """Settle the undecided pages, those waiting in one call of at most
@@ -598,20 +607,19 @@ class Lane:
                          "colour: %s" % error)
                 measured = {}
             on_cpu = []
-            for book, entry in taken:
+            for _book, entry in taken:
                 verdict = imagegray.from_identify(measured.get(entry["input"]))
                 if verdict is None:
-                    on_cpu.append((book, entry))
+                    on_cpu.append(entry)
                 else:
-                    self._settle_gray(book, entry, verdict)
+                    self._settle_gray(entry, verdict)
             if on_cpu and not safety.abort_requested():
                 with ThreadPoolExecutor(self.cpu_jobs) as pool:
                     verdicts = list(pool.map(
-                        lambda page: imagegray.judge_on_cpu(
-                            page[1]["input"]), on_cpu))
-                for (book, entry), verdict in zip(on_cpu, verdicts,
-                                                  strict=True):
-                    self._settle_gray(book, entry, verdict)
+                        lambda entry: imagegray.judge_on_cpu(
+                            entry["input"]), on_cpu))
+                for entry, verdict in zip(on_cpu, verdicts, strict=True):
+                    self._settle_gray(entry, verdict)
             runlog.detail(
                 "greyscale check: %d page(s) in %.1f s, %d of them on the CPU"
                 % (len(taken), time.time() - started, len(on_cpu)))
@@ -715,6 +723,8 @@ class Lane:
             # that the card cannot encode: it keeps the run's other pages.
             scratch_full = scratch_full or bool(report.get("write_failures"))
             done = set(written)
+            for index in written:
+                self._say_colour(*chunk[index])
             blank = set(report.get("blank", ()))
             blank_lines = report.get("blank_lines", {})
             finished = []
@@ -783,8 +793,7 @@ class Lane:
                 break
             book, entry = taken
             if "cpuGray" in entry:
-                self._settle_gray(book, entry,
-                                  imagegray.judge_on_cpu(entry["input"]))
+                self._settle_gray(entry, imagegray.judge_on_cpu(entry["input"]))
             argv, verdict, note = entry.get("cpu"), "", ""
             if entry.get("trim") and self.resolve is not None:
                 try:
@@ -826,6 +835,8 @@ class Lane:
             except Exception as error:
                 self.log("WARNING: could not encode %s: %s"
                          % (page or "a page", error))
+            if ok:
+                self._say_colour(book, entry)
             with self.room:
                 self._cpu_running -= 1
                 if self._cpu_running == 0:

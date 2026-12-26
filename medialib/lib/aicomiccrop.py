@@ -267,11 +267,10 @@ def _recropped(page: pageframe.Page, box: pageink.Box, steps: list[str],
     outcome = Outcome(page, box, "")
     whole = page.box == (0, 0, page.width, page.height)
     outcome.note = (
-        "%s -> %s: %s - the trim found %s and kept %s, the crop is %s; %s (%s)"
-        % (_size(page.box), _size(box), outcome.change,
-           _place(page.trim) if page.trim else "no box",
-           "the whole page" if whole else _place(page.box), _place(box),
-           "; ".join(steps), reason))
+        "%s -> %s: %s - %s (%s); the trim found %s and kept %s, the crop is %s"
+        % (_size(page.box), _size(box), outcome.change, "; ".join(steps),
+           reason, _place(page.trim) if page.trim else "no box",
+           "the whole page" if whole else _place(page.box), _place(box)))
     return outcome
 
 

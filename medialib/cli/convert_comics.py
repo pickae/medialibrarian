@@ -1052,10 +1052,7 @@ class Run:
         for path, entry in on_card.items():
             verdict = imagegray.from_identify(entry)
             if verdict is not None:
-                page = os.path.relpath(path, book_temp)
-                gray[page.lower()] = verdict.gray
-                runlog.detail("%s: %s - %s" % (os.path.basename(book_temp),
-                                               page, verdict))
+                gray[os.path.relpath(path, book_temp).lower()] = verdict
         if gray:
             with open(_gray_file(book_temp), "w", encoding="utf-8") as handle:
                 json.dump(gray, handle)
@@ -1080,9 +1077,10 @@ class Run:
                 meter_file=self.crop_meter)
         changed = review.boxes
         if review.looked_at:
-            self.counters.bump("cropsLookedAt", review.looked_at)
-            self.counters.bump("cropsTighter", review.tighter)
-            self.counters.bump("cropsLooser", review.looser)
+            with contextlib.suppress(OSError):
+                self.counters.bump("cropsLookedAt", review.looked_at)
+                self.counters.bump("cropsTighter", review.tighter)
+                self.counters.bump("cropsLooser", review.looser)
         if not safety.abort_requested():
             self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
                 file_name, " (%d page(s) recropped)" % len(changed)
@@ -1143,7 +1141,9 @@ class Run:
         gray = _gray_file(book_temp)
         if os.path.exists(gray):
             environment[GRAY_PAGES_VARIABLE] = gray
-        reasons = _gray_reasons_file(book_temp)
+        # Under the lane the pages are encoded there, and it says this itself.
+        reasons = ("" if lane_folder
+                   else _gray_reasons_file(self.counters.dir))
         environment[GRAY_REASONS_VARIABLE] = reasons
         if lane_folder:
             environment[LANE_VARIABLE] = lane_folder
@@ -1173,15 +1173,17 @@ class Run:
 
     def _count_greys(self, book_avif: str, file_name: str) -> None:
         """How many of a packaged book's pages went out without colour, read
-        from the pages themselves: one stored in a single channel is written so
-        whatever -g asked for."""
+        from the pages themselves, since the encoder does not always write what
+        -g asked for. A count that cannot be kept, on a full scratch disk, is
+        no reason to lose the book."""
         written = [imagegray.is_monochrome(path)
                    for path in _files_matching(book_avif, ("avif",))]
         greys, colour = written.count(True), written.count(False)
         if not greys and not colour:
             return
-        self.counters.bump("pagesInGreys", greys)
-        self.counters.bump("pagesInColour", colour)
+        with contextlib.suppress(OSError):
+            self.counters.bump("pagesInGreys", greys)
+            self.counters.bump("pagesInColour", colour)
         self.counters.note("%s: %d page(s) in greys, %d in colour"
                            % (file_name, greys, colour))
 
@@ -1331,14 +1333,25 @@ def _gray_file(book_temp: str) -> str:
     return book_temp.rstrip(os.sep) + ".gray.json"
 
 
-def _gray_reasons_file(book_temp: str) -> str:
-    """Where convert-images leaves what it judged a book's pages' colour on."""
-    return book_temp.rstrip(os.sep) + ".gray-reasons"
+def _gray_reasons_file(folder: str) -> str:
+    """A new file in <folder> where convert-images leaves how a book's pages
+    went out, or "" when nobody will read it - without -v - or it cannot be
+    made. Not named after the book, whose name may leave no room for more."""
+    if runlog.verbosity() < runlog.VERBOSE:
+        return ""
+    try:
+        handle, path = tempfile.mkstemp(prefix="greys.", dir=folder)
+    except OSError:
+        return ""
+    os.close(handle)
+    return path
 
 
 def _say_gray_reasons(path: str, file_name: str) -> None:
-    """The colour verdicts convert-images left at <path>, said under -v by the
-    book their pages are in, and the file removed."""
+    """How convert-images says at <path> its pages went out, said by the book
+    they are in, and the file removed. Nothing for no <path>."""
+    if not path:
+        return
     try:
         with open(path, encoding="utf-8") as handle:
             for line in handle:
@@ -1347,7 +1360,6 @@ def _say_gray_reasons(path: str, file_name: str) -> None:
     except (OSError, ValueError):
         pass
     safety.remove_quietly(path)
-    safety.remove_quietly(path + ".lock")
 
 
 def drop_empty_pages(book_avif: str, file_name: str, *,

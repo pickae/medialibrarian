@@ -321,6 +321,8 @@ class TestEncodeArguments:
         monkeypatch.setattr(ci.av1gpu, "encode_chunk", fake_encode)
         said = []
         monkeypatch.setattr(ci.runlog, "detail", said.append)
+        monkeypatch.setattr(ci.runlog, "verbosity",
+                            lambda: ci.runlog.VERBOSE)
         monkeypatch.chdir(src)
         left = ci._encode_on_gpu(
             state, ["01_cover.jpg", "02_page.jpg", "03_page.jpg"], 2, "av1gpu")
@@ -334,6 +336,17 @@ class TestEncodeArguments:
             (): ["01_cover.jpg"],
             ("--colorspace", "Gray"): ["02_page.jpg", "03_page.jpg"],
         }
+
+    def test_a_reason_that_cannot_be_kept_costs_no_page(self, tmp_path,
+                                                        monkeypatch):
+        """The scratch disk is full, or the file is gone."""
+        options = {"grayscale": "auto",
+                   "grayReasons": str(tmp_path / "gone" / "reasons")}
+        monkeypatch.setattr(ci.runlog, "verbosity",
+                            lambda: ci.runlog.VERBOSE)
+        state = ci.Run(str(tmp_path), str(tmp_path), str(tmp_path), options, 1)
+        state._gray_by_name["page.jpg"] = ci.imagegray.STORED_SO
+        state._say_gray("page.jpg", str(tmp_path / "page.avif"))
 
 
 class TestTheFormatReachesTheOutputName:
