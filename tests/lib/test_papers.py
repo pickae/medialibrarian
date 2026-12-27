@@ -135,6 +135,8 @@ class TestSamePaper:
     def test_a_title_however_it_is_spelled(self):
         assert papers.same_title("Eﬃcient Tides – Revisited",
                                  "Efficient tides - revisited")
+        assert papers.same_title("Tides over ℚ", "Tides over Q")
+        assert papers.folded("Tides over ℚ") == papers.folded("Tides over Q")
         assert papers.same_title("TideNet Explained: A Model of Tides",
                                  "TideNet explained")
 

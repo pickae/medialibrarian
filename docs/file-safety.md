@@ -153,7 +153,8 @@ which is less obvious:
   yours is sent unless `paperContactEmail` is set. With `-A`, a PDF still
   unidentified has its first two pages shown to your vision model
   (`paperReadLlm`) - one that does not read like a paper to a local model only -
-  and then its file name and opening text go to your web-searching model
+  and then its file name, its opening text and the web address you gave for it
+  with `-i` go to your web-searching model
   (`paperIdentifyLlm`); where your library has collections, their names, sample
   titles already in them and each new paper's metadata and abstract go to your
   model (`paperCollectionLlm`), both on ingest and in `-O folders -A`; and

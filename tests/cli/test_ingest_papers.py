@@ -353,7 +353,7 @@ class TestAScan:
             return seen
         monkeypatch.setattr(ingest_papers.aipaper, "read_page", read_page)
         monkeypatch.setattr(ingest_papers.aipaper, "identify",
-                            lambda *_args, kept: guess)
+                            lambda *_args, **_kw: guess)
         return asked
 
     def test_ocr_is_enough_without_a_model(self, world, monkeypatch):
@@ -695,6 +695,38 @@ class TestMoveUsedAndOverrides:
         report2 = world.ingest(Catalogue(PUBLISHED), overrides=str(tsv))
         assert len(report2.added) == 1
         assert world.items()[0].doi == "10.1234/tide"
+
+    def test_an_address_leads_the_model_and_outlives_a_preview(
+            self, world, tmp_path, monkeypatch):
+        page = "https://example.org/tides"
+        asked = []
+
+        class Model:
+            def lanes(self):
+                return 1
+
+        def identify(_name, _text, *, address="", **_kw):
+            asked.append(address)
+            return Paper(TITLE, PREPRINT.creators) if address else None
+
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setattr(ingest_papers.llmroster, "optional",
+                            lambda _task: ([Model()], ""))
+        monkeypatch.setattr(ingest_papers.aipaper, "read_page",
+                            lambda *_a, **_kw: None)
+        monkeypatch.setattr(ingest_papers.paperpdf, "pictures",
+                            lambda *_a, **_kw: [])
+        monkeypatch.setattr(ingest_papers.aipaper, "identify", identify)
+        tsv = tmp_path / "overrides.tsv"
+        tsv.write_text("known.pdf\t%s\t\n" % page, encoding="utf-8")
+        # Reads like no paper: the address says it is one.
+        world.put("known.pdf", world.holds(b"a", paperlike=False))
+        world.put("mystery.pdf", world.holds(b"b", title="Wheels"))
+        report = world.ingest(Catalogue(), overrides=str(tsv))
+        assert sorted(asked) == ["", page]
+        assert len(report.added) == 1 and world.items()[0].fields["url"] == page
+        assert "mystery.pdf" in report.unknown[0] and report.advice
+        assert "known.pdf\t%s\t" % page in tsv.read_text(encoding="utf-8")
 
 
 class TestReferenceListAndNewPhases:

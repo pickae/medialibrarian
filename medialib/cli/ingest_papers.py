@@ -84,8 +84,10 @@ a |  | Take every PDF in the folder for a paper. By default one
 j | <jobs> | Cap how many PDFs are read and looked up in parallel.
 m | <dir> | Move PDFs that were added, improved or already in the
           library into <dir> instead of leaving them in place.
-i | <file> | Read manual identifier overrides (path<TAB>identifier)
-          from <file>, and write still-unmatched PDFs back to it.
+i | <file> | Read what you know of a PDF (path<TAB>identifier) from
+          <file>, and write still-unmatched PDFs back to it. The
+          identifier is a DOI, an arXiv ID, a PMID or, with -A, the
+          address of a web page about the paper.
 O | <phases> | Run these phases over the library instead of ingesting
           inputs, comma-separated, in the order typed, or all:
           identify, metadata, published, dates, duplicates, names,
@@ -125,6 +127,11 @@ _SIDE_BY_SIDE = 8
 # How many of the DOIs printed on the opening pages are tried.
 _DOIS_TRIED = 4
 
+# Said where a paper was left out that the user may know more about.
+_ADVICE = ("A paper no catalogue knows can still be added: name its DOI, arXiv "
+           "ID or PMID, or with -A the address of a web page about it, in the "
+           "file of -i.")
+
 # What an item should have, and the metadata phase fills in where it can.
 _WANTED = ("date", "abstractNote", "DOI")
 
@@ -163,6 +170,7 @@ class Report:
     unknown: list[str] = field(default_factory=list)
     retracted: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    advice: str = ""
 
     def say(self, preview: bool) -> None:
         for title, lines in (
@@ -180,6 +188,9 @@ class Report:
                 runlog.result("%s (%d):" % (title, len(lines)))
                 for line in lines:
                     runlog.result("  " + line)
+        if self.advice:
+            runlog.result("")
+            runlog.result(self.advice)
 
 
 class Run:
@@ -385,7 +396,7 @@ class Run:
         assert self.sources is not None
         facts = found.facts
         guess = aipaper.identify(os.path.basename(facts.path), facts.text,
-                                 kept=self.sources.kept)
+                                 address=facts.address, kept=self.sources.kept)
         if guess is None or not papers.on_page(guess, facts.text):
             return found
         paper = self._by_identifier(
@@ -395,10 +406,11 @@ class Run:
                 guess.title, guess.creators,
                 lambda one: papers.on_page(one, facts.text)
                 and papers.same_title(one.title, guess.title))
-        if paper is None and guess.url:
+        url = guess.url or facts.address
+        if paper is None and url:
             # No catalogue has it: the model's own reading, without the
             # identifiers that led nowhere.
-            paper = replace(guess, doi="", arxiv="")
+            paper = replace(guess, doi="", arxiv="", url=url)
         return Found(facts, self._latest(paper)) if paper else found
 
     def _resolve_entry(self, entry: paperlist.Entry) -> Paper | None:
@@ -439,7 +451,12 @@ class Run:
                 paper = self._resolve_entry(entry)
                 if paper is not None:
                     return Found(one.facts, paper)
-                return Found(one.facts, why="override identifier not found")
+                if not entry.url:
+                    return Found(one.facts,
+                                 why="override identifier not found")
+                # Whoever gives a paper's address says that it is one.
+                one.facts.address = entry.url
+                one.facts.paperlike = True
             return self.identify(one.facts)
 
         found = self._retry([Found(facts) for facts in read],
@@ -501,12 +518,9 @@ class Run:
                            else {})
         override_by_path: dict[str, paperlist.Entry] = {}
         for path in paths:
-            rel = name(path)
-            entry = (override_by_rel.get(rel)
-                     or override_by_rel.get(rel.replace("\\", "/"))
-                     or override_by_rel.get(os.path.basename(path)))
-            if entry is not None:
-                override_by_path[path] = entry
+            key = paperlist.override_key(override_by_rel, name(path))
+            if key is not None:
+                override_by_path[path] = override_by_rel[key]
 
         stored = self._stored_by_size()
         fresh: list[str] = []
@@ -539,6 +553,10 @@ class Run:
                 rel = name(found.facts.path)
                 self.report.unknown.append("%s: %s" % (rel, found.why))
                 unmatched.append((rel, found.why))
+                if found.facts.paperlike and not (
+                        found.facts.address
+                        and runcontext.get(runcontext.AI_VARIABLE)):
+                    self.report.advice = _ADVICE
                 continue
             if found.paper.retracted:
                 self.report.retracted.append(found.paper.title)
@@ -565,7 +583,8 @@ class Run:
             if self._place(found, name(found.facts.path)):
                 self._used_paths.append((root, found.facts.path))
         if self.overrides and unmatched:
-            paperlist.write_unmatched(self.overrides, unmatched)
+            paperlist.write_unmatched(self.overrides, unmatched,
+                                      override_by_rel)
             runlog.log("Wrote %d unmatched PDF(s) to %s" % (
                 len(unmatched), self.overrides))
         if self.writing and self.move_used:

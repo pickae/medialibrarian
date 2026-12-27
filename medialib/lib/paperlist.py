@@ -8,29 +8,32 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 from medialib.lib import papers
 
-__all__ = ["Entry", "is_list_file", "read_list", "read_overrides",
-           "write_unmatched"]
+__all__ = ["Entry", "is_list_file", "override_key", "read_list",
+           "read_overrides", "write_unmatched"]
 
 _LIST_EXTENSIONS = (".bib", ".ris", ".txt")
 _PMID = re.compile(r"\bPMID\s*:\s*(\d+)\b", re.IGNORECASE)
 _PMID_DIGITS = re.compile(r"(?:^|\bPMID\s*:\s*)(\d+)\b", re.IGNORECASE)
 _RIS_LINE = re.compile(r"^([A-Z0-9]{2})  - ?(.*)$")
 _BIB_ENTRY = re.compile(r"@([a-zA-Z][a-zA-Z0-9_-]*)\s*([{(])")
+_ADDRESS = re.compile(r"https?://\S+$", re.IGNORECASE)
 _BIB_SKIP = frozenset(("comment", "preamble", "string"))
 
 
 class Entry(NamedTuple):
-    """One paper reference parsed from a list file or override TSV."""
+    """One paper reference parsed from a list file or override TSV. ``url`` is
+    the web page given for it, where that holds no identifier."""
     doi: str = ""
     arxiv: str = ""
     pmid: str = ""
     title: str = ""
     raw: str = ""
+    url: str = ""
 
 
 def is_list_file(path: str) -> bool:
@@ -245,12 +248,18 @@ def _read_ris(text: str) -> list[Entry]:
 
 
 def _entry_from_line(line: str) -> Entry:
+    url = line if _ADDRESS.match(line) else ""
     doi = papers.normal_doi(line)
-    arxiv = papers.normal_arxiv(line)
+    # Digits in any other site's address are no arXiv number.
+    arxiv = (papers.normal_arxiv(line)
+             if not url or "arxiv.org" in url.lower() else "")
     pmid_match = _PMID.search(line)
     pmid = pmid_match.group(1) if pmid_match else ""
-    title = "" if (doi or arxiv or pmid) else line
-    return Entry(doi=doi, arxiv=arxiv, pmid=pmid, title=title, raw=line)
+    if doi or arxiv or pmid:
+        url = ""
+    title = "" if (doi or arxiv or pmid or url) else line
+    return Entry(doi=doi, arxiv=arxiv, pmid=pmid, title=title, raw=line,
+                 url=url)
 
 
 def _read_txt(text: str) -> list[Entry]:
@@ -275,15 +284,38 @@ def read_list(path: str) -> list[Entry]:
     return _read_txt(text)
 
 
-def write_unmatched(path: str, rows: Iterable[tuple[str, str]]) -> None:
+def override_key(given: Mapping[str, Entry], relpath: str) -> str | None:
+    """The path ``given`` has for the PDF at ``relpath``: its own, or its bare
+    file name."""
+    return next((key for key in (relpath, relpath.replace("\\", "/"),
+                                 os.path.basename(relpath)) if key in given),
+                None)
+
+
+def write_unmatched(path: str, rows: Iterable[tuple[str, str]],
+                    given: Mapping[str, Entry] | None = None) -> None:
     """Write a UTF-8 TSV of unmatched PDFs for the user to fill in the middle
-    column with a DOI, arXiv ID, or PMID."""
+    column with a DOI, arXiv ID, PMID or web address. What they filled in
+    before, ``given``, stays: the run after a preview needs it too."""
+    given = given or {}
+    blank: list[tuple[str, str]] = []
+    reasons: dict[str, str] = {}
+    for relpath, reason in rows:
+        key = override_key(given, relpath)
+        if key is None:
+            blank.append((relpath, reason))
+        else:
+            reasons[key] = reason
+
     def clean(cell: str) -> str:
         return " ".join(cell.replace("\t", " ").splitlines())
 
     with open(path, "w", encoding="utf-8", newline="\n") as out:
         out.write("# path\tidentifier\treason\n")
-        for relpath, reason in rows:
+        for key, entry in given.items():
+            out.write("%s\t%s\t%s\n" % (clean(key), clean(entry.raw),
+                                        clean(reasons.get(key, ""))))
+        for relpath, reason in blank:
             out.write("%s\t\t%s\n" % (clean(relpath), clean(reason)))
 
 

@@ -83,7 +83,8 @@ class Line(NamedTuple):
 @dataclass
 class Facts:
     """What one PDF says. ``text`` is its opening pages', and empty where they
-    have none that can be read."""
+    have none that can be read. ``address`` is not the PDF's to say: the web
+    page the user gave for it."""
     path: str
     pages: int = 0
     text: str = ""
@@ -93,6 +94,7 @@ class Facts:
     arxiv: str = ""
     edition: Edition = Edition()
     paperlike: bool = False
+    address: str = ""
 
 
 def _run(argv: list[str]) -> str:

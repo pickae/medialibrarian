@@ -316,7 +316,8 @@ def folded(text: str) -> str:
     their lines."""
     # "$S^2 \\times S^2$" is printed "S2 × S2".
     text = re.sub(r"\\[a-zA-Z]+", "", _MARKUP.sub("", text or ""))
-    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    # Again after: "ℚ" has no small letter, and only then is a "Q".
+    decomposed = unicodedata.normalize("NFKD", text.casefold()).casefold()
     return "".join(c for c in decomposed.translate(_LETTERS) if c.isalnum())
 
 

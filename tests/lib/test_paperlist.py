@@ -119,3 +119,29 @@ def test_unmatched_and_overrides_roundtrip(tmp_path):
         "c.pdf": Entry(arxiv="2101.00001", raw="arXiv:2101.00001"),
         "d.pdf": Entry(pmid="998877", raw="PMID: 998877"),
     }
+
+
+def test_a_web_address_is_no_title_and_no_arxiv_number(tmp_path):
+    tsv = tmp_path / "unmatched.tsv"
+    page = "https://example.org/tides/2101.00001/paper"
+    tsv.write_text("a.pdf\t%s\t\n"
+                   "b.pdf\thttps://arxiv.org/abs/2101.00001\t\n"
+                   "c.pdf\thttps://doi.org/10.1234/tide\t\n" % page,
+                   encoding="utf-8")
+    given = paperlist.read_overrides(str(tsv))
+    assert given["a.pdf"] == Entry(raw=page, url=page)
+    assert given["b.pdf"].arxiv == "2101.00001"
+    assert given["c.pdf"].doi == "10.1234/tide"
+
+
+def test_what_was_filled_in_is_written_back(tmp_path):
+    tsv = tmp_path / "unmatched.tsv"
+    given = {"a.pdf": Entry(doi="10.1234/x", raw="10.1234/x"),
+             "found.pdf": Entry(url="https://example.org",
+                                raw="https://example.org")}
+    paperlist.write_unmatched(str(tsv), [
+        ("sub/a.pdf", "not found"), ("new.pdf", "no text")], given)
+    assert tsv.read_text(encoding="utf-8").splitlines()[1:] == [
+        "a.pdf\t10.1234/x\tnot found",
+        "found.pdf\thttps://example.org\t",
+        "new.pdf\t\tno text"]

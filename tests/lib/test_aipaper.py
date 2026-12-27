@@ -99,6 +99,15 @@ class TestAsking:
         self.ask(monkeypatch, model, text="tide " * 5000)
         assert len(model.asked[0]) < 3500
 
+    def test_the_address_given_is_sent_before_the_text(self, monkeypatch):
+        monkeypatch.setenv(aipaper.SWITCH_VARIABLE, "on")
+        model = _Model(json.dumps(ANSWER))
+        aipaper.identify("a.pdf", "Slow Tides", searchers=[model],
+                         address="https://example.org/tides",
+                         log=lambda _line: None)
+        before, _, _ = model.asked[0].partition("## Text")
+        assert "https://example.org/tides" in before
+
 
 class TestWhatIsKept:
     """A second run writes what the first one showed."""
