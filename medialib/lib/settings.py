@@ -99,7 +99,7 @@ _AI_CHAPTERS = ("concat-audio", "content-census", "convert-and-concat",
                 "find-covers", "find-fragment-candidates", "find-gaps",
                 "generate-chapters", "ingest-books", "ingest-movies",
                 "ingest-music", "ingest-papers", "ingest-series",
-                "ocr-document", "plex-letterboxd-sync", "read-library",
+                "ocr-document", "read-library", "videoserver-sync",
                 "ytdlp")
 
 # Every command in the repository (info logs and error logs).
@@ -109,8 +109,8 @@ _ALL_COMMANDS = (
     "convert-audio", "convert-comics", "convert-images", "convert-video",
     "cue-to-chapters", "find-covers", "find-fragment-candidates", "find-gaps",
     "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
-    "ingest-papers", "ingest-series", "ocr-document", "plex-letterboxd-sync",
-    "read-library", "transcribe-audio", "ytdlp",
+    "ingest-papers", "ingest-series", "ocr-document", "read-library",
+    "transcribe-audio", "videoserver-sync", "ytdlp",
 )
 
 SETTINGS: tuple[Setting, ...] = (
@@ -118,7 +118,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("tmdbApiKey", "TheMovieDB API key, for naming films - and tagging their "
             "folders with an id, or matching them to Letterboxd's; without it the "
             "lookup is skipped",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), secret=True),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), secret=True),
     Setting("tvdbApiKey", "TheTVDB project API key (v4), for naming a show "
             "TMDb cannot name, or can only name in an order the episodes on "
             "disk do not fit; without it ingest-series asks TMDb alone",
@@ -127,24 +127,23 @@ SETTINGS: tuple[Setting, ...] = (
             "is exchanged with; most keys need none",
             ("ingest-series",), secret=True),
     Setting("plexUrl", "The Plex server, e.g. `http://192.168.1.10:32400`",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"),
+            ("ingest-movies", "ingest-series", "videoserver-sync"),
             "unset - ingest-movies then asks `http://localhost:32400`"),
     Setting("plexToken", "That server's X-Plex-Token",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), secret=True),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), secret=True),
     Setting("mediaServer", "The media server the library is kept for: `plex` "
-            "or `jellyfin`. plex-letterboxd-sync and ingest-movies' library "
-            "comparison talk to it, and the names are written for it unless "
-            "`mediaServerNaming` says otherwise. Jellyfin keeps no watchlist "
-            "and no play history beyond the last play, and its player does not "
-            "show the rating a sync gives a film",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), "plex"),
+            "or `jellyfin`. ingest-movies' library comparison talks to it, and "
+            "the names are written for it unless `mediaServerNaming` says "
+            "otherwise. videoserver-sync does not read it: its --from and --to "
+            "name the servers",
+            ("ingest-movies", "ingest-series"), "plex"),
     Setting("jellyfinUrl", "The Jellyfin server, e.g. `http://192.168.1.10:8096`",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), "`http://localhost:8096`"),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), "`http://localhost:8096`"),
     Setting("jellyfinApiKey", "An API key that Jellyfin server made "
             "(Dashboard > API Keys)",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), secret=True),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), secret=True),
     Setting("jellyfinUser", "The Jellyfin user whose plays and ratings are read "
-            "and written, by name", ("ingest-movies", "ingest-series", "plex-letterboxd-sync"),
+            "and written, by name", ("ingest-movies", "ingest-series", "videoserver-sync"),
             "unset - the server's one user, where it has only one"),
     Setting("openSubtitlesUser", "OpenSubtitles.org login; with "
             "`openSubtitlesPassword`, subtitles are looked for there first",
@@ -418,7 +417,7 @@ SETTINGS: tuple[Setting, ...] = (
             "sources - by its path",
             ("concat-audio", "convert-and-concat", "convert-audio",
              "find-covers", "ingest-movies", "ingest-papers", "ingest-series",
-             "plex-letterboxd-sync", "read-library", "ytdlp"),
+             "read-library", "videoserver-sync", "ytdlp"),
             "the shipped `medialib/config/sitepaces.tsv`"),
     Setting("contentKindLlm", "Whether a language model classifies a recording "
             "as podcast, audio drama, audiobook, music or classical music "
@@ -577,7 +576,7 @@ SETTINGS: tuple[Setting, ...] = (
             "docs/models.md): Letterboxd entry titles and years and candidate "
             "Plex film titles, years and ids are sent to the model, and nothing "
             "in Plex is changed from its answer: `on` or `off`",
-            ("plex-letterboxd-sync",), "on"),
+            ("videoserver-sync",), "on"),
     Setting("bookJunkImagesLlm", "Whether ingest-books -d asks a vision model "
             "to tell book illustrations from advertising and publisher promos "
             "(the `book-image-check` task, see docs/models.md): candidate "
@@ -785,7 +784,7 @@ SETTINGS: tuple[Setting, ...] = (
             "Letterboxd entries one language-model request suggests matches "
             "for (the `letterboxd-match` task); fewer for a model with a "
             "smaller context window or a higher reasoning effort "
-            "(docs/models.md, Batching)", ("plex-letterboxd-sync",)),
+            "(docs/models.md, Batching)", ("videoserver-sync",)),
     Setting("bookJunkImagesBatch", "The most e-book images one vision request "
             "judges (the `book-image-check` task); fewer for a model with a "
             "smaller context window (docs/models.md, Batching)",

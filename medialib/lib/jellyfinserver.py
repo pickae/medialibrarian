@@ -141,8 +141,10 @@ class Server:
         played, is no day the film was watched, and is left out."""
         now = int(time.time())
         sections = self.movie_sections()
+        # Whatever libraries it had: a day stamped on a film stays a stamp when
+        # a library is added.
         kept = cache if cache and mediaserver.cache_is_for(
-            cache, NAME, self.url, sections) else None
+            cache, NAME, self.url, cache.get("sections", [])) else None
         known = {entry["key"]: entry for entry in (kept or {}).get("movies", ())}
         movies = []
         for movie in self.movies():

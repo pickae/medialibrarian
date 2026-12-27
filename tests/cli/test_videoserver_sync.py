@@ -1,0 +1,514 @@
+"""Tests for videoserver-sync: what a run plans, says and writes between the
+providers there are, and with one more that only this file knows."""
+
+import csv
+import json
+import sys
+import types
+import zipfile
+
+import pytest
+
+from medialib.cli import videoserver_sync as sync
+from medialib.lib import jellyfinserver, mediaserver, plexserver, syncproviders, syncstate
+from medialib.lib.filmmatch import Film
+from medialib.lib.mediaserver import Library, MediaServerError, Movie, Wanted
+from medialib.lib.syncproviders import Outcome, Provider, ProviderError, Side
+from medialib.lib.watchsync import Can, State
+
+pytestmark = pytest.mark.pure
+
+SERVER = Can(plays="none", watchlist="films", copies=True)
+DIARY = Can(plays="all", creates=True, watchlist="films")
+ALL = frozenset(sync.PARTS)
+
+
+# --- the plan -------------------------------------------------------------------
+
+def _movie(title, year="2007", watched=False, rating=0, dates=(), library="Films", **ids):
+    return State(title, Film(title, year, **ids), watched, tuple(dates), rating,
+                 library=library)
+
+
+def _logged(title, year="2007", rating=0, dates=(), **ids):
+    return State(title, Film(title, year, **ids), True, tuple(dates), rating)
+
+
+def _end(items, can, sent=(), wanted=(), wanted_sent=()):
+    stub = types.SimpleNamespace(can=can, read_only="")
+    return sync.End("Side", syncproviders.PROVIDERS["plex"], stub,
+                    syncstate.Kept("", None, {}),
+                    Side(items, list(wanted), {}, True, sent=sent,
+                         wanted_sent=wanted_sent))
+
+
+def _to_server(movies, films, **kwargs):
+    return sync.plan(_end(films, DIARY), _end(movies, SERVER), ALL, **kwargs)
+
+
+def _to_diary(movies, films, sent=()):
+    return sync.plan(_end(movies, SERVER), _end(films, DIARY, sent=sent), ALL)
+
+
+def _marked(plan):
+    return [change.target.item for change in plan.changes if change.watched]
+
+
+def test_a_film_written_differently_is_marked_watched():
+    plan = _to_server([_movie("12 Lanterns", "1995"), _movie("Copper Lamp", "1992")],
+                      [_logged("Twelve Lanterns", "1995")])
+    assert _marked(plan) == ["12 Lanterns"]
+
+
+def test_a_film_a_year_apart_is_not_the_film_when_the_server_holds_the_film_itself():
+    plan = _to_server([_movie("Hollow", "2020"),
+                       _movie("HOLLOW", "2021", watched=True)],
+                      [_logged("HOLLOW", "2021")])
+    assert plan.changes == []
+
+
+def test_every_copy_of_a_film_is_marked_and_rated():
+    plan = _to_server([_movie("Lantern"), _movie("Lantern", library="Kids")],
+                      [_logged("Lantern", rating=7)])
+    assert [(change.watched, change.rating) for change in plan.changes] == [
+        (True, 7), (True, 7)]
+
+
+def test_a_film_that_may_be_either_of_two_is_said_and_left_alone():
+    twins = [_logged("The Harbour Tales", "1977"), _logged("Harbour Tales, The", "1977")]
+    plan = _to_server([_movie("Harbour Tales", "1977")], twins)
+    assert plan.changes == [] and len(plan.ambiguous) == 1
+    assert len(plan.ambiguous[0][1].ambiguous) == 2
+    # Nothing to say where it would have changed nothing.
+    assert _to_server([_movie("Harbour Tales", "1977", watched=True)],
+                      twins).ambiguous == []
+    # The watched one is not told to the diary either, and that is said.
+    assert len(_to_diary([_movie("Harbour Tales", "1977", watched=True)],
+                         twins).ambiguous) == 1
+
+
+def test_every_play_the_diary_lacks_goes_to_it():
+    plan = _to_diary([_movie("Lantern", watched=True, rating=8,
+                             dates=("2023-01-01", "2024-02-02"))],
+                     [_logged("Lantern", dates=("2023-01-01",))])
+    (change,) = plan.changes
+    assert (change.dates, change.rating) == (("2024-02-02",), 8)
+
+
+def test_a_film_watched_with_no_play_on_record_goes_undated():
+    (change,) = _to_diary([_movie("Lantern", watched=True)], []).changes
+    assert change.watched and change.dates == ()
+
+
+def test_what_was_sent_for_one_copy_is_not_sent_again_for_another():
+    sent = [State(None, Film("Lantern", "2007"), True, ("2023-01-01",))]
+    movies = [_movie("Lantern", watched=True, dates=("2023-01-01",)),
+              _movie("Lantern", watched=True, dates=("2023-01-01",), library="Kids")]
+    assert _to_diary(movies, [], sent).changes == []
+
+
+def test_two_ratings_that_disagree_change_neither():
+    plan = _to_server([_movie("Lantern", watched=True, rating=4)],
+                      [_logged("Lantern", rating=8)])
+    assert plan.changes == [] and len(plan.disagree) == 1
+
+
+@pytest.mark.parametrize("parts, change", [
+    ({"watched"}, (True, 0)), ({"ratings"}, (False, 8)),
+    ({"watched", "ratings"}, (True, 8)), ({"watchlist"}, None)])
+def test_only_the_parts_asked_for_are_carried(parts, change):
+    plan = sync.plan(_end([_logged("Lantern", rating=8)], DIARY,
+                          wanted=[_movie("Sandfall")]),
+                     _end([_movie("Lantern")], SERVER), frozenset(parts))
+    assert [(one.watched, one.rating) for one in plan.changes] == (
+        [change] if change else [])
+    assert len(plan.wanted) == ("watchlist" in parts)
+
+
+def test_a_rating_alone_adds_no_film_to_a_diary():
+    plan = sync.plan(_end([_movie("Lantern", watched=True, rating=8)], SERVER),
+                     _end([], DIARY), frozenset({"ratings"}))
+    assert plan.changes == [] and plan.absent == []
+
+
+def test_only_the_libraries_asked_for_are_changed():
+    plan = _to_server([_movie("Lantern"), _movie("Lantern", library="Kids")],
+                      [_logged("Lantern")], sections=("Kids",))
+    assert [change.target.library for change in plan.changes] == ["Kids"]
+
+
+def test_a_wish_goes_nowhere_it_is_listed_sent_or_watched_by_either():
+    wanted = [_movie(name) for name in ("Lantern", "Sandfall", "Hollow Night",
+                                        "Copper Lamp", "Tin Whistle")]
+    plan = sync.plan(
+        _end([_movie("Tin Whistle", watched=True, library="Kids")], SERVER,
+             wanted=wanted),
+        _end([_logged("Hollow Night")], DIARY, wanted=[_logged("Sandfall")],
+             wanted_sent=[_logged("Copper Lamp")]), ALL, sections=("Films",))
+    assert [state.film.title for state in plan.wanted] == ["Lantern"]
+
+
+# --- a whole run ----------------------------------------------------------------
+
+class _Plex:
+    url = "http://plex"
+
+    def __init__(self):
+        self.account = plexserver.OWNER
+        self.movies = {"1": Movie("1", Film("12 Lanterns", "1995"), False, "Films"),
+                       "2": Movie("2", Film("Hollow Night", "2018",
+                                            dates=("2023-01-01",)), True, "Films")}
+        self.wanted, self.fails, self.whole = [], set(), None
+
+    def library(self, kept, whole=False):
+        self.kept, self.whole = kept, whole
+        movies = list(self.movies.values())
+        return Library(movies, mediaserver.cache("plex", self.url, [], 0, 0, movies,
+                                                 self.wanted), whole or not kept,
+                       self.wanted)
+
+    def mark_played(self, movie, day=""):
+        if movie.key in self.fails:
+            raise MediaServerError("gone")
+        self.movies[movie.key] = self.movies[movie.key]._replace(played=True)
+        return ""
+
+    def rate(self, movie, rating):
+        one = self.movies[movie.key]
+        self.movies[movie.key] = one._replace(film=one.film._replace(rating=rating))
+
+    def catalogue_key(self, film):
+        return "c-" + film.title
+
+    def add_to_watchlist(self, key):
+        self.wanted.append(Wanted(key, Film(key[2:], "2021")))
+
+
+class _Jellyfin(jellyfinserver.Server):
+    """The real client, asked over a table in place of the network."""
+
+    USERS = {"ann": "a" * 32, "ben": "b" * 32}
+
+    def __init__(self, seen, user):
+        super().__init__("http://jellyfin", "k", user or "ann")
+        self.seen = seen
+
+    def _ask(self, path, params=(), method="GET", body=None):
+        said = dict(params)
+        if path == "/Users":
+            return [{"Name": name, "Id": key} for name, key in self.USERS.items()]
+        if path == "/UserViews":
+            return {"Items": [{"Name": "Films", "Id": "lib",
+                               "CollectionType": "movies"}]}
+        data = self.seen.setdefault(self.user_id(), {
+            key: {"Played": False, "Rating": 0} for key in ("12 Lanterns", "Hollow Night")})
+        if path == "/Items":
+            return {"Items": [{
+                "Id": key, "Name": key, "UserData": dict(found), "ProviderIds": {},
+                "ProductionYear": 1995 if key == "12 Lanterns" else 2018}
+                for key, found in data.items()]}
+        if path.startswith("/UserPlayedItems/"):
+            data[path.split("/")[2]].update(Played=True,
+                                            LastPlayedDate=said["datePlayed"])
+        else:
+            data[path.split("/")[2]].update(body)
+        return None
+
+
+class _World:
+    def __init__(self, tmp_path):
+        self.dir = tmp_path
+        self.plex = _Plex()
+        self.jellyfin = {}
+        self.out, self.state = tmp_path / "import.csv", tmp_path / "state"
+        self.export = tmp_path / "export.zip"
+        self.write_export(("Twelve Lanterns", "1995", "2020-07-08", "3"),
+                          wanted=("Sandfall",))
+
+    def write_export(self, *films, wanted=(), diary=()):
+        with zipfile.ZipFile(self.export, "w") as handle:
+            for name, head, rows in (
+                    ("watched.csv", "Date,Name,Year,Letterboxd URI",
+                     ["%s,%s,%s,https://boxd.it/%s" % (day, title, year, title)
+                      for title, year, day, _stars in films]),
+                    ("ratings.csv", "Date,Name,Year,Letterboxd URI,Rating",
+                     ["%s,%s,%s,https://boxd.it/%s,%s" % (day, title, year, title, stars)
+                      for title, year, day, stars in films if stars]),
+                    ("diary.csv", "Date,Name,Year,Letterboxd URI,Watched Date",
+                     ["%s,%s,%s,https://boxd.it/%s,%s" % (day, title, year, title, day)
+                      for title, year, day in diary]),
+                    ("watchlist.csv", "Date,Name,Year,Letterboxd URI",
+                     ["2020-01-01,%s,2021,https://boxd.it/w%s" % (title, title)
+                      for title in wanted])):
+                handle.writestr(name, "\n".join([head, *rows]) + "\n")
+
+    def run(self, source, target, *options):
+        ends = [end.replace("EXPORT", "letterboxd=%s" % self.export)
+                for end in (source, target)]
+        return sync.main(["--from", ends[0], "--to", ends[1], "-o", str(self.out),
+                          "-S", str(self.state), *options])
+
+    def kept(self, name):
+        return json.loads((self.state / (name + ".json")).read_text())
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    made = _World(tmp_path)
+
+    def plex(account):
+        made.plex.account = account or plexserver.OWNER
+        return made.plex
+    monkeypatch.setattr(plexserver, "from_environment", plex)
+    monkeypatch.setattr(jellyfinserver, "from_environment",
+                        lambda account: _Jellyfin(made.jellyfin, account))
+    monkeypatch.setattr(sync.tooldeps, "require_tools", lambda *a, **k: 0)
+    monkeypatch.delenv("tmdbApiKey", raising=False)
+    return made
+
+
+def _rows(path):
+    with path.open(encoding="utf-8") as handle:
+        return [row[2:] for row in csv.reader(handle)][1:]
+
+
+def test_a_run_both_ways_changes_both_and_a_second_changes_nothing(world, capsys):
+    assert world.run("EXPORT", "plex", "-bw") == 0
+    assert world.plex.movies["1"].played and world.plex.movies["1"].film.rating == 6
+    assert [entry.key for entry in world.plex.wanted] == ["c-Sandfall"]
+    assert _rows(world.out) == [["Hollow Night", "2018", "2023-01-01", "", ""]]
+    assert 'https://letterboxd.com/import/' in capsys.readouterr().err
+
+    world.out.unlink()
+    before = dict(world.plex.movies)
+    assert world.run("EXPORT", "plex", "-bw") == 0
+    assert not world.out.exists() and world.plex.movies == before
+    assert len(world.plex.wanted) == 1
+
+
+def test_one_way_changes_only_the_target(world):
+    assert world.run("EXPORT", "plex", "-w") == 0
+    assert world.plex.movies["1"].played and not world.out.exists()
+    world.plex = _Plex()
+    assert world.run("plex", "letterboxd", "-w") == 0
+    assert not world.plex.movies["1"].played
+    assert _rows(world.out)[0][0] == "Hollow Night"
+
+
+def test_without_w_nothing_changes_but_the_kept_copy_of_a_library(world, capsys):
+    before = dict(world.plex.movies)
+    assert world.run("EXPORT", "plex", "-b") == 0
+    assert world.plex.movies == before and world.plex.wanted == []
+    assert not world.out.exists()
+    said = capsys.readouterr().err
+    assert "12 Lanterns (1995): watched, rated 6/10" in said
+    assert "Hollow Night (2018): watched 2023-01-01" in said and "Add -w" in said
+    assert len(world.kept("plex")["read"]["movies"]) == 2
+    assert world.kept("letterboxd")["read"] is None
+
+
+def test_the_next_run_is_given_the_kept_library_and_F_reads_it_whole(world):
+    world.run("EXPORT", "plex")
+    assert world.plex.kept is None
+    world.run("EXPORT", "plex")
+    assert world.plex.kept == world.kept("plex")["read"] and not world.plex.whole
+    world.run("EXPORT", "plex", "-F")
+    assert world.plex.whole
+
+
+def test_files_go_to_the_data_directory_unless_told_otherwise(world, monkeypatch):
+    monkeypatch.setenv("CLI_SCRIPT_DIR", str(world.dir))
+    monkeypatch.setattr("medialib.launch.settings.load", lambda: None)
+    assert sync.cli(["-b", "-w", "-f", "letterboxd=%s" % world.export,
+                     "-t", "plex"]) == 0
+    assert (world.dir / "data" / "videoserver-sync" / "plex.json").is_file()
+    assert len(list((world.dir / "logs").glob("letterboxd-import-*.csv"))) == 1
+
+
+def test_nothing_known_of_the_diary_is_refused(world, capsys):
+    for source, target in (("letterboxd=someaccount", "plex"), ("plex", "letterboxd")):
+        assert world.run(source, target, "-w") == 1
+        assert "data export" in capsys.readouterr().err
+    assert not world.plex.movies["1"].played and not world.out.exists()
+
+
+def test_what_the_diary_was_last_seen_to_have_will_do_as_the_target(world):
+    assert world.run("EXPORT", "plex", "-w") == 0
+    assert world.run("plex", "letterboxd", "-w") == 0
+    assert [row[0] for row in _rows(world.out)] == ["Hollow Night"]
+
+
+def test_a_file_waiting_to_be_uploaded_is_not_written_over(world):
+    world.run("EXPORT", "plex", "-bw")
+    world.plex.movies["3"] = Movie("3", Film("Copper Lamp", "1992"), True, "Films")
+    assert world.run("plex", "letterboxd", "-w") == 0
+    assert [row[0] for row in _rows(world.out)] == ["Hollow Night"]
+    assert [row[0] for row in _rows(world.dir / "import-2.csv")] == ["Copper Lamp"]
+
+
+def test_the_day_of_the_diary_reaches_jellyfin_and_the_day_of_logging_does_not(world):
+    world.write_export(("Twelve Lanterns", "1995", "2020-07-08", ""),
+                       ("Hollow Night", "2018", "2021-01-02", ""),
+                       diary=(("Hollow Night", "2018", "2021-01-02"),))
+    assert world.run("EXPORT", "jellyfin", "-w") == 0
+    seen = world.jellyfin["a" * 32]
+    assert seen["Hollow Night"]["LastPlayedDate"].startswith("2021-01-02")
+    assert seen["12 Lanterns"]["Played"]
+    assert not seen["12 Lanterns"]["LastPlayedDate"].startswith("2020")
+    # The day Jellyfin gave the other one itself is nobody's.
+    world.write_export(("Hollow Night", "2018", "2021-01-02", ""),
+                       diary=(("Hollow Night", "2018", "2021-01-02"),))
+    assert world.run("jellyfin", "EXPORT", "-w") == 0
+    assert _rows(world.out) == [["12 Lanterns", "1995", "", "", ""]]
+
+
+def test_two_users_of_one_server_are_synced_and_kept_apart(world):
+    world.jellyfin["a" * 32] = {"Hollow Night": {
+        "Played": True, "LastPlayedDate": "2022-03-04T12:00:00Z", "Rating": 9}}
+    assert world.run("jellyfin", "jellyfin=ben", "-w") == 0
+    assert world.jellyfin["b" * 32]["Hollow Night"]["Played"]
+    assert world.jellyfin["b" * 32]["Hollow Night"]["Rating"] == 9
+    assert sorted(path.name for path in world.state.iterdir()) == [
+        "jellyfin-%s.json" % (letter * 32) for letter in "ab"]
+
+
+def test_one_user_named_twice_is_refused(world, capsys):
+    assert world.run("jellyfin", "jellyfin=ann", "-w") == 1
+    assert "same account" in capsys.readouterr().err
+
+
+def test_another_plex_account_gives_its_plays_and_takes_nothing(world, capsys):
+    world.plex.movies["1"] = world.plex.movies["1"]._replace(played=True)
+    world.write_export()
+    assert world.run("plex=3", "EXPORT", "-w") == 0
+    # What is marked and rated is the owner's.
+    assert _rows(world.out) == [["Hollow Night", "2018", "2023-01-01", "", ""]]
+    assert (world.state / "plex-3.json").is_file()
+    for source, target, *more in (("EXPORT", "plex=3"), ("plex=3", "EXPORT", "-b")):
+        assert world.run(source, target, *more) == 1
+        assert "only be read" in capsys.readouterr().err
+
+
+def test_a_change_that_fails_makes_the_run_fail_and_is_planned_again(world, capsys):
+    world.plex.fails = {"1"}
+    assert world.run("EXPORT", "plex", "-w") == 1
+    assert "12 Lanterns" in capsys.readouterr().err
+    world.plex.fails = set()
+    assert world.run("EXPORT", "plex", "-w") == 0
+    assert world.plex.movies["1"].played
+
+
+def test_a_run_stopped_half_way_remembers_the_days_it_caused(world, monkeypatch):
+    world.write_export(("Twelve Lanterns", "1995", "2020-07-08", ""),
+                       ("Hollow Night", "2018", "2021-01-02", ""))
+    mark, told = _Jellyfin.mark_played, []
+
+    def stopped(server, movie, day=""):
+        if told:
+            raise KeyboardInterrupt
+        told.append(movie.key)
+        return mark(server, movie, day)
+    monkeypatch.setattr(_Jellyfin, "mark_played", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        world.run("EXPORT", "jellyfin", "-w")
+    kept = world.kept("jellyfin-" + "a" * 32)["read"]["movies"]
+    assert [entry["key"] for entry in kept if entry.get("marked")] == told
+
+
+def test_a_state_that_cannot_be_read_stops_the_run(world, capsys):
+    world.state.mkdir()
+    (world.state / "plex.json").write_text("{")
+    assert world.run("EXPORT", "plex", "-w") == 1
+    assert "plex.json" in capsys.readouterr().err
+    assert not world.plex.movies["1"].played
+
+
+def test_a_library_nobody_has_is_refused(world, capsys):
+    assert world.run("EXPORT", "plex", "-w", "-s", "Films,Flims") == 1
+    assert '"Flims"' in capsys.readouterr().err
+    assert not world.plex.movies["1"].played
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["--from", "plex"], "plex, jellyfin, letterboxd"),
+    (["--to", "plex"], "both needed"),
+    (["-f", "kodi", "-t", "plex"], "kodi"),
+    (["-f", "plex", "-t", "plex=2"], "itself"),
+    (["-f", "letterboxd", "-t", "plex"], "data export"),
+    (["-f", "plex", "-t", "jellyfin", "-O", "plays"], "watchlist"),
+])
+def test_a_command_line_that_cannot_be_run_is_refused(world, capsys, argv, message):
+    assert sync.main(argv) == 1
+    assert message in capsys.readouterr().err
+
+
+# --- a provider nobody knows ----------------------------------------------------
+
+class _Shelf:
+    """A made-up site that lists films and episodes, takes a film's last day, and
+    keeps no ratings."""
+
+    can = Can(plays="last", creates=True, ratings=False)
+    read_only = ""
+    films: dict = {}
+
+    def account(self):
+        return ""
+
+    def read(self, kept, whole=False):
+        items = [State(title, Film(title, year), True, (day,) if day else ())
+                 for (title, year), day in self.films.items()]
+        episode = State("e", Film("Tin Whistle", "2011"), True, kind="episode",
+                        at=(1, 2, 2))
+        return Side([*items, episode], [], {"runs": (kept or {}).get("runs", 0) + 1},
+                    True)
+
+    def write(self, changes, wanted):
+        for change in changes:
+            film = change.source.film
+            self.films[(film.title, film.year)] = change.last
+        return Outcome(len(changes))
+
+
+@pytest.fixture
+def shelf(monkeypatch):
+    module = types.ModuleType("shelf_provider")
+    module.open_provider = lambda which="", out="": _Shelf()
+    monkeypatch.setitem(sys.modules, "shelf_provider", module)
+    monkeypatch.setitem(syncproviders.PROVIDERS, "shelf",
+                        Provider("shelf", "Shelf", "shelf_provider", "nothing"))
+    monkeypatch.setattr(_Shelf, "films", {("Hollow Night", "2018"): "2024-05-05"})
+    return _Shelf
+
+
+@pytest.mark.parametrize("other", ["plex", "jellyfin", "EXPORT"])
+def test_a_new_provider_syncs_with_every_other(world, shelf, capsys, other):
+    world.plex.movies = {key: movie._replace(played=key == "1", film=movie.film._replace(
+        dates=())) for key, movie in world.plex.movies.items()}
+    assert world.run("shelf", other, "-bw") == 0
+    said = capsys.readouterr().err
+    assert "1 episode(s) left out" in said
+    if other == "plex":
+        assert world.plex.movies["2"].played
+        assert shelf.films[("12 Lanterns", "1995")] == ""
+    elif other == "jellyfin":
+        assert world.jellyfin["a" * 32]["Hollow Night"]["LastPlayedDate"].startswith(
+            "2024-05-05")
+    else:
+        assert _rows(world.out) == [["Hollow Night", "2018", "2024-05-05", "", ""]]
+        assert ("Twelve Lanterns", "1995") in shelf.films
+        world.out.unlink()
+    before = dict(shelf.films), dict(world.plex.movies), json.dumps(world.jellyfin)
+    assert world.run("shelf", other, "-bw") == 0
+    assert "0 film(s) to bring" in capsys.readouterr().err
+    assert (dict(shelf.films), dict(world.plex.movies),
+            json.dumps(world.jellyfin)) == before
+    assert not world.out.exists() and world.kept("shelf")["read"] == {"runs": 2}
+
+
+def test_a_provider_that_cannot_be_read_ends_the_run(world, shelf, monkeypatch, capsys):
+    def read(_self, _kept, _whole=False):
+        raise ProviderError("the shelf fell")
+    monkeypatch.setattr(shelf, "read", read)
+    assert world.run("shelf", "plex", "-w") == 1
+    assert "the shelf fell" in capsys.readouterr().err

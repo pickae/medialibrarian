@@ -1,5 +1,5 @@
 """Asking a language model to suggest matches for unmatched or ambiguous
-Letterboxd entries in ``plex-letterboxd-sync`` - for the sync report only.
+Letterboxd entries in ``videoserver-sync`` - for the sync report only.
 
 :mod:`medialib.lib.filmmatch` settles most films by id or title fold, and
 leaves alone any entry that matches two films equally well or matches nothing
@@ -47,6 +47,7 @@ from __future__ import annotations
 import difflib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from medialib.lib import (
     llmbatch,
@@ -54,7 +55,6 @@ from medialib.lib import (
     llmladder,
     llmroster,
     modelmeter,
-    plexserver,
     runlog,
     settings,
     titlematch,
@@ -265,7 +265,14 @@ def close_candidates(film: Film, pool: Sequence[Film],
     return tuple(candidate for _rank, candidate in scored[:limit])
 
 
-def collect_entries(movies: Sequence[plexserver.Movie],
+class HasFilm(Protocol):
+    """Whatever a library was read into: a film, and more."""
+
+    @property
+    def film(self) -> Film: ...
+
+
+def collect_entries(movies: Sequence[HasFilm],
                     films: Sequence[Film],
                     plan_ambiguous: Sequence[tuple[Film, Found]] = (),
                     max_entries: int = MAX_ENTRIES) -> list[Entry]:
@@ -657,7 +664,7 @@ def suggest_matches(entries: Sequence[Entry], *,
     return suggestions
 
 
-def suggest_for_sync(movies: Sequence[plexserver.Movie],
+def suggest_for_sync(movies: Sequence[HasFilm],
                      films: Sequence[Film],
                      plan_ambiguous: Sequence[tuple[Film, Found]] = (), *,
                      models: Sequence[llmclient.Llm] | None = None,
@@ -668,6 +675,13 @@ def suggest_for_sync(movies: Sequence[plexserver.Movie],
     if not enabled():
         _detail("No model asked for Letterboxd matches: the %s setting is off"
                 % SWITCH_VARIABLE)
+        return []
+    if models is None:
+        # Before the entries, which take minutes to find in a large library.
+        models, why = llmroster.optional(llmroster.LETTERBOXD_MATCH)
+        if not models:
+            _detail("No model asked for Letterboxd matches: %s" % why)
+    if not models:
         return []
     entries = collect_entries(movies, films, plan_ambiguous,
                               max_entries=max_entries)
@@ -683,13 +697,15 @@ def _short_film(film: Film) -> str:
     return label
 
 
-def format_suggestions(suggestions: Sequence[Suggestion]) -> list[str]:
-    """Human-readable report lines for ``suggestions`` (every decision said)."""
+def format_suggestions(suggestions: Sequence[Suggestion],
+                       server: str = "Plex") -> list[str]:
+    """Human-readable report lines for ``suggestions`` (every decision said),
+    with the library's side called ``server``."""
     if not suggestions:
         return []
     lines = [
-        "Model match suggestions (report only - nothing changed in Plex): "
-        "%d entry(s) reviewed" % len(suggestions)
+        "Model match suggestions (report only - nothing changed in %s): "
+        "%d entry(s) reviewed" % (server, len(suggestions))
     ]
     for suggestion in suggestions:
         entry = suggestion.entry
@@ -702,7 +718,7 @@ def format_suggestions(suggestions: Sequence[Suggestion]) -> list[str]:
         conf = " (%s confidence)" % suggestion.confidence if suggestion.confidence else ""
         why = " - %s" % suggestion.reason if suggestion.reason else ""
         if suggestion.choice is not None:
-            target_side = "Letterboxd" if entry.direction == "letterboxd" else "Plex"
+            target_side = "Letterboxd" if entry.direction == "letterboxd" else server
             target = "%s: %s" % (target_side, _short_film(suggestion.choice))
             if suggestion.tmdb and suggestion.tmdb != suggestion.choice.tmdb:
                 target += ", suggested tmdb:%s" % suggestion.tmdb
@@ -715,7 +731,8 @@ def format_suggestions(suggestions: Sequence[Suggestion]) -> list[str]:
     return lines
 
 
-def report_suggestions(suggestions: Sequence[Suggestion]) -> None:
+def report_suggestions(suggestions: Sequence[Suggestion],
+                       server: str = "Plex") -> None:
     """Print every model match decision into the sync report."""
-    for line in format_suggestions(suggestions):
+    for line in format_suggestions(suggestions, server):
         runlog.result(line)

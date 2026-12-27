@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import os
 
-from medialib.lib import plexserver, tmdbidentify, webqueue
+from medialib.lib import plexserver, runlog, tmdbidentify, webqueue
 from medialib.lib.syncmediaserver import ServerSync
-from medialib.lib.syncproviders import ProviderError
+from medialib.lib.syncproviders import ProviderError, Side
 from medialib.lib.watchsync import Can, State
 
 __all__ = ["PlexSync", "open_provider"]
@@ -19,11 +19,33 @@ __all__ = ["PlexSync", "open_provider"]
 
 class PlexSync(ServerSync):
 
+    server: plexserver.Server
+
     can = Can(plays="none", watchlist="films", copies=True)
 
     def __init__(self, server, identify=None) -> None:
         super().__init__(server)
         self._identify = identify
+        if server.account != plexserver.OWNER:
+            # The library answers for the account the token belongs to.
+            self.read_only = ("Plex account %s can only be read: plexToken marks "
+                              "and rates films for the server's owner"
+                              % server.account)
+
+    def account(self) -> str:
+        return "" if self.server.account == plexserver.OWNER \
+            else self.server.account
+
+    def read(self, kept: dict | None, whole: bool = False) -> Side:
+        side = super().read(kept, whole)
+        if not self.read_only:
+            return side
+        runlog.warn("Plex account %s: only the plays in the server's history are "
+                    "its own. What it marked as watched, its ratings and its "
+                    "watchlist cannot be read" % self.server.account)
+        return side._replace(wanted=[], items=[
+            state._replace(watched=bool(state.dates), rating=0)
+            for state in side.items])
 
     def _want(self, state: State) -> str:
         """Plex names a film on the watchlist by its own catalogue's id, found

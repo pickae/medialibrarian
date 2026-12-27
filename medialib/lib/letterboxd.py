@@ -16,7 +16,7 @@ What goes back is a CSV in the format of Letterboxd's own importer
 (https://letterboxd.com/import/), which the user uploads by hand: one row per
 diary entry, or a row with no date for a film only marked watched or rated.
 
-The feed's fifty entries are why there is a state file. It remembers two
+The feed's fifty entries are why a :class:`State` is kept. It remembers two
 things: everything known to be on Letterboxd, so a run that reads only the feed
 still knows the rest; and every row written into an import CSV that Letterboxd
 has not been seen to have yet, so a row is not offered twice while it waits to
@@ -28,23 +28,20 @@ from __future__ import annotations
 import csv
 import datetime
 import io
-import json
-import os
 import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from medialib.lib import safety, webfetch, webqueue
+from medialib.lib import webfetch, webqueue
 from medialib.lib.filmmatch import Film, FilmIndex
 
 # The feeds, one an account, a run's handful, at the site's pace.
 _PACER = webqueue.Pacer()
 
 __all__ = ["Export", "Row", "State", "read_export", "read_feed", "parse_feed",
-           "merge", "with_ids_of", "write_import", "write_watchlist", "read_state",
-           "write_state", "packed", "unpacked", "settle_pending", "settle_wanted",
-           "known"]
+           "merge", "with_ids_of", "write_import", "write_watchlist", "packed",
+           "unpacked", "settle_pending", "settle_wanted", "known"]
 
 
 class Export(NamedTuple):
@@ -69,9 +66,6 @@ class Row(NamedTuple):
 class State(NamedTuple):
     films: list
     pending: list           # Rows sent and not seen on Letterboxd yet
-    # The films TMDb was asked about and could not name, as str(film), so a
-    # run does not ask about them again.
-    unnamed: Sequence = ()
     # The watchlist, as the last export had it; and the films sent to it in a
     # watchlist CSV and not seen on it yet, as Rows that carry no date.
     watchlist: Sequence = ()
@@ -250,25 +244,10 @@ def _film(entry: dict) -> Film:
                 dates=tuple(entry.get("dates", ())), logged=entry.get("logged", ""))
 
 
-def read_state(path: str) -> State:
-    """What is remembered about Letterboxd; nothing where nothing is yet.
-
-    ValueError for a file that is not a state this module wrote.
-    """
-    if not os.path.isfile(path):
-        return State([], [], [], [], [])
-    with open(path, encoding="utf-8") as handle:
-        entries = json.load(handle)
-    if not isinstance(entries, dict) or not isinstance(entries.get("films"), list):
-        raise ValueError("%s is not a state this command wrote" % path)
-    return unpacked(entries)
-
-
 def unpacked(entries: dict) -> State:
     """A state as :func:`packed` wrote it."""
     return State([_film(entry) for entry in entries["films"]],
                  [_row(entry) for entry in entries.get("pending", ())],
-                 list(entries.get("unnamed", ())),
                  [_film(entry) for entry in entries.get("watchlist", ())],
                  [_row(entry) for entry in entries.get("wanted", ())])
 
@@ -289,14 +268,8 @@ def packed(state: State) -> dict:
     films = sorted(state.films, key=lambda film: (film.title.lower(), film.year))
     return {"films": [_film_entry(film) for film in films],
             "pending": [_row_entry(row) for row in state.pending],
-            "unnamed": sorted(set(state.unnamed)),
             "watchlist": [_film_entry(film) for film in state.watchlist],
             "wanted": [_row_entry(row) for row in state.wanted]}
-
-
-def write_state(path: str, state: State) -> None:
-    safety.write_text(path, json.dumps(packed(state), indent=1,
-                                       ensure_ascii=False) + "\n")
 
 
 # --- what Letterboxd has already ----------------------------------------------
