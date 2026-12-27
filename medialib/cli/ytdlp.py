@@ -1305,7 +1305,7 @@ def _run(options, tables, profiles, jobs_of, rows_of, ingest_of, feed_count,
 
         if library is not None:
             librarycopy._write(os.path.join(status_dir, librarycopy.DOWNLOADS_DONE), "")
-            if library.is_alive():
+            if workerpool.is_alive(library):
                 log("Downloads over - finishing the library copy of the last feeds")
             workerpool.join_all([library])
 

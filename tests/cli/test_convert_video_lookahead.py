@@ -20,6 +20,7 @@ from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_run as run_module
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import workerpool
+from tests import exitraces
 
 pytestmark = pytest.mark.fs
 
@@ -344,3 +345,44 @@ class TestTheHeldOutput:
         output.ahead = threading.get_ident()
         output.write("preparing\n")
         assert stream.getvalue() == "preparing\n"
+
+
+def _no_sound(_relative, _directory, _settings) -> None:
+    raise SystemExit(1)
+
+
+def _good_sound(_relative, _directory, _settings) -> None:
+    raise SystemExit(0)
+
+
+@pytest.mark.parametrize("sound, status", [(_good_sound, 0), (_no_sound, 1)],
+                         ids=["converted", "failed"])
+def test_the_next_files_workers_leave_a_sounds_status_alone(
+        monkeypatch, tmp_path, sound, status):
+    """One file is finished on a thread while the next one's encode starts its
+    workers, and what its audio pass ended with is still what it is told."""
+    exitraces.hold_reads(monkeypatch)
+    started = []
+    start_worker = workerpool.start_worker
+
+    def start(*args):
+        started.append(start_worker(*args))
+        return started[-1]
+
+    settings = rules.Settings(input_dir=str(tmp_path),
+                              output_dir=str(tmp_path / "out"),
+                              chunk_root=str(tmp_path / "chunks"))
+    state = run_module.Run(settings)
+    told = []
+    monkeypatch.setattr(run_module, "_audio_worker", sound)
+    monkeypatch.setattr(run_module.workerpool, "start_worker", start)
+    monkeypatch.setattr(state, "_encode", lambda *_args: None)
+    monkeypatch.setattr(rules, "sum_encode_progress", lambda _dir: (0, 0, 0))
+    monkeypatch.setattr(
+        state, "finish", lambda _relative, _directory, _duration, audio, **_k:
+        told.append(audio) or audio)
+
+    tail = state.start_convert(run_module.Plan("film.mkv", settings))
+
+    assert exitraces.while_another_starts(started[0], tail) == status
+    assert told == [status]
