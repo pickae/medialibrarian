@@ -8,6 +8,7 @@ import pytest
 
 from medialib.lib import mediaserver, plexserver, webfetch
 from medialib.lib.filmmatch import Film
+from medialib.lib.mediaserver import Told
 
 pytestmark = pytest.mark.pure
 
@@ -22,8 +23,19 @@ _ANSWERS = {
 </Video>
 <Video ratingKey="12" title="Lantern" year="2007"/>
 </MediaContainer>""",
+    "/library/sections/3/all": """<MediaContainer>
+<Directory ratingKey="50" title="Tin Whistle" year="2011">
+  <Guid id="tvdb://77"/><Guid id="tmdb://7"/></Directory>
+<Video ratingKey="99" type="episode" title="Reeds" grandparentRatingKey="50"
+       grandparentTitle="Tin Whistle" parentIndex="1" index="2" viewCount="3"
+       lastViewedAt="1791921616" userRating="9.0">
+  <Media><Part file="/tv/Tin Whistle/Season 01/e02.mkv"/></Media></Video>
+<Video ratingKey="98" type="episode" title="Keys" grandparentRatingKey="50"
+       grandparentTitle="Tin Whistle" parentIndex="1" index="3" viewOffset="90000"
+       lastViewedAt="1791921616"/>
+</MediaContainer>""",
     # Two plays of one film on one day are one diary day; somebody else's
-    # play, and an episode's, are not this account's films.
+    # play is not this account's.
     "/status/sessions/history/all": """<MediaContainer>
 <Video ratingKey="11" type="movie" viewedAt="1700000000" accountID="1"/>
 <Video ratingKey="11" type="movie" viewedAt="1700000100" accountID="1"/>
@@ -38,7 +50,8 @@ _ANSWERS = {
 _WATCHLIST = {
     0: """<MediaContainer totalSize="4">
 <Video type="movie" ratingKey="c3" title="Lantern" year="2007"><Guid id="tmdb://3"/></Video>
-<Directory type="show" ratingKey="s1" title="Harbour Tales"/>
+<Directory type="show" ratingKey="s1" title="Harbour Tales">
+  <Guid id="tvdb://5"/></Directory>
 </MediaContainer>""",
     2: """<MediaContainer totalSize="4">
 <Video type="movie" ratingKey="c2" title="Sandfall" year="2021"/>
@@ -98,10 +111,47 @@ def test_the_token_goes_to_curl_on_stdin(monkeypatch, curl):
     assert 'url = "http://plex:32400/library/sections"' in curl[0]
 
 
+def _tell(**told):
+    return plexserver.Server("http://plex:32400", "t").tell(
+        plexserver.Movie("12", Film("Lantern"), False, "Films"), Told(**told))
+
+
+def test_an_episode_carries_its_show_its_number_and_its_plays(curl):
+    library = plexserver.Server("http://plex:32400", "t").library(None)
+    seen, begun = (one for one in library.movies if one.kind == "episode")
+    assert seen.film == Film("Tin Whistle", "2011", tmdb="7", rating=9,
+                             dates=(mediaserver.day_of("1700000000"),))
+    assert (seen.key, seen.at, seen.show, seen.times, seen.section) == (
+        "99", (1, 2, 2), "50", 3, "Series")
+    assert seen.show_ids == (("tmdb", "7"), ("tvdb", "77"))
+    assert seen.files == ("/tv/Tin Whistle/Season 01/e02.mkv",)
+    assert seen.last == "2023-11-14T22:13:20+00:00"
+    assert (begun.played, begun.position) == (False, 90000)
+
+
+def test_when_it_was_last_looked_at_is_no_play(curl):
+    # Plex sets it on whatever was begun or marked, so only the history counts.
+    moment = mediaserver.day_of("1791921616")
+    library = plexserver.Server("http://plex:32400", "t").library(None)
+    assert not any(moment in one.film.dates or one.last.startswith(moment)
+                   for one in library.movies)
+
+
+def test_a_mark_is_made_once_whatever_the_number_of_plays(curl):
+    assert _tell(played=True, times=5, last="2020-01-01") == ""
+    assert len(curl) == 1 and "/:/scrobble" in curl[0]
+    assert "2020" not in curl[0]
+
+
+def test_how_far_it_was_played_is_told_as_a_player_that_stopped(curl):
+    _tell(position=90000)
+    assert len(curl) == 1 and "/:/progress" in curl[0]
+    assert "time=90000" in curl[0] and "state=stopped" in curl[0]
+
+
 def test_a_rating_is_put(curl):
-    plexserver.Server("http://plex:32400", "t").rate(
-        plexserver.Movie("12", Film("Lantern"), False, "Films"), 8)
-    assert 'request = "PUT"' in curl[0]
+    _tell(rating=8)
+    assert len(curl) == 1 and 'request = "PUT"' in curl[0]
     assert 'data-urlencode = "rating=8"' in curl[0]
     assert 'data-urlencode = "key=12"' in curl[0]
 
@@ -112,24 +162,26 @@ def test_no_server_until_both_are_set(monkeypatch):
     assert plexserver.from_environment() is None
 
 
-def test_the_watchlist_is_read_page_by_page_and_its_shows_left_out(curl):
+def test_the_watchlist_is_read_page_by_page_with_its_shows(curl):
     wanted = plexserver.Server("http://plex:32400", "t").watchlist()
-    assert [(entry.key, entry.film.title, entry.film.tmdb) for entry in wanted] == [
-        ("c3", "Lantern", "3"), ("c2", "Sandfall", ""), ("c1", "Hollow Night", "")]
+    assert [(entry.key, entry.film.title, entry.kind) for entry in wanted] == [
+        ("c3", "Lantern", "movie"), ("s1", "Harbour Tales", "show"),
+        ("c2", "Sandfall", "movie"), ("c1", "Hollow Night", "movie")]
+    assert wanted[1].show_ids == (("tvdb", "5"),)
 
 
 def test_a_known_watchlist_is_read_only_up_to_what_it_knows(curl):
     known = [plexserver.Wanted("c2", Film("Sandfall", "2021")),
              plexserver.Wanted("c1", Film("Hollow Night", "2018"))]
     wanted = plexserver.Server("http://plex:32400", "t").watchlist(known)
-    assert [entry.key for entry in wanted] == ["c3", "c2", "c1"]
+    assert [entry.key for entry in wanted] == ["c3", "s1", "c2", "c1"]
     assert len(curl) == 2       # both pages, stopping at the first known film
 
 
 def test_a_cached_library_reads_only_what_changed(curl):
     server = plexserver.Server("http://plex:32400", "t")
     whole = server.library(None)
-    assert whole.whole and len(whole.movies) == 2
+    assert whole.whole and len(whole.movies) == 4
     curl.clear()
     again = server.library(whole.cache)
     assert not again.whole
@@ -158,6 +210,15 @@ def test_a_film_is_found_in_plex_s_catalogue_by_its_tmdb_id(curl, monkeypatch):
     assert server.catalogue_key(Film("Lantern", "2007")) == ""
     server.add_to_watchlist("c9")
     assert 'request = "PUT"' in curl[-1] and "ratingKey=c9" in curl[-1]
+
+
+def test_a_show_is_found_in_plex_s_catalogue_by_thetvdb_s_id(curl, monkeypatch):
+    monkeypatch.setitem(_ANSWERS,
+                        "https://metadata.provider.plex.tv/library/metadata/matches",
+                        '<MediaContainer><Directory ratingKey="s9"/></MediaContainer>')
+    server = plexserver.Server("http://plex:32400", "t")
+    assert server.catalogue_key(Film("Tin Whistle"), "show", (("tvdb", "77"),)) == "s9"
+    assert "guid=tvdb://77" in curl[-1] and "type=2" in curl[-1]
 
 
 def test_another_account_s_plays_when_asked(curl):

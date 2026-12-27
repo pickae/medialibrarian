@@ -94,6 +94,8 @@ class Provider(NamedTuple):
     # It lists films by title and year alone, so a language model may suggest
     # which film is meant where that does not settle it.
     titles_only: bool = False
+    # It says which files its items are, so a run can be limited to some of them.
+    files: bool = False
 
     def open(self, which: str = "", out: str = "") -> SyncProvider:
         """The provider its settings name, for the account ``which``. ``out``
@@ -103,9 +105,9 @@ class Provider(NamedTuple):
 
 PROVIDERS: dict[str, Provider] = {
     "plex": Provider("plex", "Plex", "medialib.lib.syncplex",
-                     "the account's number on the server"),
+                     "the account's number on the server", files=True),
     "jellyfin": Provider("jellyfin", "Jellyfin", "medialib.lib.syncjellyfin",
-                         "a user's name", twice=True),
+                         "a user's name", twice=True, files=True),
     "letterboxd": Provider("letterboxd", "Letterboxd",
                            "medialib.lib.syncletterboxd",
                            "a data export or an account's name",

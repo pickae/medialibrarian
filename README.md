@@ -42,7 +42,7 @@ apply to it.
 | [`convert-video`](docs/commands/convert-video.md) | Re-encode a video library (AV1/x265 + Opus) |
 | [`ingest-movies`](docs/commands/ingest-movies.md) | Sort, clean and improve a movie library in place |
 | [`ingest-series`](docs/commands/ingest-series.md) | Sort, name and improve a TV-show library in place |
-| [`videoserver-sync`](docs/commands/videoserver-sync.md) | Carry watched films, ratings and the watchlist between Plex, Jellyfin and Letterboxd |
+| [`videoserver-sync`](docs/commands/videoserver-sync.md) | Carry watched films and episodes, ratings and the watchlist between Plex, Jellyfin and Letterboxd |
 
 ### Books, comics and images
 

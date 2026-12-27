@@ -167,17 +167,17 @@ class _Plex:
                                                  self.wanted), whole or not kept,
                        self.wanted)
 
-    def mark_played(self, movie, day=""):
+    def tell(self, movie, told):
         if movie.key in self.fails:
             raise MediaServerError("gone")
-        self.movies[movie.key] = self.movies[movie.key]._replace(played=True)
+        one = self.movies[movie.key]
+        self.movies[movie.key] = one._replace(
+            played=one.played or told.played, times=one.times + told.played,
+            position=0 if told.played else told.position or one.position,
+            film=one.film._replace(rating=told.rating or one.film.rating))
         return ""
 
-    def rate(self, movie, rating):
-        one = self.movies[movie.key]
-        self.movies[movie.key] = one._replace(film=one.film._replace(rating=rating))
-
-    def catalogue_key(self, film):
+    def catalogue_key(self, film, kind="movie", show_ids=()):
         return "c-" + film.title
 
     def add_to_watchlist(self, key):
@@ -206,13 +206,16 @@ class _Jellyfin(jellyfinserver.Server):
             return {"Items": [{
                 "Id": key, "Name": key, "UserData": dict(found), "ProviderIds": {},
                 "ProductionYear": 1995 if key == "12 Lanterns" else 2018}
-                for key, found in data.items()]}
-        if path.startswith("/UserPlayedItems/"):
-            data[path.split("/")[2]].update(Played=True,
-                                            LastPlayedDate=said["datePlayed"])
-        else:
-            data[path.split("/")[2]].update(body)
-        return None
+                for key, found in data.items()
+                if "isFavorite" not in said or found.get("IsFavorite")]}
+        found = data[path.split("/")[2]]
+        if path.startswith("/UserFavoriteItems/"):
+            found["IsFavorite"] = True
+            return found
+        found.update(body)
+        if found.get("Played") and not found.get("LastPlayedDate"):
+            found["LastPlayedDate"] = "2026-02-02T12:00:00Z"
+        return found
 
 
 class _World:
@@ -401,14 +404,14 @@ def test_a_change_that_fails_makes_the_run_fail_and_is_planned_again(world, caps
 def test_a_run_stopped_half_way_remembers_the_days_it_caused(world, monkeypatch):
     world.write_export(("Twelve Lanterns", "1995", "2020-07-08", ""),
                        ("Hollow Night", "2018", "2021-01-02", ""))
-    mark, told = _Jellyfin.mark_played, []
+    tell, told = _Jellyfin.tell, []
 
-    def stopped(server, movie, day=""):
+    def stopped(server, movie, what):
         if told:
             raise KeyboardInterrupt
         told.append(movie.key)
-        return mark(server, movie, day)
-    monkeypatch.setattr(_Jellyfin, "mark_played", stopped)
+        return tell(server, movie, what)
+    monkeypatch.setattr(_Jellyfin, "tell", stopped)
     with pytest.raises(KeyboardInterrupt):
         world.run("EXPORT", "jellyfin", "-w")
     kept = world.kept("jellyfin-" + "a" * 32)["read"]["movies"]
@@ -440,6 +443,141 @@ def test_a_library_nobody_has_is_refused(world, capsys):
 def test_a_command_line_that_cannot_be_run_is_refused(world, capsys, argv, message):
     assert sync.main(argv) == 1
     assert message in capsys.readouterr().err
+
+
+# --- episodes, files and what was begun ------------------------------------------
+
+WHISTLE = Film("Tin Whistle", "2011", tmdb="7")
+
+
+def _plex_episode(number, **said):
+    return Movie("e%d" % number, WHISTLE, said.pop("played", False), "Series",
+                 "episode", (1, number, number), "50", (("tmdb", "7"),), **said)
+
+
+@pytest.fixture
+def shows(world, monkeypatch, tmp_path):
+    """A show on both servers, whose files are on this computer as well, and a
+    film."""
+    folder = tmp_path / "tv" / "Tin Whistle" / "Season 01"
+    folder.mkdir(parents=True)
+    for number in (1, 2, 3):
+        (folder / ("e%d.mkv" % number)).write_text("")
+    world.folder = folder
+    for number, said in ((1, {"played": True, "times": 2}), (2, {"position": 3723000}),
+                         (3, {"played": True})):
+        world.plex.movies["e%d" % number] = _plex_episode(
+            number, files=("/data/Tin Whistle/Season 01/e%d.mkv" % number,), **said)
+    items = [{"Type": "Series", "Id": "s1", "Name": "Tin Whistle",
+              "ProductionYear": 2011, "ProviderIds": {"Tmdb": "7"}, "UserData": {}}]
+    items += [{"Type": "Episode", "Id": "j%d" % number, "SeriesId": "s1",
+               "ParentIndexNumber": 1, "IndexNumber": number, "UserData": {},
+               "MediaSources": [{"Path": "/media/Tin Whistle/Season 01/e%d.mkv"
+                                 % number}]} for number in (1, 2, 3)]
+    world.told = {}
+    ask = _Jellyfin._ask
+
+    def asked(server, path, params=(), method="GET", body=None):
+        if path == "/UserViews":
+            return {"Items": [
+                {"Name": "Films", "Id": "lib", "CollectionType": "movies"},
+                {"Name": "Series", "Id": "tv", "CollectionType": "tvshows"}]}
+        kinds = dict(params).get("IncludeItemTypes", "")
+        if path == "/Items" and kinds in ("Series", "Episode"):
+            return {"Items": [item for item in items if item["Type"] == kinds]}
+        if path.startswith("/UserItems/j"):
+            world.told[path.split("/")[2]] = body
+            return body
+        return ask(server, path, params, method, body)
+    monkeypatch.setattr(_Jellyfin, "_ask", asked)
+    return world
+
+
+def test_the_episodes_of_a_show_are_carried_and_said_in_a_line(shows, capsys):
+    assert shows.run("plex", "jellyfin", "-w") == 0
+    assert {key: (body.get("Played"), body.get("PlayCount"),
+                  body.get("PlaybackPositionTicks"))
+            for key, body in shows.told.items()} == {
+        "j1": (True, 2, None), "j2": (None, None, 37230000000), "j3": (True, 1, None)}
+    said = capsys.readouterr().err
+    assert "1 film(s), 3 episode(s) to bring up to date" in said
+    assert "Tin Whistle (2011): 3 episode(s): 2 watched, 1 begun" in said
+    assert "S01E01" not in said
+
+
+def test_each_episode_is_said_with_v(shows, capsys):
+    assert shows.run("plex", "jellyfin", "-v") == 0
+    said = capsys.readouterr().err
+    assert "Tin Whistle (2011) S01E01: watched, played 2 times" in said
+    assert "Tin Whistle (2011) S01E02: begun, 1:02:03 in" in said
+
+
+@pytest.mark.parametrize("parts, told", [
+    ("progress", {"j2"}), ("watched", {"j1", "j3"}), ("ratings,watchlist", set())])
+def test_what_was_begun_is_a_part_of_its_own(shows, parts, told):
+    assert shows.run("plex", "jellyfin", "-w", "-O", parts) == 0
+    assert set(shows.told) == told
+
+
+def test_a_path_limits_a_run_to_what_is_in_it(shows):
+    one = str(shows.folder / "e3.mkv")
+    assert shows.run("plex", "jellyfin", "-w", one) == 0
+    assert set(shows.told) == {"j3"}
+    assert not shows.jellyfin["a" * 32]["Hollow Night"]["Played"]
+    shows.told.clear()
+    assert shows.run("plex", "jellyfin", "-w", str(shows.folder.parent)) == 0
+    assert set(shows.told) == {"j1", "j2", "j3"}
+
+
+def test_the_watchlist_is_not_limited_by_a_path_and_that_is_said(shows, capsys):
+    shows.plex.wanted = [Wanted("c", Film("12 Lanterns", "1995"))]
+    assert shows.run("plex", "jellyfin", str(shows.folder)) == 0
+    said = capsys.readouterr().err
+    assert "1 film(s) for the watchlist" in said and "belongs to the account" in said
+
+
+def test_only_what_the_library_holds_becomes_a_favourite(shows, capsys):
+    shows.plex.wanted = [Wanted("c", Film("12 Lanterns", "1995")),
+                         Wanted("d", Film("Sandfall", "2021"))]
+    assert shows.run("plex", "jellyfin", "-w", "-O", "watchlist") == 0
+    data = shows.jellyfin["a" * 32]
+    assert [key for key in data if data[key].get("IsFavorite")] == ["12 Lanterns"]
+    assert "not in the library of Jellyfin" in capsys.readouterr().err
+
+
+def _uploads(world):
+    return "".join(path.read_text(encoding="utf-8")
+                   for path in world.dir.glob("import*.csv"))
+
+
+def test_what_letterboxd_does_not_take_is_counted(shows, capsys):
+    shows.plex.wanted = [Wanted("s", WHISTLE, "show")]
+    assert shows.run("plex", "EXPORT", "-w") == 0
+    said = capsys.readouterr().err
+    assert "3 episode(s) left out: Letterboxd takes none" in said
+    assert "1 show(s) on the watchlist left out: Letterboxd takes none" in said
+    assert "Whistle" not in _uploads(shows)
+
+
+def test_a_path_that_cannot_limit_a_run_is_refused(shows, capsys, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    for source, target, path, message in (
+            ("plex", "EXPORT", shows.folder, "Letterboxd keeps no files"),
+            ("plex", "jellyfin", tmp_path / "none", "does not exist"),
+            ("plex", "jellyfin", tmp_path / "elsewhere", "has a file in")):
+        assert shows.run(source, target, "-w", str(path)) == 1
+        assert message in capsys.readouterr().err
+    assert shows.told == {}
+
+
+def test_a_copy_outside_the_path_is_left_out_where_one_is_inside():
+    names = {("Lantern", "a.mkv")}
+    inside = _movie("Lantern")._replace(files=("/x/Lantern/a.mkv",))
+    outside = _movie("Lantern", library="Kids")._replace(files=("/y/Lantern/b.mkv",))
+    source = _movie("Lantern", watched=True)
+    for copies, count in (((inside, outside), 1), ((outside,), 0)):
+        made = sync.plan(_end([source], SERVER), _end(copies, SERVER), ALL, names=names)
+        assert len(made.changes) == count
 
 
 # --- a provider nobody knows ----------------------------------------------------
@@ -487,7 +625,8 @@ def test_a_new_provider_syncs_with_every_other(world, shelf, capsys, other):
         dates=())) for key, movie in world.plex.movies.items()}
     assert world.run("shelf", other, "-bw") == 0
     said = capsys.readouterr().err
-    assert "1 episode(s) left out" in said
+    assert ("1 episode(s) left out" if other == "EXPORT"
+            else "1 episode(s) watched on Shelf are not on") in said
     if other == "plex":
         assert world.plex.movies["2"].played
         assert shelf.films[("12 Lanterns", "1995")] == ""

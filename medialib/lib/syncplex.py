@@ -1,8 +1,8 @@
 """Plex as a provider of a watch history.
 
-It is told that a film was watched and never when: it dates the film to the
-moment it is told, and leaves no play in its history. So the days it gives are
-only the ones its history holds.
+It is told that a film was watched, and neither when nor how often: it dates the
+film to the moment it is told, and leaves no play in its history. So the days it
+gives are only the ones its history holds.
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ class PlexSync(ServerSync):
 
     server: plexserver.Server
 
-    can = Can(plays="none", watchlist="films", copies=True)
+    can = Can(kinds=frozenset({"movie", "episode"}), plays="none", progress=True,
+              watchlist="all", copies=True)
 
     def __init__(self, server, identify=None) -> None:
         super().__init__(server)
@@ -44,7 +45,8 @@ class PlexSync(ServerSync):
                     "its own. What it marked as watched, its ratings and its "
                     "watchlist cannot be read" % self.server.account)
         return side._replace(wanted=[], items=[
-            state._replace(watched=bool(state.dates), rating=0)
+            state._replace(watched=bool(state.dates), rating=0, times=0,
+                           position=0)
             for state in side.items])
 
     def _want(self, state: State) -> str:
@@ -52,7 +54,8 @@ class PlexSync(ServerSync):
         by the film's TMDb or IMDb id. A film without either is named by TMDb
         first, where a key for it is set."""
         film = state.film
-        if not (film.tmdb or film.imdb) and self._identify is not None:
+        if state.kind == "movie" and not (film.tmdb or film.imdb) \
+                and self._identify is not None:
             try:
                 match = self._identify(film.title, film.year)
             except webqueue.NoAnswer as error:

@@ -1,11 +1,13 @@
 # `videoserver-sync`
 
-Carries what was watched, when, how it was rated and what is still wanted from
-one provider to another: Plex, Jellyfin and Letterboxd, in any pair.
+Carries what was watched, when and how often, what was begun, how it was rated
+and what is still wanted from one provider to another: Plex, Jellyfin and
+Letterboxd, in any pair. Films go everywhere, episodes between media servers.
 
-    videoserver-sync [options] --from <provider>[=<which>] --to <provider>[=<which>]
+    videoserver-sync [options] --from <provider>[=<which>] --to <provider>[=<which>] [<path>...]
 
     videoserver-sync --from plex --to jellyfin
+    videoserver-sync --from plex --to jellyfin -w "/tv/Moss Harbour (2005)"
     videoserver-sync --from letterboxd=export.zip --to plex -b
     videoserver-sync --from plex --to letterboxd -w
 
@@ -20,28 +22,48 @@ one provider to another: Plex, Jellyfin and Letterboxd, in any pair.
 
 With no options, a run:
 
-- reads both providers, and says what `--to` lacks of `--from`: films watched,
-  the days they were watched, ratings, and films for the watchlist
+- reads both providers, and says what `--to` lacks of `--from`: films and
+  episodes watched, the days they were watched and how often, how far something
+  begun was played, ratings, and what is on the watchlist
+- says a show's episodes in one line, and each of them with `-v`
 - **changes nothing.** `-w` writes what the run says. A run without it keeps
   only its copy of a server's library and the ids TheMovieDB gave, so that the
   next one is faster
 - goes one way. `-b` also brings `--from` up to date with `--to`, worked out
   from the same read; `-bw` writes both
-- only ever adds. No film is marked unwatched, no rating is replaced, and
-  nothing is taken off a watchlist. Films rated differently on the two sides are
+- only ever adds. Nothing is marked unwatched, no rating is replaced, and
+  nothing is taken off a watchlist. What is rated differently on the two sides is
   listed, and neither rating is changed
-- covers films. Episodes are not read
+- moves a position only to something neither watched nor begun on `--to`
+- counts what `--to` cannot take, such as episodes for Letterboxd
 
-`-O` limits a run to some of `watched`, `ratings` and `watchlist`, and `-s` to
-some of a server's movie libraries.
+`-O` limits a run to some of `watched`, `ratings`, `progress` and `watchlist`,
+and `-s` to some of a server's libraries.
+
+Between two media servers, a `<path>`, a file or a folder on this computer,
+limits the run to the films and episodes in it. The servers may have the same
+files under other paths: a film is known by its folder and file name, an episode
+by its show's folder too. Any number of paths can be given. With Letterboxd,
+which keeps no files, a path is refused.
+
+A watchlist belongs to the account, so neither `-s` nor a path limits it.
 
 ## The providers
 
-| | `=<which>` | Days it is given | Films it does not have | Watchlist |
-| --- | --- | --- | --- | --- |
-| **`plex`** | an account's number, only as the source | none | left out, and counted | yes |
-| **`jellyfin`** | a user's name | the last | left out, and counted | none |
-| **`letterboxd`** | an export zip or an account's name; needed as the source | every one | added | yes |
+| | **`plex`** | **`jellyfin`** | **`letterboxd`** |
+| --- | --- | --- | --- |
+| **`=<which>`** | an account's number, only as the source | a user's name | an export zip or an account's name; needed as the source |
+| **Takes** | films and episodes | films and episodes | films |
+| **Days it is given** | none | the last | every one |
+| **Number of plays** | not taken | taken | one row for each day |
+| **How far something was played** | taken | taken | not taken |
+| **What it does not have** | left out, and counted | left out, and counted | added |
+| **Watchlist** | films and shows | favourites, of what its library holds | films |
+
+**What a move loses.** From Plex to Jellyfin, only the latest day of each film or
+episode arrives, since Jellyfin keeps no more. From Jellyfin to Plex, no day and
+no number of plays does. To keep every day in a diary, sync Letterboxd from the
+old server before it is switched off.
 
 **A day counts only where a play or a diary says so.** A server that is told a
 film was watched may date it to that moment. Such a day is remembered as no real
@@ -50,16 +72,17 @@ one, and is never passed on.
 ### Plex
 
 Plex marks a film played as of the moment it is told to, so the day a film was
-watched cannot reach it, and it keeps no play for it. Real days come from its
-play history. A film marked played without a play goes across as watched, with
-no day.
+watched cannot reach it, and it keeps no play for it. Each mark adds one play, so
+it is made once, whatever the number of plays on the other side. Real days come
+from its play history, and never from when Plex last saw a film opened. A film
+marked played without a play goes across as watched, with no day.
 
 `plex=<number>` reads another account on the server, by the numbers listed at
-`<plexUrl>/accounts`. Only its plays can be read: what it marked as watched, its
-ratings and its watchlist belong to a token of its own. It cannot be written to.
+`<plexUrl>/accounts`. Only its plays can be read: what it marked as watched, what
+it has begun, its ratings and its watchlist belong to a token of its own. It cannot be written to.
 
 Regular runs read only what changed since the last one. Once a week, or with
-`-F`, everything is read again, which is the only way a film removed from Plex
+`-F`, everything is read again, which is the only way something removed from Plex
 or marked unplayed is seen.
 
 ### Jellyfin
@@ -69,6 +92,10 @@ the last day the other side knows. Each run remembers the days it has seen; two
 plays of one film between two runs are one day.
 
 It stores the user's rating, but its own player does not show it.
+
+It has no watchlist. The favourites that are not watched yet stand for one, and
+what is on another provider's watchlist becomes a favourite where the library
+holds it. What it does not hold is counted.
 
 Two users of one server can be synced: `--from jellyfin=ann --to jellyfin=ben`.
 
@@ -106,6 +133,20 @@ would look like a day the film was watched. A file that is there and cannot be
 read therefore stops the run.
 
 ## Matching
+
+Between two media servers, the same file is the same film or episode, whatever
+either server calls it. It is known by the names of the file and its folder, and
+for an episode the show's folder too, where only one film on each side has them.
+
+An episode without a file in common is found by an id of its show, TheTVDB, TMDb
+or IMDb, with its season and number. Where one file has different numbers on the
+two servers, they count the episodes of that show in different orders, and only
+its files are used. A file with two episodes is marked watched when both are, and
+marks both.
+
+Where a server keeps several cuts of a film apart and no file says which of them
+was watched, the film is listed as a warning and left alone. Several cuts on the
+side that is read count as one film: watched if any was.
 
 Letterboxd names a film by its title and year only, so most films are matched by
 title. Accents, punctuation, a leading article, "Part II" against "Part 2", "&"
