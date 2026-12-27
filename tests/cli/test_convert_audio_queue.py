@@ -114,7 +114,7 @@ class _Run:
         self.unpacked = {}
 
     def group_of(self, track):
-        return track.partition("/")[0]
+        return track.replace(os.sep, "/").partition("/")[0]
 
 
 class _Books:
@@ -171,7 +171,10 @@ def test_an_archives_files_follow_it_into_the_queue(tmp_path, monkeypatch):
         (stage / name / "1.mp3").write_bytes(b"x")
     monkeypatch.setattr(
         books.rules, "queue_of", lambda state, planner, tracks, total_file:
-        ((track, 1.0) for track in tracks))
+        ((track.replace(os.sep, "/"), 1.0) for track in tracks))
+    # Which needs a tool of its own.
+    monkeypatch.setattr(books.rules, "mirror_folders_and_covers",
+                        lambda *_args, **_options: None)
     mine = _Books(["Alpha", "Bravo", "Charlie", "Delta"],
                   ["Bravo", "Charlie", "Delta"])
     mine.stage = str(stage)
