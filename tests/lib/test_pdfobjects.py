@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import math
 import os
 import subprocess
 import tempfile
@@ -70,3 +72,59 @@ def test_changes_to_objects_packed_together_are_all_written(tmp_path):
     document.write(made)
     assert [page.turned for page in pdfobjects.Document(made).pages] == [
         90 if at % 3 == 0 else 0 for at in range(400)]
+
+
+@pytest.mark.stubbed
+@pytest.mark.skipif(not tooldeps.tool_present("qpdf"), reason="needs qpdf")
+class TestStraighten:
+    """What a page shows, turned about the middle of its visible part."""
+
+    def _document(self, tmp_path, more=b""):
+        path = str(tmp_path / "in.pdf")
+        pdfs.printed(path, b"BT /F 12 Tf 72 700 Td (Mud) Tj ET", more=more)
+        return pdfobjects.Document(path)
+
+    def _matrix(self, document):
+        contents = document.page_values(document.pages[0])["/Contents"]
+        first = document._objects[contents[0]]["stream"]["data"]
+        told = base64.b64decode(first).split()
+        assert told[0] == b"q" and told[-1] == b"cm"
+        return [float(number) for number in told[1:-1]]
+
+    @pytest.mark.parametrize("more,middle", [
+        (b"", (306, 396)),
+        (b"/MediaBox [100 -50 500 550]", (300, 250)),
+        (b"/CropBox [0 0 200 300] /Rotate 90", (100, 150))])
+    def test_the_middle_of_what_is_seen_stays(self, tmp_path, more, middle):
+        document = self._document(tmp_path, more)
+        document.straighten(1, 3)
+        a, b, c, d, e, f = self._matrix(document)
+        x, y = middle
+        assert (a * x + c * y + e, b * x + d * y + f) == pytest.approx(
+            middle, abs=1e-3)
+        # Clockwise: a place right of the middle goes down.
+        assert b * (x + 100) + d * y + f == pytest.approx(
+            y - 100 * math.sin(math.radians(3)), abs=1e-3)
+
+    def test_what_the_page_draws_is_carried_over(self, tmp_path):
+        document = self._document(tmp_path)
+        before = document.page_values(document.pages[0])["/Contents"]
+        document.straighten(1, 2)
+        document.straighten(1, 1)
+        dest = str(tmp_path / "out.pdf")
+        document.write(dest)
+        held = document.page_values(document.pages[0])["/Contents"]
+        assert held[2] == before and len(held) == 5
+        assert len(pdfobjects.Document(dest).page_values(
+            pdfobjects.Document(dest).pages[0])["/Contents"]) == 5
+
+    @pytest.mark.parametrize("ground,said", [
+        ((0.5,), b"0.500 g"), ((1, 0.9, 0.8), b"1.000 0.900 0.800 rg")])
+    def test_the_corners_that_come_free_show_the_ground(self, tmp_path, ground,
+                                                        said):
+        document = self._document(tmp_path, b"/CropBox [10 20 210 320]")
+        document.straighten(1, 2, ground)
+        first = document.page_values(document.pages[0])["/Contents"][0]
+        assert base64.b64decode(
+            document._objects[first]["stream"]["data"]).startswith(
+                b"q " + said + b" 10.0000 20.0000 200.0000 300.0000 re f Q\nq ")

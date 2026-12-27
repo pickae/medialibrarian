@@ -38,6 +38,8 @@ class _Document:
     def update(self, _ref, entries):
         self.updated |= entries
 
+    enclose = pdfobjects.Document.enclose
+
 
 def _page(*texts: str) -> Page:
     return Page(600, 900, 300, [
