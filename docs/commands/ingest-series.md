@@ -35,6 +35,11 @@ The names are written for the server the `mediaServerNaming` setting names
 | Two episodes in one file | `Show Title (2005) - s01e02-e03 - First Title.mkv` | `Show Title (2005) S01E02-E03 First Title.mkv` |
 | `-r` converted copy | `… - s01e02 - Episode Title [AV1].mkv` | `… S01E02 Episode Title - AV1.mkv` |
 
+- **A show already named for the other server is left as it is**, where this one
+  reads it: every episode, and a show folder with its id in curly brackets
+  (Jellyfin reads those from version 12 on). Plex does not read square brackets,
+  so a folder that has them is renamed for it. A converted copy follows the
+  spelling of its episode.
 - The id tag goes on the **show folder only**: both servers read it there.
 - The show's title stays in every episode name, so an episode copied out of
   its folder still says which show it is, and subtitle sites matching on the
