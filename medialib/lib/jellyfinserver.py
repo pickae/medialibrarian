@@ -91,6 +91,16 @@ class Server:
             raise JellyfinError("%s%s: not an answer from Jellyfin (%s)"
                                 % (self.url, path, error)) from error
 
+    def version(self) -> str:
+        """Which Jellyfin this is, "12.4.0"."""
+        return str((self._ask("/System/Info/Public") or {}).get("Version", ""))
+
+    def rescan(self, folder: str) -> None:
+        """The server told that something in ``folder`` changed, which has it
+        scan the nearest folder it knows."""
+        self._ask("/Library/Media/Updated", method="POST", body={
+            "Updates": [{"Path": folder, "UpdateType": "Modified"}]})
+
     def user_id(self) -> str:
         """The id of the user whose plays and ratings are read: ``user`` by
         name, or the server's one user where none is named."""

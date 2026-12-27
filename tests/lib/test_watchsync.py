@@ -360,3 +360,43 @@ def test_the_time_and_the_day_of_one_evening_are_one_play(monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+# --- renamed files ----------------------------------------------------------------
+
+def test_a_renamed_file_is_followed_on_the_server_s_own_path():
+    names = watchsync.new_names([
+        ("/here/Moss (1999)/a.mkv", "/here/Moss (1999) {tmdb-1}/b.mkv"),
+        ("/tv/Whistle [tvdbid-7]/Season 01/e1.mkv",
+         "/tv/Whistle {tvdb-7}/Season 01/e1.mkv")])
+    for path, now in (
+            ("/data/films/Moss (1999)/a.mkv", "/data/films/Moss (1999) {tmdb-1}/b.mkv"),
+            ("D:\\films\\Moss (1999)\\a.mkv",
+             "D:\\films\\Moss (1999) {tmdb-1}\\b.mkv"),
+            ("/data/Whistle [tvdbid-7]/Season 01/e1.mkv",
+             "/data/Whistle {tvdb-7}/Season 01/e1.mkv"),
+            ("/data/films/Reed (2001)/a.mkv", "/data/films/Reed (2001)/a.mkv")):
+        assert watchsync.renamed(_filed("a", path), names).files == (now,)
+
+
+def test_what_was_known_stands_in_for_what_a_server_forgot():
+    path = "/data/Moss (1999)/b.mkv"
+    before = _filed("old", path)._replace(watched=True, times=2, rating=8,
+                                          dates=("2024-05-01",))
+    new = _filed("new", path)._replace(position=9)
+    other = _filed("other", "/data/Reed (2001)/a.mkv")
+    found = watchsync.standing_in([other, new], [before])
+    assert found[0] == other
+    assert found[1] == new._replace(watched=True, times=2, rating=8,
+                                    dates=("2024-05-01",), position=0)
+    # What it was rated since counts, and one it does not list yet is added.
+    assert watchsync.standing_in([new._replace(rating=3)], [before])[0].rating == 3
+    assert watchsync.standing_in([other], [before]) == [other, before]
+
+
+def test_an_episode_not_listed_under_its_new_name_is_still_itself():
+    old = _filed("e", "/tv/W [tvdbid-7]/S1/e1.mkv")._replace(
+        kind="episode", at=(1, 1, 1))
+    known = old._replace(files=("/tv/W {tvdb-7}/S1/e1.mkv",), watched=True)
+    (one,) = watchsync.standing_in([old], [known])
+    assert one.watched and one.files == old.files

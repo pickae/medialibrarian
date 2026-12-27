@@ -6,6 +6,11 @@ A run reads both sides, works out what the target lacks of the source and says
 it. Only with -w is any of it written. Nothing is ever removed: nothing is marked
 unwatched, no rating is replaced, and nothing leaves a watchlist.
 
+With -r it also renames the files of a library both servers have, so that the
+target reads them. A server may take a renamed file for one it has never seen,
+and forget what was watched. So what both said of such a file is kept before it
+is renamed, and stands in for what they say of it until the target has it.
+
 Who the providers are and what each can take is `medialib/lib/syncproviders.py`;
 what the target lacks is `medialib/lib/watchsync.py`. Neither they nor this
 command know one provider from another.
@@ -16,7 +21,7 @@ import datetime
 import os
 import sys
 from collections.abc import Callable, Iterable, Sequence
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from medialib import commands
 from medialib.launch import launch
@@ -25,14 +30,24 @@ from medialib.lib import (
     clioptions,
     filmids,
     keepparts,
+    mediaserver,
     runlog,
+    servernames,
+    serverrename,
     syncproviders,
     syncstate,
     tooldeps,
     watchsync,
 )
 from medialib.lib.filmmatch import Found
-from medialib.lib.syncproviders import Outcome, Provider, ProviderError, Side, SyncProvider
+from medialib.lib.syncproviders import (
+    FileProvider,
+    Outcome,
+    Provider,
+    ProviderError,
+    Side,
+    SyncProvider,
+)
 from medialib.lib.watchsync import Can, Change, State
 
 PARTS = ("watched", "ratings", "progress", "watchlist")
@@ -41,7 +56,7 @@ USAGE_HEAD = """Usage:
     {program} [options] --from <provider>[=<which>]
                      --to <provider>[=<which>] [<path>...]
 Between two media servers, a <path>, a file or a folder, limits the run to the
-films and episodes in it.
+films and episodes in it. With -r it says what is renamed.
 Providers:
     plex[=<number>]     The Plex server plexUrl and plexToken name. <number> is
                         another account's on it, listed at <plexUrl>/accounts,
@@ -75,6 +90,11 @@ O | <parts> | Only these, comma-separated: watched, ratings,
 s | <names> | Only the servers' libraries with these titles,
                     comma-separated. Default: every one. A watchlist belongs to
                     the account, and is not limited by it, nor by a <path>.
+r |  | Also rename the films and shows in each <path>, where
+                    they are named in a way --to would misread. With -w; without
+                    it the new names are only listed.
+E |  | With -r and --to plex: write the version labels of a
+                    film kept in several cuts as Plex's {edition-...}.
 o | <file> | Where a provider that takes a file gets it. Default:
                     logs/<provider>-import-<date>.csv in the medialib data
                     directory. A file already there is kept, and the new one
@@ -88,11 +108,11 @@ S | <dir> | Remember what each provider had, and what it was told,
 h |  | Print this help page.
 """
 
-OPT_VARS = ("f:source t:target w:write b:both O:parts s:sections o:out F:whole "
-            "S:stateDir")
+OPT_VARS = ("f:source t:target w:write b:both O:parts s:sections r:rename "
+            "E:editions o:out F:whole S:stateDir")
 OPT_COLUMN = 20
-OPT_LONG = ("f:from t:to w:write b:both O:only s:sections o:output F:full "
-            "S:state h:help")
+OPT_LONG = ("f:from t:to w:write b:both O:only s:sections r:rename "
+            "E:editions o:output F:full S:state h:help")
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -161,6 +181,19 @@ def _check_paths(paths: Sequence[str], providers: Sequence[Provider]) -> None:
             raise clioptions.UsageError('"%s" does not exist.' % path)
 
 
+def _check_renaming(target: Provider, paths: Sequence[str], editions: bool) -> None:
+    """That -r has something to rename, and -E a server to do it for, or a
+    UsageError."""
+    if target.layout is None:
+        raise clioptions.UsageError("-r renames files so that --to reads them, and "
+                                    "%s keeps none." % target.display)
+    if not paths:
+        raise clioptions.UsageError("-r needs the <path> of what is to be renamed.")
+    if editions and not target.layout.editions:
+        raise clioptions.UsageError("-E writes editions, which %s does not have."
+                                    % target.display)
+
+
 def _named_list(value: str | None) -> tuple:
     return tuple(filter(None, (name.strip() for name in (value or "").split(","))))
 
@@ -210,6 +243,144 @@ def _remember(end: End, changed: bool) -> None:
                    if changed or end.side.copy else end.kept)
 
 
+# --- renaming -------------------------------------------------------------------
+
+class Renaming(NamedTuple):
+    """What -r is to do: the folders with their renames, and whether they are
+    made."""
+
+    folders: Sequence[serverrename.Folder] = ()
+    names: Sequence = ()                # every file and folder, as (from, to)
+
+
+def _planned(target: Provider, sync: SyncProvider, paths: Sequence[str],
+             editions: bool) -> Renaming:
+    keeper = cast(FileProvider, sync)
+    why = keeper.misreads()
+    if why:
+        raise ProviderError("-r: " + why)
+    layout = cast(servernames.Layout, target.layout)
+    folders = serverrename.plan(paths, layout, editions)
+    return Renaming(folders, serverrename.expected(folders))
+
+
+def _report_renames(renaming: Renaming, target: str) -> None:
+    folders = renaming.folders
+    if renaming.names:
+        runlog.result("%d file(s) and folder(s) to rename for %s:"
+                      % (len(renaming.names), target))
+        for old, new in renaming.names:
+            runlog.result('  "%s" -> "%s"' % (old, os.path.basename(new)))
+    else:
+        runlog.result("Nothing to rename for %s" % target)
+    for folder in folders:
+        if folder.renames.why:
+            runlog.warn('"%s" is not renamed: %s' % (folder.path, folder.renames.why))
+        for note in folder.renames.notes:
+            runlog.warn('"%s": %s' % (folder.path, note))
+        if folder.beside:
+            runlog.warn('"%s" is read right only once these are renamed too: %s' % (
+                folder.path, ", ".join('"%s"' % name for name in folder.beside)))
+
+
+def _files_below(paths: Sequence[str]) -> list[str]:
+    found: list[str] = []
+    for path in map(os.path.abspath, paths):
+        if os.path.isfile(path):
+            found.append(path)
+        for folder, _folders, names in os.walk(path):
+            found.extend(os.path.join(folder, name) for name in names)
+    return found
+
+
+def _where_now(files: Sequence[str], renames: Sequence) -> dict:
+    """The names of the files that ``renames`` moves, and the ones they get."""
+    return watchsync.new_names(
+        (path, now) for path in files
+        if (now := serverrename.now_at(path, renames)) != path)
+
+
+def _with_moved(end: End, names: dict) -> End:
+    """``end`` with what it says of the items whose files are among ``names``
+    kept, under the names they get."""
+    known = [state for state in end.side.items if watchsync.is_one_of(state, set(names))
+             and (state.watched or state.rating or state.position or state.times)]
+    before = watchsync.standing_in(
+        [watchsync.renamed(state, names) for state in end.kept.moved],
+        [watchsync.renamed(state, names) for state in known])
+    return end._replace(kept=end.kept._replace(moved=tuple(before)))
+
+
+def _rename(ends: Sequence[End], renaming: Renaming, files: Sequence[str],
+            log_file: Callable[[str], str]) -> tuple:
+    """Rename what was planned, once what is known of it is kept. Gives the
+    ends, the new names of the files, by the old ones, and what failed."""
+    kept = [_with_moved(end, _where_now(files, renaming.names)) for end in ends]
+    for end in kept:
+        _remember(end, changed=True)
+    moved = serverrename.carry_out(renaming.folders, log_file)
+    names = _where_now(files, moved.done)
+    kept = [_with_moved(end, names) for end in ends]
+    for end in kept:
+        _remember(end, changed=True)
+    if moved.done:
+        runlog.result("%d file(s) and folder(s) renamed" % len(moved.done))
+    for path, why in moved.failed:
+        runlog.error('"%s": %s' % (path, why))
+    for end in kept:
+        _rescan(end, files, moved.done, names)
+    return kept, names, moved.failed
+
+
+def _rescan(end: End, files: Sequence[str], done: Sequence, names: dict) -> None:
+    """Have a server look at every folder something was renamed in, where the
+    server has it."""
+    folders = {os.path.dirname(path) for state in end.side.items
+               if watchsync.is_one_of(state, set(names))
+               for path in watchsync.renamed(state, names).files}
+    if not folders:
+        folders = {os.path.dirname(serverrename.now_at(path, done)) for path in files
+                   if serverrename.now_at(path, done) != path}
+    for folder in sorted(folders):
+        try:
+            cast(FileProvider, end.sync).rescan(folder)
+        except ProviderError as error:
+            runlog.warn("%s: could not be asked to scan \"%s\" again: %s"
+                        % (end.name, folder, error))
+    if folders:
+        runlog.log("%s: asked to scan %d folder(s) again" % (end.name, len(folders)))
+
+
+def _awaited(end: End, target: End) -> list[State]:
+    """The renamed items ``target`` does not list under their new names yet."""
+    listed = {name for state in target.side.items
+              for name in watchsync.file_names(state.files)}
+    return [state for state in end.kept.moved if not watchsync.is_one_of(state, listed)]
+
+
+def _told(end: End, plans: Sequence[Plan], failed: Sequence[State],
+          parts: frozenset) -> End:
+    """``end`` without the renamed items every target of the run has by now."""
+    refused = {id(state) for state in failed}
+    left = []
+    for state in end.kept.moved:
+        for one in plans:
+            target = one.target
+            have = next((item for item in target.side.items if item.kind == state.kind
+                         and watchsync.is_one_of(item, watchsync.file_names(state.files))
+                         and (not state.at or item.at == state.at)), None)
+            if have is None:
+                left.append(state)
+                break
+            lacks = watchsync.diff([(state, have)], target.sync.can).changes
+            written = any(change.target is not None and change.target.item is have.item
+                          for change in one.changes) and id(have) not in refused
+            if lacks and not (written and parts == frozenset(PARTS)):
+                left.append(state)
+                break
+    return end._replace(kept=end.kept._replace(moved=tuple(left)))
+
+
 # --- the plan -------------------------------------------------------------------
 
 def _limited(can: Can, parts: frozenset) -> Can:
@@ -238,13 +409,7 @@ def _episodes(states: Sequence[State]) -> list:
 
 def _files(paths: Sequence[str]) -> set:
     """The names of every file in ``paths``."""
-    found: list[str] = []
-    for path in map(os.path.abspath, paths):
-        if os.path.isfile(path):
-            found.append(path)
-        for folder, _folders, names in os.walk(path):
-            found.extend(os.path.join(folder, name) for name in names)
-    return watchsync.file_names(found)
+    return watchsync.file_names(_files_below(paths))
 
 
 def _within(groups: Sequence[watchsync.Group], names: set) -> list:
@@ -266,7 +431,10 @@ def plan(source: End, target: End, parts: frozenset, sections: tuple = (),
     ``names``, where it is given."""
     can = _limited(target.sync.can, parts)
     here, there = source.side, target.side
-    ours, theirs = _of(here.items, sections), _of(there.items, sections)
+    # What the target itself forgot of a renamed file is told to it again.
+    ours = _of(watchsync.standing_in(here.items, [
+        *source.kept.moved, *target.kept.moved]), sections)
+    theirs = _of(there.items, sections)
     groups = watchsync.groups(_films(ours), _films(theirs), source.sync.can.copies,
                               target.sync.can.copies, there.sent)
     episodes = watchsync.episodes(_episodes(ours), _episodes(theirs))
@@ -469,6 +637,10 @@ def main(argv: list, program: str = "videoserver-sync",
         named = _ends(values["source"], values["target"])
         parts = keepparts.parse(values["parts"] or "", PARTS, "-O")
         _check_paths(result.positionals, [provider for provider, _which in named])
+        if "r" in given:
+            _check_renaming(named[1][0], result.positionals, "E" in given)
+        elif "E" in given:
+            raise clioptions.UsageError("-E needs -r.")
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -484,7 +656,9 @@ def main(argv: list, program: str = "videoserver-sync",
                     result.positionals, outs,
                     values["stateDir"] or os.path.join(script_dir, "data",
                                                        program),
-                    both="b" in given, write="w" in given, whole="F" in given)
+                    both="b" in given, write="w" in given, whole="F" in given,
+                    rename="r" in given, editions="E" in given,
+                    log_file=lambda name: commands.logs_file(script_dir, name))
     except (ProviderError, ValueError, OSError) as error:
         runlog.error(str(error))
         return 1
@@ -492,17 +666,24 @@ def main(argv: list, program: str = "videoserver-sync",
 
 def _run(named: Sequence, parts: frozenset, sections: tuple,
          paths: Sequence[str], outs: Sequence[str], directory: str, both: bool,
-         write: bool, whole: bool) -> int:
+         write: bool, whole: bool, rename: bool, editions: bool,
+         log_file: Callable[[str], str]) -> int:
     opened = _opened(named, outs, directory)
     for _name, _provider, sync, _kept in opened if both else opened[1:]:
         if sync.read_only:
             raise ProviderError(sync.read_only)
+    renaming = _planned(named[1][0], opened[1][2], paths, editions) if rename \
+        else Renaming()
+    # A read of what changed does not say what is gone, and a renamed file's item
+    # may be.
+    whole = whole or rename or any(kept.moved for *_end, kept in opened)
     one, other = (_read(end, whole) for end in opened)
     held = {state.library for end in (one, other) for state in end.side.items}
     missing = [name for name in sections if name not in held]
     if missing:
         raise ProviderError("no library with anything in it is called %s"
                             % " or ".join('"%s"' % name for name in missing))
+    files = _files_below(paths) if rename else []
     names = _files(paths) if paths else None
     if names is not None and not any(
             watchsync.is_one_of(state, names)
@@ -512,6 +693,14 @@ def _run(named: Sequence, parts: frozenset, sections: tuple,
     one = _identified(one, other)
     other = _identified(other, one)
 
+    if rename:
+        _report_renames(renaming, other.name)
+    failed = 0
+    renamed: dict = {}
+    if renaming.names and write:
+        (one, other), renamed, unnamed = _rename((one, other), renaming, files, log_file)
+        failed += len(unnamed)
+        names = (names or set()) | set(renamed.values())
     plans = [plan(one, other, parts, sections, names)]
     if both:
         # From the same read: what one direction is about to change is not news
@@ -529,16 +718,33 @@ def _run(named: Sequence, parts: frozenset, sections: tuple,
     if not write:
         runlog.result("Nothing was changed. Add -w to write this.")
         return 0
-    failed = 0
+    refused: list = []
     for each in plans:
         try:
-            outcome = each.target.sync.write(each.changes, each.wanted)
+            # The server is about to take a renamed file for a new one: what it
+            # would be told of the old one, it is told in a later run.
+            outcome = each.target.sync.write(
+                [change for change in each.changes if change.target is None
+                 or not watchsync.is_one_of(change.target, set(renamed))], each.wanted)
         finally:
             # Also for a run that is stopped half way: what a server dated to the
             # moment it was told is known only here.
             _remember(each.target, changed=True)
         _came_of(each.target, outcome)
-        failed += len(outcome.failed)
+        refused += [state for state, _why in outcome.failed]
+    failed += len(refused)
+    waiting = {id(state) for each in plans if each.target.provider.files
+               for end in (one, other) for state in _awaited(end, each.target)}
+    for end in (one, other):
+        if end.kept.moved:
+            _remember(_told(end, plans, refused, parts), changed=True)
+    if renamed and mediaserver.naming().name != named[1][0].name:
+        runlog.warn("Set mediaServer to %s, and mediaServerNaming too where it is "
+                    "set. Until then, tagging films or series writes their names as "
+                    "before." % named[1][0].name)
+    if waiting:
+        runlog.result("%d renamed item(s) wait until the servers have scanned them. "
+                      "Run this again then; nothing is renamed twice." % len(waiting))
     return 1 if failed else 0
 
 

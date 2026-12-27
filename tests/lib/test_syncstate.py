@@ -3,6 +3,8 @@
 import pytest
 
 from medialib.lib import syncstate
+from medialib.lib.filmmatch import Film
+from medialib.lib.watchsync import State
 
 pytestmark = pytest.mark.pure
 
@@ -14,9 +16,19 @@ def test_what_is_saved_is_what_is_loaded(tmp_path):
     assert syncstate.load(path) == kept
 
 
+def test_what_was_known_of_a_renamed_file_is_loaded_as_it_was(tmp_path):
+    path = str(tmp_path / "plex.json")
+    moved = (State(None, Film("Tin Whistle", "2011", "7"), True, ("2024-05-01",), 8,
+                   "episode", (1, 2, 3), "50", (("tvdb", "77"),), "", "Series",
+                   ("/tv/a.mkv",), "2024-05-01T10:00:00+00:00", 2, 0),
+             State(None, Film("Moss", "1999"), position=5))
+    syncstate.save(syncstate.Kept(path, None, {}, moved))
+    assert syncstate.load(path).moved == moved
+
+
 def test_nothing_is_known_before_the_first_run(tmp_path):
     path = str(tmp_path / "plex.json")
-    assert syncstate.load(path) == (path, None, {})
+    assert syncstate.load(path) == (path, None, {}, ())
 
 
 def test_an_account_has_a_file_of_its_own_inside_the_directory(tmp_path):

@@ -156,6 +156,57 @@ def is_one_of(state: State, names: set[tuple]) -> bool:
     return any(name in names for name in _names(state))
 
 
+def renamed(state: State, names: dict[tuple, tuple]) -> State:
+    """``state`` with its files where they are now, by ``names``: the names
+    files had (:func:`file_names`) and the ones they have. A server's own path
+    is kept as far as it goes beyond them."""
+    return state._replace(files=tuple(_renamed(path, names) for path in state.files))
+
+
+def _renamed(path: str, names: dict[tuple, tuple]) -> str:
+    for depth in (3, 2):
+        now = names.get(_named(path, depth))
+        if now:
+            mark = "\\" if "\\" in path and "/" not in path else "/"
+            return mark.join([*re.split(r"[\\/]", path)[:-depth], *now])
+    return path
+
+
+def new_names(renames: Iterable[tuple[str, str]]) -> dict[tuple, tuple]:
+    """Files that were renamed, given as (from, to), for :func:`renamed`."""
+    return {_named(old, depth): _named(new, depth) for old, new in renames
+            for depth in (2, 3) if _named(old, depth) and _named(new, depth)}
+
+
+def standing_in(items: Sequence[State], moved: Sequence[State]) -> list[State]:
+    """``items`` with what was known of the ones in ``moved`` before their files
+    were renamed. A server may take a renamed file for a new item, which nobody
+    has watched: then what it says of it is not so, and what it said before is.
+    One it does not list under its new name yet is added."""
+    found = list(items)
+    for state in moved:
+        names = set(_names(state))
+        place = next((place for place, item in enumerate(found)
+                      if item.kind == state.kind and is_one_of(item, names)
+                      and (not state.at or item.at == state.at)), None)
+        if place is None and state.kind == "episode":
+            place = next((place for place, item in enumerate(found)
+                          if item.kind == "episode" and item.at == state.at
+                          and item.library == state.library
+                          and item.film.title == state.film.title), None)
+        if place is None:
+            found.append(state)
+            continue
+        item = found[place]
+        both = merged([item, state])
+        found[place] = both._replace(
+            item=item.item, film=item.film, files=item.files, show=item.show,
+            show_ids=item.show_ids, edition=item.edition, library=item.library,
+            rating=item.rating or state.rating,
+            position=0 if both.watched else item.position or state.position)
+    return found
+
+
 def _by_name(states: Sequence[State]) -> dict[tuple, list[int]]:
     """Which states have each file, by its names: one, or the episodes that
     share it. A name several others have says nothing of which is meant."""

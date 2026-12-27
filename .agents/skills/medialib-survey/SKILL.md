@@ -23,7 +23,9 @@ from the command's `-h`; read it before choosing options.
 - `videoserver-sync`: dry run first, which is what it does without `-w`;
   summarise what would be marked, rated and added, and pass `-w` only after the
   user approves. Paths after the options limit it to those files and folders,
-  between two media servers (docs/commands/videoserver-sync.md). Its server address and token are settings the user sets themselves
+  between two media servers (docs/commands/videoserver-sync.md). `-r` also renames
+  media files: show the user the listed names before adding `-w`, and run the same
+  command again once the servers have scanned. Its server address and token are settings the user sets themselves
   (docs/settings.md); never put one on a command line.
 
 ## Running commands

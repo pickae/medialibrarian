@@ -28,6 +28,15 @@ class ServerSync:
     def account(self) -> str:
         return ""
 
+    def misreads(self) -> str:
+        return ""
+
+    def rescan(self, folder: str) -> None:
+        try:
+            self.server.rescan(folder)
+        except MediaServerError as error:
+            raise ProviderError(str(error)) from error
+
     def read(self, kept: dict | None, whole: bool = False) -> Side:
         try:
             library = self.server.library(kept, whole)

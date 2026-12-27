@@ -14,11 +14,11 @@ import importlib
 from collections.abc import Sequence
 from typing import NamedTuple, Protocol
 
-from medialib.lib import clioptions
+from medialib.lib import clioptions, servernames
 from medialib.lib.enums import shell_lower
 from medialib.lib.watchsync import Can, Change, State
 
-__all__ = ["Outcome", "PROVIDERS", "Provider", "ProviderError", "Side",
+__all__ = ["FileProvider", "Outcome", "PROVIDERS", "Provider", "ProviderError", "Side",
            "SyncProvider", "named"]
 
 
@@ -78,6 +78,17 @@ class SyncProvider(Protocol):
               wanted: Sequence[State]) -> Outcome: ...
 
 
+class FileProvider(SyncProvider, Protocol):
+    """What one that keeps files answers as well."""
+
+    # Why files renamed as its ``layout`` has them would not be read, "" where
+    # they would.
+    def misreads(self) -> str: ...
+
+    # Have it look at a folder again whose files were renamed.
+    def rescan(self, folder: str) -> None: ...
+
+
 class Provider(NamedTuple):
     """One provider medialib can sync with, and what the part after ``=`` on
     the command line names for it."""
@@ -96,6 +107,8 @@ class Provider(NamedTuple):
     titles_only: bool = False
     # It says which files its items are, so a run can be limited to some of them.
     files: bool = False
+    # How the files are to be named for it to read them, where it reads any.
+    layout: servernames.Layout | None = None
 
     def open(self, which: str = "", out: str = "") -> SyncProvider:
         """The provider its settings name, for the account ``which``. ``out``
@@ -105,9 +118,11 @@ class Provider(NamedTuple):
 
 PROVIDERS: dict[str, Provider] = {
     "plex": Provider("plex", "Plex", "medialib.lib.syncplex",
-                     "the account's number on the server", files=True),
+                     "the account's number on the server", files=True,
+                     layout=servernames.PLEX),
     "jellyfin": Provider("jellyfin", "Jellyfin", "medialib.lib.syncjellyfin",
-                         "a user's name", twice=True, files=True),
+                         "a user's name", twice=True, files=True,
+                         layout=servernames.JELLYFIN),
     "letterboxd": Provider("letterboxd", "Letterboxd",
                            "medialib.lib.syncletterboxd",
                            "a data export or an account's name",
