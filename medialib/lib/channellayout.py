@@ -12,10 +12,11 @@ height speakers.
 Decisions only: nothing here reads a file or runs ffmpeg.
 """
 
+from collections.abc import Iterable
 from typing import NamedTuple
 
-__all__ = ["Encoding", "WIDEST", "aac_within", "is_named", "opus",
-           "opus_within"]
+__all__ = ["Encoding", "NATIVE", "WIDEST", "aac_within", "common", "fitting",
+           "is_named", "opus", "opus_within", "settled"]
 
 # The channels of the widest layout either encoder takes, 7.1.
 WIDEST = 8
@@ -130,3 +131,73 @@ def aac_within(channels: int, layout: str, ceiling: int) -> Encoding:
     if folded == channels and layout not in _AAC_REFUSED:
         return Encoding(channels, ())
     return _fold(min(folded, _AAC_REFUSED.get(layout, folded)))
+
+
+# channels -> the layout Opus has for them. AC-3, AAC and FLAC have these too,
+# up to the channels they hold.
+NATIVE = {1: "mono", 2: "stereo", 3: "3.0", 4: "quad", 5: "5.0", 6: "5.1",
+          7: "6.1", 8: "7.1"}
+
+_SPEAKERS = {
+    1: ("FC",),
+    2: ("FL", "FR"),
+    3: ("FL", "FR", "FC"),
+    4: ("FL", "FR", "BL", "BR"),
+    5: ("FL", "FR", "FC", "BL", "BR"),
+    6: ("FL", "FR", "FC", "LFE", "BL", "BR"),
+    7: ("FL", "FR", "FC", "LFE", "BC", "SL", "SR"),
+    8: ("FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"),
+}
+
+
+def settled(channels: int, layout: str) -> int:
+    """The channels a sound has once it is in one of :data:`NATIVE`'s
+    layouts, padded where it had none of its own."""
+    return opus_within(channels, layout, WIDEST).channels
+
+
+def common(sounds: Iterable[tuple[int, str]]) -> int:
+    """The channels of the one layout that holds every speaker of all the
+    ``sounds``, each given by its channels and its layout. Mono beside others
+    needs a centre only where they are more than stereo."""
+    counts = {settled(*sound) for sound in sounds}
+    if len(counts) == 1:
+        return counts.pop()
+    if counts == {1, 2}:
+        return 2
+    wanted = {speaker for count in counts for speaker in _SPEAKERS[count]}
+    for count, speakers in _SPEAKERS.items():
+        if wanted <= set(speakers):
+            return count
+    # The back centre of 6.1 beside a back pair: 7.1 shares it out.
+    return WIDEST
+
+
+def fitting(channels: int, layout: str, target: int) -> str:
+    """The ffmpeg filter that puts a sound into the layout of ``target``
+    channels, which is at least as wide as its own: every speaker keeps its
+    sound and the others are silent. Mono in stereo is on both sides, at the
+    same level."""
+    held = opus_within(channels, layout, WIDEST)
+    steps = [option for flag, option in
+             zip(held.args[::2], held.args[1::2], strict=True)
+             if flag == "-af"]
+    count = held.channels
+    if not steps:
+        steps = ["aformat=channel_layouts=" + NATIVE[count]]
+    if count == target:
+        return ",".join(steps)
+    if count == 1:
+        places = ({"FL": "FC", "FR": "FC"} if target == 2 else {"FC": "FC"})
+    else:
+        places = {speaker: speaker for speaker in _SPEAKERS[count]}
+        if "BC" in places and target == WIDEST:
+            del places["BC"]
+            places.update(BL="0.7071*BC", BR="0.7071*BC")
+    if not set(places) <= set(_SPEAKERS[target]):
+        raise ValueError("%s has no room for %s"
+                         % (NATIVE[target], NATIVE[count]))
+    steps.append("pan=%s|%s" % (NATIVE[target], "|".join(
+        "%s=%s" % (to, places[to]) for to in _SPEAKERS[target]
+        if to in places)))
+    return ",".join(steps)
