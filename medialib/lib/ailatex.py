@@ -35,7 +35,7 @@ import subprocess
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -229,6 +229,8 @@ def missing_tools() -> list[str]:
 def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
              title: str = "",
              limit: resolutionlimit.Limit = resolutionlimit.NONE,
+             turned: Mapping[int, int] | None = None,
+             slanted: Collection[int] = (),
              log: Callable[[str], None] = runlog.log,
              tally: modelmeter.Tally | None = None, environ=None
              ) -> Outcome | None:
@@ -236,7 +238,10 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
     made; None - and no folder - where no model could read it. ``languages``
     are tesseract's names for the languages the text may be in; ``title`` the
     document's, where the pages name none. The figures are cut out no
-    finer than ``limit`` allows."""
+    finer than ``limit`` allows. ``turned`` is how far pages must be turned
+    clockwise to stand upright, by number, where that is known; the others are
+    looked at. ``slanted`` are the pages whose picture the PDF turns by a few
+    degrees."""
     environ = os.environ if environ is None else environ
     name = os.path.basename(src)
     tex, why = latexbuild.engine(tikz, environ)
@@ -254,7 +259,8 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
                         dir=os.path.dirname(folder) or ".") as scratch:
                     work = _Work(src, folder, scratch, served, tex, log,
                                  languages or pdfocr.languages_told(environ),
-                                 title, tally, limit)
+                                 title, tally, limit, turned,
+                                 slanted)
                     return work.done(tikz, environ)
         except llmclient.RunInterruptedError:
             raise
@@ -271,8 +277,12 @@ class _Work:
     def __init__(self, src: str, folder: str, scratch: str, llm: llmclient.Llm,
                  tex: latexbuild.Engine, log: Callable[[str], None], languages: str, title: str,
                  tally: modelmeter.Tally | None,
-                 limit: resolutionlimit.Limit = resolutionlimit.NONE) -> None:
+                 limit: resolutionlimit.Limit = resolutionlimit.NONE,
+                 turned: Mapping[int, int] | None = None,
+                 slanted: Collection[int] = ()) -> None:
         self.src = src
+        self.known = turned or {}
+        self.slanted = slanted
         self.limit = limit
         self.folder = folder
         self.scratch = scratch
@@ -345,7 +355,9 @@ class _Work:
         """Draw the page, for tesseract and for the model."""
         stem = os.path.join(self.scratch, "page%d" % page.number)
         with _CORES:
-            path, page.turned = pdfocr.draw_upright(self.src, page.number, stem)
+            path, page.turned = pdfocr.draw_upright(
+                self.src, page.number, stem, self.known.get(page.number),
+                page.number in self.slanted)
             try:
                 page.width, page.height, page.lines, _shown_ = pdfocr.lines_on(
                     path, self.languages)
