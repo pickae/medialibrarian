@@ -216,6 +216,9 @@ non-empty tags are never overwritten, and the output file is never renamed.
 first edition" or "genres in German". It is asked for the same tags, and one that
 is filled already stays as it is.
 
+The look at the folder's unnamed images and the online cover search are given
+the instructions as well, for which cover is preferred: "the original edition's".
+
 `bookTagsLlm=off` switches this step off; the files' names and tags go to the
 model, so use one you trust with them.
 

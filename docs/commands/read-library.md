@@ -82,6 +82,10 @@ searches the web straight away, where one can search and one can look.
 It is looked for as an audiobook, by the e-book's file name, the title and
 author the engine tagged it with, and the folders it lies in.
 
+`-P "<text>"`, with `-A`, gives your own instructions for which cover is
+preferred, for the look at the engine's cover as for the search
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+
 | What it had | What was found | What it gets |
 | --- | --- | --- |
 | a fit cover | (not looked for) | its own |

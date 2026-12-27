@@ -35,6 +35,7 @@ from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
+    aicover,
     audiostitch,
     bookformat,
     chapterimprove,
@@ -103,12 +104,13 @@ O | <phases> | with -A: join nothing, and only work on the chapters of
             a book whose chapters change is copied into <outputDir>
             with the new ones.
 P | <text> | With -A: your own instructions for the chapter titles, e.g.
-            "leave out the subtitles", and for the tags looked up for
-            the joined file, e.g. "the year of the first edition".
-            Which file starts a chapter stays as it is, and so does a
-            tag that is already filled. Where a book's files only
-            number its chapters, only an answer with one title for
-            every chapter is taken.
+            "leave out the subtitles", for the tags looked up for the
+            joined file, e.g. "the year of the first edition", and for
+            which cover is preferred where one is looked for. Which
+            file starts a chapter stays as it is, and so does a tag
+            that is already filled. Where a book's files only number
+            its chapters, only an answer with one title for every
+            chapter is taken.
 h |  | print this help page.
 {redo}
 """.format(redo=redo.option(REDO_PARTS).replace(" " * 20, " " * 12))
@@ -1153,7 +1155,8 @@ def announce_instructions() -> None:
     """Say what the user's instructions (-P) are used for in joining books."""
     instructions.announce(
         chapterimprove.book_tasks()
-        + ([llmroster.BOOK_TAGS] if aibooktags.enabled() else []))
+        + ([llmroster.BOOK_TAGS] if aibooktags.enabled() else [])
+        + aicover.tasks())
 
 
 def main(argv: list, program: str = "concat-audio",

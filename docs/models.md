@@ -277,8 +277,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `chapters` | - | reasoning | balanced | the division of a recording into chapters, and their titles |
 | `chapters-instructed` (chapters with your `-P` instructions) | - | web, reasoning | precise | the division of a recording into chapters, and their titles |
 | `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced | which ChapterDB chapter set a film or episode gets, and how its titles are translated |
-| `cover-search` | web | reasoning | balanced | - |
-| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | - |
+| `cover-search` | web | reasoning | balanced | which edition or style of a recording's cover is preferred |
+| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | which edition or style of a recording's cover is preferred |
 | `contents-search` | web | reasoning | balanced | the titles of an audiobook's numbered chapters |
 | `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |

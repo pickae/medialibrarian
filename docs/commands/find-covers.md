@@ -177,6 +177,12 @@ asks the catalogues instead. The same settings switch these steps on and
 off: `coverSearch`, `coverSearchLlm`, `contentKindLlm`. A run with
 `coverSearch=off` and no model to search with straight away is refused.
 
+`-P "<text>"`, with `-A`, gives your own instructions for which cover is
+preferred, such as "the original edition's" or "the printed book's, not the
+audiobook's" ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+Both the search and the look are given them. A cover of another recording is
+still turned down, and so is one that is clearly fake.
+
 ## What is written
 
 A cover embedded is recompressed the way `convert-audio` recompresses one,
@@ -229,7 +235,8 @@ the same rules a cover the search finds must meet:
   it a small picture blown up, or set in the middle of a large blank or
   patterned canvas? It is told the same things about the recording that it
   is told during a search. Where no model can be had, or its answer is no
-  verdict, only the size is judged and the cover is kept.
+  verdict, only the size is judged and the cover is kept. With `-P`, a cover
+  your instructions rule out is unfit too.
 
 What is judged:
 

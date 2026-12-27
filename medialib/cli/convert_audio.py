@@ -54,6 +54,7 @@ from medialib.cli.convert_audio_queue import Followers, Rejoin, with_followers
 from medialib.launch import launch
 from medialib.lib import (
     aichapters,
+    aicover,
     bitrates,
     bookformat,
     channellayout,
@@ -68,6 +69,7 @@ from medialib.lib import (
     ffmpegselect,
     formatting,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     mobilenames,
@@ -183,8 +185,8 @@ P | <text> | With -A: your own instructions for the chapters made from a
                     transcript: where they start and how they are titled,
                     e.g. "a chapter per speaker, titled with their name and
                     topic". The model then reasons at medium effort and may
-                    search the web where it can. Not used for the cover
-                    search.
+                    search the web where it can. Also for which cover is
+                    preferred where one is looked for.
 {redo}
 O | <folder> | Only the files under <inputDir>/<folder>, converted to
                     where a run over all of <inputDir> would put them. May
@@ -2041,6 +2043,8 @@ def main(argv: list, program: str = "convert-audio",
                              "Nothing was changed." % output_dir,
                              kind="usage", files=[output_dir])
 
+    if "P" in result.given:
+        instructions.announce(aicover.tasks())
     script_dir = script_dir or commands.script_dir()
 
     try:

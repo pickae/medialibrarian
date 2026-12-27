@@ -129,8 +129,9 @@ P | <text> | With -A and -i: your own instructions for the library copy's
                     chapters: where they start and how they are titled, e.g.
                     "a chapter per speaker, titled with their name and topic"
                     (convert-audio -P). The model then reasons at medium
-                    effort and may search the web where it can. Not used for
-                    finding ads or covers.
+                    effort and may search the web where it can. Also for
+                    which cover is preferred where an episode has none.
+                    Not used for finding ads.
 l |  | Consolidate archives instead of downloading: every line of
                     every <archiveFile> given, sorted and with duplicates
                     dropped, is written into the FIRST one, which is created if
