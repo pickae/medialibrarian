@@ -8,6 +8,7 @@ no pixel changed (medialib/lib/imagepdf.py), so that there is one kind of
 document from there on. A searchable PDF is medialib/lib/pdfocr.py's, with the
 engines, extras and picture storage its settings name; a LaTeX project is
 medialib/lib/ailatex.py's, which a vision model reads for, so only under -A.
+For both, medialib/lib/scanprep.py first puts crooked pages straight.
 
 Several documents are worked on at once: a short one does not keep a model or
 the cores busy by itself. Each is made in a scratch folder and moved into the
@@ -45,6 +46,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    scanprep,
     tooldeps,
 )
 
@@ -330,7 +332,8 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
         missing = list(aidocumentads.TOOLS)
     else:
         missing = ailatex.missing_tools() if latex else pdfocr.missing_tools()
-    if limit or not all(map(_is_pdf, todo)):
+    prepares = not only_ads and bool(scanprep.steps_wanted())
+    if limit or prepares or not all(map(_is_pdf, todo)):
         missing.append(imagemagick.CONVERT_SPEC)
     missing += [tool for one in todo if one.archived
                 for tool in archives.archive_tool_specs(
@@ -427,22 +430,30 @@ class _Run:
         if not source:
             self._fail(document, "it could not be unpacked")
             return ""
-        ads_note = ", %d ad page(s) dropped" % ads_dropped if ads_dropped else ""
+        notes = ", %d ad page(s) dropped" % ads_dropped if ads_dropped else ""
+        source, prepared = scanprep.prepare(source, scratch,
+                                            scanprep.steps_wanted())
+        if str(prepared):
+            notes += ", %s" % prepared
         place = os.path.join(self.output_dir, document.target)
         title = "" if document.members else os.path.basename(document.target)
         if self.latex:
             made = os.path.join(scratch, "project")
             outcome = ailatex.recreate(source, made, tikz=self.tikz,
                                        limit=self.limit,
+                                       turned=prepared.turned,
+                                       slanted=prepared.straightened,
                                        tally=self.tally)
             if outcome is None:
                 self._fail(document, "it could not be recreated")
                 return ""
             _put_folder(made, place)
-            return _said(outcome) + ads_note
+            return _said(outcome) + notes
         made = os.path.join(scratch, "made.pdf")
         engine = pdfocr.add_text_layer(source, made, title=title,
-                                       limit=self.limit)
+                                       limit=self.limit,
+                                       turned=prepared.turned,
+                                       slanted=prepared.straightened)
         if safety.abort_requested():
             return ""
         if not engine and pdfocr.pages_to_read(source) \
@@ -466,12 +477,12 @@ class _Run:
             return ""
         if not engine:
             if scaled:
-                return "has its text already, scaled down" + ads_note
+                return "has its text already, scaled down" + notes
             if ads_dropped:
-                return "has its text already" + ads_note
+                return "has its text already" + notes
             self.copied += 1
             return "has its text already, copied"
-        return "read by " + engine + ads_note
+        return "read by " + engine + notes
 
     def _without_ads_alone(self, document: Document, scratch: str) -> str:
         """The PDF put in its place without its ad pages, and otherwise as it

@@ -158,7 +158,9 @@ which one it replaced, as Zotero's own merge does.
 
 A scan gets its text laid over its pages unseen, each word where it is
 printed, so it can be searched, selected and copied from. Pages scanned
-sideways or upside down are turned (this needs tesseract's `osd` data). Pages
+sideways or upside down are turned (this needs tesseract's `osd` data), and
+[crooked ones](ocr-document.md#crooked-pages) are turned straight where
+ImageMagick is installed (`documentScanPrep=none` leaves them). Pages
 that have text already are left alone, and so is a PDF with a digital
 signature, which any change would break.
 [`ocr-document`](ocr-document.md) does the same for scans outside Zotero.

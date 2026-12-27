@@ -189,6 +189,9 @@ SETTINGS: tuple[Setting, ...] = (
             "`-A`) and `archive` (the claim to PDF/A and PDF/UA, made where "
             "`verapdf` is installed and confirms it), or `none`",
             ("ingest-papers", "ocr-document"), "all of them"),
+    Setting("documentScanPrep", "What is done to the scanned pages of a "
+            "document before they are read: `straighten` (crooked pages are "
+            "turned straight), or `none`", ("ingest-papers", "ocr-document")),
     Setting("pdfOcrPictures", "How the pages of a scanned PDF are stored when "
             "it is given its text: `keep` them as they are, `lossless` "
             "(smaller, every pixel the same), `jpeg2000` (about half the size "

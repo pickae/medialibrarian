@@ -38,6 +38,9 @@ voiceSampleCodec=pcm_s16le
 comicMaxResolution=2960h
 documentMaxResolution=300dpi
 
+# --- what is done to a document's scanned pages before they are read
+documentScanPrep=straighten
+
 # --- comic PDFs
 comicPdfMinCoverage=80
 comicPdfMinPixels=400

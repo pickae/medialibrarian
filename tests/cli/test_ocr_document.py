@@ -21,6 +21,7 @@ from medialib.lib import (
     pdfpictures,
     resolutionlimit,
     runcontext,
+    scanprep,
     tooldeps,
 )
 from tests import blackbox, pdfs
@@ -97,6 +98,17 @@ def tools(monkeypatch):
             handle.write("read " + held.read())
         return "tesseract"
 
+    def prepare(src, scratch, steps):
+        if not steps or "crooked" not in os.path.basename(src):
+            return scanprep.Prepared(src, scanprep.Report())
+        straight = os.path.join(scratch, "straight.pdf")
+        with open(src, encoding="utf-8") as held, \
+                open(straight, "w", encoding="utf-8") as handle:
+            handle.write("straight " + held.read())
+        return scanprep.Prepared(straight, scanprep.Report({1: 1.5, 3: -2.0},
+                                                           {1: 90}))
+
+    monkeypatch.setattr(scanprep, "prepare", prepare)
     monkeypatch.setattr(imagepdf, "write", bound)
     monkeypatch.setattr(pdfocr, "add_text_layer", read)
 
@@ -171,6 +183,29 @@ class TestSearchable:
             "report.pdf": "read x", "digital.pdf": "keep %s x" % str(limit),
             "digital-signed.pdf": "x"}
         assert (tmp_path / "in" / "digital.pdf").read_bytes() == b"x"
+
+    def test_crooked_pages_are_straightened_first(self, tmp_path, tools,
+                                                  monkeypatch, capsys):
+        _touch(tmp_path / "in", "crooked.pdf", "report.pdf")
+        turned = []
+        read = pdfocr.add_text_layer
+        monkeypatch.setattr(pdfocr, "add_text_layer", lambda src, dest, **told: (
+            turned.append((told["turned"], sorted(told["slanted"]))),
+            read(src, dest, **told))[1])
+        assert self._run(tmp_path) == 0
+        assert self._held(tmp_path) == {"crooked.pdf": "read straight x",
+                                        "report.pdf": "read x"}
+        assert "read by tesseract, 2 page(s) straightened" in \
+            capsys.readouterr().err
+        # How the pages face is known by then.
+        assert sorted(turned, key=str) == [({1: 90}, [1, 3]), ({}, [])]
+        assert (tmp_path / "in" / "crooked.pdf").read_bytes() == b"x"
+
+    def test_unless_the_setting_says_none(self, tmp_path, tools, monkeypatch):
+        monkeypatch.setenv("documentScanPrep", "none")
+        _touch(tmp_path / "in", "crooked.pdf")
+        assert self._run(tmp_path) == 0
+        assert self._held(tmp_path) == {"crooked.pdf": "read x"}
 
     def test_ad_pages_dropped_from_images_and_pdfs(self, tmp_path, tools,
                                                    monkeypatch, capsys):
@@ -368,8 +403,9 @@ class TestLatex:
             def lanes():
                 return 4
 
-        def recreate(src, folder, *, tikz, limit, tally):
+        def recreate(src, folder, *, tikz, limit, turned, slanted, tally):
             self.asked.append((os.path.basename(src), tikz))
+            self.turned = turned, sorted(slanted)
             os.makedirs(os.path.join(folder, "figures"))
             for name in ("main.tex", "main.pdf", "figures/fig-1.png"):
                 _touch(Path(folder), name)
@@ -394,6 +430,14 @@ class TestLatex:
         for part in ("1 of 2 drawing(s) in TikZ", "page(s) 2 read by tesseract",
                      "1 passage(s) left as source"):
             assert part in said
+
+    def test_it_is_made_from_the_straightened_pages(self, tmp_path, capsys):
+        _touch(tmp_path / "in", "crooked.pdf")
+        assert ocr_document.main(["-Al", str(tmp_path / "in"),
+                                  str(tmp_path / "out")]) == 0
+        assert self.asked == [("straight.pdf", False)]
+        assert self.turned == ({1: 90}, [1, 3])
+        assert "2 page(s) straightened" in capsys.readouterr().err
 
     def test_a_project_that_is_there_is_left(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")

@@ -46,6 +46,30 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
+## Crooked pages
+
+Before a document is read, for a searchable PDF as for `-l`, its crooked pages
+are turned straight. The run says how many: `3 page(s) straightened`.
+
+- **No pixel changes.** The page is told to draw its picture at an angle, so the
+  picture is not coded again and the file grows by a few hundred bytes a page.
+  The page keeps its size. The corners that come free get the colour of its edge, and what the turn
+  moves past the edge of the page is hidden, though still in the file.
+- **What is turned** leans by 0.3 to 10 degrees, all over the page, has print
+  on it that tesseract can tell the right way up of (its `osd` data), and
+  measures straighter afterwards.
+- **What stays as it is:** drawings, pencil notes and nearly empty pages, a
+  straight page with a crooked stamp, two facing pages on one sheet that lean
+  differently, pages that have their text already, pages with notes, links or
+  form fields laid over them, and a signed PDF. Handwriting in even lines can be
+  turned as print is.
+- A page with little or faint print can stay crooked, as tesseract is not sure
+  of it. Lines that curve, as in a thick book, are not made straight; the page
+  is turned to suit most of them.
+
+It adds one to two seconds of one core a page, and needs ImageMagick.
+`documentScanPrep=none` switches it off.
+
 ## Limiting the resolution (`-m`)
 
 Scans finer than 300 dpi are scaled down to that, and none is ever scaled up.
