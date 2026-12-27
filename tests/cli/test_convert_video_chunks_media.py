@@ -29,7 +29,8 @@ from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_run as run_module
 from medialib.cli import convert_video_source as videosource
-from medialib.lib import scenecuts, segments
+from medialib.lib import editionchapters, scenecuts, segments
+from tests import multicut
 
 pytestmark = [
     pytest.mark.media,
@@ -465,3 +466,42 @@ def test_a_late_start_leaves_picture_and_sound_together(
     assert _sync(tmp_path / "out" / "clip.mkv") == pytest.approx(
         _sync(source), abs=allowed)
     assert _frames(tmp_path / "out" / "clip.mkv") == _frames(source)
+
+
+# --- a film that holds several cuts --------------------------------------------
+
+def _starts(path):
+    """When each track of a file starts, as the file itself says it."""
+    return [float(_run(["ffprobe", "-v", "error", "-select_streams", kind,
+                        "-show_entries", "packet=pts_time", "-read_intervals",
+                        "%+#1", "-of", "default=nk=1:nw=1",
+                        str(path)]).split()[0])
+            for kind in ("v:0", "a:0", "a:1", "s:0")]
+
+
+@pytest.mark.skipif(shutil.which("mkvmerge") is None, reason="needs mkvmerge")
+@pytest.mark.parametrize("jobs", ["1", "64"], ids=["whole", "chunked"])
+@pytest.mark.parametrize("options", [[], ["-k"]], ids=["", "k"])
+@pytest.mark.parametrize("picture, sound", [(1.5, 1.5), (0.5, 0), (0, 0.7)],
+                         ids=["all late", "picture late", "sound late"])
+def test_a_film_of_several_cuts_keeps_every_track_where_its_chapters_are(
+        picture, sound, options, jobs, tmp_path):
+    """The cuts are times on the file's own clock, so a track that moves plays
+    another moment than the chapter names."""
+    plain = multicut.build(tmp_path / "plain" / "film.mkv")
+    source = tmp_path / "in" / "film.mkv"
+    source.parent.mkdir()
+    _run(["mkvmerge", "-q", "-o", str(source),
+          *("--sync 0:%d --sync 1:%d --sync 2:%d --sync 3:%d" % (
+              picture * 1000, sound * 1000, sound * 1000, sound * 1000)).split(),
+          plain])
+    _code, said = _convert(tmp_path, "-j", jobs, *options)
+    assert re.search(r"Files converted: +1", said), said
+    assert ("Chunking" in said) == (jobs == "64"), said
+    output = tmp_path / "out" / "film.mkv"
+    assert editionchapters.several(str(output)) \
+        == editionchapters.several(str(source)) != ()
+    # An encoder's priming may lie before the sound.
+    assert _starts(output) == pytest.approx(_starts(source), abs=0.022)
+    # mkvmerge writes a Matroska source's times as they are, not from 0.
+    assert _times(output)[1] == pytest.approx(_times(source)[1], abs=0.002)
