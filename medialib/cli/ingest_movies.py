@@ -466,6 +466,7 @@ def _identify(movie: str) -> list:
             dimensions=_as_text(properties.get("pixel_dimensions")),
             visual_impaired=_as_text(
                 properties.get("flag_visual_impaired")),
+            original=_as_text(properties.get("flag_original")),
             hearing_impaired=_as_text(
                 properties.get("flag_hearing_impaired")),
             frames=_as_text(properties.get("tag_number_of_frames") or "")))

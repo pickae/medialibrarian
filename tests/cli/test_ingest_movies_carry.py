@@ -168,6 +168,65 @@ class TestTheRemuxCommand:
         assert slots["3:0"].is_transcript
 
 
+class TestATrackThatReplacesOneOfTheFilms:
+
+    OVER = _audio("fre", 6, "Old", track=1)
+    ITEM = carryphase.Input(LIBRARY, 2, "0", plexcarry.Carried(
+        _audio("fre", 8, "New", track=2), "soundtrack", False, False, over=OVER))
+
+    def _made(self, tracks, original=""):
+        job = {"wanted": False, "video_index": 0}
+        return run.Run()._mkvmerge_command("/in/Film.mkv", tracks, [], job, "",
+                                           (), [self.ITEM], original)
+
+    def test_it_has_the_place_and_the_flags_of_the_one_it_replaces(self):
+        tracks = _tracks()
+        tracks[1].original = tracks[1].forced = "true"
+        argv, order, _slots = self._made(tracks)
+        assert order == ["0:0", "1:2", "0:2", "0:3"]
+        assert argv[argv.index("-a") + 1] == "2"
+        for flag in ("--default-track-flag", "--original-flag",
+                     "--forced-display-flag"):
+            assert argv[argv.index(flag) + 1] == "2:1"
+        assert argv[argv.index("--track-name") + 1] == "2:New"
+
+    def test_one_that_was_not_the_default_is_replaced_by_one_that_is_not(self):
+        tracks = _tracks()
+        tracks[1].default = "false"
+        argv, _order, _slots = self._made(tracks)
+        assert argv[argv.index("--default-track-flag") + 1] == "2:0"
+        assert "--original-flag" not in argv
+
+    def test_the_known_original_language_settles_its_flag(self):
+        tracks = _tracks()
+        tracks[1].original = "true"
+        argv, _order, _slots = self._made(tracks, original="de")
+        assert argv.count("--original-flag") == 3
+        assert "2:1" not in [argv[at + 1] for at, word in enumerate(argv)
+                             if word == "--original-flag"]
+
+    def test_a_converted_one_is_not_muxed_in(self):
+        tracks = _tracks()
+        tracks[1].action, tracks[1].lossless = "swap", "/ram/1.opus"
+        argv, order, _slots = self._made(tracks)
+        assert "/ram/1.opus" not in argv
+        assert order == ["0:0", "1:2", "0:2", "0:3"]
+
+    def test_where_the_ladder_kept_its_twin_that_one_goes(self):
+        tracks = _tracks()
+        twin = trackmodel.Track(id="4", type="audio", codec="A_OPUS",
+                                channels="6", language="fre")
+        tracks[1].action = "drop"
+        tracks.insert(2, twin)
+        _argv, order, _slots = self._made(tracks)
+        assert order == ["0:0", "1:2", "0:2", "0:3"]
+        assert twin.action == "drop"
+
+    def test_the_log_names_both(self):
+        assert run._carried_said(self.ITEM.carried) == (
+            'the soundtrack "New", 7.1, in place of the film\'s own "Old", 5.1')
+
+
 class TestAfterTheSwap:
 
     def test_the_transcripts_are_written_beside_the_film_by_its_track(

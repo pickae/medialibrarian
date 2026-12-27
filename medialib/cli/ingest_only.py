@@ -436,6 +436,9 @@ def drop_backups(program: str, script_dir: str, roots: list, names: list,
                 held.append((place, reason))
                 held_back += 1
             else:
+                for track in convertphase.replaced_soundtracks(movie, old, kept):
+                    say("  %s holds %s, which the improved copy has a better "
+                        "one in place of" % (place, track))
                 if write:
                     safety.remove_quietly(old)
                 say("  %s - %s" % (place, "dropped" if write

@@ -186,10 +186,9 @@ class TestCarriedAudio:
                               "improved copy keeps",)
 
     @pytest.mark.parametrize("same, timing, said", [
-        (True, STEADY, "worth having in its place, which is yours to do"),
-        (True, DRIFTING, "the existing file runs at another speed"),
+        (True, DRIFTING, "without encoding it again"),
         (True, None, "the two cannot be put in sync ()")])
-    def test_one_worth_having_in_place_of_the_films_own_is_only_said(
+    def test_a_better_soundtrack_out_of_step_is_left_and_said(
             self, same, timing, said):
         old = _profile(path="old.mkv", audio=[_audio(channels=8)])
         found = _plan(_profile(), old, timing=timing, same=same)
@@ -211,6 +210,16 @@ class TestCarriedAudio:
                         **more).audio
         assert (item.kind, item.audio, item.encode) == (
             "soundtrack", better, False)
+
+    def test_a_better_one_of_the_same_recording_replaces_the_films_own(self):
+        own, better = _audio(name="Mine"), _audio(channels=8, track=3)
+        found = _plan(_profile([own]), _profile(path="old.mkv", audio=[better]),
+                      same=True)
+        (item,) = found.audio
+        assert (item.audio, item.over) == (better, own)
+        assert found.carried == (
+            "the fre soundtrack 7.1 (better than the film's 5.1) in place of "
+            'its own "Mine"',)
 
     def test_a_lossless_one_is_encoded_on_its_way(self):
         old = _profile(path="old.mkv", audio=[_audio(channels=8, lossless=True)])

@@ -48,6 +48,7 @@ from medialib.lib import (
     ailistproposals,
     aisubtitleads,
     aitmdb,
+    bettersound,
     chapterdb,
     chapters,
     cleannamesindividually,
@@ -619,13 +620,16 @@ class Run(runstate.State):
         return hevc if done else ""
 
     def _mkvmerge_carried_inputs(
-        self, carried: tuple | list, next_fid: int, original_flag
+        self, carried: tuple | list, next_fid: int, original_flag,
+        replaced: dict | None = None
     ) -> tuple[list, int, list, list]:
         """Build mkvmerge input arguments for carried-over audio and
-        transcripts from the library's existing copy."""
+        transcripts from the library's existing copy. ``replaced`` maps the
+        ``id`` of one that takes the place of a track to that track."""
         extra: list = []
         carried_audio: list = []
         carried_text: list = []
+        replaced = replaced or {}
         for item in carried:
             fid = next_fid
             next_fid += 1
@@ -650,12 +654,19 @@ class Run(runstate.State):
             extra += ["--language", "%d:%s" % (within, audio.language or "und"),
                       "--track-name", "%d:%s" % (within, audio.name),
                       "--default-track-flag", "%d:0" % within]
+            own = replaced.get(id(item))
+            if own is not None:
+                extra[-1] = "%d:%d" % (within, own.default == "true")
+                if own.forced == "true":
+                    extra += ["--forced-display-flag", "%d:1" % within]
             if item.carried.kind == "commentary":
                 extra += ["--commentary-flag", "%d:1" % within]
             extra += original_flag(str(within), trackmodel.Track(
                 type="audio", language=audio.language, language_ietf=audio.ietf,
                 name=audio.name, commentary="true"
-                if item.carried.kind == "commentary" else "false"))
+                if item.carried.kind == "commentary" else "false")) or (
+                    ["--original-flag", "%d:1" % within]
+                    if own is not None and own.original == "true" else [])
             if not item.path.lower().endswith((".opus", ".flac")):
                 # Straight out of the library's copy: that one track of it,
                 # and nothing else it holds.
@@ -668,14 +679,21 @@ class Run(runstate.State):
     def _mkvmerge_track_order(
         self, tracks: list, job: dict, video_fid: str, lossless_fid: dict,
         carried_audio: list, sub_fids: list, comm_fids: list,
-        carried_text: list
+        carried_text: list, replaced: dict
     ) -> list[str]:
         """Compute ``--track-order`` slots keeping original order, with
         commentary audio last among audio, downloaded subtitles before
-        commentary subtitles, and commentary transcripts at the end."""
+        commentary subtitles, and commentary transcripts at the end. A track
+        that takes another's place has its slot."""
         placed = []
+        taken = {id(replaced[id(item)]): slot for slot, item in carried_audio
+                 if id(item) in replaced}
+        carried_audio = [(slot, item) for slot, item in carried_audio
+                         if id(item) not in replaced]
         for position, track in enumerate(tracks):
-            if video_fid and position == job["video_index"]:
+            if id(track) in taken:
+                placed.append((track, taken[id(track)]))
+            elif video_fid and position == job["video_index"]:
                 placed.append((track, "%s:0" % video_fid))
             elif track.action == "keep":
                 placed.append((track, "0:" + track.id))
@@ -730,6 +748,7 @@ class Run(runstate.State):
         """
         extra, next_fid = [], 1
         video_fid = ""
+        replaced = _replace_tracks(tracks, carried)
 
         def original_flag(selector: str, track,
                           role: str = "") -> list:
@@ -796,7 +815,8 @@ class Run(runstate.State):
             extra += ["--no-chapters", srt]
 
         carried_extra, next_fid, carried_audio, carried_text = (
-            self._mkvmerge_carried_inputs(carried, next_fid, original_flag))
+            self._mkvmerge_carried_inputs(carried, next_fid, original_flag,
+                                          replaced))
         extra += carried_extra
 
         comm_fids = []
@@ -830,7 +850,7 @@ class Run(runstate.State):
 
         order = self._mkvmerge_track_order(
             tracks, job, video_fid, lossless_fid, carried_audio, sub_fids,
-            comm_fids, carried_text)
+            comm_fids, carried_text, replaced)
         return (selection + [movie] + extra, order,
                 dict(carried_audio + carried_text))
 
@@ -983,9 +1003,39 @@ def _with_held_edits(movie: str, tracks: list, argv: list,
 
 def _carried_said(carried) -> str:
     """A carried track in words, for the remux's lines."""
-    audio = carried.audio
-    return "the %s %s" % (carried.kind, '"%s"' % audio.name if audio.name
-                          else "(%s)" % audio.language)
+    def named(audio) -> str:
+        return '"%s"' % audio.name if audio.name else "(%s)" % audio.language
+
+    said = "the %s %s" % (carried.kind, named(carried.audio))
+    if carried.over is not None:
+        said += ", %s, in place of the film's own %s, %s" % (
+            bettersound.describe(carried.audio), named(carried.over),
+            bettersound.describe(carried.over))
+    return said
+
+
+def _replace_tracks(tracks: list, carried) -> dict:
+    """The film's own tracks that something carried over takes the place of,
+    dropped: each by the ``id`` of the input that does."""
+    replaced: dict = {}
+    for item in carried:
+        over = None if item.is_transcript else item.carried.over
+        if over is None:
+            continue
+        own = next((track for track in tracks
+                    if track.is_audio and track.id == str(over.track)), None)
+        if own is not None and own.action == "drop":
+            # Of two alike the surround ladder may have kept the other.
+            own = next((track for track in tracks
+                        if track.is_audio and track.action != "drop"
+                        and not track.is_commentary
+                        and track.language == own.language
+                        and track.codec == own.codec
+                        and track.channels == own.channels), None)
+        if own is not None:
+            own.action = "drop"
+            replaced[id(item)] = own
+    return replaced
 
 
 def _commentary_audio_last(placed: list) -> list:
