@@ -14,8 +14,9 @@ total page count.
 * ``"book"``, ``"unsure"``, medium/low or missing confidence, malformed JSON,
   an image that cannot be rendered, or :class:`llmclient.LlmError` keeps the
   page.
-* A single-page document, a digitally signed PDF, or a document where every
-  page is flagged as an ad is left untouched.
+* A single-page document, a digitally signed PDF, a PDF that cannot be opened
+  or drawn whole, or a document where every page is flagged as an ad is left
+  untouched.
 * A batch whose answer is not a JSON array of one verdict object per image is
   asked again a page at a time; a page still unanswered is asked of the next
   model in the ladder.
@@ -25,9 +26,9 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 from medialib.lib import (
     aiads,
@@ -35,12 +36,11 @@ from medialib.lib import (
     llmpages,
     llmroster,
     modelmeter,
-    pageorder,
+    pdfobjects,
     pdfocr,
+    pdfpages,
     runlog,
-    safety,
     settings,
-    toolcapture,
     tooldeps,
 )
 
@@ -55,9 +55,7 @@ __all__ = [
     "group_prompt",
     "parse_verdict",
     "are_ads",
-    "format_page_ranges",
-    "render_pdf_pages",
-    "drop_pdf_pages",
+    "Checked",
     "filter_image_ads",
     "filter_pdf_ads",
 ]
@@ -70,7 +68,7 @@ SWITCH_VARIABLE = "documentAdsLlm"
 PURPOSE = "document-ads"
 
 LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
-_LOOK_SIDE = LOOK_GEOMETRY.split("x", 1)[0]
+_LOOK_SIDE = int(LOOK_GEOMETRY.split("x", 1)[0])
 
 _VERDICT_SHAPE = aiads.VERDICT_SHAPE
 
@@ -205,74 +203,6 @@ def are_ads(
         meter_file=meter_file, tally=tally)
 
 
-def format_page_ranges(pages: Sequence[int]) -> str:
-    """Compact 1-based qpdf page range string for ``pages``, e.g. ``1-3,5,7-8``."""
-    ordered = sorted(set(pages))
-    if not ordered:
-        return ""
-    ranges: list[str] = []
-    start = prev = ordered[0]
-    for page in ordered[1:]:
-        if page == prev + 1:
-            prev = page
-        else:
-            ranges.append(str(start) if start == prev else "%d-%d" % (start, prev))
-            start = prev = page
-    ranges.append(str(start) if start == prev else "%d-%d" % (start, prev))
-    return ",".join(ranges)
-
-
-def render_pdf_pages(pdf_path: str, dest_dir: str) -> list[str]:
-    """Render every page of ``pdf_path`` as a JPEG no larger than
-    :data:`LOOK_GEOMETRY` inside ``dest_dir``, returning paths in page order."""
-    prefix = os.path.join(dest_dir, "page")
-    done = toolcapture.watched(
-        ["pdftoppm", "-jpeg", "-scale-to", _LOOK_SIDE, pdf_path, prefix],
-        announce=False, ok=(0,), stdin=subprocess.DEVNULL,
-    )
-    if done.returncode != 0:
-        return []
-    return [
-        os.path.join(dest_dir, name)
-        for name in sorted(os.listdir(dest_dir), key=pageorder.page_key)
-        if name.lower().endswith(".jpg")
-    ]
-
-
-def drop_pdf_pages(src: str, dest: str, kept_pages: Sequence[int]) -> bool:
-    """Write a copy of ``src`` at ``dest`` containing only the 1-based
-    ``kept_pages``, preserving document metadata via ``qpdf``."""
-    ranges = format_page_ranges(kept_pages)
-    if not ranges:
-        return False
-    done = toolcapture.watched(
-        ["qpdf", src, "--pages", ".", ranges, "--", dest],
-        announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
-    )
-    if done.returncode in (0, 3) and os.path.isfile(dest) and os.path.getsize(dest):
-        return True
-    safety.remove_quietly(dest)
-    # Fallback for systems where AppArmor confines qpdf away from RAM scratch.
-    try:
-        with tempfile.TemporaryDirectory() as folder:
-            local_src = os.path.join(folder, "in.pdf")
-            local_dest = os.path.join(folder, "out.pdf")
-            shutil.copyfile(src, local_src)
-            retry = toolcapture.watched(
-                ["qpdf", local_src, "--pages", ".", ranges, "--", local_dest],
-                announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
-            )
-            if (retry.returncode in (0, 3)
-                    and os.path.isfile(local_dest)
-                    and os.path.getsize(local_dest)):
-                shutil.copyfile(local_dest, dest)
-                return True
-    except OSError:
-        pass
-    safety.remove_quietly(dest)
-    return False
-
-
 def filter_image_ads(
     members: Sequence[str],
     *,
@@ -310,6 +240,15 @@ def filter_image_ads(
     return kept, dropped
 
 
+class Checked(NamedTuple):
+    """What became of a PDF: where it is now, which of its pages, numbered from
+    1, were dropped, and why its pages were not checked where they were not."""
+
+    path: str
+    dropped: tuple[int, ...] = ()
+    unchecked: str = ""
+
+
 def filter_pdf_ads(
     src: str,
     scratch: str,
@@ -318,34 +257,39 @@ def filter_pdf_ads(
     models: Sequence[llmclient.Llm] | None = None,
     tally: modelmeter.Tally | None = None,
     check_ads: Callable[..., Sequence[bool]] | None = None,
-    render: Callable[[str, str], list[str]] | None = None,
-    rewrite: Callable[[str, str, Sequence[int]], bool] | None = None,
-) -> tuple[str, int]:
+) -> Checked:
     """Drop confirmed advertisement pages from PDF ``src`` into a new PDF in
-    ``scratch``, returning ``(result_path, dropped_count)``."""
+    ``scratch``. ``src`` itself is the result where none is dropped."""
+    name = doc_name or os.path.basename(src)
     if check_ads is None:
         resolved = resolve_models() if models is None else list(models)
         if not resolved:
-            return src, 0
+            return Checked(src, unchecked="no model is set up for it")
     else:
         resolved = []
-    if pdfocr.is_signed(src):
-        _detail("    %s: digitally signed, skipping ad check"
-                % (doc_name or os.path.basename(src)))
-        return src, 0
-    if rewrite is None and not tooldeps.tool_present("qpdf"):
-        _detail("    %s: qpdf is not installed, skipping PDF ad check"
-                % (doc_name or os.path.basename(src)))
-        return src, 0
 
-    render_fn = render or render_pdf_pages
-    rewrite_fn = rewrite or drop_pdf_pages
+    def unchecked(why: str, say: Callable[[str], None] = _log) -> Checked:
+        say("%s: pages not checked for ads: %s" % (name, why))
+        return Checked(src, unchecked=why)
+
+    if pdfocr.is_signed(src):
+        return unchecked("it is digitally signed", _detail)
+    if not tooldeps.tool_present("qpdf"):
+        return unchecked("qpdf is not installed", _detail)
+    count = pdfpages.count(src)
+    if not count:
+        return unchecked("it cannot be opened (damaged, or it needs a password)")
+    if count == 1:
+        return Checked(src)
+
     render_dir = tempfile.mkdtemp(prefix="adpages-", dir=scratch)
     try:
-        rendered = render_fn(src, render_dir)
-        if len(rendered) <= 1:
-            return src, 0
-        page_names = ["page %d" % i for i in range(1, len(rendered) + 1)]
+        rendered = pdfpages.draw(src, render_dir, _LOOK_SIDE)
+        # Which page a picture is of is only known while there is one of each.
+        if len(rendered) != count:
+            return unchecked("only %d of its %d pages can be drawn"
+                             % (len(rendered), count))
+        page_names = ["page %d" % i for i in range(1, count + 1)]
         if check_ads is None:
             verdicts = are_ads(
                 rendered,
@@ -362,20 +306,22 @@ def filter_pdf_ads(
     finally:
         shutil.rmtree(render_dir, ignore_errors=True)
 
-    kept = [
-        index + 1 for index, is_ad in enumerate(verdicts)
-        if not is_ad
-    ]
-    dropped = len(rendered) - len(kept)
+    dropped = tuple(number for number, is_ad in enumerate(verdicts, 1) if is_ad)
     if not dropped:
-        return src, 0
-    if not kept:
+        return Checked(src)
+    if len(dropped) == count:
         _log("%s: ad check flagged every page (%d) — keeping all pages"
-             % (doc_name or os.path.basename(src), len(rendered)))
-        return src, 0
+             % (name, count))
+        return Checked(src)
     trimmed = os.path.join(scratch, "trimmed.pdf")
-    if not rewrite_fn(src, trimmed, kept):
-        _log("%s: could not rewrite PDF without ad pages — keeping original"
-             % (doc_name or os.path.basename(src)))
-        return src, 0
-    return trimmed, dropped
+    try:
+        withdrawn = pdfpages.keep(src, trimmed, [
+            number for number in range(1, count + 1) if number not in dropped])
+    except pdfobjects.PdfError as error:
+        _log("%s: could not be written without its ad pages, so they stay: %s"
+             % (name, error))
+        return Checked(src)
+    if withdrawn:
+        _log("%s: no longer marked as %s, which it could not be shown to be "
+             "without its ad pages" % (name, " and ".join(withdrawn)))
+    return Checked(trimmed, dropped)

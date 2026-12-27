@@ -12,11 +12,13 @@ from __future__ import annotations
 import re
 import struct
 import subprocess
+from collections.abc import Collection
 from xml.sax.saxutils import escape
 
 from medialib.lib import pdfobjects, toolcapture, tooldeps
 
-__all__ = ["describe", "declare", "passes"]
+__all__ = ["claims", "declare", "describe", "keeps_to", "named", "passes",
+           "withdraw"]
 
 _RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 # PDF/A wants a property it does not know explained in the file.
@@ -60,6 +62,10 @@ def describe(document: pdfobjects.Document, *parts: str) -> None:
         whole = ('<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
                  '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="%s">%s'
                  '</rdf:RDF></x:xmpmeta>\n<?xpacket end="w"?>' % (_RDF, added))
+    _describe_as(document, whole)
+
+
+def _describe_as(document: pdfobjects.Document, whole: str) -> None:
     document.update(document.root, {"/Metadata": document.add_stream(
         whole.encode("utf-8"), {"/Type": "/Metadata", "/Subtype": "/XML"})})
 
@@ -102,17 +108,53 @@ def declare(document: pdfobjects.Document, accessible: bool) -> bool:
 
 def passes(path: str, accessible: bool) -> bool:
     """Whether veraPDF finds that the file keeps to what it declares."""
-    for flavour in ("2b", "ua1") if accessible else ("2b",):
-        try:
-            done = toolcapture.watched(
-                ["verapdf", "--format", "text", "-f", flavour, path],
-                announce=False, ok=(0, 1), stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE)
-        except OSError:
-            return False
-        if done.returncode != 0 or not done.stdout.startswith(b"PASS"):
-            return False
-    return True
+    return all(keeps_to(path, form)
+               for form in (("2b", "ua1") if accessible else ("2b",)))
+
+
+def keeps_to(path: str, form: str) -> bool:
+    """Whether veraPDF finds that the file keeps to ``form``, by veraPDF's name
+    for it: ``2b`` is PDF/A-2b, ``ua1`` is PDF/UA-1. False where it is not
+    installed."""
+    if not tooldeps.tool_present("verapdf"):
+        return False
+    try:
+        done = toolcapture.watched(
+            ["verapdf", "--format", "text", "-f", form, path],
+            announce=False, ok=(0, 1), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE)
+    except OSError:
+        return False
+    return done.returncode == 0 and done.stdout.startswith(b"PASS")
+
+
+def claims(document: pdfobjects.Document) -> list[str]:
+    """The forms the document says it keeps to, by veraPDF's names for them."""
+    held = _held(document)
+
+    def said(name: str) -> str:
+        found = re.search(r"\b%s\s*(?:=\s*[\"']|>)\s*(\w+)" % name, held)
+        return found[1].lower() if found else ""
+
+    archive, accessible = said("pdfaid:part"), said("pdfuaid:part")
+    return ([archive + said("pdfaid:conformance")] if archive else []) \
+        + (["ua" + accessible] if accessible else [])
+
+
+def named(form: str) -> str:
+    """What people call the form veraPDF names ``form``."""
+    return "PDF/UA-" + form[2:] if form.startswith("ua") else "PDF/A-" + form
+
+
+def withdraw(document: pdfobjects.Document, forms: Collection[str]) -> None:
+    """Take out that the document keeps to ``forms``, which :func:`claims`
+    gave. The rest of what it says about itself stays."""
+    held = _held(document)
+    for form in forms:
+        prefix = "pdfuaid" if form.startswith("ua") else "pdfaid"
+        held = re.sub(r"<(%s:\w+)\b[^>]*>[^<]*</\1\s*>|\s%s:\w+\s*=\s*"
+                      r"(?:\"[^\"]*\"|'[^']*')" % (prefix, prefix), "", held)
+    _describe_as(document, held)
 
 
 def _srgb() -> bytes:

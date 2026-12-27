@@ -54,3 +54,19 @@ class TestConfined:
         with pytest.raises(pdfobjects.PdfError):
             pdfobjects.Document(str(self.shut / "in.pdf"))
         assert pdfobjects._closed == set()
+
+
+@pytest.mark.media
+@pytest.mark.skipif(not tooldeps.tool_present("qpdf"), reason="needs qpdf")
+def test_changes_to_objects_packed_together_are_all_written(tmp_path):
+    plain, packed, made = (str(tmp_path / name) for name in (
+        "plain.pdf", "packed.pdf", "made.pdf"))
+    pdfs.printed(plain, *[b"BT ET"] * 400)
+    subprocess.run(["qpdf", "--object-streams=generate", plain, packed],
+                   check=True)
+    document = pdfobjects.Document(packed)
+    for page in document.pages[::3]:
+        document.update(page.ref, {"/Rotate": 90})
+    document.write(made)
+    assert [page.turned for page in pdfobjects.Document(made).pages] == [
+        90 if at % 3 == 0 else 0 for at in range(400)]
