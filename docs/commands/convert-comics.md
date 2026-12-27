@@ -349,6 +349,24 @@ out with the same chapters. The other fields of its `ComicInfo.xml` (series,
 writer, summary and so on) are carried into the one the chapters are written
 to; a book that gets no such file loses them.
 
+### Your own instructions (`-P`)
+
+    convert-comics -A -P "one chapter per issue, titled 'Issue 3: <story title>'" in/ out/
+
+`-P "<text>"` says in your own words which pages start a chapter and how the
+chapters are titled
+([what `-P` does](../models.md#your-own-instructions--p)). The first step goes by
+it for the starts and the second, which sees the whole list, for the titles as
+well, so the second is taken also where a printed table of contents would have
+settled the chapters. Where it gives no usable answer, the titles are the ones
+printed on the pages. Which pages are ads is decided without the text.
+
+- Books of 100 pages or fewer are not searched. `-x comicChapterMinPages=40`
+  lowers that.
+- A book that brings chapters along keeps them, unless `-R chapters` is given.
+- A book already in the output is skipped.
+- It needs `-A`, and `chapters` among the phases of an `-O`.
+
 ### New chapters for a book that has them (`-R`)
 
 `-R chapters`, with `-A`, looks for the chapters of a book that brought its own

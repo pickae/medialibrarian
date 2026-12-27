@@ -22,7 +22,14 @@ import pathlib
 import pytest
 
 from medialib.lib import aicomicchapters as acc
-from medialib.lib import comicchapters, llmclient, llmrequest, llmroster, modelmeter
+from medialib.lib import (
+    comicchapters,
+    llmclient,
+    llmrequest,
+    llmroster,
+    modelmeter,
+    runcontext,
+)
 from medialib.lib.aicomicchapters import PageRead
 from medialib.lib.comicchapters import ComicChapter
 
@@ -402,6 +409,35 @@ class TestFind:
         assert acc.settled_by_contents(reads, 24) is settled
         assert acc.pick_starts(reads, 24) == [
             ComicChapter(0, "One salt road"), ComicChapter(12, "Two")]
+
+    def test_the_user_s_instructions_reach_both_steps(self, tmp_path):
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "Title them 'Part 1'.")
+        told = []
+
+        class _Told(_Vision):
+            def ask(self, system, prompt, tally=None, images=(), **more):
+                told.append(system)
+                return super().ask(system, prompt, tally, images, **more)
+
+        model = _Searcher("{}")
+        acc.find_comic_chapters(_pages(tmp_path, 24, self.named),
+                                models=[_Told()], searchers=[model],
+                                prepare=_as_is)
+        assert [system.count("Title them 'Part 1'.")
+                for system in (told[0], model.asked[0][0])] == [1, 1]
+
+    def test_and_go_before_the_table_of_contents(self, tmp_path):
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "Title them 'Part 1'.")
+        reads = [PageRead()] * 24
+        reads[1] = PageRead(entries=("One", "Two"))
+        reads[3] = PageRead("chapter", "One", True)
+        reads[12] = PageRead("book", "Two", True)
+        model = _Searcher(json.dumps({"chapters": [
+            {"page": 4, "title": "Part 1"}, {"page": 13, "title": "Part 2"}]}))
+        assert acc.find_comic_chapters(
+            _pages(tmp_path, 24, {}), models=[], reads=reads,
+            searchers=[model]) == [ComicChapter(0, "Part 1"),
+                                   ComicChapter(12, "Part 2")]
 
     def test_without_an_answer_the_sure_starts_stand(self, tmp_path):
         paths = _pages(tmp_path, 24, self.named)

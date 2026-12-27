@@ -30,6 +30,7 @@ from medialib.lib import (
     aiads,
     aicomicads,
     aicomicchapters,
+    instructions,
     llmclient,
     llmpages,
     llmroster,
@@ -83,6 +84,13 @@ SYSTEM = "\n\n".join((
     + "\nFor several pages, a JSON array of one such object per page, in order.\n"
     + aicomicchapters.ENTRIES_SHAPE,
 ))
+
+
+# What the user's instructions, which are for the chapters, have no say in.
+_NOT_ADS = (
+    "The user's instructions are about where chapters start. Whether a page is "
+    "an ad is decided without them: a page is no ad because they leave it out, "
+    "and an ad stays one.")
 
 
 class Scan(NamedTuple):
@@ -139,7 +147,10 @@ def scan_pages(
     starts, from one look at each by the vision ``models``."""
     count = len(paths)
     answers = llmpages.ask(
-        paths, models=models, system=SYSTEM,
+        paths, models=models,
+        system=instructions.after(
+            SYSTEM, llmroster.COMIC_CHAPTERS,
+            _NOT_ADS + " " + aicomicchapters.AS_PRINTED),
         group=lambda pages: group_prompt(pages, count, book_name),
         alone=lambda pages: [page_prompt(page, count, book_name)
                              for page in pages],

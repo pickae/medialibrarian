@@ -535,7 +535,10 @@ class TestRedoChapters:
                 (["-R", "chapters"], "-R chapters needs -A"),
                 (["-A", "-O", "empty", "-R", "chapters"],
                  "needs chapters among the phases"),
-                (["-A", "-R", "pages"], "pages")):
+                (["-A", "-R", "pages"], "pages"),
+                (["-P", "x"], "(your own instructions for the model) needs -A"),
+                (["-A", "-O", "ads", "-P", "x"],
+                 "needs chapters among the phases")):
             assert cc.main([*argv, str(tmp_path / "in"), str(tmp_path / "out")],
                            program="convert-comics",
                            script_dir=str(tmp_path / "home")) == 1

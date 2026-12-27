@@ -105,6 +105,7 @@ from medialib.lib import (
     imagebitrate,
     imagegray,
     imagemagick,
+    instructions,
     keepparts,
     llmclient,
     llmroster,
@@ -206,6 +207,11 @@ O | <phases> | do only these lossless phases on <input>, comma-separated, in
                     leave as it was is not (-c copies it), and a book already
                     there is skipped. Cannot be combined with -k, -Q, -u, -g,
                     -s, -m or -f.
+P | <text> | With -A: your own instructions for the chapters of a long
+                    book: which pages start one and how they are titled, e.g.
+                    "one chapter per issue, titled 'Issue 3: <story title>'".
+                    Not used for dropping ads or blank pages, nor for the
+                    crop. With -O, chapters has to be among the phases.
 {redo}
 c |  | with -O, copy the books the phases left as they were from <input>
                     into <outputDir> verbatim too
@@ -233,10 +239,10 @@ m | resolution | maximum resolution
 MAX_RESOLUTION_VARIABLE = "comicMaxResolution"
 
 OPT_VARS = ("Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz "
-            "k:keepParts O:onlyPhases c:copyOthers R:redo")
+            "k:keepParts O:onlyPhases c:copyOthers P:instructions R:redo")
 OPT_COLUMN = 20
 OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
-            "f:fuzz k:keep O:only c:copy-others R:redo")
+            "f:fuzz k:keep O:only c:copy-others P:prompt R:redo")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -2338,7 +2344,9 @@ def main(argv: list, program: str = "convert-comics",
     script_dir = script_dir or commands.script_dir()
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None or redo.refuse(declaration, parts, redo.CHAPTERS,
-                                    "A" in result.given, "needs -A"):
+                                    "A" in result.given, "needs -A") \
+            or clioptions.refuse_instructions(
+                declaration, result, "A" in result.given, "needs -A"):
         return 1
 
     only_plan = None
@@ -2348,12 +2356,18 @@ def main(argv: list, program: str = "convert-comics",
         if only_plan is None or redo.refuse(
                 declaration, parts, redo.CHAPTERS,
                 "chapters" in only_plan[0],
-                "needs chapters among the phases named in -O"):
+                "needs chapters among the phases named in -O") \
+                or clioptions.refuse_instructions(
+                    declaration, result, "chapters" in only_plan[0],
+                    "needs chapters among the phases named in -O"):
             return 1
         tasks = only_mod.tasks_for_phases(
             only_plan[0], has_pdfs=only_mod.has_pdf_inputs([only_plan[1]]))
     else:
         tasks = _LLM_TASKS
+    if (comicchapters.styles() and aicomicchapters.enabled()
+            and llmroster.optional(llmroster.COMIC_CHAPTERS)[0]):
+        instructions.announce(tasks)
     again = redo.Redo(program, script_dir, parts,
                       (*result.positionals, result.values["onlyPhases"] or ""))
 
