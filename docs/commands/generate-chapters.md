@@ -42,23 +42,28 @@ A chapter list is a division of the whole recording, so it is made in three pass
   the start to the line where the new topic really begins, corrects a title that
   does not fit what is said there, or drops a start that turns out not to be a
   change of topic.
-- **The review** reads the finished list - each chapter's start and title, your
-  instructions, and no transcript - and rewords titles that disagree with one
-  another or with the instructions: a pattern kept to the end, numbers in order.
-  The titles the second look changed follow the list with the outline's titles,
-  so the review can choose between them or combine them. It cannot move, add or
-  drop a chapter, and a title it does not name stays as it was. It is one short
-  request, skipped for fewer than three chapters.
+- **The review** reads the list as a whole - each chapter's start, length and
+  title, your instructions, and no transcript. Where two starts are closer
+  together than the shortest chapter, it chooses which of them stays. It also
+  rewords titles that disagree with one another or with the instructions: a
+  pattern kept to the end, numbers in order. A title the second look changed is
+  shown with the outline's, so the review can choose between them or combine
+  them. It cannot move or add a chapter, or drop one that is long enough, and a
+  title it does not name stays as it was. It is one short request, skipped for
+  fewer than three chapters.
 
 A recording made of parts, such as several episodes in a row each with its own
 segments, comes out as one flat list. Each part gets its own chapter where it
 starts, and the titles say which part they belong to.
 
 `-l` steers how long a chapter usually is (8 minutes by default) and `-m` sets the
-shortest one allowed (2 minutes). A chapter shorter than that is merged into the
-one before it. `-m` takes fractions of a minute, so `-m 0.5` allows chapters of
-thirty seconds - for a recording whose structure has short parts, such as an
-episode's opening before its first segment.
+shortest one allowed (2 minutes). Of two starts closer together than that, the
+review keeps one. When the model gives no answer the earlier stays, except at the
+beginning: a short introduction gives way to the first episode, which then starts
+at 0:00. To give a short introduction a chapter of its own, set `-m` below its
+length. `-m` takes fractions of a minute, so `-m 0.5` allows chapters of thirty
+seconds - for a recording whose structure has short parts, such as an episode's
+opening before its first segment.
 
 ## Your own instructions
 

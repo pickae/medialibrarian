@@ -44,7 +44,7 @@ class Model:
         self._refine = refine or (lambda prompt: json.dumps(
             {"start": _first_line(prompt), "title": _placed_title(prompt)}))
         self._sections = sections
-        self._review = review or (lambda prompt: '{"titles": []}')
+        self._review = review or (lambda prompt: '{"chapters": []}')
 
     def lanes(self):
         return self.jobs
@@ -57,7 +57,7 @@ class Model:
             return self._sections(prompt)
         if "Find the line where" in prompt:
             return self._refine(prompt)
-        if "correct the titles" in prompt:
+        if "Settle the list" in prompt:
             return self._review(prompt)
         return self._outline(prompt)
 
@@ -281,8 +281,10 @@ class TestGenerate:
     def test_chapters_shorter_than_the_minimum_are_merged_away(self):
         marks = aichapters.generate(_cues(30), Model(outline=_outline(1, 4, 21, 59)),
                                     min_minutes=3)
-        # Passage 4 is 90 s in, passage 59 is 60 s from the end.
-        assert [title for _, title in marks] == ["Topic 1", "Topic 21"]
+        # Passage 4 is 90 s in, passage 59 is 60 s from the end. The short
+        # opening gives way to what follows it.
+        assert [title for _, title in marks] == ["Topic 4", "Topic 21"]
+        assert marks[0][0] == 0
 
     def test_the_first_chapter_starts_at_zero_whatever_the_outline_says(self):
         marks = aichapters.generate(_cues(30), Model(outline=_outline(3, 21)))
@@ -427,19 +429,6 @@ def test_the_shortest_chapter_is_told_to_the_model_in_its_own_units(minutes, wor
     assert aichapters.span_label(minutes) == words
 
 
-def test_the_settle_step_keeps_a_chapter_the_floor_lets_through():
-    # An episode's opening, then its first speaker 40 s later, then the next part.
-    cues = [aichapters.Cue(0, 5_000, "opening"),
-            aichapters.Cue(40_000, 45_000, "first speaker"),
-            aichapters.Cue(400_000, 405_000, "next part")]
-    chosen = [(0, "Episode", "Episode"), (1, "First speaker", "First speaker"),
-              (2, "Next", "Next")]
-    kept = {floor: [at for at, *_ in aichapters._settle(cues, chosen, 900_000, floor)]
-            for floor in (60_000, 30_000)}
-    assert len(kept[60_000]) == 2
-    assert len(kept[30_000]) == 3
-
-
 class TestTheNeighboursOfASecondLook:
     """A second look is told where the chapters either side of it start - at a
     line of its own transcript, or so far outside it - so it can tell what its
@@ -499,7 +488,8 @@ class TestTheNeighboursOfASecondLook:
 
 class TestTheReviewOfTheTitles:
     """The finished list is read once more as a whole, with the user's
-    instructions, and may reword titles - never move, add or drop a chapter."""
+    instructions, and may reword titles and
+    choose between starts that are too close - never move or add a chapter."""
 
     def _run(self, review, *starts, instructions=""):
         model = Model(outline=_outline(*(starts or (1, 21, 41))), review=review)
@@ -507,13 +497,13 @@ class TestTheReviewOfTheTitles:
         return aichapters.generate(_cues(60), model), model
 
     def _reviews(self, model):
-        return [p for p in model.asked if "correct the titles" in p]
+        return [p for p in model.asked if "Settle the list" in p]
 
     def test_it_sees_the_list_and_the_instructions_and_no_transcript(self):
         _, model = self._run(None, instructions="Name each speaker.")
         (prompt,) = self._reviews(model)
-        assert "[C1 0:00:00] Topic 1" in prompt
-        assert re.search(r"\[C3 0:\d\d:\d\d\] Topic 41", prompt)
+        assert re.search(r"\[C1 0:00:00, runs 9 minutes 5\d seconds\] Topic 1\n", prompt)
+        assert re.search(r"\[C3 0:\d\d:\d\d, runs [^\]]+\] Topic 41", prompt)
         assert "Name each speaker." in prompt
         assert "line at" not in prompt
 
@@ -524,12 +514,12 @@ class TestTheReviewOfTheTitles:
 
     def test_a_title_it_gives_replaces_the_old_one_and_nothing_else_moves(self):
         before, _ = self._run(None)
-        marks, _ = self._run(lambda p: '{"titles": [{"id": "C2", "title": "Ep. 1: Fixed"}]}')
+        marks, _ = self._run(lambda p: '{"chapters": [{"id": "C2", "title": "Ep. 1: Fixed"}]}')
         assert [at for at, _ in marks] == [at for at, _ in before]
         assert [title for _, title in marks] == ["Topic 1", "Ep. 1: Fixed", "Topic 41"]
 
     def test_an_id_that_names_no_chapter_is_ignored(self):
-        marks, _ = self._run(lambda p: json.dumps({"titles": [
+        marks, _ = self._run(lambda p: json.dumps({"chapters": [
             {"id": "C9", "title": "X"}, {"id": "nope", "title": "Y"},
             {"id": "C1", "title": ""}, "junk"]}))
         assert [title for _, title in marks] == ["Topic 1", "Topic 21", "Topic 41"]
@@ -546,7 +536,7 @@ class TestTheReviewOfTheTitles:
         _, model = self._run(None, 1, 21)
         assert not self._reviews(model)
 
-    def test_a_title_the_second_look_changed_is_given_after_the_list(self):
+    def test_a_title_the_second_look_changed_is_given_with_the_first(self):
         def refine(prompt):
             title = _placed_title(prompt)
             return json.dumps({"start": _first_line(prompt),
@@ -555,15 +545,8 @@ class TestTheReviewOfTheTitles:
         model = Model(outline=_outline(1, 21, 41), refine=refine)
         aichapters.generate(_cues(60), model)
         (prompt,) = self._reviews(model)
-        assert re.search(r"\[C2 0:\d\d:\d\d\] Renamed\n", prompt)
-        drafts = prompt[prompt.index("Titles changed after the first draft"):]
-        assert "\nC2: Topic 21" in drafts
-        assert "\nC1:" not in drafts and "\nC3:" not in drafts
-
-    def test_with_no_title_changed_there_are_no_first_drafts(self):
-        _, model = self._run(None)
-        (prompt,) = self._reviews(model)
-        assert "Titles changed after the first draft" not in prompt
+        assert '] Renamed (first draft: "Topic 21")\n' in prompt
+        assert prompt.count("(first draft: ") == 1
 
     def test_and_the_review_may_give_the_first_title_back(self):
         def refine(prompt):
@@ -572,11 +555,26 @@ class TestTheReviewOfTheTitles:
                                "title": "Renamed" if title == "Topic 21" else title})
 
         model = Model(outline=_outline(1, 21, 41), refine=refine,
-                      review=lambda p: '{"titles": [{"id": "C2", "title": "Topic 21"}]}')
+                      review=lambda p: '{"chapters": [{"id": "C2", "title": "Topic 21"}]}')
         marks = aichapters.generate(_cues(60), model)
         assert [title for _, title in marks] == ["Topic 1", "Topic 21", "Topic 41"]
 
-    def test_it_tells_the_model_the_starts_are_final(self):
-        _, model = self._run(None)
-        (prompt,) = self._reviews(model)
-        assert "starts are final" in prompt
+    def test_an_introduction_and_the_first_episode_are_both_put_to_it(self):
+        """Passage 1 is the introduction, passage 4 the first episode 90 s in:
+        under a shortest chapter of two minutes one of them can stay."""
+        def review(prompt):
+            assert re.search(r"\[C1 0:00:00, runs [^\]]+, TOO CLOSE\] Topic 1\n", prompt)
+            assert re.search(r"\[C2 0:01:\d\d, runs [^\]]+, TOO CLOSE\] Topic 4\n", prompt)
+            return json.dumps({"chapters": [
+                {"id": "C%d" % at, "title": title} for at, title in
+                ((2, "Topic 4"), (3, "Topic 31"), (4, "Topic 61"))]})
+
+        marks, _ = self._run(review, 1, 4, 31, 61)
+        assert marks[0] == (0, "Topic 4")
+        assert [title for _, title in marks[1:]] == ["Topic 31", "Topic 61"]
+
+    def test_both_stay_where_the_shortest_chapter_allows_it(self):
+        model = Model(outline=_outline(1, 4, 31))
+        marks = aichapters.generate(_cues(60), model, min_minutes=1)
+        assert [title for _, title in marks] == ["Topic 1", "Topic 4", "Topic 31"]
+        assert "TOO CLOSE" not in self._reviews(model)[0]

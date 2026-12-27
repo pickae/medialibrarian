@@ -6,7 +6,7 @@ answers with ids, and each id is turned back into the time the transcript
 gives for it - so a mark can be misplaced by a judgement, but never by a
 number the model invented or rounded.
 
-The work is done in two passes, so that the chapters are a division of the
+The work is done in three passes, so that the chapters are a division of the
 whole recording rather than a run of local guesses:
 
   outline   the whole transcript, read at once, as passages of
@@ -20,6 +20,9 @@ whole recording rather than a run of local guesses:
             the line where the new topic really begins, its title corrected
             where what is said there does not fit it, or dropped when it is
             not a change of topic after all.
+  review    the list read once as a whole, without the transcript: which of two
+            starts too close together stays, and titles that agree with one
+            another (:mod:`medialib.lib.chapterreview`).
 
 The transcript is whatever a speech recogniser wrote, in any of the formats
 :data:`TRANSCRIPT_SUFFIXES` lists, and the model is whatever
@@ -41,6 +44,7 @@ from typing import TypeVar
 
 from medialib import commands
 from medialib.lib import (
+    chapterreview,
     chaptertitles,
     cuechapters,
     cuetimes,
@@ -302,7 +306,7 @@ _FOR_SUMMARIES = ("The chapters are drawn from these summaries later, so keep in
                   "them whatever it needs.")
 _FOR_CHAPTERS = "Follow it in dividing the recording and in the titles."
 _FOR_REFINE = "Follow it in placing this start and in its title."
-_FOR_REVIEW = "Follow it in correcting the titles."
+_FOR_REVIEW = "Follow it in settling the list and its titles."
 
 
 @dataclass
@@ -348,7 +352,7 @@ def _ask_json(llm, prompt: str, wanted: str, log,
         except llmclient.LlmError as error:
             log("    the model gave no answer: %s" % error)
             return None
-        if isinstance(answer, list) and wanted in ("chapters", "sections", "titles"):
+        if isinstance(answer, list) and wanted in ("chapters", "sections"):
             answer = {wanted: answer}
         if isinstance(answer, dict) and wanted in answer:
             return answer
@@ -619,22 +623,16 @@ def _place(cues: Sequence[Cue], index: int) -> int:
     return max(cues[index].start - min(LEAD_MS, max(gap, 0) // 2), 0)
 
 
-def _settle(cues: Sequence[Cue], chosen: Sequence[tuple[int, str, str]],
-            duration: int, min_ms: int) -> list[tuple[int, str, str]]:
-    """The marks in time order, at their places, with every one that would
-    leave a chapter shorter than ``min_ms`` taken out - the later of two that
-    sit too close, and a last one too near the end. Each keeps its outline
-    title beside its title."""
-    marks: list[tuple[int, str, str]] = []
+def _starts(cues: Sequence[Cue], chosen: Sequence[tuple[int, str, str]],
+            ) -> list[chapterreview.Start]:
+    """The marks in time order, at their places, the first at 0. One the second
+    look retitled keeps the outline's title as a note."""
+    starts: list[chapterreview.Start] = []
     for index, title, first in sorted(chosen, key=lambda mark: mark[0]):
-        at = _place(cues, index)
-        if not marks:
-            marks.append((0, title, first))
-        elif at - marks[-1][0] >= min_ms:
-            marks.append((at, title, first))
-    while len(marks) > 1 and duration - marks[-1][0] < min_ms:
-        marks.pop()
-    return marks if len(marks) > 1 else []
+        starts.append(chapterreview.Start(
+            _place(cues, index) if starts else 0, title,
+            'first draft: "%s"' % first if first != title else ""))
+    return starts
 
 
 # The passes the model is asked in, in the order they run.
@@ -794,73 +792,52 @@ def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
     with meter.phase("refine") as tally:
         chosen = _refine(cues, found, marks, summary, llm, duration, log,
                          instructions, tally)
-    settled = _settle(cues, chosen, duration, min_ms)
     with meter.phase("review") as tally:
-        return _review(settled, summary, llm, duration, log, instructions, tally)
+        return _review(_starts(cues, chosen), summary, llm, duration, min_ms, log,
+                       instructions, tally)
 
 
-def _review(marks: list[tuple[int, str, str]], summary: str, llm, duration: int,
-            log, instructions: str = "",
+_REVIEW_RULES = (
+    "- Every title was written while looking at only a few minutes of the "
+    "recording, so they may not agree with one another. Where the title was "
+    "changed after the first draft, the first draft's title is given behind it: "
+    "either may be the right one, so keep the one that fits the list, or take "
+    "from both what each gets right.\n"
+    "- Titles that follow a pattern (an episode or part number, a speaker's "
+    "name, a topic after \"on\") should follow it all the way through, in "
+    "the same form.\n"
+    "- A number should keep to the order of the list. It may repeat only "
+    "where the recording itself repeats a part; do not renumber to hide "
+    "that.\n"
+    "- Put right a title that contradicts the instructions below. Add or "
+    "change a fact only when the list or a first draft shows it: you have "
+    "not seen the recording.\n"
+    "- Leave a title that is right exactly as it is.\n\n" + _TITLE_RULES + "\n")
+
+
+def _review(starts: list[chapterreview.Start], summary: str, llm, duration: int,
+            min_ms: int, log, instructions: str = "",
             tally: llmclient.Tally | None = None) -> list[tuple[int, str]]:
-    """The third pass: the finished list read once as a whole, against the
-    user's instructions. Only titles can change - the starts are settled - and
-    only where the answer names the chapter; a title the model leaves out,
-    or gives back empty, stays as it was. The titles the second look changed
-    follow the list with the outline's, for the model to choose between."""
-    titles = [(start, title) for start, title, _ in marks]
-    if len(marks) < 3:
-        return titles
-    listing = "\n".join("[C%d %s] %s" % (number, time_label(start), title)
-                        for number, (start, title, _) in enumerate(marks, 1))
-    drafts = "\n".join("C%d: %s" % (number, first)
-                       for number, (_, title, first) in enumerate(marks, 1)
-                       if first != title)
-    if drafts:
-        listing += ("\n\nTitles changed after the first draft, with the first "
-                    "draft's title, which may be the right one:\n" + drafts)
-    prompt = (
-        "A recording that runs %s has been divided into chapters.%s Each "
-        "chapter below is its id, the time it starts and its title. Every "
-        "title was written while looking at only a few minutes of the "
-        "recording, so they may not agree with one another. Where a title was "
-        "changed after the first draft, the first draft's title is given after "
-        "the list: either may be the right one, so keep the one that fits the "
-        "list, or take from both what each gets right.\n\n"
-        "Read the whole list and correct the titles - and only the titles; "
-        "the starts are final and no chapter is added, removed or merged:\n"
-        "- Titles that follow a pattern (an episode or part number, a speaker's "
-        "name, a topic after \"on\") should follow it all the way through, in "
-        "the same form.\n"
-        "- A number should keep to the order of the list. It may repeat only "
-        "where the recording itself repeats a part; do not renumber to hide "
-        "that.\n"
-        "- Put right a title that contradicts the instructions below. Add or "
-        "change a fact only when the list or a first draft shows it: you have "
-        "not seen the recording.\n"
-        "- Leave a title that is right exactly as it is.\n\n%s%s\n\n"
-        'Answer with JSON only: {"titles": [{"id": "<chapter id>", '
-        '"title": "<title>"}, ...]}, one entry for every chapter whose title '
-        "you change and none for the others.\n\nChapters:\n%s\n"
-        % (time_label(duration), " What it is: " + summary if summary else "",
-           _TITLE_RULES, "\n" + _asked(instructions, _FOR_REVIEW).rstrip()
-           if instructions.strip() else "", listing))
-    answer = _ask_json(llm, prompt, "titles", log, tally)
-    if answer is None:
-        return titles
-    changed = 0
-    for entry in answer.get("titles") or []:
-        if not isinstance(entry, dict):
-            continue
-        match = re.fullmatch(r"\s*C?(\d+)\s*", str(entry.get("id")), re.IGNORECASE)
-        title = clean_title(entry.get("title"))
-        index = int(match.group(1)) - 1 if match else -1
-        if title and 0 <= index < len(titles) and title != titles[index][1]:
-            log("    review: %s: %r -> %r" % (time_label(titles[index][0]),
-                                             titles[index][1], title))
-            titles[index] = (titles[index][0], title)
-            changed += 1
-    log("    review: %d of %d title(s) changed" % (changed, len(titles)))
-    return titles
+    """The third pass: the list read once as a whole
+    (:func:`chapterreview.look`), against the user's instructions. Two starts
+    are not worth it. Empty when fewer than two chapters are left."""
+    def ask(prompt: str) -> list | None:
+        answer = _ask_json(llm, prompt, "chapters", log, tally)
+        found = answer.get("chapters") if answer else None
+        return found if isinstance(found, list) else None
+
+    if len(starts) < 3:
+        settled = chapterreview.apart(starts, duration, min_ms)
+    else:
+        settled = chapterreview.look(
+            starts, duration, min_ms, ask, place=time_label, length=_gap_label,
+            clean=clean_title,
+            intro="A recording that runs %s has been divided into chapters.%s"
+            % (time_label(duration),
+               " What it is: " + summary if summary else ""),
+            rules=_REVIEW_RULES, asked=_asked(instructions, _FOR_REVIEW), log=log)
+    return [(start.place, start.title) for start in settled] \
+        if len(settled) > 1 else []
 
 
 def chapter_rows(marks: Sequence[tuple[int, str]]) -> list[str]:

@@ -1,0 +1,111 @@
+"""The last look at a chapter list: what an answer may change, and what the
+rule decides without one."""
+
+import pytest
+
+from medialib.lib import chapterreview
+from medialib.lib.chapterreview import Start
+
+pytestmark = pytest.mark.pure
+
+_END, _LEAST = 1000, 100
+
+
+def _starts(*places):
+    return [Start(place, "At %d" % place) for place in places]
+
+
+def _look(starts, answer, log=lambda line: None, **options):
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        return answer
+
+    found = chapterreview.look(
+        starts, _END, _LEAST, ask, place=str, length=str,
+        clean=lambda title: title if isinstance(title, str) else "",
+        intro="A thing.", log=log, **options)
+    assert len(asked) == 1
+    return [(start.place, start.title) for start in found], asked[0]
+
+
+def _kept(*ids):
+    return [{"id": "C%d" % number, "title": title} for number, title in ids]
+
+
+@pytest.mark.parametrize("starts, expected", [
+    # The first episode, not the short introduction before it, from its place.
+    (_starts(0, 50, 400), [(0, "At 50"), (400, "At 400")]),
+    # Only once: the first segment of that episode does not replace it.
+    (_starts(0, 40, 90, 400), [(0, "At 40"), (400, "At 400")]),
+    # What announces the same thing twice is one.
+    ([Start(0, "One"), Start(50, "one "), Start(400, "Two")],
+     [(0, "One"), (400, "Two")]),
+    # Further on, the earlier of two stays.
+    (_starts(0, 400, 450), [(0, "At 0"), (400, "At 400")]),
+    # And one too near the end is none.
+    (_starts(0, 400, 950), [(0, "At 0"), (400, "At 400")]),
+    (_starts(0, 100, 900), [(0, "At 0"), (100, "At 100"), (900, "At 900")]),
+    (_starts(0), [(0, "At 0")]),
+    ([], []),
+])
+def test_the_rule_without_an_answer(starts, expected):
+    assert [(start.place, start.title) for start
+            in chapterreview.apart(starts, _END, _LEAST)] == expected
+
+
+def test_no_answer_and_a_useless_one_leave_it_to_the_rule():
+    expected = [(0, "At 50"), (400, "At 400")]
+    for answer in (None, [], ["junk"], _kept((9, "X"), (1, "")),
+                   [{"id": "nope", "title": "X"}]):
+        assert _look(_starts(0, 50, 400), answer)[0] == expected
+
+
+def test_the_answer_chooses_between_two_that_are_too_close():
+    starts = _starts(0, 400, 450, 700)
+    said = []
+    found, prompt = _look(starts, _kept((1, "At 0"), (3, "Better"), (4, "At 700")),
+                          said.append)
+    assert found == [(0, "At 0"), (450, "Better"), (700, "At 700")]
+    assert "[C2 400, runs 50, TOO CLOSE] At 400\n" in prompt
+    assert "[C4 700, runs 300] At 700\n" in prompt
+    assert "    review: 400: 'At 400' left out" in said
+
+
+def test_keeping_both_does_not_get_round_the_shortest_length():
+    assert _look(_starts(0, 400, 450), _kept((1, "A"), (2, "B"), (3, "C")))[0] \
+        == [(0, "A"), (400, "B")]
+
+
+def test_a_start_of_its_own_stays_though_the_answer_forgets_it():
+    assert _look(_starts(0, 300, 600), _kept((2, "New")))[0] \
+        == [(0, "At 0"), (300, "New"), (600, "At 600")]
+
+
+def test_a_run_it_names_none_of_is_left_to_the_rule():
+    assert _look(_starts(0, 400, 450, 700), _kept((1, "A"), (4, "D")))[0] \
+        == [(0, "A"), (400, "At 400"), (700, "D")]
+
+
+def test_two_runs_are_settled_apart():
+    assert _look(_starts(0, 50, 150, 200, 600), _kept((2, "B"), (4, "D"), (5, "E")))[0] \
+        == [(0, "B"), (200, "D"), (600, "E")]
+
+
+def test_no_answer_can_invent_a_place():
+    for ids in (["C0"], ["C5"], ["200"], ["C-1"], [None], [True], ["C2", "C2"]):
+        found, _ = _look(_starts(0, 300, 600),
+                         [{"id": one, "title": "Made up", "start": 200}
+                          for one in ids])
+        assert [place for place, _ in found] == [0, 300, 600]
+
+
+def test_the_shortest_length_is_only_spoken_of_where_it_matters():
+    starts = _starts(0, 300, 600)
+    assert "TOO CLOSE" not in _look(starts, None)[1]
+    noted = [*starts[:2], Start(600, "Last", "unsure")]
+    prompt = _look(noted, None, rules="- A rule.\n", asked="Please.\n")[1]
+    assert "] Last (unsure)\n" in prompt
+    assert prompt.index(chapterreview.RULES) < prompt.index("- A rule.") \
+        < prompt.index("Please.") < prompt.index("Answer with JSON")
