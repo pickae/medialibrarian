@@ -19,7 +19,10 @@ from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_run as run
 from medialib.lib import bettersound, plexcompare
 
-np = pytest.importorskip("numpy")
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
 
 pytestmark = [
     pytest.mark.media,
@@ -27,6 +30,7 @@ pytestmark = [
         any(shutil.which(tool) is None for tool in
             ("ffmpeg", "ffprobe", "mediainfo", "mkvmerge")),
         reason="tier D needs the real remux pipeline end to end"),
+    pytest.mark.skipif(np is None, reason="numpy measures the offset"),
 ]
 
 SECONDS, LOGO, RATE = 240, 2.52, 48000
