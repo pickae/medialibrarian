@@ -152,13 +152,13 @@ class TestFilters:
     def test_ad_pages_of_a_pdf_go(self, book):
         self.withdrawn = ["PDF/A-2b"]
         result = self._checked(book, False, True, False)
-        assert result == (str(self.scratch / "trimmed.pdf"), (2,), "")
+        assert result == (str(self.scratch / "trimmed.pdf"), (2,), "", ())
         assert self.kept == [[1, 3]]
         assert os.listdir(self.scratch) == ["trimmed.pdf"]
         assert len(self.said) == 1 and "PDF/A-2b" in self.said[0]
 
     def test_every_page_an_ad_keeps_them_all(self, book):
-        assert self._checked(book, True, True, True) == (book, (), "")
+        assert self._checked(book, True, True, True) == (book, (), "", ())
         assert self.kept == []
 
     @pytest.mark.parametrize("drawn", [2, 0, 4])
@@ -177,8 +177,19 @@ class TestFilters:
 
     def test_a_single_page_is_not_checked_and_nothing_said(self, book):
         self.pages = 1
-        assert self._checked(book, True) == (book, (), "")
+        assert self._checked(book, True) == (book, (), "", ())
         assert self.said == []
+
+    def test_pages_without_a_verdict_are_named(self, book):
+        def answer(*verdicts):
+            return aidocumentads.filter_pdf_ads(
+                book, str(self.scratch), doc_name="book",
+                check_ads=lambda *_a, **_k: list(verdicts))
+        (ad, page) = _judged(True, False)
+        assert answer(None, page, None).unjudged == (1, 3)
+        assert answer(None, ad, page)[1:] == ((2,), "", (1,))
+        result = answer(None, None, None)
+        assert result.path == book and "no model" in result.unchecked
 
     def test_a_signed_pdf_is_never_changed(self, book):
         signed = book.replace("book", "signed")
@@ -190,5 +201,7 @@ class TestFilters:
             raise pdfobjects.PdfError("qpdf could not write it")
 
         monkeypatch.setattr(pdfpages, "keep", fails)
-        assert self._checked(book, False, True, False) == (book, (), "")
+        result = self._checked(book, False, True, False)
+        assert result.path == book and not result.dropped
         assert "qpdf could not write it" in self.said[0]
+        assert "qpdf could not write it" in result.unchecked

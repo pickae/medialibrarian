@@ -415,7 +415,7 @@ items share what the model has to work out first. Each has a
 | `subtitle-ocr` | a subtitle's line pictures | `subtitleOcrBatch` | 16 |
 | `pdf-ocr` | the printed lines of a scanned PDF's pages | `pdfOcrBatch` | 32 |
 | `pdf-structure` | the lines of a scanned PDF that could be headings | `pdfStructureBatch` | 60 |
-| `document-ads` | a scanned document's pages, in reading order (`ocr-document -A`) | `documentAdsBatch` | 8 |
+| `document-ads` | a document's pages, in reading order (`ocr-document -A`, any PDF with `-O ads`) | `documentAdsBatch` | 8 |
 | `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |

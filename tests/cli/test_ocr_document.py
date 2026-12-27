@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 
 from medialib.cli import ocr_document
 from medialib.lib import (
+    aiads,
     aidocumentads,
     ailatex,
     imagepdf,
@@ -21,7 +23,7 @@ from medialib.lib import (
     runcontext,
     tooldeps,
 )
-from tests import blackbox
+from tests import blackbox, pdfs
 
 
 def _touch(root, *names):
@@ -121,6 +123,14 @@ class TestSearchable:
             "box/y.pdf": "read y.pdf"}
         assert "6 of 6 document(s) made, 1 of them copied" in capsys.readouterr().err
 
+    def test_a_single_pdf_or_archive(self, tmp_path, tools):
+        _touch(tmp_path / "in", "report.pdf", "other.pdf")
+        _zip(tmp_path / "book.zip", "2.jpg", "1.jpg")
+        for name in ("in/report.pdf", "book.zip"):
+            assert ocr_document.main([str(tmp_path / name), str(tmp_path / "out")]) == 0
+        assert self._held(tmp_path) == {"report.pdf": "read x",
+                                        "book.pdf": "read 1.jpg;2.jpg;"}
+
     def test_one_that_fails_does_not_stop_the_others(self, tmp_path, tools, capsys):
         _touch(tmp_path / "in", "broken.pdf", "report.pdf")
         assert self._run(tmp_path) == 1
@@ -193,6 +203,160 @@ class TestSearchable:
         assert "2 ad page(s) dropped" in err
 
 
+def _verdicts(ads):
+    """A model that finds an ad on each of the pages ``ads``."""
+    def check(paths, **_told):
+        return [aiads.Verdict("ad" if at in ads else "book", "high")
+                for at in range(1, len(paths) + 1)]
+    return check
+
+
+@pytest.fixture
+def looking(monkeypatch):
+    """A run under -A with a vision model."""
+    class Model:
+        @staticmethod
+        def lanes():
+            return 1
+
+    monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+    monkeypatch.setattr(llmroster, "require", lambda *_a: Model)
+    monkeypatch.setattr(aiads, "models_for", lambda _kind: [Model])
+    monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_k: 0)
+
+
+@pytest.mark.fs
+class TestOnlyAds:
+    def _run(self, tmp_path, *options, given="in"):
+        return ocr_document.main(["-O", "ads", *options, str(tmp_path / given),
+                                  str(tmp_path / "out")])
+
+    def _held(self, tmp_path):
+        return {name: (tmp_path / "out" / name).read_text(encoding="utf-8")
+                for name in blackbox.tree_of(tmp_path / "out")
+                if (tmp_path / "out" / name).is_file()}
+
+    @pytest.fixture(autouse=True)
+    def answers(self, looking, monkeypatch):
+        """What the check finds, by the name of the PDF."""
+        found = {
+            "ads": aidocumentads.Checked("", (4, 17)),
+            "part": aidocumentads.Checked("", (), "", (3,)),
+            "locked": aidocumentads.Checked("", (), "it needs a password")}
+
+        def check(src, scratch, *, doc_name, **_told):
+            assert "signed" not in src
+            one = found.get(os.path.basename(doc_name), aidocumentads.Checked(""))
+            if not one.dropped:
+                return one._replace(path=src)
+            trimmed = os.path.join(scratch, "trimmed.pdf")
+            Path(trimmed).write_text("trimmed", encoding="utf-8")
+            return one._replace(path=trimmed)
+
+        def never(*_a, **_k):
+            raise AssertionError("only the ads were to be taken out")
+        monkeypatch.setattr(aidocumentads, "filter_pdf_ads", check)
+        monkeypatch.setattr(pdfocr, "is_signed", lambda path: "signed" in path)
+        for module, name in ((pdfocr, "add_text_layer"), (pdfpictures, "shrink"),
+                             (aidocumentads, "filter_image_ads"), (imagepdf, "write")):
+            monkeypatch.setattr(module, name, never)
+
+    def test_every_pdf_is_there_and_only_the_ads_are_gone(self, tmp_path, capsys):
+        _touch(tmp_path / "in", "a/ads.pdf", "a/clean.pdf", "signed.pdf", "part.pdf",
+               "scans/1.jpg")
+        _zip(tmp_path / "in" / "box.zip", "x.pdf", "ads.pdf")
+        _zip(tmp_path / "in" / "pages.cbz", "1.jpg", "2.jpg")
+        assert self._run(tmp_path) == 0
+        assert self._held(tmp_path) == {
+            "a/ads.pdf": "trimmed", "a/clean.pdf": "x", "signed.pdf": "x",
+            "part.pdf": "x", "box/x.pdf": "x.pdf", "box/ads.pdf": "trimmed"}
+        said = capsys.readouterr().err
+        assert "Done: a/ads (ad pages 4, 17 dropped)" in said
+        assert "signed (signed, so copied" in said
+        assert "no verdict on page 3" in said
+        assert "2 document(s) of page images are left out" in said
+        assert (tmp_path / "in" / "a" / "ads.pdf").read_bytes() == b"x"
+
+    def test_one_that_was_not_checked_fails_and_is_not_written(self, tmp_path,
+                                                              capsys):
+        _touch(tmp_path / "in", "locked.pdf", "clean.pdf")
+        assert self._run(tmp_path) == 1
+        assert self._held(tmp_path) == {"clean.pdf": "x"}
+        said = capsys.readouterr().err
+        assert "needs a password" in said and "failed: locked" in said
+
+    def test_what_is_there_is_made_again_only_when_told(self, tmp_path):
+        _touch(tmp_path / "in", "ads.pdf")
+        _touch(tmp_path / "out", "ads.pdf")
+        assert self._run(tmp_path) == 0
+        assert self._held(tmp_path) == {"ads.pdf": "x"}
+        assert self._run(tmp_path, "-R", "output") == 0
+        assert self._held(tmp_path) == {"ads.pdf": "trimmed"}
+
+    def test_a_single_file_is_taken(self, tmp_path):
+        _touch(tmp_path / "in", "ads.pdf", "clean.pdf")
+        assert self._run(tmp_path, given="in/ads.pdf") == 0
+        assert self._held(tmp_path) == {"ads.pdf": "trimmed"}
+
+    def test_nothing_is_done_where_the_setting_is_off(self, tmp_path, monkeypatch,
+                                                      capsys):
+        monkeypatch.setenv(aidocumentads.SWITCH_VARIABLE, "off")
+        _touch(tmp_path / "in", "ads.pdf")
+        assert self._run(tmp_path) == 0
+        assert not (tmp_path / "out").exists()
+        assert aidocumentads.SWITCH_VARIABLE in capsys.readouterr().err
+
+    @pytest.mark.parametrize("options, message", [
+        (["-l"], "-l does"), (["-t"], "-t does"), (["-m", "200dpi"], "-m does")])
+    def test_what_changes_more_is_refused(self, tmp_path, capsys, options, message):
+        _touch(tmp_path / "in", "ads.pdf")
+        assert self._run(tmp_path, *options) == 1
+        assert message in capsys.readouterr().err
+        assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.media
+@pytest.mark.skipif(not all(map(tooldeps.tool_present, (
+    "qpdf", "pdfinfo", "pdftoppm", "pdftotext", "pdfimages", "magick"))),
+    reason="needs qpdf, poppler and ImageMagick")
+class TestOnlyAdsOfRealFiles:
+    def _run(self, monkeypatch, src, out, *ads):
+        monkeypatch.setattr(aidocumentads, "verdicts", _verdicts(ads))
+        return ocr_document.main(["-O", "ads", str(src), str(out)])
+
+    def _text(self, path):
+        return subprocess.run(["pdftotext", str(path), "-"], check=True,
+                              capture_output=True, text=True).stdout.split("\f")[:-1]
+
+    def test_the_text_of_the_other_pages_stays(self, tmp_path, monkeypatch, looking):
+        src = tmp_path / "book.pdf"
+        pdfs.pointed(str(src))
+        before = src.read_bytes()
+        assert self._run(monkeypatch, src, tmp_path / "out", 2, 4) == 0
+        pages = self._text(src)
+        assert self._text(tmp_path / "out" / "book.pdf") == [
+            pages[at] for at in (0, 2, 4, 5)]
+        assert src.read_bytes() == before
+        # Without ads, it is the same file.
+        assert self._run(monkeypatch, src, tmp_path / "same") == 0
+        assert (tmp_path / "same" / "book.pdf").read_bytes() == before
+
+    def test_the_pictures_of_the_other_pages_stay(self, tmp_path, monkeypatch,
+                                                  looking):
+        pages = [str(tmp_path / ("%d.jpg" % at)) for at in (1, 2, 3)]
+        for page, colour in zip(pages, ("red", "green", "blue"), strict=True):
+            subprocess.run(["magick", "-size", "200x300", "xc:" + colour, page],
+                           check=True)
+        src = tmp_path / "scan.pdf"
+        imagepdf.write(pages, str(src), str(tmp_path))
+        assert self._run(monkeypatch, src, tmp_path / "out", 2) == 0
+        (tmp_path / "held").mkdir()
+        subprocess.run(["pdfimages", "-all", str(tmp_path / "out" / "scan.pdf"),
+                        str(tmp_path / "held" / "p")], check=True)
+        assert [path.read_bytes() for path in sorted((tmp_path / "held").iterdir())] \
+            == [Path(pages[at]).read_bytes() for at in (0, 2)]
+
+
 @pytest.mark.fs
 class TestLatex:
     @pytest.fixture(autouse=True)
@@ -247,6 +411,25 @@ def test_latex_is_refused_without_a_model_s_leave(sandbox, option):
                        env={runcontext.AI_VARIABLE: ""})
     assert done.returncode == 1 and "needs -A" in done.stderr
     assert not (sandbox.work / "out").exists()
+
+
+@pytest.mark.fs
+def test_only_ads_is_refused_without_a_model_s_leave(sandbox):
+    _touch(sandbox.work, "in/a.pdf")
+    done = sandbox.run("ocr-document", "-O", "ads", "in", "out",
+                       env={runcontext.AI_VARIABLE: ""})
+    assert done.returncode == 1 and "needs -A" in done.stderr
+    done = sandbox.run("ocr-document", "-O", "text", "in", "out")
+    assert done.returncode == 1 and "must be one of: ads" in done.stderr
+    assert not (sandbox.work / "out").exists()
+
+
+@pytest.mark.fs
+def test_a_file_is_never_written_over(sandbox):
+    _touch(sandbox.work, "in/a.pdf")
+    done = sandbox.run("ocr-document", "-R", "output", "in/a.pdf", "in")
+    assert done.returncode == 1 and "Refusing" in done.stderr
+    assert (sandbox.work / "in" / "a.pdf").read_bytes() == b"x"
 
 
 @pytest.mark.fs

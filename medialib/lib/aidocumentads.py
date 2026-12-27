@@ -30,11 +30,16 @@ from medialib.lib import (
 
 __all__ = [
     "KIND",
+    "SWITCH_VARIABLE",
+    "TOOLS",
     "Checked",
     "filter_image_ads",
     "filter_pdf_ads",
     "verdicts",
 ]
+
+# What a PDF is checked and its pages are taken out with.
+TOOLS = ("pdfinfo", "pdftoppm", "qpdf")
 
 _LOOK_SIDE = int(llmpages.LOOK_GEOMETRY.split("x", 1)[0])
 
@@ -123,11 +128,14 @@ def filter_image_ads(
 
 class Checked(NamedTuple):
     """What became of a PDF: where it is now, which of its pages, numbered from
-    1, were dropped, and why its pages were not checked where they were not."""
+    1, were dropped, and why it may still have ads where nothing of it was
+    checked or none could be taken out. ``unjudged`` are the pages of a checked
+    one that no model gave a verdict on."""
 
     path: str
     dropped: tuple[int, ...] = ()
     unchecked: str = ""
+    unjudged: tuple[int, ...] = ()
 
 
 def filter_pdf_ads(
@@ -175,10 +183,13 @@ def filter_pdf_ads(
     finally:
         shutil.rmtree(render_dir, ignore_errors=True)
 
+    unjudged = tuple(at + 1 for at, one in enumerate(found) if one is None)
+    if len(unjudged) == count:
+        return unchecked("no model gave a verdict")
     dropped = tuple(sorted(at + 1 for at in aiads.to_drop(
         found, KIND, paths=rendered, name=name, labels=page_names)))
     if not dropped:
-        return Checked(src)
+        return Checked(src, unjudged=unjudged)
     trimmed = os.path.join(scratch, "trimmed.pdf")
     try:
         withdrawn = pdfpages.keep(src, trimmed, [
@@ -186,8 +197,9 @@ def filter_pdf_ads(
     except pdfobjects.PdfError as error:
         _log("%s: could not be written without its ad pages, so they stay: %s"
              % (name, error))
-        return Checked(src)
+        return Checked(src, unchecked="it could not be written without its ad pages: "
+                       "%s" % error)
     if withdrawn:
         _log("%s: no longer marked as %s, which it could not be shown to be "
              "without its ad pages" % (name, " and ".join(withdrawn)))
-    return Checked(trimmed, dropped)
+    return Checked(trimmed, dropped, unjudged=unjudged)

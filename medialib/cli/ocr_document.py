@@ -1,5 +1,6 @@
-"""ocr-document: a tree of scanned documents, each made into a searchable PDF
-or, with -l, into a LaTeX project that typesets to the document again.
+"""ocr-document: a tree of scanned documents, or one, each made into a
+searchable PDF or, with -l, into a LaTeX project that typesets to the document
+again. With -O ads, PDFs only lose their advertisement pages.
 
 A document is a PDF, a folder of page images, or an archive of them - or of
 PDFs, each then a document of its own. Images are first bound into a PDF with
@@ -17,11 +18,12 @@ what is missing.
 import os
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
 from medialib.launch import launch
 from medialib.lib import (
+    aiads,
     aidocumentads,
     ailatex,
     archives,
@@ -29,6 +31,7 @@ from medialib.lib import (
     enums,
     imagemagick,
     imagepdf,
+    keepparts,
     latexbuild,
     llmclient,
     llmroster,
@@ -48,22 +51,27 @@ from medialib.lib import (
 CREDITS = "searchable PDFs and LaTeX from scanned documents"
 
 USAGE_HEAD = """Usage:
-    {program} [options] <inputDir> <outputDir>
+    {program} [options] <input> <outputDir>
 
-Each scanned document in <inputDir> gets a searchable PDF in <outputDir>, in
+Each scanned document in <input>, a folder, gets a searchable PDF in <outputDir>, in
 the same sub-folder structure:
-    <inputDir>/a/report.pdf      ->   <outputDir>/a/report.pdf
-    <inputDir>/a/letter/*.jpg    ->   <outputDir>/a/letter.pdf
-    <inputDir>/a/book.zip        ->   <outputDir>/a/book.pdf
+    <input>/a/report.pdf         ->   <outputDir>/a/report.pdf
+    <input>/a/letter/*.jpg       ->   <outputDir>/a/letter.pdf
+    <input>/a/book.zip           ->   <outputDir>/a/book.pdf
 A document is a PDF, a folder of page images, or an archive of page images or
-PDFs. With -l each gets a folder with its LaTeX project instead:
-    <inputDir>/a/report.pdf      ->   <outputDir>/a/report/main.tex
+PDFs. <input> can also be one PDF or archive. With -l each document gets a
+folder with its LaTeX project instead:
+    <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
 
 Options:"""
 
 # What -R does again: the documents that are in the output already.
 REDO_PARTS = (redo.OUTPUT,)
+
+# What -O runs on its own.
+ADS = "ads"
+ONLY_PHASES = (ADS,)
 
 OPT_SPEC = """
 h |  | Print this help page.
@@ -80,6 +88,11 @@ m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     for no limit. The text is read at full resolution first.
                     With -l it is the figures that are limited. Default: the
                     documentMaxResolution setting, 300dpi as shipped.
+O | <phases> | Only these phases: ads writes each PDF without its
+                    advertisement pages, which a vision model finds, and
+                    changes nothing else: no text is added, no picture
+                    touched. One without any is copied. Page images are left
+                    out. Needs -A; not with -l, -t or -m.
 {redo}
 """.format(redo=redo.option(REDO_PARTS))
 
@@ -90,9 +103,9 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
-OPT_VARS = "l:latex t:tikz m:maxRes R:redo"
+OPT_VARS = "l:latex t:tikz m:maxRes O:onlyPhases R:redo"
 OPT_COLUMN = 20
-OPT_LONG = "h:help l:latex t:tikz m:max-resolution R:redo"
+OPT_LONG = "h:help l:latex t:tikz m:max-resolution O:only R:redo"
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
 _COMICS = frozenset(enums.COMIC_EXTENSIONS)
@@ -139,35 +152,65 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
         return 1
     tikz = "t" in result.given
     latex = tikz or "l" in result.given
+    only_ads = "O" in result.given
+    if only_ads and not _ads_can_be_all(declaration, result):
+        return 1
     if latex and not runcontext.get(runcontext.AI_VARIABLE):
         clioptions.refuse_usage(
             declaration, "Option -%s needs -A: a language model reads the pages"
             % ("t" if tikz else "l"))
         return 1
     input_dir, output_dir = paths
-    if not os.path.isdir(input_dir):
+    if not (os.path.isdir(input_dir) or _is_a_file_to_read(input_dir)):
         clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
-    if safety.require_separate_output(input_dir, output_dir):
+    folder = os.path.dirname(os.path.abspath(input_dir))
+    beside = os.path.isfile(input_dir) \
+        and os.path.realpath(folder) == os.path.realpath(output_dir)
+    if safety.require_separate_output(folder if beside else input_dir, output_dir):
         return 1
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None:
         return 1
     try:
-        return _run(program, input_dir, output_dir, latex, tikz,
-                    redo.Redo(program, script_dir, parts,
-                              (input_dir, output_dir, str(latex))),
+        return _run(program, input_dir, output_dir, latex, tikz, only_ads,
+                    redo.Redo(program, script_dir, parts, (
+                        input_dir, output_dir, ADS if only_ads else str(latex))),
                     resolutionlimit.asked(result.values["maxRes"],
                                           MAX_RESOLUTION_VARIABLE))
     finally:
         ramscratch.run_exit_cleanup()
 
 
+def _ads_can_be_all(declaration: clioptions.Spec, result) -> bool:
+    """Whether -O can be done as it was given; if not, says why."""
+    why = ""
+    try:
+        keepparts.parse(result.values["onlyPhases"] or "", ONLY_PHASES, flag="-O",
+                        word="phase")
+    except clioptions.UsageError as error:
+        why = error.message
+    clash = next((letter for letter in "ltm" if letter in result.given), "")
+    if not why and clash:
+        why = "-O ads changes nothing but the pages, and -%s does.\nDrop one." % clash
+    if not why and not runcontext.get(runcontext.AI_VARIABLE):
+        why = "Option -O ads needs -A: a language model looks at the pages"
+    if why:
+        clioptions.refuse_usage(declaration, why)
+    return not why
+
+
 # --- what there is to do
+
+def _is_a_file_to_read(path: str) -> bool:
+    return os.path.isfile(path) and (
+        _extension(path) == "pdf" or _extension(path) in _COMICS
+        or archives.is_archive_file(path))
+
 
 def documents(input_dir: str) -> list[Document]:
     """Every document below the input, in path order, each with a place of its
-    own in the output."""
+    own in the output. The input can be one file as well."""
     found: list[Document] = []
     taken: set[str] = set()
 
@@ -179,7 +222,11 @@ def documents(input_dir: str) -> list[Document]:
         taken.add(name.lower())
         found.append(Document(source, tuple(members), archived, name))
 
-    for parent, folders, names in os.walk(input_dir):
+    walk: Iterable[tuple[str, list[str], list[str]]] = os.walk(input_dir)
+    if os.path.isfile(input_dir):
+        input_dir, name = os.path.split(input_dir)
+        walk = [(input_dir, [], [name])]
+    for parent, folders, names in walk:
         folders[:] = sorted(one for one in folders if not _hidden(one))
         names = sorted(one for one in names if not _hidden(one))
         inside = os.path.relpath(parent, input_dir)
@@ -217,6 +264,11 @@ def _of_an_archive(path: str, target: str, add) -> None:
             else os.path.join(target, *name[:-4].replace("\\", "/").split("/")))
 
 
+def _is_pdf(document: Document) -> bool:
+    """Whether it is a PDF already, rather than images to be bound into one."""
+    return _extension((document.members or (document.source,))[0]) == "pdf"
+
+
 def _archive_type(path: str) -> str:
     return archives.archive_type_by_content(path) \
         or archives.archive_extension_of(path)
@@ -246,11 +298,23 @@ def _made(output_dir: str, document: Document, latex: bool) -> str:
 # --- the run
 
 def _run(program: str, input_dir: str, output_dir: str, latex: bool,
-         tikz: bool, again: redo.Redo, limit: resolutionlimit.Limit) -> int:
+         tikz: bool, only_ads: bool, again: redo.Redo,
+         limit: resolutionlimit.Limit) -> int:
+    if only_ads and not aiads.enabled(aidocumentads.KIND):
+        runlog.say("The %s setting is off, so no page is looked at and nothing "
+                   "is written.\n" % aidocumentads.SWITCH_VARIABLE)
+        return 0
     found = documents(input_dir)
+    if only_ads:
+        pdfs = [one for one in found if _is_pdf(one)]
+        if len(pdfs) < len(found):
+            runlog.say("%d document(s) of page images are left out: -O ads takes "
+                       "PDFs.\n" % (len(found) - len(pdfs)))
+        found = pdfs
     if not found:
         return safety.fail_no_relevant_input(
-            input_dir, "PDFs, page images (%s) or archives of them"
+            input_dir, "PDFs or archives of them" if only_ads
+            else "PDFs, page images (%s) or archives of them"
             % enums.extension_list(sorted(_IMAGES)))
     there = [one for one in found
              if os.path.exists(_made(output_dir, one, latex))]
@@ -261,8 +325,12 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
                    % (len(found) - len(todo)))
     if not todo:
         return 0
-    missing = ailatex.missing_tools() if latex else pdfocr.missing_tools()
-    if limit or any(one.members for one in todo):
+    if only_ads:
+        limit = resolutionlimit.NONE
+        missing = list(aidocumentads.TOOLS)
+    else:
+        missing = ailatex.missing_tools() if latex else pdfocr.missing_tools()
+    if limit or not all(map(_is_pdf, todo)):
         missing.append(imagemagick.CONVERT_SPEC)
     missing += [tool for one in todo if one.archived
                 for tool in archives.archive_tool_specs(
@@ -286,12 +354,17 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             return 1
         runlog.detail("typeset with %s" % tex.program)
         at_once = max(1, min(_AT_ONCE, llm.lanes() // _LANES_EACH))
+    elif only_ads:
+        llm = llmroster.require(program, llmroster.DOCUMENT_ADS)
+        if llm is None:
+            return 1
+        at_once = max(1, min(_AT_ONCE, llm.lanes() // _LANES_EACH))
     os.makedirs(output_dir, exist_ok=True)
     safety.init_abort_flag()
     safety.trap_run_abort()
     ramscratch.init_ram_base()
     again.announce(redo.OUTPUT, [_made(output_dir, one, latex) for one in there])
-    run = _Run(output_dir, latex, tikz, limit, len(todo), again)
+    run = _Run(output_dir, latex, tikz, only_ads, limit, len(todo), again)
     llmclient.at_once(todo, run.one, at_once)
     safety.exit_if_aborted()
     again.finish()
@@ -302,11 +375,12 @@ class _Run:
     """The documents of a run, and what became of them."""
 
     def __init__(self, output_dir: str, latex: bool, tikz: bool,
-                 limit: resolutionlimit.Limit, total: int,
+                 only_ads: bool, limit: resolutionlimit.Limit, total: int,
                  again: redo.Redo) -> None:
         self.output_dir = output_dir
         self.latex = latex
         self.tikz = tikz
+        self.only_ads = only_ads
         self.limit = limit
         self.total = total
         self.again = again
@@ -327,7 +401,8 @@ class _Run:
             return
         ramscratch.add_exit_cleanup([scratch])
         try:
-            said = self._make(document, scratch)
+            said = self._without_ads_alone(document, scratch) if self.only_ads \
+                else self._make(document, scratch)
         except (imagepdf.ImageError, OSError) as error:
             self._fail(document, str(error))
         except llmclient.RunInterruptedError:
@@ -398,24 +473,71 @@ class _Run:
             return "has its text already, copied"
         return "read by " + engine + ads_note
 
+    def _without_ads_alone(self, document: Document, scratch: str) -> str:
+        """The PDF put in its place without its ad pages, and otherwise as it
+        is: what to say of it, "" where it failed."""
+        members = self._unpacked(document, scratch)
+        if members is None:
+            self._fail(document, "it could not be unpacked")
+            return ""
+        (source,) = members or [document.source]
+        signed = pdfocr.is_signed(source)
+        checked = aidocumentads.Checked(source) if signed \
+            else aidocumentads.filter_pdf_ads(
+                source, scratch, doc_name=document.target, tally=self.tally)
+        if safety.abort_requested():
+            return ""
+        if checked.unchecked:
+            # Copied, it would pass for one without ads.
+            self._fail(document, "not written: " + checked.unchecked)
+            return ""
+        place = os.path.join(self.output_dir, document.target) + ".pdf"
+        os.makedirs(os.path.dirname(place), exist_ok=True)
+        why = safety.replace_file(checked.path, place) if checked.dropped \
+            else _copy(source, place)
+        if why:
+            self._fail(document, why)
+            return ""
+        if signed:
+            said = "signed, so copied without looking for ads"
+        elif checked.dropped:
+            said = "ad page%s %s dropped" % (
+                "s" if len(checked.dropped) > 1 else "",
+                ", ".join(map(str, checked.dropped)))
+        else:
+            said = "no ad pages found, copied"
+        if not checked.dropped:
+            self.copied += 1
+        if checked.unjudged:
+            said += "; no verdict on page%s %s" % (
+                "s" if len(checked.unjudged) > 1 else "",
+                ", ".join(map(str, checked.unjudged)))
+        return said
+
+    def _unpacked(self, document: Document, scratch: str) -> list[str] | None:
+        """Where the document's members are, unpacked if they are in an archive;
+        None where that does not unpack."""
+        if not document.archived:
+            return list(document.members)
+        folder = os.path.join(scratch, "unpacked")
+        os.mkdir(folder)
+        # By the name of what it is: a .cbr is a zip often enough.
+        link = os.path.join(scratch, "archive." + _archive_type(document.source))
+        os.symlink(document.source, link)
+        if archives.extract_archive(link, folder):
+            return None
+        return [os.path.join(folder, name) for name in document.members]
+
     def _as_pdf(self, document: Document, scratch: str) -> tuple[str, int]:
         """The document as a PDF (with any confirmed ad pages dropped under
         ``-A``), and how many ad pages were dropped; ``("", 0)`` where its
         archive does not unpack."""
-        members = list(document.members)
-        if document.archived:
-            folder = os.path.join(scratch, "unpacked")
-            os.mkdir(folder)
-            # By the name of what it is: a .cbr is a zip often enough.
-            link = os.path.join(scratch, "archive." + _archive_type(document.source))
-            os.symlink(document.source, link)
-            if archives.extract_archive(link, folder):
-                return "", 0
-            members = [os.path.join(folder, name) for name in members]
-            if len(members) == 1 and _extension(members[0]) == "pdf":
-                return self._without_ads(document, members[0], scratch)
-        if not members:
-            return self._without_ads(document, document.source, scratch)
+        members = self._unpacked(document, scratch)
+        if members is None:
+            return "", 0
+        if _is_pdf(document):
+            return self._without_ads(document, (members or [document.source])[0],
+                                     scratch)
         members, ads_dropped = aidocumentads.filter_image_ads(
             members, doc_name=document.target, tally=self.tally)
         bound = os.path.join(
@@ -432,7 +554,9 @@ class _Run:
     def report(self) -> int:
         runlog.say("Finished: %d of %d document(s) made%s%s.\n" % (
             self.done, self.total,
-            ", %d of them copied as they had text" % self.copied if self.copied else "",
+            ", %d of them copied%s" % (
+                self.copied, "" if self.only_ads else " as they had text")
+            if self.copied else "",
             ", %d failed" % len(self.failed) if self.failed else ""))
         if self.tally.requests:
             runlog.say("The model answered %d request(s) with %d tokens.\n"

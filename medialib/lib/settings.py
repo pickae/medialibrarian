@@ -912,7 +912,7 @@ SETTINGS: tuple[Setting, ...] = (
             "chapter overlap are sent to the model. When `off` or with no "
             "vision model, no pages are dropped as ads: `on` or `off`",
             ("convert-comics",), "on"),
-    Setting("documentAdsLlm", "Whether, under -A, a scanned document's pages "
+    Setting("documentAdsLlm", "Whether, under -A, a document's pages "
             "are shown in batches to a vision model to detect and drop "
             "advertisement and promotional pages — including series-overview "
             "grids of cover thumbnails and unofficial online "
