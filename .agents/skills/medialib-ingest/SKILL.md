@@ -28,6 +28,8 @@ from the command's `-h`; read it before choosing options.
    sweeps are dry runs: docs/commands/ingest-movies.md#single-task-sweeps,
    docs/commands/ingest-series.md#single-task-sweeps--o). Summarise the renames
    and the lists they leave, then apply with `-w` only after the user approves.
+   How several cuts of one film differ is a report of its own, `-O multicut`:
+   docs/commands/ingest-movies.md#several-cuts-of-one-film.
 4. **Report** what the run left under `logs/ingest-movies/` or
    `logs/ingest-series/`, and its safety recap.
 

@@ -31,6 +31,7 @@ from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_join as joinphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_multicut as multicutphase
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_plex as plexphase
@@ -1308,12 +1309,13 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    # The codec the lossless audio is converted to and what is done about better
-    # sound in the library, settled here too: a value the run does not know is
-    # refused with the page, like a bad option.
+    # The codec the lossless audio is converted to, and what is done about better
+    # sound in the library and about several cuts, settled here too: a value the run
+    # does not know is refused with the page, like a bad option.
     try:
         trackmodel.lossless_audio_target()
         trackmodel.better_audio()
+        multicutphase.wanted()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -1463,6 +1465,15 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
         return plexphase.compare_roots(roots, log,
                                        keeps_for=Run(
                                            keep_languages=kept).carry_keeps)
+    if phase == "multicut":
+        if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge",
+                                            "mediainfo"]):
+            return 1
+        if not phasemodes._may_overwrite(script_dir, names, (multicutphase.LIST,)):
+            return 1
+        for root, name in zip(roots, names, strict=True):
+            multicutphase.report(root, name, script_dir, log)
+        return 0
     if phase == "backups":
         if not phasemodes._may_overwrite(script_dir, names,
                                          (phasemodes.BACKUPS_LIST,)):
@@ -2357,6 +2368,10 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         safety.exit_if_aborted()
     else:
         phaselog.not_opted_in(convertphase.PHASE, convertphase.OPTION, log)
+
+    if multicutphase.wanted():
+        multicutphase.report(root, name, state.script_dir, log)
+        safety.exit_if_aborted()
 
     if "junk" not in omit:
         layoutphase.cleanup(root)
