@@ -661,7 +661,9 @@ The `mediaServerNaming` setting names the server the names are written for —
 `plex` (the default) or `jellyfin`. For Jellyfin the id tag is written
 `[imdbid-ttXXXXXXX]` or `[tmdbid-XXXXXXX]`, and an edition as a version label
 after the whole name instead of a tag: `Your Film (2020) [imdbid-tt0000000]
-- Colorized.mkv`. A name written either way is read back the same, so a library
+- Colorized.mkv`. The parts of a split film follow a dash there too,
+`… - Colorized - Part1.mkv` beside `… - Part1.mkv`: without it Jellyfin takes
+the two versions for two films. A name written either way is read back the same, so a library
 may be switched to the other server and the run still tells every film apart:
 the id is read off both spellings, and the record a run keeps across runs
 answers a film under either of its names.
