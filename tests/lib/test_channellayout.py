@@ -112,3 +112,38 @@ def test_a_layout_opus_cannot_hold_is_folded(channels, layout, folded):
 def test_aac_keeps_a_layout_it_takes_and_folds_the_rest(channels, layout,
                                                         ceiling, expected):
     assert channellayout.aac_within(channels, layout, ceiling) == expected
+
+
+class TestOneLayoutForSeveral:
+    @pytest.mark.parametrize("sounds, expected", [
+        ([(1, "mono"), (1, "mono")], 1),
+        ([(1, "mono"), (2, "stereo")], 2),
+        ([(2, "stereo"), (6, "5.1(side)")], 6),
+        ([(1, "mono"), (4, "quad")], 5),
+        ([(2, "stereo"), (3, "2.1")], 6),
+        ([(6, "5.1"), (7, "6.1")], 8),
+        ([(2, "stereo"), (12, "7.1.4")], 8),
+    ])
+    def test_it_holds_every_speaker(self, sounds, expected):
+        assert channellayout.common(sounds) == expected
+        assert channellayout.common(sounds[::-1]) == expected
+
+    @pytest.mark.parametrize("channels, layout, target, expected", [
+        (2, "stereo", 2, "aformat=channel_layouts=stereo"),
+        (1, "mono", 2, "aformat=channel_layouts=mono,pan=stereo|FL=FC|FR=FC"),
+        (1, "mono", 6, "aformat=channel_layouts=mono,pan=5.1|FC=FC"),
+        (2, "stereo", 6,
+         "aformat=channel_layouts=stereo,pan=5.1|FL=FL|FR=FR"),
+        (3, "2.1", 6, "pan=5.1|FL=FL|FR=FR|LFE=LFE"),
+        (3, "2.1", 8, "pan=5.1|FL=FL|FR=FR|LFE=LFE,"
+                      "pan=7.1|FL=FL|FR=FR|FC=FC|LFE=LFE|BL=BL|BR=BR"),
+        (7, "6.1", 8, "aformat=channel_layouts=6.1,pan=7.1|FL=FL|FR=FR|FC=FC"
+                      "|LFE=LFE|BL=0.7071*BC|BR=0.7071*BC|SL=SL|SR=SR"),
+    ])
+    def test_where_each_channel_goes(self, channels, layout, target,
+                                     expected):
+        assert channellayout.fitting(channels, layout, target) == expected
+
+    def test_a_layout_without_room_is_refused(self):
+        with pytest.raises(ValueError, match="no room"):
+            channellayout.fitting(1, "mono", 4)
