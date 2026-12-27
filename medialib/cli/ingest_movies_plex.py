@@ -40,7 +40,8 @@ from medialib.lib import (
     subtiming,
 )
 
-__all__ = ["compare_roots", "folder_key", "timing_of", "transcripts_beside"]
+__all__ = ["Sync", "compare_roots", "folder_key", "timing_of",
+           "transcripts_beside"]
 
 # How each verdict is said, and counted at the end.
 _VERDICTS = {
@@ -608,10 +609,12 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             "mounted?): not compared")
         return "unread"
     if made is not None and made.timing is not None:
-        timing, untimed = made.timing, ""
+        sync = Sync(made.timing)
     else:
-        timing, untimed = timing_of(new, old)
-    comparison = plexcompare.compare(new, old, timing)
+        sync = timing_of(new, old)
+    timing = sync.timing
+    comparison = plexcompare.compare(new, old, timing,
+                                     sync.untimed if sync.cut_inside else "")
     log("  " + _VERDICTS[comparison.verdict][0])
     for reason in comparison.versions:
         log("    " + reason)
@@ -624,8 +627,8 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             log("    %s has %s" % (said, _the(point)))
     if timing is not None:
         log("    " + timing.describe(new.seconds))
-    elif untimed and comparison.verdict != "different":
-        log("    not in sync: " + untimed)
+    elif sync.untimed and comparison.verdict != "different":
+        log("    not in sync: " + sync.untimed)
     if made is not None:
         for line in made.carried:
             log("    carried from it: " + line)
@@ -633,7 +636,7 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             log("    not carried: " + line)
     elif comparison.verdict in ("mixed", "old"):
         would = plexcarry.plan(
-            new, old, timing, untimed,
+            new, old, timing, sync.untimed,
             keeps_for(movie) if keeps_for is not None else lambda _audio: True,
             transcripts_beside(old.path), chapterdb.existing_chapters(old.path),
             keep_audio="audio" in keep_parts,
@@ -646,29 +649,41 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
     return comparison.verdict
 
 
-def timing_of(new, old) -> tuple:
-    """Where the old file's moments fall in the new one, and "" - or None,
-    and why the two cannot be put in sync."""
+class Sync(NamedTuple):
+    """Where the old file's moments fall in the new one, or None and why the
+    two cannot be put in sync; ``cut_inside`` where that is because they were
+    found to be cut differently."""
+
+    timing: plexcompare.Timing | None
+    untimed: str = ""
+    cut_inside: bool = False
+
+
+def timing_of(new, old) -> Sync:
+    """What the two soundtracks say of how the two files line up."""
     if not plexcompare.worth_measuring(new, old):
-        return None, (plexcompare.editions_differ(new, old)
-                      or "their lengths are a version apart")
+        return Sync(None, plexcompare.editions_differ(new, old)
+                    or "their lengths are a version apart")
     pair = plexcompare.audio_pair(new, old)
     if pair is None:
-        return None, "one of them has no soundtrack"
+        return Sync(None, "one of them has no soundtrack")
     try:
         offset = plexcompare.measure_offset(new, old, pair)
     except ImportError:
-        return None, "numpy is not installed to measure it"
+        return Sync(None, "numpy is not installed to measure it")
     if not offset.measured:
-        return None, "no stretch of the two soundtracks matched"
+        return Sync(None, "no stretch of the two soundtracks matched")
     timing = offset.timing()
-    if timing is None:
-        return None, ("the offset changes along the film (%s): cut "
-                      "differently inside it" % ", ".join(
-                          "%s at %s" % ("%+d ms" % ms if ms is not None
-                                        else "no match", _clock(at))
-                          for at, ms in zip(offset.at, offset.ms, strict=True)))
-    return timing, ""
+    if timing is not None:
+        return Sync(timing)
+    points = ", ".join(
+        "%s at %s" % ("%+d ms" % ms if ms is not None else "no match", _clock(at))
+        for at, ms in zip(offset.at, offset.ms, strict=True))
+    if offset.cut_inside:
+        return Sync(None, "the offset changes along the film (%s): cut "
+                    "differently inside it" % points, cut_inside=True)
+    return Sync(None, "too few stretches of the two soundtracks matched (%s)"
+                % points)
 
 
 def transcripts_beside(library: str):

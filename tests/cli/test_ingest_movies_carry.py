@@ -208,7 +208,7 @@ class TestSettling:
                             lambda path, edition="": new_profile
                             if path == str(movie) else old_profile)
         monkeypatch.setattr(carryphase.plexphase, "timing_of",
-                            lambda new, old: (TIMING, ""))
+                            lambda new, old: carryphase.plexphase.Sync(TIMING))
         monkeypatch.setattr(carryphase.chapterdb, "existing_chapters",
                             lambda path: chapterdb.Existing(
                                 5942.0, ("Prologue", "Credits", "Harbour"),
