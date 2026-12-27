@@ -109,3 +109,39 @@ def test_the_shortest_length_is_only_spoken_of_where_it_matters():
     assert "] Last (unsure)\n" in prompt
     assert prompt.index(chapterreview.RULES) < prompt.index("- A rule.") \
         < prompt.index("Please.") < prompt.index("Answer with JSON")
+
+
+class TestWhatOpensAPart:
+    """A start with a shortest length of its own."""
+
+    PART = Start(400, "Part 2", least=20)
+
+    @pytest.mark.parametrize("starts, expected", [
+        # What is too close before it gives way, and what follows it may be near.
+        ([Start(0, "A"), Start(350, "Scores"), PART, Start(430, "B")],
+         [(0, "A"), (400, "Part 2"), (430, "B")]),
+        # Not nearer than its own length.
+        ([Start(0, "A"), PART, Start(410, "B")], [(0, "A"), (400, "Part 2")]),
+        # A short beginning of the whole gives way as it does to any start.
+        ([Start(350, "A"), PART, Start(600, "B")], [(350, "Part 2"), (600, "B")]),
+    ])
+    def test_the_rule_without_an_answer(self, starts, expected):
+        assert [(start.place, start.title) for start
+                in chapterreview.apart(starts, _END, _LEAST)] == expected
+
+    def test_only_what_is_before_it_is_too_close(self):
+        starts = [Start(0, "A"), Start(350, "Scores"), self.PART, Start(430, "B")]
+        assert chapterreview.close(starts, _END, _LEAST) == {1}
+
+    def test_its_title_is_for_no_other(self):
+        starts = [Start(0, "A"), self.PART, Start(600, "B")]
+        found, _ = _look(starts, _kept((3, "Part 2: B")))
+        assert found[2] == (600, "B")
+
+    def test_it_stays_and_keeps_its_title(self):
+        starts = [Start(0, "A"), Start(350, "Scores"), self.PART, Start(430, "B")]
+        found, _ = _look(starts, _kept((1, "A"), (3, "Other"), (4, "C")))
+        assert found == [(0, "A"), (400, "Part 2"), (430, "C")]
+        found, _ = _look(starts, _kept((1, "A"), (3, "Other"), (4, "C")),
+                         asked="Mine.")
+        assert found == [(0, "A"), (400, "Other"), (430, "C")]

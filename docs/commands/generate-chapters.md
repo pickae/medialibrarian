@@ -52,18 +52,33 @@ A chapter list is a division of the whole recording, so it is made in three pass
   title it does not name stays as it was. It is one short request, skipped for
   fewer than three chapters.
 
-A recording made of parts, such as several episodes in a row each with its own
-segments, comes out as one flat list. Each part gets its own chapter where it
-starts, and the titles say which part they belong to.
+**A recording made of parts**, such as several episodes in a row each with its
+own segments, comes out as one flat list in which every part is divided the same
+way:
+
+    0:00:00  Episode 1
+    0:00:56  <first speaker> on <subject>
+    0:07:25  <second speaker> on <subject>
+    0:27:26  Episode 2: Christmas Special
+    0:28:24  <first speaker> on <subject>
+
+- What opens a part, its greeting and introductions, is a chapter of its own from
+  15 seconds up. It is numbered as it is announced, or else in order, and named
+  where the part is announced by a name. A short request of its own asks for that.
+- Results, credits and goodbyes at a part's end stay with its last segment, unless
+  they run two minutes or longer.
+
+A minimum you set with `-m` holds for the openings too. Speakers are named as the
+transcript spells them: for names checked online, broadcast dates or another
+pattern, give [your own instructions](#your-own-instructions).
 
 `-l` steers how long a chapter usually is (8 minutes by default) and `-m` sets the
 shortest one allowed (2 minutes). Of two starts closer together than that, the
 review keeps one. When the model gives no answer the earlier stays, except at the
 beginning: a short introduction gives way to the first episode, which then starts
-at 0:00. To give a short introduction a chapter of its own, set `-m` below its
-length. `-m` takes fractions of a minute, so `-m 0.5` allows chapters of thirty
-seconds - for a recording whose structure has short parts, such as an episode's
-opening before its first segment.
+at 0:00. To give a short introduction to a single recording a chapter of its own,
+set `-m` below its length. `-m` takes fractions of a minute, so `-m 0.5` allows
+chapters of thirty seconds.
 
 ## Your own instructions
 

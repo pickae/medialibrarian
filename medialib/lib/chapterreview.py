@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
-__all__ = ["RULES", "Start", "apart", "close", "listing", "look"]
+__all__ = ["RULES", "Start", "apart", "close", "listing", "look", "same"]
 
 # What holds for the list of any kind of work.
 RULES = (
@@ -39,20 +39,35 @@ class Start(NamedTuple):
     title: str
     # What else is known of it, for the model.
     note: str = ""
+    # How short the chapter it starts may be, where that is not what holds for
+    # the list: such a start opens a part, and one too close before it gives way.
+    least: int | None = None
 
 
-def _same(one: str, other: str) -> bool:
+def same(one: str, other: str) -> bool:
+    """Whether two titles are one, case and spaces aside."""
     return " ".join(one.casefold().split()) == " ".join(other.casefold().split())
 
 
+def _short(start: Start, until: int, least: int) -> bool:
+    """Whether a chapter from ``start`` to ``until`` is shorter than allowed."""
+    return until - start.place < (least if start.least is None else start.least)
+
+
+def _gives_way(start: Start, after: Start) -> bool:
+    """Whether of two starts too close together it is the first that goes."""
+    return start.least is None and after.least is not None
+
+
 def close(starts: Sequence[Start], end: int, least: int) -> set[int]:
-    """Which of ``starts``, in order, cannot all stay, by index: those less
-    than ``least`` from the one before or after, and a last one that near the
-    ``end``."""
+    """Which of ``starts``, in order, cannot all stay, by index: those too
+    close to the one before or after, and a last one too near the ``end``. One
+    that opens a part is not among them for what it follows."""
     found = set()
     for index in range(1, len(starts)):
-        if starts[index].place - starts[index - 1].place < least:
-            found |= {index - 1, index}
+        before, start = starts[index - 1], starts[index]
+        if _short(before, start.place, least):
+            found |= {index - 1} if _gives_way(before, start) else {index - 1, index}
     if len(starts) > 1 and end - starts[-1].place < least:
         found.add(len(starts) - 1)
     return found
@@ -64,7 +79,7 @@ def _runs(starts: Sequence[Start], crowded: set[int],
     runs: list[list[int]] = []
     for index in sorted(crowded):
         if runs and runs[-1][-1] == index - 1 \
-                and starts[index].place - starts[index - 1].place < least:
+                and _short(starts[index - 1], starts[index].place, least):
             runs[-1].append(index)
         else:
             runs.append([index])
@@ -73,16 +88,19 @@ def _runs(starts: Sequence[Start], crowded: set[int],
 
 def apart(starts: Sequence[Start], end: int, least: int) -> list[Start]:
     """``starts``, in order, without those that would leave a chapter shorter
-    than ``least``: the later of two too close together, and a last one too
-    near the ``end``. Only a short opening gives way to what follows it - the
-    first episode, rather than the introduction before it - which then starts
-    where the opening did."""
+    than ``least``: the later of two too close together, unless it opens a
+    part, and a last one too near the ``end``. Only a short beginning gives way
+    to what follows it - the first episode, rather than the introduction before
+    it - which then starts where the beginning did."""
     kept: list[Start] = []
     opened = False
     for start in starts:
-        if not kept or start.place - kept[-1].place >= least:
+        if len(kept) > 1 and _short(kept[-1], start.place, least) \
+                and _gives_way(kept[-1], start):
+            kept[-1] = start
+        elif not kept or not _short(kept[-1], start.place, least):
             kept.append(start)
-        elif len(kept) == 1 and not opened and not _same(kept[0].title, start.title):
+        elif len(kept) == 1 and not opened and not same(kept[0].title, start.title):
             kept[0] = start._replace(place=kept[0].place)
             opened = True
     while len(kept) > 1 and end - kept[-1].place < least:
@@ -123,7 +141,8 @@ def look(starts: Sequence[Start], end: int, least: int,
 
     Only a start marked as too close can be left out, and never every one of a
     run of them. A start that is on its own stays though the answer forgets it,
-    and so does its title.
+    and so does its title. Unless there are instructions of the user's, what opens
+    a part keeps its title too, which is given to no other.
     """
     crowded = close(starts, end, least)
     answer = ask(
@@ -143,6 +162,8 @@ def look(starts: Sequence[Start], end: int, least: int,
            listing(starts, end, least, place, length)))
     if answer is None:
         return apart(starts, end, least)
+    openings = tuple(start.title.split(":")[0] for start in starts
+                     if start.least is not None)
     titles: dict[int, str] = {}
     for entry in answer:
         if not isinstance(entry, dict):
@@ -151,6 +172,9 @@ def look(starts: Sequence[Start], end: int, least: int,
         index = int(match.group(1)) - 1 if match else -1
         title = clean(entry.get("title"))
         if title and 0 <= index < len(starts):
+            if not asked and (starts[index].least is not None
+                              or title.startswith(openings)):
+                title = starts[index].title
             titles.setdefault(index, title)
     if not titles:
         return apart(starts, end, least)

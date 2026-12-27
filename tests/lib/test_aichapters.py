@@ -578,3 +578,178 @@ class TestTheReviewOfTheTitles:
         marks = aichapters.generate(_cues(60), model, min_minutes=1)
         assert [title for _, title in marks] == ["Topic 1", "Topic 4", "Topic 31"]
         assert "TOO CLOSE" not in self._reviews(model)[0]
+
+
+@pytest.mark.parametrize("title, kept", [
+    ("Ann Known on hats", "Ann on hats"), ("Ann Known: hats", "Ann: hats"),
+    ("Ann Bee on hats", "Ann Bee on hats"),
+    # Another spelling of what the recogniser wrote.
+    ("Cole Maccauley on hats", "Cole Maccauley on hats"),
+    # No first name of anybody's.
+    ("Final Scores and goodbyes", "Final Scores and goodbyes"),
+    ("hats Known on", "hats Known on"), ("Ann", "Ann")])
+def test_a_surname_nobody_says_is_left_out(title, kept):
+    said = aichapters._Said([aichapters.Passage(
+        0, 0, 0, "Ann Bee, Cole Macaulay and the hats on the shelf")])
+    assert said.only(title) == kept
+
+
+def test_the_later_passes_bring_in_no_name_nobody_says():
+    def refine(prompt):
+        return json.dumps({"start": _first_line(prompt), "title": "Line Known on hats"})
+
+    def review(prompt):
+        return json.dumps({"chapters": [
+            {"id": "C1", "title": "Abe Other on hats"}, {"id": "C3", "title": "Fixed"},
+            "junk"]})
+
+    model = Model(outline=_outline(1, 21, 41), refine=refine, review=review)
+    marks = aichapters.generate(_cues(60), model)
+    assert [title for _, title in marks] == ["Topic 1", "Topic 21", "Fixed"]
+    model.instructions = "Look the names up."
+    marks = aichapters.generate(_cues(60), model)
+    assert [title for _, title in marks] == [
+        "Abe Other on hats", "Line Known on hats", "Fixed"]
+
+
+class TestSeveralEpisodesInOneRecording:
+    """Every episode gets a chapter for its opening and one for each of its
+    segments."""
+
+    # Two episodes of an opening under a minute, two segments and a closing.
+    DRAFT = ((1, "Welcome", "opening"), (3, "First", "segment"),
+             (31, "Second", "segment"), (58, "Scores", "closing"),
+             (61, "Hello again", "opening"), (63, "Third", "segment"),
+             (91, "Fourth", "segment"))
+
+    def _run(self, draft=DRAFT, named=None, refine=None, review=None,
+             instructions="", **options):
+        def outline(prompt):
+            if "how each of them begins" in prompt:
+                return json.dumps(named or {})
+            return json.dumps({"summary": "A test.", "chapters": [
+                {"start": "P%d" % start, "title": title, "kind": kind}
+                for start, title, kind in draft]})
+
+        model = Model(outline=outline, refine=refine, review=review)
+        model.instructions = instructions
+        return aichapters.generate(_cues(60), model, **options), model
+
+    def _titles(self, *args, **options):
+        return [title for _, title in self._run(*args, **options)[0]]
+
+    NAMED = {"word": "Episode", "openings": [
+        {"id": "P1", "number": None, "name": None},
+        {"id": "P61", "number": None, "name": "Line 1800"}]}
+    TITLES = ["Episode 1", "First", "Second", "Episode 2: Line 1800",
+              "Third", "Fourth"]
+
+    def test_an_opening_stands_beside_its_segments_however_short(self):
+        marks, model = self._run(named=self.NAMED)
+        assert [title for _, title in marks] == self.TITLES
+        assert marks[1][0] - marks[0][0] < 60_000
+        assert "TOO CLOSE" not in model.asked[-1]
+
+    def test_a_name_nobody_says_is_none(self):
+        named = {"word": "Episode", "openings": [
+            {"id": "P1", "name": "Summer Special"}, {"id": "P61"}]}
+        assert self._titles(named=named)[0] == "Episode 1"
+
+    def test_not_under_a_shortest_chapter_the_user_gave(self):
+        assert self._titles(named=self.NAMED, min_minutes=2) != self.TITLES
+
+    def test_a_long_closing_is_a_chapter_of_its_own(self):
+        draft = [(48, *mark[1:]) if mark[2] == "closing" else mark
+                 for mark in self.DRAFT]
+        assert "Scores" in self._titles(draft)
+
+    @pytest.mark.parametrize("numbers, titles", [
+        ((14, 15), ["Teil 14", "Teil 15"]), ((14, None), ["Teil 1", "Teil 2"]),
+        ((3, 3), ["Teil 1", "Teil 2"]), (("5", "x"), ["Teil 1", "Teil 2"])])
+    def test_the_numbers_they_are_announced_with(self, numbers, titles):
+        named = {"word": "Teil", "openings": [
+            {"id": "P%d" % place, "number": number}
+            for place, number in zip((1, 61), numbers, strict=True)]}
+        found = self._titles(named=named)
+        assert [found[0], found[3]] == titles
+
+    @pytest.mark.parametrize("named", [
+        None, {"openings": []}, {"word": "", "openings": [{"id": "P1"}]}])
+    def test_without_an_answer_the_openings_keep_their_titles(self, named):
+        found = self._titles(named=named)
+        assert [found[0], found[3]] == ["Welcome", "Hello again"]
+
+    def test_the_later_passes_do_not_retitle_an_opening(self):
+        everything = json.dumps({"chapters": [
+            {"id": "C%d" % number, "title": "New %d" % number}
+            for number in range(1, 7)]})
+        assert self._titles(named=self.NAMED, review=lambda _p: everything) == [
+            "Episode 1", "New 2", "New 3", "Episode 2: Line 1800",
+            "New 5", "New 6"]
+
+    def test_but_the_users_instructions_may(self):
+        answer = json.dumps({"chapters": [{"id": "C1", "title": "2007 Episode 1"}]})
+        marks, model = self._run(review=lambda _p: answer,
+                                 instructions="Name the year.")
+        assert marks[0][1] == "2007 Episode 1"
+        assert not any("holds 2 episodes" in prompt for prompt in model.asked)
+
+    def test_a_second_look_that_finds_the_opening_again_moves_nothing(self):
+        def refine(prompt):
+            title = _placed_title(prompt)
+            if title == "Third":
+                assert "only the opening of an episode" in prompt
+                return json.dumps({"start": _first_line(prompt),
+                                   "title": "episode 2: line 1800"})
+            return json.dumps({"start": _first_line(prompt), "title": title})
+
+        assert self._titles(named=self.NAMED, refine=refine) == self.TITLES
+
+    def test_the_number_stays_with_the_opening(self):
+        def refine(prompt):
+            title = _placed_title(prompt)
+            return json.dumps({
+                "start": _first_line(prompt),
+                "title": "Episode 2: Third" if title == "Third" else title})
+
+        assert self._titles(named=self.NAMED, refine=refine) == self.TITLES
+
+    def _merged(self, kind, first):
+        """An outline whose first segments hold the openings too."""
+        draft = [mark if mark[2] != "opening" else
+                 (mark[0], {1: "First", 61: "Third"}[mark[0]], kind)
+                 for mark in self.DRAFT if mark[1] not in ("First", "Third")]
+        named = {"word": "Episode", "openings": [
+            {"id": "P1", "turns_to_first_segment": first},
+            {"id": "P61", "turns_to_first_segment": "P63"}]}
+        return self._run([*draft, (117, "Goodbye", "closing")], named=named)[0]
+
+    @pytest.mark.parametrize("kind", ["opening", "segment"])
+    def test_an_opening_in_the_first_segment_is_parted_from_it(self, kind):
+        marks = self._merged(kind, "P3")
+        assert [title for _, title in marks] == [
+            "Episode 1", "First", "Second", "Episode 2", "Third", "Fourth"]
+        assert 0 < marks[1][0] < 120_000
+
+    @pytest.mark.parametrize("first", [None, "P1", "P40", "junk"])
+    def test_an_episode_without_an_opening_carries_the_number_itself(self, first):
+        assert [title for _, title in self._merged("opening", first)] == [
+            "Episode 1: First", "Second", "Episode 2", "Third", "Fourth"]
+
+    def test_a_segment_is_not_moved_to_the_start_of_its_opening(self):
+        def refine(prompt):
+            title = _placed_title(prompt)
+            start = "L2" if title == "First" else _first_line(prompt)
+            return json.dumps({"start": start, "title": title})
+
+        marks, _ = self._run(named=self.NAMED, refine=refine)
+        assert marks[1][1] == "First" and marks[1][0] > 15_000
+
+    @pytest.mark.parametrize("kinds", [
+        ("opening", "segment", "closing"), ("opening",) * 3, (None, "junk", 3)])
+    def test_one_recording_is_divided_as_ever(self, kinds):
+        draft = tuple((start, "Topic %d" % start, kind) for start, kind
+                      in zip((1, 40, 80), kinds, strict=True))
+        marks, model = self._run(draft)
+        assert [title for _, title in marks] == ["Topic 1", "Topic 40", "Topic 80"]
+        assert not any("how each of them begins" in prompt for prompt in model.asked)

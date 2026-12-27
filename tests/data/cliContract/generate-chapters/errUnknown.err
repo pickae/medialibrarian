@@ -22,7 +22,8 @@ Options:
                     Everything else stays as it is.
     -m, --min-length <minutes>
                     The shortest chapter, in minutes; a fraction is allowed,
-                    0.5 being thirty seconds.
+                    0.5 being thirty seconds. Without it the opening of one
+                    of several episodes may be shorter.
                     Default 2
     -l, --length <minutes>
                     The length of chapter the model is steered towards.
