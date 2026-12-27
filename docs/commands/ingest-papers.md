@@ -45,9 +45,17 @@ Each step is tried only where the one before found nothing:
    goes through steps 1 and 2 again;
 4. with `-A`, a **vision model** is shown the first two pages and copies the
    title and the authors off them, which go through step 2 (`paper-read`, see
-   [models](../models.md));
+   [models](../models.md)) - unless the PDF's metadata names a title and an
+   author that its opening pages carry too;
 5. with `-A`, a model that can **search the web** is asked
-   (`paper-identify`), for at most twice `llmItemSeconds` a paper.
+   (`paper-identify`), for at most twice `llmItemSeconds` a paper. It starts
+   from what the PDFs say about where the paper is from.
+
+Papers put out together cite each other, so a PDF no catalogue knows is looked
+for among the **links in the other PDFs of the run**: one with the paper's title
+in it is taken for its address. Step 5 starts there; without `-A` the address is
+listed with the PDF. Where no PDF links to it, step 5 is told the places the PDF
+itself links to most.
 
 On a terminal, a status row counts each step over the PDFs it takes -
 `Reading scans 3/6` - and the lookups and model questions of `-O` the same way.
@@ -71,6 +79,7 @@ other run too: for as long as it says, and longer each time it asks again. Googl
 Unmatched PDFs can be resolved on a rerun with `-i <file>`: the run writes
 still-unmatched PDFs to `<file>` as `path<TAB><TAB>reason`, and on the next run
 reads any DOI, arXiv ID, PMID or web address you filled into the middle column.
+An address found among the links is filled in for you.
 What you filled in stays in the file. A web address is for a paper no catalogue
 has, such as a preprint only on its authors' site: with `-A`, step 5 starts at
 that page instead of searching for one, and what it finds has to be on the PDF's

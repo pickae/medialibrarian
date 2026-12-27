@@ -96,13 +96,14 @@ def test_read_txt(tmp_path):
 def test_unmatched_and_overrides_roundtrip(tmp_path):
     tsv = tmp_path / "unmatched.tsv"
     paperlist.write_unmatched(str(tsv), [
-        ("sub/a.pdf", "no identifier found"),
-        ("b.pdf", "scan without text"),
-        ("c.pdf", "ambiguous title"),
+        ("sub/a.pdf", "", "no identifier found"),
+        ("b.pdf", "", "scan without text"),
+        ("c.pdf", "https://example.org/c", "ambiguous title"),
     ])
     written = tsv.read_text(encoding="utf-8")
     assert written.startswith("# path\tidentifier\treason\n")
     assert "sub/a.pdf\t\tno identifier found\n" in written
+    assert "c.pdf\thttps://example.org/c\tambiguous title\n" in written
 
     # Simulate user filling in two of the three rows.
     tsv.write_text(
@@ -140,7 +141,8 @@ def test_what_was_filled_in_is_written_back(tmp_path):
              "found.pdf": Entry(url="https://example.org",
                                 raw="https://example.org")}
     paperlist.write_unmatched(str(tsv), [
-        ("sub/a.pdf", "not found"), ("new.pdf", "no text")], given)
+        ("sub/a.pdf", "https://example.org/a", "not found"),
+        ("new.pdf", "", "no text")], given)
     assert tsv.read_text(encoding="utf-8").splitlines()[1:] == [
         "a.pdf\t10.1234/x\tnot found",
         "found.pdf\thttps://example.org\t",

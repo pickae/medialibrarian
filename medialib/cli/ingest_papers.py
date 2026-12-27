@@ -353,8 +353,11 @@ class Run:
         return self.identify(facts)
 
     def _can_show(self, found: Found) -> bool:
-        return (found.facts.kind != Kind.UNKNOWN
-                and self.sources is not None)
+        # A paper whose metadata names it as its page does has nothing more to
+        # show.
+        facts = found.facts
+        return (facts.kind != Kind.UNKNOWN and self.sources is not None
+                and not (facts.paperlike and facts.stated and facts.author))
 
     def show_model(self, found: Found) -> Found:
         """One more try under -A, at a PDF there is something to see of
@@ -395,8 +398,10 @@ class Run:
         text and reads like a paper (:meth:`_can_ask`)."""
         assert self.sources is not None
         facts = found.facts
-        guess = aipaper.identify(os.path.basename(facts.path), facts.text,
-                                 address=facts.address, kept=self.sources.kept)
+        guess = aipaper.identify(
+            os.path.basename(facts.path), facts.text, address=facts.address,
+            stated=" - ".join(filter(None, (facts.author, facts.stated))),
+            links=paperpdf.cited_places(facts.links), kept=self.sources.kept)
         if guess is None or not papers.on_page(guess, facts.text):
             return found
         paper = self._by_identifier(
@@ -412,6 +417,16 @@ class Run:
             # identifiers that led nowhere.
             paper = replace(guess, doi="", arxiv="", url=url)
         return Found(facts, self._latest(paper)) if paper else found
+
+    def _point(self, found: list[Found]) -> None:
+        """Give each paper not identified yet the address that a paper read
+        with it links to it at."""
+        links = [link for one in found
+                 if one.facts.paperlike or self.every_pdf
+                 for link in one.facts.links]
+        for one in found:
+            if one.paper is None and not one.facts.address:
+                one.facts.address = paperpdf.link_to(one.facts.titles, links)
 
     def _resolve_entry(self, entry: paperlist.Entry) -> Paper | None:
         """Look up an explicit identifier or title entry from a list or
@@ -466,6 +481,7 @@ class Run:
             # tesseract takes four cores a page by itself.
             found = self._retry(found, self.read_scan, self._ocr_workers(),
                                 label="Reading scans", takes=self._is_scan)
+        self._point(found)
         if runcontext.get(runcontext.AI_VARIABLE):
             for task, label, ask, takes in (
                     (llmroster.PAPER_READ, "Showing pages to the model",
@@ -477,6 +493,7 @@ class Run:
                     found = self._retry(found, partial(self._in_time, ask),
                                         models[0].lanes(), label=label,
                                         takes=takes, model=True)
+                    self._point(found)
                 else:
                     runlog.detail("  %s: %s" % (task.name, why))
         return found
@@ -547,14 +564,17 @@ class Run:
         # library is changed once.
         batch = Library([])
         best: dict[str, Found] = {}
-        unmatched: list[tuple[str, str]] = []
+        unmatched: list[tuple[str, str, str]] = []
         for found in self.identify_all(fresh, overrides=override_by_path):
             if found.paper is None:
                 rel = name(found.facts.path)
-                self.report.unknown.append("%s: %s" % (rel, found.why))
-                unmatched.append((rel, found.why))
+                address = found.facts.address
+                self.report.unknown.append("%s: %s%s" % (
+                    rel, found.why,
+                    " - its address may be %s" % address if address else ""))
+                unmatched.append((rel, address, found.why))
                 if found.facts.paperlike and not (
-                        found.facts.address
+                        address
                         and runcontext.get(runcontext.AI_VARIABLE)):
                     self.report.advice = _ADVICE
                 continue

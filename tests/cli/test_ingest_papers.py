@@ -728,6 +728,31 @@ class TestMoveUsedAndOverrides:
         assert "mystery.pdf" in report.unknown[0] and report.advice
         assert "known.pdf\t%s\t" % page in tsv.read_text(encoding="utf-8")
 
+    def test_an_address_another_pdf_links_to_is_filled_in(self, world,
+                                                          tmp_path):
+        page = "https://example.org/The-Slow-Turning-of-the-Tides/paper.pdf"
+        tsv = tmp_path / "overrides.tsv"
+        world.put("tides.pdf", world.holds(b"a"))
+        world.put("wheels.pdf", world.holds(b"b", title="Wheels",
+                                            links=[page]))
+        report = world.ingest(Catalogue(), overrides=str(tsv))
+        written = tsv.read_text(encoding="utf-8")
+        assert "tides.pdf\t%s\t" % page in written
+        assert "wheels.pdf\t\t" in written
+        assert page in "".join(report.unknown)
+
+    def test_a_paper_its_metadata_names_is_not_shown_to_a_model(
+            self, world, monkeypatch):
+        shown = TestAScan.models(monkeypatch)
+        monkeypatch.setattr(ingest_papers.paperpdf, "pictures",
+                            lambda *_a, **_kw: [])
+        world.put("a.pdf", world.holds(b"a", stated=TITLE, author="Voss"))
+        world.ingest(Catalogue())
+        assert not shown
+        world.put("b.pdf", world.holds(b"b", stated=TITLE))
+        world.ingest(Catalogue())
+        assert len(shown) == 1
+
 
 class TestReferenceListAndNewPhases:
     def test_ingest_list_adds_reference_and_attaches_oa_pdf(self, world,
