@@ -23,7 +23,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any, NamedTuple
 
 from medialib.lib import safety, toolcapture
@@ -120,6 +120,8 @@ class Document:
                 raise PdfError("qpdf could not read it (version 11 or newer is "
                                "needed)")
             _closed.add(_device(path))
+        if any(_packs(held) for held in objects.values()):
+            objects = self._unpacked()
         self._objects: dict[str, Any] = {
             key.removeprefix("obj:"): held for key, held in objects.items()}
         self._changed: set[str] = set()
@@ -128,6 +130,27 @@ class Document:
         self.pages = list(self._walk())
         if not self.pages:
             raise PdfError("it has no pages")
+
+    def _unpacked(self) -> dict:
+        """The objects of a copy that holds each on its own. Of those packed
+        together, qpdf writes some as they were before they were changed."""
+        failed = "it could not be unpacked"
+        try:
+            copy = tempfile.TemporaryDirectory()
+            plain = os.path.join(copy.name, "plain.pdf")
+            done = toolcapture.watched(
+                ["qpdf", "--object-streams=disable", self.path, plain],
+                announce=False, ok=(0, 3), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL)
+            if done.returncode not in (0, 3):
+                raise PdfError(failed)
+        except OSError as error:
+            raise PdfError("%s: %s" % (failed, error)) from error
+        self._copy, self.path = copy, plain
+        objects = self._read()
+        if objects is None:
+            raise PdfError(failed)
+        return objects
 
     def _read(self) -> dict | None:
         """The PDF's objects; None where qpdf does not give them."""
@@ -229,15 +252,17 @@ class Document:
         self._changed.add(ref)
         return ref
 
-    def write(self, dest: str) -> None:
+    def write(self, dest: str, keep: Sequence[int] = ()) -> None:
         """Write the PDF with its changes to ``dest``, ordered so that a
-        reader on the web can show a page before it has the whole file."""
+        reader on the web can show a page before it has the whole file. With
+        ``keep``, only those pages of it, numbered from 1."""
         changes = {key if key == "trailer" else "obj:" + key: self._objects[key]
                    for key in self._changed}
         beside = os.path.dirname(dest) or "."
         try:
-            if _device(beside) in _closed or not self._written(changes, dest, beside):
-                if not self._written(changes, dest, None):
+            if _device(beside) in _closed or not self._written(
+                    changes, dest, beside, keep):
+                if not self._written(changes, dest, None, keep):
                     raise PdfError("qpdf could not write it")
                 _closed.add(_device(beside))
         except (OSError, PdfError) as error:
@@ -247,7 +272,8 @@ class Document:
             _remove(dest)
             raise PdfError("qpdf wrote nothing")
 
-    def _written(self, changes: dict, dest: str, where: str | None) -> bool:
+    def _written(self, changes: dict, dest: str, where: str | None,
+                 keep: Sequence[int]) -> bool:
         """Whether the PDF with its changes is at ``dest``, made in a folder in
         ``where``, or with None in the temporary folder."""
         with tempfile.TemporaryDirectory(dir=where) as folder:
@@ -260,8 +286,11 @@ class Document:
             # Two passes: told to do both at once, qpdf can write hint tables
             # that do not match. Without object streams, and with a line end
             # before each endstream, as PDF/A asks for.
+            pages = ["--pages", ".", ",".join(map(str, keep)), "--"] \
+                if keep else []
             for argv in ([self.path, "--update-from-json=" + told, whole],
-                         ["--linearize", "--newline-before-endstream", whole, done]):
+                         ["--linearize", "--newline-before-endstream", whole,
+                          *pages, done]):
                 ran = toolcapture.watched(
                     ["qpdf", "--object-streams=disable", "--min-version=1.7",
                      *argv],
@@ -323,6 +352,12 @@ class Document:
             return None
         x0, y0, x1, y1 = map(float, corners)
         return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+
+def _packs(held: dict) -> bool:
+    """Whether an object is a stream that other objects are packed in."""
+    return "stream" in held and \
+        (held["stream"].get("dict") or {}).get("/Type") == "/ObjStm"
 
 
 def _remove(path: str) -> None:

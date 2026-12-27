@@ -84,9 +84,15 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
   any model error always keeps it.
 - Single-page documents, digitally signed PDFs, and any document where every
   page is flagged as an ad are left untouched.
+- A PDF that cannot be opened, or with a page that cannot be drawn, is not
+  checked and keeps all its pages. The run says so and goes on.
 - For PDFs, confirmed ad pages are removed with `qpdf` while preserving the
-  rest of the PDF; for image folders and archives, they are dropped before the
-  pages are bound into a PDF. Set `documentAdsLlm=off` to skip the check.
+  rest of the PDF. What pointed at them goes too: links, bookmarks, and tags. A
+  bookmark over others that stay leads to the first of those. A PDF that says it
+  keeps to PDF/A or PDF/UA goes on saying so only if `veraPDF` finds that it
+  still does.
+- For image folders and archives, ad pages are dropped before the pages are
+  bound into a PDF. Set `documentAdsLlm=off` to skip the check.
 
 ## LaTeX projects (`-l`)
 

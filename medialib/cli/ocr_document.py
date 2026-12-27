@@ -413,19 +413,21 @@ class _Run:
                 return "", 0
             members = [os.path.join(folder, name) for name in members]
             if len(members) == 1 and _extension(members[0]) == "pdf":
-                return aidocumentads.filter_pdf_ads(
-                    members[0], scratch, doc_name=document.target,
-                    tally=self.tally)
+                return self._without_ads(document, members[0], scratch)
         if not members:
-            return aidocumentads.filter_pdf_ads(
-                document.source, scratch, doc_name=document.target,
-                tally=self.tally)
+            return self._without_ads(document, document.source, scratch)
         members, ads_dropped = aidocumentads.filter_image_ads(
             members, doc_name=document.target, tally=self.tally)
         bound = os.path.join(
             scratch, os.path.basename(document.target) + ".pdf")
         imagepdf.write(members, bound, scratch)
         return bound, ads_dropped
+
+    def _without_ads(self, document: Document, pdf: str,
+                     scratch: str) -> tuple[str, int]:
+        checked = aidocumentads.filter_pdf_ads(
+            pdf, scratch, doc_name=document.target, tally=self.tally)
+        return checked.path, len(checked.dropped)
 
     def report(self) -> int:
         runlog.say("Finished: %d of %d document(s) made%s%s.\n" % (

@@ -14,8 +14,11 @@ from medialib.lib import (
     llmclient,
     llmroster,
     modelmeter,
+    pdfobjects,
     pdfocr,
+    pdfpages,
     settings,
+    tooldeps,
 )
 
 pytestmark = pytest.mark.pure
@@ -76,16 +79,6 @@ class TestPromptsAndRanges:
         assert "Image 1 to Image 4" in gp
         pp = aidocumentads.page_prompt(20, 20, doc_name="manual")
         assert "page 20 out of a total 20 of manual" in pp
-
-    @pytest.mark.parametrize("pages,expected", [
-        ([], ""),
-        ([1], "1"),
-        ([1, 2, 3], "1-3"),
-        ([1, 2, 4, 6, 7, 8], "1-2,4,6-8"),
-        ([3, 1, 2, 2], "1-3"),
-    ])
-    def test_format_page_ranges(self, pages, expected):
-        assert aidocumentads.format_page_ranges(pages) == expected
 
 
 class TestParseVerdict:
@@ -179,51 +172,77 @@ class TestFilters:
         )
         assert kept_one == ["only.jpg"] and dropped_one == 0 and not called
 
-    def test_filter_pdf_ads_rewrites_and_respects_guards(self, tmp_path, monkeypatch):
+    @pytest.fixture
+    def book(self, tmp_path, monkeypatch):
+        """A PDF of three pages, how many of them can be drawn, and what was
+        kept of it."""
+        self.pages, self.drawn, self.kept = 3, 3, []
+        self.withdrawn: list[str] = []
+        self.said: list[str] = []
+        monkeypatch.setattr(aidocumentads, "_log", self.said.append)
+        monkeypatch.setattr(aidocumentads, "_detail", self.said.append)
         monkeypatch.setattr(pdfocr, "is_signed", lambda path: "signed" in path)
-        src = str(tmp_path / "book.pdf")
-        Path(src).write_bytes(b"%PDF-1.7")
-        scratch = str(tmp_path / "scratch")
-        os.mkdir(scratch)
+        monkeypatch.setattr(tooldeps, "tool_present", lambda _tool: True)
+        monkeypatch.setattr(pdfpages, "count", lambda _path: self.pages)
+        monkeypatch.setattr(pdfpages, "draw", lambda _path, folder, _side: [
+            os.path.join(folder, "page-%d.jpg" % number)
+            for number in range(1, self.drawn + 1)])
 
-        rewritten = []
+        def keep(_src, dest, kept):
+            self.kept.append(list(kept))
+            Path(dest).write_bytes(b"trimmed")
+            return self.withdrawn
 
-        def fake_render(_pdf, dest_dir):
-            out = []
-            for i in range(1, 4):
-                p = os.path.join(dest_dir, f"page-{i}.jpg")
-                Path(p).write_bytes(b"x")
-                out.append(p)
-            return out
+        monkeypatch.setattr(pdfpages, "keep", keep)
+        self.scratch = tmp_path / "scratch"
+        self.scratch.mkdir()
+        return str(tmp_path / "book.pdf")
 
-        def fake_rewrite(in_pdf, out_pdf, kept):
-            rewritten.append((in_pdf, out_pdf, list(kept)))
-            Path(out_pdf).write_bytes(b"trimmed")
-            return True
+    def _checked(self, src, *verdicts):
+        return aidocumentads.filter_pdf_ads(
+            src, str(self.scratch), doc_name="book",
+            check_ads=lambda *_a, **_k: list(verdicts))
 
-        result, dropped = aidocumentads.filter_pdf_ads(
-            src, scratch, doc_name="book",
-            check_ads=lambda *_a, **_k: [False, False, True],
-            render=fake_render, rewrite=fake_rewrite,
-        )
-        assert dropped == 1
-        assert result == os.path.join(scratch, "trimmed.pdf")
-        assert rewritten == [(src, result, [1, 2])]
+    def test_ad_pages_of_a_pdf_go(self, book):
+        self.withdrawn = ["PDF/A-2b"]
+        result = self._checked(book, False, True, False)
+        assert result == (str(self.scratch / "trimmed.pdf"), (2,), "")
+        assert self.kept == [[1, 3]]
+        assert os.listdir(self.scratch) == ["trimmed.pdf"]
+        assert len(self.said) == 1 and "PDF/A-2b" in self.said[0]
 
-        # Signed PDF is never modified
-        signed = str(tmp_path / "signed.pdf")
-        Path(signed).write_bytes(b"%PDF-1.7")
-        res_signed, drop_signed = aidocumentads.filter_pdf_ads(
-            signed, scratch, doc_name="signed",
-            check_ads=lambda *_a, **_k: [False, True, False],
-            render=fake_render, rewrite=fake_rewrite,
-        )
-        assert res_signed == signed and drop_signed == 0
+    def test_every_page_an_ad_keeps_them_all(self, book):
+        assert self._checked(book, True, True, True) == (book, (), "")
+        assert self.kept == []
 
-        # Rewrite failure falls back to original PDF
-        res_fail, drop_fail = aidocumentads.filter_pdf_ads(
-            src, scratch, doc_name="book",
-            check_ads=lambda *_a, **_k: [False, True, False],
-            render=fake_render, rewrite=lambda *_a: False,
-        )
-        assert res_fail == src and drop_fail == 0
+    @pytest.mark.parametrize("drawn", [2, 0, 4])
+    def test_a_page_that_cannot_be_drawn_keeps_them_all(self, book, drawn):
+        self.drawn = drawn
+        result = self._checked(book, *[True] + [False] * (drawn - 1))
+        assert result.path == book and not result.dropped
+        assert "%d of its 3" % drawn in result.unchecked
+        assert self.kept == [] and result.unchecked in self.said[0]
+
+    def test_a_pdf_that_cannot_be_opened_is_said(self, book):
+        self.pages = 0
+        result = self._checked(book, True)
+        assert result.path == book and "password" in result.unchecked
+        assert result.unchecked in self.said[0]
+
+    def test_a_single_page_is_not_checked_and_nothing_said(self, book):
+        self.pages = 1
+        assert self._checked(book, True) == (book, (), "")
+        assert self.said == []
+
+    def test_a_signed_pdf_is_never_changed(self, book):
+        signed = book.replace("book", "signed")
+        result = self._checked(signed, False, True, False)
+        assert result.path == signed and "signed" in result.unchecked
+
+    def test_one_that_cannot_be_written_stays(self, book, monkeypatch):
+        def fails(*_a):
+            raise pdfobjects.PdfError("qpdf could not write it")
+
+        monkeypatch.setattr(pdfpages, "keep", fails)
+        assert self._checked(book, False, True, False) == (book, (), "")
+        assert "qpdf could not write it" in self.said[0]

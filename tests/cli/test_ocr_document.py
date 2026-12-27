@@ -178,7 +178,7 @@ class TestSearchable:
             trimmed = os.path.join(scratch, "trimmed-" + os.path.basename(src))
             Path(trimmed).write_text("trimmed " + os.path.basename(src),
                                      encoding="utf-8")
-            return trimmed, 2
+            return aidocumentads.Checked(trimmed, (3, 4))
 
         monkeypatch.setattr(aidocumentads, "filter_pdf_ads", fake_pdf_filter)
 
