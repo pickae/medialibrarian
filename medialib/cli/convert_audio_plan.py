@@ -312,8 +312,6 @@ class Planner:
             _write_jobs(base, [track])
             return
         _write_jobs(base, tokens)
-        with open(base + ".plans", "w") as handle:
-            handle.write("%s\t%d\0" % (track, total))
         # -v: how many chunks, and the cut points. Each cut point is a silence
         # the planner found; total - 1 of them divide the file into total chunks.
         runlog.detail("    %s: cut into %d chunk(s), at %s"

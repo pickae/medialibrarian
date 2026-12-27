@@ -252,7 +252,7 @@ class TestSplittingHappensAndLeavesNoSeam:
         assert "chunk 1/" in converted["done"].stdout
 
     def test_and_put_back_together(self, converted):
-        assert "Re-concatenating" in converted["done"].stdout
+        assert "Joining " in converted["done"].stdout
 
     @pytest.mark.parametrize("name", ["chaptered", "aaclc", "opus"])
     def test_a_rejoined_file_is_its_source_length_to_the_millisecond(
@@ -334,7 +334,7 @@ class TestABookTooLongForOneWave:
 
     def test_it_was_cut_up_rather_than_refused(self, long_book):
         said = long_book["done"].stdout + long_book["done"].stderr
-        assert "Re-concatenating" in said
+        assert "Joining " in said
         assert "too long for exhale" not in said
 
     def test_and_the_book_that_came_out_is_the_whole_book(self, long_book):

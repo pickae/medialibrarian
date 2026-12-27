@@ -50,6 +50,7 @@ import time
 from typing import TYPE_CHECKING
 
 from medialib import commands
+from medialib.cli.convert_audio_queue import Followers, Rejoin, with_followers
 from medialib.launch import launch
 from medialib.lib import (
     aichapters,
@@ -849,18 +850,13 @@ class Run:
     plan_root: str
     model_meter: str
     counters: "Counters"
-    # How many split files the post-conversion phase joined back together, so
-    # the closing report times that phase only when it had work.
-    rejoined: int
     # The threads other processes were keeping busy as the run started, which
     # the chunk decision cannot count on having to itself.
     background: float
-    # The four phase clocks, unset until the phase they time has begun.
+    # The phase clocks, unset until the phase they time has begun.
     pre_start: float
     conv_start: float | None
     conv_end: float | None
-    post_start: float | None
-    post_end: float | None
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -1007,8 +1003,12 @@ class Run:
 
     # --- encoding -------------------------------------------------------------
 
-    def encode(self, token: str) -> None:
-        """One queue job: a whole file, or one time-range of a long one."""
+    def encode(self, token) -> None:
+        """One queue job: a whole file, one time-range of a long one, or the
+        ranges of one put together."""
+        if isinstance(token, Rejoin):
+            self.reconcat("%s\t%d" % token)
+            return
         if UNIT in token:
             self.encode_chunk(token)
             return
@@ -1775,10 +1775,9 @@ def _records(path: str) -> list:
 
 
 def footer(state: Run) -> None:
-    """The closing report: wall-clock split into three phases - pre-conversion
-    (setup), conversion (the parallel encode loop and the planning that runs
-    inside it) and post-conversion (re-concatenating split files) - plus the
-    audio-seconds
+    """The closing report: wall-clock split into two phases - pre-conversion
+    (setup) and conversion (the queue: the encodes, the planning that runs
+    beside them and the split files put together) - plus the audio-seconds
     actually encoded, tallied as the run went so chunks are never double-counted
     with their parent.
 
@@ -1790,13 +1789,10 @@ def footer(state: Run) -> None:
     now = time.time()
     conv_start = state.conv_start if state.conv_start is not None else now
     conv_end = state.conv_end if state.conv_end is not None else conv_start
-    post_start = state.post_start if state.post_start is not None else now
-    post_end = state.post_end if state.post_end is not None else post_start
 
     pre_seconds = conv_start - state.pre_start
     conv_seconds = conv_end - conv_start
-    post_seconds = post_end - post_start
-    total_seconds = (state.post_end if state.post_end is not None
+    total_seconds = (state.conv_end if state.conv_end is not None
                      else now) - state.pre_start
 
     file_count = len(state.tracks)
@@ -1805,12 +1801,8 @@ def footer(state: Run) -> None:
         with open(state.duration_file) as handle:
             audio_seconds = formatting.awk_number(handle.read())
 
-    # Post-conversion is the re-joining of split files and nothing else, so a
-    # run that split nothing has no such phase to time.
-    phases = [("Pre-conversion", pre_seconds), ("Conversion", conv_seconds)]
-    if state.rejoined:
-        phases.append(("Post-conversion", post_seconds))
-    phases.append(("Total time", total_seconds))
+    phases = [("Pre-conversion", pre_seconds), ("Conversion", conv_seconds),
+              ("Total time", total_seconds)]
 
     runlog.say("\nStats\n=====\n")
     for label, seconds in phases:
@@ -2107,8 +2099,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
         cover_resolution=imagesizes.geometry(imagesizes.DEFAULT_TIER),
         tracks=[], pre_start=pre_start,
         conv_start=None, conv_end=None,
-        post_start=None, post_end=None, duration_file="", counters=None,
-        chunk_root="", plan_root="", model_meter="", rejoined=0,
+        duration_file="", counters=None,
+        chunk_root="", plan_root="", model_meter="",
         background=background,
     )
     safety.set_run_footer(lambda: footer(state))
@@ -2146,7 +2138,6 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
             llmroster.run_models(_LLM_TASKS),
             os.path.join(state.plan_root, "llmSlots"), log):
         _encode_all(state, jobs)
-        _rejoin_split_files(state, jobs)
     report_cover_model(state.model_meter)
     _add_transcripts_and_chapters(state, llm, again)
     again.finish()
@@ -2430,28 +2421,17 @@ def _encode_all(state: Run, jobs: int) -> None:
                                     total_file, seed)
         # At width one the planning and the encode run one after the other
         # in this process: there is nothing to interleave them with.
-        workerpool.map(producer, jobs, state.encode, prepared=True,
-                       buffer_factor=QUEUE_BUFFER_FACTOR, log=log)
+        followers = Followers(UNIT)
+        workerpool.map(with_followers(producer, followers), jobs,
+                       state.encode, followers.done, prepared=True,
+                       buffer_factor=QUEUE_BUFFER_FACTOR, log=log,
+                       # Not once the buffer is full: a short queue never
+                       # fills it, and its last jobs only come once the
+                       # first are done.
+                       start_after=1)
         state.counters.console.hide()
         safety.exit_if_aborted()
     state.conv_end = time.time()
-
-
-def _rejoin_split_files(state: Run, jobs: int) -> None:
-    """The split files re-concatenated, only after the whole encode queue has
-    drained, so all of a file's chunks exist. The plans were written as the
-    candidates were planned, during the run."""
-    plans_queue = []
-    for track in state.tracks:
-        plans_queue += _records(
-            segments.plan_file_for(state.plan_root, track) + ".plans")
-    state.post_start = time.time()
-    state.rejoined = len(plans_queue)
-    if plans_queue:
-        runlog.say("Re-concatenating %d split file(s)...\n" % len(plans_queue))
-        workerpool.map(plans_queue, jobs, state.reconcat)
-        safety.exit_if_aborted()
-    state.post_end = time.time()
 
 
 def _remove_empty_folders(input_dir: str, only=()) -> None:

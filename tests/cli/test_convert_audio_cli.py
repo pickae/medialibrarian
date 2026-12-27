@@ -225,21 +225,22 @@ class TestWhatEachLineSays:
         convert.stdout = done.stdout
         return done.stderr
 
-    def test_a_run_that_split_a_file_times_the_re_join(self, convert,
-                                                       tmp_path):
-        assert re.search(r"^Post-conversion: +\d", self._split_run(
-            convert, tmp_path), re.M)
+    def test_a_split_file_is_joined_as_part_of_the_conversion(self, convert,
+                                                              tmp_path):
+        said = self._split_run(convert, tmp_path)
+        assert re.search(r"^Joining \d+ chunks: long.m4a$", said, re.M)
+        assert re.search(r"^Conversion: +\d", said, re.M)
+        assert "Post-conversion" not in said
 
     def test_and_its_footer_leaves_out_what_it_did_not_do(self, convert,
                                                           tmp_path):
         """The tree was split once already, but this time nothing was encoded
-        and nothing split, so there is no audio to total, no speed to give and
-        no re-join to time."""
+        and nothing split, so there is no audio to total and no speed to
+        give."""
         self._split_run(convert, tmp_path)
         said = self._split_run(convert, tmp_path)
         assert "Up to date, skipping: long.m4a" in said
-        for row in ("Total duration:", "Real-time speedup:",
-                    "Post-conversion:"):
+        for row in ("Total duration:", "Real-time speedup:", "Joining "):
             assert row not in said
         assert "Files:" in said
 
