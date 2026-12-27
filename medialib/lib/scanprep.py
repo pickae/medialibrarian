@@ -1,7 +1,8 @@
-"""Scanned pages made ready to be read: a sheet that shows two facing pages
-becomes two, and crooked pages are put straight.
+"""Scanned pages made ready to be read: specks are covered, a sheet that shows
+two facing pages becomes two, and crooked pages are put straight.
 
-:func:`prepare` writes a copy of a PDF in which that is done. Of a sheet, each
+:func:`prepare` writes a copy of a PDF in which that is done. Which marks are
+specks, and what goes over them, is :mod:`medialib.lib.scanclean`'s. Of a sheet, each
 of the two pages shows its half of the picture, which is stored once. Which
 sheets are cut, and where, :mod:`medialib.lib.scansheets` decides, for the
 document as a whole. This comes first, as facing pages can each lean their own
@@ -41,11 +42,13 @@ from medialib.lib import (
     enums,
     imagemagick,
     llmclient,
+    pagedirt,
     pdfobjects,
     pdfocr,
     pdfpages,
     runcontext,
     runlog,
+    scanclean,
     scansheets,
     settings,
     toolcapture,
@@ -59,7 +62,7 @@ __all__ = ["PAPER_STEPS_VARIABLE", "STEPS", "STEPS_VARIABLE", "Judge", "Part",
 # whose page numbers others may refer to.
 STEPS_VARIABLE = "documentScanPrep"
 PAPER_STEPS_VARIABLE = "paperScanPrep"
-STEPS = ("split", "straighten")
+STEPS = ("clean", "split", "straighten")
 
 # Says of pictures of sheets, given a folder for its files, which of them show
 # two facing pages.
@@ -81,6 +84,9 @@ _ROUNDS = 3
 # How far apart red, green and blue may be, of 255, to pass for a grey, so that
 # a PDF without colour gets none.
 _GREY = 4
+
+# The resolution that a page's colours are taken at, for what goes over a speck.
+_COLOUR_DPI = "36"
 
 # What is measured: the page at 100 dpi, in black and white against its
 # neighbourhood so that dark paper and shadows do not count as ink; its middle,
@@ -108,17 +114,22 @@ class Part(NamedTuple):
 
 @dataclass(frozen=True)
 class Report:
-    """What was done: how many sheets were split in two and, by the number the
-    page has now, how far each was straightened, clockwise in degrees, and how
-    far each that was looked at still has to be turned clockwise to stand
-    upright."""
+    """What was done: how many specks were covered on how many pages, how many
+    sheets were split in two and, by the number the page has now, how far each
+    was straightened, clockwise in degrees, and how far each that was looked at
+    still has to be turned clockwise to stand upright."""
 
     straightened: Mapping[int, float] = field(default_factory=dict)
     turned: Mapping[int, int] = field(default_factory=dict)
     split: int = 0
+    specks: int = 0
+    cleaned: int = 0
 
     def __str__(self) -> str:
         said = []
+        if self.specks:
+            said.append("%d speck(s) removed from %d page(s)"
+                        % (self.specks, self.cleaned))
         if self.split:
             said.append("%d sheet(s) split into %d pages"
                         % (self.split, 2 * self.split))
@@ -137,11 +148,13 @@ class Prepared(NamedTuple):
 class _Look(NamedTuple):
     """What a page looks like: how far it must be turned clockwise to stand
     upright, None where tesseract cannot tell; how far it is to be turned to be
-    straight, None to leave it; and what tells whether it is two pages."""
+    straight, None to leave it; what tells whether it is two pages; and its
+    specks, as they lie once it stands upright."""
 
     facing: int | None
     lean: float | None
     sheet: scansheets.Sheet | None
+    specks: Sequence[pagedirt.Mark] = ()
 
 
 def steps_wanted(variable: str = STEPS_VARIABLE) -> tuple[str, ...]:
@@ -184,7 +197,7 @@ class _Preparing:
 
     def __init__(self, src: str, folder: str, steps: Collection[str],
                  judge: Judge | None) -> None:
-        self.src = src
+        self.src = self.original = src
         self.folder = folder
         self.steps = steps
         self.judge = judge
@@ -196,6 +209,8 @@ class _Preparing:
         self.shapes: dict[int, float] = {}
         # The colour of the edge of each page that is turned.
         self.edges: dict[int, tuple[float, ...]] = {}
+        self.languages = pdfocr.languages_told(os.environ) \
+            if "clean" in steps else ""
 
     def done(self, numbers: Sequence[int]) -> Prepared:
         document = pdfobjects.Document(self.src)
@@ -208,7 +223,11 @@ class _Preparing:
                        else (page.crop[3] - page.crop[1])
                        / (page.crop[2] - page.crop[0])
                        for number, page in enumerate(document.pages, 1)}
-        looks = _righted(self._each(bare, self._look))
+        looks = self._each(bare, self._look)
+        dirty = {number: look for number, look in looks.items() if look.specks}
+        if dirty:
+            document = self._cleaned(document, dirty)
+        looks = _righted(looks)
         cuts = self._cuts(document, looks) if "split" in self.steps else {}
         if cuts:
             looks = self._split(document, cuts, looks)
@@ -217,7 +236,28 @@ class _Preparing:
             number: look.lean for number, look in looks.items() if look.lean}
             if "straighten" in self.steps else {})
         return Prepared(self.dest if turns else self.src,
-                        Report(turns, self.facing, len(cuts)))
+                        Report(turns, self.facing, len(cuts),
+                               sum(len(look.specks) for look in dirty.values()),
+                               len(dirty)))
+
+    def _cleaned(self, document: pdfobjects.Document,
+                 dirty: Mapping[int, _Look]) -> pdfobjects.Document:
+        """The PDF with the specks covered, which the rest goes on with."""
+        colours = self._each(list(dirty), lambda number: _drawn_small(
+            self.src, number, os.path.join(self.folder, "colours%d" % number),
+            "-r", _COLOUR_DPI))
+        for number, look in dirty.items():
+            shown = colours[number]
+            if shown is None:
+                raise pdfobjects.PdfError("page %d could not be drawn" % number)
+            scanclean.cover(document, number, look.specks, look.facing or 0, shown)
+            runlog.detail("  page %d: %d speck(s) removed"
+                          % (number, len(look.specks)))
+        folder = os.path.join(self.folder, "clean")
+        os.makedirs(folder, exist_ok=True)
+        self.src = os.path.join(folder, os.path.basename(self.src))
+        document.write(self.src)
+        return pdfobjects.Document(self.src)
 
     def _cuts(self, document: pdfobjects.Document,
               looks: Mapping[int, _Look]) -> dict[int, pdfpages.Cut]:
@@ -358,9 +398,17 @@ class _Preparing:
                 and "straighten" in self.steps else None,
                 scansheets.measured(path, facing or 0, shape)
                 if "split" in self.steps and scansheets.looks_wide(shape)
-                else None)
+                else None,
+                # A half of a sheet was cleaned with it.
+                self._specks(path, facing or 0) if self.languages
+                and self.src == self.original else ())
         finally:
             os.remove(path)
+
+    def _specks(self, path: str, facing: int) -> list[pagedirt.Mark]:
+        if facing:
+            pdfocr.turn_file(path, facing)
+        return scanclean.specks(path, self.languages)
 
     def _still(self, number: int) -> float | None:
         """How far a page that was turned is from straight."""
@@ -399,11 +447,11 @@ def _righted(looks: Mapping[int, _Look]) -> dict[int, _Look]:
                         for number, look in over.items() if look.sheet}}
 
 
-def _edge(src: str, number: int, stem: str) -> tuple[float, ...]:
-    """The usual colour along the edge of a page, as red, green and blue or as
-    one grey, from 0 to 1; nothing where it cannot be told."""
+def _drawn_small(src: str, number: int, stem: str,
+                 *size: str) -> scanclean.Colours | None:
+    """A page in colour, as small as poppler's options ``size`` say."""
     toolcapture.watched(
-        ["pdftoppm", "-scale-to", "100", "-cropbox", "-f", str(number),
+        ["pdftoppm", *size, "-cropbox", "-f", str(number),
          "-singlefile", "--", src, stem], announce=False,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     try:
@@ -411,11 +459,19 @@ def _edge(src: str, number: int, stem: str) -> tuple[float, ...]:
             data = handle.read()
         os.remove(stem + ".ppm")
     except OSError:
-        return ()
+        return None
     header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
-    if header is None:
+    return scanclean.Colours(int(header[1]), int(header[2]),
+                             data[header.end():]) if header else None
+
+
+def _edge(src: str, number: int, stem: str) -> tuple[float, ...]:
+    """The usual colour along the edge of a page, as red, green and blue or as
+    one grey, from 0 to 1; nothing where it cannot be told."""
+    shown = _drawn_small(src, number, stem, "-scale-to", "100")
+    if shown is None:
         return ()
-    width, height, pixels = int(header[1]), int(header[2]), data[header.end():]
+    width, height, pixels = shown
     edge = [pixels[3 * (row * width + column):][:3] for row in range(height)
             for column in (range(width) if row in (0, height - 1)
                            else (0, width - 1))]

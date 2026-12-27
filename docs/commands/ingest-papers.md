@@ -163,7 +163,8 @@ sideways or upside down are turned (this needs tesseract's `osd` data), and
 ImageMagick is installed (`paperScanPrep=none` leaves them). Two facing pages on
 one sheet stay so, as splitting changes the page numbers that notes and
 citations refer to; `paperScanPrep="split straighten"`
-[splits them](ocr-document.md#two-pages-on-one-sheet). Pages
+[splits them](ocr-document.md#two-pages-on-one-sheet). The word `clean` in it
+[covers specks](ocr-document.md#specks). Pages
 that have text already are left alone, and so is a PDF with a digital
 signature, which any change would break.
 [`ocr-document`](ocr-document.md) does the same for scans outside Zotero.

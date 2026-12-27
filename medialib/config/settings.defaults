@@ -40,7 +40,7 @@ documentMaxResolution=300dpi
 
 # --- what is done to scanned pages before they are read: of a document, and of
 # a paper in a library, whose page numbers others may refer to
-documentScanPrep="split straighten"
+documentScanPrep="clean split straighten"
 paperScanPrep=straighten
 
 # --- comic PDFs

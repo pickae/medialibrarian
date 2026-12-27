@@ -8,8 +8,8 @@ no pixel changed (medialib/lib/imagepdf.py), so that there is one kind of
 document from there on. A searchable PDF is medialib/lib/pdfocr.py's, with the
 engines, extras and picture storage its settings name; a LaTeX project is
 medialib/lib/ailatex.py's, which a vision model reads for, so only under -A.
-For both, medialib/lib/scanprep.py first makes two pages of a sheet that shows
-two, and puts crooked ones straight.
+For both, medialib/lib/scanprep.py first covers the specks, makes two pages of a
+sheet that shows two, and puts crooked ones straight.
 
 Several documents are worked on at once: a short one does not keep a model or
 the cores busy by itself. Each is made in a scratch folder and moved into the

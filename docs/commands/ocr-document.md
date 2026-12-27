@@ -46,6 +46,35 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
+## Specks
+
+Before a document is read, the dust and specks on its scanned pages are covered
+with the colour of the paper around them. The run says how many:
+`212 speck(s) removed from 3 page(s)`, and `-v` says it page by page.
+
+- **No pixel changes.** Small patches are drawn over the scan's picture, which
+  stays in the file as it was. So this is no way to black something out either.
+- **Tiny specks** go wherever they lie; beside print only on a dusty page, as
+  elsewhere they are the dots of thin letters and crumbs of broken ones.
+- **Larger ones**, up to the size of a letter, go only where there is no print
+  nearby, and only on a page with five or more of them.
+- **What stays** is whatever is arranged as print is: faint lines, dotted
+  leaders, an ellipsis, a stamp, the pieces of a minus or a fraction's bar. On a
+  scan in greys or colour, so does what belongs to a longer faint stroke, such
+  as pencil or an engraving's hatching.
+- **Tesseract guards the words.** Each page with specks is read before and
+  after. Specks on a word that is read worse without them stay, and all of them
+  do where the page as a whole is.
+- Left alone are very dark sheets, pages full of screened photos, black edges,
+  hairs and smudges, and what the other steps leave alone: pages that have their
+  text already, pages with notes, links or form fields laid over them, and a
+  signed PDF.
+
+A single dot in pencil or beside handwriting can be taken for a speck. It takes
+10 to 25 seconds of one core a page and needs ImageMagick.
+`documentScanPrep="split straighten"` switches it off. `ingest-papers` does not
+clean unless `paperScanPrep` says so.
+
 ## Two pages on one sheet
 
 A scan of an open book has two pages on each sheet. Before a document is read,
@@ -75,7 +104,7 @@ have been two pages.
 - The cut is upright too, so print that comes close to a leaning fold can lose
   a letter to the other page.
 
-It needs ImageMagick. `documentScanPrep=straighten` switches it off.
+It needs ImageMagick. `documentScanPrep="clean straighten"` switches it off.
 `ingest-papers` does not split unless `paperScanPrep` says so.
 
 ## Crooked pages
@@ -100,7 +129,7 @@ are turned straight. The run says how many: `3 page(s) straightened`.
   is turned to suit most of them.
 
 It adds one to two seconds of one core a page, and needs ImageMagick.
-`documentScanPrep=split` switches it off, and `none` both.
+`documentScanPrep="clean split"` switches it off, and `none` all three.
 
 ## Limiting the resolution (`-m`)
 

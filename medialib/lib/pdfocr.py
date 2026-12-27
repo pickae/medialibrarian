@@ -81,7 +81,7 @@ from medialib.lib.pdftextlayer import Box, Line, Page, Word
 
 __all__ = ["DPI", "Found", "GaveUpError", "Greys", "draw_upright", "facing",
            "is_signed", "languages_told", "lines_on", "read_picture", "turned_picture",
-           "write_png", "ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
+           "words_on", "write_png", "ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
            "LANGUAGES_VARIABLE", "PICTURES_VARIABLE", "add_text_layer",
            "missing_tools", "pages_to_read"]
 
@@ -512,6 +512,25 @@ def lines_on(path: str, languages: str
     """What tesseract finds on the page in ``path``: the page's size, its
     lines in reading order, and the places of its photos and figures.
     ValueError where it fails."""
+    return _lines_found(_table(path, languages))
+
+
+def words_on(path: str, languages: str) -> list[Found]:
+    """Every word tesseract reads on the page in ``path``, each by itself with
+    how sure it is of it. ValueError where it fails."""
+    rows = [row.split("\t") for row in _table(path, languages).splitlines()[1:]]
+    found = []
+    for cells in rows:
+        if len(cells) > 11 and cells[0] == "5" and cells[11].strip():
+            left, top, wide, high = map(int, cells[6:10])
+            box = Box(left, top, left + wide, top + high)
+            found.append(Found(box, [Word(cells[11].strip(), box)],
+                               float(cells[10])))
+    return found
+
+
+def _table(path: str, languages: str) -> str:
+    """What tesseract says of the page in ``path``, as its ``tsv``."""
     # One page a core goes further than one page over four.
     done = toolcapture.watched(
         ["tesseract", path, "stdout", "--dpi", str(DPI),
@@ -521,7 +540,7 @@ def lines_on(path: str, languages: str
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise ValueError("tesseract failed")
-    return _lines_found(done.stdout.decode("utf-8", "replace"))
+    return done.stdout.decode("utf-8", "replace")
 
 
 class _Scan:

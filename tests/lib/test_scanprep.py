@@ -12,6 +12,7 @@ import pytest
 
 from medialib.lib import (
     imagemagick,
+    pagedirt,
     pdfobjects,
     pdfocr,
     resolutionlimit,
@@ -64,7 +65,7 @@ class TestLean:
 
 @pytest.mark.pure
 @pytest.mark.parametrize("said,steps", [
-    ("", ("split", "straighten")), ("none", ()), ("Straighten", ("straighten",)),
+    ("", ("clean", "split", "straighten")), ("none", ()), ("Straighten", ("straighten",)),
     ("other, split", ("split",))])
 def test_the_setting_names_the_steps(monkeypatch, said, steps):
     monkeypatch.setenv("documentScanPrep", said)
@@ -282,6 +283,12 @@ def _scan(folder, name: str, content: bytes, lean: float = 0.0,
     return page + ".pdf"
 
 
+# Seven specks on the lower, empty half of a page of 1275 by 1650 pixels.
+_SPECKS = ("-fill", "black", "-draw", " ".join(
+    "rectangle %d,%d %d,%d" % (at, at % 170 + 1090, at + 2, at % 170 + 1092)
+    for at in range(220, 1060, 130)))
+
+
 def _picture(path: str) -> bytes:
     document = pdfobjects.Document(path)
     ref, = (ref for ref, entries in document.streams()
@@ -419,6 +426,22 @@ class TestWithTheRealTools:
         rows = [line.split() for line in told.splitlines()[2:]]
         assert [row[12:14] for row in rows] == [["100", "100"]] * len(rows)
         assert len({row[10] for row in rows}) == 1
+
+    @pytest.mark.parametrize("turned", [0, 90, 180, 270])
+    @pytest.mark.parametrize("lean", [0, 3])
+    def test_specks_are_covered_and_the_picture_stays(self, tmp_path, turned, lean):
+        src = _scan(tmp_path, "page", _text(18), lean, turned, *_SPECKS)
+        made = self._prepared(src)
+        assert (made.report.specks, made.report.cleaned) == (7, 1)
+        assert str(made.report).startswith("7 speck(s) removed from 1 page(s)")
+        assert _picture(made.path) == _picture(src)
+        drawn, _ = pdfocr.draw_upright(made.path, 1, str(tmp_path / "after"),
+                                       -turned % 360)
+        picture = pdfocr.read_picture(drawn)
+        below = picture.pixels[picture.width * (picture.height * 6 // 10):
+                               picture.width * (picture.height * 9 // 10)]
+        assert min(below) > 200
+        assert not pagedirt.on_page(drawn, picture.width, picture.height)
 
     def test_the_text_lies_on_the_straightened_print(self, tmp_path):
         """And the picture under it is still scaled to the right resolution."""
