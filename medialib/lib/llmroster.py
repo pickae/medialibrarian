@@ -168,7 +168,9 @@ CHAPTERS_INSTRUCTED = Task(
 CHAPTERDB_CHOOSE = Task(
     "chapterdb-choose",
     "pick or translate a ChapterDB chapter set for the library's language",
-    prefers=("reasoning",), effort="low")
+    prefers=("reasoning",), effort="low",
+    instructed="which ChapterDB chapter set a film or episode gets, and how "
+    "its titles are translated")
 COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                     requires=("web",), prefers=("reasoning",),
                     # a series' episodes: each a line of tags, three images back
@@ -182,7 +184,8 @@ COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
                   "recording's own", requires=("vision",), lean="light", effort="none")
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
-                       requires=("web",), prefers=("reasoning",), effort="medium")
+                       requires=("web",), prefers=("reasoning",), effort="medium",
+                       instructed="the titles of an audiobook's numbered chapters")
 CHAPTER_TITLES = Task("chapter-titles", "put right the misread titles of a chapter "
                       "list, and cut off what all of them announce, such as "
                       "\"Chapter Three:\"", lean="light", effort="none",

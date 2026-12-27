@@ -226,9 +226,10 @@ The id after the tab is a TMDb number (`1234`), a TheTVDB one
 `split` need `-A`.
 
 `-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
-`-A` helps with is given them
+[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does, and
+for [the choice among ChapterDB's chapter sets](ingest-movies.md#chapters). It
+needs `-A`, and with `-O` also `extras-chapters` or `chapters` among the phases.
+No other step `-A` helps with is given them
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Subtitles a `-wO subtitles` run has finished are recorded in

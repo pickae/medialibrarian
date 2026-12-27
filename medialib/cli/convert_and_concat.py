@@ -30,9 +30,11 @@ from medialib.cli import convert_audio_books
 from medialib.launch import launch
 from medialib.lib import (
     archives,
+    chapterimprove,
     clioptions,
     enums,
     ffmpegselect,
+    instructions,
     mobilenames,
     onlinecover,
     ramscratch,
@@ -93,6 +95,8 @@ b | <bitrate> | The conversion's bitrate, handed to convert-audio -b.
 i |  | Clean the names in the input folders first.
 k |  | Keep the output names as they are, handed to concat-audio -k;
             by default they are made safe for Android and iOS.
+P | <text> | With -A: your own instructions for the chapter titles, as
+            concat-audio -P takes them.
 e | <codec> | output encoding of the transcoding phase, handed to
             convert-audio: {codecs}. aac and xheaac are written as .m4a,
             which the concatenating phase joins into an .m4b; xheaac
@@ -103,10 +107,10 @@ e | <codec> | output encoding of the transcoding phase, handed to
            downmix=enums.DEFAULT_AUDIO_DOWNMIX)
 
 OPT_VARS = ("d:downmix s:subFolders c:onlyConcat b:bitrate i:inputClean "
-            "e:outputCodec k:keepNames")
+            "e:outputCodec k:keepNames P:instructions")
 OPT_COLUMN = 12
 OPT_LONG = ("d:downmix s:sub-folders c:only-concat b:bitrate i:clean-input "
-            "e:encoding k:keep-names")
+            "e:encoding k:keep-names P:prompt")
 
 # Checked here and not left to the child: the transcode comes last, so
 # a typo would surface only after the cleaning and unpacking have run.
@@ -350,6 +354,12 @@ def main(argv: list, program: str = "convert-and-concat",
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
         return 1
+
+    # The instructions are for the model -A asks; without it there is none.
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
+    instructions.announce(chapterimprove.book_tasks())
 
     # The load other processes put on the machine, read before this run's own
     # phases add to it - the unpacking can keep every core busy - and handed

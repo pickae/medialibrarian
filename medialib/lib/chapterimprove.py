@@ -36,8 +36,8 @@ from medialib.lib import (
     runlog,
 )
 
-__all__ = ["PURPOSE", "SYSTEM", "improved", "improved_rows", "looked_over", "repaired",
-           "request", "settled", "supported"]
+__all__ = ["PURPOSE", "SYSTEM", "book_tasks", "improved", "improved_rows",
+           "looked_over", "repaired", "request", "settled", "supported"]
 
 # What the requests are counted under in modelmeter.
 PURPOSE = "chapter-titles"
@@ -191,3 +191,11 @@ def improved_rows(rows: Sequence[str], about: str = "", *,
     titles = [title for _start, title in chapters._row_chapters(rows)]
     return aicontents.renamed(rows, improved(titles, about, models=models,
                                              meter_file=meter_file))
+
+
+def book_tasks() -> list[llmroster.Task]:
+    """The steps that title a joined book's chapters, as far as the settings
+    leave them on."""
+    return [task for task, step in ((llmroster.CONTENTS_SEARCH, aicontents),
+                                    (llmroster.CHAPTER_TITLES, aititles))
+            if step.enabled()]

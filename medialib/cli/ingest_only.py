@@ -25,6 +25,7 @@ from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
+    aichapterdb,
     aisubtitleads,
     chapterdb,
     clioptions,
@@ -113,8 +114,10 @@ def only_phases(declaration, result, program: str, script_dir: str,
                 "only under -A." % phase)
             return 1
     if clioptions.refuse_instructions(
-            declaration, result, "extras-chapters" in phases,
-            "needs extras-chapters among the phases\nnamed in -O"):
+            declaration, result, "A" in result.given
+            and not {"chapters", "extras-chapters"}.isdisjoint(phases),
+            "needs -A, and chapters or extras-chapters\namong the phases named "
+            "in -O"):
         return 1
     if redo.refuse(declaration, result.values.get("redoParts") or (),
                    redo.CHAPTERS,
@@ -624,6 +627,7 @@ def chapters_only(program: str, roots: list, *, movies_of=None, title_of=None,
     and chapter-model metering."""
     if tooldeps.require_tools(program, ["ffprobe", "curl", "mkvpropedit"]):
         return 1
+    aichapterdb.announce_instructions()
     totals: dict = {}
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
         safety.init_abort_flag(os.path.join(scratch, "abortRequested"))

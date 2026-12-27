@@ -50,6 +50,7 @@ from medialib.lib import (
     ffmpegselect,
     formatting,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     mobilenames,
@@ -93,6 +94,10 @@ O | <phases> | with -A: join nothing, and only work on the chapters of
             those that have some better. <inputDir> is left as it is:
             a book whose chapters change is copied into <outputDir>
             with the new ones.
+P | <text> | With -A: your own instructions for the chapter titles, e.g.
+            "leave out the subtitles". Which file starts a chapter stays
+            as it is, and where a book's files only number them, only an
+            answer with one title for every chapter is taken.
 h |  | print this help page.
 """
 
@@ -137,8 +142,8 @@ USAGE_TAIL = """
     pdftoppm (renders a booklet PDF's first page as the cover; without it the
     embedded cover art is used instead), flock (numbers the progress lines)"""
 
-OPT_VARS = "p:pretreat u:uniform k:keepNames O:onlyPhases"
-OPT_LONG = "p:pretreat u:uniform k:keep-names O:only h:help"
+OPT_VARS = "p:pretreat u:uniform k:keepNames O:onlyPhases P:instructions"
+OPT_LONG = "p:pretreat u:uniform k:keep-names O:only P:prompt h:help"
 
 IMAGE_SIZE_LIMIT = 700000
 DPI = 300
@@ -1119,6 +1124,11 @@ def main(argv: list, program: str = "concat-audio",
     if paths is None:
         return 1
 
+    # The instructions are for the model -A asks; without it there is none.
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
+
     pretreat = "p" in result.given
     input_dir, output_dir = paths
 
@@ -1143,6 +1153,10 @@ def main(argv: list, program: str = "concat-audio",
                 declaration, "-O joins nothing, and -%s is for joining.\n"
                 "Drop one." % letter)
             return 1
+    # Said by the command they were typed for, not again for each of its books;
+    # the chapter work on its own says its own.
+    if "P" in result.given and not phases:
+        instructions.announce(chapterimprove.book_tasks())
 
     try:
         if phases:

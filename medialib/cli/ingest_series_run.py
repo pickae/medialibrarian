@@ -35,6 +35,7 @@ from medialib.cli import ingest_series_discs as seriesdiscs
 from medialib.cli import ingest_series_extras as seriesextras
 from medialib.launch import launch
 from medialib.lib import (
+    aichapterdb,
     aicommentarynames,
     aisubtitleads,
     chapterdb,
@@ -1390,6 +1391,8 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
+        if "chapters" not in omit:
+            aichapterdb.announce_instructions()
     subtitle_work = startup.settle_subtitle_work()
     quality = startup.settle_ffsubsync_quality() if subtitle_work else "no"
     if subtitle_work:

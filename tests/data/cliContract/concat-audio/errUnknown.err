@@ -25,6 +25,11 @@ Usage:
             those that have some better. <inputDir> is left as it is:
             a book whose chapters change is copied into <outputDir>
             with the new ones.
+    -P, --prompt <text>
+            With -A: your own instructions for the chapter titles, e.g.
+            "leave out the subtitles". Which file starts a chapter stays
+            as it is, and where a book's files only number them, only an
+            answer with one title for every chapter is taken.
     -h, --help
             print this help page.
     -A, --ai

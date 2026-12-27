@@ -62,11 +62,22 @@ def test_extras_chapters_without_a_is_refused(phases, tmp_path, capsys):
     assert phases == []
 
 
-def test_instructions_are_refused_without_extras_chapters(phases, tmp_path,
-                                                          capsys):
-    assert run.main(["-O", "roles", "-P", "x", str(tmp_path)]) == 1
-    assert "needs extras-chapters among the phases" in capsys.readouterr().err
+@pytest.mark.parametrize("line", [
+    ["-A", "-O", "roles"], ["-O", "chapters"]])
+def test_instructions_are_refused_where_no_chapters_are_asked_about(
+        phases, tmp_path, capsys, line):
+    assert run.main([*line, "-P", "x", str(tmp_path)]) == 1
+    assert "needs -A, and chapters or extras-chapters" in capsys.readouterr().err
     assert phases == []
+
+
+def test_instructions_go_with_chapters(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("chapterDbLlm", "on")
+    monkeypatch.setattr(tooldeps, "require_tools", lambda *_a: 0)
+    assert run.main(["-A", "-O", "chapters", "-P", "keep song names",
+                     str(tmp_path)]) == 0
+    assert "Instructions (-P) are used for: which ChapterDB chapter set" in (
+        "".join(capsys.readouterr()))
 
 
 def test_layout_deletes_junk_and_gives_a_loose_film_a_folder(

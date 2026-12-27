@@ -42,6 +42,7 @@ from medialib.cli.ingest_movies import log
 from medialib.launch import launch
 from medialib.lib import (
     aibonuscategory,
+    aichapterdb,
     aicommentary,
     aieditions,
     aifilmyear,
@@ -1468,6 +1469,8 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
+        if "chapters" not in omit_phases:
+            aichapterdb.announce_instructions()
 
     subtitle_work = startup.settle_subtitle_work()
     # Only the subtitle work syncs anything, so with it off there is no
