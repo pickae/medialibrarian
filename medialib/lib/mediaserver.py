@@ -18,7 +18,7 @@ import datetime
 import importlib
 import os
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from medialib.lib import clioptions
 from medialib.lib.enums import shell_lower
@@ -328,10 +328,11 @@ def packed(movie: Movie) -> dict:
 def unpacked(entry: dict) -> Movie:
     """What an entry does not say is as it is for a film that was never
     played."""
-    said = {name: entry[name] for name in Movie._fields if name in entry}
-    return Movie(**dict(said, film=unpacked_film(entry),
-                        at=tuple(entry.get("at", ())), show_ids=_pairs(entry),
-                        files=tuple(entry.get("files", ()))))
+    said: dict[str, Any] = {name: entry[name] for name in Movie._fields
+                            if name in entry}
+    said.update(film=unpacked_film(entry), at=tuple(entry.get("at", ())),
+                show_ids=_pairs(entry), files=tuple(entry.get("files", ())))
+    return Movie(**said)
 
 
 def updated(kept: dict, movie: Movie, stamped: str = "",
