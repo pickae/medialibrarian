@@ -1,21 +1,20 @@
-"""convert-and-concat: a tree of audiobooks transcoded and joined, in four
-phases, with the bulk of the work in RAM.
+"""convert-and-concat: a tree of audiobooks transcoded and joined, with the bulk
+of the work in RAM.
 
-    1  clean the input's names   (-i, clean-folder-structure)
-    2  unpack the archives standing in for folders
-    3  transcode                 (convert-audio)
-    4  concatenate               (concat-audio)
+The input's names are cleaned first (-i, clean-folder-structure). Then one run of
+convert-audio does the rest from one queue: it unpacks the archives standing in
+for folders, encodes the files, and joins each book as soon as its last file is
+done (`medialib/cli/convert_audio_books.py`). Under -c nothing is converted: the
+archives are unpacked and concat-audio joins what is there.
 
 The transcode writes whichever codec -e names, Opus by default, AAC and
 xHE-AAC the rest; Opus joins as .opus, and the .m4a the other two are
 written in is joined into an .m4b.
 
 The intermediate tree lives entirely in RAM and only the finished book
-reaches the disk. The three phases that are other scripts run as CHILD
-processes: they inherit the run directory through the environment, and a phase
-that exits non-zero ends this run rather than being skipped - except a
-concatenation, which fails only the books it was handed, so the rest are still
-joined and the run ends non-zero after them.
+reaches the disk. The other commands run as CHILD processes: they inherit the
+run directory through the environment. One that fails books has said which, so
+the rest are still joined and the run ends non-zero after them.
 
 A BOOK is a folder of audio, or an archive standing in for one. The conversion
 makes the files of a book alike where they differ. Under -c nothing is
@@ -24,10 +23,10 @@ that holds none is refused before the run spends itself on it.
 """
 
 import os
-import shutil
 import sys
 
 from medialib import commands
+from medialib.cli import convert_audio_books
 from medialib.launch import launch
 from medialib.lib import (
     archives,
@@ -109,7 +108,7 @@ OPT_COLUMN = 12
 OPT_LONG = ("d:downmix s:sub-folders c:only-concat b:bitrate i:clean-input "
             "e:encoding k:keep-names")
 
-# Checked here and not left to the child: the transcode is the THIRD phase, so
+# Checked here and not left to the child: the transcode comes last, so
 # a typo would surface only after the cleaning and unpacking have run.
 OPT_CHECKS = """
 e | enum:{codecs} | output encoding
@@ -248,24 +247,23 @@ def _children(directory: str, want_dirs: bool):
 
 
 class Staging:
-    """Phase 2's tree: every archive standing in for a folder, unpacked into one
+    """A tree of archives: every one standing in for a folder, unpacked into one
     named for the folder it holds, or for itself when it holds no single one."""
 
     def __init__(self, path: str):
         self.path = path
         self.unpacked = 0
 
-    def unpack_in(self, parent: str, relative_dir: str = "") -> None:
-        """Unpack every archive lying directly in <parent>."""
+    def claims(self, parent: str, relative_dir: str = "") -> list:
+        """The archives lying directly in <parent> that stand in for a folder,
+        as (the folder's path in the tree, the archive)."""
         # Per parent folder, because the collisions it resolves are between
         # siblings.
         claimed_by: dict[str, str] = {}
+        found = []
         for path in sorted(_children(parent, want_dirs=False), key=os.fsencode):
-            # The interrupt is only recorded while this phase runs, so it is
-            # looked for between archives: an input of many big ones would
-            # otherwise all be unpacked before the run stopped.
             if safety.abort_requested():
-                return
+                return []
             if not archives.is_archive_file(path):
                 continue
             # The name the book was PACKED under when the archive holds one
@@ -288,13 +286,24 @@ class Staging:
                 shortfall('  skipping "%s": "%s" already stands in for "%s"'
                           % (name, claimed_by[base], base))
                 continue
-            dest = os.path.join(self.path, relative_dir, base) if relative_dir \
-                else os.path.join(self.path, base)
+            claimed_by[base] = name
+            found.append((os.path.join(relative_dir, base), path))
+        return found
+
+    def unpack_in(self, parent: str, relative_dir: str = "") -> None:
+        """Unpack every archive of <parent> that stands in for a folder."""
+        for relative, path in self.claims(parent, relative_dir):
+            # The interrupt is only recorded while this phase runs, so it is
+            # looked for between archives: an input of many big ones would
+            # otherwise all be unpacked before the run stopped.
+            if safety.abort_requested():
+                return
+            name, base = os.path.basename(path), os.path.basename(relative)
+            dest = os.path.join(self.path, relative)
             if archives.extract_archive_as_folder(path, dest) != 0:
                 shortfall("  could not unpack, skipping: " + name)
                 workerpool.item_failed(name)
                 continue
-            claimed_by[base] = name
             self.unpacked += 1
             progress("  unpacked: %s -> %s" % (name, base))
             # Said here rather than left to look like an encoder that skipped
@@ -329,21 +338,6 @@ def _run_phase(command: str, argv, script_dir: str = "") -> None:
         # the phase refusing the work.
         _stop_if_interrupted()
         raise SystemExit(1)
-
-
-def _copy_cue_files(source: str, destination: str) -> None:
-    """The cue sheets, into the transcoded tree beside the audio they describe.
-
-    Only the .cue files and the directories on the way to them.
-    """
-    for parent, _dirs, names in os.walk(source):
-        for name in names:
-            if enums.lower_extension_of(name) != "cue":
-                continue
-            relative = os.path.relpath(os.path.join(parent, name), source)
-            target = os.path.join(destination, relative)
-            os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
-            shutil.copyfile(os.path.join(parent, name), target)
 
 
 def main(argv: list, program: str = "convert-and-concat",
@@ -428,27 +422,26 @@ def main(argv: list, program: str = "convert-and-concat",
         if _missing_tools(program, only_concat, codec, archive_tools):
             return 1
 
-        # PHASE 1
+        phases = 3 if only_concat else 2
         if not input_clean:
-            progress("PHASE 1/4: skipped")
+            progress("PHASE 1/%d: skipped" % phases)
         else:
-            progress("PHASE 1/4: cleaning input folder")
+            progress("PHASE 1/%d: cleaning input folder" % phases)
             _run_phase("clean-folder-structure", [in_path], script_dir)
         _stop_if_interrupted()
 
-        # PHASE 2
-        stage = _unpack_phase(in_path, archive_types, archive_depth)
-        _stop_if_interrupted()
-
-        # PHASE 3
-        _transcode_phase(in_path, temp_path, stage, only_concat, downmix, bitrate,
-                         codec, sub_folders, script_dir)
-        _stop_if_interrupted()
-
-        # PHASE 4
-        failed = _concat_phase(in_path, out_path, temp_path, stage,
-                               only_concat, sub_folders, script_dir,
-                               keep_names)
+        if only_concat:
+            stage = _unpack_phase(in_path, archive_types, archive_depth)
+            _stop_if_interrupted()
+            failed = _concat_phase(in_path, out_path, stage, sub_folders,
+                                   script_dir, keep_names) > 0
+        else:
+            progress("PHASE 2/2: converting to %s, and joining each book as "
+                     "soon as its files are done" % codec)
+            failed = not _convert_and_join(
+                in_path, out_path, temp_path, archive_types, archive_depth,
+                _transcode_options(downmix, bitrate, codec, sub_folders),
+                keep_names, script_dir)
 
         if not only_concat or stage:
             progress("Cleaning up RAM temp folder")
@@ -588,48 +581,54 @@ def _archives_size_bytes(in_path: str, depth: int) -> int:
     return total
 
 
-def _unpack_phase(in_path: str, archive_types, depth: int):
-    if not archive_types:
-        progress("PHASE 2/4: no archives to unpack")
-        return None
-    progress("PHASE 2/4: unpacking archives (%s)" % " ".join(archive_types))
+def _stage_for_archives(in_path: str, depth: int) -> str:
+    """The scratch the archives are unpacked in, or "" where there is none."""
     archive_bytes = _archives_size_bytes(in_path, depth)
     needed = int(archive_bytes * 1.1) if archive_bytes else 0
     path, on_disk, status = ramscratch.ram_scratch_dir_for(
         str(needed) if needed else "", "convertAndConcat.archives")
     if status != 0 or not path:
-        shortfall("PHASE 2/4: no scratch for the archives, unpacking nothing")
-        return None
+        return ""
     ramscratch.add_exit_cleanup([path])
     if on_disk:
         progress("Archives too large for RAM scratch, unpacking on disk: "
                  + path)
-    else:
-        progress("Unpacked to: " + path)
-    stage = Staging(path)
+    return path
+
+
+def _archive_folders(in_path: str, depth: int) -> list:
+    """The folders the archives that count lie in, with each one's name in the
+    tree. Under -s they lie beside the books INSIDE each subfolder, whose name
+    this run's per-subfolder output is named for."""
     if depth == 1:
-        stage.unpack_in(in_path)
-    else:
-        # -s: the archives that count lie beside the books INSIDE each
-        # subfolder, so each is walked on its own and keeps its name in the
-        # staging tree - that name is what this run's per-subfolder output is
-        # named for.
-        for group in _at_depth(in_path, 1, want_dirs=True):
-            stage.unpack_in(group, os.path.basename(group))
-    progress("PHASE 2/4: unpacked %d archive(s)" % stage.unpacked)
+        return [(in_path, "")]
+    return [(group, os.path.basename(group))
+            for group in _at_depth(in_path, 1, want_dirs=True)]
+
+
+def _unpack_phase(in_path: str, archive_types, depth: int):
+    if not archive_types:
+        progress("PHASE 2/3: no archives to unpack")
+        return None
+    progress("PHASE 2/3: unpacking archives (%s)" % " ".join(archive_types))
+    path = _stage_for_archives(in_path, depth)
+    if not path:
+        shortfall("PHASE 2/3: no scratch for the archives, unpacking nothing")
+        return None
+    stage = Staging(path)
+    for folder, name in _archive_folders(in_path, depth):
+        stage.unpack_in(folder, name)
+    progress("PHASE 2/3: unpacked %d archive(s)" % stage.unpacked)
     if stage.unpacked == 0:
         # Every archive was shadowed, doubled or broken: hand the empty staging
-        # tree back now, so the phases below carry on as they would without it.
+        # tree back now, so the phase below carries on as it would without it.
         ramscratch.release_exit_cleanup([stage.path])
         return None
     return stage
 
 
-def _transcode_phase(in_path, temp_path, stage, only_concat, downmix, bitrate,
-                     codec, sub_folders, script_dir) -> None:
-    if only_concat:
-        progress("PHASE 3/4: skipped")
-        return
+def _transcode_options(downmix: str, bitrate: str, codec: str,
+                       sub_folders: bool) -> list:
     options = ["-c", "-d", downmix]
     if bitrate:
         options += ["-b", bitrate]
@@ -637,74 +636,115 @@ def _transcode_phase(in_path, temp_path, stage, only_concat, downmix, bitrate,
     # SAYS which codec it is using must not leave the choice to be settled
     # somewhere else.
     options += ["-e", codec]
-    # Each book judged whole, at the depth this run's books lie at - the same in
-    # the staging tree, which mirrors the input's. Judged file by file, a book
-    # would come out part converted and part copied as it was, two formats the
-    # concatenation then cannot join. Nor can it join files that differ from
-    # the start, so those are made alike.
+    # Each book judged whole, at the depth this run's books lie at. Judged file
+    # by file, a book would come out part converted and part copied as it was,
+    # two formats the concatenation then cannot join. Nor can it join files that
+    # differ from the start, so those are made alike.
     options += ["-g", "2" if sub_folders else "1", "-u"]
-    # The staging tree keeps the input's names: the cue sheets are copied into
+    # The converted tree keeps the input's names: the cue sheets are copied into
     # it and the cover search reads the source beside it by the same relative
     # path, and the concatenation names the books and their chapters from it.
-    # The finished books are what concat-audio names for a phone.
+    # Only the finished books are named for a phone.
     options += ["-k"]
+    return options
 
-    # One transcoded tree, fed from up to two input trees: the input as given,
-    # and the unpacked archives. Each is handed over only when it holds
-    # something to transcode, because the transcoder refuses an input with no
-    # audio in it at all - and a phase that refuses ends this whole run rather
-    # than skipping one tree. Both being empty is that same refusal, made here.
-    inputs = []
-    if holds_ingestible_audio(in_path):
-        inputs.append(in_path)
-    if stage and holds_ingestible_audio(stage.path):
-        inputs.append(stage.path)
-    if not inputs:
+
+def _shelves(in_path: str, out_path: str, claimed: list, sub_folders: bool,
+             keep_names: bool) -> list:
+    """Where the books go: (a folder of the converted tree, the folder its
+    books are written to), one pair, or under -s one for each subfolder."""
+    if not sub_folders:
+        return [("", out_path)]
+    arriving = {os.path.dirname(relative) for relative, _path in claimed}
+    found = []
+    for sub_dir in _at_depth(in_path, 1, want_dirs=True):
+        name = os.path.basename(sub_dir)
+        if not holds_concat_unit(sub_dir) and name not in arriving:
+            progress('Passing over "%s": it holds no folder of audio' % name)
+            continue
+        found.append((name, _shelf_target(out_path, name, keep_names)))
+    return found
+
+
+def _shelf_target(out_path: str, name: str, keep_names: bool) -> str:
+    """A subfolder's place in the output, sanitised to match the files placed
+    inside it. The input keeps its real, raw name."""
+    safe = safety.clean_input_path(name)
+    return os.path.join(out_path,
+                        safe if keep_names else mobilenames.mobile_name(safe))
+
+
+def _convert_and_join(in_path: str, out_path: str, temp_path: str,
+                      archive_types, depth: int, options: list,
+                      keep_names: bool, script_dir: str) -> bool:
+    """Everything converted and joined by one run of the transcoder, whose
+    queue unpacks the archives and joins each book too, as soon as each can be.
+    Whether every book was made."""
+    claimed: list = []
+    stage = ""
+    if archive_types:
+        stage = _stage_for_archives(in_path, depth)
+        if stage:
+            for folder, name in _archive_folders(in_path, depth):
+                claimed += Staging(stage).claims(folder, name)
+        else:
+            shortfall("No scratch for the archives, unpacking nothing")
+    if not claimed and not holds_ingestible_audio(in_path):
         raise SystemExit(safety.fail_no_relevant_input(
             in_path,
             "audio files (%s) or video files to take the audio from (%s), in "
             "its subfolders or in an archive standing in for one"
             % (enums.extension_list(list(enums.AUDIO_EXTENSIONS)),
                enums.extension_list(list(enums.VIDEO_EXTENSIONS)))))
+    shelves = _shelves(in_path, out_path, claimed, depth == 2, keep_names)
+    if not shelves:
+        _refuse_without_groups(in_path)
 
-    for source in inputs:
-        progress("PHASE 3/4: transcoding to %s: %s" % (codec, source))
-        _run_phase("convert-audio", options + [source, temp_path],
-                   script_dir)
-    progress("PHASE 3/4: transcoding complete")
+    # Where each folder of the converted tree came from, for the cover search
+    # and the content classifier to read the folders the source lies in -
+    # "Music", "Klassik" - rather than the scratch's.
+    runcontext.settle(onlinecover.SOURCE_TREE_VARIABLE,
+                      "%s\t%s" % (temp_path, in_path))
+    convert_audio_books.copy_cue_files(in_path, temp_path)
+    os.makedirs(out_path, exist_ok=True)
+    plan_dir, status = ramscratch.ram_scratch_dir("convertAndConcat.plan")
+    if status != 0 or not plan_dir:
+        raise SystemExit(safety.no_scratch())
+    ramscratch.add_exit_cleanup([plan_dir])
+    plan = os.path.join(plan_dir, "books.json")
+    convert_audio_books.write_plan(plan, shelves, claimed, stage, keep_names)
+    runcontext.settle(convert_audio_books.PLAN_VARIABLE, plan)
+    try:
+        done = commands.run_command("convert-audio",
+                                    [*options, in_path, temp_path],
+                                    script_dir=script_dir).returncode == 0
+    finally:
+        runcontext.forget(convert_audio_books.PLAN_VARIABLE)
+    _stop_if_interrupted()
+    return done
 
-    # The cue sheets, so the concatenation can use them. A book that arrived as
-    # an archive brought its own along inside it, so that one is in the staging
-    # tree rather than in the input.
-    progress("Copying cue files for concatenation")
-    _copy_cue_files(in_path, temp_path)
-    if stage:
-        _copy_cue_files(stage.path, temp_path)
+
+def _refuse_without_groups(in_path: str) -> None:
+    raise SystemExit(safety.fail_no_relevant_input(
+        in_path,
+        "subfolders whose own subfolders each hold the audio files "
+        "(%s) of one output file, as folders or as archives standing "
+        "in for them" % enums.extension_list(list(enums.AUDIO_EXTENSIONS))))
 
 
-def _concat_phase(in_path, out_path, temp_path, stage, only_concat,
-                  sub_folders, script_dir, keep_names=False) -> int:
-    """Every book concatenated; returns how many of the concat-audio runs
-    failed one or more of theirs."""
-    os.chdir(temp_path)
-    # The intermediate tree holds the transcoded audio alone; where each of
-    # its folders came from is handed down, for the cover search and the
-    # content classifier to read the folders the source lies in - "Music",
-    # "Klassik" - rather than the scratch's.
-    if not only_concat and os.path.isdir(in_path):
-        runcontext.settle(onlinecover.SOURCE_TREE_VARIABLE,
-                          "%s\t%s" % (temp_path, in_path))
+def _concat_phase(in_path, out_path, stage, sub_folders, script_dir,
+                  keep_names=False) -> int:
+    """Every book concatenated as it lies, for -c; returns how many of the
+    concat-audio runs failed one or more of theirs."""
+    os.chdir(in_path)
     # -p, because the given output can name a path several levels into an empty
     # target disk.
     os.makedirs(out_path, exist_ok=True)
-    progress("PHASE 4/4: concatenating audio")
+    progress("PHASE 3/3: concatenating audio")
 
-    # The trees the finished books are read from. One in the normal case:
-    # whatever came out of an archive was transcoded into the intermediate tree
-    # alongside the folders from disk. Two under -c, which builds no such tree -
-    # there the input is read as it lies.
-    roots = [temp_path]
-    if only_concat and stage:
+    # The input, and what came out of its archives.
+    roots = [in_path]
+    if stage:
         roots.append(stage.path)
 
     if sub_folders:
@@ -718,25 +758,14 @@ def _concat_phase(in_path, out_path, temp_path, stage, only_concat,
                     progress('Passing over "%s": it holds no folder of audio'
                              % os.path.basename(sub_dir))
         if not sub_dirs:
-            raise SystemExit(safety.fail_no_relevant_input(
-                in_path,
-                "subfolders whose own subfolders each hold the audio files "
-                "(%s) of one output file, as folders or as archives standing "
-                "in for them"
-                % enums.extension_list(list(enums.AUDIO_EXTENSIONS))))
+            _refuse_without_groups(in_path)
         progress("Found %d subfolder(s) to concatenate" % len(sub_dirs))
         failed = []
         for index, sub_dir in enumerate(sub_dirs, start=1):
             name = os.path.basename(sub_dir)
-            # Sanitised, so the folder's name matches the files placed inside
-            # it; the same path is handed over, so the created folder and the
-            # output target match. The input keeps its real, raw name.
-            safe = safety.clean_input_path(name)
-            if not keep_names:
-                safe = mobilenames.mobile_name(safe)
+            target = _shelf_target(out_path, name, keep_names)
             progress("Concatenating subfolder %d/%d: %s -> %s"
-                     % (index, len(sub_dirs), name, safe))
-            target = os.path.join(out_path, safe)
+                     % (index, len(sub_dirs), name, os.path.basename(target)))
             os.makedirs(target, exist_ok=True)
             if not _concat_one(sub_dir, target, script_dir, keep_names):
                 failed.append(name)
@@ -779,7 +808,7 @@ def _failed_concatenations(failed: list, total: int) -> int:
     """Said once at the end, since each one's own report may by now be far up
     the scrollback; returns how many there were."""
     if failed:
-        shortfall("PHASE 4/4: %d of %d subfolder(s) did not concatenate in "
+        shortfall("PHASE 3/3: %d of %d subfolder(s) did not concatenate in "
                   "full: %s" % (len(failed), total, ", ".join(failed)))
     return len(failed)
 

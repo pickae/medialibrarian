@@ -23,7 +23,8 @@ With no options, a run:
 - unpacks archives into RAM ([below](#archives))
 - does not clean the input folders (`-i`), but the conversion does **lower-case the input's file extensions**
 - converts everything again on a rerun, but skips a book already in the output
-- with `-s`, carries on to the next subfolder when one has a book that fails, and names the failed subfolders at the end (the run then exits non-zero)
+- joins each book as soon as its last file is converted, and unpacks archives while others are converted, so no book waits for another
+- carries on when a book fails, and names it with the reason at the end (the run then exits non-zero); a book is never joined from only some of its files
 
 Only the finished books are ever written to disk — which is why the output
 folder is given rather than derived: it usually lives on a different disk than
@@ -70,7 +71,8 @@ only the extractors the input actually needs are required.
 | the redundant folder most archives carry (`Some Book.zip` holding `Some Book/…`) | dropped, so the tracks end up where they would have been unpacked by hand |
 | a member asks to write **outside its own folder** — spelled `/etc/…` or `../…`, or a link pointing out of the tree | the archive is skipped whole rather than unpacked and tidied up afterwards |
 
-An archive is read before it is unpacked, so that last check comes first.
+An archive is read before it is unpacked, so that last check comes first. One that
+cannot be unpacked costs only its own book, which is named at the end.
 
 ---
 

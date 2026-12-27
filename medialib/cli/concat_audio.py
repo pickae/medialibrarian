@@ -633,6 +633,9 @@ class Run:
     # it does not carry is still an AttributeError at the read.
     # -u: files that differ in layout or rate are evened out.
     uniform: bool
+    # What the closing list puts in front of a book's name: the folder it is
+    # in, where a run makes several folders of books.
+    shelf: str
     ram_dir: str
     script_dir: str
     ffmpeg: str
@@ -693,7 +696,8 @@ class Run:
             with open(self.failure_file, "a", encoding="utf-8",
                       errors="surrogateescape") as handle:
                 handle.write("%s\n" % " - ".join(filter(
-                    None, (name, " ".join(listed.split())))))
+                    None, (os.path.join(self.shelf, name),
+                           " ".join(listed.split())))))
         except OSError:
             pass
 
@@ -1213,7 +1217,6 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
 
     total = len(input_paths)
     run_console = console.Console(ram_dir).activate()
-    run_console.set("concat.progress", 0)
 
     # The working directory rather than the name given: the run is inside the
     # input by now, and a relative name would be read from the wrong place.
@@ -1224,22 +1227,8 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
     log("Concatenating %d subfolder(s)%s"
         % (total, ", up to %d at a time" % width if width > 1 else ""))
 
-    state = Run(
-        ram_dir=ram_dir,
-        uniform=uniform,
-        script_dir=script_dir,
-        ffmpeg="ffmpeg",
-        have_mkvtoolnix=have_mkvtoolnix,
-        thumbnail_resolution=imagesizes.geometry(THUMBNAIL_RESOLUTION_TIER),
-        console=run_console,
-        failure_file=failure_file,
-        reservation_file=os.path.join(ram_dir, "ramReserved"),
-        publish_lock=os.path.join(ram_dir, "publish.lock"),
-        total=total,
-        present_before=_present_before(output_paths),
-        model_meter=os.path.join(ram_dir, "coverModel.meter"),
-        contents_meter=os.path.join(ram_dir, "contentsModel.meter"),
-    )
+    state = run_state(ram_dir, script_dir, have_mkvtoolnix, run_console,
+                      failure_file, output_paths, uniform)
 
     if total:
         # The model servers held here rather than in the workers: one a
@@ -1293,6 +1282,31 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
     # handled itself, so the pool never saw it - but the run still asked for a
     # file it did not get, and must not end on the status of one that did.
     return workerpool.exit_status(1 if failed else 0)
+
+
+def run_state(ram_dir: str, script_dir: str, have_mkvtoolnix: bool,
+              run_console: console.Console, failure_file: str,
+              output_paths: list, uniform: bool = False) -> Run:
+    """What the workers joining the books of ``output_paths`` need, with its
+    files under ``ram_dir`` and its counter on ``run_console``."""
+    run_console.set("concat.progress", 0)
+    return Run(
+        ram_dir=ram_dir,
+        shelf="",
+        uniform=uniform,
+        script_dir=script_dir,
+        ffmpeg="ffmpeg",
+        have_mkvtoolnix=have_mkvtoolnix,
+        thumbnail_resolution=imagesizes.geometry(THUMBNAIL_RESOLUTION_TIER),
+        console=run_console,
+        failure_file=failure_file,
+        reservation_file=os.path.join(ram_dir, "ramReserved"),
+        publish_lock=os.path.join(ram_dir, "publish.lock"),
+        total=len(output_paths),
+        present_before=_present_before(output_paths),
+        model_meter=os.path.join(ram_dir, "bookModel.meter"),
+        contents_meter=os.path.join(ram_dir, "contentsModel.meter"),
+    )
 
 
 def report_model(meter_file: str, what: str) -> None:

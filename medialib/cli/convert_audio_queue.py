@@ -46,25 +46,37 @@ class Followers:
         # The jobs handed to the queue that it has not reported done.
         self._out = 0
         self._missing: dict[str, int] = {}
-        self.rejoined = 0
 
-    def handed_out(self) -> None:
+        self._all_listed = False
+
+    def handed_out(self, job) -> None:
         with self._room:
             self._out += 1
+
+    def listed(self) -> None:
+        """The jobs that follow no others have all been handed out."""
+        self._all_listed = True
+
+    def expand(self, job) -> Iterator:
+        """What a job that has become ready puts in the queue: itself."""
+        yield job, FIRST
 
     def done(self, item) -> None:
         """A job has ended, however it ended: a file with a chunk missing is
         still put together, which is what finds that it is too short."""
         with self._room:
             self._out -= 1
-            if isinstance(item, str) and self._separator in item:
-                track, _index, total = item.split(self._separator)[:3]
-                left = self._missing.get(track, int(total)) - 1
-                self._missing[track] = left
-                if not left:
-                    self._ready.append(Rejoin(track, int(total)))
-                    self.rejoined += 1
+            self._ended(item)
             self._room.notify_all()
+
+    def _ended(self, item) -> None:
+        """What becomes ready by it. Called with the room held."""
+        if isinstance(item, str) and self._separator in item:
+            track, _index, total = item.split(self._separator)[:3]
+            left = self._missing.get(track, int(total)) - 1
+            self._missing[track] = left
+            if not left:
+                self._ready.append(Rejoin(track, int(total)))
 
     def take(self, wait: bool = False):
         """The next job that can start, or None: at once without ``wait``,
@@ -79,14 +91,18 @@ class Followers:
 def with_followers(jobs: Iterable, followers: Followers) -> Iterator:
     """``jobs``, a producer of (job, size), and in between them what has become
     ready, first: after the last of ``jobs`` until nothing can follow."""
+    def ready(wait: bool = False) -> Iterator:
+        while (found := followers.take(wait)) is not None:
+            if safety.abort_requested():
+                return
+            for entry in followers.expand(found):
+                followers.handed_out(entry[0])
+                yield entry
+
+    yield from ready()
     for job, size in jobs:
-        while (ready := followers.take()) is not None:
-            followers.handed_out()
-            yield ready, FIRST
-        followers.handed_out()
+        yield from ready()
+        followers.handed_out(job)
         yield job, size
-    while (ready := followers.take(wait=True)) is not None:
-        if safety.abort_requested():
-            return
-        followers.handed_out()
-        yield ready, FIRST
+    followers.listed()
+    yield from ready(wait=True)

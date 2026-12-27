@@ -61,8 +61,9 @@ class TestConvertAudio:
     def test_a_cover_search_that_breaks_leaves_the_track(self, monkeypatch, tmp_path):
         monkeypatch.setattr(convert_audio.onlinecover, "enabled", lambda: True)
         monkeypatch.setattr(convert_audio.onlinecover, "track_cover", _boom)
-        run = types.SimpleNamespace(input_dir=str(tmp_path), mono=True,
-                                    surround=False, model_meter="")
+        run = types.SimpleNamespace(
+            input_dir=str(tmp_path), mono=True, surround=False, model_meter="",
+            source_of=lambda track: str(tmp_path / track))
         convert_audio.Run._online_cover(run, "a.flac", str(tmp_path / "a.flac"),
                                         str(tmp_path), seconds=60.0, mono=True,
                                         channels=1)

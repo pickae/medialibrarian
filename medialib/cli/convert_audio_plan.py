@@ -52,7 +52,7 @@ class Planner:
         expensive boundary search is deferred to :meth:`plan_all`."""
         state = self.state
         base = segments.plan_file_for(state.plan_root, track)
-        source = os.path.join(state.input_dir, track)
+        source = state.source_of(track)
 
         if track not in state.chunked and not state.chunk_over_ceiling:
             _write_jobs(base, [track])
@@ -200,7 +200,7 @@ class Planner:
                 # Seek-cheap, or a copy that failed: the probes seek into the
                 # source itself, which is only slower, never wrong. Only a
                 # copy this pass made counts, not one an aborted run left.
-                seek_source = os.path.join(state.input_dir, track)
+                seek_source = state.source_of(track)
             # One probe window per interior cut, centred on the ideal boundary and
             # widened by the same half-segment nudge window, plus a 2s guard so a
             # silence sitting on a window edge is still seen whole.
@@ -226,7 +226,7 @@ class Planner:
         state = self.state
         if state.codec != "xheaac":
             return 0, 0, 0
-        source = os.path.join(state.input_dir, track)
+        source = state.source_of(track)
         rate = state.encoded_rate(source)
         channels = state.encoded_channels(source)
         preset = xheaac.exhale_preset(
@@ -252,7 +252,7 @@ class Planner:
         in place when it succeeded and removed when it did not, and
         :meth:`window_jobs` looks for it.
         """
-        source = os.path.join(self.state.input_dir, track)
+        source = self.state.source_of(track)
         copy = segments.plan_file_for(self.state.plan_root, track) + ".seek.mka"
         done = toolcapture.run(
             ["ffmpeg", "-nostdin", "-hide_banner",

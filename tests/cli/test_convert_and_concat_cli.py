@@ -95,8 +95,9 @@ def _assert_no_leak(wrapper):
 
 def _counted(log: str, book: str) -> int:
     """How many of the transcode's counted per-file lines name a track of
-    <book>, whatever each says it does with the file."""
-    return len(re.findall(r"^\[\d+/\d+\] [^:\n]*: %s/" % re.escape(book), log,
+    <book>, whatever each says it does with the file. The total is left out
+    while an archive is still to be unpacked."""
+    return len(re.findall(r"^\[\d+(?:/\d+)?\] [^:\n]*: %s/" % re.escape(book), log,
                           re.MULTILINE))
 
 class TestAnArchiveIsOneOfTheInputsOwnSubfolders:
@@ -200,7 +201,7 @@ class TestTheNameAnArchiveIsUnpackedUnder:
         _, _, outputs, log = run
         assert (outputs / "Our Mutual Friend.mp3").is_file()
         assert not (outputs / "dl-4471.mp3").exists()
-        assert "unpacked: dl-4471.zip -> Our Mutual Friend" in log, log
+        assert "Unpacked: dl-4471.zip -> Our Mutual Friend" in log, log
 
     def test_a_root_that_is_not_one_folder_keeps_the_archives_own_name(self,
                                                                        run):
@@ -319,8 +320,7 @@ class TestAGroupWithAFailedBook:
 
     def test_the_failed_group_is_named_at_the_end(self, run):
         _, _, log = run
-        assert "1 of 2 subfolder(s) did not concatenate in full: Alpha" \
-            in log, log
+        assert "1 subfolder(s) produced no file:\n  Alpha/Broken" in log, log
 
     def test_the_unpacking_scratch_is_handed_back(self, run):
         wrapper, _, _ = run
@@ -486,6 +486,6 @@ class TestAQuietRun:
 
     def test_no_progress_is_printed(self, run):
         _, log = run
-        for progress in ("PHASE ", "Input:", "unpacked:", "Done.", "Stats"):
+        for progress in ("PHASE ", "Input:", "Unpacked:", "Done.", "Stats"):
             assert progress not in log, log
         assert _counted(log, "Alpha") == 0, log
