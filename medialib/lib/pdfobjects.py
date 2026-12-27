@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import shutil
@@ -313,9 +314,38 @@ class Document:
         self.pages[number - 1] = page
         self.update(page.ref, {"/Rotate": page.turned})
 
+    def straighten(self, number: int, degrees: float,
+                   ground: Sequence[float] = ()) -> None:
+        """Turn what the page ``number``, from 1, shows by any angle,
+        ``degrees`` clockwise about the middle of its visible part. The page
+        itself stays as it is, so what comes to lie outside it is not seen, and
+        the corners that come free show ``ground``: red, green and blue or one
+        grey, from 0 to 1, or without it white."""
+        page = self.pages[number - 1]
+        left, bottom, right, top = page.crop
+        x, y = (left + right) / 2, (bottom + top) / 2
+        cos, sin = (turn(math.radians(degrees)) for turn in (math.cos, math.sin))
+        behind = b""
+        if ground:
+            behind = b"q %s %s %.4f %.4f %.4f %.4f re f Q\n" % (
+                b" ".join(b"%.3f" % shade for shade in ground),
+                b"rg" if len(ground) == 3 else b"g",
+                left, bottom, right - left, top - bottom)
+        self.enclose(page, behind + b"q %.7f %.7f %.7f %.7f %.4f %.4f cm\n" % (
+            cos, -sin, sin, cos, x - x * cos - y * sin, y + x * sin - y * cos),
+            b"\nQ\n")
+
+    def enclose(self, page: Page, before: bytes, after: bytes) -> None:
+        """Put operators before and after those that draw ``page``."""
+        held = self.page_values(page).get("/Contents")
+        shown = self.resolved(held)
+        inside = shown if isinstance(shown, list) else [held] if held else []
+        self.update(page.ref, {"/Contents": [
+            self.add_stream(before), *inside, self.add_stream(after)]})
+
     def page_values(self, page: Page) -> dict:
         """The page's dictionary, with what it inherits."""
-        return dict(self._pages[page.ref])
+        return {**self._pages[page.ref], **(self.resolved(page.ref) or {})}
 
     def _walk(self) -> Iterator[Page]:
         self._pages: dict[str, dict] = {}

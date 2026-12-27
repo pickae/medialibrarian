@@ -1,0 +1,353 @@
+"""Scanned pages put straight before they are read - medialib.lib.scanprep."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from medialib.lib import (
+    imagemagick,
+    pdfobjects,
+    pdfocr,
+    resolutionlimit,
+    runcontext,
+    scanprep,
+    tooldeps,
+)
+from tests import pdfs
+
+
+def _parts(*degrees: float, ink: tuple[float, ...] = ()) -> list[scanprep.Part]:
+    return [scanprep.Part(*one) for one in
+            zip(degrees, ink or [0.1] * len(degrees), strict=True)]
+
+
+@pytest.mark.pure
+class TestLean:
+    """The angles of a page's middle and of its six parts."""
+
+    @pytest.mark.parametrize("measured", [
+        _parts(1.2, 1.2, 1.3, 0.4, 1.1, 1.2, 1.1),
+        _parts(-2.7, -2.6, -2.1, -2.7, -2.2, -2.8, -2.5),
+        # Curved paper: every part leans, some less.
+        _parts(-2.8, -3.0, -1.1, -3.6, -0.7, -3.5, -1.6),
+        # A letter of a few lines: the empty parts say nothing.
+        _parts(0.5, 0.4, 0.5, 0.0, 7.0, -6.2, 7.0,
+               ink=(0.02, 0.05, 0.05, 0.0, 0.0, 0.0, 0.0))])
+    def test_a_page_whose_lines_all_lean_is_turned(self, measured):
+        assert scanprep.lean(measured) == measured[0].degrees
+
+    @pytest.mark.parametrize("measured", [
+        [],
+        _parts(*[0.2] * 7),
+        _parts(*[10.5] * 7),
+        _parts(7.0, *[0.0] * 6, ink=(0.0,) * 7)],
+        ids=["not measured", "straight", "on purpose", "empty"])
+    def test_without_anything_crooked_it_stays(self, measured):
+        assert scanprep.lean(measured) is None
+
+    @pytest.mark.parametrize("measured", [
+        _parts(1.6, 0.1, 0.0, 0.1, 1.8, 0.4, 0.1),
+        _parts(0.8, -0.1, 0.9, 0.0, 0.9, 0.0, 0.7),
+        _parts(0.4, 1.5, -1.6, 1.4, -1.5, 1.5, -1.6)],
+        ids=["a crooked stamp", "one of two facing pages",
+             "facing pages that lean apart"])
+    def test_where_the_parts_would_not_be_straighter_it_stays(self, measured):
+        assert scanprep.lean(measured) is None
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("said,steps", [
+    ("", ("straighten",)), ("none", ()), ("Straighten", ("straighten",)),
+    ("other, straighten", ("straighten",))])
+def test_the_setting_names_the_steps(monkeypatch, said, steps):
+    monkeypatch.setenv("documentScanPrep", said)
+    assert scanprep.steps_wanted() == steps
+
+
+class _Paper:
+    """A PDF whose pages lean as told; ``turns`` is what was last written."""
+
+    def __init__(self, leaning: dict[int, float], notes: tuple[int, ...] = ()):
+        self.leaning, self.notes = leaning, notes
+        self.turns: dict[int, float] = {}
+        self.written = 0
+        # A page that measures no better however it is turned.
+        self.stubborn: set[int] = set()
+
+    def document(self, _path):
+        paper = self
+
+        class Document:
+            pages = sorted(paper.leaning)
+
+            def __init__(self):
+                self.turns: dict[int, float] = {}
+
+            def page_values(self, page):
+                return {"/Annots": ["7 0 R"] if page in paper.notes else []}
+
+            def resolved(self, value):
+                return value
+
+            def straighten(self, number, degrees, ground):
+                assert ground == (0.5,)
+                self.turns[number] = degrees
+
+            def write(self, dest):
+                paper.turns = self.turns
+                paper.written += 1
+                with open(dest, "wb") as handle:
+                    handle.write(b"%PDF straight")
+        return Document()
+
+    def measured(self, path, _facing):
+        number = int(re.findall(r"\d+", os.path.basename(path))[0])
+        left = self.leaning[number]
+        if number not in self.stubborn:
+            left -= self.turns.get(number, 0)
+        # ImageMagick sees no further.
+        return _parts(*[max(-7.0, min(7.0, left))] * 7)
+
+
+@pytest.mark.fs
+class TestPrepare:
+    @pytest.fixture(autouse=True)
+    def tools(self, tmp_path, monkeypatch):
+        self.src = tmp_path / "in.pdf"
+        self.src.write_bytes(b"%PDF scan")
+        self.scratch = tmp_path / "scratch"
+        self.scratch.mkdir()
+        self.facing: dict[int, int | None] = {}
+
+        def draw(_src, number, stem, turned):
+            assert turned == 0
+            with open(stem + ".pgm", "wb"):
+                return stem + ".pgm", 0
+        monkeypatch.setattr(pdfocr, "draw_upright", draw)
+        monkeypatch.setattr(pdfocr, "facing", lambda path: self.facing.get(
+            int(re.findall(r"\d+", os.path.basename(path))[0]), 0))
+        monkeypatch.setattr(tooldeps, "tool_present", lambda _tool: True)
+        monkeypatch.setattr(scanprep, "_edge", lambda *_args: (0.5,))
+        self.patch = monkeypatch
+
+    def _run(self, paper, steps=("straighten",)):
+        self.paper = paper
+        self.patch.setattr(pdfocr, "pages_to_read",
+                           lambda _path: sorted(paper.leaning))
+        self.patch.setattr(pdfobjects, "Document", paper.document)
+        self.patch.setattr(scanprep, "_measured", paper.measured)
+        self.logs: list[str] = []
+        made = scanprep.prepare(str(self.src), str(self.scratch), steps,
+                                log=self.logs.append)
+        assert self.src.read_bytes() == b"%PDF scan"
+        return made
+
+    def test_crooked_pages_are_turned_and_counted(self):
+        made = self._run(_Paper({1: 0.0, 2: 1.5, 3: -2.0}))
+        assert made.path == str(self.scratch / "prepared" / "in.pdf")
+        assert made.report.straightened == {2: 1.5, 3: -2.0} == self.paper.turns
+        assert str(made.report) == "2 page(s) straightened"
+        assert os.listdir(self.scratch / "prepared") == ["in.pdf"]
+
+    def test_where_none_is_crooked_the_source_is_given_back(self):
+        made = self._run(_Paper({1: 0.0, 2: 0.2}))
+        assert made.path == str(self.src) and str(made.report) == ""
+        assert self.paper.written == 0
+
+    def test_how_the_pages_face_is_told_on(self):
+        self.facing = {1: 90, 2: None}
+        made = self._run(_Paper({1: 1.0, 2: 3.0}))
+        assert made.report.turned == {1: 90, 2: 0}
+        # Without print to tell which way up it is, a page stays.
+        assert made.report.straightened == {1: 1.0}
+
+    def test_one_that_leans_far_is_turned_in_steps(self):
+        made = self._run(_Paper({1: 8.5}))
+        assert made.report.straightened == {1: 8.5} == self.paper.turns
+
+    def test_one_that_leans_too_far_is_not_turned_past_the_most(self):
+        made = self._run(_Paper({1: 10.5}))
+        assert made.report.straightened == {1: 7.0} == self.paper.turns
+
+    def test_a_turn_that_does_not_help_is_taken_back(self):
+        paper = _Paper({1: 2.0, 2: 3.0})
+        paper.stubborn = {2}
+        made = self._run(paper)
+        assert made.report.straightened == {1: 2.0} == paper.turns
+
+    def test_where_no_turn_helps_the_source_is_given_back(self):
+        paper = _Paper({1: 2.0})
+        paper.stubborn = {1}
+        made = self._run(paper)
+        assert made.path == str(self.src) and made.report.straightened == {}
+
+    def test_a_page_with_notes_on_it_is_left(self):
+        assert self._run(_Paper({1: 2.0, 2: 2.0}, notes=(1,))
+                         ).report.straightened == {2: 2.0}
+
+    def test_a_signed_pdf_is_left(self):
+        self.src.write_bytes(b"%PDF scan")
+        self.patch.setattr(pdfocr, "is_signed", lambda _path: True)
+        assert self._run(_Paper({1: 2.0})).path == str(self.src)
+
+    def test_so_is_everything_where_the_step_is_not_asked_for(self):
+        assert self._run(_Paper({1: 2.0}), steps=()).path == str(self.src)
+
+    def test_a_pdf_that_cannot_be_changed_goes_on_as_it_is(self):
+        paper = _Paper({1: 2.0})
+
+        def broken(_path):
+            raise pdfobjects.PdfError("no use")
+        paper.document = broken
+        assert self._run(paper).path == str(self.src)
+        assert "no use" in self.logs[0]
+
+    def test_an_interrupted_run_stops_looking(self):
+        self.patch.setattr(runcontext, "interrupted", lambda: True)
+        assert self._run(_Paper({1: 2.0})).path == str(self.src)
+
+
+_LINES = (b"The mud settles slowly where the water stands", b"still for long, "
+          b"and every tide that turns takes", b"some of it along the coast to "
+          b"other quiet bays")
+
+
+def _text(lines: int = 36) -> bytes:
+    return b"BT /F 12 Tf 90 700 Td " + b" 0 -17 Td ".join(
+        b"(" + _LINES[at % 3] + b") Tj" for at in range(lines)) + b" ET"
+
+
+def _scan(folder, name: str, content: bytes, lean: float = 0.0,
+          turned: int = 0, *more: str) -> str:
+    """A scan of a page with ``content``, leaning ``lean`` degrees clockwise."""
+    printed, page = str(folder / (name + "-printed.pdf")), str(folder / name)
+    pdfs.printed(printed, content)
+    subprocess.run(["pdftoppm", "-r", "150", "-gray", "-singlefile", printed,
+                    page], check=True)
+    size = subprocess.run(imagemagick.identify_argv(
+        ["-format", "%wx%h", page + ".pgm"]), capture_output=True, text=True,
+        check=True).stdout
+    subprocess.run(imagemagick.convert_argv(
+        [page + ".pgm", *more, "-background", "white", "-rotate", str(lean),
+         "-gravity", "center", "-extent", size, "-rotate", str(turned),
+         "-depth", "8", page + ".pgm"]), check=True)
+    picture = pdfocr.read_picture(page + ".pgm")
+    pdfs.scanned(page + ".pdf", picture.pixels, picture.width, picture.height,
+                 150)
+    return page + ".pdf"
+
+
+def _picture(path: str) -> bytes:
+    document = pdfobjects.Document(path)
+    ref, = (ref for ref, entries in document.streams()
+            if entries.get("/Subtype") == "/Image")
+    return document.stored(ref, raw=True) or b""
+
+
+@pytest.mark.media
+@pytest.mark.skipif(bool(pdfocr.missing_tools()) or not shutil.which("tesseract")
+                    or not tooldeps.tool_present(imagemagick.CONVERT_SPEC),
+                    reason="needs tesseract, qpdf, poppler and ImageMagick")
+class TestWithTheRealTools:
+    @pytest.fixture(autouse=True)
+    def scratch(self, tmp_path):
+        self.scratch = tmp_path / "scratch"
+        self.scratch.mkdir()
+
+    def _prepared(self, src):
+        return scanprep.prepare(src, str(self.scratch), scanprep.STEPS)
+
+    @pytest.mark.parametrize("leaning,facing", [
+        (0.5, 0), (-1, 0), (2, 0), (-3, 0), (5, 0), (-8, 0), (2, 90), (-2, 180),
+        (3, 270)])
+    def test_a_crooked_page_is_straight_after(self, tmp_path, leaning, facing):
+        src = _scan(tmp_path, "page", _text(), leaning, facing)
+        made = self._prepared(src)
+        assert made.report.straightened == {
+            1: pytest.approx(-leaning, abs=0.3)}
+        assert made.report.turned == {1: -facing % 360}
+        assert _picture(made.path) == _picture(src)
+
+    @pytest.mark.parametrize("content,more", [
+        (_text(), ()),
+        (_text(), ("-fill", "black", "-draw", "polygon 0,0 60,0 5,1650 0,1650")),
+        # A drawing and a nearly empty sheet: nothing to go by.
+        (b" ".join(b"100 %d m 500 %d l S" % (at, at + 30)
+                   for at in range(200, 700, 40)), ()),
+        (b"100 600 3 3 re f 420 300 2 2 re f", ())],
+        ids=["straight", "black edge", "drawing", "empty"])
+    def test_what_is_not_crooked_stays(self, tmp_path, content, more):
+        src = _scan(tmp_path, "page", content, 0, 0, *more)
+        assert self._prepared(src).path == src
+
+    @pytest.mark.parametrize("ink,paper,ground", [
+        ("black", "gray(110)", [0.431]), ("black", "white", [1.0]),
+        ("black", "rgb(200,180,140)", [0.784, 0.706, 0.549])])
+    def test_the_corners_that_come_free_are_as_the_edge(
+            self, tmp_path, ink, paper, ground):
+        """On dark paper, white ones keep tesseract from finding any text."""
+        _scan(tmp_path, "page", _text())
+        page = str(tmp_path / "coloured.ppm")
+        subprocess.run(imagemagick.convert_argv(
+            [str(tmp_path / "page.pgm"), "-colorspace", "sRGB", "-type",
+             "TrueColor", "+level-colors", "%s,%s" % (ink, paper),
+             "-virtual-pixel", "edge", "-distort", "SRT", "3", "-depth", "8",
+             page]), check=True)
+        with open(page, "rb") as handle:
+            width, height, pixels = re.match(
+                rb"P6\s+(\d+)\s+(\d+)\s+255\s(.*)", handle.read(), re.S).groups()
+        src = str(tmp_path / "coloured.pdf")
+        pdfs.scanned(src, pixels, int(width), int(height), 150,
+                     kind=b"/ColorSpace /DeviceRGB")
+        made = self._prepared(src)
+        assert made.report.straightened
+        document = pdfobjects.Document(made.path)
+        first = document.page_values(document.pages[0])["/Contents"][0]
+        told = (document.stored(first) or b"").split()
+        at = told.index(b"rg" if len(ground) == 3 else b"g")
+        assert list(map(float, told[1:at])) == pytest.approx(ground, abs=0.01)
+        dest = str(tmp_path / "out.pdf")
+        assert pdfocr.add_text_layer(
+            made.path, dest, turned=made.report.turned,
+            slanted=made.report.straightened, extras=(), pictures="keep",
+            environ={"pdfOcrEngines": "tesseract"}) == "tesseract"
+        said = subprocess.run(["pdftotext", dest, "-"], capture_output=True,
+                              text=True, check=True).stdout
+        assert said.count("settles slowly") == 12
+
+    def test_facing_pages_that_lean_apart_stay(self, tmp_path):
+        for name, leaning in (("left", 1.5), ("right", -2)):
+            _scan(tmp_path, name, _text(), leaning)
+        both = str(tmp_path / "both.pgm")
+        subprocess.run(imagemagick.convert_argv(
+            [str(tmp_path / "left.pgm"), str(tmp_path / "right.pgm"),
+             "+append", both]), check=True)
+        picture = pdfocr.read_picture(both)
+        src = str(tmp_path / "both.pdf")
+        pdfs.scanned(src, picture.pixels, picture.width, picture.height, 150)
+        assert self._prepared(src).path == src
+
+    def test_the_text_lies_on_the_straightened_print(self, tmp_path):
+        """And the picture under it is still scaled to the right resolution."""
+        made = self._prepared(_scan(tmp_path, "page", _text(), 4, 90))
+        dest = str(tmp_path / "out.pdf")
+        assert pdfocr.add_text_layer(
+            made.path, dest, turned=made.report.turned,
+            slanted=made.report.straightened, extras=(),
+            pictures="keep", limit=resolutionlimit.Limit(dpi=100),
+            environ={"pdfOcrEngines": "tesseract"}) == "tesseract"
+        words = re.findall(
+            r'<word xMin="([\d.]+)" yMin="([\d.]+)".*?>(\w+)</word>',
+            subprocess.run(["pdftotext", "-bbox", dest, "-"], check=True,
+                           capture_output=True, text=True).stdout)
+        tops = [float(top) for _left, top, word in words if word in
+                ("The", "slowly", "water", "stands")][:4]
+        assert len(tops) == 4 and max(tops) - min(tops) < 3
+        told = subprocess.run(["pdfimages", "-list", dest], check=True,
+                              capture_output=True, text=True).stdout
+        assert told.splitlines()[2].split()[12:14] == ["100", "100"]
