@@ -310,14 +310,25 @@ the starved check.
 ## HDR and Dolby Vision
 
 Which files really keep their HDR is decided per file, and whatever cannot be
-kept falls back to the HDR10 layer, so a file never loses its high dynamic range:
+kept falls back to HDR10, so a file never loses its high dynamic range:
 
 | Source | Kept | Needs | Where it cannot be kept |
 | --- | --- | --- | --- |
 | HDR10 | whenever present | — | — |
 | Dolby Vision | wherever the encoder can code an RPU: the software encoders can, NVENC cannot. The finished file is checked to still signal DV | ffmpeg 7.1 or newer | the reason is reported and the file comes out as plain HDR10 |
+| Dolby Vision with no HDR10 layer: profile 5, and any other whose base layer is compatible with nothing | as Dolby Vision where the encoder takes its RPU, which x265 does and SVT-AV1 and NVENC do not | ffmpeg 7.1 or newer | the picture is converted to HDR10, or the film is not converted (below) |
 | Dolby Vision, dual-layer profile 7 | normalised to single-layer profile 8.1 first, without re-encoding, so it keeps its Dolby Vision | `dovi_tool`, `mkvmerge` | plain HDR10 |
 | HDR10+ | on the HEVC profiles; a source carrying both Dolby Vision and HDR10+ keeps both, profile 7 included | `hdr10plus_tool`, `mkvmerge` | plain HDR10 (below) |
+
+**A film whose only picture is Dolby Vision** (profile 5, common from streaming
+services) is stored in Dolby's own colour format, and any player that does not
+apply its Dolby Vision metadata shows it green and purple. Where the encoder
+cannot keep that metadata, it is applied to the picture before the encode and
+the file comes out as ordinary HDR10, without mastering-display metadata. That
+needs an ffmpeg with `libplacebo` and a GPU with Vulkan, and takes its turn on an
+NVIDIA card like the other GPU work. Without them the film is skipped with a
+warning and nothing is written for it. A copy that keeps profile 5 still needs a
+Dolby Vision player, as its source does.
 
 **HDR10+** is carried through no encoder, so the source's dynamic metadata is
 read out before the encode and written back into the finished video after it —

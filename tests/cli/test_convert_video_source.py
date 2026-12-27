@@ -111,3 +111,70 @@ class TestHowTheFieldsOfASourceWereCounted:
 
         monkeypatch.setattr(subprocess, "run", missing)
         assert videosource.interlace_counts("film.mkv") is None
+
+
+class TestWhetherDolbyVisionIsTheOnlyPicture:
+    """A picture in Dolby's own colour format has wrong colours in any encode
+    that does not apply or carry its RPU."""
+
+    @pytest.fixture
+    def only(self, monkeypatch):
+        def run(profile=None, compatibility=0, codec="hevc",
+                transfer="unknown", signal=None):
+            stream = {"codec_name": codec, "color_transfer": transfer}
+            if profile is not None:
+                stream["side_data_list"] = [{
+                    "side_data_type": "DOVI configuration record",
+                    "dv_profile": profile,
+                    "dv_bl_signal_compatibility_id": compatibility}]
+            frame = {"side_data_list": [] if signal is None else [
+                {"side_data_type": "Dolby Vision Metadata",
+                 "signal_color_space": signal}]}
+            monkeypatch.setattr(
+                videosource, "_probe",
+                lambda argv: json.dumps({"frames": [frame]}
+                                        if "-show_frames" in argv
+                                        else {"streams": [stream]}))
+            return videosource.dolby_vision_only("film.mkv")
+        return run
+
+    @pytest.mark.parametrize("profile, compatibility, codec", [
+        (5, 0, "hevc"), (8, 0, "hevc"), (10, 0, "av1")])
+    def test_a_base_layer_compatible_with_nothing(self, only, profile,
+                                                  compatibility, codec):
+        assert only(profile, compatibility, codec)
+
+    @pytest.mark.parametrize("profile, compatibility", [
+        (8, 1), (8, 2), (8, 4), (10, 1), (7, 6)])
+    def test_a_base_layer_that_plays_by_itself(self, only, profile,
+                                               compatibility):
+        assert not only(profile, compatibility)
+
+    def test_profile_7_is_hdr10_whatever_its_record_says(self, only):
+        assert not only(7, 0)
+
+    def test_a_stream_that_lost_its_record_is_known_by_its_first_frame(
+            self, only):
+        assert only(signal=2)
+
+    def test_an_rpu_over_another_picture_is_not_one(self, only):
+        assert not only(signal=0)
+
+    def test_a_stream_that_states_its_colours_is_not_decoded(self, only):
+        assert not only(transfer="smpte2084", signal=2)
+
+    def test_an_ordinary_stream_is_not_one(self, only):
+        assert not only()
+
+    def test_an_unreadable_file_is_not_one(self, monkeypatch):
+        monkeypatch.setattr(videosource, "_probe", lambda argv: "")
+        assert not videosource.dolby_vision_only("film.mkv")
+
+    def test_it_is_encoded_as_pq_though_it_states_no_transfer(
+            self, monkeypatch):
+        monkeypatch.setattr(videosource, "video_color_space",
+                            lambda path: ("", "tv", ""))
+        monkeypatch.setattr(videosource, "dolby_vision_only",
+                            lambda path: path == "p5.mkv")
+        assert videosource.encoded_transfer("p5.mkv") == "smpte2084"
+        assert videosource.encoded_transfer("sdr.mkv") == ""

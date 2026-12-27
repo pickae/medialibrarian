@@ -15,6 +15,7 @@ import shutil
 
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_chapters as chapterwork
+from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
     editionchapters,
@@ -35,7 +36,7 @@ from medialib.lib.runlog import log
 
 
 # What one encode takes of the card, in MiB: an NVENC session at 4K, and the
-# upscaler's TensorRT streams on top.
+# upscaler's TensorRT streams or the Dolby Vision conversion on top.
 NVENC_MIB = 1024
 UPSCALE_MIB = 3072
 
@@ -46,6 +47,8 @@ def card_job(settings, args: str) -> tuple[str, int] | None:
     need, kind = 0, ""
     if settings.upscale_size:
         need, kind = UPSCALE_MIB, gpu.UPSCALE
+    elif settings.dolby_vision_to_hdr10:
+        need, kind = hdr.TO_HDR10_MIB, gpu.DOLBY_VISION
     if "nvenc" in rules.encoder_of(args):
         need, kind = need + NVENC_MIB, kind or gpu.NVENC
     return (kind, need) if kind else None

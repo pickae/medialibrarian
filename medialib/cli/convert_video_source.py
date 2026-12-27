@@ -232,6 +232,69 @@ def dolby_vision_profile(path: str) -> tuple:
     return "", ""
 
 
+def frame_dolby_vision(path: str) -> dict:
+    """The Dolby Vision metadata ffmpeg decodes with the video's first frame,
+    as ffprobe spells it, or {} for a frame that has none."""
+    import json
+    text = _probe(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                   "-read_intervals", "%+#1", "-show_frames",
+                   "-show_entries", "frame=side_data_list", "-of", "json",
+                   path])
+    try:
+        frames = json.loads(text).get("frames") or []
+        side_data = (frames[0] if frames else {}).get("side_data_list") or []
+    except (ValueError, AttributeError, IndexError):
+        return {}
+    for entry in side_data:
+        if (isinstance(entry, dict)
+                and entry.get("side_data_type") == "Dolby Vision Metadata"):
+            return entry
+    return {}
+
+
+# How an RPU names IPT, the colour format of a picture that is Dolby Vision only.
+_SIGNAL_IPT = 2
+
+
+def dolby_vision_only(path: str) -> bool:
+    """True for a Dolby Vision source with no HDR10 (or SDR, or HLG) picture in
+    it: profile 5, and any other whose record says its base layer is compatible
+    with nothing. Without its RPU applied such a picture has wrong colours.
+
+    Profile 7 is never one, whatever its record says: its base layer is HDR10
+    by definition. A stream that states neither a record nor its colours may
+    have lost the record in a remux, so its first frame is asked instead.
+    """
+    import json
+    text = _probe(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                   "-show_entries", "stream=codec_name,color_transfer:"
+                   "stream_side_data=side_data_type,dv_profile,"
+                   "dv_bl_signal_compatibility_id", "-of", "json", path])
+    try:
+        stream = (json.loads(text).get("streams") or [{}])[0]
+        side_data = stream.get("side_data_list") or []
+    except (ValueError, AttributeError, IndexError):
+        return False
+    for entry in side_data:
+        if (isinstance(entry, dict) and entry.get("side_data_type")
+                == "DOVI configuration record"):
+            return (entry.get("dv_profile") != 7
+                    and entry.get("dv_bl_signal_compatibility_id") == 0)
+    if (stream.get("codec_name") not in ("hevc", "av1")
+            or stream.get("color_transfer", "unknown") != "unknown"):
+        return False
+    return frame_dolby_vision(path).get("signal_color_space") == _SIGNAL_IPT
+
+
+def encoded_transfer(path: str) -> str:
+    """The transfer characteristics the source is encoded with: its own, or PQ
+    for a Dolby Vision only source, which often states none."""
+    transfer = video_color_space(path)[2]
+    if not transfer and dolby_vision_only(path):
+        return "smpte2084"
+    return transfer
+
+
 def interlace_counts(path: str, decode_accel: str = "") -> tuple | None:
     """``interlaceCounts``: how ffmpeg's idet filter classified the head of this
     source, as (top field first, bottom field first, progressive) frame counts,

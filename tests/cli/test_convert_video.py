@@ -614,6 +614,27 @@ class TestBuildVideoArgs:
             "-c:v libsvtav1 -crf 30%s -pix_fmt yuv420p10le -colorspace bt2020nc"
             % switch)
 
+    def test_a_picture_converted_to_hdr10_is_tagged_as_what_it_becomes(
+            self, build):
+        """The source states no colours, or IPT; neither is true of the
+        output."""
+        built = build("-c:v libsvtav1 -crf 30", colour=" -colorspace ipt-c2",
+                      dolby_vision_mode="0", dolby_vision_to_hdr10=True)
+        assert built == (
+            "-c:v libsvtav1 -crf 30 -dolbyvision 0 -pix_fmt yuv420p10le"
+            + cv.HDR10_COLOR_ARGS + " -vf " + cv.DOLBY_VISION_TO_HDR10)
+
+    def test_the_conversion_sits_between_the_crop_and_the_downscale(
+            self, build):
+        """Its colours are applied to the source's own pixels, not to resampled
+        ones, and none are spent on the bands."""
+        built = build("-c:v hevc_nvenc -cq 24", dimensions=("3840", "2160"),
+                      crop="3840:1600:0:280", max_resolution="1080p",
+                      dolby_vision_to_hdr10=True)
+        chain = built.partition(" -vf ")[2]
+        assert chain.startswith("crop=3840:1600:0:280,libplacebo=")
+        assert chain.endswith(",scale=1920:800")
+
     def test_x265_with_HDR_and_DV_carries_all_three(self, build):
         built = build("-c:v libx265 -crf 20", colour=self.HDR10,
                       display="G(1,2)B(3,4)R(5,6)WP(7,8)L(9,10) 100,50",

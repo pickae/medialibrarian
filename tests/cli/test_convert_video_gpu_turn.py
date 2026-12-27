@@ -12,6 +12,7 @@ import types
 import pytest
 
 from medialib.cli import convert_video_encode as encode
+from medialib.cli import convert_video_hdr as hdr
 from medialib.lib import gpu
 
 pytestmark = pytest.mark.stubbed
@@ -20,8 +21,9 @@ _NVENC = "-c:v hevc_nvenc -preset p7"
 _SOFTWARE = "-c:v libsvtav1 -preset 4"
 
 
-def _settings(upscale=""):
-    return types.SimpleNamespace(upscale_size=upscale)
+def _settings(upscale="", to_hdr10=False):
+    return types.SimpleNamespace(upscale_size=upscale,
+                                 dolby_vision_to_hdr10=to_hdr10)
 
 
 @pytest.mark.parametrize("upscale, args, job", [
@@ -32,6 +34,15 @@ def _settings(upscale=""):
 ])
 def test_the_job_is_what_runs_on_the_card(upscale, args, job):
     assert encode.card_job(_settings(upscale), args) == job
+
+
+def test_converting_dolby_vision_to_hdr10_is_a_job_on_the_card():
+    """libplacebo runs on it whichever encoder follows."""
+    settings = _settings(to_hdr10=True)
+    assert encode.card_job(settings, _SOFTWARE) == (
+        gpu.DOLBY_VISION, hdr.TO_HDR10_MIB)
+    assert encode.card_job(settings, _NVENC) == (
+        gpu.DOLBY_VISION, hdr.TO_HDR10_MIB + encode.NVENC_MIB)
 
 
 @pytest.fixture

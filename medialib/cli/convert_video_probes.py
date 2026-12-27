@@ -414,7 +414,7 @@ def pq_source_to_convert(settings) -> bool:
         if os.path.isfile(output):
             continue
         source = os.path.join(settings.input_dir, relative)
-        if videosource.video_color_space(source)[2] == "smpte2084":
+        if videosource.encoded_transfer(source) == "smpte2084":
             return True
     return False
 
