@@ -32,6 +32,7 @@ from medialib.lib import (
     aicomicads,
     aicomicchapters,
     llmclient,
+    llmpages,
     llmroster,
     runlog,
 )
@@ -105,7 +106,7 @@ def group_prompt(pages: Sequence[int], total: int, book_name: str = "") -> str:
             "Image %d. For each one: is it an ad, the start of a new book or "
             "chapter, or a story page?\n\nAnswer with a JSON array only, of "
             "%d objects: one per image, in order, each %s"
-            % (aicomicads._format_number_run(pages, "page", "pages"), total,
+            % (llmpages.span(pages), total,
                where, len(pages), len(pages), _SHAPE))
 
 
@@ -135,19 +136,21 @@ def scan_pages(
     """Which pages of ``paths`` (in reading order) are ads, and what each
     starts, from one look at each by the vision ``models``."""
     count = len(paths)
-    answers = aicomicchapters.ask_of_pages(
+    answers = llmpages.ask(
         paths, models=models, system=SYSTEM,
         group=lambda pages: group_prompt(pages, count, book_name),
-        alone=lambda page: page_prompt(page, count, book_name),
+        alone=lambda pages: [page_prompt(page, count, book_name)
+                             for page in pages],
         batch=lambda llm: min(
             llmroster.batch_size(llmroster.COMIC_ADS, llm),
             llmroster.batch_size(llmroster.COMIC_CHAPTERS, llm)),
-        prepare=prepare or (lambda path, dest: aiads.prepare_for_looking(
+        prepare=prepare or (lambda path, dest: llmpages.prepared(
             path, dest, geometry=aicomicads.LOOK_GEOMETRY,
-            fallback_to_source=False)),
+            original=llmpages.NEVER)),
         purpose=PURPOSE, meter_file=meter_file,
-        failed="%s: the ad and chapter check failed on %%s: %%s"
-               % (book_name or "book").replace("%", "%%"))
+        failed=lambda model, error, _left: runlog.log(
+            "%s: the ad and chapter check failed on %s: %s"
+            % (book_name or "book", model, error))).answers
     ads: list[bool] = []
     reads: list[PageRead] = []
     for path, answer in zip(paths, answers, strict=True):

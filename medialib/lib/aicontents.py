@@ -29,6 +29,7 @@ from collections.abc import Callable, Sequence
 from medialib.lib import (
     aicover,
     chapters,
+    chaptertitles,
     formatting,
     llmclient,
     llmladder,
@@ -156,11 +157,10 @@ def titles(answer: str, count: int) -> tuple[list[str] | None, str]:
         found = found.get("chapters")
     if not isinstance(found, list) or not found:
         return None, "it found no table of contents it was sure of"
-    names = [" ".join(str(item).split()) if isinstance(item, (str, int, float))
-             else "" for item in found]
+    names = [chaptertitles.clean(item, MAX_TITLE_CHARS) for item in found]
     if len(names) != count:
         return None, "it gave %d titles for %d chapters" % (len(names), count)
-    if not all(names) or any(len(name) > MAX_TITLE_CHARS for name in names):
+    if not all(names):
         return None, "not every one of its titles is a title"
     return names, why
 

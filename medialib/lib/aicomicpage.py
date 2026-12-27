@@ -33,18 +33,13 @@ recorded for the run's closing total when ``meter_file`` is given.
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Callable, Sequence
 
 from medialib.lib import (
-    imagecodecs,
-    imagemagick,
-    llmbatch,
     llmclient,
+    llmpages,
     llmroster,
-    modelmeter,
     runlog,
-    safety,
     settings,
 )
 
@@ -70,7 +65,7 @@ PURPOSE = "page"
 
 # Maximum size of the JPEG shown to the vision model: enough to read sparse
 # lettering or a faint sketch while keeping vision token usage modest.
-LOOK_GEOMETRY = "1024x1024"
+LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 
 MIN_NUMERIC_CONFIDENCE = 0.6
 _DROP_CONFIDENCES = frozenset(("high", "certain", "sure", "medium", "moderate"))
@@ -238,81 +233,37 @@ def are_blank(
         else name or os.path.basename(path)
         for path, name in zip(paths, names, strict=True)
     ]
-    dests = [path + ".look.jpg" for path in paths]
-    pictures = [""] * count
-    answers = [""] * count
-    attempted = [False] * count
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            pending = [at for at in range(count)
-                       if verdicts[at] is None and not answers[at]]
-            if not pending:
-                break
-            try:
-                with llm.serving(_detail) as bound:
-                    # The server may hold another model than the roster says.
-                    if not bound.sees_images():
-                        _detail("    %s does not see pictures"
-                                % (bound.model or llm.name))
-                        continue
-                    for at in pending:
-                        if pictures[at]:
-                            continue
-                        pictures[at] = prepare(paths[at], dests[at])
-                        if not pictures[at]:
-                            _log("%s: kept small page (could not render image "
-                                 "for vision model)" % labels[at])
-                            verdicts[at] = False
-                    asked = [at for at in pending if verdicts[at] is None]
-                    for group in llmbatch.split(
-                            asked, llmroster.batch_size(
-                                llmroster.COMIC_PAGE_CHECK, bound)):
-                        for at in group:
-                            attempted[at] = True
-                        alone = (prompt(names[group[0]], book_name)
-                                 if len(group) == 1 else prompt())
-                        with spans.timing():
-                            found = bound.ask_pictures(
-                                GROUP_SYSTEM,
-                                group_prompt(len(group), book_name),
-                                alone,
-                                [pictures[at] for at in group],
-                                tally,
-                                objects=True,
-                            )
-                        for at, text in zip(group, found, strict=True):
-                            if text:
-                                answers[at] = text
-                            else:
-                                _log("%s: small page check failed on %s: no "
-                                     "answer" % (labels[at], llm.name))
-            except llmclient.LlmError as error:
-                for at in pending:
-                    if verdicts[at] is None and not answers[at]:
-                        attempted[at] = True
-                        _log("%s: small page check failed on %s: %s"
-                             % (labels[at], llm.name, error))
-    finally:
-        for path, dest, picture in zip(paths, dests, pictures, strict=True):
-            if dest != path:
-                safety.remove_quietly(dest)
-            if picture and picture not in (path, dest):
-                safety.remove_quietly(picture)
-        if tally.requests:
-            _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file and tally.requests:
-            modelmeter.record(meter_file, spans, tally)
 
-    for at in range(count):
-        if verdicts[at] is not None or not attempted[at]:
-            continue
-        if not answers[at]:
+    def unprepared(at: int) -> None:
+        _log("%s: kept small page (could not render image for vision model)"
+             % labels[at])
+        verdicts[at] = False
+
+    def failed(model: str, error: Exception, left: Sequence[int]) -> None:
+        for at in left:
+            _log("%s: small page check failed on %s: %s"
+                 % (labels[at], model, error))
+
+    look = llmpages.ask(
+        paths, models=models, system=GROUP_SYSTEM,
+        group=lambda numbers: group_prompt(len(numbers), book_name),
+        alone=lambda numbers: (prompt(names[numbers[0] - 1], book_name)
+                               if len(numbers) == 1 else prompt()),
+        batch=lambda llm: llmroster.batch_size(llmroster.COMIC_PAGE_CHECK,
+                                               llm),
+        prepare=prepare, purpose=PURPOSE, unprepared=unprepared,
+        unanswered=lambda at, model: _log(
+            "%s: small page check failed on %s: no answer"
+            % (labels[at], model)),
+        failed=failed, meter_file=meter_file)
+
+    for at in sorted(look.tried):
+        if not look.answers[at]:
             _log("%s: kept small page (vision model did not answer)"
                  % labels[at])
             verdicts[at] = False
             continue
-        blank, why = parse_verdict(answers[at])
+        blank, why = parse_verdict(look.answers[at])
         if blank:
             _log("%s: dropped empty (confirmed blank by vision model: %s)"
                  % (labels[at], why))
@@ -322,51 +273,6 @@ def are_blank(
     return verdicts
 
 
-def _is_jpeg(path: str) -> bool:
-    try:
-        with open(path, "rb") as handle:
-            return handle.read(3).startswith(b"\xff\xd8\xff")
-    except OSError:
-        return False
-
-
-def _is_vision_image(path: str) -> bool:
-    """Whether ``path`` is already one of the four formats vision APIs accept."""
-    try:
-        with open(path, "rb") as handle:
-            head = handle.read(12)
-    except OSError:
-        return False
-    return (
-        head.startswith(b"\xff\xd8\xff")
-        or head.startswith(b"\x89PNG")
-        or head[:4] == b"GIF8"
-        or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
-    )
-
-
-def _for_looking(path: str, dest: str, geometry: str = LOOK_GEOMETRY) -> str:
-    """``path`` as a JPEG no larger than ``geometry``, which every
-    vision API takes - an AVIF, JXL or oversized scan is neither - at ``dest``;
-    falls back to ``path`` if it is already JPEG, PNG, GIF or WebP, else ""."""
-    try:
-        subprocess.run(
-            imagemagick.convert_argv([
-                "-quiet",
-                imagecodecs.coder_prefixed(path) + "[0]",
-                "-resize",
-                geometry + ">",
-                "-quality",
-                "85",
-                dest,
-            ]),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError):
-        pass
-    if _is_jpeg(dest):
-        return dest
-    return path if _is_vision_image(path) else ""
+def _for_looking(path: str, dest: str) -> str:
+    return llmpages.prepared(path, dest, geometry=LOOK_GEOMETRY,
+                             original=llmpages.IF_READABLE)

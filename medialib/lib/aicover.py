@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import tempfile
 import urllib.parse
 from collections.abc import Callable, Sequence
@@ -49,10 +48,9 @@ from typing import Any
 from medialib.lib import (
     coverattempts,
     formatting,
-    imagecodecs,
-    imagemagick,
     llmclient,
     llmladder,
+    llmpages,
     llmroster,
     modelmeter,
     onlinecover,
@@ -88,7 +86,7 @@ MAX_IMAGES = 6
 # is shown: enough to read a cover's title.
 MAX_LOOKED_AT = 4
 MAX_FOLDER_LOOKED_AT = 8
-LOOK_GEOMETRY = "1024x1024"
+LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 
 # What the look at the candidates is counted as.
 LOOK_PURPOSE = "look"
@@ -1129,12 +1127,5 @@ def _for_looking(path: str, dest: str) -> str:
     """``path`` as a JPEG no larger than :data:`LOOK_GEOMETRY`, which every
     vision API takes - an AVIF or a 4000-pixel scan is neither - at ``dest``;
     ``path`` itself where it cannot be converted."""
-    try:
-        subprocess.run(imagemagick.convert_argv(
-            ["-quiet", imagecodecs.coder_prefixed(path) + "[0]",
-             "-resize", LOOK_GEOMETRY + ">", "-quality", "85", dest]),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return path
-    return dest if onlinecover.image_kind(dest) == "jpg" else path
+    return llmpages.prepared(path, dest, geometry=LOOK_GEOMETRY,
+                             original=llmpages.ALWAYS)

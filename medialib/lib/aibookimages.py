@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import subprocess
 import tempfile
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -49,6 +48,7 @@ from medialib.lib import (
     formatting,
     llmbatch,
     llmclient,
+    llmpages,
     llmroster,
     modelmeter,
     runlog,
@@ -83,7 +83,7 @@ PURPOSE = "images"
 
 # Maximum dimensions of a picture sent to the vision model: sharp enough to
 # read promotional text and tell a book illustration from an advert.
-LOOK_GEOMETRY = aiads.LOOK_GEOMETRY
+LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 
 # Cap on candidate images inspected per book so an image-heavy textbook does
 # not trigger hundreds of vision calls. Substring matches are always inspected
@@ -269,17 +269,15 @@ def _is_cover_path(path: str, opf_covers: set[str],
     return stem == "cover" and not matches_junk_name(path, junk_substrings)
 
 
-_is_direct_picture = aiads.is_direct_picture
+_is_direct_picture = llmpages.is_direct_picture
 
 
 def _for_looking(path: str, dest: str) -> str:
     """``path`` as a JPEG no larger than :data:`LOOK_GEOMETRY`, which every
     vision API accepts (including rasterising SVG or shrinking huge scans),
     written to ``dest``; ``path`` itself where conversion fails."""
-    return aiads.prepare_for_looking(
-        path, dest, geometry=LOOK_GEOMETRY, fallback_to_source=True,
-        runner=subprocess.run,
-    )
+    return llmpages.prepared(path, dest, geometry=LOOK_GEOMETRY,
+                             original=llmpages.ALWAYS)
 
 
 def classify_images(images: Sequence[tuple[str, str, bool]],
