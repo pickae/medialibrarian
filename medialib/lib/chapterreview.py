@@ -1,0 +1,177 @@
+"""The last look at a chapter list, as a whole.
+
+Where a chapter starts and what it is called is worked out from a small part of
+the work at a time: a few minutes of a recording, one page of a book. So the
+list is read once more as a whole before it is settled. That is also when it is
+decided which of two starts too close together stays, since a rule on distance
+alone takes the first episode for part of the introduction before it.
+
+The model is given starts it can only name by the ids made for them here, so
+no answer can move a chapter or invent one (:func:`look`). Without an answer
+:func:`apart` decides alone.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
+
+__all__ = ["RULES", "Start", "apart", "close", "listing", "look"]
+
+# What holds for the list of any kind of work.
+RULES = (
+    "- Look at the list as a whole. Its entries should be of one kind: the "
+    "episodes, issues or stories of a collection, or the chapters of a single "
+    "work.\n"
+    "- An introduction, foreword or prologue of its own is an entry of its own "
+    "where the shortest length allows it, and never takes the place of the first "
+    "episode.\n"
+    "- Two starts close together are one entry only when they announce the same "
+    "thing.\n")
+
+
+class Start(NamedTuple):
+    """Where a chapter may start: a place counted in whatever the work is
+    measured in, and what it would be called."""
+
+    place: int
+    title: str
+    # What else is known of it, for the model.
+    note: str = ""
+
+
+def _same(one: str, other: str) -> bool:
+    return " ".join(one.casefold().split()) == " ".join(other.casefold().split())
+
+
+def close(starts: Sequence[Start], end: int, least: int) -> set[int]:
+    """Which of ``starts``, in order, cannot all stay, by index: those less
+    than ``least`` from the one before or after, and a last one that near the
+    ``end``."""
+    found = set()
+    for index in range(1, len(starts)):
+        if starts[index].place - starts[index - 1].place < least:
+            found |= {index - 1, index}
+    if len(starts) > 1 and end - starts[-1].place < least:
+        found.add(len(starts) - 1)
+    return found
+
+
+def _runs(starts: Sequence[Start], crowded: set[int],
+          least: int) -> list[list[int]]:
+    """The ``crowded`` starts that are too close to each other, together."""
+    runs: list[list[int]] = []
+    for index in sorted(crowded):
+        if runs and runs[-1][-1] == index - 1 \
+                and starts[index].place - starts[index - 1].place < least:
+            runs[-1].append(index)
+        else:
+            runs.append([index])
+    return runs
+
+
+def apart(starts: Sequence[Start], end: int, least: int) -> list[Start]:
+    """``starts``, in order, without those that would leave a chapter shorter
+    than ``least``: the later of two too close together, and a last one too
+    near the ``end``. Only a short opening gives way to what follows it - the
+    first episode, rather than the introduction before it - which then starts
+    where the opening did."""
+    kept: list[Start] = []
+    opened = False
+    for start in starts:
+        if not kept or start.place - kept[-1].place >= least:
+            kept.append(start)
+        elif len(kept) == 1 and not opened and not _same(kept[0].title, start.title):
+            kept[0] = start._replace(place=kept[0].place)
+            opened = True
+    while len(kept) > 1 and end - kept[-1].place < least:
+        kept.pop()
+    return kept
+
+
+def listing(starts: Sequence[Start], end: int, least: int,
+            place: Callable[[int], str], length: Callable[[int], str]) -> str:
+    """The list as the model is shown it, one start a line: its id, its place,
+    how long it runs to the next one, its title and its note. ``place`` and
+    ``length`` put those two in words."""
+    crowded = close(starts, end, least)
+    lines = []
+    for index, start in enumerate(starts):
+        until = starts[index + 1].place if index + 1 < len(starts) else end
+        lines.append("[C%d %s, runs %s%s] %s%s" % (
+            index + 1, place(start.place), length(until - start.place),
+            ", TOO CLOSE" if index in crowded else "", start.title,
+            " (%s)" % start.note if start.note else ""))
+    return "\n".join(lines)
+
+
+def look(starts: Sequence[Start], end: int, least: int,
+         ask: Callable[[str], list | None], *,
+         place: Callable[[int], str], length: Callable[[int], str],
+         clean: Callable[[object], str], intro: str, rules: str = "",
+         asked: str = "", log: Callable[[str], None] = lambda line: None,
+         ) -> list[Start]:
+    """``starts``, in order, as a model settles them, none of them leaving a
+    chapter shorter than ``least``.
+
+    ``ask`` sends a request and answers with the entries it got, None for no
+    answer. ``intro`` says what the work is and what its starts are, ``rules``
+    what holds for this kind of work beside :data:`RULES`, and ``asked`` is the
+    paragraph of the user's own instructions. ``clean`` makes a title of what
+    the model gave, "" where it is none.
+
+    Only a start marked as too close can be left out, and never every one of a
+    run of them. A start that is on its own stays though the answer forgets it,
+    and so does its title.
+    """
+    crowded = close(starts, end, least)
+    answer = ask(
+        "%s\n\nEach line below is one possible start: its id, where it is, how "
+        "long it runs until the next one, and its title.\n\n"
+        "Settle the list:\n%s%s%s\n%s"
+        'Answer with JSON only: {"chapters": [{"id": "<id>", "title": '
+        '"<title>"}, ...]}, one entry for every start that stays, in order.\n\n'
+        "Starts:\n%s\n"
+        % (intro, RULES,
+           "- No entry may run shorter than %s. Of starts marked TOO CLOSE that "
+           "crowd each other, keep the one that names what the next stretch is "
+           "about, and leave the others out. Where a short introduction is "
+           "followed by the first episode, keep the episode: it then starts "
+           "where the introduction does.\n" % length(least) if crowded else "",
+           rules, "\n" + asked if asked else "\n",
+           listing(starts, end, least, place, length)))
+    if answer is None:
+        return apart(starts, end, least)
+    titles: dict[int, str] = {}
+    for entry in answer:
+        if not isinstance(entry, dict):
+            continue
+        match = re.fullmatch(r"\s*C?(\d+)\s*", str(entry.get("id")), re.IGNORECASE)
+        index = int(match.group(1)) - 1 if match else -1
+        title = clean(entry.get("title"))
+        if title and 0 <= index < len(starts):
+            titles.setdefault(index, title)
+    if not titles:
+        return apart(starts, end, least)
+
+    kept = [index for index in range(len(starts)) if index not in crowded]
+    for run in _runs(starts, crowded, least):
+        # A run the answer names none of is left to the rule.
+        kept += [index for index in run if index in titles] or run
+    kept.sort()
+    for index in sorted(crowded.difference(kept)):
+        log("    review: %s: %r left out"
+            % (place(starts[index].place), starts[index].title))
+    settled, changed = [], 0
+    for index in kept:
+        start = starts[index]
+        title = titles.get(index, start.title)
+        if title != start.title:
+            log("    review: %s: %r -> %r" % (place(start.place), start.title, title))
+            changed += 1
+        settled.append(start._replace(title=title))
+    log("    review: %d of %d title(s) changed" % (changed, len(settled)))
+    # The list begins where it did, whichever start opens it now.
+    settled[0] = settled[0]._replace(place=starts[0].place)
+    return apart(settled, end, least)
