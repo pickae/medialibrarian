@@ -19,10 +19,12 @@ can take from it:
   bridged where the track is being encoded anyway - a lossless one, on its
   way to the target codec - and a lossy one is left where it is.
 
-Never the picture, never the subtitles, and never a better soundtrack in a
-language the new copy already has: whether one is worth adding, or having in
-place of its own (:mod:`medialib.lib.bettersound`), is said for a person to
-settle.
+- a soundtrack in a language the new copy has, where it is worth having
+  BESIDE its own (:mod:`medialib.lib.bettersound`), in step by that language's
+  own pair of soundtracks. One worth having in place of its own is only said,
+  for a person to settle.
+
+Never the picture, and never the subtitles.
 """
 
 from __future__ import annotations
@@ -53,13 +55,15 @@ class Carried(NamedTuple):
     ``transcripts`` are the commentary's
     transcripts beside the library's copy, as ``(srt, two-letter language)``
     - an ``.ass`` with its speakers beside its ``.srt`` among them - none for
-    a commentary whisper is to transcribe."""
+    a commentary whisper is to transcribe. ``timing`` is the track's own, where
+    it was measured on another soundtrack than the plan's."""
 
     audio: Audio
     kind: str
     encode: bool
     stretch: bool
     transcripts: tuple = ()
+    timing: Timing | None = None
 
 
 class Plan(NamedTuple):
@@ -88,6 +92,9 @@ NOTHING = Plan("", None, (), (), None, (), ())
 Keeps = Callable[[Audio], bool]
 # The transcripts of a commentary of the library's copy, beside it.
 Transcripts = Callable[[Audio], tuple]
+# The timing of one soundtrack of the library's copy, given the two files'; None
+# where the track was found not to follow the film.
+InStep = Callable[[Audio, Timing], "Timing | None"]
 
 
 def _language(audio: Audio) -> str:
@@ -105,7 +112,9 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
          keep_audio: bool = False, keep_tracks: bool = False,
          lossless_target: str = "opus",
          subtitle_timing: Callable[[], tuple] | None = None,
-         same: bettersound.Recording = lambda _mine, _theirs: None) -> Plan:
+         same: bettersound.Recording = lambda _mine, _theirs: None,
+         in_step: InStep = lambda _theirs, timing: timing,
+         better_audio: str = "on") -> Plan:
     """What the new copy takes from ``old``. ``timing`` is the measured line
     between the two, None with ``untimed`` saying why there is none; ``keeps``
     says whether the improved copy keeps a soundtrack's language;
@@ -118,7 +127,9 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
     is taken whatever the soundtracks. ``subtitle_timing`` measures the two
     by their subtitles, ``(Timing, "")`` or ``(None, why)``: asked only for
     the chapters, and only where ``timing`` is None. ``same`` says whether two
-    soundtracks in one language are one recording."""
+    soundtracks in one language are one recording, and ``in_step`` times one of
+    them by its own language's pair. ``better_audio`` is the
+    ``carryBetterAudio`` setting."""
     edition = editions_differ(new, old)
     if edition:
         return NOTHING._replace(library=old.path, left=(
@@ -134,11 +145,12 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
             return False
         return True
 
-    def take(track: Audio, kind: str, what: str, found=()) -> None:
+    def take(track: Audio, kind: str, what: str, found=(),
+             own: Timing | None = None) -> None:
         if timing is None:
             needs_sync(what)
             return
-        steady = timing.steady(new.seconds)
+        steady = (own or timing).steady(new.seconds)
         if not steady and (keep_audio or not track.lossless):
             left.append("%s: the existing file runs at another speed, and a "
                         "%s track cannot be put to the new one's without "
@@ -146,7 +158,7 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
                             what, "lossless" if track.lossless else "lossy"))
             return
         encode = track.lossless and not keep_audio
-        audio.append(Carried(track, kind, encode, not steady, found))
+        audio.append(Carried(track, kind, encode, not steady, found, own))
         carried.append(what + (" (to %s%s)" % (
             lossless_target,
             "" if steady else ", put to the new file's speed")
@@ -173,8 +185,29 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
             left.append("%s: not a language the improved copy keeps" % what)
             continue
         take(track, "soundtrack", what)
-    _say_better_sound(new, old, timing, keeps, same, keep_audio, keep_tracks,
-                      left)
+    if better_audio != "off":
+        # Out of sync there is nothing to do about them, and nothing to measure.
+        for better in bettersound.decide(
+                new.audio, tuple(track for track in old.audio if keeps(track)),
+                same if timing is not None else (lambda _mine, _theirs: None),
+                keep_audio, better_audio == "on" and not keep_tracks):
+            track = better.track
+            what = "the %s soundtrack %s (%s)" % (
+                track.language, bettersound.describe(track), better.why)
+            own = in_step(track, timing) if timing is not None else None
+            if timing is not None and own is None:
+                left.append("%s: it does not follow the film's own from start "
+                            "to end" % what)
+            elif better.action == bettersound.ADD:
+                take(track, "soundtrack", what, own=own)
+            elif own is None:
+                needs_sync(what)
+            elif not own.steady(new.seconds) and (
+                    keep_audio or not track.lossless):
+                left.append("%s: the existing file runs at another speed" % what)
+            else:
+                left.append("%s: worth having in its place, which is yours to "
+                            "do" % what)
 
     new_kinds = {_other_kind(track.name) or "audio description"
                  for track in new.others}
@@ -217,31 +250,6 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
 
     return Plan(old.path, timing, tuple(audio), tuple(names), chapters,
                 tuple(carried), tuple(left))
-
-
-def _say_better_sound(new: Profile, old: Profile, timing: Timing | None,
-                      keeps: Keeps, same: bettersound.Recording,
-                      keep_audio: bool, keep_tracks: bool, left: list) -> None:
-    """Which soundtracks of the library's copy are worth having in a language
-    the new copy has, as things left."""
-    # Out of sync there is nothing to do about them, and nothing to measure.
-    known = same if timing is not None else (lambda _mine, _theirs: None)
-    for better in bettersound.decide(new.audio, old.audio, known, keep_audio,
-                                     replace=not keep_tracks):
-        track = better.track
-        if not keeps(track):
-            continue
-        what = "the %s soundtrack %s (%s)" % (
-            track.language, bettersound.describe(track), better.why)
-        if timing is None:
-            left.append("%s: the two cannot be put in sync" % what)
-        elif not timing.steady(new.seconds) and (
-                keep_audio or not track.lossless):
-            left.append("%s: the existing file runs at another speed" % what)
-        else:
-            left.append("%s: worth %s, which is yours to do" % (
-                what, "adding" if better.action == bettersound.ADD
-                else "having in its place"))
 
 
 def _numbered(track: Audio) -> bool:

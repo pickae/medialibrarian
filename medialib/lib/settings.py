@@ -276,6 +276,10 @@ SETTINGS: tuple[Setting, ...] = (
             "per-channel target bitrate) or `flac`, which takes the channels "
             "as they are, up to eight of them",
             ("ingest-movies", "ingest-series"), "opus"),
+    Setting("carryBetterAudio", "Whether a full ingest takes a better "
+            "soundtrack from the library's copy in a language the film already "
+            "has: `on`, `add` (beside the film's own, never in its place) or "
+            "`off`", ("ingest-movies", "ingest-series"), "on"),
     Setting("mediaServerNaming", "The server the names are written for: "
             "`plex` or `jellyfin`. The id tag is written the way that server "
             "reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as its "

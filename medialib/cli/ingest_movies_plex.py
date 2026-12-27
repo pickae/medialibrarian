@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     aieditions,
     chapterdb,
@@ -635,6 +636,7 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
         for line in made.left:
             log("    not carried: " + line)
     elif comparison.verdict != "different":
+        sound = Soundtracks(new, old, sync)
         would = plexcarry.plan(
             new, old, timing, sync.untimed,
             keeps_for(movie) if keeps_for is not None else lambda _audio: True,
@@ -642,8 +644,8 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             keep_audio="audio" in keep_parts,
             keep_tracks="tracks" in keep_parts,
             subtitle_timing=lambda: subtiming.timing_between(new, old),
-            same=lambda mine, theirs: sync.same_recording(
-                new, old, mine, theirs))
+            same=sound.same, in_step=sound.in_step,
+            better_audio=trackmodel.better_audio())
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:
@@ -663,13 +665,40 @@ class Sync(NamedTuple):
     pair: tuple = ()
     offset: plexcompare.Offset | None = None
 
-    def same_recording(self, new, old, mine, theirs) -> bool | None:
-        """Whether a soundtrack of each file are one recording, measured unless
-        it was already."""
-        offset = self.offset if self.offset is not None \
-            and self.pair == (mine, theirs) else \
-            plexcompare.measure_offset(new, old, (mine, theirs))
-        return offset.same_recording
+
+class Soundtracks:
+    """How the soundtracks of two files relate, each pair measured once."""
+
+    def __init__(self, new, old, sync: Sync) -> None:
+        self.new, self._old = new, old
+        self._offsets: dict = {}
+        if sync.offset is not None:
+            mine, theirs = sync.pair
+            self._offsets[mine.track, theirs.track] = sync.offset
+
+    def same(self, mine, theirs) -> bool | None:
+        """Whether a soundtrack of each file are one recording."""
+        pair = mine.track, theirs.track
+        if pair not in self._offsets:
+            self._offsets[pair] = plexcompare.measure_offset(
+                self.new, self._old, (mine, theirs))
+        return self._offsets[pair].same_recording
+
+    def in_step(self, theirs, timing: plexcompare.Timing):
+        """The timing of the old file's soundtrack ``theirs``: ``timing``, the
+        files' own, unless the pairs measured with it say otherwise. None where
+        they show it to be cut differently."""
+        offsets = [offset for (_mine, track), offset in self._offsets.items()
+                   if track == theirs.track]
+        offsets.sort(key=lambda offset: offset.same_recording is not True)
+        for offset in offsets:
+            own = offset.timing()
+            if own is not None:
+                apart = max(abs(own.to_new(at) - timing.to_new(at))
+                            for at in (0.0, self._old.seconds))
+                close = apart * 1000 <= plexcompare.CONSISTENT_MS
+                return timing if close and not offset.same_recording else own
+        return None if any(offset.cut_inside for offset in offsets) else timing
 
 
 def timing_of(new, old) -> Sync:

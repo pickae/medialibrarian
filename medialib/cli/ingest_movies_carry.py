@@ -38,6 +38,7 @@ from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
+    bettersound,
     bitrates,
     chapterdb,
     commentarytranscription,
@@ -55,17 +56,24 @@ from medialib.lib import (
 __all__ = ["LibraryCarry", "Input"]
 
 
+# The bytes a second a track muxed as it is takes at most.
+_LOSSY_RATE = 220_000
+_LOSSLESS_RATE = 1_200_000
+
+
 class Input(NamedTuple):
     """One extra input of the remux: ``path``, its ``track`` taken, the
     ``sync`` mkvmerge puts it in step with (``--sync``'s value without the
     track), and the :class:`plexcarry.Carried` it is - or, for a
-    transcript, the carried commentary it is of with its ``language``."""
+    transcript, the carried commentary it is of with its ``language``. ``size``
+    is what a track adds to the film at most, in bytes."""
 
     path: str
     track: int
     sync: str
     carried: plexcarry.Carried
     language: str = ""
+    size: int = 0
 
     @property
     def is_transcript(self) -> bool:
@@ -76,6 +84,7 @@ class _Found(NamedTuple):
     old: plexcompare.Profile
     timing: plexcompare.Timing | None
     untimed: str
+    sound: plexphase.Soundtracks
 
 
 class LibraryCarry:
@@ -179,7 +188,13 @@ class LibraryCarry:
                 continue
             with diskturn.turn(copy.files[0]):
                 sync = plexphase.timing_of(new, old)
-            results.append(_Found(old, sync.timing, sync.untimed))
+                sound = plexphase.Soundtracks(new, old, sync)
+                if sync.timing is not None \
+                        and trackmodel.better_audio() != "off":
+                    # Measured here, where nothing waits for it.
+                    bettersound.decide(new.audio, old.audio, sound.same,
+                                       "audio" in self._keep_parts)
+            results.append(_Found(old, sync.timing, sync.untimed, sound))
         with self._guard:
             self._found[self._key(movie)] = results
 
@@ -251,6 +266,7 @@ class LibraryCarry:
         keeps = keeps_for(movie)
         best = None
         for item in found:
+            item.sound.new = new
             plan = plexcarry.plan(
                 new, item.old, item.timing, item.untimed, keeps,
                 plexphase.transcripts_beside(item.old.path),
@@ -259,7 +275,9 @@ class LibraryCarry:
                 keep_tracks="tracks" in self._keep_parts,
                 lossless_target=trackmodel.lossless_audio_target(),
                 subtitle_timing=functools.partial(
-                    subtiming.timing_between, new, item.old))
+                    subtiming.timing_between, new, item.old),
+                same=item.sound.same, in_step=item.sound.in_step,
+                better_audio=trackmodel.better_audio())
             if best is None or len(plan.carried) > len(best.carried):
                 best = plan
         return best
@@ -300,18 +318,22 @@ class LibraryCarry:
     def _inputs_of(self, movie: str, plan: plexcarry.Plan) -> list:
         """A film's carried tracks as remux inputs, each lossless one encoded
         to the run's lossless audio target in the RAM scratch on the way."""
-        timing = plan.timing
-        if timing is None:
+        if plan.timing is None:
             return []
         inputs = []
-        delay = round(timing.start * 1000)
+        seconds = max((item.old.seconds
+                       for item in self._found.get(self._key(movie), ())),
+                      default=0.0)
         for carried in plan.audio:
             audio = carried.audio
+            timing = carried.timing or plan.timing
+            delay = round(timing.start * 1000)
             if carried.encode:
                 converted = self.lossless_for(self._ram_root, movie, audio)
                 if self._encode(plan.library, audio, converted,
                                 carried.stretch, timing.speed):
-                    inputs.append(Input(converted, 0, "%d" % delay, carried))
+                    inputs.append(Input(converted, 0, "%d" % delay, carried,
+                                        size=os.path.getsize(converted)))
                     continue
                 if carried.stretch:
                     self._log("  WARNING: %s could not be encoded to the new "
@@ -320,8 +342,10 @@ class LibraryCarry:
                     continue
             # A lossy track, or a lossless one the target cannot take as it is,
             # muxed straight out of the library's copy.
-            inputs.append(Input(plan.library, audio.track, "%d" % delay,
-                                carried))
+            inputs.append(Input(
+                plan.library, audio.track, "%d" % delay, carried,
+                size=int(seconds * (_LOSSLESS_RATE if audio.lossless
+                                    else _LOSSY_RATE))))
         return inputs
 
     @staticmethod

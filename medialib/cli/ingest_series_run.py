@@ -208,6 +208,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
                        if "o" in result.given else frozenset())
         plexnames.naming_style()
         trackmodel.lossless_audio_target()
+        trackmodel.better_audio()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1

@@ -57,6 +57,8 @@ _POINTS = (0.1, 0.3, 0.5, 0.7, 0.9)
 # How far either side of where the new window starts the old one is searched,
 # beyond the length difference itself.
 _REACH = 30.0
+# How much earlier than wanted a window is read from, in seconds.
+_RUN_UP = 2.0
 # The envelope's step, in samples: a hundredth of a second.
 _HOP = _RATE // 100
 # How far either side of the envelope's match the waveform is searched.
@@ -542,14 +544,28 @@ def audio_pair(new: Profile, old: Profile) -> tuple | None:
 
 
 def _pcm(path: str, index: int, start: float, length: float):
+    """The track from ``start`` on, as mono samples. A decoder may leave out the
+    first frame after a seek, and a track may start after the film does: read
+    from a little earlier, with what is missing at the front filled in, neither
+    moves the samples."""
     import numpy as np
 
+    start = max(0.0, start)
+    early = max(0.0, start - _RUN_UP)
     done = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.3f" % max(0.0, start),
-         "-i", path, "-map", "0:a:%d" % index, "-t", "%.3f" % length,
+        ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.3f" % early,
+         "-i", path, "-map", "0:a:%d" % index, "-ss", "%.3f" % (start - early),
+         "-t", "%.3f" % length, "-af", "aresample=async=1:first_pts=0",
          "-ac", "1", "-ar", str(_RATE), "-f", "f32le", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return np.frombuffer(done.stdout, dtype=np.float32).astype(np.float64)
+
+
+def _begins(path: str) -> float:
+    """The first timestamp of a file, in seconds: seldom anything but zero."""
+    said = _run_json(["ffprobe", "-v", "error", "-show_entries",
+                      "format=start_time", "-of", "json", path])
+    return _number((said.get("format") or {}).get("start_time"), float)
 
 
 def best_lag(needle, haystack) -> tuple:
@@ -606,6 +622,8 @@ def measure_offset(new: Profile, old: Profile, pair: tuple) -> Offset:
     enough to reach past the whole length difference."""
     new_audio, old_audio = pair
     reach = max(_REACH, abs(new.seconds - old.seconds) + _REACH)
+    # ffmpeg counts from a file's first timestamp, mkvmerge from zero.
+    begins = _begins(new.path) - _begins(old.path)
     at, found, waves = [], [], []
     for point in _POINTS:
         start = new.seconds * point
@@ -617,6 +635,6 @@ def measure_offset(new: Profile, old: Profile, pair: tuple) -> Offset:
             if len(needle) >= _RATE else (None, False)
         at.append(start)
         found.append(None if lag is None
-                     else round((start - (old_start + lag)) * 1000))
+                     else round((begins + start - (old_start + lag)) * 1000))
         waves.append(wave)
     return Offset(tuple(at), tuple(found), tuple(waves))

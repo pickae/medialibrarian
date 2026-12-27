@@ -81,6 +81,19 @@ def lossless_audio_target() -> str:
     return target
 
 
+def better_audio() -> str:
+    """What is done about a soundtrack of the library's copy that is better than
+    the film's own in its language, read from the ``carryBetterAudio`` setting:
+    ``on``, ``add`` (never in place of the film's own) or ``off``."""
+    value = enums.shell_lower(os.environ.get("carryBetterAudio", "").strip()) \
+        or "on"
+    if value not in ("on", "add", "off"):
+        raise clioptions.UsageError(
+            'The carryBetterAudio setting says "%s". It is on, add or off.'
+            % value)
+    return value
+
+
 def language_allowed(language: str, primary: str,
                      kept: tuple = ("en",)) -> bool:
     """Is this track's language one the improved copy keeps?

@@ -71,6 +71,7 @@ These are read from the environment:
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
+| `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
 | `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the [extras whose file names say nothing](#extras-whose-names-say-nothing) - a disc's rips and files alike - that dvdcompare.net's listing does not: it is told the film, the names of the discs kept beside it, each extra's length, chapters, size, file name and languages, and the listing | `on`; set to `off` to leave those extras as they are named |
 | `trackRoleLlm` | asking a light language model to classify a borderline subtitle or audio track from sampled cues, a short transcript, and its title/language (`on`/`off`) | `on`; skipped when no model is configured, or set to `off` to keep the deterministic rules alone |
@@ -1254,13 +1255,14 @@ it has none — moved to its timing, and the
 audio it lacks — a soundtrack in a language it keeps, the commentaries with
 their transcripts, an isolated score or an audio description — at the
 measured offset. A lossless track goes to the target codec, put to the film's
-speed where the two differ; a lossy one at another speed is left. The picture,
-the subtitles and a better soundtrack in a language the film already has are
-never carried: those are left for you to decide. `-o plex` carries nothing.
+speed where the two differ; a lossy one at another speed is left. The picture
+and the subtitles are never carried. `-o plex` carries nothing.
 
-**A better soundtrack in a language the film has is said**, with whether it is
-worth adding or having in place of the film's own. The two are weighed as they
-will be in the improved copy, and only against their own kind:
+**A better soundtrack in a language the film has is added** beside the film's
+own, under the name it has in the library and never as the default track. One
+that is worth having in place of the film's own is only said: that is left for
+you to decide. The two are weighed as they will be in the improved copy, and
+only against their own kind:
 
 - **AC-3 and E-AC-3 from 5.1 up**, by the order the improved copy itself picks
   the best of them.
@@ -1268,11 +1270,17 @@ will be in the improved copy, and only against their own kind:
   Converted, a lossless track loses its Atmos or DTS:X objects, so an E-AC-3
   track that has them is worth adding beside it.
 
-One of a kind the film lacks is worth adding, and so is surround sound beside
-mono or stereo, which may be the original mix. One that is not even as
-loud at the same moments as the film's own is another recording, and worth
-adding too. In place of the film's own goes only one whose sound matches it at
-three of the five points or more.
+One of a kind the film lacks is added, and so is surround sound beside mono or
+stereo, which may be the original mix. One that is not even as loud at the same
+moments as the film's own is another recording, and added too. Worth having in
+place of the film's own is only one whose sound matches it at three of the five
+points or more.
+
+An added track is put in step by the soundtracks of its own language, where
+those can be measured. One that they show to be cut differently from the film
+stays where it is. The `carryBetterAudio` setting `add` adds the ones that
+would go in place of the film's own as well, as `-k tracks` does, and `off`
+adds none.
 
 A film not in the library says so. One that is gets the library's file printed,
 so you do not have to search for it, and a verdict. The closing count lists
