@@ -1013,7 +1013,8 @@ def build_video_args(base: str, path: str, settings) -> str:
         elif encoder == "libsvtav1":
             base = merge_param(base, "-svtav1-params",
                                "mastering-display=%s:content-light=%s"
-                               % (display, light))
+                               % (videosource.svt_master_display(display),
+                                  light))
         elif "nvenc" in encoder and settings.nvenc_master_display:
             base += " -master_display %s -max_cll %s" % (display, light)
 

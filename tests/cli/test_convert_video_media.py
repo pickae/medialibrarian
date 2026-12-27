@@ -25,6 +25,8 @@ import subprocess
 
 import pytest
 
+from medialib.cli import convert_video as rules
+from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_source as videosource
 
 pytestmark = [
@@ -186,6 +188,24 @@ class TestTheReadersAgainstARealFile:
     def test_the_master_display_is_reassembled_exactly(self, hdr10):
         assert videosource.hdr_master_display(str(hdr10)) == \
             "%s %s" % (MASTER_DISPLAY, MAX_CLL)
+
+    def test_the_av1_picture_states_what_the_source_does(self, hdr10, tmp_path):
+        """Read from a decoded frame: the container has a copy of its own, which
+        is right whatever the encoder was told."""
+        if not probes.ffmpeg_takes_profile("ffmpeg", "-c:v libsvtav1")[0]:
+            pytest.skip("needs an ffmpeg with libsvtav1")
+        output = tmp_path / "av1.mkv"
+        args = rules.build_video_args("-c:v libsvtav1 -crf 50 -preset 12",
+                                      str(hdr10), rules.Settings())
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(hdr10),
+                        "-map", "0:v", *args.split(), str(output)], check=True,
+                       stdin=subprocess.DEVNULL)
+        wanted, got = (
+            [int(value) for value in re.findall(
+                r"\d+", videosource.hdr_master_display(str(path)))]
+            for path in (hdr10, output))
+        # AV1 keeps the values in units of its own.
+        assert got == pytest.approx(wanted, abs=1)
 
     def test_the_colour_args_come_back_whole(self, hdr10):
         """Asserted as the full string rather than a prefix, because a silently
