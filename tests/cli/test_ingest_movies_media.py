@@ -201,8 +201,8 @@ def library(tmp_path_factory):
     return {
         "work": work, "inbox": inbox, "ram_root": ram_root, "log": log,
         "status": status, "before": before, "hdr": hdr, "sdr": sdr,
-        "hdr_old": hdr.with_name("Claimed Hdr10 (2020) (old).mkv"),
-        "sdr_old": sdr.with_name("Claimed Sdr (1988) (old).mkv"),
+        "hdr_old": hdr.with_name("Claimed Hdr10 (2020) - old.mkv"),
+        "sdr_old": sdr.with_name("Claimed Sdr (1988) - old.mkv"),
     }
 
 
@@ -326,9 +326,9 @@ class TestTheFilmItReplacedIsStillThere:
 
 @needs_x265
 class TestARerunIsANoOp:
-    """The "(old)" backup next to a film is what tells the phase this folder is
+    """The " - old" backup next to a film is what tells the phase this folder is
     done, so a second pass must not remux the cleaned copy again - which would
-    leave a "(old) (old)" and a copy of a copy."""
+    leave a " - old - old" and a copy of a copy."""
 
     def test_it_changes_nothing(self, library):
         before = _tree(library["inbox"])
