@@ -32,6 +32,7 @@ from collections.abc import Callable, Sequence
 from medialib.lib import (
     aiads,
     llmclient,
+    llmpages,
     llmroster,
     modelmeter,
     pageorder,
@@ -68,7 +69,7 @@ SWITCH_VARIABLE = "documentAdsLlm"
 # What the model's requests are counted under in modelmeter.
 PURPOSE = "document-ads"
 
-LOOK_GEOMETRY = aiads.LOOK_GEOMETRY
+LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 _LOOK_SIDE = LOOK_GEOMETRY.split("x", 1)[0]
 
 _VERDICT_SHAPE = aiads.VERDICT_SHAPE
@@ -110,15 +111,6 @@ def resolve_models() -> list[llmclient.Llm]:
     return list(models)
 
 
-def _format_number_run(numbers: Sequence[int], singular: str, plural: str) -> str:
-    """``page 5`` / ``pages 1-8`` / ``pages 3, 6, 8``."""
-    if len(numbers) == 1:
-        return "%s %d" % (singular, numbers[0])
-    if list(numbers) == list(range(numbers[0], numbers[0] + len(numbers))):
-        return "%s %d-%d" % (plural, numbers[0], numbers[-1])
-    return "%s %s" % (plural, ", ".join(str(n) for n in numbers))
-
-
 def page_prompt(page: int, total: int, doc_name: str = "") -> str:
     """What the vision model is asked about a single document page."""
     where = " of %s" % doc_name if doc_name else ""
@@ -137,7 +129,7 @@ def group_prompt(pages: Sequence[int], total: int, doc_name: str = "") -> str:
     in reading order) shown as Image 1 to Image ``len(pages)``."""
     count = len(pages)
     where = " of %s" % doc_name if doc_name else ""
-    page_span = _format_number_run(pages, "page", "pages")
+    page_span = llmpages.span(pages)
     return "\n\n".join((
         "You are looking at %s in that order out of a total %d%s, shown as "
         "Image 1 to Image %d." % (page_span, total, where, count),
@@ -185,8 +177,8 @@ def are_ads(
     """Whether each page of ``paths`` (in reading order) is a confirmed
     advertisement page to remove."""
     prepare = prepare or (
-        lambda path, dest: aiads.prepare_for_looking(
-            path, dest, geometry=LOOK_GEOMETRY, fallback_to_source=False
+        lambda path, dest: llmpages.prepared(
+            path, dest, geometry=LOOK_GEOMETRY, original=llmpages.NEVER
         )
     )
     count = len(paths)

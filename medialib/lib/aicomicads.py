@@ -29,6 +29,7 @@ from collections.abc import Callable, Sequence
 from medialib.lib import (
     aiads,
     llmclient,
+    llmpages,
     llmroster,
     runlog,
     settings,
@@ -59,7 +60,7 @@ PURPOSE = "comic-ads"
 
 # Sharp enough to read small cover thumbnails, promotional text, URLs and
 # release-group banners while keeping vision token usage modest.
-LOOK_GEOMETRY = aiads.LOOK_GEOMETRY
+LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 
 # The ad check is given one item's time (llmItemSeconds) for every this many
 # pages so long omnibuses are not cut off partway through.
@@ -156,15 +157,6 @@ def resolve_models() -> list[llmclient.Llm]:
     return list(models)
 
 
-def _format_number_run(numbers: Sequence[int], singular: str, plural: str) -> str:
-    """``page 5`` / ``pages 1-8`` / ``pages 3, 6, 8``."""
-    if len(numbers) == 1:
-        return "%s %d" % (singular, numbers[0])
-    if list(numbers) == list(range(numbers[0], numbers[0] + len(numbers))):
-        return "%s %d-%d" % (plural, numbers[0], numbers[-1])
-    return "%s %s" % (plural, ", ".join(str(n) for n in numbers))
-
-
 def _chapter_ranges(
     total: int, chapters: Sequence[ComicChapter],
 ) -> list[tuple[int, str, int, int]]:
@@ -229,8 +221,8 @@ def chapter_overlap(
     ]
     for number, title, ch_start, ch_end, matched_pages, matched_images in overlaps:
         label = 'Chapter %d "%s"' % (number, title) if title else "Chapter %d" % number
-        page_span = _format_number_run(matched_pages, "page", "pages")
-        img_span = _format_number_run(matched_images, "Image", "Images")
+        page_span = llmpages.span(matched_pages)
+        img_span = llmpages.span(matched_images, "Image", "Images")
         end_note = (
             "; includes the end of this chapter"
             if ch_end in matched_pages else ""
@@ -275,7 +267,7 @@ def group_prompt(
     in reading order) shown as Image 1 to Image ``len(pages)``."""
     count = len(pages)
     where = " of %s" % book_name if book_name else ""
-    page_span = _format_number_run(pages, "page", "pages")
+    page_span = llmpages.span(pages)
     sections = [
         "You are looking at %s in that order out of a total %d%s, shown as "
         "Image 1 to Image %d." % (page_span, total, where, count)
@@ -338,8 +330,8 @@ def are_ads(
     a page at a time; a page still unanswered is asked of the next model.
     """
     prepare = prepare or (
-        lambda path, dest: aiads.prepare_for_looking(
-            path, dest, geometry=LOOK_GEOMETRY, fallback_to_source=False
+        lambda path, dest: llmpages.prepared(
+            path, dest, geometry=LOOK_GEOMETRY, original=llmpages.NEVER
         )
     )
     count = len(paths)

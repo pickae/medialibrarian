@@ -23,7 +23,7 @@ import subprocess
 import pytest
 
 from medialib.cli import convert_comics as cc
-from medialib.lib import aicomicpage, llmclient, llmroster, llmtraits, modelmeter
+from medialib.lib import aicomicpage, llmclient, llmpages, llmroster, llmtraits, modelmeter
 
 pytestmark = pytest.mark.pure
 
@@ -59,6 +59,9 @@ class _VisionModel:
 
     def sees_images(self) -> bool:
         return self.sees
+
+    def lanes(self) -> int:
+        return 1
 
     def ask(self, system, prompt, tally=None, images=(), **_kwargs):
         self.shown.append((system, prompt,
@@ -456,7 +459,7 @@ class TestImagePreparation:
             dest.write_bytes(_JPEG)
             return subprocess.CompletedProcess(argv, 0)
 
-        monkeypatch.setattr(aicomicpage.subprocess, "run", fake_run)
+        monkeypatch.setattr(llmpages.subprocess, "run", fake_run)
         result = aicomicpage._for_looking(str(page), str(dest))
 
         assert result == str(dest)
@@ -469,7 +472,7 @@ class TestImagePreparation:
         page.write_bytes(_PNG)
         dest = tmp_path / "01.png.look.jpg"
         monkeypatch.setattr(
-            aicomicpage.subprocess, "run",
+            llmpages.subprocess, "run",
             lambda *a, **k: (_ for _ in ()).throw(OSError("no convert")))
 
         assert aicomicpage._for_looking(str(page), str(dest)) == str(page)
@@ -479,7 +482,7 @@ class TestImagePreparation:
         page.write_bytes(_AVIF)
         dest = tmp_path / "01.avif.look.jpg"
         monkeypatch.setattr(
-            aicomicpage.subprocess, "run",
+            llmpages.subprocess, "run",
             lambda *a, **k: (_ for _ in ()).throw(OSError("no convert")))
 
         assert aicomicpage._for_looking(str(page), str(dest)) == ""

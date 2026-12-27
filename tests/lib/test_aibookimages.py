@@ -23,6 +23,7 @@ from medialib.cli import ingest_books as ib
 from medialib.lib import (
     aibookimages,
     llmclient,
+    llmpages,
     llmrequest,
     llmroster,
     modelmeter,
@@ -484,7 +485,7 @@ class TestMeterLoggingAndIntegration:
             calls.append(list(argv))
             dest.write_bytes(_JPEG)
 
-        monkeypatch.setattr(aibookimages.subprocess, "run", fake_run)
+        monkeypatch.setattr(llmpages.subprocess, "run", fake_run)
         result = aibookimages._for_looking(str(src), str(dest))
         assert result == str(dest)
         assert calls

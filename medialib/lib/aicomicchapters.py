@@ -51,23 +51,19 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 from medialib.lib import (
-    aicomicpage,
     aicontents,
     chaptertitles,
     comicchapters,
     comicpdf,
     enums,
     formatting,
-    llmbatch,
     llmclient,
+    llmpages,
     llmroster,
-    modelmeter,
     runlog,
-    safety,
     settings,
 )
 from medialib.lib.comicchapters import ComicChapter
@@ -77,7 +73,7 @@ __all__ = ["SWITCH_VARIABLE", "CONTENTS_VARIABLE", "MIN_PAGES_VARIABLE",
            "PURPOSE", "CONTENTS_PURPOSE", "LOOK_GEOMETRY", "SHORTEST_CHAPTER",
            "SYSTEM", "CONTENTS_SYSTEM", "PageRead", "enabled",
            "contents_enabled", "min_pages", "wanted", "group_prompt",
-           "page_prompt", "parse_page", "ask_of_pages", "all_answered",
+           "page_prompt", "parse_page", "all_answered",
            "read_comic_pages",
            "pick_starts",
            "account", "contents_prompt", "settled_chapters", "research_comic_chapters",
@@ -118,9 +114,6 @@ MAX_SIBLINGS = 30
 
 # The longest title taken; anything longer is a paragraph, not a title.
 MAX_TITLE_CHARS = 200
-
-# How many pages are made ready for looking at once.
-_PREPARE_THREADS = 4
 
 _STARTS = ("book", "chapter")
 _CONFIDENT = frozenset(("high", "certain", "sure", "medium", "moderate"))
@@ -399,83 +392,6 @@ def settled_chapters(answer: str, reads: Sequence[PageRead],
     return comicchapters.cover_first_page(chapters, reads[0].title), why
 
 
-def ask_of_pages(
-    paths: Sequence[str],
-    *,
-    models: Sequence[llmclient.Llm],
-    system: str,
-    group: Callable[[Sequence[int]], str],
-    alone: Callable[[int], str],
-    batch: Callable[[llmclient.Llm], int],
-    prepare: Callable[[str, str], str],
-    purpose: str,
-    failed: str,
-    meter_file: str = "",
-) -> list[str]:
-    """The vision ``models``' answer about each page of ``paths``, in order,
-    "" for a page none of them answered. ``batch`` pages are shown a request,
-    asked about with ``group`` of their page numbers (counted from 1), or
-    ``alone`` of one, as many requests at once as the model takes
-    (:meth:`llmclient.Llm.lanes`). A page one model did not answer is asked of the next.
-    ``failed`` is said, with the model's name and the error, of one that
-    fails; the requests are counted under ``purpose``."""
-    count = len(paths)
-    dests = [path + ".look.jpg" for path in paths]
-    pictures = [""] * count
-    answers: list[str] = [""] * count
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    try:
-        for llm in models:
-            pending = [at for at in range(count) if not answers[at]]
-            if not pending:
-                break
-            try:
-                with llm.serving(_detail) as bound:
-                    # The server may hold another model than the roster says.
-                    if not bound.sees_images():
-                        _detail("    %s does not see pictures"
-                                % (bound.model or llm.name))
-                        continue
-                    todo = [at for at in pending if not pictures[at]]
-                    with ThreadPoolExecutor(_PREPARE_THREADS) as pool:
-                        for at, picture in zip(todo, pool.map(
-                                lambda at: prepare(paths[at], dests[at]), todo),
-                                strict=True):
-                            pictures[at] = picture
-                    asked = [at for at in pending if pictures[at]]
-
-                    def ask(some: Sequence[int],
-                            bound: llmclient.Llm = bound) -> None:
-                        with spans.timing():
-                            found = bound.ask_pictures(
-                                system,
-                                group([at + 1 for at in some]),
-                                [alone(at + 1) for at in some],
-                                [pictures[at] for at in some],
-                                tally,
-                                objects=True,
-                            )
-                        for at, text in zip(some, found, strict=True):
-                            if text:
-                                answers[at] = text
-
-                    llmclient.at_once(llmbatch.split(asked, batch(bound)),
-                                      ask, bound.lanes())
-            except llmclient.LlmError as error:
-                _log(failed % (llm.name, error))
-    finally:
-        for path, dest, picture in zip(paths, dests, pictures, strict=True):
-            if dest != path:
-                safety.remove_quietly(dest)
-            if picture and picture not in (path, dest):
-                safety.remove_quietly(picture)
-        if tally.requests:
-            _detail("    " + modelmeter.rate_line(purpose, spans.seconds, tally))
-        if meter_file and tally.requests:
-            modelmeter.record(meter_file, spans, tally)
-    return answers
-
-
 def all_answered(answers: Sequence[str], book_name: str = "") -> bool:
     """Whether every page got an answer, saying so where one did not: a book
     read in part would be divided in part."""
@@ -498,16 +414,19 @@ def read_comic_pages(
     """What the vision ``models`` read off each page of ``paths``, in order;
     None when a page got no answer from any of them (:func:`all_answered`)."""
     count = len(paths)
-    answers = ask_of_pages(
+    answers = llmpages.ask(
         paths, models=models, system=SYSTEM,
         group=lambda pages: group_prompt(pages[0], len(pages), count, book_name),
-        alone=lambda page: page_prompt(page, count, book_name),
+        alone=lambda pages: [page_prompt(page, count, book_name)
+                             for page in pages],
         batch=lambda llm: llmroster.batch_size(llmroster.COMIC_CHAPTERS, llm),
-        prepare=prepare or (lambda path, dest: aicomicpage._for_looking(
-            path, dest, LOOK_GEOMETRY)),
+        prepare=prepare or (lambda path, dest: llmpages.prepared(
+            path, dest, geometry=LOOK_GEOMETRY,
+            original=llmpages.IF_READABLE)),
         purpose=PURPOSE, meter_file=meter_file,
-        failed="%s: the chapter search failed on %%s: %%s"
-               % (book_name or "book").replace("%", "%%"))
+        failed=lambda model, error, _left: _log(
+            "%s: the chapter search failed on %s: %s"
+            % (book_name or "book", model, error))).answers
     if not all_answered(answers, book_name):
         return None
     return [parse_page(text) for text in answers]
