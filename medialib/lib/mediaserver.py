@@ -298,6 +298,9 @@ def updated(kept: dict, movie: Movie, stamped: str = "") -> None:
     for at, entry in enumerate(kept["movies"]):
         if entry["key"] == movie.key:
             marked = set(entry.get("marked", ())) | ({stamped} if stamped else set())
+            if not stamped:
+                # An earlier stamp on what is now a day it was watched is none.
+                marked -= set(movie.film.dates)
             kept["movies"][at] = packed(movie)
             if marked:
                 kept["movies"][at]["marked"] = sorted(marked)
