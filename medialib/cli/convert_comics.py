@@ -94,6 +94,8 @@ from medialib.lib import (
     aicomicscan,
     archives,
     av1gpu,
+    chapterimprove,
+    chapterphases,
     clioptions,
     comicchapters,
     comicpdf,
@@ -201,17 +203,19 @@ f | <fuzz> | when trimming, how many percent color difference gets still
                     trimmed, default {fuzz}
 O | <phases> | do only these lossless phases on <input>, comma-separated, in
                     the order typed and stopping at the first that fails:
-                    names, repack, empty, ads and chapters. <input> is left as
-                    it is: a book the phases change is written as a stored .cbz
-                    into the mirrored folder under <outputDir>, a book they
-                    leave as it was is not (-c copies it), and a book already
-                    there is skipped. Cannot be combined with -k, -Q, -u, -g,
-                    -s, -m or -f.
+                    names, repack, empty, ads, add-chapters (for books that
+                    have none) and improve-chapters (better titles for those
+                    that have some). <input> is left as it is: a book the
+                    phases change is written as a stored .cbz into the mirrored
+                    folder under <outputDir>, a book they leave as it was is
+                    not (-c copies it), and a book already there is skipped.
+                    Cannot be combined with -k, -Q, -u, -g, -s, -m or -f.
 P | <text> | With -A: your own instructions for the chapters of a long
                     book: which pages start one and how they are titled, e.g.
                     "one chapter per issue, titled 'Issue 3: <story title>'".
                     Not used for dropping ads or blank pages, nor for the
-                    crop. With -O, chapters has to be among the phases.
+                    crop. With -O, add-chapters or improve-chapters
+                    has to be among the phases.
 {redo}
 c |  | with -O, copy the books the phases left as they were from <input>
                     into <outputDir> verbatim too
@@ -351,7 +355,10 @@ Phases (-O):
                 layout and stored zip
     empty       drop blank pages (uses the vision model under -A)
     ads         drop advertisement pages (needs -A)
-    chapters    find and write chapters for long books (needs -A)"""
+    add-chapters      find and write chapters for long books that have none
+                      (needs -A)
+    improve-chapters  make the chapter titles of books that have some better
+                      (needs -A)"""
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -918,8 +925,10 @@ class Run:
         # Asked only of a book that is being packaged: a model's time is not
         # spent on one left out above. Selected per-book phases run in
         # dependency waves via llmclient.at_once.
-        post_phases = ("ads", "chapters", "repack") if not self.keep_pages \
-            else ("chapters", "repack")
+        post_phases: tuple[str, ...] = (
+            "chapters", chapterphases.IMPROVE, "repack")
+        if not self.keep_pages:
+            post_phases = ("ads", *post_phases)
         phase_result = apply_book_phases(
             book_avif, file_name, post_phases,
             source=source,
@@ -965,8 +974,10 @@ class Run:
             "Repackaged unconverted (%d of %d page(s) already starved): %s"
             % (starved, measured, file_name))
         source = comicchapters.take_source(self._source_path(partial_path))
-        post_phases = ("ads", "chapters", "repack") if not self.keep_pages \
-            else ("chapters", "repack")
+        post_phases: tuple[str, ...] = (
+            "chapters", chapterphases.IMPROVE, "repack")
+        if not self.keep_pages:
+            post_phases = ("ads", *post_phases)
         phase_result = apply_book_phases(
             book_temp, file_name, post_phases,
             source=source,
@@ -1003,10 +1014,11 @@ class Run:
 
     def _record_chapter_outcome(self, file_name: str, outcome: str,
                                 count: int) -> None:
-        if outcome == "kept":
+        if outcome in ("kept", "improved"):
             self.counters.bump("booksChaptersKept")
-            runlog.detail("%s: its own %d chapter(s) kept"
-                          % (file_name, count))
+            runlog.detail("%s: its own %d chapter(s) kept%s"
+                          % (file_name, count, ", with better titles"
+                             if outcome == "improved" else ""))
         elif outcome == "written":
             self.counters.bump("booksChaptered")
             runlog.detail("%s: %d chapter(s) written" % (file_name, count))
@@ -1462,6 +1474,16 @@ def _input_chapters(book_dir: str, source: dict) -> list:
                         if entry.is_file()), key=page_key))
 
 
+def _better_titles(kept: Sequence, file_name: str, meter_file: str) -> list[str]:
+    """The titles of the chapters a book brought along, made better."""
+    titles = [chapter.title for chapter in kept]
+    with llmclient.time_limit(llmroster.item_seconds()), llmclient.guarded(
+            "the look over the chapter titles of %s" % file_name, log):
+        titles = chapterimprove.improved(
+            titles, os.path.splitext(file_name)[0], meter_file=meter_file)
+    return titles
+
+
 def _number_pages(book_dir: str) -> None:
     """A book's pages renamed 01, 02, 03 ... in their reading order, so every
     reader shows them in that order whatever their names said. Per folder by
@@ -1658,7 +1680,7 @@ def apply_book_phases(
     again: redo.Redo = redo.NOTHING,
 ) -> BookPhaseResult:
     """Run the selected per-book ``phases`` (a subset of ``empty``, ``ads``,
-    ``chapters``, ``repack``) on ``book_dir`` in dependency waves via
+    ``chapters``, ``improve-chapters``, ``repack``) on ``book_dir`` in dependency waves via
     :func:`run_phase_waves`.
 
     Shared by full ``convert-comics`` runs and ``-O`` phase runs. Where
@@ -1673,6 +1695,7 @@ def apply_book_phases(
     do_empty = "empty" in selected
     do_ads = "ads" in selected
     do_chapters = "chapters" in selected
+    do_improve = chapterphases.IMPROVE in selected
     do_repack = "repack" in selected
     ways = comicchapters.styles()
     fields = (source or {}).get("fields") or ()
@@ -1777,9 +1800,16 @@ def apply_book_phases(
             else:
                 found_chapters = []
 
+        improved = False
+        if do_improve and kept and ways and not found_chapters:
+            titles = _better_titles(kept, file_name, contents_meter)
+            improved = titles != [chapter.title for chapter in kept]
+            kept = [chapter._replace(title=title)
+                    for chapter, title in zip(kept, titles, strict=True)]
+
         should_finalize = (
             finalize or do_repack or result.empty_dropped > 0
-            or result.ads_dropped > 0 or bool(found_chapters)
+            or result.ads_dropped > 0 or bool(found_chapters) or improved
         )
         if should_finalize:
             _number_pages(book_dir)
@@ -1787,8 +1817,8 @@ def apply_book_phases(
         if not do_chapters:
             if should_finalize and kept and ways:
                 comicchapters.write_comic_chapters(book_dir, kept, ways, fields)
-            result.chapter_outcome = "off"
-            result.chapter_count = 0
+            result.chapter_outcome = "improved" if improved else "off"
+            result.chapter_count = len(kept) if improved else 0
             return
 
         if not ways:
@@ -1797,7 +1827,7 @@ def apply_book_phases(
         if kept:
             if should_finalize:
                 if comicchapters.write_comic_chapters(book_dir, kept, ways, fields):
-                    result.chapter_outcome = "kept"
+                    result.chapter_outcome = "improved" if improved else "kept"
                     result.chapter_count = len(kept)
                 else:
                     result.chapter_outcome = "none"
@@ -2356,10 +2386,12 @@ def main(argv: list, program: str = "convert-comics",
         if only_plan is None or redo.refuse(
                 declaration, parts, redo.CHAPTERS,
                 "chapters" in only_plan[0],
-                "needs chapters among the phases named in -O") \
+                "needs add-chapters among the phases named in -O") \
                 or clioptions.refuse_instructions(
-                    declaration, result, "chapters" in only_plan[0],
-                    "needs chapters among the phases named in -O"):
+                    declaration, result,
+                    bool({"chapters", chapterphases.IMPROVE} & set(only_plan[0])),
+                    "needs add-chapters or improve-chapters among the phases "
+                    "named in -O"):
             return 1
         tasks = only_mod.tasks_for_phases(
             only_plan[0], has_pdfs=only_mod.has_pdf_inputs([only_plan[1]]))

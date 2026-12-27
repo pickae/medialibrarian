@@ -136,6 +136,28 @@ through.
 A transcript does not say who is speaking, so the model works speakers out from
 what they say: introductions, names, how they address each other.
 
+## Only adding, or only improving (`-O`)
+
+Without `-O` every input gets new chapters. With it, and `-A`, what an input
+holds already decides:
+
+| Phase | Inputs with chapters | Inputs without |
+| --- | --- | --- |
+| `add-chapters` | left alone | given chapters, as above |
+| `improve-chapters` | their own chapters with [better titles](#better-titles) | left alone |
+| both, separated by a comma | better titles | given chapters |
+
+    generate-chapters -A -w -O add-chapters,improve-chapters talks/ chapters/
+
+One chapter for the whole of a recording counts as none. `improve-chapters`
+needs no transcript, so it takes seconds a file. It never moves a start, and
+where a recording's chapters are only numbers it looks for the book's table of
+contents first, as [`concat-audio`](concat-audio.md#chapters-and-cover) does.
+`-P` says how you want the titles.
+
+The same two words work in [`concat-audio`](concat-audio.md#books-that-are-joined-already--o)
+and [`convert-comics`](convert-comics.md#single-phase-sweeps--o).
+
 ## Making them again (`-R`)
 
 `-R chapters` makes the chapter files again that are there already, for

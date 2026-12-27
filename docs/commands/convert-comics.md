@@ -367,9 +367,11 @@ printed on the pages. Which pages are ads is decided without the text.
 
 - Books of 100 pages or fewer are not searched. `-x comicChapterMinPages=40`
   lowers that.
-- A book that brings chapters along keeps them, unless `-R chapters` is given.
+- A book that brings chapters along keeps them, with
+  [better titles](generate-chapters.md#better-titles), unless `-R chapters` is
+  given.
 - A book already in the output is skipped.
-- It needs `-A`, and `chapters` among the phases of an `-O`.
+- It needs `-A`, and `add-chapters` among the phases of an `-O`.
 
 ### New chapters for a book that has them (`-R`)
 
@@ -378,15 +380,15 @@ as well, its folders and its bookmarks alike. The pages stay in their order.
 Books converted earlier are given new chapters without being encoded again by
 
 ```
-convert-comics -A -O chapters -R chapters Comics/ Fixed/
+convert-comics -A -O add-chapters -R chapters Comics/ Fixed/
 ```
 
 which writes them into `Fixed/` and leaves `Comics/` as it is. A book in which no
 chapters are found keeps its own. The chapters replaced are kept as text, page
 and title, under `logs/convert-comics/replaced/`; the rest is as
 [`generate-chapters -R`](generate-chapters.md#making-them-again--r) has it. A
-`.cbz` that is in the output already is skipped as ever. With `-O`, `chapters`
-has to be among the phases.
+`.cbz` that is in the output already is skipped as ever. With `-O`,
+`add-chapters` has to be among the phases.
 
 ## Plain archives
 
@@ -441,7 +443,7 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
 - Books are processed in parallel through the same per-book pipeline as a full
   run: `names` settles collective names up front, then each book is unpacked
   once into RAM and its selected per-book phases run in dependency waves
-  (`ads` and `chapters` selected together look at each page of a long book
+  (`ads` and `add-chapters` selected together look at each page of a long book
   once, for both).
 - A book they change (or rename, or under `repack` turn from another container
   into a stored `.cbz`) is written atomically as a stored `.cbz` into its
@@ -463,7 +465,8 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
 | `repack` | strips `__MACOSX`/`._` and non-image junk, flattens stray non-chapter folders, drops alternate-format duplicate pages, numbers pages, writes existing chapters in `comicChapterStyle` and stores members at zip level 0; skips archives that are already clean | no |
 | `empty` | drops blank/empty pages (`< 10 KiB`, or `< 40 KiB` judged by `comic-page-check` under `-A`), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | optional |
 | `ads` | drops advertisement and promotional pages judged by `comic-ads` (with page-range and chapter-overlap context), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | yes |
-| `chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and, without `-R chapters`, books that already carry chapters | yes |
+| `add-chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and, without `-R chapters`, books that already carry chapters. `chapters` is another word for it | yes |
+| `improve-chapters` | gives the chapters a book already carries [better titles](generate-chapters.md#better-titles), whatever its length; leaves books without chapters alone | yes |
 
 Every archive write builds the `.cbz` in RAM scratch, preserves or records
 the zip comment (provenance), and replaces the file atomically. `-O` cannot be

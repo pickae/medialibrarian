@@ -17,6 +17,14 @@ Usage:
     -k, --keep-names
             keep the output names as they are; by default they are made
             safe for Android and iOS (no : ? * " < > | and the like).
+    -O, --only <phases>
+            with -A: join nothing, and only work on the chapters of
+            books that are joined already, comma-separated:
+            add-chapters gives chapters to those that have none,
+            from a transcript; improve-chapters makes the titles of
+            those that have some better. <inputDir> is left as it is:
+            a book whose chapters change is copied into <outputDir>
+            with the new ones.
     -h, --help
             print this help page.
     -A, --ai

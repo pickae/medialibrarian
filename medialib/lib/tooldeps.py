@@ -53,6 +53,7 @@ COMMAND_TOOLS = {
     "convert-audio": ("ffmpeg", "ffprobe", "rsync", imagemagick.CONVERT_SPEC),
     "convert-video": ("ffmpeg", "ffprobe"),
     "transcribe-audio": ("ffmpeg", "pipx"),
+    "generate-chapters": ("ffprobe",),
 }
 
 # The Python packages pyproject.toml declares, each with what it is for. Every

@@ -426,6 +426,58 @@ class TestOnlyChapters:
         ]
 
 
+class TestImproveChapters:
+    """-O improve-chapters: only the titles of chapters a book brought along."""
+
+    BIG = b"C" * (12 * 1024)
+
+    @pytest.fixture
+    def run(self, tmp_path, monkeypatch):
+        for name, folders in (("Has.cbz", ("01 Act One", "02 Actt Two")),
+                              ("None.cbz", ("",))):
+            _make_cbz(tmp_path / "in" / name, {
+                os.path.join(folder, "%d%d.avif" % (at, page)): self.BIG
+                for at, folder in enumerate(folders) for page in (1, 2, 3)})
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_k: 0)
+        self.looked: list = []
+        self.searched: list = []
+
+        def improved(titles, about, **_more):
+            self.looked.append((about, list(titles)))
+            return [title.replace("Actt", "Act") for title in titles]
+
+        def find(_pages, *, book_name="", **_kwargs):
+            self.searched.append(book_name)
+            return [comicchapters.ComicChapter(0, "Salt"),
+                    comicchapters.ComicChapter(2, "Rope")]
+        monkeypatch.setattr(cc.chapterimprove, "improved", improved)
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters", find)
+
+        def go(phases):
+            assert cc.main(["-O", phases, "-A", "-x", "comicChapterMinPages=2",
+                            str(tmp_path / "in"), str(tmp_path / "out")],
+                           program="convert-comics",
+                           script_dir=str(tmp_path / "home")) == 0
+            return {path.name: sorted({name.split("/")[0] for name in _read_cbz(path)[0]
+                                       if "/" in name})
+                    for path in (tmp_path / "out").glob("*.cbz")}
+        return go
+
+    def test_alone_it_leaves_a_book_without_any(self, run):
+        assert run("improve-chapters") == {"Has.cbz": ["01 Act One", "02 Act Two"]}
+        assert self.looked == [("Has", ["Act One", "Actt Two"])]
+        assert self.searched == []
+
+    @pytest.mark.parametrize("phase", ["add-chapters", "chapters"])
+    def test_add_chapters_leaves_a_book_with_some(self, run, phase):
+        assert run(phase) == {"None.cbz": ["01 Salt", "02 Rope"]}
+        assert self.looked == [] and self.searched == ["None.cbz"]
+
+    def test_both_do_both(self, run):
+        assert run("add-chapters,improve-chapters") == {
+            "Has.cbz": ["01 Act One", "02 Act Two"], "None.cbz": ["01 Salt", "02 Rope"]}
+
+
 class TestRedoChapters:
     """-R chapters: a book that brought chapters is given new ones."""
 
@@ -535,11 +587,12 @@ class TestRedoChapters:
         for argv, said in (
                 (["-R", "chapters"], "-R chapters needs -A"),
                 (["-A", "-O", "empty", "-R", "chapters"],
-                 "needs chapters among the phases"),
+                 "needs add-chapters among the phases"),
                 (["-A", "-R", "pages"], "pages"),
                 (["-P", "x"], "(your own instructions for the model) needs -A"),
                 (["-A", "-O", "ads", "-P", "x"],
-                 "needs chapters among the phases")):
+                 "needs add-chapters or improve-chapters among the phases"),
+                (["-O", "improve-chapters"], "only under -A")):
             assert cc.main([*argv, str(tmp_path / "in"), str(tmp_path / "out")],
                            program="convert-comics",
                            script_dir=str(tmp_path / "home")) == 1

@@ -49,18 +49,20 @@ Options:
     -O, --only <phases>
                     do only these lossless phases on <input>, comma-separated, in
                     the order typed and stopping at the first that fails:
-                    names, repack, empty, ads and chapters. <input> is left as
-                    it is: a book the phases change is written as a stored .cbz
-                    into the mirrored folder under <outputDir>, a book they
-                    leave as it was is not (-c copies it), and a book already
-                    there is skipped. Cannot be combined with -k, -Q, -u, -g,
-                    -s, -m or -f.
+                    names, repack, empty, ads, add-chapters (for books that
+                    have none) and improve-chapters (better titles for those
+                    that have some). <input> is left as it is: a book the
+                    phases change is written as a stored .cbz into the mirrored
+                    folder under <outputDir>, a book they leave as it was is
+                    not (-c copies it), and a book already there is skipped.
+                    Cannot be combined with -k, -Q, -u, -g, -s, -m or -f.
     -P, --prompt <text>
                     With -A: your own instructions for the chapters of a long
                     book: which pages start one and how they are titled, e.g.
                     "one chapter per issue, titled 'Issue 3: <story title>'".
                     Not used for dropping ads or blank pages, nor for the
-                    crop. With -O, chapters has to be among the phases.
+                    crop. With -O, add-chapters or improve-chapters
+                    has to be among the phases.
     -R, --redo <parts>
                     Do these again although they are there already: chapters.
                     Everything else stays as it is.
@@ -84,6 +86,9 @@ Phases (-O):
                 layout and stored zip
     empty       drop blank pages (uses the vision model under -A)
     ads         drop advertisement pages (needs -A)
-    chapters    find and write chapters for long books (needs -A)
+    add-chapters      find and write chapters for long books that have none
+                      (needs -A)
+    improve-chapters  make the chapter titles of books that have some better
+                      (needs -A)
 
 Nothing was changed.

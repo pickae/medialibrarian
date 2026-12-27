@@ -30,6 +30,7 @@ import sys
 import tempfile
 
 from medialib import commands
+from medialib.cli import concat_audio_chapters
 from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
@@ -37,6 +38,7 @@ from medialib.lib import (
     audiostitch,
     bookformat,
     chapterimprove,
+    chapterphases,
     chapters,
     cleannamescollectively,
     cleannamesindividually,
@@ -84,6 +86,13 @@ u |  | uniform: even out a subfolder whose files differ in channel
             files that differ are encoded.
 k |  | keep the output names as they are; by default they are made
             safe for Android and iOS (no : ? * " < > | and the like).
+O | <phases> | with -A: join nothing, and only work on the chapters of
+            books that are joined already, comma-separated:
+            add-chapters gives chapters to those that have none,
+            from a transcript; improve-chapters makes the titles of
+            those that have some better. <inputDir> is left as it is:
+            a book whose chapters change is copied into <outputDir>
+            with the new ones.
 h |  | print this help page.
 """
 
@@ -128,8 +137,8 @@ USAGE_TAIL = """
     pdftoppm (renders a booklet PDF's first page as the cover; without it the
     embedded cover art is used instead), flock (numbers the progress lines)"""
 
-OPT_VARS = "p:pretreat u:uniform k:keepNames"
-OPT_LONG = "p:pretreat u:uniform k:keep-names h:help"
+OPT_VARS = "p:pretreat u:uniform k:keepNames O:onlyPhases"
+OPT_LONG = "p:pretreat u:uniform k:keep-names O:only h:help"
 
 IMAGE_SIZE_LIMIT = 700000
 DPI = 300
@@ -1125,7 +1134,20 @@ def main(argv: list, program: str = "concat-audio",
     if safety.require_separate_output(input_dir, output_dir):
         return 1
 
+    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"])
+    if phases is None:
+        return 1
+    for letter in "puk" if phases else "":
+        if letter in result.given:
+            clioptions.refuse_usage(
+                declaration, "-O joins nothing, and -%s is for joining.\n"
+                "Drop one." % letter)
+            return 1
+
     try:
+        if phases:
+            return concat_audio_chapters.run(input_dir, output_dir, phases,
+                                             script_dir)
         return _settle_and_run(input_dir, output_dir, pretreat, program,
                                script_dir, keep_names="k" in result.given,
                                uniform="u" in result.given)
