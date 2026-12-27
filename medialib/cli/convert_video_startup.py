@@ -10,6 +10,7 @@ import subprocess
 
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_probes as probes
+from medialib.cli import convert_video_scenes as scenes
 from medialib.lib import (
     codecs,
     ffmpegselect,
@@ -110,6 +111,9 @@ def _validate(settings, video_args: str, grain: str,
         return ('The -g film grain level must be off, or an integer between 0 '
                 'and 50 - where 0 asks for the per-source probe (got "%s").'
                 % grain)
+    refused = scenes.refusal(settings, video_args)
+    if refused:
+        return refused
     settings.encoder = encoder
     return ""
 
@@ -487,6 +491,12 @@ def _summarise_grain(settings, grain: str) -> None:
     if settings.encoder != "libsvtav1":
         log("Film grain: not available with %s, none synthesised."
             % settings.encoder)
+    elif scenes.grain_wanted(settings) and not settings.auto_video_profile:
+        log("Film grain: a level for each stretch of scenes, measured beside the "
+            "encode (-S off goes back to %s). Lossy: the source grain is denoised "
+            "away and re-generated at playback."
+            % ("the encoder's own estimate" if settings.grain_auto
+               else "one level per film"))
     elif settings.auto_video_profile and not grain:
         auto_label = ("automatic per-scene (%s)" % _auto_grain_label(settings)
                       if settings.svt_av1_auto_grain else "measured per file")
