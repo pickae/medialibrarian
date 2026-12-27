@@ -21,7 +21,7 @@ pytestmark = pytest.mark.pure
 PAGES = aiads.Kind(
     task=llmroster.DOCUMENT_ADS, switch="documentAdsLlm", purpose="ads",
     what="leaflet", unit="page", role="You look at leaflets.",
-    keep=("the text",), ask_one="Is it?", ask_each="Which are?")
+    keep=("the text",))
 IMAGES = dataclasses.replace(PAGES, unit="image")
 
 AD = {"verdict": "ad", "confidence": "high", "why": "a shop"}
@@ -126,9 +126,9 @@ def test_the_context_of_the_pages_is_told():
     told = aiads.group_prompt(PAGES, [2, 3], 9, "Pumps", "In part 1.")
     assert told.startswith("You are looking at pages 2-3 in that order out of "
                            "a total 9 of Pumps, shown as Image 1 to Image 2."
-                           "\n\nIn part 1.\n\nWhich are?")
+                           "\n\nIn part 1.\n\nAnswer with a JSON array only")
     assert aiads.page_prompt(PAGES, 9, 9).startswith(
-        "You are looking at page 9 out of a total 9.\n\nIs it?")
+        "You are looking at page 9 out of a total 9.\n\nAnswer with JSON only")
 
 
 def _drop(kind, *said, protected=()):

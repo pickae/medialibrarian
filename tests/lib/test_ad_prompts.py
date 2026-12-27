@@ -15,7 +15,13 @@ import pathlib
 
 import pytest
 
-from medialib.lib import aibookimages, aicomicads, aicomicscan, aidocumentads
+from medialib.lib import (
+    aiads,
+    aibookimages,
+    aicomicads,
+    aicomicscan,
+    aidocumentads,
+)
 from medialib.lib.comicchapters import ComicChapter
 
 pytestmark = pytest.mark.pure
@@ -74,6 +80,35 @@ def _book(paths, model):
     aibookimages.junk_images(str(folder), paths, ("3.jpg",),
                              book_name="The Salt Lantern.epub", lookers=[model],
                              prepare=lambda path, _dest: path)
+
+
+def _told(name):
+    return "\n".join(json.loads((HOME / (name + ".json")).read_text(
+        encoding="utf-8"))["system"])
+
+
+@pytest.mark.parametrize("name", ["comic", "comicAndChapters", "document", "book"])
+def test_every_check_is_told_what_holds_for_every_work(name):
+    told = _told(name)
+    layers = [aiads.COMMON_KEEP, aiads.COMMON_ADS, aiads.COMMON_POSITION,
+              aiads.COMMON_SAFETY]
+    if name != "book":
+        layers += [aiads.PAGE_KEEP, aiads.PAGE_SAFETY]
+    for line in (line for layer in layers for line in layer):
+        assert told.count("- %s\n" % line) == 1
+
+
+def test_the_two_checks_of_a_comic_are_told_the_same_of_it():
+    kind = aicomicads.KIND
+    for line in (*kind.keep, *kind.ads, *kind.position, *kind.safety):
+        assert line in _told("comic") and line in _told("comicAndChapters")
+
+
+@pytest.mark.parametrize("name", ["document", "book"])
+@pytest.mark.parametrize("word", ["comic", "scanlat", "release-group",
+                                  "collected edition", "panel"])
+def test_what_is_said_of_comics_stays_with_them(name, word):
+    assert word not in _told(name).lower()
 
 
 @pytest.mark.parametrize("name, check, batch", [

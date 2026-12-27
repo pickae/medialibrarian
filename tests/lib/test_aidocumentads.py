@@ -106,9 +106,15 @@ class TestFilters:
 
         # The named cover stays, whatever the model took it for.
         assert aidocumentads.filter_image_ads(
-            ["cover.jpg", "p2.jpg", "p3.jpg"], doc_name="doc",
+            ["cover.jpg", "p2.jpg", "p3.jpg", "p4.jpg"], doc_name="doc",
+            check_ads=lambda *_a, **_k: _judged(True, True, False, False),
+        ) == (["cover.jpg", "p3.jpg", "p4.jpg"], 1)
+
+        # Most pages flagged -> a brochure, or a model that is wrong
+        assert aidocumentads.filter_image_ads(
+            pages, doc_name="doc",
             check_ads=lambda *_a, **_k: _judged(True, True, False),
-        ) == (["cover.jpg", "p3.jpg"], 1)
+        ) == (pages, 0)
 
         # Single page -> never checked
         called = []

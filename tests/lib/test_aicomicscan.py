@@ -15,7 +15,7 @@ import threading
 
 import pytest
 
-from medialib.lib import aiads, aicomicads, aicomicscan, llmclient, modelmeter
+from medialib.lib import aicomicads, aicomicscan, llmclient, modelmeter
 from medialib.lib.aicomicchapters import PageRead
 
 pytestmark = pytest.mark.pure
@@ -151,15 +151,3 @@ def test_a_model_that_fails_is_no_ads(tmp_path):
 
     assert _scan(_pages(tmp_path, 2), _Broken({})) == \
         aicomicscan.Scan([None, None], None)
-
-
-def test_both_checks_are_told_to_keep_the_books_own_pages():
-    for item in aicomicads.OWN_PAGES:
-        assert item in aicomicscan.SYSTEM
-        assert item in aiads.system_prompt(aicomicads.KIND)
-
-
-def test_both_checks_are_told_what_only_looks_like_the_books_own_page():
-    for item in (*aicomicads.AD_PAGES, aicomicads.WHOLE_PAGE_RULE):
-        assert item in aicomicscan.SYSTEM
-        assert item in aiads.system_prompt(aicomicads.KIND)

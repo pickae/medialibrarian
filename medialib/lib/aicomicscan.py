@@ -50,6 +50,8 @@ _SHAPE = (
     '"why": "<for ad: what it promotes, in a few words; else empty>"}'
 )
 
+_TOLD = aiads.layers(aicomicads.KIND)
+
 SYSTEM = "\n\n".join((
     "You look through the pages of one long comic book file, in reading "
     "order. It may be several comic books concatenated (an omnibus or "
@@ -59,20 +61,18 @@ SYSTEM = "\n\n".join((
     'Answer "chapter" for a page that starts a chapter or part inside a '
     'book: a chapter title page or splash ("Chapter 3", "Part Two", a '
     "story's title over its first page).",
-    'Answer "ad" for advertising or promotional material that is not part of '
-    "this book's own content, to be removed:\n"
-    + "\n".join("- " + item for item in (
-        *aiads.COMMON_AD_CRITERIA, *aicomicads.AD_PAGES))
-    + "\n- A page that only lists other publications by the same authors or "
-    "publisher, with or without pictures.",
+    aiads.listed(
+        'Answer "ad" for advertising or promotional material that is not part of '
+        "this work's own content, to be removed:", (
+            *_TOLD.ads,
+            "a page that only lists other publications by the same authors or "
+            "publisher, with or without pictures")),
     'Answer "story" for every other page: story pages that continue, tables '
     "of contents, credits and copyright pages, letters pages, sketches, "
-    "pin-ups, blank pages, and:\n"
-    + "\n".join("- " + item for item in aicomicads.OWN_PAGES),
-    aiads.COMMON_POSITION_GUIDANCE,
-    "Safety rule: when in doubt whether a page is an ad, or when it could "
-    "plausibly belong to this book's own content, do not answer \"ad\". "
-    + aicomicads.WHOLE_PAGE_RULE,
+    "pin-ups and blank pages.",
+    aiads.listed("These belong to the work and are never ads:", _TOLD.keep),
+    aiads.listed("Where to look closely for ads:", _TOLD.position),
+    aiads.listed("Before you call a page an ad:", _TOLD.safety),
     "Give the title of a start as printed on the page - with the series "
     "name, issue or volume number and story title where they are printed - "
     'or "" when there is none or it cannot be read. Do not invent one.',
