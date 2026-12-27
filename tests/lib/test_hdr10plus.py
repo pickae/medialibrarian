@@ -146,7 +146,7 @@ class TestTheJsonReaders:
 
 
 class TestInjectMetadata:
-    def _inject(self, tmp_path, **answers):
+    def _inject(self, tmp_path, start=0.0, **answers):
         scratch = tmp_path / "scratch"
         scratch.mkdir()
         out = str(scratch / "video.mkv")
@@ -154,7 +154,7 @@ class TestInjectMetadata:
         logs = []
         status = hdr10plus.inject_metadata(
             "video.mkv", _metadata(tmp_path), out, "24000/1001", str(scratch),
-            log=logs.append, run=run)
+            start=start, log=logs.append, run=run)
         return status, logs, out, run, scratch
 
     def test_the_chain_runs_in_order_and_leaves_only_the_matroska(self,
@@ -174,6 +174,12 @@ class TestInjectMetadata:
                                 "--default-duration", "0:24000/1001fps",
                                 injected]
         assert sorted(os.listdir(scratch)) == ["video.mkv"]
+
+    def test_a_video_that_starts_late_keeps_its_start(self, tmp_path):
+        _status, _logs, _out, run, _scratch = self._inject(tmp_path,
+                                                           start=0.0213)
+        argv = run.calls[2]
+        assert argv[argv.index("--sync") + 1] == "0:21"
 
     def test_a_length_mismatch_is_refused_though_the_tool_exits_0(self,
                                                                    tmp_path):

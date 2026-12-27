@@ -110,7 +110,8 @@ def candidates_near(expected: float, chapters: Sequence[float],
     if not found:
         cut = scenecuts.pick_cut(list(frames), expected)
         if cut is not None:
-            found.append(Candidate(round(cut[0], 3), cut[1]))
+            found.append(Candidate(
+                round((cut.before + cut.time) / 2, 3), cut.kind))
     near = [mark for mark in chapters
             if abs(mark - expected) <= CHAPTER_SECONDS]
     if near:

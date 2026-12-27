@@ -57,6 +57,15 @@ class TestThePlan:
         assert "could not be told" in plan.reason
 
 
+class TestAPictureChangeAlone:
+    def test_the_seam_is_halfway_before_the_new_picture(self):
+        frames = [scenecuts.Frame(100 + index / 25,
+                                  40.0 if index == 10 else 0.5, False)
+                  for index in range(20)]
+        assert seriessplit.candidates_near(100.0, [], frames, []) == [
+            seriessplit.Candidate(100.38, "scene")]
+
+
 class TestTheModelsAnswer:
     @pytest.mark.parametrize("answer,pick", [
         ('{"pick": 2}', 1), ('{"pick": "1"}', 0), ('{"pick": "unsure"}', None),

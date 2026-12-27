@@ -95,12 +95,12 @@ def metadata_windows(path):
                 if isinstance(scene, dict)), default=0)
 
 
-def inject_metadata(video, metadata, out, fps, scratch, log=runlog.log,
-                    run=dolbyvision._subprocess_run):
+def inject_metadata(video, metadata, out, fps, scratch, start=0.0,
+                    log=runlog.log, run=dolbyvision._subprocess_run):
     """<video>'s HEVC stream with the HDR10+ <metadata> interleaved into it, as
     a video-only Matroska at <out>. <fps> is the frame rate as ffprobe reports
     it ("24000/1001"), which mkvmerge is given because the raw stream carries
-    no timing of its own.
+    no timing of its own, and <start> the second its first frame is shown at.
 
     The two raw streams it passes through are written under <scratch> and
     removed as soon as the next step has read them. A video and a JSON of
@@ -147,8 +147,9 @@ def inject_metadata(video, metadata, out, fps, scratch, log=runlog.log,
     if done.returncode != 0 or not dolbyvision._nonempty(injected):
         return failed(dolbyvision._reason(said))
 
+    delay = ["--sync", "0:%.0f" % (start * 1000)] if start else []
     done = ran(["mkvmerge", "--quiet", "-o", out, "--default-duration",
-                "0:%sfps" % fps, injected])
+                "0:%sfps" % fps, *delay, injected])
     safety.remove_quietly(injected)
     # mkvmerge exits 1 for warnings, with the file written.
     if not toolcapture.warnings_at_most(done.returncode) \

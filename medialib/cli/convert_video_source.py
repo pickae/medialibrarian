@@ -73,6 +73,57 @@ def video_frame_rate(path: str) -> str:
     return first if re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", first) else ""
 
 
+def start_time(path: str) -> float:
+    """The second the first stream of <path> starts at, 0 when it cannot be
+    read."""
+    text = _probe(["ffprobe", "-v", "error", "-show_entries",
+                   "format=start_time", "-of", "default=nk=1:nw=1", path])
+    return formatting.awk_number(text.strip())
+
+
+def lateness_of(path: str, stream: str = "v:0") -> float:
+    """How long after the container a <stream> of <path> starts, 0 when it
+    cannot be read. Read off its first packet: a stream that starts more than a
+    few seconds late has no start time of its own."""
+    text = _probe(["ffprobe", "-v", "error", "-select_streams", stream,
+                   "-read_intervals", "%+#1",
+                   "-show_entries", "packet=pts_time",
+                   "-of", "default=nk=1:nw=1", path])
+    first = (text.split() or ["N/A"])[0]
+    if first == "N/A":
+        return 0.0
+    return max(0.0, formatting.awk_number(first) - start_time(path))
+
+
+def is_mpeg_stream(path: str) -> bool:
+    """Whether <path> is an MPEG transport or program stream, which has no index
+    of its keyframes. A seek in one can land after the keyframe it needs and lose
+    the frames up to the next, and its times are read as :func:`start_shift`
+    says."""
+    return _container(path) in ("mpegts", "mpeg")
+
+
+def is_matroska(path: str) -> bool:
+    """Whether <path> is a Matroska or WebM file, whatever its name says."""
+    return _container(path) == "matroska,webm"
+
+
+def _container(path: str) -> str:
+    """ffprobe's name for the container of <path>."""
+    return _probe(["ffprobe", "-v", "error", "-show_entries",
+                   "format=format_name", "-of", "default=nk=1:nw=1",
+                   path]).strip()
+
+
+def start_shift(path: str, stream: str = "v:0") -> float:
+    """How many seconds early ffmpeg places a <stream> of <path> when it reads
+    that one alone from its start: an MPEG stream is counted from the first
+    stream in use, not from where the container starts, so one that starts late
+    starts at 0. Read from anywhere later, its times are the container's
+    again."""
+    return lateness_of(path, stream) if is_mpeg_stream(path) else 0.0
+
+
 def video_color_args(path: str) -> str:
     """``videoColorArgs``: colour signalling copied from the source.
 
@@ -88,9 +139,10 @@ def video_color_args(path: str) -> str:
     for entry, flag in wanted:
         value = _probe(["ffprobe", "-v", "error", "-select_streams", "v:0",
                         "-show_entries", "stream=" + entry,
-                        "-of", "default=nk=1:nw=1", path]).strip()
-        if value not in ("", "unknown", "N/A"):
-            out += " %s %s" % (flag, value)
+                        "-of", "default=nk=1:nw=1", path]).split()
+        # A transport stream's streams are listed once more under their program.
+        if value and value[0] not in ("unknown", "N/A"):
+            out += " %s %s" % (flag, value[0])
     return out
 
 

@@ -171,7 +171,9 @@ class TestWritingItBack:
         monkeypatch.setattr(videosource, "video_frame_rate",
                             lambda path: "24/1")
 
-        def inject(video, metadata, out, fps, scratch_dir, log=print):
+        def inject(video, metadata, out, fps, scratch_dir, start=0.0,
+                   log=print):
+            state["start"] = start
             if state["injected"]:
                 return state["injected"]
             with open(out, "wb") as handle:
@@ -182,6 +184,7 @@ class TestWritingItBack:
             with open(path, "rb") as handle:
                 return state["duration"][handle.read().decode()]
 
+        monkeypatch.setattr(videosource, "start_time", lambda path: 0.021)
         monkeypatch.setattr(hdr10plus, "inject_metadata", inject)
         monkeypatch.setattr(videosource, "_media_duration", duration)
         monkeypatch.setattr(hdr10plus, "stream_has_hdr10plus",
@@ -199,6 +202,7 @@ class TestWritingItBack:
     def test_the_rewritten_video_replaces_the_encode(self, encode, logged):
         assert self._restore(encode) == (True, b"injected")
         assert sorted(os.listdir(encode["directory"])) == ["video.mkv"]
+        assert encode["start"] == 0.021
 
     @pytest.mark.parametrize("change,reason", [
         ({"injected": 1}, "it could not be written into the stream"),

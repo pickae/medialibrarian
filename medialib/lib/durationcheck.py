@@ -10,8 +10,8 @@ library for as long as nobody plays it to the end.
 Two things in this pipeline truncate without failing, and both exit 0. A PIPE
 between two processes ends wherever the reader stops reading, and a WAVE states
 its length in 32 bits - so a book whose PCM is larger than 4 GiB comes out at
-4 GiB and reports success. And a chunked encode that loses a chunk re-joins the
-chunks it still has.
+4 GiB and reports success. And a chunked audio encode that loses a chunk
+re-joins the chunks it still has.
 
 So every command here that writes a converted file asks the one question that
 catches both without knowing either: is the output as long as the input. A file
