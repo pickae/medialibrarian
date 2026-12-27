@@ -13,7 +13,7 @@ import pytest
 from medialib.cli import ingest_extras
 from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_state as runstate
-from medialib.lib import aidiscextras, filmrecord, runcontext, safety
+from medialib.lib import aidiscextras, filmrecord, redo, runcontext, safety
 from medialib.lib.discimages import Title
 
 pytestmark = pytest.mark.fs
@@ -139,6 +139,27 @@ class TestNaming:
             runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, text)
             extrasnames.name_extras(_state(tmp_path), str(film.parent))
         assert len(model.asked) == 3
+
+    def test_r_asks_about_it_again_once(self, tmp_path, film, lengths, model,
+                                        capsys):
+        _touch(film / "Featurettes" / "Extra 02.mkv", b"two")
+        extrasnames.name_extras(_state(tmp_path), str(film.parent))
+
+        def again():
+            state = _state(tmp_path)
+            state.again = redo.Redo("ingest-movies", str(tmp_path), ["names"])
+            extrasnames.name_extras(state, str(film.parent))
+
+        model.silent = True
+        again()                        # no answer: not done yet
+        model.silent = False
+        again()
+        assert len(model.asked) == 3
+        again()                        # the run was stopped: it goes on
+        assert len(model.asked) == 3
+        said = capsys.readouterr()
+        assert "Doing the names of 1 file(s) again (-R)." \
+            in said.out + said.err
 
     def test_no_model_to_ask_leaves_it_for_a_run_with_one(self, tmp_path, film,
                                                           lengths, model):

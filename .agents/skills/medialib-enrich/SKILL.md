@@ -23,8 +23,9 @@ from the command's `-h`; read it before choosing options.
 - To only add chapters where there are none, or only make the titles of those
   that are there better, pass `-A -O` with the phase
   (docs/commands/generate-chapters.md#only-adding-or-only-improving--o).
-- Chapters that are there already are kept. To replace them, ask the user, then
-  pass `-R chapters` (docs/commands/generate-chapters.md#making-them-again--r).
+- Chapters, transcripts and covers that are there already are kept. To replace
+  them, ask the user, then pass `-R chapters`, `-R transcripts` or `-R covers`
+  (docs/commands/generate-chapters.md#making-them-again--r).
 - `transcribe-audio -d` is not done while its output holds
   `*.speakers-unnamed.*` files: run the same command again, which finishes them
   (docs/commands/transcribe-audio.md#transcripts-waiting-for-names).

@@ -75,23 +75,37 @@ _CHAPTER_VERDICTS = (("added", "given chapters"),
 
 
 def settle_redo(declaration, result, program: str, script_dir: str,
-                offered: tuple) -> bool:
+                offered: tuple, records_subtitles: bool = True) -> bool:
     """-R read off the command line, for the run that follows: its
-    :class:`redo.Redo` under the values' ``again``. False for one refused."""
+    :class:`redo.Redo` under the values' ``again``. False for one refused.
+    ``records_subtitles`` is whether a full ingest passes over the subtitles
+    recorded as done."""
     parts = redo.typed(declaration, result, offered)
     if parts is None:
         return False
-    if "O" not in result.given and redo.refuse(
-            declaration, parts, redo.CHAPTERS,
-            "A" in result.given or "chapters" not in (
-                result.values.get("omitPhases") or "chapters"
-                if "o" in result.given else "").split(","),
-            "has nothing to do: -o leaves the chapters out"):
+    if redo.refuse(declaration, parts, redo.NAMES, "A" in result.given,
+                   "needs -A: a model names the extras"):
         return False
+    if "O" not in result.given:
+        omitted = (result.values.get("omitPhases") or "chapters,subtitles"
+                   if "o" in result.given else "").split(",")
+        if redo.refuse(declaration, parts, redo.CHAPTERS,
+                       "A" in result.given or "chapters" not in omitted,
+                       "has nothing to do: -o leaves the chapters out") \
+                or redo.refuse(
+                    declaration, parts, redo.SUBTITLES, records_subtitles,
+                    "needs -O subtitles: a full ingest tests every\nsubtitle "
+                    "it finds") \
+                or redo.refuse(
+                    declaration, parts, redo.SUBTITLES,
+                    "subtitles" not in omitted,
+                    "has nothing to do: -o leaves the subtitles out"):
+            return False
     result.values["redoParts"] = parts
     result.values["again"] = redo.Redo(
         program, script_dir, parts,
-        (*result.positionals, result.values.get("onlyPhases") or ""))
+        (*result.positionals, result.values.get("onlyPhases") or "",
+         "w" if result.values.get("writeTags") else ""))
     return True
 
 
@@ -163,7 +177,14 @@ def only_phases(declaration, result, program: str, script_dir: str,
                    redo.CHAPTERS,
                    "chapters" in phases or "extras-chapters" in phases,
                    "needs chapters or extras-chapters among the\nphases named "
-                   "in -O"):
+                   "in -O") \
+            or redo.refuse(declaration, result.values.get("redoParts") or (),
+                           redo.NAMES, "layout" in phases,
+                           "is about the extras' names, and needs layout\n"
+                           "among the phases named in -O") \
+            or redo.refuse(declaration, result.values.get("redoParts") or (),
+                           redo.SUBTITLES, "subtitles" in phases,
+                           "needs subtitles among the phases named in -O"):
         return 1
     if result.values.get("idList") and "tagging" not in phases:
         clioptions.refuse_usage(
@@ -296,7 +317,7 @@ def _in_apply_worker(target, item: tuple) -> None:
 def layout_only(program: str, script_dir: str, roots: list, run_root, *,
                 ram_prefix: str = "ingestMovies", fragments_file: str = "",
                 extra_state=None, extra_footer=None, log=runlog.log,
-                tools=()) -> int:
+                tools=(), again: redo.Redo = redo.NOTHING) -> int:
     """The layout phase on its own over each folder in ``roots``; ``tools``
     are what this run needs besides the ones every layout does."""
     if tooldeps.require_tools(program, ["ffprobe", "mkvmerge", "mediainfo",
@@ -313,7 +334,7 @@ def layout_only(program: str, script_dir: str, roots: list, run_root, *,
     from medialib.cli import ingest_movies_run as movierun
     state_kwargs = {"script_dir": script_dir, "ram_root": ram_root,
                     "skips": safety.RunSkipLog(),
-                    "fragments_file": fragments_file}
+                    "fragments_file": fragments_file, "again": again}
     if extra_state is not None:
         state_kwargs.update(extra_state(ram_root))
     state = movierun.Run(**state_kwargs)
@@ -541,9 +562,10 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
                    write: bool, wanted: tuple | None, *, done_path: str,
                    list_pattern: str, done_key=None,
                    item_label: str = "films", item_singular: str = "film",
-                   log=runlog.log) -> int:
+                   log=runlog.log, again: redo.Redo = redo.NOTHING) -> int:
     """The subtitle phase on its own: test existing sidecars and, with ``-w``,
-    sync in-step ones, delete out-of-step ones and download missing ones."""
+    sync in-step ones, delete out-of-step ones and download missing ones.
+    ``again`` (-R) passes over none an earlier run did."""
     if wanted is None:
         wanted = languages.spoken_languages()
     say = preview_log(write, log)
@@ -567,8 +589,11 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
                "tested"))
     startup.warn_without_subcleaner()
     done_file = commands.logs_file(script_dir, done_path)
-    done = (donelog.DoneLog(done_file, key=done_key) if done_key is not None
-            else donelog.DoneLog(done_file))
+    done = donelog.RedoneLog(done_file, done_key, again=again,
+                             part=redo.SUBTITLES)
+    done.announce((movie for root in roots
+                   for movie in subtitlefiles.subtitle_movies(root)),
+                  tuple(row.code2 for row in wanted))
     totals = {"kept": 0, "discarded": 0, "untested": 0}
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as meter_dir:
         ads_meter = os.path.join(meter_dir, "subtitleAds.meter")

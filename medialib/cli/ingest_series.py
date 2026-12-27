@@ -53,8 +53,10 @@ USAGE_HEAD = """Usage:
     Options
     -------"""
 
-# What -R does again: the chapters of the films or episodes and the extras.
-REDO_PARTS = (redo.CHAPTERS,)
+# What -R does again: the chapters of the films or episodes and the extras,
+# the names of the extras the model was asked about, and the subtitles recorded
+# as done.
+REDO_PARTS = (redo.CHAPTERS, redo.NAMES, redo.SUBTITLES)
 
 OPT_SPEC = """
 r |  | also convert the remuxes, last of all, with convert-video -k,

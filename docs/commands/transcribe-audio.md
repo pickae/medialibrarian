@@ -11,7 +11,7 @@ in a mirrored output folder.
 | **Writes** | one transcript per input under `<outputDir>`: the same sub-folder structure, a new extension |
 | **Input** | never modified |
 | **With `-l`** | an Opus, FLAC, `.m4a` or `.m4b` input also gets a copy under `<outputDir>` (same path and name) carrying its transcript as lyrics |
-| **Reruns** | a transcript already present in the output is left in place, so only what is new is done; one still [waiting for its speakers' names](#transcripts-waiting-for-names) gets them without being transcribed again |
+| **Reruns** | a transcript already present in the output is left in place, so only what is new is done; one still [waiting for its speakers' names](#transcripts-waiting-for-names) gets them without being transcribed again. `-R transcripts` makes them all again |
 | **Failures** | a file whisper wrote no transcript for (it exits 0 even when the GPU runs out of memory) is reported `failed` and leaves nothing behind; the run carries on, then exits 1, and a rerun tries that file again |
 | **Network** | none, beyond whisper fetching a model the first time it is used - and, with `-d -A`, the model naming the speakers |
 
@@ -23,7 +23,7 @@ With no options, a run:
 - detects each file's language itself
 - writes plain `.txt` transcripts (`-f`)
 - transcribes only the first audio track of a video
-- keeps a transcript already in the output
+- keeps a transcript already in the output, unless `-R transcripts` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 
 | Input | Transcribed from | Becomes |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ names already are left as they are.
 | **Formats** | every one: in `txt` the line, in `srt`/`vtt` the cue, in `tsv` the text column starts with the name; with `-l` the embedded lyrics carry the names too |
 | **GPU** | used when whisper can run on it, each run holding at least about 3.5 GB of the card; a run that fails there is tried again on the CPU. When the speakers are named depends on [whether the model fits beside it](#when-the-speakers-are-named) |
 | **CPU** | works, but telling the speakers apart there takes longer than the audio plays - hours for a feature-length recording - which is said when the run starts |
-| **Reruns** | a transcript already present is kept as it is, so `-d` over a finished folder changes nothing - delete the transcripts to redo them |
+| **Reruns** | a transcript already present is kept as it is, so `-d` over a finished folder changes nothing, unless `-R transcripts` makes them again |
 
 ### When the speakers are named
 

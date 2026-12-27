@@ -229,7 +229,8 @@ over a finished one does no work:
   ripped again, delete its line *and* what was ripped from it.
 - **An extra is asked about once.** The extras the model was asked to
   name are kept in `logs/ingest-movies/ingest-movies-extras-asked.txt`, by
-  content, so one it could not name is not asked about again, unless your
+  content, so one it could not name is not asked about again, unless `-R names`
+  is given (with `-A`; with `-O`, the `layout` phase does it) or your
   [instructions](#your-own-instructions--p) have changed; one it named
   no longer has a name that says nothing. A run without `-A` asks nothing
   and records nothing.
@@ -331,7 +332,7 @@ its new name. One an earlier run had already sorted into another bonus
 folder by the name that said nothing goes back into `Featurettes` when its
 new name's keywords say another folder, to be sorted again. One nothing names
 keeps its name, and the model is not asked about it again until `-P` says
-something else
+something else or `-R names` is given
 ([reruns](#running-it-again-changes-nothing)).
 
 ## What a full ingest does
@@ -1024,7 +1025,8 @@ saying how many it skipped. A run that is stopped halfway keeps every film it
 finished. A film is known by its `{imdb-…}` or `{tmdb-…}` tag, plus its
 edition and part when it has them, so moving or renaming it does not undo the
 record. Each line also records the languages its run got through, and a later
-run skips a film only when that list holds every language it wants — a
+run skips a film only when that list holds every language it wants, and none
+under `-R subtitles`, which goes through them all again — a
 language added to the `spokenLanguages` setting is fetched for a film once,
 the first run after the change, and never again. These films are never recorded:
 

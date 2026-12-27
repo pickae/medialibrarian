@@ -25,7 +25,7 @@ With no options, a run:
 - judges each audiobook's cover, and looks online for one where it has none
   or an unfit one ([below](#the-cover))
 - reads as many books at once as the free VRAM holds, longest first (`-j`)
-- skips a book that is already in the library
+- skips a book that is already in the library, unless `-R output` reads it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 
 `<in>/Fiction/Author/Title.epub` becomes `<out>/opus/Fiction/Author/Title.opus`
 **and** `<out>/flac/Fiction/Author/Title.flac`. The narration is the checkout's;

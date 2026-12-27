@@ -641,13 +641,16 @@ def drop_alternate_formats(book_dir: str) -> list[str]:
 
 def package_book(book_dir: str, out_path: str, out_rel: str,
                  source_archive: str, stage_root: str,
-                 counters: Counters) -> bool:
+                 counters: Counters, over: bool = False) -> bool:
     """One finished book folder of AVIF pages into a single .cbz.
 
     The folder itself does NOT appear in the output: it becomes the archive in its
     own parent folder, so the output tree has the same depth as the input tree of
     archives. Stored rather than deflated - AVIF is already compressed, so
     re-compressing buys nothing and costs CPU.
+
+    An archive already there is left as it is, unless this one goes ``over``
+    it: it is then replaced once the new one is whole.
     """
     book_name = os.path.basename(out_rel)[:-len(".cbz")] \
         if out_rel.endswith(".cbz") else os.path.basename(out_rel)
@@ -656,7 +659,7 @@ def package_book(book_dir: str, out_path: str, out_rel: str,
     # Resume: a finished archive from a PREVIOUS run is left alone rather than
     # rewritten. This is the name the book will ALWAYS be given, worked out before
     # any conversion started, which is what makes the check meaningful.
-    if os.path.exists(cbz):
+    if not over and os.path.exists(cbz):
         counters.note("Skip (exists): %s.cbz" % book_name)
         counters.bump("existing")
         return True

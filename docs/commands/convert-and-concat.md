@@ -22,7 +22,7 @@ With no options, a run:
 - then joins one book per subfolder of the input (`-s` for one level deeper; `-c` skips the conversion)
 - unpacks archives into RAM ([below](#archives))
 - does not clean the input folders (`-i`), but the conversion does **lower-case the input's file extensions**
-- converts everything again on a rerun, but skips a book already in the output
+- converts everything again on a rerun, but skips a book already in the output, unless `-R output` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 - joins each book as soon as its last file is converted, and unpacks archives while others are converted, so no book waits for another
 - carries on when a book fails, and names it with the reason at the end (the run then exits non-zero); a book is never joined from only some of its files
 

@@ -25,6 +25,7 @@ from medialib.lib import (
     archives,
     enums,
     llmclient,
+    redo,
     runcontext,
     runlog,
     safety,
@@ -72,13 +73,14 @@ class _Arrived(NamedTuple):
 
 
 def write_plan(path: str, shelves: list, unpacked: list, stage: str,
-               keep_names: bool) -> None:
+               keep_names: bool, again: tuple = ()) -> None:
     """The plan as :func:`handed_down` reads it: ``shelves`` pairs a folder of
     the converted tree with where the books in it go, ``unpacked`` a folder of
-    that tree with the archive standing in for it, unpacked under ``stage``."""
+    that tree with the archive standing in for it, unpacked under ``stage``.
+    ``again`` is what a :class:`redo.Redo` of the joined books is made of."""
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as handle:
         json.dump({"shelves": shelves, "archives": unpacked, "stage": stage,
-                   "keepNames": keep_names}, handle)
+                   "keepNames": keep_names, "again": again}, handle)
 
 
 def handed_down() -> dict:
@@ -126,7 +128,9 @@ class Books:
         self.joining = concat_audio.run_state(
             state.plan_root, state.script_dir, tooldeps.settle_mkvtoolnix()[0],
             state.counters.console, self.failure_file,
-            [book.target for book in self.books])
+            [book.target for book in self.books],
+            again=redo.Redo(*plan["again"]) if plan.get("again")
+            else redo.NOTHING)
 
     def unpack(self, job: Unpack) -> None:
         name = os.path.basename(job.archive)
@@ -329,6 +333,7 @@ def finished(books: Books) -> None:
                               "Cover and book-tags model")
     concat_audio.report_model(books.joining.contents_meter,
                               "Chapter-name model")
+    books.joining.again.finish()
 
 
 def models() -> list[llmclient.Llm]:

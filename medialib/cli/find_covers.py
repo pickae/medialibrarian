@@ -93,6 +93,7 @@ from medialib.lib import (
     mutagentags,
     onlinecover,
     ramscratch,
+    redo,
     runlog,
     safety,
     settings,
@@ -128,6 +129,8 @@ Options:"""
 
 CREDITS_LINE = "look online for the covers audio files lack"
 
+REDO_PARTS = (redo.COVERS,)
+
 OPT_SPEC = """
 f |  | Look only for what the fail log lists, the files and
                     albums no cover was written for in the runs before.
@@ -158,7 +161,7 @@ t |  | Look for an album's tracks one by one, like any other file,
 z | <megabytes> | Leave alone a file smaller than this; an album is not
                     held to it, its tracks are under -t. A fraction is
                     allowed. Default 0, every size.
-"""
+""" + redo.option(REDO_PARTS) + "\n"
 
 OPT_CHECKS = """
 l | nonNegNum | minimum length
@@ -168,12 +171,13 @@ z | nonNegNum | minimum size
 
 OPT_VARS = ("f:failedOnly i:ignoreFolderCovers j:judge k:skipFailed "
             "l:minMinutes "
-            "m:minMegapixels n:dryRun s:sidecar t:perTrack z:minMegabytes")
+            "m:minMegapixels n:dryRun s:sidecar t:perTrack z:minMegabytes "
+            "R:redo")
 OPT_COLUMN = 20
 OPT_LONG = ("f:failed-only h:help i:ignore-folder-covers j:judge "
             "k:skip-failed "
             "l:min-length m:min-megapixels n:dry-run s:sidecar t:per-track "
-            "z:min-size")
+            "z:min-size R:redo")
 
 # The words an image's name holds when it is a folder's cover - the converters'
 # own cover-name words, the back cover and the inlay left out.
@@ -696,6 +700,9 @@ class Run:
     # Under -j, the models that may judge a cover on sight; none judges
     # only its size.
     judge_lookers: list = field(default_factory=list)
+    # What -R asks for, and the file made as the run started.
+    again: redo.Redo = redo.NOTHING
+    run_marker: str = ""
 
     def copy_of(self, relative: str) -> str:
         """Where the copy of one input file or folder is written."""
@@ -781,8 +788,12 @@ class Run:
         """Whether the album in ``folder`` is looked for: whether it lacks a
         cover image - what its tracks carry is not asked."""
         shown = self.label_of_album(folder, len(tracks))
-        done = album_cover(self.copy_of(folder))
-        if not done and all(self.output_cover(t) for t in tracks):
+        if self.looks_again(folder):
+            done = ""
+        else:
+            done = album_cover(self.copy_of(folder))
+        if not done and not self.looks_again(folder) \
+                and all(self.output_cover(t) for t in tracks):
             done = "a cover for every track"
         if done:
             self.tally.done_before += 1
@@ -805,6 +816,12 @@ class Run:
                                  _shown(size)))
         self.albums[folder] = tracks
         return True
+
+    def looks_again(self, relative: str) -> bool:
+        """Whether a cover the output already has for a file or folder is
+        looked past."""
+        return self.again.again(redo.COVERS,
+                                os.path.join(self.input_dir, relative))
 
     def output_cover(self, relative: str, own_only: bool = False) -> str:
         """What in the output already gives the file ``relative`` a cover,
@@ -854,7 +871,8 @@ class Run:
         cover: only an image named after it counts."""
         source = os.path.join(self.input_dir, relative)
         episode = os.path.dirname(relative) in self.episode_folders
-        done = self.output_cover(relative, own_only=episode)
+        done = "" if self.looks_again(relative) else self.output_cover(
+            relative, own_only=episode)
         if done:
             self.tally.done_before += 1
             runlog.detail("    %s: in the output already (%s)"
@@ -1013,7 +1031,10 @@ class Run:
         """Whether the series of episodes in ``folder`` still lacks its own
         artwork as its cover image: in the output, or - where it was not
         looked past - in the input."""
-        if album_cover(self.copy_of(folder)):
+        there = album_cover(self.copy_of(folder))
+        if there and not self.again.replaces(
+                redo.COVERS, os.path.join(self.input_dir, folder), there,
+                self.run_marker):
             return False
         return self.episode_folders.get(folder, True)
 
@@ -1159,6 +1180,15 @@ class Run:
                 self.tally.unwritten.append(relative)
             return False
         log("    Wrote %s" % os.path.relpath(target, self.output_dir))
+        if self.again.wants(redo.COVERS):
+            # The one it replaces, where that was of another format.
+            for suffix in onlinecover.IMAGE_SUFFIXES:
+                other = os.path.join(target_dir, stem + suffix)
+                if other != target and redo.from_earlier_run(
+                        other, self.run_marker):
+                    safety.remove_quietly(other)
+            self.again.done(redo.COVERS, os.path.join(
+                self.input_dir, relative if counted else folder), target)
         if counted:
             self.tally.beside.append(relative)
         return True
@@ -1185,6 +1215,7 @@ class Run:
         shutil.copystat(source, partial)
         os.replace(partial, copy)
         log("    Embedded in %s" % os.path.relpath(copy, self.output_dir))
+        self.again.done(redo.COVERS, source, copy)
         self.tally.embedded.append(relative)
 
     # --- judging the covers there are (-j) --------------------------------------
@@ -1451,11 +1482,15 @@ def main(argv: list, program: str = "find-covers",
             "give one of them")
         return 1
     judge = "j" in result.given
-    beside_the_point = [letter for letter in "fikst" if letter in result.given]
+    beside_the_point = [letter for letter in "fikstR" if letter in result.given]
     if judge and beside_the_point:
         clioptions.refuse_usage(
             declaration, "-j judges the covers there are and looks for none: "
             "-%s has nothing to do with it" % beside_the_point[0])
+        return 1
+
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
         return 1
 
     input_arg, output_arg = paths
@@ -1506,7 +1541,12 @@ def main(argv: list, program: str = "find-covers",
                   catalogues=not straight_away,
                   fails=None if judge else FailLog.for_input(
                       script_dir or commands.script_dir(), input_dir,
-                      readonly=dry_run))
+                      readonly=dry_run),
+                  again=redo.Redo(program, script_dir, parts,
+                                  (input_dir, output_dir)),
+                  run_marker=os.path.join(ram_dir, "runStart"))
+        with open(run.run_marker, "w"):
+            pass
         if judge:
             lookers, why_none = llmroster.optional(llmroster.COVER_LOOK)
             run.judge_lookers = lookers
@@ -1549,6 +1589,10 @@ def _run(run: Run, relatives: list[str], ignore_folder_covers: bool,
         runlog.result("No fail log lists anything in \"%s\": nothing to look "
                       "for again." % run.input_dir)
         return 0
+    if run.again.wants(redo.COVERS):
+        run.again.announce(redo.COVERS, [
+            os.path.join(run.input_dir, relative) for relative in relatives
+            if run.output_cover(relative)])
     log('Checking %d audio file(s) in "%s" for a cover'
         % (len(relatives), run.input_dir))
     if dry_run:
@@ -1616,6 +1660,7 @@ def _run(run: Run, relatives: list[str], ignore_folder_covers: bool,
         output.live(True)
         sys.stderr = stderr
     safety.exit_if_aborted()
+    run.again.finish()
     report(run, wanted)
     return workerpool.exit_status(
         1 if run.tally.unwritten or run.tally.unstripped else 0)

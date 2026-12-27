@@ -10,7 +10,7 @@ carrying over chapters and cover art.
 | **Takes** | a folder of audio (`.m4a`, `.opus`, `.m4b`, `.aac`, `.mp3`, `.mka`, `.ogg`, `.ogx`, `.flac`, `.wav`, `.mpga`), and of video whose soundtrack is wanted |
 | **Writes** | the converted files under `<outputDir>`; with `-c`, the rest copied verbatim beside them |
 | **Input** | file extensions lower-cased and `.jpeg` renamed to `.jpg`; nothing else is changed |
-| **Reruns** | an up-to-date output is skipped |
+| **Reruns** | an up-to-date output is skipped (`-R output` encodes it again) |
 | **Network** | online cover lookup for standalone tracks without a cover (`coverSearch`), and under `-A` the language model's server (the cover search and chapters) |
 
 ## Default behavior
@@ -174,7 +174,8 @@ anything is encoded.
 `-R chapters`, with `-A`, gives new chapters to the outputs that have some
 already, and to those whose source has some. Nothing is encoded again, and the
 transcript an output carries is used rather than made again. A chapter file
-beside the source still wins. The old chapters go only once there are new ones,
+beside the source still wins. `-R output` encodes the outputs that are there
+again and replaces each once the new one is complete. The old chapters go only once there are new ones,
 and are kept as text under `logs/convert-audio/replaced/`
 ([more on `-R`](generate-chapters.md#making-them-again--r)).
 

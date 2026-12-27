@@ -154,7 +154,8 @@ the `documentMaxResolution` setting applies, shipped as `300dpi`. An A4 page is
 Documents already in the output are skipped with another `-m` too;
 `-R output` makes them again. Each takes the place of the old one once it is
 complete, and one that fails leaves the old one there. A run that was stopped
-goes on where it was when it is started again with the same options.
+goes on where it was when it is started again with the same options
+([more on `-R`](generate-chapters.md#making-them-again--r)).
 
 ## Ad-page check
 

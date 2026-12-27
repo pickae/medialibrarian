@@ -290,7 +290,9 @@ about which episode a set is of.
 
 `-R chapters` looks up the episodes that have named chapters too, and under `-A`
 gives the extras that have chapters new ones, as
-[`ingest-movies`](ingest-movies.md#chapters) does.
+[`ingest-movies`](ingest-movies.md#chapters) does. `-R names` and, under
+`-O subtitles`, `-R subtitles` ask again about the extras a model could not name
+and go through the subtitles recorded as done.
 
 ## Not done for shows (yet)
 
