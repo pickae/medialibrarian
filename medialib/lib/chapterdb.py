@@ -23,6 +23,8 @@ What a film is given, by what it already has:
                       changes is the names and nothing else; marks the film
                       already has are not thrown away for different ones
   named chapters      nothing - and nothing is asked
+  several cuts        nothing: each has chapters of its own, which are what
+                      makes it a cut, and one plain list would replace them all
 
 Written with ``mkvpropedit``, in place: chapters are one element of the
 container, and the film is not remuxed for them. ``--chapters`` replaces every
@@ -43,6 +45,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from medialib.lib import (
+    editionchapters,
     filmrecord,
     mediaprobe,
     pendingedits,
@@ -165,10 +168,11 @@ class ChapterSet(NamedTuple):
 
 class Existing(NamedTuple):
     """What a film already has: its length, and its chapters' names and
-    starts."""
+    starts - the default one's, for a film that holds several ``editions``."""
     seconds: float
     names: tuple
     starts: tuple = ()
+    editions: int = 1
 
     @property
     def kind(self) -> str:
@@ -397,7 +401,10 @@ def film_title(movie: str) -> str:
 
 def existing_chapters(movie: str) -> Existing | None:
     """The film's length and its chapters' names and starts, or ``None``
-    when ffprobe cannot read it."""
+    when ffprobe cannot read it.
+
+    For a file holding several cuts they are the default one's, as it plays
+    (:mod:`editionchapters`)."""
     probe = mediaprobe.document(movie, "-show_chapters",
                                 "-show_entries", "format=duration")
     if "format" not in probe:
@@ -409,6 +416,13 @@ def existing_chapters(movie: str) -> Existing | None:
                        for chapter in chapters)
     except (ValueError, AttributeError):
         return None
+    editions = editionchapters.several(movie)
+    if editions:
+        cut = editionchapters.default_edition(editions)
+        marks = cut.played_marks()
+        return Existing(cut.seconds or seconds,
+                        tuple(name for _start, name in marks),
+                        tuple(start for start, _name in marks), len(editions))
     names = tuple((chapter.get("tags") or {}).get("title", "")
                   for chapter in chapters)
     return Existing(seconds, names, starts)
@@ -444,8 +458,11 @@ def write_chapters(movie: str, chapter_set: ChapterSet) -> bool:
 
     mkvpropedit exits 1 for warnings with the edit made, and 2 when it could
     not make it. A film not Matroska yet has them held for the improve remux
-    to write into its copy (:mod:`pendingedits`).
+    to write into its copy (:mod:`pendingedits`). One that holds several cuts
+    is left as it was: the list would take the place of every one of them.
     """
+    if editionchapters.holds_several(movie):
+        return False
     if pendingedits.is_not_matroska(movie):
         pendingedits.hold_chapters(movie, chapters_xml(chapter_set))
         return True
@@ -518,8 +535,8 @@ def find_set(title: str, existing: Existing,
 
 def examine(movie: str, title_of: Callable[[str], str] = film_title) -> tuple:
     """(verdict, title, existing) for one film, without asking the archive
-    anything: "untagged", "failed" or "kept" when it is not to be looked up,
-    and "" when it is - by ``title``, for a film with ``existing``.
+    anything: "untagged", "failed", "cuts" or "kept" when it is not to be
+    looked up, and "" when it is - by ``title``, for a film with ``existing``.
     ``title_of`` reads the title, :func:`film_title` unless another command
     knows its files by another (an episode by its show's)."""
     title = title_of(movie)
@@ -528,6 +545,8 @@ def examine(movie: str, title_of: Callable[[str], str] = film_title) -> tuple:
     existing = existing_chapters(movie)
     if existing is None or existing.seconds <= 0:
         return "failed", title, None
+    if existing.editions > 1:
+        return "cuts", title, existing
     if existing.kind == "named":
         return "kept", title, existing
     return "", title, existing
@@ -586,6 +605,8 @@ def findings(directory: str, log: Callable[[str], None],
 # What is said under a film's header for each reason it is not looked up.
 _NOT_LOOKED_UP = {"untagged": "untagged - not looked up",
                   "failed": "WARNING: could not read its length - skipped",
+                  "cuts": "holds several cuts, each with chapters of its own - "
+                          "left as it is",
                   "kept": "already has named chapters"}
 
 
@@ -606,7 +627,7 @@ def apply_set(movie: str, existing: Existing, chosen: ChapterSet,
 def empty_outcome() -> dict:
     """The films by what came of them, before any has come to anything."""
     return {"added": [], "replaced": [], "unmatched": [], "kept": [],
-            "untagged": [], "failed": []}
+            "cuts": [], "untagged": [], "failed": []}
 
 
 def add_chapters(directory: str, log: Callable[[str], None],

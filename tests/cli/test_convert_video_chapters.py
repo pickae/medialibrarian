@@ -13,6 +13,7 @@ from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_run as run_module
 from medialib.lib import aichapters, llmclient, llmroster, toolcapture
+from tests import multicut
 
 
 def _stream(kind, codec="", title="", language="", **flags):
@@ -244,6 +245,16 @@ class TestChapterBeforeTranscribing:
         monkeypatch.setattr(chapterwork.chapters, "duration_ms",
                             lambda s: 3600000)
         monkeypatch.setattr(chapterwork, "probe_streams", lambda s: streams)
+
+    def test_a_film_of_several_cuts_is_left_alone(self, monkeypatch, tmp_path):
+        """Even one whose cuts list no chapter: they are what the cuts are."""
+        self._source(monkeypatch, [_stream("audio", "ac3", language="eng")])
+        for cuts, wanted in ((multicut.CUTS, None),
+                             (multicut.UNORDERED, chapterwork.LATER)):
+            path = multicut.write_skeleton(tmp_path / "film.mkv", cuts)
+            assert chapterwork.chapter(path, str(tmp_path), None, "f", "",
+                                       lambda line: None,
+                                       allow_audio=False) is wanted
 
     def test_a_soundtrack_is_put_off(self, monkeypatch, tmp_path):
         self._source(monkeypatch, [_stream("audio", "ac3", language="eng")])

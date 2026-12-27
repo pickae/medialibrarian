@@ -429,7 +429,7 @@ class TestTmdbLookupIntegration:
         (folder / "Mirage (2001).mkv").write_bytes(b"movie")
         # Both 100 min and 102 min fit 101 min, so certainty rules cannot settle;
         # the model chooses tt0101001 at high confidence and runtime fits it.
-        monkeypatch.setattr(durationcheck, "total_duration", lambda _files: 6060.0)
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 6060.0)
         stub = _StubModel(
             "test-llm",
             json.dumps({"id": "tt0101001", "confidence": "high",
@@ -466,7 +466,7 @@ class TestTmdbLookupIntegration:
         folder = tmp_path / "Mirage (2001)"
         folder.mkdir()
         (folder / "Mirage (2001).mkv").write_bytes(b"movie")
-        monkeypatch.setattr(durationcheck, "total_duration", lambda _files: 6060.0)
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 6060.0)
         stub = _StubModel(
             "test-llm",
             json.dumps({"id": "tt0102002", "confidence": "medium",
@@ -496,7 +496,7 @@ class TestTmdbLookupIntegration:
         folder = tmp_path / "Mirage (2001)"
         folder.mkdir()
         (folder / "Mirage (2001).mkv").write_bytes(b"movie")
-        monkeypatch.setattr(durationcheck, "total_duration", lambda _files: 6060.0)
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 6060.0)
         stub = _StubModel(
             "test-llm",
             json.dumps({"id": "tt9999999", "confidence": "high",
@@ -542,7 +542,7 @@ class TestTmdbLookupIntegration:
         (folder / "Mirage (2001).mkv").write_bytes(b"movie")
         script_dir = tmp_path / "script"
         script_dir.mkdir()
-        monkeypatch.setattr(durationcheck, "total_duration", lambda _files: 6060.0)
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 6060.0)
         monkeypatch.setattr(tooldeps, "require_tools", lambda _p, _t: 0)
         stub = _StubModel(
             "test-llm",

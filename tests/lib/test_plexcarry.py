@@ -308,3 +308,14 @@ def test_a_different_edition_carries_nothing():
     assert not found.anything
     assert found.left == ("nothing: a different edition (editions differ: "
                           "Extended vs no edition), kept beside it",)
+
+
+def test_chapters_are_not_carried_into_a_file_holding_several_cuts():
+    """Its own are what makes the cuts; one list would replace them all."""
+    new = _profile()._replace(editions=2, chapters=3, named_chapters=False)
+    found = _plan(new, _profile(path="old.mkv"), chapters=NAMED)
+    assert found.chapters is None
+    assert found.carried == ()
+    assert found.left == (
+        "the 3 named chapters: the new file holds several cuts, each with "
+        "chapters of its own",)

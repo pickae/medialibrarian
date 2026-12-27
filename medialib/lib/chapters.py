@@ -24,7 +24,14 @@ import re
 import sys
 from collections.abc import Callable, Sequence
 
-from medialib.lib import mediaprobe, mutagentags, runlog, safety, toolcapture
+from medialib.lib import (
+    editionchapters,
+    mediaprobe,
+    mutagentags,
+    runlog,
+    safety,
+    toolcapture,
+)
 from medialib.lib.census import three_decimals
 from medialib.lib.cleannamescollectively import clean_names_collectively
 from medialib.lib.cleannamesindividually import clean_names_individually
@@ -37,6 +44,7 @@ __all__ = [
     "attach_mp4_chapters",
     "carries_chapters",
     "CANNOT_HOLD",
+    "SEVERAL_EDITIONS",
     "SIDECAR_SUFFIX",
     "read_sidecar",
     "MATROSKA_SUFFIXES",
@@ -455,7 +463,23 @@ def _chapters_from_flat(text: str) -> list[str]:
 
 def _flat_chapters(src: str) -> str:
     """The source's flat chapter stream: ffprobe, stderr to /dev/null. A
-    source the probe cannot read answers nothing."""
+    source the probe cannot read answers nothing.
+
+    For a file holding several cuts it is the default one's chapters in the
+    same form, at their places in the file: ffprobe runs the chapters of every
+    cut together."""
+    editions = editionchapters.several(src)
+    if editions:
+        marks = editionchapters.default_edition(editions).file_marks()
+        lines = []
+        for index, (start, name) in enumerate(marks):
+            lines.append('chapters.chapter.%d.start_time="%.6f"'
+                         % (index, start))
+            # One without a title is named by its number, as ffprobe's are.
+            if name:
+                lines.append('chapters.chapter.%d.tags.title="%s"'
+                             % (index, " ".join(name.splitlines())))
+        return "\n".join(lines)
     return mediaprobe.output(src, "-show_chapters", "-of", "flat")
 
 
@@ -520,7 +544,13 @@ def attach_mp4_chapters(src: str, target: str, tmp_dir: str,
     failed or empty pass leaves the target exactly as it was - chapters missing
     rather than the audio lost, which is the right way round for a step that is
     only metadata.
+
+    ffmpeg reads a source holding several cuts as one mixed list, so from such
+    a source the default cut's chapters are written instead.
     """
+    if editionchapters.several(src):
+        rows = _chapters_from_flat(_flat_chapters(src))
+        return write_chapters(target, rows, tmp_dir, run)
     staged = os.path.join(tmp_dir, "chapters" + os.path.splitext(target)[1])
     safety.remove_quietly(staged)
     try:
@@ -584,6 +614,10 @@ SIDECAR_SUFFIX = ".chapters.txt"
 # chapters - raw AAC, WAV - which it leaves as it was.
 CANNOT_HOLD = 2
 
+# What it answers for a file that holds several cuts, which it leaves as it was:
+# their chapters are what makes them cuts, and the rows would replace them all.
+SEVERAL_EDITIONS = 3
+
 
 def _row_chapters(chapter_lines: Sequence[str]) -> list[tuple[int, str]]:
     """The OGM rows as (start in milliseconds, title) pairs."""
@@ -630,13 +664,16 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
     track, an MP3's ID3 chapter frames - is a stream copy by ffmpeg into
     ``tmp_dir``, moved over the target only once it reads back with every
     chapter and as long as the target. A container that cannot hold chapters
-    is left as it was, and answered with :data:`CANNOT_HOLD` rather than 1.
+    is left as it was, and answered with :data:`CANNOT_HOLD` rather than 1; a
+    file that holds several cuts likewise, with :data:`SEVERAL_EDITIONS`.
 
     ``book_title`` is for a book this program has just joined: the title is
     set to it, and a stream copy keeps only the audio and that title rather
     than whatever the join carried over, so a cover stream cannot displace the
     chapter track and the cover added later is the only one.
     """
+    if editionchapters.holds_several(target):
+        return SEVERAL_EDITIONS
     rows = os.path.join(tmp_dir, "generated.chapters.txt")
     with open(rows, "w", encoding="utf-8") as handle:
         handle.write("\n".join(chapter_lines) + "\n")

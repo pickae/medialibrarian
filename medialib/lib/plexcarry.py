@@ -198,7 +198,10 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
 
     chapters = None
     wanted = _chapters_wanted(new, old_chapters)
-    if wanted and old_chapters is not None:
+    if wanted and new.editions > 1:
+        left.append("%s: the new file holds several cuts, each with chapters "
+                    "of its own" % wanted)
+    elif wanted and old_chapters is not None:
         chapter_timing, by_subtitles, why = timing, False, untimed
         if chapter_timing is None and subtitle_timing is not None:
             chapter_timing, also = subtitle_timing()

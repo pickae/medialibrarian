@@ -203,11 +203,21 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
     return failed
 
 
+# Why an input was left as it was and gets its chapter file beside it, by what
+# write_chapters answered.
+_WHY_BESIDE = {
+    chapters.CANNOT_HOLD: "its format has no place for them",
+    chapters.SEVERAL_EDITIONS:
+        "it holds several cuts, each with chapters of its own",
+}
+
+
 def _write_into(input_dir: str, relatives: list[str], chapter_file) -> int:
     """Each input's chapter file written into the input itself, in place; an
     input already holding those chapters is left alone. One whose container
-    has no place for chapters gets the chapter file beside it instead. 1 when
-    any could take neither."""
+    has no place for chapters, or that holds several cuts with chapters of
+    their own, gets the chapter file beside it instead. 1 when any could take
+    neither."""
     failed = 0
     written = 0
     beside = 0
@@ -244,10 +254,11 @@ def _write_into(input_dir: str, relatives: list[str], chapter_file) -> int:
         if status == 0:
             written += 1
             runlog.say("chapters written into: %s\n" % relative)
-        elif status == chapters.CANNOT_HOLD and _put_beside(made, sidecar):
+        elif status in _WHY_BESIDE and _put_beside(made, sidecar):
             beside += 1
-            runlog.say("chapters written beside: %s (its format has no place "
-                       "for them) -> %s\n" % (relative, os.path.basename(sidecar)))
+            runlog.say("chapters written beside: %s (%s) -> %s\n"
+                       % (relative, _WHY_BESIDE[status],
+                          os.path.basename(sidecar)))
         else:
             runlog.error("%s: the chapters could not be written into it, so it "
                          "is left as it was" % relative)

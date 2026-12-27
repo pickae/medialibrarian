@@ -31,6 +31,7 @@ from medialib.lib import (
     adequacy,
     codecs,
     durationcheck,
+    editionchapters,
     filmrecord,
     phaselog,
     plexnames,
@@ -285,7 +286,15 @@ def backup_is_whole(movie: str, old: str, kept: tuple = ("en",)) -> str:
     for the original's tracks, the same decision the copy was made by: a copy
     the rules would not have made is not the one that stands in for the
     original.
+
+    Neither is asked of a pair where either file holds several cuts: its
+    footage is more than any one of them plays, so its length does not say
+    whether the other's is all there, and the original stays.
     """
+    for path, which in ((movie, "copy"), (old, "original")):
+        if editionchapters.holds_several(path):
+            return ("the %s holds several cuts, which cannot be checked "
+                    "against one length" % which)
     new_length = durationcheck.media_duration(movie)
     old_length = durationcheck.media_duration(old)
     if old_length <= 0 or new_length <= 0:

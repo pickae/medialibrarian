@@ -12,6 +12,7 @@ import os
 import pytest
 
 from medialib.lib import durationcheck, runcontext
+from tests import multicut
 
 pytestmark = pytest.mark.fs
 
@@ -261,3 +262,14 @@ class TestTheRecord:
 
         assert not os.path.exists(own)
         assert named.exists()
+
+
+@pytest.mark.fs
+def test_a_film_of_several_cuts_runs_as_long_as_its_default_one(monkeypatch,
+                                                                tmp_path):
+    """And is measured, as what a conversion has to keep, by its footage."""
+    monkeypatch.setattr(durationcheck.mediaprobe, "seconds", lambda _path: 15.0)
+    cuts = multicut.write_skeleton(tmp_path / "cuts.mkv")
+    plain = multicut.write_skeleton(tmp_path / "plain.mkv", ())
+    assert durationcheck.running_time([cuts, plain]) == 27.0
+    assert durationcheck.total_duration([cuts, plain]) == 30.0

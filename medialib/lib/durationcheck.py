@@ -30,7 +30,15 @@ import os
 import sys
 import tempfile
 
-from medialib.lib import errorlog, formatting, mediaprobe, runcontext, runlog, safety
+from medialib.lib import (
+    editionchapters,
+    errorlog,
+    formatting,
+    mediaprobe,
+    runcontext,
+    runlog,
+    safety,
+)
 
 __all__ = [
     "TOLERANCE_SECONDS",
@@ -40,6 +48,7 @@ __all__ = [
     "checking",
     "media_duration",
     "total_duration",
+    "running_time",
     "allowed_drift",
     "length_matches",
     "init_log",
@@ -101,6 +110,17 @@ def total_duration(paths) -> float:
     towards accepting the join, which is the right way for a check to be wrong.
     """
     return sum(media_duration(path) for path in paths)
+
+
+def running_time(paths) -> float:
+    """How long the film in ``paths``, its parts, plays: what a catalogue
+    states for it.
+
+    A file holding several cuts plays its default one, which is shorter than
+    all the footage :func:`media_duration` measures.
+    """
+    return sum(editionchapters.running_time(path, media_duration(path))
+               for path in paths)
 
 
 def allowed_drift(source_seconds: object) -> float:

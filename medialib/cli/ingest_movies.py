@@ -43,6 +43,7 @@ from medialib.lib import (
     commentarytranscription,
     diskturn,
     durationcheck,
+    editionchapters,
     enums,
     filmrecord,
     languages,
@@ -1372,6 +1373,12 @@ def _duration_of(path: str) -> int:
                    "format=duration", "-of", "default=nk=1:nw=1", path])
     from medialib.lib import formatting
     return int(round(formatting.awk_number(text.strip() or 0)))
+
+
+def _running_time_of(path: str) -> int:
+    """:func:`_duration_of` for a film held against a catalogue's runtime: the
+    default cut's length, for a file that holds several."""
+    return int(round(editionchapters.running_time(path, _duration_of(path))))
 
 
 # --- the small commands -------------------------------------------------------

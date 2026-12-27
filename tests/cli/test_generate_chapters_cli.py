@@ -14,7 +14,7 @@ import os
 
 import pytest
 
-from tests import blackbox
+from tests import blackbox, multicut
 
 pytestmark = pytest.mark.stubbed
 
@@ -319,3 +319,17 @@ def test_w_with_the_input_as_the_output_folder(writing, tmp_path):
     log = writing.chapter("-w", source, source, env=writing.environment)
     assert "chapters written beside: show.aac" in log
     assert "chapters written into: talk.mka" in log
+
+
+def test_w_puts_the_chapters_beside_a_film_of_several_cuts(writing, tmp_path):
+    source, out = _tree(tmp_path, "film.mkv")
+    multicut.write_skeleton(source / "film.mkv")
+    before = (source / "film.mkv").read_bytes()
+    log = writing.chapter("-w", source, out, env=writing.environment)
+    assert "chapters written beside: film.mkv (it holds several cuts" in log
+    assert (source / "film.chapters.txt").read_text() == (
+        out / "film.chapters.txt").read_text()
+    assert (source / "film.mkv").read_bytes() == before
+    assert writing.mkv_log.read_text() == ""
+    log = writing.chapter("-w", source, out, env=writing.environment)
+    assert "chapters already beside: film.mkv" in log

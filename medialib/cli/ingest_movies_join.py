@@ -32,6 +32,7 @@ import re
 
 from medialib.cli import ingest_movies as rules
 from medialib.lib import (
+    editionchapters,
     filmrecord,
     phaselog,
     plexnames,
@@ -240,6 +241,9 @@ def mismatch(parts: list) -> tuple:
             return why, [], []
     chapters = []
     for number, path in enumerate(parts, 1):
+        # An append would run each cut of one part into those of the next.
+        if editionchapters.holds_several(path):
+            return "part %d holds several cuts" % number, [], []
         starts = _chapters(path)
         if starts is None:
             return "the chapters of part %d could not be read" % number, [], []

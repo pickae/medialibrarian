@@ -101,7 +101,9 @@ A format with no place for chapters, such as raw `.aac` or `.wav`, is left as
 it was and gets the chapter file beside it instead, as `<name>.chapters.txt`,
 and the run goes on with the rest.
 [`convert-audio`](convert-audio.md#a-chapter-file-beside-a-source) writes that
-file into what it encodes from the recording. An input that cannot take its
+file into what it encodes from the recording. A Matroska file that holds several
+cuts (ordered editions) gets it beside it as well: each cut has chapters of its
+own, which one list would replace. An input that cannot take its
 chapters for any other reason is named and fails the run.
 
 The chapter file is what goes in, so a chapter file already made is written in

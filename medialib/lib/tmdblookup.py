@@ -786,7 +786,7 @@ def _folder_runtime(path: str, base: str, names: list,
     movies = plexnames.one_film_in(base, names)
     if not movies:
         return 0.0
-    return durationcheck.total_duration(
+    return durationcheck.running_time(
         [os.path.join(path, (on_disk or {}).get(name, name))
          for name in movies])
 def _with_the_folder_above(root: str, folder, title: str) -> str:
@@ -892,7 +892,7 @@ def _named_by_its_files(base: str, year: str, path: str, names: list,
 
 def _one_film_runtime(path: str, name: str) -> float:
     """How long one movie file is, for a lookup asking about that file alone."""
-    return durationcheck.total_duration([os.path.join(path, name)])
+    return durationcheck.running_time([os.path.join(path, name)])
 
 
 def _say_unanswered(log: Callable[[str], None], base: str,

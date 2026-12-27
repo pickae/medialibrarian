@@ -613,12 +613,15 @@ def _write_block(out, text: str, lock_file: str = "") -> None:
         out.flush()
 
 
-def stdout_of(argv: list, errors: str = "surrogateescape") -> str:
+def stdout_of(argv: list, errors: str = "surrogateescape",
+              timeout: float | None = None) -> str:
     """What a probe printed, nothing kept of what it said on stderr: the answer
-    to a question such as ffprobe's, and "" when the tool cannot be run."""
+    to a question such as ffprobe's, and "" when the tool cannot be run or
+    takes longer than ``timeout`` seconds."""
     try:
         done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout.decode("utf-8", errors)

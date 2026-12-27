@@ -27,6 +27,7 @@ from medialib.cli.ingest_discs import Source
 from medialib.lib import (
     aidiscextras,
     discimages,
+    editionchapters,
     filmrecord,
     plexnames,
     runlog,
@@ -43,7 +44,8 @@ __all__ = ["probe", "kind_of", "AskedRecord", "asked_record", "ask_model",
 def probe(path: str, index: int = 0) -> discimages.Title:
     """What ``mkvmerge -J`` reads of a video file, as a disc's title would be
     described: its length, chapters, size, picture height, languages and the
-    title it carries. Zeros where it cannot be read."""
+    title it carries. Zeros where it cannot be read. A file holding several
+    cuts is described by its default one."""
     item = discimages.Title(index, source=os.path.basename(path))
     try:
         item.size = os.path.getsize(path)
@@ -77,6 +79,11 @@ def probe(path: str, index: int = 0) -> discimages.Title:
             item.subtitles.append(language)
     if not item.seconds:
         item.seconds = rules._duration_of(path)
+    cuts = editionchapters.several(path)
+    if cuts:
+        cut = editionchapters.default_edition(cuts)
+        item.seconds = int(round(cut.seconds)) or item.seconds
+        item.chapters = len(cut.played_marks())
     return item
 
 

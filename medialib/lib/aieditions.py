@@ -587,7 +587,7 @@ def _probe_runtimes(folder_path: str,
         full = os.path.join(folder_path, name)
         if not os.path.isfile(full):
             continue
-        seconds = durationcheck.media_duration(full)
+        seconds = durationcheck.running_time([full])
         if seconds > 0:
             runtimes[name] = seconds
     return runtimes
