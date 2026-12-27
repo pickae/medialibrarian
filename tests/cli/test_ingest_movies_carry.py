@@ -8,6 +8,7 @@ files and the tools are stood in for here."""
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -317,6 +318,16 @@ class TestSettling:
         assert carry.inputs_for(film["movie"]) == []
         assert carry.plan_for(film["movie"]).names == (
             (2, "With the director"),)
+
+    def test_without_numpy_names_and_chapters_are_carried_all_the_same(
+            self, film, monkeypatch):
+        monkeypatch.setitem(sys.modules, "numpy", None)
+        carry = film["carry"]
+        carry.start()
+        carry.settle(lambda _movie: (lambda _audio: True),
+                     lambda movie, names: "", whisper=False)
+        assert carry.plan_for(film["movie"]).names == ((2, "With the director"),)
+        assert len(film["written"]) == 1
 
     def test_the_plan_is_found_again_after_the_folder_is_renamed(self, film):
         carry = film["carry"]

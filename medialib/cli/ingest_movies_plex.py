@@ -677,11 +677,15 @@ class Soundtracks:
             self._offsets[mine.track, theirs.track] = sync.offset
 
     def same(self, mine, theirs) -> bool | None:
-        """Whether a soundtrack of each file are one recording."""
+        """Whether a soundtrack of each file are one recording - None where it
+        cannot be said, as without numpy to measure it."""
         pair = mine.track, theirs.track
         if pair not in self._offsets:
-            self._offsets[pair] = plexcompare.measure_offset(
-                self.new, self._old, (mine, theirs))
+            try:
+                self._offsets[pair] = plexcompare.measure_offset(
+                    self.new, self._old, (mine, theirs))
+            except ImportError:
+                return None
         return self._offsets[pair].same_recording
 
     def in_step(self, theirs, timing: plexcompare.Timing):
