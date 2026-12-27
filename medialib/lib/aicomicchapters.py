@@ -13,34 +13,45 @@ Asked only under -A, of a book of more than :data:`MIN_PAGES_VARIABLE` pages
   read      every page shown, small (:data:`LOOK_GEOMETRY`), to a vision
             model, a batch of them a request (:data:`llmroster.COMIC_CHAPTERS`,
             ``comicChapterBatch`` pages): for each, whether it starts a new
-            BOOK, a new CHAPTER, or neither, the title printed on it, and how
-            sure it is (:data:`SWITCH_VARIABLE`). Where the book is checked
+            BOOK, a new CHAPTER, an INTRODUCTION, or nothing, the title printed
+            on it, and how sure it is (:data:`SWITCH_VARIABLE`); and what a
+            printed table of contents lists. Where the book is checked
             for ads too, one look at each page answers both
             (:mod:`medialib.lib.aicomicscan`).
-  research  the starts it read - sure or not - with their titles and how
-            many pages each start runs, and what is known of the book
+  settle    the starts it read - sure or not - with their titles and how
+            many pages each start runs, the table of contents, and what is
+            known of the book
             (:func:`account`: its name and folders, the comics beside it,
-            its ComicInfo.xml metadata, its cleaned name), handed to a model that
-            can search the web (:data:`llmroster.COMIC_CONTENTS`), which finds
-            out what the file collects and answers with the starts that are
-            real and their published titles (:data:`CONTENTS_VARIABLE`). It
+            its ComicInfo.xml metadata, its cleaned name), handed to a model
+            (:data:`llmroster.COMIC_CONTENTS`), which looks at the list as a
+            whole and answers with the starts that are real and their titles
+            (:data:`CONTENTS_VARIABLE`). One that can search the web looks up
+            what the file collects as well. It
             answers with the page numbers it was given and no others, the way
             the recording's chapters are answered with the transcript's line
             ids: a start can be wrongly kept or left out, never put on a page
-            nobody looked at. The question is put as concat-audio puts a
-            book's table of contents (:func:`aicontents.ask_searching`),
-            with :data:`RESEARCH_ITEMS` items' time to answer.
+            nobody looked at. It has :data:`RESEARCH_ITEMS` items' time. A
+            book whose printed table of contents was found in full needs none
+            of this (:func:`settled_by_contents`).
 
-Where the research has no model, no answer or no usable one, the read step's
-own starts are written (:func:`pick_starts`):
+Then, and where that has no model, no answer or no usable one, the read step's own
+starts are written (:func:`pick_starts`):
 
-* only confident answers count;
-* a book that turned out to hold several books keeps only those starts: the
-  anthology's table of contents is its books, not every chapter of each;
-* a start too close after the one before it (:data:`SHORTEST_CHAPTER`) is
-  the same start - a cover and the title page behind it - and gives it its
-  title if it had none;
-* the first page always starts the first chapter.
+* only confident answers count, and none about the last page, which is a back
+  cover;
+* a book that turned out to hold several books of about one length keeps only
+  those starts and its introduction: the anthology's table of contents is its
+  books, not every chapter of each;
+* several introductions in a row are one, and one behind the first story is
+  none;
+* what a printed table of contents lists stays, and where all of it was found,
+  nothing else does but the introduction, and the titles are those printed
+  there;
+* two starts close together (:data:`SHORTEST_CHAPTER`) are one where they say
+  the same or one has no title, and so are a cover and the title page right
+  behind it, which then have both titles;
+* the first page always starts the first chapter. Its cover belongs to the
+  introduction behind it, or to a first story that follows closely.
 
 Anything else going wrong - no vision model, a page left unanswered, fewer
 than two starts - is no chapters, and the book is packaged as it would have
@@ -50,17 +61,19 @@ been.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+import statistics
+from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 from medialib.lib import (
-    aicontents,
+    chapterreview,
     chaptertitles,
     comicchapters,
     comicpdf,
     enums,
     formatting,
     llmclient,
+    llmladder,
     llmpages,
     llmroster,
     runlog,
@@ -71,11 +84,12 @@ from medialib.lib.versionsort import version_key
 
 __all__ = ["SWITCH_VARIABLE", "CONTENTS_VARIABLE", "MIN_PAGES_VARIABLE",
            "PURPOSE", "CONTENTS_PURPOSE", "LOOK_GEOMETRY", "SHORTEST_CHAPTER",
+           "LONGEST_INTRO",
            "SYSTEM", "CONTENTS_SYSTEM", "PageRead", "enabled",
            "contents_enabled", "min_pages", "wanted", "group_prompt",
            "page_prompt", "parse_page", "all_answered",
            "read_comic_pages",
-           "pick_starts",
+           "pick_starts", "settled_by_contents",
            "account", "contents_prompt", "settled_chapters", "research_comic_chapters",
            "find_comic_chapters"]
 
@@ -115,15 +129,42 @@ MAX_SIBLINGS = 30
 # The longest title taken; anything longer is a paragraph, not a title.
 MAX_TITLE_CHARS = 200
 
-_STARTS = ("book", "chapter")
+# The most pages an introduction before the first story runs.
+LONGEST_INTRO = 24
+
+# How many times the usual length the longest book of an omnibus can be.
+_EVEN = 1.75
+
+# The most lines taken of a printed table of contents.
+MAX_ENTRIES = 80
+
+_STARTS = ("book", "chapter", "intro")
+_CONTENTS = "contents"
 _CONFIDENT = frozenset(("high", "certain", "sure", "medium", "moderate"))
 _MIN_NUMERIC_CONFIDENCE = 0.6
 
+# What a page can start beside a book and a chapter, for each prompt that asks.
+INTRO_HINT = (
+    'Answer "intro" for the first page of a foreword, introduction, preface, '
+    "editorial or interview that stands before the story or stories, with its "
+    "heading as the title. Not for a page of credits or copyright, and not for "
+    "the pages it continues on.")
+CONTENTS_HINT = (
+    'Answer "contents" for a printed table of contents: a page that lists the '
+    "stories or chapters in this file, also where it is part of a title page. "
+    'Give its lines in "entries", each with its number where one is printed.')
+SHAPE_HINT = (
+    "An anthology often runs cover, credits, table of contents, introduction, "
+    "then one story after another, each with its own title page or a title over "
+    "its first panel. A back cover starts nothing.")
+
 _VERDICT_SHAPE = (
-    '{"starts": "book" | "chapter" | "no", '
+    '{"starts": "book" | "chapter" | "intro" | "contents" | "no", '
     '"title": "<title printed on the page, or empty>", '
     '"confidence": "high" | "medium" | "low"}'
 )
+ENTRIES_SHAPE = ('For a table of contents, add "entries": ["<line>", ...] to '
+                 "its object.")
 
 SYSTEM = (
     "You look through the pages of one long comic book file, which may be "
@@ -134,59 +175,87 @@ SYSTEM = (
     'Answer "chapter" for a page that starts a chapter or part inside a '
     'book: a chapter title page or splash ("Chapter 3", "Part Two", a '
     "story's title over its first page).\n"
+    + INTRO_HINT + "\n" + CONTENTS_HINT + "\n"
     'Answer "no" for every other page: story pages that continue, back '
     "covers, credits, indexes, letters pages, advertisements, previews, "
     "pin-ups and blank pages.\n"
+    + SHAPE_HINT + "\n"
     "Give the title as printed on the page - with the series name, issue or "
     'volume number and story title where they are printed - or "" when there '
     "is none or it cannot be read. Do not invent one.\n\n"
     "Answer with JSON only. For one page:\n" + _VERDICT_SHAPE
-    + "\nFor several pages, a JSON array of one such object per page, in order."
+    + "\nFor several pages, a JSON array of one such object per page, in order.\n"
+    + ENTRIES_SHAPE
 )
 
 CONTENTS_SYSTEM = """You settle the chapter list of one long comic book file \
-in a personal library. You can search the web and read pages.
+in a personal library.
 
 A vision model has looked at every page of the file and listed the pages it \
 took for the start of a new book (a cover, the title page of a separate \
-story) or of a chapter, with the title it read off each one and how sure it \
-was. It can be wrong both ways: a splash page or an advertisement taken for \
-a title page, a misread title, a start it was unsure of that is real.
+story), of a chapter or of an introduction, with the title it read off each \
+one and how sure it was. It can be wrong both ways: a splash page or an \
+advertisement taken for a title page, a misread title, a start it was unsure \
+of that is real.
 
-Find out what the file is - an omnibus, a collected edition, an anthology, \
-one long graphic novel - and what it collects, from what is known of it: \
-its name, the folders it is in, the files beside it, the metadata inside \
-it, and the titles read. The metadata and names may be wrong or stale; \
-trust what you find. Look up its contents. Then choose which of the listed pages \
-start the file's entries - the books, issues or stories it collects; for a \
-single book, its chapters - and give each its title as the collection or \
-its publisher lists it. Choose only from the listed page numbers, and leave \
-out a listed page that is not a start. Check the choice against the page \
-counts: a comic issue runs some 20 to 40 pages. Where you cannot confirm \
-what the file collects, answer with no chapters: the vision model's sure \
-starts are then used as they are.
+Work out what the file is - an omnibus, a collected edition, an anthology, \
+one long graphic novel - from what is known of it: its name, the folders it is \
+in, the files beside it, the metadata inside it, a table of contents printed \
+in it, and the titles read. The metadata and names may be wrong or stale. Then \
+choose which of the listed pages start the file's entries - the books, issues \
+or stories it collects; for a single book, its chapters - and give each its \
+title. Choose only from the listed page numbers.
 
-Spend at most some ten searches and page reads. A search or page that fails \
-(rate limited, blocked, not found) will fail again: do not retry it or try \
-other search sites, answer from what you have.
+""" + chapterreview.RULES + """\
+- A story listed in the table of contents is an entry. Where one seems to be \
+missing, look for it among the unsure starts.
+- The cover, credits and table of contents belong to the introduction behind \
+them. Give the page the introduction starts on, not the cover's. Where several \
+texts precede the first story, the first is the entry for all of them.
+- A bonus after the last story - sketches, a gallery, how the book was made - \
+is an entry only where it has a title of its own. A cover, a back cover and \
+an advertisement are none.
+- Check the choice against the page counts: a comic issue runs some 20 to 40 \
+pages, an album 44 to 60, but a short story can run only a few.
+- Give the titles one form throughout the list. The page a title stands on \
+is often drawn lettering, so titles are misread, cut off or read on some \
+chapters only: repair each from the others, from the table of contents and \
+from its place in the list. "CHAP ONE", "Chapter Two" and "" in a row are \
+"Chapter One", "Chapter Two" and "Chapter Three".
+- Keep the printed words and the way they count: "Two" does not become "2" or \
+"II". Write what is all in capitals the usual way. Add no story title that \
+was not read.
+- Leave out the number of the volume and the series' name where the other \
+entries do not have them.
+- Where one start is listed twice, on a cover and its title page or on both \
+pages of a spread, choose the first page.
+
+If you can search the web, look up what the file collects, trust what you find \
+over the names, and take the titles as the publisher lists them. Spend at \
+most some ten searches and page reads. A search or page that fails (rate \
+limited, blocked, not found) will fail again: do not retry it or try other \
+search sites. Where you cannot search or find nothing, work from the starts \
+and the table of contents listed.
 
 Answer with JSON only, in this form:
 {"chapters": [{"page": <a listed page number>, "title": "<title>"}, ...], \
-"source": "the page you found the contents on", \
+"source": "the page you found the contents on, or empty", \
 "why": "one sentence on why these are this file's entries"}
-{"chapters": []} when you found nothing you are sure of."""
+{"chapters": []} when none of the listed pages starts an entry."""
 
 _log = runlog.log
 _detail = runlog.detail
 
 
 class PageRead(NamedTuple):
-    """What the vision model read off one page: "book", "chapter" or "" for
-    what it starts, the title printed on it, and whether it was sure."""
+    """What the vision model read off one page: "book", "chapter", "intro" or
+    "" for what it starts, the title printed on it, whether it was sure, and
+    the lines of a table of contents printed on it."""
 
     starts: str = ""
     title: str = ""
     sure: bool = False
+    entries: tuple[str, ...] = ()
 
 
 def enabled() -> bool:
@@ -237,6 +306,12 @@ def parse_page(answer: str) -> PageRead:
     if not isinstance(found, dict):
         return PageRead()
     starts = str(found.get("starts") or "").strip().lower()
+    if starts == _CONTENTS:
+        entries = found.get("entries")
+        return PageRead(entries=tuple(
+            line for line in (chaptertitles.clean(entry, MAX_TITLE_CHARS)
+                              for entry in entries[:MAX_ENTRIES]) if line)
+            if isinstance(entries, list) else ())
     if starts not in _STARTS:
         return PageRead()
     confidence = found.get("confidence")
@@ -249,27 +324,142 @@ def parse_page(answer: str) -> PageRead:
     return PageRead(starts, chaptertitles.clean(found.get("title"), MAX_TITLE_CHARS), sure)
 
 
+def _is_of_books(books: Sequence[int], chapters: int, page_count: int) -> bool:
+    """Whether the ``books`` starts after the first page are what the file is
+    made of, and its ``chapters`` parts of them. Not where one book would be far
+    longer than the others: then the same kind of page was read as a book here
+    and as a chapter there. Nor is a lone one among several chapters."""
+    if len(books) < (2 if chapters > 1 else 1):
+        return False
+    starts = [0, *books]
+    lengths = [end - at for at, end in zip(starts, [*books, page_count],
+                                           strict=True)]
+    return max(lengths) <= _EVEN * statistics.median_low(lengths)
+
+
+def _with_opening(chapters: list[ComicChapter], reads: Sequence[PageRead],
+                  page_count: int) -> list[ComicChapter]:
+    """``chapters`` from the first page on. The cover belongs to an introduction
+    behind it, unless that runs on as long as a story does: then it is an
+    editorial in the first book, which keeps its own title. Otherwise as
+    :func:`comicchapters.cover_first_page` has it."""
+    cover = chapters[:1] if chapters and chapters[0].first_page == 0 else []
+    rest = chapters[len(cover):]
+    if rest and reads[rest[0].first_page].starts == "intro" and not (
+            cover and reads[0].starts == "chapter"):
+        until = rest[1].first_page if len(rest) > 1 else page_count
+        if until - rest[0].first_page <= LONGEST_INTRO:
+            return [rest[0]._replace(first_page=0), *rest[1:]]
+        if not cover and reads[0].title:
+            return [ComicChapter(0, reads[0].title), *rest]
+    return comicchapters.cover_first_page(chapters, reads[0].title)
+
+
+def _both(cover: str, title: str) -> str:
+    """The title of a story whose ``cover`` and title page say these."""
+    if chapterreview.alike(cover, title):
+        return max(cover, title, key=len)
+    return ("%s: %s" % (cover, title))[:MAX_TITLE_CHARS]
+
+
+def _sure(reads: Sequence[PageRead], page_count: int) -> list[tuple[int, PageRead]]:
+    """The starts to go by after the first page. A back cover is none, nor is a
+    title page between the cover and an introduction, nor a text behind the
+    first story, whatever it introduces. A cover and the title page right behind
+    it are one start, with the titles of both."""
+    sure: list[tuple[int, PageRead]] = []
+    for at, read in enumerate(reads[:page_count]):
+        if not (read.starts and read.sure and 0 < at < page_count - 1):
+            continue
+        if sure and sure[-1][0] == at - 1 and sure[-1][1].starts == "book" \
+                and read.starts != "intro":
+            cover = sure.pop()[1]
+            at -= 1
+            read = cover._replace(title=_both(cover.title, read.title))
+        sure.append((at, read))
+    if len(sure) > 1 and sure[0][0] < SHORTEST_CHAPTER \
+            and sure[1][1].starts == "intro" \
+            and chapterreview.alike(sure[0][1].title, reads[0].title):
+        del sure[0]
+    story = next((at for at, read in sure if read.starts != "intro"), page_count)
+    return [(at, read) for at, read in sure
+            if read.starts != "intro" or at < story]
+
+
+def _printed(sure: Sequence[tuple[int, PageRead]], reads: Sequence[PageRead],
+             ) -> tuple[list[str], dict[int, int]]:
+    """The lines of the table of contents printed in the book, and which of the
+    ``sure`` starts each stands for."""
+    lines = [line for read in reads for line in read.entries]
+    found = chapterreview.matched(lines, [
+        "" if read.starts == "intro" else read.title for _at, read in sure])
+    for index, (_at, read) in enumerate(sure):
+        # An introduction can be about a story, and named after it.
+        if read.starts == "intro" and read.title:
+            number = next((number for number, line in enumerate(lines)
+                           if number not in found
+                           and chapterreview.alike(line, read.title)), None)
+            if number is not None:
+                found[number] = index
+    return lines, dict(sorted(found.items()))
+
+
+def _is_whole(lines: Sequence[str], found: Mapping[int, int]) -> bool:
+    return len(found) == len(lines) > 1
+
+
+def settled_by_contents(reads: Sequence[PageRead], page_count: int) -> bool:
+    """Whether every line of a table of contents printed in the book was found
+    among its starts, and none was read differently there, which leaves nothing
+    to ask."""
+    sure = _sure(reads, page_count)
+    lines, found = _printed(sure, reads)
+    return _is_whole(lines, found) and all(
+        chapterreview.alike(lines[number], sure[index][1].title)
+        for number, index in found.items())
+
+
 def pick_starts(reads: Sequence[PageRead],
                 page_count: int) -> list[ComicChapter]:
-    """The chapters of a book from what was read off each page, without the
-    research: its sure book starts only when it holds more than one book,
-    else its sure chapter starts; starts closer than
-    :data:`SHORTEST_CHAPTER` merged; the first page always the first
-    chapter's. Empty when that leaves fewer than two."""
-    sure = [read if read.sure else PageRead() for read in reads[:page_count]]
-    books = [at for at, read in enumerate(sure)
-             if read.starts == "book" and at > 0]
-    level = ("book",) if books else _STARTS
-    chosen: list[ComicChapter] = [ComicChapter(0, "")]
-    for at, read in enumerate(sure):
-        if read.starts not in level and not (at == 0 and read.starts):
+    """The chapters of a book from what was read off each page alone, by the
+    rules above. Empty when that leaves fewer than two."""
+    sure = _sure(reads, page_count)
+    lines, found = _printed(sure, reads)
+    listed = {sure[index][0] for index in found.values()}
+    if _is_whole(lines, found):
+        for title, index in zip(chapterreview.unnumbered(lines), found.values(),
+                                strict=True):
+            at, read = sure[index]
+            sure[index] = at, read._replace(title=title)
+        sure = [(at, read) for at, read in sure
+                if at in listed or read.starts == "intro" and at < min(listed)]
+    elif _is_of_books([at for at, read in sure if read.starts == "book"],
+                      sum(read.starts == "chapter" for _at, read in sure),
+                      page_count):
+        # What follows the introduction is the first story, whatever it is
+        # called.
+        sure = [(at, read) for index, (at, read) in enumerate(sure)
+                if read.starts != "chapter" or at in listed
+                or index and sure[index - 1][1].starts == "intro"]
+    first = reads[0] if reads and reads[0].sure else PageRead()
+    chosen: list[ComicChapter] = []
+    for at, read in sure:
+        last = chosen[-1] if chosen else None
+        if last and read.starts == "intro" == reads[last.first_page].starts:
             continue
-        last = chosen[-1]
-        if at - last.first_page < SHORTEST_CHAPTER:
-            if read.title and not last.title:
+        if last and at - last.first_page < SHORTEST_CHAPTER \
+                and chapterreview.alike(last.title, read.title):
+            if len(read.title) > len(last.title):
                 chosen[-1] = last._replace(title=read.title)
             continue
         chosen.append(ComicChapter(at, read.title))
+    if chosen and reads[chosen[0].first_page].starts != "intro" and (
+            # A story that opens the file without a cover.
+            first.starts == "chapter"
+            and not chapterreview.alike(first.title, chosen[0].title)
+            or chosen[0].first_page >= SHORTEST_CHAPTER):
+        chosen.insert(0, ComicChapter(0, first.title))
+    chosen = _with_opening(chosen, reads, page_count)
     return chosen if len(chosen) >= 2 else []
 
 
@@ -346,15 +536,29 @@ def contents_prompt(book_name: str, page_count: int,
                       % (at + 1, read.starts, "sure" if read.sure else "unsure",
                          end - at, '"%s"' % read.title if read.title
                          else "(none)"))
+    printed = ["- page %d: %s" % (at + 1, line)
+               for at, read in enumerate(reads) for line in read.entries]
     sections = ["Settle this comic file's chapters.",
                 *(about or ["## The input file\n\nIts name: %s"
                             % (book_name or "(no name)")]),
                 "## Its pages\n\n%d pages." % page_count,
+                *(["## The table of contents printed in it\n\n%s\n\nThe page "
+                   "numbers in it, if any, are those of the printed book."
+                   % "\n".join(printed)] if printed else []),
                 "## The starts the pages were read for\n\n%s\n\n"
                 "Answer with the starts that are real, from these page "
                 "numbers only, and their titles - or none."
                 % "\n".join(listed)]
     return "\n\n".join(sections) + "\n"
+
+
+def _first_page(at: int, reads: Sequence[PageRead]) -> int:
+    """Where the start listed ``at`` this page begins: the first page close
+    before it that was read for the same title, such as the cover."""
+    title = reads[at].title
+    return next((page for page in range(max(at - SHORTEST_CHAPTER + 1, 0), at)
+                 if title and reads[page].starts and reads[page].title
+                 and chapterreview.alike(reads[page].title, title)), at)
 
 
 def settled_chapters(answer: str, reads: Sequence[PageRead],
@@ -385,11 +589,11 @@ def settled_chapters(answer: str, reads: Sequence[PageRead],
             return None, "it chose page %d, which was not listed" % (at + 1)
         if not title:
             return None, "it gave page %d no title" % (at + 1)
-        chosen.setdefault(at, title)
+        chosen.setdefault(_first_page(at, reads), title)
     chapters = [ComicChapter(at, title) for at, title in sorted(chosen.items())]
     if len(chapters) < 2:
         return None, "it kept fewer than two chapters"
-    return comicchapters.cover_first_page(chapters, reads[0].title), why
+    return _with_opening(chapters, reads, page_count), why
 
 
 def all_answered(answers: Sequence[str], book_name: str = "") -> bool:
@@ -423,7 +627,7 @@ def read_comic_pages(
         prepare=prepare or (lambda path, dest: llmpages.prepared(
             path, dest, geometry=LOOK_GEOMETRY,
             original=llmpages.IF_READABLE)),
-        purpose=PURPOSE, meter_file=meter_file,
+        purpose=PURPOSE, meter_file=meter_file, twice=True,
         failed=lambda model, error, _left: _log(
             "%s: the chapter search failed on %s: %s"
             % (book_name or "book", model, error))).answers
@@ -456,11 +660,15 @@ def research_comic_chapters(
         if not searchers:
             _detail("    Chapters not researched: %s" % why)
             return None
-    answer = aicontents.ask_searching(
-        searchers, CONTENTS_PURPOSE, CONTENTS_SYSTEM,
-        contents_prompt(book_name, page_count, reads, about),
-        meter_file=meter_file,
-        failed="    No chapter research from %s: %s")
+    with llmladder.metered(CONTENTS_PURPOSE, _log, meter_file,
+                           indent="    ") as used:
+        answer = llmladder.ask(
+            searchers, CONTENTS_SYSTEM,
+            contents_prompt(book_name, page_count, reads, about), used,
+            CONTENTS_PURPOSE,
+            lambda name, error: _log("    No last look at the chapters from "
+                                     "%s: %s" % (name, error)),
+            search=llmladder.FIRST).text
     if not answer:
         return None
     chapters, why = settled_chapters(answer, reads, page_count)
@@ -519,10 +727,14 @@ def find_comic_chapters(
                                      meter_file=meter_file, prepare=prepare)
     if reads is None:
         return []
-    with llmclient.time_limit(llmroster.item_seconds() * RESEARCH_ITEMS):
-        chapters = research_comic_chapters(
-            book_name, count, reads, searchers=searchers,
-            meter_file=contents_meter_file, about=account)
+    chapters = None
+    if settled_by_contents(reads, count):
+        _detail("    Chapters as the table of contents in the book has them")
+    else:
+        with llmclient.time_limit(llmroster.item_seconds() * RESEARCH_ITEMS):
+            chapters = research_comic_chapters(
+                book_name, count, reads, searchers=searchers,
+                meter_file=contents_meter_file, about=account)
     if chapters is None:
         chapters = pick_starts(reads, count)
     for chapter in chapters:

@@ -44,8 +44,8 @@ __all__ = ["PURPOSE", "SYSTEM", "Scan", "group_prompt", "page_prompt",
 PURPOSE = "comic-ads+chapters"
 
 _SHAPE = (
-    '{"page": "ad" | "book" | "chapter" | "story", '
-    '"title": "<for book or chapter: the title printed on the page, or empty>", '
+    '{"page": "ad" | "book" | "chapter" | "intro" | "contents" | "story", '
+    '"title": "<for book, chapter or intro: the title printed on the page, or empty>", '
     '"confidence": "high" | "medium" | "low", '
     '"why": "<for ad: what it promotes, in a few words; else empty>"}'
 )
@@ -61,14 +61,17 @@ SYSTEM = "\n\n".join((
     'Answer "chapter" for a page that starts a chapter or part inside a '
     'book: a chapter title page or splash ("Chapter 3", "Part Two", a '
     "story's title over its first page).",
+    aicomicchapters.INTRO_HINT,
+    aicomicchapters.CONTENTS_HINT,
+    aicomicchapters.SHAPE_HINT,
     aiads.listed(
         'Answer "ad" for advertising or promotional material that is not part of '
         "this work's own content, to be removed:", (
             *_TOLD.ads,
             "a page that only lists other publications by the same authors or "
             "publisher, with or without pictures")),
-    'Answer "story" for every other page: story pages that continue, tables '
-    "of contents, credits and copyright pages, letters pages, sketches, "
+    'Answer "story" for every other page: story pages that continue, '
+    "credits and copyright pages, letters pages, sketches, "
     "pin-ups and blank pages.",
     aiads.listed("These belong to the work and are never ads:", _TOLD.keep),
     aiads.listed("Where to look closely for ads:", _TOLD.position),
@@ -77,7 +80,8 @@ SYSTEM = "\n\n".join((
     "name, issue or volume number and story title where they are printed - "
     'or "" when there is none or it cannot be read. Do not invent one.',
     "Answer with JSON only. For one page:\n" + _SHAPE
-    + "\nFor several pages, a JSON array of one such object per page, in order.",
+    + "\nFor several pages, a JSON array of one such object per page, in order.\n"
+    + aicomicchapters.ENTRIES_SHAPE,
 ))
 
 
@@ -145,7 +149,7 @@ def scan_pages(
         prepare=prepare or (lambda path, dest: llmpages.prepared(
             path, dest, geometry=aicomicads.LOOK_GEOMETRY,
             original=llmpages.NEVER)),
-        purpose=PURPOSE, meter_file=meter_file,
+        purpose=PURPOSE, meter_file=meter_file, twice=True,
         failed=lambda model, error, _left: runlog.log(
             "%s: the ad and chapter check failed on %s: %s"
             % (book_name or "book", model, error))).answers

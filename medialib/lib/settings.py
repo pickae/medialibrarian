@@ -954,14 +954,15 @@ SETTINGS: tuple[Setting, ...] = (
             "`comicChapterStyle` says: `on` or `off`", ("convert-comics",), "on"),
     Setting("comicContentsLlm", "Whether the chapter starts and titles the "
             "`comicChapterLlm` vision step read off a long comic's pages are "
-            "handed to a model that can search the web (the `comic-contents` "
-            "task, see docs/models.md), to find out what the book collects and "
-            "settle its chapters and their published titles: the book's file "
+            "handed to a model that looks at them as a whole (the "
+            "`comic-contents` task, see docs/models.md), to settle the book's "
+            "chapters and their titles, with what the web says it collects "
+            "where the model can search it: the book's file "
             "name, the names of the folders it is in and of the comics beside "
             "it, the metadata in its ComicInfo.xml, and the titles read are "
-            "sent to the model. When `off` or "
-            "with no model that can search, the vision step's confident starts "
-            "are written as they are: `on` or `off`", ("convert-comics",), "on"),
+            "sent to the model. When `off` or without an answer, the vision "
+            "step's confident starts are written as they are: `on` or `off`",
+            ("convert-comics",), "on"),
     Setting("comicChapterMinPages", "The page count a comic has to be over "
             "for convert-comics -A to look for its chapters "
             "(`comicChapterLlm`): a single issue has none worth finding",
