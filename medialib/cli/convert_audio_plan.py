@@ -114,8 +114,7 @@ class Planner:
         worth_splitting = track in state.chunked
         if not worth_splitting and not (
                 state.chunk_over_ceiling
-                and rules.too_long_for_one_encode(source, duration,
-                                                  state.downmix)):
+                and rules.too_long_for_one_encode(state, source, duration)):
             _write_jobs(base, [track])
             return False
 
@@ -126,9 +125,7 @@ class Planner:
         # to preserve.
         threshold = state.mono_threshold if state.mono else state.threshold
         source_bitrate = rules.source_audio_bitrate(source)
-        video = rules.is_video_file(track)
-        if video and rules.source_audio_is_finished(
-                source, source_bitrate, threshold, state.codec):
+        if state.lifts_out(track, source, source_bitrate, threshold):
             _write_jobs(base, [track])
             return False
         if not state.transcodes(track, source_bitrate, threshold):
@@ -230,9 +227,8 @@ class Planner:
         if state.codec != "xheaac":
             return 0, 0, 0
         source = os.path.join(state.input_dir, track)
-        rate = xheaac.input_sample_rate(rules.source_sample_rate(source))
-        channels = rules.output_channels(rules.source_channels(source),
-                                         state.downmix)
+        rate = state.encoded_rate(source)
+        channels = state.encoded_channels(source)
         preset = xheaac.exhale_preset(
             rules.resolve_bitrate(state.bitrate, state.mono, state.codec),
             channels)

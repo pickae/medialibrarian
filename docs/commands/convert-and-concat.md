@@ -18,6 +18,7 @@ entirely in RAM.
 With no options, a run:
 
 - converts every book's audio to **Opus at 46 kbps**, in mono or stereo as the source is, and copies the files too small to re-encode (`-e`, `-b`, `-d`; see [`convert-audio`](convert-audio.md#default-behavior))
+- converts a book as a whole: all of its files when their average bitrate, weighted by length, reaches the threshold, and none of them otherwise ([below](#a-book-whose-files-differ))
 - then joins one book per subfolder of the input (`-s` for one level deeper; `-c` skips the conversion)
 - unpacks archives into RAM ([below](#archives))
 - does not clean the input folders (`-i`), but the conversion does **lower-case the input's file extensions**
@@ -33,6 +34,23 @@ the source.
 | `opus` (default) | Opus | Opus |
 | `aac` | AAC as `.m4a` | `.m4b` |
 | `xheaac` | xHE-AAC as `.m4a` ([needs exhale](convert-audio.md#setting-up-xhe-aac)) | `.m4b` |
+
+## A book whose files differ
+
+One track holds one format, one channel layout and one sample rate, so files that
+differ are made alike before they are joined:
+
+| The files of a book | What happens |
+| --- | --- |
+| all alike | converted or copied, by their average bitrate |
+| differ in format, channel layout or sample rate | all converted, whatever their bitrate |
+| all Opus, some mono and some stereo, under the threshold | the mono files are turned into stereo without encoding them again |
+
+The book takes the widest channel layout among its files, up to `-d`, and the
+highest sample rate. A mono file in a stereo book plays on both sides at its own
+level.
+
+With `-c` nothing is converted, so there a book has to be all one type of file.
 
 ## Archives
 

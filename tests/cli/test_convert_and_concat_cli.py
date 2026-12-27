@@ -6,9 +6,9 @@ and `tar` pack empty files here - so what is asserted is the real unpacking, the
 real depth rules and the real collision rules rather than a stand-in for them.
 
 The probe exists because one output file of this command is a CONCATENATION, and a
-concatenation is only possible for audio that is all one type: mp3 and flac in one
-folder can never be joined. So before a run spends itself converting a tree it
-looks for at least one book at the depth this run makes one output - a subfolder
+concatenation is only possible for audio that is all one type. The conversion makes
+it so, and under `-c` it has to be so already. So before a run spends itself
+converting a tree it looks for at least one book at the depth this run makes one output - a subfolder
 normally, a subfolder of a subfolder under `-s`. A tree with no book there is
 refused up front, because converting it would only produce tracks that can then
 never be concatenated.
@@ -381,12 +381,12 @@ class TestOnlyConcatenating:
 # Each case is a tree and the options it is handed, at or away from the depth the
 # run makes one output.
 _REFUSED = [
-    # A folder mixing two types is never a book.
-    ("a mixed folder", (), [("Alpha", "mp3", 2), ("Alpha", "flac", 1)]),
+    # Under -c nothing makes the files of a folder alike.
+    ("a mixed folder", ("-c",), [("Alpha", "mp3", 2), ("Alpha", "flac", 1)]),
     # Audio loose at the root is in no subfolder, so it is not a book.
     ("loose root audio", (), [("", "mp3", 2)]),
     # Under -s the book lies one level deeper, and a mixed one is still not one.
-    ("a mixed sub-subfolder", ("-s",),
+    ("a mixed sub-subfolder", ("-c", "-s"),
      [("Author/Alpha", "mp3", 2), ("Author/Alpha", "opus", 1)]),
     # Under -s a folder of audio at the group's own level is not a book either -
     # the very same tree that IS one when run normally.

@@ -12,7 +12,7 @@ import zlib
 from collections.abc import Iterable, Iterator
 from typing import BinaryIO
 
-__all__ = ["NotOggOpus", "packets", "write"]
+__all__ = ["NotOggOpus", "last_position", "packets", "write"]
 
 # A page holds at most 255 segments of 255 bytes; about a second of packets
 # to a page is what other writers do.
@@ -64,6 +64,18 @@ def packets(handle: BinaryIO) -> Iterator[bytes]:
                 yield pending + body[start:end]
                 pending, start = b"", end
         pending += body[start:end]
+
+
+def last_position(handle: BinaryIO) -> int:
+    """The position the last page gives, which is where the sound ends: the
+    last packet may hold more than that."""
+    position = 0
+    while len(head := handle.read(_HEADER.size)) == _HEADER.size:
+        _, _, _, at, _, _, _, count = _HEADER.unpack(head)
+        handle.seek(sum(handle.read(count)), 1)
+        if at != _NO_POSITION:
+            position = at
+    return position
 
 
 def _page(flags: int, position: int, serial: int, number: int,

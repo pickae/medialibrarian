@@ -139,3 +139,32 @@ def test_a_file_written_again_is_read_the_same(tmp_path, channels):
         ["ffmpeg", "-nostdin", "-v", "warning", "-err_detect", "crccheck",
          "-i", str(again), "-f", "null", "-"], capture_output=True, text=True)
     assert checked.stderr == ""
+
+
+@pytest.mark.parametrize("seconds", [0.7, 1.003, 0.05])
+def test_a_widened_file_keeps_its_tags_and_length(tmp_path, seconds):
+    source = _encode(tmp_path / "in.opus", 1, "-metadata", "title=Alpha",
+                     seconds=seconds)
+    dest = tmp_path / "out.opus"
+    assert opuswiden.widen_file(str(source), str(dest), 2)
+
+    def told(path):
+        return subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream_tags=title", "-of", "csv=p=0",
+             str(path)], check=True, capture_output=True, text=True).stdout
+
+    assert "Alpha" in told(source)
+    assert told(dest) == told(source)
+    narrow, wide = _decoded(source, 1), _decoded(dest, 2)
+    assert wide["FL"] == wide["FR"] == narrow["FC"]
+
+
+def test_a_file_that_cannot_be_widened_is_left_alone(tmp_path):
+    dest = tmp_path / "out.opus"
+    assert not opuswiden.widen_file(
+        str(_encode(tmp_path / "in.opus", 2)), str(dest), 1)
+    other = tmp_path / "other.opus"
+    other.write_bytes(b"no sound at all")
+    assert not opuswiden.widen_file(str(other), str(dest), 2)
+    assert not dest.exists()

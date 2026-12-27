@@ -54,6 +54,7 @@ from medialib.launch import launch
 from medialib.lib import (
     aichapters,
     bitrates,
+    bookformat,
     channellayout,
     chapters,
     chunkdecision,
@@ -70,6 +71,7 @@ from medialib.lib import (
     mobilenames,
     modelmeter,
     onlinecover,
+    opuswiden,
     ramscratch,
     redo,
     runlog,
@@ -157,6 +159,13 @@ g | <depth> | Judge the files under each folder <depth> levels into
                     out half converted. A video, or a format that is always
                     converted, has its whole folder converted with it.
                     Cannot be combined with -a.
+u |  | With -g: make the files of each folder joinable. Where they
+                    differ in format, channel layout or sample rate, all
+                    are converted whatever their bitrate, to the widest
+                    layout among them, up to -d, and one sample rate.
+                    Opus files that differ in layout only are widened
+                    without encoding them again where they stay under the
+                    threshold and -c copies them.
 A |  | Let language models help (docs/models.md): add chapters to
                     every output whose source has none, and no
                     <name>.chapters.txt beside it, worked out from a
@@ -182,12 +191,12 @@ O | <folder> | Only the files under <inputDir>/<folder>, converted to
            downmix=enums.DEFAULT_AUDIO_DOWNMIX)
 
 OPT_VARS = ("d:downmix a:adaptive c:copy k:keepNames e:outputCodec "
-            "b:bitrate T:threshold j:jobs g:groupDepth O:only P:instructions "
-            "R:redo")
+            "b:bitrate T:threshold j:jobs g:groupDepth u:uniform O:only "
+            "P:instructions R:redo")
 OPT_FLAGS = "repeat:O"
 OPT_COLUMN = 20
 OPT_LONG = ("h:help d:downmix a:adaptive c:copy-others k:keep-names "
-            "e:encoding b:bitrate T:threshold j:jobs g:group "
+            "e:encoding b:bitrate T:threshold j:jobs g:group u:uniform "
             "P:prompt O:only R:redo")
 
 # The codec has to be one this command can write, or a typo would only surface
@@ -544,8 +553,8 @@ def source_sample_rate(src: str) -> int:
     return int(raw) if re.fullmatch(r"[0-9]+", raw) else 0
 
 
-def too_long_for_one_encode(source: str, duration: float,
-                           downmix: str) -> bool:
+def too_long_for_one_encode(state: "Run", source: str,
+                            duration: float) -> bool:
     """Whether this file is past what one encode of it could carry, so that
     chunking it is the only way to convert it at all.
 
@@ -563,9 +572,8 @@ def too_long_for_one_encode(source: str, duration: float,
     if duration <= xheaac.wave_seconds_ceiling(
             max(xheaac.SAMPLE_RATES), channellayout.WIDEST):
         return False
-    rate = xheaac.input_sample_rate(source_sample_rate(source))
-    channels = output_channels(source_channels(source), downmix)
-    return not xheaac.fits_in_one_wave(duration, rate, channels)
+    return not xheaac.fits_in_one_wave(
+        duration, state.encoded_rate(source), state.encoded_channels(source))
 
 
 def adaptive_bitrate(channels, default: int) -> int:
@@ -816,6 +824,10 @@ class Run:
     # with no verdict is one whose files' bitrates could not be read at all.
     group_depth: int
     verdicts: dict
+    # -u: the files of a folder are made alike where they are not. What each
+    # such file is encoded or widened to, by its path under the input.
+    uniform: bool = False
+    fitted: dict
     # The tracks the run decided to cut into chunks, for being long enough
     # against the rest of the queue that cutting them shortens the run.
     chunked: frozenset
@@ -859,6 +871,42 @@ class Run:
         # The stems shared by more than one track, by folder, read off the
         # input the first time output_path asks about that folder.
         self.shared_stems: dict = {}
+        self.__dict__.setdefault("fitted", {})
+
+    def fit_of(self, source: str) -> bookformat.Fit | None:
+        """What -u makes of the file at ``source``, None where it is encoded
+        as any other."""
+        if not self.fitted:
+            return None
+        return self.fitted.get(os.path.relpath(source, self.input_dir))
+
+    def encoded_channels(self, source: str, channels: int = 0) -> int:
+        """The channels a source is encoded with when the run is not forcing
+        mono; ``channels`` is its own count, 0 to have it probed."""
+        fit = self.fit_of(source)
+        if fit is not None:
+            return fit.channels
+        return output_channels(channels or source_channels(source),
+                               self.downmix)
+
+    def encoded_rate(self, source: str) -> int:
+        """The sample rate the xHE-AAC encoder is given a source at."""
+        fit = self.fit_of(source)
+        return xheaac.input_sample_rate(
+            fit.rate if fit is not None else source_sample_rate(source))
+
+    def lifts_out(self, relative: str, source: str, source_bitrate: int,
+                  threshold: int) -> bool:
+        """Whether a video's soundtrack is finished already, and taken out as
+        it is - under -u only where it is like the rest of its folder."""
+        if not is_video_file(relative) or not source_audio_is_finished(
+                source, source_bitrate, threshold, self.codec):
+            return False
+        fit = self.fit_of(source)
+        return fit is None or (
+            source_channels(source) == fit.channels
+            and (self.codec == "opus" or source_sample_rate(source)
+                 == fit.rate))
 
     @property
     def mono(self) -> bool:
@@ -1077,8 +1125,7 @@ class Run:
         # Only a video ever reaches the lift-out question: a PLAIN file whose
         # audio is already finished never got past the first one - it is its own
         # output already, and copying it verbatim is what -c is.
-        lift_out = video and source_audio_is_finished(source, source_bitrate,
-                                                      threshold, self.codec)
+        lift_out = self.lifts_out(relative, source, source_bitrate, threshold)
         self.counters.report_progress(
             relative, self._what_happens(relative, lift_out,
                                          source_bitrate, threshold))
@@ -1109,6 +1156,8 @@ class Run:
         if self.transcodes(relative, source_bitrate, threshold):
             return "Converting"
         action = "copying" if self.copy else "skipping"
+        if self.copy and self.fitted.get(relative) is not None:
+            return "Widening without encoding"
         if self.group_of(relative) in self.verdicts:
             return "Folder under %d kbps on average, %s" % (threshold // 1000,
                                                             action)
@@ -1193,6 +1242,9 @@ class Run:
         """
         if mono:
             layout: tuple = ("-ac", "1")
+        elif fit := self.fit_of(source):
+            layout = ("-af", fit.filter)
+            bitrate = surround_bitrate(bitrate, fit.channels)
         else:
             channels = channels or source_channels(source)
             ceiling = output_channels(channels, self.downmix)
@@ -1230,13 +1282,18 @@ class Run:
         - a 5.1(side) comes out 5.1 - so the channel question is only the FOLD:
         see `channellayout.aac_within`.
         """
+        fit = self.fit_of(source)
         if mono:
             layout: tuple = ("-ac", "1")
+        elif fit is not None:
+            layout = ("-af", fit.filter)
         else:
             channels = channels or source_channels(source)
             layout = channellayout.aac_within(
                 channels, self._layout_of(source, channels),
                 enums.AUDIO_DOWNMIXES[self.downmix]).args
+        if fit is not None:
+            layout = (*layout, "-ar", str(fit.rate))
         return [*layout, "-c:a", "aac", "-b:a", "%dk" % bitrate]
 
     def _encode_xheaac(self, source: str, out: str, mono: bool,
@@ -1276,11 +1333,15 @@ class Run:
         except OSError:
             pass
 
-        rate = xheaac.input_sample_rate(source_sample_rate(source))
+        rate = self.encoded_rate(source)
+        fit = self.fit_of(source)
+        layout = ""
         if mono:
             # -d mono is a downmix, so the output really is one channel whatever
             # the source had - and the preset is a rate for the OUTPUT.
             channels = downmix = 1
+        elif fit is not None:
+            channels, downmix, layout = fit.channels, 0, fit.filter
         else:
             # Folded to stereo, which is all -e xheaac holds. The preset and
             # the WAVE ceiling below are asked for the count that is ENCODED,
@@ -1313,7 +1374,8 @@ class Run:
         # impossible - one can go away between the check and the file - and an
         # unguarded OSError here would take the whole WORKER down and with it
         # every other file queued behind it.
-        decode_argv = xheaac.wav_argv(source, rate, downmix, start, take)
+        decode_argv = xheaac.wav_argv(source, rate, downmix, start, take,
+                                      layout)
         encode_argv = xheaac.exhale_argv(preset, out)
         argv = decode_argv + ["|"] + encode_argv
         # What each half says is kept apart while they run - two pipes read at
@@ -1419,8 +1481,18 @@ class Run:
             copied = os.path.join(self.output_dir, self.out_relative(relative))
             os.makedirs(os.path.dirname(copied) or self.output_dir,
                         exist_ok=True)
+            fit = self.fitted.get(relative)
             with self.counters.encoding():
-                shutil.copyfile(source, copied)
+                if fit is None:
+                    shutil.copyfile(source, copied)
+                elif not opuswiden.widen_file(source, copied, fit.channels):
+                    # Its packets have no place in the wider layout.
+                    self._encode_opus(source, copied, mono, bitrate, channels)
+                if fit is not None and not durationcheck.verify(
+                        relative, source, copied, input_duration_raw):
+                    self._replay(copied, relative)
+                    return
+                self.tool_runs.pop(copied, None)
                 self.counters.tally_duration(input_duration_raw)
             cover_target = copied
 
@@ -1813,6 +1885,7 @@ def main(argv: list, program: str = "convert-audio",
     bitrate = int(result.values["bitrate"] or DEFAULT_BITRATES[codec])
     jobs = int(result.values["jobs"] or runlog.cpu_count())
     group_depth = int(result.values["groupDepth"] or 0)
+    uniform = "u" in result.given
     ai_chapters = "A" in result.given
     only = tuple(result.values["only"] or ())
 
@@ -1836,6 +1909,8 @@ def main(argv: list, program: str = "convert-audio",
         return 1
 
     refusal = xheaac.downmix_refusal(codec, downmix)
+    if uniform and not group_depth:
+        refusal = "-u (uniform) needs -g, which says whose files belong together."
     if refusal:
         clioptions.refuse_usage(declaration, "error: " + refusal)
         return 1
@@ -1887,7 +1962,7 @@ def main(argv: list, program: str = "convert-audio",
                                    downmix, adaptive, copy, bitrate,
                                    cutoff, jobs, codec, chunk_over_ceiling,
                                    group_depth, ai_chapters, only,
-                                   keep_names=keep_names,
+                                   keep_names=keep_names, uniform=uniform,
                                    again=redo.Redo(
                                        program, script_dir, parts,
                                        (input_dir, output_dir, *only)))
@@ -1903,6 +1978,7 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
                         jobs: int, codec: str, chunk_over_ceiling: bool,
                         group_depth: int, ai_chapters: bool,
                         only=(), keep_names: bool = False,
+                        uniform: bool = False,
                         again: redo.Redo = redo.NOTHING) -> int:
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
@@ -1955,7 +2031,8 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
                         bitrate=bitrate, cutoff=cutoff, codec=codec,
                         chunk_over_ceiling=chunk_over_ceiling,
                         group_depth=group_depth, llm=llm, only=only,
-                        keep_names=keep_names, again=again)
+                        keep_names=keep_names, uniform=uniform,
+                        again=again)
     finally:
         console.hide_active()
         safety.release_abort_flag()
@@ -2000,6 +2077,7 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
              bitrate: int, cutoff: int = 0, codec: str,
              chunk_over_ceiling: bool, group_depth: int, llm=None,
              only=(), keep_names: bool = False,
+             uniform: bool = False,
              again: redo.Redo = redo.NOTHING) -> int:
     """The run itself, once the tools are checked. The command line's choices
     are keyword-only: there are too many flags of one type to pass by
@@ -2017,7 +2095,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
         threshold=cutoff or THRESHOLD,
         mono_threshold=cutoff or MONO_THRESHOLD,
         chunked=frozenset(),
-        group_depth=group_depth, verdicts={}, codec=codec,
+        group_depth=group_depth, verdicts={}, uniform=uniform, fitted={},
+        codec=codec,
         extension=enums.AUDIO_CODEC_EXTENSIONS[codec],
         chunk_over_ceiling=chunk_over_ceiling,
         # The table's default: a cover that rides along in every transcoded
@@ -2420,6 +2499,9 @@ def _judge_groups(state: Run, jobs: int) -> dict:
     or an always-transcoded format in it is converted whole without measuring:
     those are converted whatever their rate, and the rest must match them.
     Said only for a folder where the verdict overrules some of its files' own.
+
+    Under -u a folder whose files differ is converted whole as well, and what
+    each of them is made to is left in ``state.fitted``.
     """
     groups: dict[str, list] = {}
     for track in state.tracks:
@@ -2431,6 +2513,8 @@ def _judge_groups(state: Run, jobs: int) -> dict:
         if any(is_video_file(track) or always_transcode_file(track)
                for track in members):
             verdicts[group] = True
+    if state.uniform:
+        _even_out(state, groups, verdicts, jobs)
     measured = [track for group, members in groups.items()
                 if group not in verdicts for track in members]
     if not measured:
@@ -2465,6 +2549,33 @@ def _judge_groups(state: Run, jobs: int) -> dict:
                           else "none of it is converted",
                           overruled, "under" if verdict else "over"))
     return verdicts
+
+
+def _even_out(state: Run, groups: dict, verdicts: dict, jobs: int) -> None:
+    """-u: which folders hold files that could not follow each other, and what
+    their files are made to. A folder of nothing but Opus is left to its
+    average: kept, its files are widened, which encodes nothing."""
+    import concurrent.futures
+    members = [track for group in groups.values() for track in group]
+    with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, jobs)) as pool:
+        shapes = dict(zip(members, pool.map(
+            lambda track: bookformat.shape_of(
+                os.path.join(state.input_dir, track)), members), strict=True))
+    for group in sorted(groups, key=os.fsencode):
+        known = {track: shape for track in groups[group]
+                 if (shape := shapes[track]) is not None}
+        differing = bookformat.differences(known)
+        if not differing:
+            continue
+        state.fitted.update(bookformat.fits(
+            known, enums.AUDIO_DOWNMIXES[state.downmix]))
+        if group in verdicts or bookformat.all_opus(known):
+            continue
+        verdicts[group] = True
+        runlog.say('The files of "%s" differ in %s: all of it is converted, '
+                   "so that it can be joined\n"
+                   % (group, " and ".join(differing)))
 
 
 def _decide_chunking(state: Run, jobs: int) -> frozenset:
