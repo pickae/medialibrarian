@@ -64,7 +64,7 @@ from medialib.lib import (
 
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
-           "CONTENTS_SEARCH", "SUBTITLE_OCR", "PDF_OCR", "PDF_STRUCTURE",
+           "CONTENTS_SEARCH", "CHAPTER_TITLES", "SUBTITLE_OCR", "PDF_OCR", "PDF_STRUCTURE",
            "DOCUMENT_LATEX", "DOCUMENT_TIKZ", "DOCUMENT_ADS", "SCAN_SHEETS",
            "VIDEO_PROFILE",
            "MUSIC_SEARCH",
@@ -183,6 +183,9 @@ COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
                        requires=("web",), prefers=("reasoning",), effort="medium")
+CHAPTER_TITLES = Task("chapter-titles", "cut off what all titles of a chapter list "
+                      "announce, such as \"Chapter Three:\"", lean="light",
+                      effort="none")
 SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
                     requires=("vision",), prefers=("local", "cheap"), lean="light",
                     # read straight off, no thinking, and with a line or more
@@ -395,6 +398,7 @@ CURATED_LISTS = Task("curated-lists", "propose additions to hand-kept word "
 TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       CHAPTERDB_CHOOSE, COVER_SEARCH,
                                       COVER_LOOK, CONTENTS_SEARCH,
+                                      CHAPTER_TITLES,
                                       SUBTITLE_OCR, PDF_OCR, PDF_STRUCTURE,
                                       DOCUMENT_LATEX, DOCUMENT_TIKZ,
                                       DOCUMENT_ADS, SCAN_SHEETS,

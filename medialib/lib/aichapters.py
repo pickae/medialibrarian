@@ -45,6 +45,7 @@ from typing import NamedTuple, TypeVar
 
 from medialib import commands
 from medialib.lib import (
+    aititles,
     chapterreview,
     chaptertitles,
     cuechapters,
@@ -1003,8 +1004,25 @@ def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
         chosen = _refine(cues, found, marks, summary, llm, duration, log,
                          instructions, tally, said)
     with meter.phase("review") as tally:
-        return _review(_starts(cues, chosen, opening_ms), summary, llm, duration, min_ms, log,
-                       instructions, tally, said)
+        listed = _review(_starts(cues, chosen, opening_ms), summary, llm, duration, min_ms, log,
+                         instructions, tally, said)
+        return listed if instructions.strip() else _plainly_titled(listed, llm, log, tally)
+
+
+def _plainly_titled(marks: list[tuple[int, str]], llm, log: Callable[[str], None],
+                    tally: llmclient.Tally) -> list[tuple[int, str]]:
+    """``marks`` without what all their titles announce
+    (:mod:`medialib.lib.aititles`); as they are without an answer."""
+    titles = [title for _at, title in marks]
+    if not aititles.wanted(titles):
+        return marks
+    try:
+        answer = llm.ask(aititles.SYSTEM, aititles.request(titles), tally)
+    except llmclient.LlmError as error:
+        log("    no look over the titles: %s" % error)
+        return marks
+    return [(at, title) for (at, _title), title in zip(
+        marks, aititles.applied(titles, answer or "", log), strict=True)]
 
 
 _REVIEW_RULES = (

@@ -123,6 +123,7 @@ class TestOnlyValidation:
             llmroster.COMIC_ADS,
             llmroster.COMIC_CHAPTERS,
             llmroster.COMIC_CONTENTS,
+            llmroster.CHAPTER_TITLES,
         )
         assert cco.tasks_for_phases(["repack"], has_pdfs=True) == (
             llmroster.COMIC_PDF_JUDGE,

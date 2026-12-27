@@ -133,7 +133,7 @@ from medialib.lib.runlog import log
 _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_ADS,
               llmroster.COMIC_CROP_REVIEW,
               llmroster.COMIC_PDF_JUDGE, llmroster.COMIC_CHAPTERS,
-              llmroster.COMIC_CONTENTS)
+              llmroster.COMIC_CONTENTS, llmroster.CHAPTER_TITLES)
 
 # Content gets the book's frame only when it is less than this share of it in a
 # direction. A page a little smaller than the frame keeps its own tight crop:

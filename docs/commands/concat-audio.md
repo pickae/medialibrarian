@@ -99,6 +99,20 @@ titles are taken only when it gives exactly one for every chapter. Any other
 count means the files aren't cut where the book's chapters are, so the
 numbers stay. `contentsSearchLlm=off` skips this step.
 
+Under `-A` a language model then looks over the titles (the `chapter-titles`
+task), wherever they come from, for what all of them announce: "Chapter Three:
+The Ferry" and "Drittes Kapitel Die Fähre" become "The Ferry" and "Die Fähre".
+That goes for any word for what the entries are - chapter, episode, book,
+part -, for a series' name with a number, and for bare numbers, in any language.
+It only marks the words; they are cut off where
+
+- most titles have them, and a name of their own beside them. "Chapter Three"
+  alone stays;
+- they all announce the same kind of thing. Titles that show what belongs to
+  what, such as series with their episodes, stay as they are.
+
+`chapterTitlesLlm=off` skips this step.
+
 Among image files in the input folder, cover names win first (`cover` +
 `front`, `front`, `cover` without `back`, `inlay`, `folder`, in decreasing
 order). When none of those match and the folder holds two or more images

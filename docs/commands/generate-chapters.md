@@ -51,6 +51,9 @@ A chapter list is a division of the whole recording, so it is made in three pass
   them. It cannot move or add a chapter, or drop one that is long enough, and a
   title it does not name stays as it was. It is one short request, skipped for
   fewer than three chapters.
+- **What all titles announce**, such as "Episode 3:" before each name, is cut off
+  them at the end, as [`concat-audio`](concat-audio.md#chapters-and-cover) does
+  it. Your own instructions switch this off, as does `chapterTitlesLlm=off`.
 
 **A recording made of parts**, such as several episodes in a row each with its
 own segments, comes out as one flat list in which every part is divided the same
