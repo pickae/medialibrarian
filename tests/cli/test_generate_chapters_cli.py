@@ -40,14 +40,17 @@ config = sys.stdin.read()
 with open(re.search(r"data-binary = \"@(.*)\"", config).group(1)) as f:
     body = json.load(f)
 prompt = body["messages"][1]["content"]
+said = "".join(message["content"] for message in body["messages"])
 with open(sys.argv[1], "a") as log:
     log.write("%s | effort=%s asked=%s\n" % (prompt.split("\n", 1)[0],
-              body.get("reasoning_effort"), "<<<\nName each speaker.\n>>>" in prompt))
+              body.get("reasoning_effort"), "<<<\nName each speaker.\n>>>" in said))
 floor = re.search(r"No chapter shorter than [^.]*[.]", prompt)
 if floor:
     with open(sys.argv[1] + ".floor", "a") as seen:
         seen.write(floor.group(0) + "\n")
-if "Find the line where" in prompt:
+if prompt.startswith("The work: "):
+    answer = {"titles": []}
+elif "Find the line where" in prompt:
     at = re.search(r"placed to start \((\d+:\d\d:\d\d)\)", prompt).group(1)
     line = re.search(r"\[(L\d+) %s\]" % at, prompt).group(1)
     answer = {"start": line, "title": "Second half"}

@@ -166,7 +166,8 @@ language model from a transcript of the speech, exactly as
 settings. The transcript is the sidecar where there is one. Otherwise the
 outputs are transcribed by `transcribe-audio` once all the encoding is done, and
 that transcript goes into the output with the chapters. A source with chapters
-of its own keeps them and is not sent to the model. A rerun tries again only for
+of its own keeps them, with [better titles](generate-chapters.md#better-titles)
+in the output. A rerun tries again only for
 outputs that still have none. Without a usable model, `-A` is refused before
 anything is encoded.
 
@@ -181,6 +182,11 @@ and are kept as text under `logs/convert-audio/replaced/`
 [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
 needs `-A`. The cover search is not given them
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+
+Files that need no converting are
+[`generate-chapters -O`](generate-chapters.md#only-adding-or-only-improving--o)'s
+work: it only adds chapters, or only makes their titles better. `convert-audio`'s
+own `-O` names folders.
 
 ## Some folders of the input (`-O`)
 

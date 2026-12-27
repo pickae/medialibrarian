@@ -603,6 +603,11 @@ class Run:
                 if safety.abort_requested():
                     return
                 try:
+                    if chapters.chapter_count(plan.source) > 1 and \
+                            not plan.settings.redo.wants(redo.CHAPTERS):
+                        done.append(chapterwork.better_titled(
+                            plan.source, plan.directory, plan.relative, log))
+                        return
                     made = chapterwork.chapter(
                         plan.source, plan.directory, self.llm, plan.relative,
                         plan.settings.script_dir, log,
