@@ -34,6 +34,7 @@ from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
+    audiostitch,
     bookformat,
     chapters,
     cleannamescollectively,
@@ -75,6 +76,11 @@ OPT_COLUMN = 12
 OPT_SPEC = """
 p |  | opt-in input pretreatment (in-place): renames folders/files in
             <inputDir> before concatenation.
+u |  | uniform: even out a subfolder whose files differ in channel
+            layout or sample rate, to the most channels and the
+            highest rate among them, instead of refusing it. Opus is
+            widened without encoding it again; of MP3 and M4A only the
+            files that differ are encoded.
 k |  | keep the output names as they are; by default they are made
             safe for Android and iOS (no : ? * " < > | and the like).
 h |  | print this help page.
@@ -88,7 +94,8 @@ USAGE_TAIL = """
     each subfolder respectively needs to have only one of mp3, opus, aac,
     m4a (incl. xHE-AAC) or flac audio
     and its files need to have the same channel layout and sample rate;
-    one that mixes them is left out and the run ends with an error
+    one that mixes them is left out and the run ends with an error,
+    unless -u evens it out
     those can be in various recursive folders
     the naming of those files and subfolders should reflect the desired order
 
@@ -120,8 +127,8 @@ USAGE_TAIL = """
     pdftoppm (renders a booklet PDF's first page as the cover; without it the
     embedded cover art is used instead), flock (numbers the progress lines)"""
 
-OPT_VARS = "p:pretreat k:keepNames"
-OPT_LONG = "p:pretreat k:keep-names h:help"
+OPT_VARS = "p:pretreat u:uniform k:keepNames"
+OPT_LONG = "p:pretreat u:uniform k:keep-names h:help"
 
 IMAGE_SIZE_LIMIT = 700000
 DPI = 300
@@ -177,6 +184,11 @@ FORMATS = {
     "m4a": ("m4a", "m4b", "mp4Demuxer", "copy"),
 }
 
+# What a book that -u evened out is written as, by its codec: its own format,
+# or another where its own cannot be encoded.
+_EVENED = {"mp3": ("mp3", "MP3"), "opus": ("opus", "Opus"),
+           "flac": ("flac", "FLAC")}
+
 # The order the formats are counted in, which decides the label a single-format
 # folder is announced with - and the order the per-format counts are listed in
 # when a folder holding more than one of them is refused.
@@ -197,9 +209,11 @@ def _mixed_formats_note(scan: "Scan") -> str:
 def _differing_note(shapes: dict) -> str:
     """Why files of one format still cannot follow each other in one track: a
     player reopens its output at every change, or plays the rest wrongly."""
-    return ("its files differ, so that they cannot be joined - %s. "
-            "convert-and-concat (without -c) makes them alike."
-            % bookformat.account(shapes))
+    way = ("convert-and-concat (without -c) makes them alike"
+           if "format" in bookformat.differences(shapes)
+           else "-u evens them out")
+    return ("its files differ, so that they cannot be joined - %s. %s."
+            % (bookformat.account(shapes), way))
 
 
 def _already_present_note() -> str:
@@ -473,6 +487,27 @@ def concat_format(folder: str, base_name: str, fmt: str, ram_dir: str,
                                 output_file, ram_dir, ffmpeg, run)
 
 
+def _join_evened(made: audiostitch.Plan, output_file: str, scratch: str,
+                 run=_run) -> list:
+    """A book whose files differ, joined as ``made`` says. Returns the concat
+    entries, as :func:`concat_via_demuxer` does. NotJoined where it failed."""
+    paths = [step.piece.path for step in made.steps]
+    if not made.codec == made.steps[0].piece.codec == "opus":
+        audiostitch.build(made, output_file, scratch)
+    else:
+        # The tags of the first file, as in any joined Opus book.
+        untagged = os.path.join(scratch, "evened.opus")
+        audiostitch.build(made, untagged, scratch)
+        run(["ffmpeg", "-nostdin", "-hide_banner",
+             *toolcapture.ffmpeg_loglevel(), "-i", untagged, "-i", paths[0],
+             "-map", "0:a", "-c", "copy", "-map_metadata:s:a:0", "1:s:a:0",
+             output_file])
+        os.remove(untagged)
+        if not os.path.exists(output_file):
+            return []
+    return ["file '%s'" % path for path in paths]
+
+
 def name_output_files(input_dir: str, output_dir: str,
                       mobile: bool = False) -> tuple:
     """The input sub-folders and the output path each one becomes - with
@@ -596,6 +631,8 @@ class Run:
 
     # Declared, not defaulted: the settings dict supplies every one, so a name
     # it does not carry is still an AttributeError at the read.
+    # -u: files that differ in layout or rate are evened out.
+    uniform: bool
     ram_dir: str
     script_dir: str
     ffmpeg: str
@@ -767,11 +804,25 @@ class Run:
 
         sources = _sorted_by_extension(input_path, FORMATS[fmt][0])
         shapes = bookformat.shapes_of(sources)
-        if bookformat.differences(shapes):
-            self.record_failure(name, _differing_note(shapes),
-                                bookformat.account(shapes))
-            return
         size = int(_total_size(sources) * BOOK_SIZE_MARGIN) + BOOK_SIZE_SLACK
+        made = None
+        if bookformat.differences(shapes):
+            try:
+                made = bookformat.evened(shapes) if self.uniform else None
+            except audiostitch.NotJoined as error:
+                self.record_failure(name, "%s." % error)
+                return
+            if made is None:
+                self.record_failure(name, _differing_note(shapes),
+                                    bookformat.account(shapes))
+                return
+            extension, label = _EVENED.get(made.codec, ("m4b", "M4A"))
+            target = "%s.%s" % (output_path.rstrip("/"), extension)
+            if target in self.present_before:
+                self.report_progress(name, _already_present_note())
+                return
+            # The packets and the encoded files are there beside the book.
+            size *= 3
         scratch, claimed = self._book_scratch(size)
         if not scratch:
             self.record_failure(name, "no scratch directory could be made to "
@@ -779,7 +830,7 @@ class Run:
             return
         try:
             built = self._build(scan, input_path, os.path.join(scratch, name),
-                                fmt, label, scratch)
+                                fmt, label, scratch, made)
             if built:
                 self._publish(name, built, target)
         finally:
@@ -796,9 +847,11 @@ class Run:
             self.record_failure(name, reason)
 
     def _build(self, scan: "Scan", input_path: str, output_path: str,
-               fmt: str, label: str, scratch: str) -> str:
+               fmt: str, label: str, scratch: str,
+               made: audiostitch.Plan | None = None) -> str:
         """One book, joined and given its chapters and cover, all in
-        <scratch>. Returns the finished file, or "" when there is none -
+        <scratch>, evened out as <made> says where its files differ.
+        Returns the finished file, or "" when there is none -
         which has already been said and recorded."""
         name = os.path.basename(output_path)
 
@@ -813,8 +866,24 @@ class Run:
             joins.append(_run(argv))
             return joins[-1]
 
-        concat_list = concat_format(input_path, output_path, fmt, scratch,
-                                    self.ffmpeg, run)
+        joined = "%s.%s" % (output_path, FORMATS[fmt][1])
+        if made is None:
+            concat_list = concat_format(input_path, output_path, fmt, scratch,
+                                        self.ffmpeg, run)
+        else:
+            joined = "%s.%s" % (output_path,
+                                _EVENED.get(made.codec, ("m4b", ""))[0])
+            ways = [one.way for one in made.steps]
+            step("    Evening out to %s, %d Hz: %d file(s) copied, %d widened,"
+                 " %d encoded" % (made.layout, made.rate,
+                                  ways.count(audiostitch.COPY),
+                                  ways.count(audiostitch.WIDEN),
+                                  ways.count(audiostitch.ENCODE)))
+            try:
+                concat_list = _join_evened(made, joined, scratch, run)
+            except audiostitch.NotJoined as error:
+                self.record_failure(name, "%s." % error)
+                return ""
 
         # Nothing joined, so there is nothing for the two steps below to write
         # into. Going on would run them against a file that is not there and
@@ -830,11 +899,11 @@ class Run:
         # book that is missing half its tracks comes back as a success with a
         # file to prove it. The one question that catches that is arithmetic: a
         # joined book is as long as the tracks that went into it.
-        joined = "%s.%s" % (output_path, FORMATS[fmt][1])
         expected = produced = 0.0
         if durationcheck.checking():
-            expected = durationcheck.total_duration(
-                _sorted_by_extension(input_path, FORMATS[fmt][0]))
+            expected = (sum(one.piece.seconds for one in made.steps)
+                        if made else durationcheck.total_duration(
+                _sorted_by_extension(input_path, FORMATS[fmt][0])))
             produced = durationcheck.media_duration(joined)
         if expected and not durationcheck.length_matches(expected, produced):
             # Never written out: a book with tracks missing is worse than no
@@ -1047,7 +1116,8 @@ def main(argv: list, program: str = "concat-audio",
 
     try:
         return _settle_and_run(input_dir, output_dir, pretreat, program,
-                               script_dir, keep_names="k" in result.given)
+                               script_dir, keep_names="k" in result.given,
+                               uniform="u" in result.given)
     finally:
         # However this run ends - a refusal after the ffmpeg pin included - the
         # run directory and the scratch go back to the tmpfs rather than
@@ -1057,7 +1127,7 @@ def main(argv: list, program: str = "concat-audio",
 
 def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
                     program: str, script_dir: str,
-                    keep_names: bool = False) -> int:
+                    keep_names: bool = False, uniform: bool = False) -> int:
     # Which of this machine's ffmpeg builds does the work, before the preflight
     # below asks whether PATH can reach one.
     ffmpegselect.select_ffmpeg()
@@ -1099,13 +1169,13 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
     ramscratch.add_exit_cleanup([ram_dir])
     return _run_with_scratch(ram_dir, input_dir, output_dir, pretreat,
                              script_dir, have_mkvtoolnix,
-                             keep_names=keep_names)
+                             keep_names=keep_names, uniform=uniform)
 
 
 def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
                       pretreat: bool,
                       script_dir: str, have_mkvtoolnix: bool,
-                      keep_names: bool = False) -> int:
+                      keep_names: bool = False, uniform: bool = False) -> int:
     safety.init_safety_log(os.path.join(ram_dir, "safetySkips.log"))
     skips = safety.RunSkipLog()
     # Shared with the parallel workers, so one Ctrl+C stops the whole run rather
@@ -1156,6 +1226,7 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
 
     state = Run(
         ram_dir=ram_dir,
+        uniform=uniform,
         script_dir=script_dir,
         ffmpeg="ffmpeg",
         have_mkvtoolnix=have_mkvtoolnix,

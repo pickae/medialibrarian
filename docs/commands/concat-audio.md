@@ -17,7 +17,7 @@ subfolder, with chapters and an embedded cover.
 With no options, a run:
 
 - joins each subfolder's audio in name order into one book, **without re-encoding** (FLAC and WAV are re-encoded to FLAC, which loses nothing); AAC and m4a books come out as `.m4b`
-- **refuses a subfolder whose files differ** in format, channel layout or sample rate ([below](#files-that-differ)), joins the rest, and ends with an error status
+- **refuses a subfolder whose files differ** in format, channel layout or sample rate ([below](#files-that-differ); `-u` evens some of them out), joins the rest, and ends with an error status
 - takes chapters from a cue sheet, else makes one per file, and embeds a cover ([below](#chapters-and-cover))
 - **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped; two subfolders of one run that clean to the same name fail the second
 - leaves the input alone (`-p`)
@@ -39,6 +39,20 @@ subfolder is refused when its files differ in
 It is named with the files that differ, again in the list that closes the run,
 and the run ends with an error status. The other subfolders are joined as usual.
 
+`-u` evens out files that differ in layout or rate, to the most channels and
+the highest rate among them, and encodes as little as it can:
+
+| The files | With `-u` |
+| --- | --- |
+| Opus | those with fewer channels are widened; nothing is encoded |
+| FLAC, WAV, ALAC in `.m4a` | become FLAC without loss |
+| MP3, AAC in `.m4a` or `.aac` | those that have the most channels are copied, the others encoded in the book's format |
+| MP3 or AAC of a kind that cannot be encoded, such as xHE-AAC | the whole book becomes Opus |
+
+A mono file plays on both sides of a stereo book at its own level. Of MP3 and
+AAC the rate is the highest among the files with the most channels.
+
+Files of different formats are refused with `-u` as well.
 [`convert-and-concat`](convert-and-concat.md#a-book-whose-files-differ) without
 `-c` converts such a book to one format, layout and rate.
 

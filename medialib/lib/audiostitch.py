@@ -131,6 +131,19 @@ _RUN_IN = 0.08
 _JITTER = 0.0011
 
 
+# Formats that come without a container, whose length ffprobe may only have
+# guessed from the bitrate.
+_BARE = {"aac", "mp3"}
+
+
+def _last_packet_end(path: str, track: int) -> float:
+    last = mediaprobe.output(
+        path, "-select_streams", "a:%d" % track, "-show_entries",
+        "packet=pts_time,duration_time", "-of", "csv=p=0").split()[-1:]
+    return sum(formatting.awk_number(value)
+               for one in last for value in one.split(",")[:2])
+
+
 def piece(path: str, track: int = 0, start: float | None = None,
           end: float | None = None, loose: bool = False) -> Piece:
     """The stretch from ``start`` to ``end`` of a file's audio track, or all
@@ -157,6 +170,10 @@ def piece(path: str, track: int = 0, start: float | None = None,
     if end is None:
         end = (first + number("duration") if number("duration")
                else number("start_time", whole) + number("duration", whole))
+        if str(about.get("codec_name")) in _BARE:
+            counted = _last_packet_end(path, track)
+            if abs(counted - end) > 0.1 and counted:
+                end = counted
     if end <= start:
         raise NotJoined("%s: nothing between %.3f and %.3f s"
                         % (path, start, end))
@@ -171,7 +188,7 @@ def piece(path: str, track: int = 0, start: float | None = None,
 
 def _is_flac(one: Piece) -> bool:
     """Whether FLAC holds it as it is."""
-    return one.codec == "flac" or one.codec.startswith("pcm_s")
+    return one.codec in ("flac", "alac") or one.codec.startswith("pcm_s")
 
 
 def _alike(pieces: Sequence[Piece]) -> bool:

@@ -13,9 +13,9 @@ import os
 from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple
 
-from medialib.lib import channellayout, enums, formatting, mediaprobe
+from medialib.lib import audiostitch, channellayout, enums, formatting, mediaprobe
 
-__all__ = ["Fit", "Shape", "account", "all_opus", "differences", "fits",
+__all__ = ["Fit", "Shape", "account", "all_opus", "differences", "evened", "fits",
            "shape_of", "shapes_of"]
 
 # The most any of the encoders here takes.
@@ -147,3 +147,28 @@ def fits(shapes: Mapping[str, Shape], ceiling: int) -> dict[str, Fit]:
             steps = channellayout.fitting(one.channels, one.layout, target)
         found[name] = Fit(target, steps, rate)
     return found
+
+
+def evened(shapes: Mapping[str, Shape]) -> audiostitch.Plan | None:
+    """How files of one format that differ become one track, encoding as few
+    as possible: those that have the most channels, and the highest rate among
+    these, stay as they are where the format allows it. None for files of
+    different formats, except for the kinds of PCM, which are encoded anyway.
+    """
+    pcm = all(one.codec.startswith("pcm_") for one in shapes.values())
+    if "format" in differences(shapes) and not pcm:
+        return None
+    channels, rate = max((one.channels, one.rate) for one in shapes.values())
+    pieces = []
+    for path, one in shapes.items():
+        found = audiostitch.piece(
+            path, loose=(one.channels, one.rate) != (channels, rate))
+        if pcm:
+            # FLAC takes it, as it does in a book of files that are alike.
+            found = found._replace(
+                loose=False, codec="pcm_s16le" if found.bits <= 16
+                else "pcm_s24le")
+        elif one.codec in ("flac", "alac"):
+            found = found._replace(loose=False)
+        pieces.append(found)
+    return audiostitch.plan(pieces)
