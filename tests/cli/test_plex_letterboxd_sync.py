@@ -125,20 +125,20 @@ def test_only_the_marking_with_to_plex_only():
 
 def test_a_row_letterboxd_now_has_is_done_with():
     row = Row(Film("Lantern", "2007"), "2023-01-01", sent="2026-10-01")
-    assert sync.settle_pending(
+    assert letterboxd.settle_pending(
         [row], [Film("Lantern", "2007", dates=("2023-01-01",))], "") == ([], [])
 
 
 def test_a_row_a_later_export_lacks_is_offered_again():
     row = Row(Film("Lantern", "2007"), "2023-01-01", sent="2026-10-01")
-    assert sync.settle_pending([row], [], "2026-10-05") == ([], [row])
+    assert letterboxd.settle_pending([row], [], "2026-10-05") == ([], [row])
 
 
 def test_a_row_the_feed_does_not_show_keeps_waiting():
     row = Row(Film("Lantern", "2007"), "2023-01-01", sent="2026-10-01")
-    assert sync.settle_pending([row], [], "") == ([row], [])
+    assert letterboxd.settle_pending([row], [], "") == ([row], [])
     # An export from the day it was sent may have been made before the upload.
-    assert sync.settle_pending([row], [], "2026-10-01") == ([row], [])
+    assert letterboxd.settle_pending([row], [], "2026-10-01") == ([row], [])
 
 
 # --- a whole run --------------------------------------------------------------
@@ -304,10 +304,10 @@ def test_only_plex_s_side_with_to_plex_only():
 
 def test_a_watchlist_film_sent_is_done_with_once_listed_or_watched():
     row = Row(Film("Lantern", "2007"), sent="2026-10-01")
-    assert sync.settle_wanted([row], [Film("Lantern", "2007")], [], "") == ([], [])
-    assert sync.settle_wanted([row], [], [Film("Lantern", "2007")], "") == ([], [])
-    assert sync.settle_wanted([row], [], [], "") == ([row], [])
-    assert sync.settle_wanted([row], [], [], "2026-10-05") == ([], [row])
+    assert letterboxd.settle_wanted([row], [Film("Lantern", "2007")], [], "") == ([], [])
+    assert letterboxd.settle_wanted([row], [], [Film("Lantern", "2007")], "") == ([], [])
+    assert letterboxd.settle_wanted([row], [], [], "") == ([row], [])
+    assert letterboxd.settle_wanted([row], [], [], "2026-10-05") == ([], [row])
 
 
 def test_the_owner_s_plays_unless_another_account_is_named(run, tmp_path):
