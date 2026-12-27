@@ -26,6 +26,7 @@ simply "is this directory empty", with no list of scratch names to keep in step.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import signal
@@ -56,6 +57,19 @@ _SCRATCH_TIMEOUT = 30.0
 # Once it has, a moment more so the signal lands with the queue under way rather
 # than during setup - being stopped mid-work is what the report is an account of.
 _GRACE = 0.4
+
+
+def _holds(base, pattern):
+    """Whether anything below ``base`` has a name matching ``pattern``, asked
+    while a run is still working in there.
+
+    `os.walk` and not `Path.rglob`: a run makes folders and removes them again
+    (the probe for a usable scratch base is one), and on Python 3.11 `rglob`
+    raises FileNotFoundError when a folder it has listed is gone before it is
+    opened. `os.walk` passes over such a folder and reads the rest.
+    """
+    return any(fnmatch.filter(folders + files, pattern)
+               for _parent, folders, files in os.walk(base))
 
 
 class _Stopped:
@@ -161,6 +175,36 @@ def _assert_stopped_cleanly(stopped, *, expected=130):
     assert stopped.status == expected, stopped.log
     assert stopped.during, \
         "the run had claimed no scratch yet, so releasing it proves nothing"
+
+
+class TestWatchingAScratchThatIsInUse:
+    """The question the fixture asks of a run's scratch while the run is still
+    making and removing folders in it."""
+
+    @pytest.fixture
+    def probe(self, tmp_path, monkeypatch):
+        """A folder that is listed, and gone by the time it is opened."""
+        probe = tmp_path / ".ramProbe.x"
+        probe.mkdir()
+        real = os.scandir
+
+        def scandir(path="."):
+            if os.fspath(path) == str(probe) and probe.exists():
+                probe.rmdir()
+            return real(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        return probe
+
+    def test_a_folder_that_disappears_is_passed_over(self, tmp_path, probe):
+        assert not _holds(tmp_path, "bookrow.*")
+        assert not probe.exists(), "the folder was never opened"
+
+    def test_what_is_still_there_is_found(self, tmp_path, probe):
+        run = tmp_path / "content-census.run.x"
+        run.mkdir()
+        (run / "bookrow.1").touch()
+        assert _holds(tmp_path, "bookrow.*")
 
 
 class TestAnInterruptedConversion:
@@ -563,7 +607,7 @@ class TestAnInterruptedCensus:
         base = interrupt.outputs.parent / "rambase"
         stopped = interrupt.stop(
             signal.SIGTERM, "content-census", "-b", library,
-            ready=lambda: any(base.rglob("bookrow.*")))
+            ready=lambda: _holds(base, "bookrow.*"))
         stopped.library = library
         stopped.built = built
         return stopped
