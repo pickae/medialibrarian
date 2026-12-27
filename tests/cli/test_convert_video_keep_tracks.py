@@ -110,17 +110,16 @@ def test_an_audio_option_beside_it_is_refused(audio, tmp_path, capsys):
 
 
 @pytest.mark.fs
-@pytest.mark.parametrize("surround", [["-s"], ["--surround"]])
-def test_the_surround_option_beside_it_is_refused(surround, tmp_path,
-                                                  capsys):
-    """-s re-encodes the audio to keep the source's channels, which is the one
-    thing -k does not do."""
+@pytest.mark.parametrize("downmix", [["-d", "7.1"], ["--downmix", "stereo"]])
+def test_the_downmix_option_beside_it_is_refused(downmix, tmp_path, capsys):
+    """-d is for audio that is re-encoded, which is the one thing -k does not
+    do - the default spelled out included."""
     (tmp_path / "in").mkdir()
     (tmp_path / "in" / "film.mkv").touch()
 
-    assert run_module.main(["-k"] + surround
+    assert run_module.main(["-k"] + downmix
                            + [str(tmp_path / "in"), str(tmp_path / "out")]) == 1
-    assert "-k does not re-encode it at all" in capsys.readouterr().err
+    assert "-k does not re-encode it" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
 
 

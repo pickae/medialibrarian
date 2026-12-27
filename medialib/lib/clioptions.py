@@ -77,7 +77,11 @@ class HelpRequested(Exception):
 
 @dataclass
 class Spec:
-    """One script's declaration, the seven fields plus the four settings."""
+    """One script's declaration, the seven fields plus the four settings.
+
+    ``retired`` names the options the command no longer has, each as (letter,
+    long name, what to write instead), so that a script still using one is told
+    the way out."""
 
     head: str = ""
     options: str = ""
@@ -90,6 +94,7 @@ class Spec:
     credits: str = DEFAULT_CREDITS
     no_args_with_credits: bool = True
     no_args_stream: str = "stdout"
+    retired: tuple = ()
 
 
 @dataclass
@@ -698,7 +703,14 @@ def _short_claims_next(word: str, tables: Tables, following: str) -> bool:
     return False
 
 
-def _expand_long(words: list[str], tables: Tables) -> list[str]:
+def _unknown(spec: Spec, option: str) -> str:
+    for letter, name, instead in spec.retired:
+        if option in ("-" + letter, "--" + name):
+            return f"The option {option} is gone: use {instead}"
+    return f"Unknown option: {option}"
+
+
+def _expand_long(words: list[str], spec: Spec, tables: Tables) -> list[str]:
     """Rewrite every ``--name`` word into the letter it stands for.
 
     Long options are a layer ON TOP of getopts rather than a second parser: a
@@ -735,7 +747,7 @@ def _expand_long(words: list[str], tables: Tables) -> list[str]:
         name, sep, value = word[2:].partition("=")
         letter = tables.long_letter.get(name)
         if letter is None:
-            raise UsageError(f"Unknown option: --{name}")
+            raise UsageError(_unknown(spec, f"--{name}"))
         regex = tables.opt_regex.get(letter)
         out.append("-" + letter)
         if not sep:
@@ -784,7 +796,7 @@ def parse(
         if name not in result.values:
             result.values[name] = [] if letter in tables.repeat else ""
 
-    remaining = _expand_long(list(argv), tables)
+    remaining = _expand_long(list(argv), spec, tables)
     positionals: list[str] = []
     while remaining:
         state = _Getopts(optstring, remaining)
@@ -881,7 +893,7 @@ def _one_option(spec, tables, result, state, got, on_opt) -> None:
         # letter in OPTARG, which is all the message needs.
         raise UsageError(f"Option -{arg} requires an argument")
     if letter == "?":
-        raise UsageError(f"Unknown option: -{arg}")
+        raise UsageError(_unknown(spec, f"-{arg}"))
 
     if letter not in result.given:
         result.given.append(letter)

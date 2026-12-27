@@ -91,6 +91,10 @@ AUDIO_CODEC_EXTENSIONS = {
     "aac": "m4a",
     "xheaac": "m4a",
 }
+# The widest layout an audio downmix keeps, narrowest first, and the channels
+# each holds. ffmpeg's own names.
+AUDIO_DOWNMIXES = {"mono": 1, "stereo": 2, "5.1": 6, "7.1": 8}
+DEFAULT_AUDIO_DOWNMIX = "stereo"
 ALWAYS_TRANSCODE_EXTENSIONS = ("mka",)
 VIDEO_EXTENSIONS = (
     "mp4", "mkv", "avi", "mov", "webm", "m4v", "flv", "mpg", "mpeg", "wmv", "ts",

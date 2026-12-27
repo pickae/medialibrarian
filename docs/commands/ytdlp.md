@@ -190,7 +190,7 @@ library:
 
 | Staging folder | Converted with |
 | --- | --- |
-| podcast RSS | `convert-audio -c -m` |
+| podcast RSS | `convert-audio -c -d mono` |
 | music | `convert-audio -c -b 65` |
 
 What a table's profile is converted with is what the profile names above; a

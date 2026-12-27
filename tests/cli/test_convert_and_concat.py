@@ -60,12 +60,12 @@ def phases(monkeypatch, tmp_path):
 def _transcode(phases, tmp_path, **overrides):
     settings = dict(in_path=str(tmp_path / "in"),
                     temp_path=str(tmp_path / "temp"), stage=None,
-                    only_concat=False, mono=False, bitrate="",
+                    only_concat=False, downmix="stereo", bitrate="",
                     codec="opus", sub_folders=False, script_dir="")
     settings.update(overrides)
     cac._transcode_phase(settings["in_path"], settings["temp_path"],
                          settings["stage"], settings["only_concat"],
-                         settings["mono"], settings["bitrate"],
+                         settings["downmix"], settings["bitrate"],
                          settings["codec"], settings["sub_folders"],
                          settings["script_dir"])
     return phases.transcode
@@ -90,13 +90,14 @@ class TestTheCodecReachesTheTranscoder:
 
     def test_it_rides_alongside_the_other_pass_through_options(self, phases,
                                                               tmp_path):
-        argv = _transcode(phases, tmp_path, codec="xheaac", mono=True,
+        argv = _transcode(phases, tmp_path, codec="xheaac", downmix="mono",
                           bitrate="64")
-        assert argv[:6] == ["-m", "-c", "-b", "64", "-e", "xheaac"]
+        assert argv[:7] == ["-c", "-d", "mono", "-b", "64", "-e",
+                            "xheaac"]
 
     def test_only_concat_starts_no_transcoder_at_all(self, phases, tmp_path):
         cac._transcode_phase(str(tmp_path / "in"), str(tmp_path / "temp"),
-                             None, True, False, "", "xheaac", False, "")
+                             None, True, "stereo", "", "xheaac", False, "")
         assert phases.started == []
 
 

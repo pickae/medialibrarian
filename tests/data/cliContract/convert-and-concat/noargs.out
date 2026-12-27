@@ -27,8 +27,9 @@ Usage:
 
     OPTIONS
     =======
-    -m, --mono
-            mono output, lower default bitrate.
+    -d, --downmix <layout>
+            The widest channel layout of a book, handed to convert-audio:
+            mono, stereo, 5.1, 7.1. Default stereo
     -s, --sub-folders
             iterate through different input subfolders independently
     -c, --only-concat

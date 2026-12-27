@@ -149,7 +149,7 @@ class TestTheTreeARunLeaves:
         """A table without a #!ingest line is converted with what its profile
         names - the override is the line's, not the default's."""
         _ingest, log = run
-        assert "(convert-audio -c -m)" in log, log
+        assert "(convert-audio -c -d mono)" in log, log
         assert "(convert-audio -c -b 65)" in log, log
 
 

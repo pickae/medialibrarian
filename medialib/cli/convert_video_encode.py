@@ -18,6 +18,7 @@ from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
     editionchapters,
+    enums,
     formatting,
     gpu,
     modelserver,
@@ -213,10 +214,9 @@ def encode_audio_all(relative: str, directory: str, settings) -> int:
     There are only ever a handful, so this fans out one job each without regard to
     core count: they are cheap and, with hardware video decode and encode, run
     while the CPU is otherwise idle. A passthrough profile writes nothing here.
-    Any track above stereo is downmixed to stereo, unless -s keeps the
-    source's channels, in which case each track's own layout is probed beside
-    its count, since the shared layout decision reads it for three and four
-    channels.
+    Each track is downmixed to -d where it is wider. Where that keeps more than
+    two channels, each track's own layout is probed beside its count, since the
+    shared layout decision reads it.
     """
     import multiprocessing
     source = os.path.join(settings.input_dir, relative)
@@ -226,7 +226,8 @@ def encode_audio_all(relative: str, directory: str, settings) -> int:
         return 0
 
     entries = ("stream=channels"
-               + (",channel_layout" if settings.surround else ""))
+               + (",channel_layout"
+                  if enums.AUDIO_DOWNMIXES[settings.downmix] > 2 else ""))
     text = videosource._probe(["ffprobe", "-v", "error",
                                "-select_streams", "a",
                                "-show_entries", entries,

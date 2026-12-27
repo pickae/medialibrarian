@@ -390,8 +390,8 @@ class TestSplittingAndTheCodec:
     without a seam, which is what `Planner.join_rules` answers."""
 
     def _planner(self, **settings):
-        base = {"codec": "opus", "input_dir": "in", "mono": False,
-                "surround": False, "bitrate": ca.DEFAULT_BITRATE}
+        base = {"codec": "opus", "input_dir": "in", "downmix": "stereo",
+                "bitrate": ca.DEFAULT_BITRATE}
         base.update(settings)
         return plan.Planner(ca.Run(**base), jobs=4)
 
@@ -431,7 +431,7 @@ class TestSplittingAndTheCodec:
         monkeypatch.setattr(ca, "source_channels", lambda src: 6)
         monkeypatch.setattr(ca.xheaac, "encoder_timing",
                             lambda *a: asked.append(a) or (2048, 2048))
-        self._planner(codec="xheaac", mono=True).join_rules("book.flac")
+        self._planner(codec="xheaac", downmix="mono").join_rules("book.flac")
         preset, rate, channels = asked[0]
         assert rate == 48000
         assert channels == 1
@@ -446,7 +446,7 @@ class TestTheChunkingDecision:
         for track, size in sizes.items():
             (tmp_path / track).write_bytes(b"\0" * size)
         base = {"input_dir": str(tmp_path), "tracks": list(sizes),
-                "adaptive": False, "mono": False, "bitrate": ca.DEFAULT_BITRATE,
+                "adaptive": False, "downmix": "stereo", "bitrate": ca.DEFAULT_BITRATE,
                 "threshold": ca.THRESHOLD,
                 "mono_threshold": ca.MONO_THRESHOLD, "codec": "opus",
                 "group_depth": 0, "verdicts": {}, "background": 0.0}
@@ -594,7 +594,7 @@ class TestAFolderJudgedWhole:
         tracks = [os.path.normpath(track) for track in tracks]
         rates = {os.path.normpath(track): rate
                  for track, rate in rates.items()}
-        base = {"input_dir": "/in", "tracks": list(tracks), "mono": False,
+        base = {"input_dir": "/in", "tracks": list(tracks), "downmix": "stereo",
                 "threshold": ca.THRESHOLD,
                 "mono_threshold": ca.MONO_THRESHOLD, "group_depth": depth,
                 "verdicts": {}}
@@ -648,7 +648,7 @@ class TestAFolderJudgedWhole:
 
     def test_mono_reads_the_average_against_the_mono_threshold(self):
         state = self._run(["Book/1.mp3"], {"Book/1.mp3": (64000, 10)},
-                          mono=True)
+                          downmix="mono")
         assert ca._judge_groups(state, 1) == {"Book": True}
 
     def test_the_cut_off_the_run_was_given_is_the_one_judged_against(self):
@@ -812,7 +812,7 @@ class TestTheXheAacEncodeCall:
 
     def _run(self, **settings):
         base = {"codec": "xheaac", "extension": "m4a", "output_dir": "out",
-                "surround": False}
+                "downmix": "stereo"}
         base.update(settings)
         return ca.Run(**base)
 
@@ -865,14 +865,6 @@ class TestTheXheAacEncodeCall:
         decode, encode = spawned
         assert decode.argv[decode.argv.index("-ac") + 1] == "2"
         assert encode.argv[1] == xheaac.exhale_preset(46, 2)
-
-    def test_and_kept_whole_with_surround(self, spawned, tmp_path):
-        self._run(surround=True)._encode_xheaac(
-            "a.flac", str(tmp_path / "a.m4a"), mono=False, bitrate=46,
-            channels=6)
-        decode, encode = spawned
-        assert "-ac" not in decode.argv
-        assert encode.argv[1] == xheaac.exhale_preset(46, 6)
 
     def test_a_stale_output_is_removed_before_the_encoder_sees_it(
             self, spawned, tmp_path):
@@ -982,7 +974,7 @@ class TestTheOpusEncodeIsUnchanged:
                             lambda argv, **kw: seen.append(list(argv)))
         monkeypatch.setattr(ca, "source_channels", lambda src: 2)
         run = ca.Run(codec="opus", extension="opus", output_dir="out",
-                     adaptive=False, surround=False)
+                     adaptive=False, downmix="stereo")
         run._encode("a.flac", "out/a.opus", mono=False, bitrate=46)
         assert seen == [["ffmpeg", "-nostdin", "-y", "-i", "a.flac",
                          "-map", "0:a:0", "-map_metadata", "0:s:0",
@@ -1013,7 +1005,7 @@ class TestTheOpusEncodeIsUnchanged:
 
 class TestAnOpusEncodeOfASurroundSource:
     """A surround source - the 5.1(side) an Atmos m4b decodes to - is folded
-    down to stereo by default, for listening on a phone, and kept only with -u.
+    down to stereo by default, for listening on a phone, and kept only with -d.
     Kept, it has to be re-labelled: libopus opens past stereo only on the
     Vorbis layout for the count, and wrote nothing at all for a 5.1(side). Both
     encode paths are pinned, because the chunks of a split book have to come
@@ -1031,7 +1023,7 @@ class TestAnOpusEncodeOfASurroundSource:
 
     def _run(self, **settings):
         base = {"codec": "opus", "extension": "opus", "output_dir": "out",
-                "adaptive": False, "mono": False, "surround": False,
+                "adaptive": False, "downmix": "stereo",
                 "bitrate": 46}
         base.update(settings)
         return ca.Run(**base)
@@ -1066,19 +1058,19 @@ class TestAnOpusEncodeOfASurroundSource:
         assert seen[0][9:-1] == ["-c:a", "libopus", "-b:a", "46k"]
 
     def test_with_surround_it_keeps_its_count_at_a_surround_rate(self, seen):
-        self._run(surround=True)._encode("a.m4b", "out/a.opus", mono=False,
+        self._run(downmix="7.1")._encode("a.m4b", "out/a.opus", mono=False,
                                          bitrate=46)
         assert seen == [["ffmpeg", "-nostdin", "-y", "-i", "a.m4b",
                          "-map", "0:a:0", "-map_metadata", "0:s:0",
                          "-ac", "6", "-c:a", "libopus", "-b:a", "106k",
                          "out/a.opus"]]
 
-    @pytest.mark.parametrize("surround, codec", [
-        (False, ["-ac", "2", "-c:a", "libopus", "-b:a", "46k"]),
-        (True, ["-ac", "6", "-c:a", "libopus", "-b:a", "106k"])])
+    @pytest.mark.parametrize("downmix, codec", [
+        ("stereo", ["-ac", "2", "-c:a", "libopus", "-b:a", "46k"]),
+        ("7.1", ["-ac", "6", "-c:a", "libopus", "-b:a", "106k"])])
     def test_a_chunk_is_encoded_with_the_settings_of_a_whole_file(
-            self, seen, monkeypatch, tmp_path, surround, codec):
-        self._chunk_and_whole(self._run(surround=surround), monkeypatch,
+            self, seen, monkeypatch, tmp_path, downmix, codec):
+        self._chunk_and_whole(self._run(downmix=downmix), monkeypatch,
                               tmp_path)
         chunk, whole = seen
         # The chunk encoder joins the source path itself, so it is spelled with
@@ -1089,23 +1081,43 @@ class TestAnOpusEncodeOfASurroundSource:
         assert chunk[13:-1] == whole[9:-1] == codec
 
     def test_a_given_bitrate_is_kept_as_given(self, seen):
-        self._run(surround=True)._encode("a.m4b", "out/a.opus", mono=False,
+        self._run(downmix="7.1")._encode("a.m4b", "out/a.opus", mono=False,
                                          bitrate=128)
         assert seen[0][9:-1] == ["-ac", "6", "-c:a", "libopus", "-b:a",
                                  "128k"]
 
     def test_adaptive_mode_keeps_the_rate_it_looked_up(self, seen):
-        self._run(adaptive=True, surround=True)._encode(
+        self._run(adaptive=True, downmix="7.1")._encode(
             "a.m4b", "out/a.opus", mono=False, bitrate=150, channels=6)
         assert seen[0][9:-1] == ["-ac", "6", "-c:a", "libopus", "-b:a",
                                  "150k"]
+
+    def test_a_padded_layout_is_priced_for_what_comes_out(self, seen,
+                                                          monkeypatch):
+        monkeypatch.setattr(ca, "source_channel_layout", lambda src: "2.1")
+        for adaptive, rate in ((False, "106k"), (True, "150k")):
+            self._run(adaptive=adaptive, downmix="7.1")._encode(
+                "a.m4b", "out/a.opus", mono=False, channels=3,
+                bitrate=85 if adaptive else 46)
+            assert seen[-1][9:-1] == [
+                "-af", "pan=5.1|FL=FL|FR=FR|LFE=LFE", "-c:a", "libopus",
+                "-b:a", rate]
+
+    def test_a_downmix_to_stereo_never_asks_for_the_layout(self, seen,
+                                                           monkeypatch):
+        def probed(src):
+            raise AssertionError("a fold to stereo needs no layout")
+
+        monkeypatch.setattr(ca, "source_channel_layout", probed)
+        self._run()._encode("a.m4b", "out/a.opus", mono=False, bitrate=46)
+        assert seen[0][9:11] == ["-ac", "2"]
 
     def test_forced_mono_never_asks_about_the_source(self, seen, monkeypatch):
         def probed(src):
             raise AssertionError("mono needs no channel count")
 
         monkeypatch.setattr(ca, "source_channels", probed)
-        self._run(surround=True)._encode("a.m4b", "out/a.opus", mono=True,
+        self._run(downmix="7.1")._encode("a.m4b", "out/a.opus", mono=True,
                                          bitrate=32)
         assert seen[0][9:-1] == ["-ac", "1", "-c:a", "libopus", "-b:a", "32k"]
 
@@ -1126,7 +1138,7 @@ class TestTheAacEncode:
 
     def _run(self, **settings):
         base = {"codec": "aac", "extension": "m4a", "output_dir": "out",
-                "adaptive": False, "mono": False, "surround": False,
+                "adaptive": False, "downmix": "stereo",
                 "bitrate": ca.DEFAULT_BITRATES["aac"]}
         base.update(settings)
         return ca.Run(**base)
@@ -1170,7 +1182,8 @@ class TestTheAacEncode:
     def test_with_surround_it_keeps_the_count_at_the_same_rate(self, seen,
                                                                monkeypatch):
         monkeypatch.setattr(ca, "source_channels", lambda src: 6)
-        self._run(surround=True)._encode("a.m4b", "out/a.m4a", mono=False,
+        monkeypatch.setattr(ca, "source_channel_layout", lambda src: "5.1")
+        self._run(downmix="7.1")._encode("a.m4b", "out/a.m4a", mono=False,
                             bitrate=ca.DEFAULT_BITRATES["aac"])
         assert seen[0][9:-1] == ["-c:a", "aac", "-b:a", "64k"]
 
@@ -1218,13 +1231,13 @@ class TestOutputChannels:
     @pytest.mark.parametrize("channels, expected", [
         (0, 1), (1, 1), (2, 2), (6, 2), (8, 2)])
     def test_stereo_is_the_ceiling_by_default(self, channels, expected):
-        assert ca.output_channels(channels, surround=False) == expected
+        assert ca.output_channels(channels, "stereo") == expected
 
     @pytest.mark.parametrize("channels, expected", [
         (1, 1), (2, 2), (6, 6), (8, 8), (12, 8)])
     def test_surround_keeps_the_count_up_to_seven_one(self, channels,
                                                       expected):
-        assert ca.output_channels(channels, surround=True) == expected
+        assert ca.output_channels(channels, "7.1") == expected
 
 
 class TestSurroundBitrate:
@@ -1292,7 +1305,7 @@ class TestABookTooLongForOnePipe:
         # refusal then only ever meets a file the planner could not cut.
         return ca.Run(**dict(dict(codec="xheaac", extension="m4a",
                                   output_dir="out", adaptive=False,
-                                  surround=False, chunk_over_ceiling=True),
+                                  downmix="stereo", chunk_over_ceiling=True),
                              **settings))
 
     # 83:41:50 of mono at 44.1 kHz: the file this was written for.
@@ -1723,7 +1736,7 @@ class TestAnOutputMeasuredShort:
             lambda argv, **kw: toolcapture.ToolRun(list(argv), 0, said))
         monkeypatch.setattr(ca, "source_channels", lambda src: 2)
         run = ca.Run(codec="opus", extension="opus", output_dir="out",
-                     adaptive=False, surround=False)
+                     adaptive=False, downmix="stereo")
         run._encode("a.flac", "out/a.opus", mono=False, bitrate=46)
         run._replay("out/a.opus", "a.flac")
         err = capfd.readouterr().err
@@ -1796,7 +1809,7 @@ class TestAnOutputWithinTheCheckSlack:
         monkeypatch.setattr(ca, "source_audio_bitrate", lambda src: 320000)
         covers = []
         run = ca.Run(input_dir="in", output_dir="out", codec="opus",
-                     extension="opus", adaptive=False, mono=False,
+                     extension="opus", adaptive=False, downmix="stereo",
                      bitrate=46, threshold=ca.THRESHOLD, group_depth=0,
                      verdicts={}, counters=_Counters())
         monkeypatch.setattr(run, "_reapply_sidecar_cover",
@@ -1835,7 +1848,7 @@ class TestAChunkCandidateAlreadyConverted:
         open(os.path.join("out", "book.opus"), "w").close()
         monkeypatch.setattr(ca, "source_audio_bitrate", lambda src: 320000)
         run = ca.Run(input_dir="in", output_dir="out", plan_root="plans",
-                     codec="opus", extension="opus", mono=False,
+                     codec="opus", extension="opus", downmix="stereo",
                      threshold=ca.THRESHOLD, chunked=frozenset(["book.flac"]),
                      chunk_over_ceiling=False, group_depth=0, verdicts={})
         covers = []

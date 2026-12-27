@@ -108,7 +108,7 @@ def converted(tmp_path_factory):
     before = {"finished": _packet_md5(finished), "loud": _packet_md5(loud)}
     # The real tools, so no stub PATH and no sandbox: this tier is about what
     # ffmpeg actually produced. `blackbox.run` is only the launcher.
-    done = blackbox.run("convert-audio", "-m", "-b", "36", source, out,
+    done = blackbox.run("convert-audio", "-d", "mono", "-b", "36", source, out,
                         cwd=source.parent, timeout=900)
     return source, out, before, done, {"finished": finished, "loud": loud,
                                        "aac": aac}

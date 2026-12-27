@@ -348,6 +348,6 @@ class TestToOpus:
                              os.path.join(pub.work, "log"))
         with open(argv, encoding="ascii") as handle:
             words = handle.read().split()
-        assert words[0] == "-m"
+        assert words[:2] == ["-d", "mono"]
         assert words[words.index("-b") + 1] == "48"
         assert words[words.index("-j") + 1] == "8"

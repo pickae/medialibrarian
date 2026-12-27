@@ -6,12 +6,19 @@ REMIXED onto that count's default, not relabelled: a 4.1 loses its LFE, a 7.0
 has its two back speakers folded into one. So the source's layout decides, and
 one Opus has no place for is padded out to a wider one that has.
 
+AAC takes every layout of up to eight channels as it is, but for the few with
+height speakers.
+
 Decisions only: nothing here reads a file or runs ffmpeg.
 """
 
 from typing import NamedTuple
 
-__all__ = ["Encoding", "is_named", "opus"]
+__all__ = ["Encoding", "WIDEST", "aac_within", "is_named", "opus",
+           "opus_within"]
+
+# The channels of the widest layout either encoder takes, 7.1.
+WIDEST = 8
 
 
 class Encoding(NamedTuple):
@@ -84,3 +91,42 @@ def opus(channels: int, layout: str) -> Encoding | None:
     if not is_named(layout) and channels >= 5:
         return Encoding(channels, ("-ac", str(channels)))
     return None
+
+
+def _fold(channels: int) -> Encoding:
+    return Encoding(channels, ("-ac", str(channels)))
+
+
+def opus_within(channels: int, layout: str, ceiling: int) -> Encoding:
+    """How a sound goes into Opus with at most ``ceiling`` channels.
+
+    A sound at or below the ceiling keeps its channels, padded only where Opus
+    has no layout for them and never past the ceiling; a wider one is folded
+    down, by ffmpeg. One that could be neither kept nor padded is folded to the
+    widest count whose default layout Opus takes."""
+    if channels <= min(ceiling, 2):
+        return Encoding(channels, ())
+    if ceiling <= 2:
+        return _fold(ceiling)
+    if (channels, layout) == (4, "quad(side)"):
+        # Opus's quad has the same speakers under another name.
+        return Encoding(4, _OPUS_NATIVE[(4, "quad")])
+    held = opus(channels, layout)
+    if held is not None and held.channels <= ceiling:
+        return held
+    folded = min(channels, ceiling, WIDEST)
+    return _fold(2 if folded in (3, 4) else folded)
+
+
+# The layouts of up to eight channels ffmpeg's AAC encoder refuses, in one
+# release or another, and the count whose own layout holds their floor speakers.
+_AAC_REFUSED = {"3.1.2": 6, "5.1.2": 8, "5.1.2(back)": 8, "cube": 8}
+
+
+def aac_within(channels: int, layout: str, ceiling: int) -> Encoding:
+    """How a sound goes into AAC with at most ``ceiling`` channels: as it is,
+    or folded down where it is wider or the encoder refuses its layout."""
+    folded = min(channels, ceiling, WIDEST)
+    if folded == channels and layout not in _AAC_REFUSED:
+        return Encoding(channels, ())
+    return _fold(min(folded, _AAC_REFUSED.get(layout, folded)))
