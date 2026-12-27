@@ -21,7 +21,7 @@ import os
 import subprocess
 import sys
 
-from medialib.lib import ramscratch, runlog
+from medialib.lib import ramscratch, runlog, toolladder
 
 __all__ = [
     "FfmpegOverrideRefused",
@@ -67,32 +67,6 @@ def reset_state():
     _STATE.preferred = 0
 
 
-def _executable(path: str) -> bool:
-    """The execute bit resolves. A DIRECTORY with the bit set passes - which
-    is exactly the shape ``_command_v`` itself refuses, so the two checks are
-    not the same check."""
-    try:
-        return os.access(path, os.X_OK)
-    except (OSError, ValueError):
-        return False
-
-
-def _command_v(name: str, path: str) -> str | None:
-    """The first PATH entry holding a file by that name - a REGULAR file, a
-    link to one, whether or not it is executable; a directory wearing the name
-    and a broken link are not commands. An empty entry is the current
-    directory, and its answer is the relative ``./`` spelling. ``""`` when
-    nothing is found."""
-    for entry in path.split(os.pathsep):
-        if entry:
-            candidate = entry + "/" + name
-            if os.path.isfile(candidate):
-                return candidate
-        elif os.path.isfile(os.path.join(os.getcwd(), name)):
-            return "./" + name
-    return ""
-
-
 def ffmpeg_candidates(path: str | None = None, home: str | None = None) -> list[str]:
     """The ffmpeg binaries worth considering on this machine, best-known
     first.
@@ -104,9 +78,7 @@ def ffmpeg_candidates(path: str | None = None, home: str | None = None) -> list[
     distro's own ``/usr/bin`` comes last, because it is the OLDEST build on
     the machine, which is what makes it worth reaching: a hand-installed
     build can be compiled against an NVENC SDK newer than the installed
-    driver and refuse the encoder the packaged one drives. A path reachable
-    two ways is offered once - a duplicate costs a whole extra probe encode
-    per repeat.
+    driver and refuse the encoder the packaged one drives.
 
     ``ffmpegLadder`` replaces every rung after PATH's - ``$HOME/.local/bin``
     included - with the directories it names, separated the way PATH is; set
@@ -141,11 +113,7 @@ def ffmpeg_candidates(path: str | None = None, home: str | None = None) -> list[
                  "/opt/ffmpeg-essential/bin",
                  "/opt/ffmpeg-tritium/bin",
                  "/usr/bin"]
-    seen = []
-    for c in [_command_v("ffmpeg", path)] + [r + "/ffmpeg" for r in rungs]:
-        if c and _executable(c) and c not in seen:
-            seen.append(c)
-    return seen
+    return toolladder.candidates("ffmpeg", path, rungs)
 
 
 def select_ffmpeg(probe=None, prefer=None) -> int:
@@ -200,7 +168,7 @@ def select_ffmpeg(probe=None, prefer=None) -> int:
         # is the one the run uses, whether or not it can do everything.
         # Searching past it would make the variable mean "a suggestion", and
         # there would then be no way to pin a build at all.
-        if not _executable(override):
+        if not toolladder.executable(override):
             sys.stderr.write(
                 f'ffmpegOverride names "{override}", which is not an '
                 f"executable file.\n")
@@ -214,45 +182,14 @@ def select_ffmpeg(probe=None, prefer=None) -> int:
             if prefer is not None and prefer(override):
                 _STATE.preferred = 1
     else:
-        candidates = ffmpeg_candidates()
-        # Each candidate's probe answer is kept, so the second walk costs no
-        # encode the first one already paid for.
-        fits = {}
-
-        def fit(candidate):
-            if candidate not in fits:
-                fits[candidate] = probe is None or bool(probe(candidate))
-            return fits[candidate]
-
-        if prefer is not None:
-            best_rank = None
-            for candidate in candidates:
-                if not fit(candidate):
-                    continue
-                rank = prefer(candidate)
-                # Strictly higher, so a tie stays with the earlier rung.
-                if rank and (best_rank is None or rank > best_rank):
-                    _STATE.selected = candidate
-                    best_rank = rank
-            if _STATE.selected:
-                _STATE.full = 1
-                _STATE.preferred = 1
-        first_working = ""
-        for candidate in candidates:
-            if _STATE.selected:
-                break
-            if not first_working:
-                first_working = candidate
-            if fit(candidate):
-                _STATE.selected = candidate
-                _STATE.full = 1
-                break
-        # No candidate satisfies the probe - no GPU for a hardware profile,
-        # or every build too old for the parameters asked for. The run still
-        # goes ahead on the first one that exists, and the caller's summary
-        # says so rather than the encoder saying it once per chunk.
-        if not _STATE.selected:
-            _STATE.selected = first_working
+        # Where no candidate satisfies the probe - no GPU for a hardware
+        # profile, or every build too old for the parameters asked for - the
+        # run still goes ahead on the first one that exists, and the caller's
+        # summary says so rather than the encoder saying it once per chunk.
+        climbed = toolladder.climb(ffmpeg_candidates(), probe, prefer)
+        _STATE.selected = climbed.selected
+        _STATE.full = int(climbed.fits)
+        _STATE.preferred = int(climbed.preferred)
 
     path = os.environ.get("PATH", "")
     if _pin_on_path(_STATE.selected, path):
@@ -298,7 +235,7 @@ def _pin_on_path(selected: str, path: str) -> bool:
     Skipped entirely when the winner is already what PATH resolves to - the
     common case - and the environment is left untouched. Answers True when
     PATH was changed."""
-    if not selected or selected == _command_v("ffmpeg", path):
+    if not selected or selected == toolladder.on_path("ffmpeg", path):
         return False
     # The base is claimed here, in this process, not left to the
     # directory call: the cleanup registration belongs to the run, and a
@@ -312,10 +249,10 @@ def _pin_on_path(selected: str, path: str) -> bool:
     # PATH's own is kept when this build did not bring one.
     prefix = selected.rsplit("/", 1)[0] if "/" in selected else selected
     sibling = prefix + "/ffprobe"
-    if _executable(sibling):
+    if toolladder.executable(sibling):
         os.symlink(sibling, tool_dir + "/ffprobe")
     else:
-        found = _command_v("ffprobe", path)
+        found = toolladder.on_path("ffprobe", path)
         if found:
             os.symlink(found, tool_dir + "/ffprobe")
     os.environ["PATH"] = tool_dir + os.pathsep + path

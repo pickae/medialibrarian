@@ -173,7 +173,7 @@ is what a folder is cut at and what the catalogues are asked by:
 | | `Your Film (2020) Part 1.mkv`, `Your Film (2020) Part 2.mkv` (or `cd1`, `cd2`) | the same folder, [joined](#split-films) into one `Your Film (2020).mkv` where the parts append cleanly, else left as the parts the server stacks (`Part1`, `Part2`) |
 | **film folders** | `Your Film (2020)/` holding the film - under any release name (`Your.Film.2020.1080p.BluRay.mkv`), which is cleaned and put in step with the folder's | that folder, renamed |
 | | several cuts in it, each the folder's name plus what tells it apart (`Your Film (2020) {edition-Director's Cut}.mkv`, `Your Film (2020) - Director's Cut.mkv`, `Your Film (2020) Director's Cut.mkv`) | the film's editions, picked between in the server |
-| | the extras in a subfolder of the film's folder whose name ends in `Extras`, `Specials` or `Bonus` (in any case), or in `Featurettes` - what is inside may be nested | flattened into `Featurettes`, then sorted by their names' keywords - and with `-A` a light model - into the other bonus folders |
+| | the extras in a subfolder of the film's folder whose name ends in `Extras`, `Specials` or `Bonus` (in any case), or in `Featurettes` - what is inside may be nested | flattened into `Featurettes`, then sorted by their names' keywords, in some twenty languages and with or without their accents - and with `-A` a light model - into the other bonus folders |
 | | extras named only by a ripper or a disc - `title_t03.mkv`, `Title 3.mkv`, `00800.mkv`, `VTS_01_1.mkv`, `Extra 01.mkv`, the film's own name again - in any of those folders | first [named after what they are](#extras-whose-names-say-nothing), where the listing or the model knows it, then sorted as above |
 | | the extras already in `Behind The Scenes`, `Deleted Scenes`, `Interviews`, `Other`, `Scenes`, `Shorts` or `Trailers` | left where they are |
 
@@ -465,7 +465,8 @@ An audio track is read the same way when neither a flag nor a known name
 settles it but its title says more than its language and channels: the
 model gets the title, language and flags. What it reads changes the flags:
 
-- **A commentary or an audio description** is flagged as one.
+- **A commentary or an audio description** is flagged as one, and an interview
+  as a commentary, which has no flag of its own.
 - **A score or effects track** gets no language (`zxx`).
 - **None of them** is the film's default or original track.
 
@@ -565,7 +566,11 @@ pass: `seconv` handed the film itself would hold the whole of it in memory.
 
 A track counts as a commentary when its mkv commentary flag says so *or* when its
 name does — in any of the supported languages, so a German disc's
-"Audiokommentar" is picked up as readily as an "Audio Commentary". Commentary is
+"Audiokommentar" is picked up as readily as an "Audio Commentary". Other words for
+people talking count too: an interview, a discussion, a panel, a Q&A, a lecture,
+an audio essay, "in conversation with" - the words that sort a bonus file into
+`Interviews`, unless the name also gives a surround layout, which makes it a
+soundtrack. Commentary is
 transcribed **in the language it is spoken in** — read from its track name or
 language tag, and heard by whisper when neither says:
 
@@ -1056,6 +1061,11 @@ A transcript already beside a film is left alone, with two exceptions:
   name still says which commentary it is. The srt itself is left untouched, and
   the renumbered sidecar is judged by the size rule like any other.
 
+A transcript is synced to its own audio and thrown out when that fails or the
+fit is refused as too poor. A recording with a noisy hall or music underneath is
+always scored poor, so a refused transcript whose best fit is within a second of
+where whisper put it is kept as it is.
+
 A transcript is named after the whole name of the film file it belongs to —
 title, year, id tag and edition — then a dot, the track's number and name,
 and its language: `<film>.<track> <track name>.<language>.srt`, for example
@@ -1264,8 +1274,8 @@ What is weighed: the resolution (2160p, 1080p, 720p, SD — by width as much as
 height, so a scope film's 1920×800 is 1080p), the HDR (Dolby Vision over HDR10+
 over HDR10 over SDR), the soundtrack of each language (channels, then object
 audio, then lossless), a language only one of them has, the number of
-commentaries, the other bonus audio by kind (isolated score, music and effects,
-audio description, interview) and the chapters (named over numbered over
+commentaries (interviews and other talked tracks among them), the other bonus
+audio by kind (isolated score, music and effects, audio description) and the chapters (named over numbered over
 none). **Subtitles are not weighed.** Whatever either file wins is listed
 under the verdict. A file that holds several cuts (ordered Matroska editions) is
 compared by its default one, the cut a player starts with: its length and its

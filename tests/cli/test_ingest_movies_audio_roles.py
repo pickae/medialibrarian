@@ -82,12 +82,12 @@ class TestTheRolesTheFileSaysWrong:
 
     def test_an_unsure_answer_changes_nothing(self, model):
         model("commentary", confidence="low")
-        tracks = _film(_audio(1, "Gespräch mit dem Regisseur"))
+        tracks = _film(_audio(1, "Der Regisseur erzählt"))
         assert rules.audio_role_edits(tracks) == {}
 
     def test_without_a_model_nothing_changes(self, monkeypatch):
         monkeypatch.setattr(llmroster, "optional", lambda task: ([], "no -A"))
-        tracks = _film(_audio(1, "Gespräch mit dem Regisseur"))
+        tracks = _film(_audio(1, "Der Regisseur erzählt"))
         assert rules.audio_role_edits(tracks) == {}
 
 
@@ -97,16 +97,16 @@ class TestTheFlagsThatSayIt:
         ("description", ["--set", "flag-visual-impaired=1"]),
         ("score", ["--set", "language=zxx"]),
         ("effects", ["--set", "language=zxx"]),
-        ("interview", []),
+        ("interview", ["--set", "flag-commentary=1"]),
     ])
     def test_each_role(self, measured, sets):
-        track = _audio(1, "Gespräch mit dem Regisseur")
+        track = _audio(1, "Der Regisseur erzählt")
         assert rules.role_edit_arguments(track, "main", measured) == sets
 
 
 class TestTheTagRefresh:
     def test_a_track_read_as_commentary_is_flagged_and_not_the_default(self):
-        tracks = _film(_audio(1, "Gespräch mit dem Regisseur"),
+        tracks = _film(_audio(1, "Der Regisseur erzählt"),
                        _audio(2, "Deutsch 5.1"))
         arguments = muxphase._tag_arguments(
             tracks, {"1": ("main", "commentary")})
@@ -115,6 +115,14 @@ class TestTheTagRefresh:
         assert "flag-commentary=1" in arguments[first:second]
         assert "flag-default=0" in arguments[first:second]
         assert "flag-default=1" in arguments[second:]
+
+    def test_a_video_track_named_after_its_film_is_no_commentary(self):
+        tracks = _film(_audio(1, "Cast Interview"))
+        tracks[0].name = "Harbour Interview"
+        arguments = muxphase._tag_arguments(tracks)
+        second = arguments.index("track:2")
+        assert "flag-commentary=1" not in arguments[:second]
+        assert "flag-commentary=1" in arguments[second:]
 
     def test_a_score_has_no_language_whatever_its_name_says(self):
         tracks = _film(_audio(1, "Deutsch 5.1"),
@@ -131,7 +139,7 @@ class TestMeasuringAFilm:
         model("commentary")
         monkeypatch.setattr(rules, "_subtitle_texts", lambda movie, tracks: {})
         tracks = _film(_audio(1, "Deutsch 5.1"),
-                       _audio(2, "Gespräch mit dem Regisseur"))
+                       _audio(2, "Der Regisseur erzählt"))
         edits = rules._measured_role_edits("/library/Film (2006)/Film.mkv",
                                            tracks)
         assert edits == {"2": ("main", "commentary")}

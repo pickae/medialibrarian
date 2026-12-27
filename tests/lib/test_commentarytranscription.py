@@ -749,6 +749,23 @@ class TestState:
         assert _flag(sync_call, "--quality-max-offset-seconds") == "10"
         assert _flag(sync_call, "--max-offset-seconds") == "10"
 
+    @pytest.mark.parametrize("offset, kept", [("0.180", True), ("-0.9", True),
+                                              ("3.200", False)])
+    def test_a_low_quality_sync_that_fits_where_it_is_keeps_it(self, w, offset,
+                                                               kept):
+        """A noisy recording scores below zero even in perfect step."""
+        root = w.tmp_path / "root"
+        root.mkdir()
+        mka = str(w.tmp_path / "ram" / "extract.mka")
+        srt = str(root / "out.en.srt")
+        logs = self._direct(
+            w, mka, srt, "transcribe", "en", srt, "0",
+            "${--output_dir}/extract.srt", ffsubsync_out=
+            "offset seconds: %s\nlow-quality alignment (score -30007.0 < "
+            "0.0)\n" % offset, quality="yes")
+        assert os.path.isfile(srt) is kept
+        assert ("discarding" in "".join(logs)) is not kept
+
     def test_without_quality_the_offset_flags_are_left_off(self, w):
         root = w.tmp_path / "root"
         root.mkdir()

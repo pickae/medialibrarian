@@ -224,6 +224,20 @@ class TestBonusCategoryFor:
         ("Screen Test.mkv", "Scenes"),
         ("Screentest.mkv", "Scenes"),
         ("Critical Review.mkv", "Other"),
+        ("Audience Q & A.mkv", "Interviews"),
+        ("Cast Roundtable.mkv", "Interviews"),
+        ("Gespräch mit dem Regisseur.mkv", "Interviews"),
+        ("Conversazione con la regista.mkv", "Interviews"),
+        ("Hinter den Kulissen.mkv", "Behind The Scenes"),
+        ("Detras de las camaras.mkv", "Behind The Scenes"),
+        ("Scenes coupees.mkv", "Deleted Scenes"),
+        ("Sce\u0300nes coupe\u0301es.mkv", "Deleted Scenes"),
+        ("Unused Footage.mkv", "Deleted Scenes"),
+        ("Cortometraggio.mkv", "Shorts"),
+        ("Bande-annonce VF.mkv", "Trailers"),
+        ("Sneak Peek.mkv", "Trailers"),
+        ("Tomas Falsas.mkv", "Scenes"),
+        ("Trivia Track.mkv", "Other"),
     ])
     def test_a_keyword_lands_its_extra(self, name, expected):
         assert im.bonus_category_for(name) == expected
@@ -242,6 +256,9 @@ class TestBonusCategoryFor:
         "Photo Gallery.mkv",
         "Storyboard Comparison.mkv",
         "Making the Music.mkv",
+        "Going Gaga.mkv",
+        "The Quietest Moment.mkv",
+        "The Promontory.mkv",
     ])
     def test_false_positives_and_unmatched_names_stay_put(self, name):
         """Substrings inside longer words (spot in Spotlight, test in
@@ -249,6 +266,13 @@ class TestBonusCategoryFor:
         Shortened, promo in Promotional) must not misclassify an extra, and
         names with no matching keyword stay unmatched for the optional model."""
         assert im.bonus_category_for(name) == ""
+
+    @pytest.mark.parametrize("category, keyword", [
+        (category, keyword) for category, keywords in im.BONUS_CATEGORIES
+        for keyword in keywords])
+    def test_no_earlier_row_takes_a_keyword(self, category, keyword):
+        assert im.bonus_category_for(keyword + ".mkv") == category
+        assert im.bonus_category_for(keyword.upper() + ".mkv") == category
 
     def test_the_first_matching_row_wins(self):
         """"short" comes before "trailer", so a name holding both lands in

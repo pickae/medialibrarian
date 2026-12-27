@@ -75,7 +75,8 @@ USER_AGENT = "medialibrarian-update-deps"
 # The pipx venvs the commands run: the package itself, the subtitle aligner and
 # both yt-dlp lines. ruff and mypy are the repository's own lint gate.
 PIPX_VENVS = ("medialibrarian", "ffsubsync", "yt-dlp", "yt-dlp-nightly", "uv",
-              "ruff", "mypy", "beets")
+              "ruff", "mypy", "beets", "whisperx", "whisper-ctranslate2",
+              "subliminal")
 
 # Debian packages no install hint names, because no command checks for them:
 # beets' discogs plugin imports the client, which ingest-music uses when the
@@ -83,8 +84,9 @@ PIPX_VENVS = ("medialibrarian", "ffsubsync", "yt-dlp", "yt-dlp-nightly", "uv",
 # beets venv (pipx inject beets python3-discogs-client), updated with it.
 EXTRA_APT_PACKAGES = ("python3-discogs-client",)
 
-# The helpers started through ``pipx run``: the module that marks their
-# cached environment, and the PyPI name of the package it belongs to.
+# The helpers started through ``pipx run`` where their tool is not installed
+# (medialib/lib/helperenv.py): the module that marks their cached environment,
+# and the PyPI name of the package it belongs to.
 PIPX_RUN_PACKAGES = {"whisper_ctranslate2": "whisper-ctranslate2",
                      "whisperx": "whisperx",
                      "subliminal": "subliminal"}
@@ -477,6 +479,11 @@ def check_pipx_venv(name: str, meta: dict, venv_dir: Path) -> list[Row]:
     installed = main.get("package_version", "")
     for p in outdated:
         if normalise(p["name"]) == package:
+            bound = helper_upper_bound(name) if name in PIPX_RUN_PACKAGES.values() \
+                else None
+            if bound is not None and version_key(p["latest_version"])[0] >= bound:
+                return [Row("pipx", name, installed, p["latest_version"], HELD,
+                            "the helper keeps it below %d" % bound)]
             upgrade = ["pipx", "upgrade", *(["--pip-args=--pre"] if pre else []), name]
 
             def apply(upgrade: list[str] = upgrade) -> None:
@@ -520,8 +527,11 @@ def check_pipx_run() -> list[Row]:
     if not shutil.which("pipx"):
         return []
     cache = pipx_home() / ".cache"
+    venvs = pipx_venvs()
     rows = []
     for module, package in PIPX_RUN_PACKAGES.items():
+        if package in venvs:
+            continue  # the pipx step has it, and the helpers run in it
         found = sorted(cache.glob("*/lib/python*/site-packages/%s-*.dist-info" % module))
         if not found:
             rows.append(Row("pipx-run", package, status=SKIPPED,

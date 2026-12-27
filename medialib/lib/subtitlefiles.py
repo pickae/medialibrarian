@@ -31,6 +31,7 @@ from medialib.lib import (
     diskturn,
     donelog,
     episodes,
+    helperenv,
     languages,
     mediaprobe,
     phaselog,
@@ -186,26 +187,8 @@ def rename_subs(directory: str, skip_log: SkipLog | None = None) -> None:
 
 def ffsubsync_python() -> list | None:
     """The interpreter the installed ffsubsync runs under, as the argv that
-    starts it, or None when there is no ffsubsync or it cannot be told.
-
-    Its own script's ``#!`` line says, for a pipx or pip install alike; a
-    script whose ``#!`` is a shell wrapper (pip writes one for a path too long
-    for the kernel) still has its venv's ``python`` beside it.
-    """
-    script = shutil.which("ffsubsync")
-    if not script:
-        return None
-    try:
-        with open(script, "rb") as handle:
-            first = handle.readline().decode("utf-8", "replace").strip()
-    except OSError:
-        return None
-    if first.startswith("#!"):
-        argv = first[2:].split()
-        if argv and "python" in os.path.basename(argv[-1]):
-            return argv
-    beside = os.path.join(os.path.dirname(os.path.realpath(script)), "python")
-    return [beside] if os.access(beside, os.X_OK) else None
+    starts it, or None when there is no ffsubsync or it cannot be told."""
+    return helperenv.tool_python("ffsubsync")
 
 
 def can_measure_confidence() -> bool:
@@ -815,6 +798,10 @@ def missing_login_warning(providers: tuple) -> str:
     return ""
 
 
+# How the subliminal helper is started where subliminal is not installed.
+_SUBLIMINAL = ("pipx", "run", helpers.path_of("subliminal_download.py"))
+
+
 def _fetch(file: str, language_code: str, imdb: str, provider: Provider,
            thrown: list) -> tuple:
     """One subtitle from one provider, saved as the film's sidecar: the
@@ -825,7 +812,7 @@ def _fetch(file: str, language_code: str, imdb: str, provider: Provider,
     try:
         _PACER.wait(provider.site or provider.name)
         done = subprocess.run(
-            ["pipx", "run", helpers.path_of("subliminal_download.py"),
+            [*helperenv.command(_SUBLIMINAL),
              language_code, imdb, file, provider.name, *thrown],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
             errors="replace")
@@ -841,14 +828,14 @@ def _first_tries(file: str, codes: list, imdb: str,
     call: {language code: (status, subtitle id)} for every language the helper
     answered for, the way :func:`_fetch` answers for one.
 
-    One call rather than one per language because each call is a ``pipx run``
+    One call rather than one per language because each call is a Python
     and a subliminal start before it asks anything, and the provider is asked
     for every language in the one search. A helper that answers nothing usable
     answers for no language, and each is then tried on its own."""
     try:
         _PACER.wait(provider.site or provider.name)
         done = subprocess.run(
-            ["pipx", "run", helpers.path_of("subliminal_download.py"),
+            [*helperenv.command(_SUBLIMINAL),
              ",".join(codes), imdb, file, provider.name],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
             errors="replace")

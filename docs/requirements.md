@@ -43,15 +43,38 @@ unaligned. `ffsubsync` is what decides that and `pipx` is what runs the two
 producers, so missing either skips subtitle downloading *and* commentary
 transcription together, and everything else runs normally.
 
+## Whisper and subliminal, installed or not
+
+Transcription runs whisper-ctranslate2, telling speakers apart WhisperX, and
+subtitle downloading subliminal. Each is used where it is installed, found the
+way [ffmpeg is](#which-ffmpeg-a-run-uses): the one on `PATH`, then those in
+`$HOME/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`, the first that holds
+everything needed of it. To install them:
+
+```bash
+pipx install whisper-ctranslate2
+pipx inject whisper-ctranslate2 "av<19" nvidia-cublas-cu12
+pipx install --python 3.13 --fetch-missing-python whisperx
+pipx install subliminal
+```
+
+The second line is needed: whisper-ctranslate2 cannot open audio with the PyAV it
+installs by itself. WhisperX installs on nothing newer than Python 3.13, a
+standalone build of which pipx downloads if the host has none.
+
+One that is not installed, or whose installation lacks something it needs, is run
+from pipx's cache instead. pipx builds that the first time it is used - for
+WhisperX some 7 GB, PyTorch with it - and builds it again every two weeks. Runs
+that need WhisperX meanwhile wait for the build, and one that was interrupted is
+built anew.
+
 ## Telling speakers apart
 
 `transcribe-audio -d`, and commentary transcription by default, put every line
 down to its speaker with WhisperX and pyannote's
-`pyannote/speaker-diarization-community-1` model. pipx builds WhisperX's
-environment the first time it is used (PyTorch with it: a few GB), on Python
-3.13 - WhisperX installs on nothing newer - which pipx downloads a standalone
-build of if the host has no `python3.13`. The model is
-gated on Hugging Face, so once:
+`pyannote/speaker-diarization-community-1` model. WhisperX is best
+[installed](#whisper-and-subliminal-installed-or-not). The model is gated on
+Hugging Face, so once:
 
 1. make a Hugging Face account, and a read token under Settings, Access Tokens;
 2. accept the conditions on the model's page,

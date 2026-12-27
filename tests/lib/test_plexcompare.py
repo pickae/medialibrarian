@@ -68,11 +68,12 @@ class TestTheVerdict:
     def test_bonus_audio_is_weighed_by_kind_not_by_count(self):
         found = pc.compare(
             _profile(others=[_audio(channels=2, name="Isolated Score")]),
-            _profile(others=[_audio(channels=2, name="Interview with the director")]))
+            _profile(others=[_audio(channels=2, name="Audio Description")]))
         assert found.verdict == "mixed"
         assert found.new_better == ["an isolated score track, which the existing "
                                     "file lacks"]
-        assert found.old_better == ["an interview track, which the new file lacks"]
+        assert found.old_better == ["an audio description track, which the new file "
+                                    "lacks"]
 
     def test_named_chapters_beat_numbered_ones(self):
         found = pc.compare(_profile(chapters=12, named=True),

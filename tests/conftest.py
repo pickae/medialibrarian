@@ -394,6 +394,10 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # box takes the knob back off to look at the real rungs.
     monkeypatch.setenv("ffmpegLadder", str(tmp_path_factory.mktemp("ffmpegladder")))
 
+    # The whisper programs and subliminal the same: a host that has them
+    # installed would run the real ones where a case stood a stub pipx.
+    monkeypatch.setenv("helperLadder", str(tmp_path_factory.mktemp("helperladder")))
+
     # The GPU image encoder likewise: a host that has one would otherwise
     # encode a case's AVIF on its card instead of through the stub ImageMagick
     # the case stood on PATH. A case about the GPU road names its own.
