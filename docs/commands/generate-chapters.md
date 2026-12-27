@@ -62,8 +62,9 @@ episode's opening before its first segment.
 
 ## Your own instructions
 
-`-P` adds your own text to every request, for chapters cut or titled differently
-from the default:
+`-P` tells the model where chapters start and how they are titled, where you want
+them different from the default
+([what `-P` does and does not do](../models.md#your-own-instructions--p)):
 
     generate-chapters -P "Let the chapters follow the speakers, and title each
     with the speaker's name and topic. Search online to make sure each speaker

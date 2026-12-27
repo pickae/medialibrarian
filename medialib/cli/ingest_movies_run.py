@@ -1288,10 +1288,10 @@ def _main_one(declaration, result, program: str, script_dir: str,
             "encoding\nthem: they contradict each other. Drop one.")
         return 1
     # The instructions are for the model -A asks; without it there is none.
-    if ("P" in result.given and not result.values.get("extrasChapters")
-            and phase != "extras-chapters"):
-        clioptions.refuse_usage(declaration, "-P (instructions for the chapter "
-                                "model) needs -A, or -O extras-chapters.")
+    # What they need under -O was settled with the phases.
+    if clioptions.refuse_instructions(
+            declaration, result,
+            bool(phase or result.values.get("extrasChapters")), "needs -A"):
         return 1
 
     script_dir = script_dir or commands.script_dir()
@@ -1382,9 +1382,7 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
     if phase == "ocr":
         return _ocr_only(program, script_dir, roots, wanted)
     if phase == "extras-chapters":
-        return _extras_chapters_only(
-            program, script_dir, roots,
-            (result.values.get("chapterInstructions") or "").strip())
+        return _extras_chapters_only(program, script_dir, roots)
     if phase == "names":
         return _names_only(result, program, script_dir, roots, names,
                            fragments_file)
@@ -1459,9 +1457,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     # ingesting rather than found out at the last phase.
     extras_llm = None
     if result.values.get("extrasChapters"):
-        extras_llm = chapterwork.model(
-            program, (result.values.get("chapterInstructions") or "").strip(),
-            "-A", log)
+        extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
 
@@ -1656,11 +1652,11 @@ def _ocr_only(program: str, script_dir: str, roots: list,
         ram_prefix="ingestMovies", log=log)
 
 
-def _extras_chapters_only(program: str, script_dir: str, roots: list,
-                          instructions: str) -> int:
+def _extras_chapters_only(program: str, script_dir: str,
+                          roots: list) -> int:
     """The extras' chapters phase on its own for films."""
     return ingest_only.extras_chapters_only(
-        program, script_dir, roots, instructions, items=extras,
+        program, script_dir, roots, items=extras,
         ram_prefix="ingestMovies", log=log)
 
 

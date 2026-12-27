@@ -37,8 +37,12 @@ Usage:
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
     -P, --prompt <text>
-                  with -A or -O extras-chapters: more instructions for the
-                  model, added to every request.
+                  with -A: your own instructions for the extras' chapters:
+                  where they start and how they are titled, e.g. "a chapter
+                  per scene". The model then reasons at medium effort and may
+                  search the web where it can. Not used for any other step -A
+                  helps with. With -O, extras-chapters has to be among the
+                  phases.
     -w, --write   with -O tagging, subtitles, names or backups: carry out what
                   their dry run only prints. On its own it is refused.
     -i, --ids <file>

@@ -170,10 +170,12 @@ A |  | Let language models help (docs/models.md): pick the profile
                   transcript is added to the output as a subtitle as well.
                   The chapters are made beside the video encode. The other
                   steps that ask a model do so too. Without -A none is asked.
-P | <text> | With -A: more instructions for the model, added to every
-                  request, e.g. "a chapter per scene, titled with where it
-                  takes place". The model then reasons at medium effort, and
-                  Claude may search the web.
+P | <text> | With -A: your own instructions for the chapters made from
+                  what is said: where they start and how they are titled, e.g.
+                  "a chapter per scene, titled with where it takes place". The
+                  model then reasons at medium effort and may search the web
+                  where it can. Not used for picking the profile or a track's
+                  role.
 """
 
 OPT_LONG = ("h:help j:cores p:profile a:audio-profile b:audio-bitrate "
@@ -347,7 +349,7 @@ def spec(program: str) -> "clioptions.Spec":
         vars="j:CORES p:videoProfile a:audioProfile b:customAudioBitrate "
              "e:nvencEnginesOverride Q:videoQuality f:videoFastDecode "
              "g:videoGrain m:maxVideoResolution u:upscaleResolution "
-             "P:chapterInstructions F:svtFork",
+             "P:instructions F:svtFork",
         flags="optionalArg:t:^[0-9]+$",
         column=18,
         tail=USAGE_TAIL,
@@ -1206,8 +1208,6 @@ class Settings:
         self.keep_tracks = False
         # -A: chapters worked out by a language model for a video with none.
         self.ai_chapters = False
-        # -P: the user's own instructions for that model.
-        self.chapter_instructions = ""
         self.hardware_encode = False
         self.nvenc_engines = 1
         self.nvenc_tune = NVENC_TUNE_WANTED

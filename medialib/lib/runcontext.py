@@ -29,7 +29,8 @@ __all__ = ["Run", "current", "adopt", "snapshot", "reset", "settle", "get",
            "abort_flag", "abort_requested", "request_abort", "interrupted",
            "note_interrupted", "label",
            "working_on", "subject", "child_environment",
-           "ITEM_VARIABLE", "INPUT_VARIABLE", "AI_VARIABLE", "SHARERS_VARIABLE",
+           "ITEM_VARIABLE", "INPUT_VARIABLE", "AI_VARIABLE",
+           "INSTRUCTIONS_VARIABLE", "SHARERS_VARIABLE",
            "sharers", "thread_width", "threads_of", "pool_of"]
 
 # The values a parent command hands its run down by, which a worker is handed
@@ -40,11 +41,14 @@ HANDED_DOWN = (
     "ABORT_FLAG", "ABORT_FLAG_OWNER", "SAFETY_LOG", "LENGTH_LOG",
     "ERROR_LOG_NAME", "ERROR_LOG_OWNER", "ERROR_LOG_RUN", "ERROR_LOG_STARTED",
     "infoLogLevel", "SKIP_TOOL_PREFLIGHT", "COMIC_PDF_METER", "AI_ALLOWED",
-    "SOURCE_TREE",
+    "AI_INSTRUCTIONS", "SOURCE_TREE",
 )
 
 # Set by -A: this run, and what it starts, may ask a language model.
 AI_VARIABLE = "AI_ALLOWED"
+
+# Set by -P: the user's own instructions for the models this run may ask.
+INSTRUCTIONS_VARIABLE = "AI_INSTRUCTIONS"
 
 # How many of this process's kind run at once: the product of the worker
 # pools it sits in (:func:`pool_of`). A step that sends a model several

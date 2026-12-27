@@ -225,6 +225,12 @@ The id after the tab is a TMDb number (`1234`), a TheTVDB one
 `names` and `backups` are dry runs unless `-w` is given. `extras-chapters` and
 `split` need `-A`.
 
+`-P "<text>"` gives your own instructions for the extras' chapters, as
+[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
+needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
+`-A` helps with is given them
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+
 Subtitles a `-wO subtitles` run has finished are recorded in
 `logs/ingest-series/ingest-series-subtitles-done.txt`, by the show's id and the
 episode, and skipped by later runs.

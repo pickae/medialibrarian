@@ -132,9 +132,20 @@ def test_p_puts_the_instructions_into_every_request(convert, tmp_path):
     assert all(line.endswith("effort=medium asked=True") for line in requests)
 
 
+def test_a_parent_s_instructions_are_followed_and_switch_nothing_on(
+        convert, tmp_path):
+    handed = {**convert.environment, "AI_INSTRUCTIONS": "Name each speaker."}
+    _run(convert, tmp_path, env=handed)
+    assert (tmp_path / "model.calls").read_text() == ""
+    said = _run(convert, tmp_path, "-A", env=handed)
+    assert "Instructions (-P) are used for: the division of a recording" in said
+    requests = (tmp_path / "model.calls").read_text().splitlines()
+    assert requests and all(line.endswith("asked=True") for line in requests)
+
+
 def test_p_without_t_is_refused_before_anything_is_encoded(convert, tmp_path):
     said = _run(convert, tmp_path, "-P", "Name each speaker.", expect=1)
-    assert "-P (instructions for the chapter model) needs -A" in said
+    assert "-P (your own instructions for the model) needs -A" in said
     assert not (tmp_path / "out").exists()
 
 

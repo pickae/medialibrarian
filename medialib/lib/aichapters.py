@@ -40,11 +40,22 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from medialib import commands
-from medialib.lib import cuechapters, cuetimes, llmclient, modelmeter, runcontext, safety
+from medialib.lib import (
+    cuechapters,
+    cuetimes,
+    llmclient,
+    llmroster,
+    modelmeter,
+    runcontext,
+    runlog,
+    safety,
+)
+from medialib.lib import instructions as run_instructions
 
 __all__ = ["TRANSCRIPT_SUFFIXES", "Cue", "read_transcript", "cues_of", "find_transcript",
            "Passage", "passages", "generate", "PHASES", "Meter", "chapter_rows", "time_label",
-           "DEFAULT_MIN_MINUTES", "DEFAULT_TYPICAL_MINUTES", "span_label", "transcribe", "as_ready"]
+           "DEFAULT_MIN_MINUTES", "DEFAULT_TYPICAL_MINUTES", "span_label", "transcribe", "as_ready",
+           "model"]
 
 # The transcript formats read, in the order a folder holding several of them is
 # looked through: the two subtitle formats every recogniser can write,
@@ -259,13 +270,28 @@ _TITLE_RULES = (
     "titled as what it is.")
 
 
+def model(program: str, say: Callable[[str], None] = runlog.log):
+    """The model the roster gives ``program`` for chapters, following the run's
+    instructions where it has any, which is then said; None when none is set
+    up, which has been said."""
+    text = run_instructions.given()
+    task = llmroster.chapters_task(text)
+    llm = llmroster.require(program, task)
+    if llm is None:
+        return None
+    run_instructions.announce([task], say)
+    return llm.following(text)
+
+
 def _asked(instructions: str, what: str) -> str:
     """The user's own instructions as a paragraph of a prompt, ahead of the
     answer's form, or nothing when there are none. ``what`` says what this
     request is to do with them."""
     if not instructions.strip():
         return ""
-    return ("The person these chapters are for asks for this as well. %s Where "
+    return ("The person these chapters are for asks for this as well. It was "
+            "given for the whole run and may also concern other steps: follow "
+            "what concerns the chapters and ignore the rest. %s Where "
             "it differs from the guidance above, it goes first; the answer's "
             "JSON form and the ids stay as asked.\n<<<\n%s\n>>>\n\n"
             % (what, instructions.strip()))

@@ -133,7 +133,11 @@ class Task:
     the least context window it fits in - and, for a task that asks about
     many items in one request, how it batches them, and, where those can be
     looked up apart, the most subagents it could share them out among and
-    what they are called ("the episodes")."""
+    what they are called ("the episodes").
+
+    ``instructed`` is what the user's own instructions (-P) may steer in it, as
+    a phrase for the prompt and the docs; "" for a task that is never given
+    them."""
 
     name: str
     about: str
@@ -145,18 +149,22 @@ class Task:
     window: int = 0
     subagents: int = 0
     parts: str = ""
+    instructed: str = ""
 
     @property
     def least_window(self) -> int:
         return self.window or _TYPICAL_WINDOW
 
 
+_RECORDING_CHAPTERS = "the division of a recording into chapters, and their titles"
 CHAPTERS = Task("chapters", "chapter a recording from its transcript",
-                prefers=("reasoning",), effort="none")
+                prefers=("reasoning",), effort="none",
+                instructed=_RECORDING_CHAPTERS)
 CHAPTERS_INSTRUCTED = Task(
     "chapters-instructed", "chapter a recording following the user's own "
     "instructions, which may ask for something to be looked up",
-    prefers=("web", "reasoning"), lean="precise", effort="medium")
+    prefers=("web", "reasoning"), lean="precise", effort="medium",
+    instructed=_RECORDING_CHAPTERS)
 CHAPTERDB_CHOOSE = Task(
     "chapterdb-choose",
     "pick or translate a ChapterDB chapter set for the library's language",

@@ -63,11 +63,9 @@ class TestIngestSeriesOnlyPhases:
             self, monkeypatch, tmp_path):
         captured: dict = {}
 
-        def fake_extras(program, script_dir, roots, instructions, *, items,
-                        **kwargs):
+        def fake_extras(program, script_dir, roots, *, items, **kwargs):
             captured["program"] = program
             captured["roots"] = roots
-            captured["instructions"] = instructions
             captured["items"] = items
             return 0
 

@@ -12,7 +12,7 @@ from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_run as run_module
-from medialib.lib import aichapters, llmclient, llmroster, toolcapture
+from medialib.lib import aichapters, instructions, llmclient, llmroster, runcontext, toolcapture
 from tests import multicut
 
 
@@ -175,11 +175,11 @@ class TestTheInstructions:
         assert run_module.main(["-P", "A chapter per scene.",
                                 str(tmp_path / "in"),
                                 str(tmp_path / "out")]) == 1
-        assert "-P (instructions for the chapter model) needs -A" in \
+        assert "-P (your own instructions for the model) needs -A" in \
             capsys.readouterr().err
         assert not (tmp_path / "out").exists()
 
-    def test_the_instructions_reach_the_settings(self, tmp_path, monkeypatch):
+    def test_the_instructions_are_settled_for_the_run(self, tmp_path, monkeypatch):
         (tmp_path / "in").mkdir()
         (tmp_path / "in" / "film.mkv").touch()
         seen = []
@@ -189,7 +189,7 @@ class TestTheInstructions:
                                 str(tmp_path / "in"),
                                 str(tmp_path / "out")]) == 0
         assert seen[0].ai_chapters
-        assert seen[0].chapter_instructions == "A chapter per scene."
+        assert instructions.given() == "A chapter per scene."
         # -A picks the profile per file, as -p auto does.
         assert seen[0].auto_video_profile
 
@@ -215,15 +215,18 @@ class TestTheInstructions:
     def test_the_model_is_handed_them(self, monkeypatch):
         monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
         asked = []
+        said: list = []
 
         def require(program, task):
             asked.append(task)
             return llmclient.Llm(api="openai", url="http://localhost:1/v1",
                                  model="m")
         monkeypatch.setattr(llmroster, "require", require)
-        settings = rules.Settings(chapter_instructions="A chapter per scene.")
-        llm = run_module.chapter_model("convert-video", settings)
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE,
+                          "A chapter per scene.")
+        llm = chapterwork.model("convert-video", "-A", said.append)
         assert llm.instructions == "A chapter per scene."
+        assert said[0].startswith("Instructions (-P) are used for: ")
         assert llm.effort == llmclient.THOROUGH_EFFORT
         # The roster is asked for a model to follow them with.
         assert asked == [llmroster.CHAPTERS_INSTRUCTED]
@@ -233,8 +236,8 @@ class TestTheInstructions:
         plain = llmclient.Llm(api="openai", url="http://localhost:1/v1",
                                model="m")
         monkeypatch.setattr(llmroster, "require", lambda program, task: plain)
-        assert run_module.chapter_model("convert-video",
-                                        rules.Settings()) is plain
+        assert chapterwork.model("convert-video", "-A",
+                                 lambda line: None) is plain
 
 
 class TestChapterBeforeTranscribing:

@@ -160,10 +160,12 @@ A |  | Let language models help (docs/models.md): add chapters to
                     than transcribing again); and let the cover search and
                     the other steps that ask a model do so. Without -A none
                     is asked.
-P | <text> | With -A: more instructions for the model, added to every
-                    request, e.g. "a chapter per speaker, titled with their
-                    name and topic". The model then reasons at medium effort,
-                    and Claude may search the web.
+P | <text> | With -A: your own instructions for the chapters made from a
+                    transcript: where they start and how they are titled,
+                    e.g. "a chapter per speaker, titled with their name and
+                    topic". The model then reasons at medium effort and may
+                    search the web where it can. Not used for the cover
+                    search.
 O | <folder> | Only the files under <inputDir>/<folder>, converted to
                     where a run over all of <inputDir> would put them. May
                     be given more than once.
@@ -1795,7 +1797,6 @@ def main(argv: list, program: str = "convert-audio",
     jobs = int(result.values["jobs"] or runlog.cpu_count())
     group_depth = int(result.values["groupDepth"] or 0)
     ai_chapters = "A" in result.given
-    instructions = (result.values["instructions"] or "").strip()
     only = tuple(result.values["only"] or ())
 
     # Adaptive mode owns the channel and bitrate decision per file, so a global
@@ -1818,11 +1819,8 @@ def main(argv: list, program: str = "convert-audio",
         return 1
 
     # The instructions are for the model -A asks; without it there is none.
-    if "P" in result.given and not ai_chapters:
-        sys.stderr.write("%s\n\nerror: -P (instructions for the chapter model) "
-                         "needs -A.\n\n%s\n"
-                         % (declaration.credits,
-                            clioptions.page(declaration)))
+    if clioptions.refuse_instructions(declaration, result, ai_chapters,
+                                      "needs -A"):
         return 1
 
     # A codec with a whole-file ceiling cuts past it even where chunking would
@@ -1863,7 +1861,7 @@ def main(argv: list, program: str = "convert-audio",
                                    mono, adaptive, copy, bitrate,
                                    cutoff, jobs, codec, chunk_over_ceiling,
                                    surround, group_depth, ai_chapters, only,
-                                   instructions, keep_names=keep_names)
+                                   keep_names=keep_names)
     finally:
         # The ffmpeg pin can make the run directory before init_ram_base
         # does, and every refusal after it must hand it back.
@@ -1875,8 +1873,7 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
                         copy: bool, bitrate: int, cutoff: int,
                         jobs: int, codec: str, chunk_over_ceiling: bool,
                         surround: bool, group_depth: int, ai_chapters: bool,
-                        only=(), instructions: str = "",
-                        keep_names: bool = False) -> int:
+                        only=(), keep_names: bool = False) -> int:
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     # -A transcribes what has no transcript through transcribe-audio, after
@@ -1896,12 +1893,9 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
         _report_encoder(codec, bitrate, mono, adaptive)
     # Asked before anything is encoded: a model that cannot be reached is
     # better found out now than after the last encode.
-    llm = (llmroster.require(program, llmroster.chapters_task(instructions))
-           if ai_chapters else None)
+    llm = aichapters.model(program) if ai_chapters else None
     if ai_chapters and llm is None:
         return 1
-    if llm is not None:
-        llm = llm.following(instructions)
     runlog.warn_uncounted_progress()
     mkvtoolnix_unsaid = _settle_mkvtoolnix()
 

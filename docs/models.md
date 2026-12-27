@@ -272,53 +272,53 @@ Run with `-v` to see which model each task took, and what it was taken for.
 
 ## Tasks
 
-| Task | Needs | Prefers | Leans |
-| --- | --- | --- | --- |
-| `chapters` | - | reasoning | balanced |
-| `chapters-instructed` (chapters with your `-P` instructions) | - | web, reasoning | precise |
-| `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced |
-| `cover-search` | web | reasoning | balanced |
-| `cover-look` (picking among web results or unnamed folder images) | vision | - | light |
-| `contents-search` | web | reasoning | balanced |
-| `subtitle-ocr` | vision | local, cheap | light |
-| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light |
-| `pdf-structure` (its headings and figures) | vision | local, cheap | light |
-| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise |
-| `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise |
-| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light |
-| `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light |
-| `music-search` | web | reasoning | balanced |
-| `podcast-ads` | - | reasoning | balanced |
-| `fragment-classify` | - | reasoning, web | balanced |
-| `gaps-check` | web | reasoning | balanced |
-| `letterboxd-match` | - | reasoning, web | balanced |
-| `book-language` | - | - | light |
-| `book-image-check` | vision | - | light |
-| `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced |
-| `comic-page-check` | vision | - | light |
-| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light |
-| `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light |
-| `comic-pdf-judge` | vision | - | light |
-| `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light |
-| `comic-contents` (what a long comic collects, researched to settle its chapters and titles) | web | reasoning | balanced |
-| `book-tags` | web | reasoning | balanced |
-| `audio-content` | - | - | light |
-| `film-year` | web | reasoning | balanced |
-| `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light |
-| `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced |
-| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced |
-| `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced |
-| `film-identify` | - | web, reasoning | precise |
-| `ambiguous-editions` | web | reasoning | balanced |
-| `commentary-names` | - | reasoning, web | balanced |
-| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced |
-| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced |
-| `bonus-category` | - | - | light |
-| `track-role` | - | - | light |
-| `commentary-judge` | - | reasoning | balanced |
-| `subtitle-ads` | - | - | light |
-| `curated-lists` | - | reasoning, local | balanced |
-| `episode-seam` (`ingest-series -A`, splitting a multi-episode file) | - | reasoning | balanced |
+| Task | Needs | Prefers | Leans | `-P` steers |
+| --- | --- | --- | --- | --- |
+| `chapters` | - | reasoning | balanced | the division of a recording into chapters, and their titles |
+| `chapters-instructed` (chapters with your `-P` instructions) | - | web, reasoning | precise | the division of a recording into chapters, and their titles |
+| `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced | - |
+| `cover-search` | web | reasoning | balanced | - |
+| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | - |
+| `contents-search` | web | reasoning | balanced | - |
+| `subtitle-ocr` | vision | local, cheap | light | - |
+| `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
+| `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
+| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | - |
+| `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
+| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | - |
+| `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light | - |
+| `music-search` | web | reasoning | balanced | - |
+| `podcast-ads` | - | reasoning | balanced | - |
+| `fragment-classify` | - | reasoning, web | balanced | - |
+| `gaps-check` | web | reasoning | balanced | - |
+| `letterboxd-match` | - | reasoning, web | balanced | - |
+| `book-language` | - | - | light | - |
+| `book-image-check` | vision | - | light | - |
+| `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced | - |
+| `comic-page-check` | vision | - | light | - |
+| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light | - |
+| `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light | - |
+| `comic-pdf-judge` | vision | - | light | - |
+| `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | - |
+| `comic-contents` (what a long comic collects, researched to settle its chapters and titles) | web | reasoning | balanced | - |
+| `book-tags` | web | reasoning | balanced | - |
+| `audio-content` | - | - | light | - |
+| `film-year` | web | reasoning | balanced | - |
+| `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light | - |
+| `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced | - |
+| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced | - |
+| `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced | - |
+| `film-identify` | - | web, reasoning | precise | - |
+| `ambiguous-editions` | web | reasoning | balanced | - |
+| `commentary-names` | - | reasoning, web | balanced | - |
+| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | - |
+| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | - |
+| `bonus-category` | - | - | light | - |
+| `track-role` | - | - | light | - |
+| `commentary-judge` | - | reasoning | balanced | - |
+| `subtitle-ads` | - | - | light | - |
+| `curated-lists` | - | reasoning, local | balanced | - |
+| `episode-seam` (`ingest-series -A`, splitting a multi-episode file) | - | reasoning | balanced | - |
 
 `error-triage` prefers a local model because error logs carry library paths,
 and is strictly advisory: it never retries commands, deletes files or changes
@@ -383,6 +383,24 @@ models = ["claude", "qwen-local"]     # this ladder, in this order
 ```
 
 `llmLean` sets the lean of every task the file does not.
+
+## Your own instructions (`-P`)
+
+The commands that take `-P "<text>"` hand one text, in your own words, to the
+whole run: "a chapter per speaker, titled with their name and topic".
+
+- It reaches only the tasks with an entry under `-P` steers in the table of
+  [tasks](#tasks), which are asked to follow what concerns them and ignore
+  the rest. The run says at its start what the text is used for.
+- Where it differs from a task's built-in guidance, yours goes first. The form of
+  the answer stays as it is.
+- The commands a run starts are handed it too. It switches nothing on: `-A` and
+  each command's own options decide which models are asked, and `-P` without
+  them is refused.
+- Chapters made with instructions are a task of their own,
+  `chapters-instructed`, which prefers a model that can search the web.
+
+It is sent to whichever model the task is given to, a hosted one included.
 
 ## Batching
 

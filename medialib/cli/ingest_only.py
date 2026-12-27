@@ -89,11 +89,9 @@ def only_phases(declaration, result, program: str, script_dir: str,
                 declaration, "-O %s asks a language model, and one is asked "
                 "only under -A." % phase)
             return 1
-    if "P" in result.given and "extras-chapters" not in phases:
-        clioptions.refuse_usage(
-            declaration,
-            "-P is for the chapter model of the extras-chapters phase, and "
-            "extras-chapters is\nnot among the phases named in -O.")
+    if clioptions.refuse_instructions(
+            declaration, result, "extras-chapters" in phases,
+            "needs extras-chapters among the phases\nnamed in -O"):
         return 1
     if result.values.get("idList") and "tagging" not in phases:
         clioptions.refuse_usage(
@@ -334,7 +332,7 @@ def ocr_only(program: str, script_dir: str, roots: list,
 
 
 def extras_chapters_only(program: str, script_dir: str, roots: list,
-                         instructions: str, *, items,
+                         *, items,
                          ram_prefix: str = "ingestMovies",
                          log=runlog.log) -> int:
     """The extras' chapters phase on its own: every extra under each root that
@@ -342,7 +340,7 @@ def extras_chapters_only(program: str, script_dir: str, roots: list,
     if tooldeps.require_tools(program, tooldeps.command_tools("transcribe-audio")
                               + ["ffprobe", "mkvmerge", "mkvpropedit"]):
         return 1
-    llm = chapterwork.model(program, instructions, "-O extras-chapters", log)
+    llm = chapterwork.model(program, "-O extras-chapters", log)
     if llm is None:
         return 1
     ramscratch.init_ram_base()

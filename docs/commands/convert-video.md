@@ -54,7 +54,7 @@ measured.
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
 | `-k` | keeps every track except the video as the source has it (below) | — |
 | `-A` | lets language models help: picks the profile per file (`-p auto`) unless `-p` names one, adds chapters to a video that has none, and lets the track-role check ask a model | [Chapters](#chapters--a) |
-| `-P "<text>"` | with `-A`: your own instructions for the chapter model | [Chapters](#chapters--a) |
+| `-P "<text>"` | with `-A`: your own instructions for the chapters | [Chapters](#chapters--a) |
 
 **`-k` keeps everything but the picture.** The audio is not re-encoded, and the
 finished video is combined with the source's audio, subtitles, attachments,
@@ -89,8 +89,10 @@ The chapters and the transcript are written by the same mux as everything else,
 so the output is written once. The work runs beside the video encode, one file
 at a time.
 
-`-P "<text>"` adds your own instructions for the model, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it needs `-A`.
+`-P "<text>"` gives your own instructions for these chapters, as
+[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
+needs `-A`. Picking the profile and telling a track's role are not given them
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 ## Hardware and parallelism
 

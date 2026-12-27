@@ -227,10 +227,10 @@ def _main_one(declaration, result, program: str, script_dir: str,
             "-k says take nothing away, and -r converts the remuxes by "
             "encoding\nthem: they contradict each other. Drop one.")
         return 1
-    if ("P" in result.given and not result.values.get("extrasChapters")
-            and phase != "extras-chapters"):
-        clioptions.refuse_usage(declaration, "-P (instructions for the chapter "
-                                "model) needs -A, or -O extras-chapters.")
+    # What they need under -O was settled with the phases.
+    if clioptions.refuse_instructions(
+            declaration, result,
+            bool(phase or result.values.get("extrasChapters")), "needs -A"):
         return 1
 
     script_dir = script_dir or commands.script_dir()
@@ -318,7 +318,6 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
     if phase == "extras-chapters":
         return ingest_only.extras_chapters_only(
             program, script_dir, roots,
-            (result.values.get("chapterInstructions") or "").strip(),
             items=rules.extras_files, ram_prefix="ingestSeries", log=log)
     if phase == "split":
         return _split_only(program, script_dir, roots, names)
@@ -1379,9 +1378,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         return 1
     extras_llm = None
     if result.values.get("extrasChapters"):
-        extras_llm = chapterwork.model(
-            program, (result.values.get("chapterInstructions") or "").strip(),
-            "-A", log)
+        extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
     subtitle_work = startup.settle_subtitle_work()

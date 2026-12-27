@@ -33,7 +33,6 @@ from medialib.lib import (
     chapters,
     editionchapters,
     languages,
-    llmroster,
     mediaprobe,
     safety,
     subtitletracks,
@@ -91,17 +90,12 @@ class Deferred:
 LATER = Deferred()
 
 
-def model(program: str, instructions: str, flag: str,
-          log: Callable[[str], None]):
-    """The chapter model the roster gives, given the user's own
-    ``instructions`` for every request, or None when none is set up (which has
-    been said). ``flag`` names the option that asked for it, for the line that
-    says what is used."""
-    llm = llmroster.require(program, llmroster.chapters_task(instructions))
-    if llm is None:
-        return None
-    llm = llm.following(instructions)
-    log("Chapters (%s): %s" % (flag, llm.describe()))
+def model(program: str, flag: str, log: Callable[[str], None]):
+    """The chapter model (:func:`aichapters.model`), said in a line that names
+    ``flag``, the option that asked for it."""
+    llm = aichapters.model(program, log)
+    if llm is not None:
+        log("Chapters (%s): %s" % (flag, llm.describe()))
     return llm
 
 
