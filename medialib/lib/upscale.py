@@ -388,12 +388,16 @@ def pipeline_argv(stack: Stack, script: str, values: dict,
     One command rather than two processes, so the pause keys, which stop a job
     and everything under it, stop the upscaler and the encoder together. Under
     pipefail, so a vspipe that dies fails the command even though the ffmpeg
-    reading from it ends cleanly on what it was given.
+    reading from it ends cleanly on what it was given. The shell outlives an
+    interrupt sent to all three, until the two it waits for have ended: it is
+    the registered job, and without it nothing leads to the encoder any more.
+    A caught signal, not an ignored one, which the two would inherit.
     """
     args = []
     for key, value in sorted(values.items()):
         args += ["-a", "%s=%s" % (key, value)]
     args += ["-a", "plugin=%s" % stack.plugin, "-a", "streams=%d" % STREAMS]
     upscale = [stack.vspipe, "-c", "y4m"] + args + [script, "-"]
-    line = "set -o pipefail; %s | %s" % (shlex.join(upscale), shlex.join(encode))
+    line = "set -o pipefail; trap : INT TERM HUP; %s | %s" % (
+        shlex.join(upscale), shlex.join(encode))
     return ["bash", "-c", line]

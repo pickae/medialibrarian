@@ -770,9 +770,10 @@ def interrupt_signals() -> tuple[int, ...]:
 
 
 @contextlib.contextmanager
-def interrupts_held() -> Iterator[None]:
+def interrupts_held(drop: bool = False) -> Iterator[None]:
     """Hold an interrupt off for the length of the block, and deliver it as the
-    block ends.
+    block ends - or, with <drop>, not at all, for a run that is already stopping
+    and must not be cut short in the middle of it.
 
     For starting a child whose stopping is the caller's job. An interrupt that
     lands while subprocess.Popen is still waiting for its child to exec raises
@@ -802,7 +803,7 @@ def interrupts_held() -> Iterator[None]:
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
-        if held:
+        if held and not drop:
             signal.raise_signal(held[0])
 
 

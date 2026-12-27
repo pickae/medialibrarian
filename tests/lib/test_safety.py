@@ -14,6 +14,7 @@ import io
 import os
 import pathlib
 import shutil
+import signal
 import sys
 import tempfile
 
@@ -1099,3 +1100,16 @@ def test_a_refusal_is_said_and_kept_in_the_error_log(monkeypatch, capsys):
     assert capsys.readouterr().err \
         == "\nError: the shelf is full.\nNothing was changed.\n"
     assert kept == [("disk-full", "the shelf is full.")]
+
+
+@pytest.mark.parametrize("drop", [False, True])
+def test_an_interrupt_held_off_is_delivered_after_the_block_or_dropped(drop):
+    caught = []
+    before = signal.signal(signal.SIGTERM, lambda *_: caught.append("late"))
+    try:
+        with safety.interrupts_held(drop=drop):
+            signal.raise_signal(signal.SIGTERM)
+            assert caught == []
+        assert caught == ([] if drop else ["late"])
+    finally:
+        signal.signal(signal.SIGTERM, before)

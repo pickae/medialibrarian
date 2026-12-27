@@ -1408,6 +1408,11 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
             safety.print_run_footer()
             return safety.INTERRUPTED_EXIT_STATUS
     finally:
+        # The encoders first: the waits below can be long ones, and everything
+        # an interrupted encoder still does is thrown away. A second Ctrl+C
+        # meanwhile would leave them running with nobody to end them.
+        with safety.interrupts_held(drop=True):
+            pausecontrol.kill_pausable_jobs()
         # Closed, and so waited for, before the scratch cleanup: nothing the
         # look-ahead registers may land after it. Its probes were interrupted
         # with the rest, and it checks for an interrupt between files; what it
@@ -1419,7 +1424,6 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
         sys.stderr = output._stream
         console.hide_active()
         pausecontrol.stop_pause_keys()
-        pausecontrol.kill_pausable_jobs()
         ramscratch.run_exit_cleanup()
 
     settings.redo.finish()

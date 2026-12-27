@@ -47,6 +47,8 @@ for a in "$@"; do
 done
 out="${!#}"
 if [[ -n "$progress" ]]; then
+    # An encoder that is asked to end and goes on working.
+    [[ -n "$ENCODE_DEAF" ]] && trap '' INT TERM
     frame=0
     # Reports its position the way ffmpeg does, and keeps at it until the test
     # releases it. The count is a backstop for a case that never does - it has
@@ -117,7 +119,7 @@ class _Run:
         pausecontrol.init(str(tmp_path / "pause"))
         self.started = []
 
-    def start(self, name, own_group=False):
+    def start(self, name, own_group=False, cores=32):
         """A conversion of one file, cut into chunks by a pool of workers.
 
         -j 32 so the 1080p fixture is cut into several chunks whatever the core
@@ -134,7 +136,7 @@ class _Run:
         # back off disk rather than held open here.
         fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
         try:
-            proc = blackbox.start("convert-video", "-p", "av1Fast", "-j", "32",
+            proc = blackbox.start("convert-video", "-p", "av1Fast", "-j", str(cores),
                                   source, out, cwd=self.root,
                                   env=dict(os.environ), stdout=fd,
                                   new_session=own_group)
@@ -373,4 +375,32 @@ class TestStoppingARunWhileItIsPaused:
         assert _wait_for(lambda: not any(_alive(p) for p in encoders),
                          limit=10), \
             "the workers are left stopped, orphaned and holding their memory"
+        assert "likely cause" not in run.text(proc), \
+            "an encoder the run ended itself is reported as a failure"
         assert run.scratch_left() == [], "the run leaves scratch behind"
+
+
+class TestStoppingEncodersThatGoOnWorking:
+    """An encoder asked to end flushes everything it holds first, on every
+    core. The run makes sure it has ended before it ends itself."""
+
+    @pytest.mark.parametrize("paused", [False, True])
+    @pytest.mark.parametrize("cores, encoders", [(1, 1), (32, 2)])
+    def test_none_outlives_the_run(self, run, monkeypatch, cores, encoders, paused):
+        monkeypatch.setenv("ENCODE_DEAF", "1")
+        proc = run.start("in", own_group=True, cores=cores)
+        # Writing progress, so past the point where it stops listening.
+        assert _wait_for(lambda: len(run.encoder_pids()) >= encoders
+                         and run.progress_bytes() > 0)
+        pids = run.encoder_pids()
+        if paused:
+            pausecontrol.pause_jobs(_now())
+            assert _wait_for(lambda: all(_proc_state(p) == "T" for p in pids),
+                             limit=10)
+
+        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        assert proc.wait(timeout=60) == 130
+        assert _wait_for(lambda: not any(_alive(p) for p in pids), limit=2), \
+            "an encoder goes on after the run has ended"
+        assert run.scratch_left() == []
+        assert not list(proc._out.rglob("*.mkv"))  # noqa: SLF001
