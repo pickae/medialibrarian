@@ -32,6 +32,7 @@ The transcript is whatever a speech recogniser wrote, in any of the formats
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 import os
 import re
@@ -40,7 +41,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 from medialib import commands
 from medialib.lib import (
@@ -76,6 +77,9 @@ PASSAGE_SECONDS = 20
 # The shortest chapter, and the length the model is steered towards, in
 # minutes, unless the caller says otherwise.
 DEFAULT_MIN_MINUTES = 2
+# In a recording of several episodes, how short the opening of one may be, in
+# minutes, where the caller did not say.
+OPENING_MINUTES = 0.25
 DEFAULT_TYPICAL_MINUTES = 8
 
 # How many passages either side of a chapter start the refine pass reads,
@@ -434,18 +438,40 @@ def _summarise(lines: Sequence[_Line], llm, duration: int, count: int,
     return [line for part in parts for line in part]
 
 
+_KINDS = ("opening", "segment", "closing")
+# How much of an episode is read for its opening.
+_OPENING_PASSAGES = 8
+
+
 @dataclass
 class _Mark:
+    """A chapter of the outline: the passage it starts at, and what it is to the
+    episode or part it is in, one of :data:`_KINDS`."""
+
     passage: int
     title: str
+    kind: str = "segment"
+
+
+class _Chosen(NamedTuple):
+    """A chapter start after the second look: its cue, its title and the one the
+    outline gave it."""
+
+    cue: int
+    title: str
+    first: str
+    opens: bool = False
 
 
 def _outline(lines: Sequence[_Line], summarised: bool, total: int, llm,
-             duration: int, typical_minutes: int, min_minutes: float,
+             duration: int, typical_minutes: int, min_minutes: float | None,
              log, instructions: str = "",
              tally: llmclient.Tally | None = None) -> tuple[str, list[_Mark]] | None:
     """The first pass: the whole recording divided at once. None when the
     model gave no usable outline."""
+    shortest = "No chapter shorter than %s" % span_label(_shortest(min_minutes))
+    if min_minutes is None:
+        shortest += ", except the opening of an episode or part (see below)"
     what = ("a section of the recording, already summarised: its id, the time "
             "it starts, and what is said in it"
             if summarised else
@@ -461,22 +487,32 @@ def _outline(lines: Sequence[_Line], summarised: bool, total: int, llm,
         "- Let the content decide how many. As a rough guide a chapter runs "
         "about %d minutes, but where the recording has more real segments than "
         "that, each still gets its own chapter, and where it stays on one subject "
-        "longer, so does the chapter. No chapter shorter than %s.\n"
+        "longer, so does the chapter. %s.\n"
         "- A recording can be nested - several episodes or programmes in a row, "
         "each with its own segments, or parts made of chapters. Then give one flat "
-        "list: a chapter where each episode or part begins, and within it a "
-        "chapter for each of its main segments. Number the episodes or parts in "
-        "the order they come and start the title of the chapter that opens one "
-        "with its number (e.g. \"Ep. 2: <first segment>\"). Never let one "
-        "chapter run across the start of an episode or part, and never merge two "
-        "of its segments into one chapter. If an episode or part comes twice, "
-        "chapter the repeat like any other.\n"
+        "list, with every episode or part divided the same way, the first and the "
+        "last included: a chapter for its opening, and one for each of its main "
+        "segments, the first of them too.\n"
+        "  - The opening is the greeting, the introductions and the like, up to "
+        "where the first segment is announced. It is a chapter of its own even "
+        "where it is short.\n"
+        "  - The first segment is never part of the opening: it starts where it is "
+        "announced, and has a chapter of its own like the others.\n"
+        "  - Results, credits and goodbyes at its end are its closing.\n"
+        "  - Never let a chapter run across the start of an episode or part, and never "
+        "merge two of its segments into one. One that comes twice is divided "
+        "again like any other.\n"
+        "- Where every segment is one speaker's on a subject, each title names both "
+        "the speaker and the subject. Use the name that is said, and the first name "
+        "alone where no more of it is: never add one from what you know.\n"
         "- The first chapter starts at %s.\n"
         "- %s\n\n%s"
         'Answer with JSON only: {"summary": "<two or three sentences on what the '
         'whole recording is about>", "chapters": [{"start": "<line id>", '
-        '"title": "<title>"}, ...]}\n\nTranscript:\n%s\n'
-        % (time_label(duration), what, typical_minutes, span_label(min_minutes),
+        '"title": "<title>", "kind": "<opening, segment or closing>"}, ...]}. In a recording '
+        'that is not nested every chapter is a "segment".'
+        '\n\nTranscript:\n%s\n'
+        % (time_label(duration), what, typical_minutes, shortest,
            "P%d" % (lines[0].passage + 1), _TITLE_RULES,
            _asked(instructions, _FOR_CHAPTERS), _render(lines)))
     answer = _ask_json(llm, prompt, "chapters", log, tally)
@@ -489,7 +525,8 @@ def _outline(lines: Sequence[_Line], summarised: bool, total: int, llm,
         index = _passage_id(chapter.get("start"), total)
         title = clean_title(chapter.get("title"))
         if index is not None and title and index not in marks:
-            marks[index] = _Mark(index, title)
+            kind = str(chapter.get("kind")).strip().lower()
+            marks[index] = _Mark(index, title, kind if kind in _KINDS else "segment")
     known = [line.passage for line in lines]
     kept = sorted((mark for mark in marks.values() if known[0] <= mark.passage),
                   key=lambda mark: mark.passage)
@@ -497,6 +534,143 @@ def _outline(lines: Sequence[_Line], summarised: bool, total: int, llm,
         return None
     kept[0].passage = known[0]
     return str(answer.get("summary") or "").strip(), kept
+
+
+def _whole(value) -> int | None:
+    """The whole number an answer gave, None for anything else."""
+    match = re.fullmatch(r"\s*(\d{1,4})\s*", str(value))
+    return int(match.group(1)) if match else None
+
+
+class _Said:
+    """The words of a recording, to tell a name that is said in it from one the
+    model adds of its own knowledge."""
+
+    def __init__(self, found: Sequence[Passage]) -> None:
+        self.words = {word for passage in found for word in
+                      re.findall(r"[^\W\d_]+", passage.text.casefold())}
+
+    def _heard(self, word: str) -> bool:
+        # A recogniser's spelling of a name is no more than a guess.
+        word = word.casefold()
+        return word in self.words or bool(
+            difflib.get_close_matches(word, self.words, 1, 0.8))
+
+    @staticmethod
+    def _speaker(title: str) -> re.Match | None:
+        """The two capitalised words a title opens with, before a colon or
+        another word that is not capitalised."""
+        match = re.match(r"([^\W\d_]+) ([^\W\d_]+)(?=:| [^\W\d_A-Z]| - )", title)
+        return match if match and all(
+            word[0].isupper() for word in match.groups()) else None
+
+    def adds_to(self, title: str) -> bool:
+        """Whether ``title`` opens with a name nobody says."""
+        match = self._speaker(title)
+        return match is not None and not all(map(self._heard, match.groups()))
+
+    def only(self, title: str) -> str:
+        """``title`` with the first name alone where nobody says the surname."""
+        match = self._speaker(title)
+        if match is None or not self._heard(match[1]) or self._heard(match[2]):
+            return title
+        return match[1] + title[match.end():]
+
+
+def _episode_starts(marks: Sequence[_Mark]) -> list[int]:
+    """Which of the outline's marks begin one of several episodes or parts, by
+    index: every opening, and in a recording with several closings what follows
+    one. None in a recording that is one."""
+    closed = sum(mark.kind == "closing" for mark in marks) > 1
+    starts = [index for index, mark in enumerate(marks) if mark.kind == "opening"
+              or closed and mark.kind == "segment"
+              and (not index or marks[index - 1].kind == "closing")]
+    return starts if 1 < len(starts) < len(marks) else []
+
+
+def _with_openings(marks: Sequence[_Mark], found: Sequence[Passage], llm, log,
+                   tally: llmclient.Tally | None = None) -> list[_Mark]:
+    """The outline with the opening of every episode a chapter of its own, and
+    all of them titled alike, "Episode 2" or "Episode 2: Its name".
+
+    Asked for apart, from the start of each episode alone: a title written among
+    those of the segments says who takes part, or that it is an introduction,
+    and an outline may have the first segment in the opening. They are counted
+    unless the numbers they are announced with run on. Without an answer the
+    outline stays as it is."""
+    starts = _episode_starts(marks)
+    if not starts:
+        return list(marks)
+
+    def beginning(index: int) -> str:
+        first = marks[index].passage
+        return " ".join("[P%d] %s" % (at + 1, found[at].text) for at in range(
+            first, min(first + _OPENING_PASSAGES, len(found))))
+
+    prompt = (
+        "A recording holds %d episodes or parts, one after the other. Below is how "
+        "each of them begins, in passages that each have an id: first a greeting, "
+        "introductions or rules, as a rule, and then the turn to its first segment.\n\n"
+        'Answer with JSON only: {"word": "<what one of them is called, in the '
+        'language spoken: Episode, Part, Lecture, ...>", "openings": [{"id": '
+        '"<id of the passage it begins with>", "number": <the number it is '
+        'announced with, or null>, "name": "<the name of its own it is announced '
+        'with, or null>", "turns_to_first_segment": "<id of the passage in which '
+        'the first speaker or subject is announced, after all that>"}, ...]}. A '
+        "name is one that is said there and that only this one has, as a holiday "
+        "special or a book's part may: not the name of the show, nor who takes "
+        "part.\n\n%s\n"
+        % (len(starts), "\n\n".join(beginning(index) for index in starts)))
+    answer = _ask_json(llm, prompt, "openings", log, tally) or {}
+    word = clean_title(answer.get("word"))
+    if not word:
+        return list(marks)
+    said: dict[int, dict] = {}
+    for entry in answer.get("openings") or []:
+        passage = _passage_id(entry.get("id"), len(found)) \
+            if isinstance(entry, dict) else None
+        if passage is not None:
+            said.setdefault(passage, entry)
+    told = [said.get(marks[index].passage, {}) for index in starts]
+    given = [number for entry in told
+             if (number := _whole(entry.get("number"))) is not None]
+    runs_on = len(given) == len(starts) and given == sorted(set(given))
+    settled = list(marks)
+    # From the last, so that what is put in moves no index still to come.
+    for place, index in reversed(list(enumerate(starts))):
+        mark, entry = marks[index], told[place]
+        title = "%s %d" % (word, given[place] if runs_on else place + 1)
+        name = clean_title(entry.get("name"))
+        heard = set(re.findall(r"\w+", beginning(index).casefold()))
+        if not set(re.findall(r"\w+", name.casefold())) <= heard:
+            name = ""
+        if name and not chapterreview.same(name, word):
+            title = clean_title("%s: %s" % (title, name))
+        opened = [_Mark(mark.passage, title, "opening")]
+        until = mark.passage + _OPENING_PASSAGES
+        if index + 1 == len(marks) or marks[index + 1].passage >= until:
+            # Too long for an opening: the first segment is in it.
+            first = _passage_id(entry.get("turns_to_first_segment"), len(found))
+            if first is not None and mark.passage < first < until:
+                opened.append(_Mark(first, mark.title))
+            elif not name:
+                opened[0].title = clean_title("%s: %s" % (title, mark.title))
+        settled[index:index + 1] = opened
+    return settled
+
+
+def _settled_kinds(marks: list[_Mark], found: Sequence[Passage], end: int,
+                   least: int) -> list[_Mark]:
+    """The outline of a recording of several episodes without the closings
+    shorter than ``least``, which are left to the segment before them. In any
+    other recording every chapter is a segment."""
+    openings = sum(mark.kind == "opening" for mark in marks)
+    if openings < 2 or not any(mark.kind == "segment" for mark in marks):
+        return [_Mark(mark.passage, mark.title) for mark in marks]
+    ends = [found[mark.passage].start for mark in marks[1:]] + [end]
+    return [mark for position, (mark, until) in enumerate(zip(marks, ends, strict=True))
+            if not position or mark.kind != "closing"
+            or until - found[mark.passage].start >= least]
 
 
 def _gap_label(ms: int) -> str:
@@ -529,16 +703,18 @@ def _neighbour(cues: Sequence[Cue], title: str, first: int, here_start: int,
 def _refine(cues: Sequence[Cue], found: Sequence[Passage], marks: list[_Mark],
             summary: str, llm, duration: int, log,
             instructions: str = "",
-            tally: llmclient.Tally | None = None) -> list[tuple[int, str, str]]:
+            tally: llmclient.Tally | None = None,
+            said: _Said | None = None) -> list[_Chosen]:
     """The second pass: every chapter start after the first looked at again in
-    the transcript around it. Comes back as (cue index, title, the outline's
-    title), the first chapter on the first cue; a start the model answers
-    nothing usable for stays where the outline put it."""
+    the transcript around it, the first chapter on the first cue; a start the
+    model answers nothing usable for stays where the outline put it."""
     listing = [(found[mark.passage].start, mark.title) for mark in marks]
 
     def one(position: int):
         mark = marks[position]
         here = found[mark.passage]
+        opens = mark.kind == "opening"
+        stays = _Chosen(here.first, mark.title, mark.title, opens)
         low = found[max(mark.passage - REFINE_PASSAGES, 0)].first
         high = found[min(mark.passage + REFINE_PASSAGES, len(found) - 1)].last
         window = "\n".join("[L%d %s] %s" % (index + 1, time_label(cues[index].start),
@@ -552,6 +728,9 @@ def _refine(cues: Sequence[Cue], found: Sequence[Passage], marks: list[_Mark],
         before_first = found[before.passage].first
         neighbours = _neighbour(cues, before.title, before_first, here.start,
                                 low, high, "before")
+        if before.kind == "opening":
+            neighbours += (" That one is only the opening of an episode or part, up "
+                           "to where this one is announced.")
         after_first = None
         if after is None:
             neighbours += " There is no chapter after it."
@@ -584,24 +763,34 @@ def _refine(cues: Sequence[Cue], found: Sequence[Passage], marks: list[_Mark],
                _asked(instructions, _FOR_REFINE), window))
         answer = _ask_json(llm, prompt, "start", log, tally)
         if answer is None:
-            return here.first, mark.title, mark.title
+            return stays
         title = clean_title(answer.get("title")) or mark.title
+        if said is not None and (opens or said.adds_to(title)):
+            title = mark.title
         start = answer.get("start")
+        if chapterreview.same(title, before.title) or (
+                before.kind == "opening"
+                and title.casefold().startswith(before.title.split(":")[0].casefold())):
+            # It found the chapter before it again.
+            return stays
         if start is None or str(start).strip().lower() in ("", "null", "none"):
             return None
         match = re.fullmatch(r"\s*L?(\d+)\s*", str(start), re.IGNORECASE)
         index = int(match.group(1)) - 1 if match else -1
         floor = max(low, before_first + 1)
         ceiling = high if after_first is None else min(high, after_first - 1)
-        if not floor <= index <= ceiling:
+        if not floor <= index <= ceiling or (
+                before.kind == "opening" and cues[index].start
+                < found[before.passage].start + OPENING_MINUTES * _MS_PER_MINUTE):
             index = here.first
-        return index, title, mark.title
+        return _Chosen(index, title, mark.title, opens)
 
     refined = llmclient.at_once(range(1, len(marks)), one, llm.lanes())
     dropped = refined.count(None)
     if dropped:
         log("    %d chapter start(s) dropped on a second look" % dropped)
-    return ([(0, marks[0].title, marks[0].title)]
+    first = marks[0]
+    return ([_Chosen(0, first.title, first.title, first.kind == "opening")]
             + [mark for mark in refined if mark is not None])
 
 
@@ -623,15 +812,19 @@ def _place(cues: Sequence[Cue], index: int) -> int:
     return max(cues[index].start - min(LEAD_MS, max(gap, 0) // 2), 0)
 
 
-def _starts(cues: Sequence[Cue], chosen: Sequence[tuple[int, str, str]],
-            ) -> list[chapterreview.Start]:
+def _starts(cues: Sequence[Cue], chosen: Sequence[_Chosen],
+            shortest_opening: int | None = None) -> list[chapterreview.Start]:
     """The marks in time order, at their places, the first at 0. One the second
-    look retitled keeps the outline's title as a note."""
+    look retitled keeps the outline's title as a note. Those that open an
+    episode or part may be as short as ``shortest_opening``."""
     starts: list[chapterreview.Start] = []
-    for index, title, first in sorted(chosen, key=lambda mark: mark[0]):
+    for mark in sorted(chosen, key=lambda mark: mark.cue):
+        notes = ["opens an episode or part"] if mark.opens else []
+        if mark.first != mark.title:
+            notes.append('first draft: "%s"' % mark.first)
         starts.append(chapterreview.Start(
-            _place(cues, index) if starts else 0, title,
-            'first draft: "%s"' % first if first != title else ""))
+            _place(cues, mark.cue) if starts else 0, mark.title,
+            "; ".join(notes), shortest_opening if mark.opens else None))
     return starts
 
 
@@ -710,15 +903,19 @@ class Meter:
                 + [modelmeter.rate_line("all", self.span, total)])
 
 
-def too_short(duration: int, min_minutes: float = DEFAULT_MIN_MINUTES) -> bool:
+def _shortest(min_minutes: float | None) -> float:
+    return DEFAULT_MIN_MINUTES if min_minutes is None else min_minutes
+
+
+def too_short(duration: int, min_minutes: float | None = None) -> bool:
     """Whether a recording of ``duration`` ms is too short for two chapters -
     asked before it is transcribed, since :func:`generate` would answer
     nothing for it whatever its transcript said. An unknown length (0) is
     not too short."""
-    return 0 < duration < 2 * min_minutes * _MS_PER_MINUTE
+    return 0 < duration < 2 * _shortest(min_minutes) * _MS_PER_MINUTE
 
 
-def generate(cues: Sequence[Cue], llm, *, min_minutes: float = DEFAULT_MIN_MINUTES,
+def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
              typical_minutes: int = DEFAULT_TYPICAL_MINUTES,
              log: Callable[[str], None] = lambda line: None,
              meter: Meter | None = None,
@@ -734,6 +931,10 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float = DEFAULT_MIN_MINUT
     own word on how to divide and what the titles name - go into every
     request.
 
+    No chapter is shorter than ``min_minutes``. Without it that is
+    :data:`DEFAULT_MIN_MINUTES`, and :data:`OPENING_MINUTES` for what opens one
+    of several episodes.
+
     Empty when there is nothing to divide - a recording too short for two
     chapters, or one the model gave no usable outline for.
     """
@@ -741,8 +942,7 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float = DEFAULT_MIN_MINUT
     if not cues:
         return []
     duration = max(cue.end for cue in cues)
-    min_ms = int(min_minutes * _MS_PER_MINUTE)
-    if duration < 2 * min_ms:
+    if too_short(duration, min_minutes):
         return []
     found = passages(cues)
     count = max(2, round(duration / (typical_minutes * _MS_PER_MINUTE)))
@@ -764,11 +964,12 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float = DEFAULT_MIN_MINUT
 
 
 def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
-              count: int, typical_minutes: int, min_minutes: float,
+              count: int, typical_minutes: int, min_minutes: float | None,
               log: Callable[[str], None], instructions: str,
               meter: Meter) -> list[tuple[int, str]]:
     """:func:`generate`'s work, on the server the model is held on."""
-    min_ms = int(min_minutes * _MS_PER_MINUTE)
+    min_ms = int(_shortest(min_minutes) * _MS_PER_MINUTE)
+    opening_ms = int(OPENING_MINUTES * _MS_PER_MINUTE) if min_minutes is None else min_ms
     lines = [_Line(index, passage.start, passage.text)
              for index, passage in enumerate(found)]
     summarised = False
@@ -788,13 +989,22 @@ def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
     if outline is None:
         return []
     summary, marks = outline
+    said = None if instructions.strip() else _Said(found)
+    if said is not None:
+        for mark in marks:
+            mark.title = said.only(mark.title)
+    if not instructions.strip():
+        with meter.phase("outline") as tally:
+            marks = _with_openings(marks, found, llm, log, tally)
+    marks = _settled_kinds(marks, found, duration,
+                           max(min_ms, DEFAULT_MIN_MINUTES * _MS_PER_MINUTE))
     log("    outline: %d chapter(s); placing each start" % len(marks))
     with meter.phase("refine") as tally:
         chosen = _refine(cues, found, marks, summary, llm, duration, log,
-                         instructions, tally)
+                         instructions, tally, said)
     with meter.phase("review") as tally:
-        return _review(_starts(cues, chosen), summary, llm, duration, min_ms, log,
-                       instructions, tally)
+        return _review(_starts(cues, chosen, opening_ms), summary, llm, duration, min_ms, log,
+                       instructions, tally, said)
 
 
 _REVIEW_RULES = (
@@ -803,6 +1013,9 @@ _REVIEW_RULES = (
     "changed after the first draft, the first draft's title is given behind it: "
     "either may be the right one, so keep the one that fits the list, or take "
     "from both what each gets right.\n"
+    "- What opens an episode or part is marked so, and stays beside the segments "
+    "in it: a list of several has both. A segment's title is about that segment "
+    "alone, also right after an opening: never a list of those that follow.\n"
     "- Titles that follow a pattern (an episode or part number, a speaker's "
     "name, a topic after \"on\") should follow it all the way through, in "
     "the same form.\n"
@@ -815,16 +1028,32 @@ _REVIEW_RULES = (
     "- Leave a title that is right exactly as it is.\n\n" + _TITLE_RULES + "\n")
 
 
+def _review_id(entry, count: int) -> int | None:
+    """Which start an entry of the review is about."""
+    match = re.fullmatch(r"\s*C?(\d+)\s*", str(entry.get("id")), re.IGNORECASE) \
+        if isinstance(entry, dict) else None
+    index = int(match.group(1)) - 1 if match else -1
+    return index if 0 <= index < count else None
+
+
 def _review(starts: list[chapterreview.Start], summary: str, llm, duration: int,
             min_ms: int, log, instructions: str = "",
-            tally: llmclient.Tally | None = None) -> list[tuple[int, str]]:
+            tally: llmclient.Tally | None = None,
+            said: _Said | None = None) -> list[tuple[int, str]]:
     """The third pass: the list read once as a whole
     (:func:`chapterreview.look`), against the user's instructions. Two starts
     are not worth it. Empty when fewer than two chapters are left."""
     def ask(prompt: str) -> list | None:
         answer = _ask_json(llm, prompt, "chapters", log, tally)
         found = answer.get("chapters") if answer else None
-        return found if isinstance(found, list) else None
+        if not isinstance(found, list):
+            return None
+        if said is not None:
+            for entry in found:
+                index = _review_id(entry, len(starts))
+                if index is not None and said.adds_to(clean_title(entry.get("title"))):
+                    entry["title"] = starts[index].title
+        return found
 
     if len(starts) < 3:
         settled = chapterreview.apart(starts, duration, min_ms)

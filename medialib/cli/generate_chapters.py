@@ -69,7 +69,8 @@ OPT_SPEC = """
 h |  | Print this help page.
 {redo}
 m | <minutes> | The shortest chapter, in minutes; a fraction is allowed,
-                    0.5 being thirty seconds.
+                    0.5 being thirty seconds. Without it the opening of one
+                    of several episodes may be shorter.
                     Default {minimum}
 l | <minutes> | The length of chapter the model is steered towards.
                     Default {typical}
@@ -145,7 +146,8 @@ def main(argv: list, program: str = "generate-chapters",
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None:
         return 1
-    min_minutes = float(result.values["minMinutes"] or aichapters.DEFAULT_MIN_MINUTES)
+    given = result.values["minMinutes"]
+    min_minutes = float(given) if given else None
     typical = int(result.values["typicalMinutes"] or aichapters.DEFAULT_TYPICAL_MINUTES)
     embed = "w" in result.given
 
@@ -157,7 +159,7 @@ def main(argv: list, program: str = "generate-chapters",
 
 
 def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
-         parts, min_minutes: float, typical: int,
+         parts, min_minutes: float | None, typical: int,
          embed: bool = False) -> int:
     inputs = _inputs(input_dir)
     if not inputs:
@@ -304,7 +306,7 @@ def _put_beside(made: str, sidecar: str) -> bool:
 
 
 def _chapter(program: str, script_dir: str, input_dir: str, output_dir: str,
-             todo: list[str], llm, min_minutes: float,
+             todo: list[str], llm, min_minutes: float | None,
              typical: int, chapter_file, again: redo.Redo) -> int:
     """The two phases over ``todo``: transcripts first where there are none,
     then a chapter file for each. 1 when any of them failed."""
