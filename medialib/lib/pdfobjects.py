@@ -335,6 +335,54 @@ class Document:
             cos, -sin, sin, cos, x - x * cos - y * sin, y + x * sin - y * cos),
             b"\nQ\n")
 
+    def split(self, number: int, at: float, turned: int = 0,
+              right_first: bool = False) -> tuple[Page, Page]:
+        """Make two pages of the page ``number``, from 1, once it is turned
+        ``turned`` degrees further clockwise to be looked at: the part left of
+        ``at``, a share of its width, and the part right of it. The left one is
+        the first and keeps the page's reference, or the other way round with
+        ``right_first``. Both draw what the page drew, and differ in what part
+        of it they show, so nothing of it is stored twice."""
+        page = self.pages[number - 1]
+        left, bottom, right, top = page.crop
+        looked_at = page._replace(turned=(page.turned + turned) % 360)
+        wide, high = right - left, top - bottom
+        if looked_at.turned in (90, 270):
+            wide, high = high, wide
+        boxes = [looked_at.placed(0, 0, wide * at, high),
+                 looked_at.placed(wide * at, 0, wide, high)]
+        if right_first:
+            boxes.reverse()
+        # The other boxes are for printing and speak of the whole sheet, and so
+        # does its thumbnail.
+        held = {name: value for name, value in self.page_values(page).items()
+                if name not in ("/TrimBox", "/BleedBox", "/ArtBox", "/Thumb")}
+        refs = [page.ref, self.add()]
+        halves = []
+        for ref, box in zip(refs, boxes, strict=True):
+            whole = {**held, "/MediaBox": box, "/CropBox": box}
+            self.put(ref, whole)
+            self._pages[ref] = whole
+            x0, y0, x1, y1 = box
+            halves.append(page._replace(ref=ref, crop=(x0, y0, x1, y1)))
+        self.pages[number - 1:number] = halves
+        above, seen = held.get("/Parent"), set()
+        node = self.resolved(above)
+        if not isinstance(above, str) or not isinstance(node, dict):
+            raise PdfError("its pages are not in order")
+        kids = list(self.resolved(node.get("/Kids")) or [])
+        if page.ref not in kids:
+            raise PdfError("its pages are not in order")
+        kids.insert(kids.index(page.ref) + 1, refs[1])
+        self.update(above, {"/Kids": kids})
+        while isinstance(above, str) and above not in seen:
+            seen.add(above)
+            node = self.resolved(above) or {}
+            self.update(above, {
+                "/Count": int(self.resolved(node.get("/Count")) or 0) + 1})
+            above = node.get("/Parent")
+        return halves[0], halves[1]
+
     def enclose(self, page: Page, before: bytes, after: bytes) -> None:
         """Put operators before and after those that draw ``page``."""
         held = self.page_values(page).get("/Contents")

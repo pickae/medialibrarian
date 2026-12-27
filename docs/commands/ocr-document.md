@@ -46,9 +46,41 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
+## Two pages on one sheet
+
+A scan of an open book has two pages on each sheet. Before a document is read,
+for a searchable PDF as for `-l`, such sheets become two pages each, the left
+one first - or the right one, where the PDF says it is read from right to left.
+The run says how many: `35 sheet(s) split into 70 pages`.
+
+A sheet is wider than high and has a band without print near its middle. That
+is true of some landscape pages too, so it is split only where
+
+- the fold between the pages shows in the same place on several sheets,
+- page numbers that follow one another are printed on both sides, or
+- under `-A`, a vision model says so, if neither of these tells (the
+  `scan-sheets` task in [language models](../models.md)).
+
+Once that is known, the document's sheets of the same shape with a blank side
+are split too. **What is not sure stays whole**, and `-v` says how many could
+have been two pages.
+
+- **No pixel changes** and the picture is stored once: each page shows its half
+  of it. The other half is hidden, but still in the file.
+- Bookmarks and links lead to the half they led to. Both pages keep the label
+  their sheet had.
+- Pages with notes, links or form fields laid over them, and tagged ones, are
+  not split. Neither is an open book photographed at an angle, whose fold is
+  not upright.
+- The cut is upright too, so print that comes close to a leaning fold can lose
+  a letter to the other page.
+
+It needs ImageMagick. `documentScanPrep=straighten` switches it off.
+`ingest-papers` does not split unless `paperScanPrep` says so.
+
 ## Crooked pages
 
-Before a document is read, for a searchable PDF as for `-l`, its crooked pages
+Before a document is read, and after its sheets were split, its crooked pages
 are turned straight. The run says how many: `3 page(s) straightened`.
 
 - **No pixel changes.** The page is told to draw its picture at an angle, so the
@@ -59,8 +91,8 @@ are turned straight. The run says how many: `3 page(s) straightened`.
   on it that tesseract can tell the right way up of (its `osd` data), and
   measures straighter afterwards.
 - **What stays as it is:** drawings, pencil notes and nearly empty pages, a
-  straight page with a crooked stamp, two facing pages on one sheet that lean
-  differently, pages that have their text already, pages with notes, links or
+  straight page with a crooked stamp, two facing pages that lean differently and
+  were not split, pages that have their text already, pages with notes, links or
   form fields laid over them, and a signed PDF. Handwriting in even lines can be
   turned as print is.
 - A page with little or faint print can stay crooked, as tesseract is not sure
@@ -68,7 +100,7 @@ are turned straight. The run says how many: `3 page(s) straightened`.
   is turned to suit most of them.
 
 It adds one to two seconds of one core a page, and needs ImageMagick.
-`documentScanPrep=none` switches it off.
+`documentScanPrep=split` switches it off, and `none` both.
 
 ## Limiting the resolution (`-m`)
 

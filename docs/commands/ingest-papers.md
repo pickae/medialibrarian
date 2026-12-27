@@ -160,7 +160,10 @@ A scan gets its text laid over its pages unseen, each word where it is
 printed, so it can be searched, selected and copied from. Pages scanned
 sideways or upside down are turned (this needs tesseract's `osd` data), and
 [crooked ones](ocr-document.md#crooked-pages) are turned straight where
-ImageMagick is installed (`documentScanPrep=none` leaves them). Pages
+ImageMagick is installed (`paperScanPrep=none` leaves them). Two facing pages on
+one sheet stay so, as splitting changes the page numbers that notes and
+citations refer to; `paperScanPrep="split straighten"`
+[splits them](ocr-document.md#two-pages-on-one-sheet). Pages
 that have text already are left alone, and so is a PDF with a digital
 signature, which any change would break.
 [`ocr-document`](ocr-document.md) does the same for scans outside Zotero.

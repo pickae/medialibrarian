@@ -484,10 +484,15 @@ def draw_upright(src: str, number: int, stem: str, turned: int | None = None,
     if turned is None:
         turned = facing(path) or 0
     if turned:
-        picture = turned_picture(read_picture(path), turned)
-        with open(path, "wb") as handle:
-            handle.write(b"P5\n%d %d\n255\n" % picture[:2] + picture.pixels)
+        turn_file(path, turned)
     return path, turned
+
+
+def turn_file(path: str, degrees: int) -> None:
+    """Turn the picture in ``path``, in greys, by quarter turns clockwise."""
+    picture = turned_picture(read_picture(path), degrees)
+    with open(path, "wb") as handle:
+        handle.write(b"P5\n%d %d\n255\n" % picture[:2] + picture.pixels)
 
 
 def facing(path: str) -> int | None:

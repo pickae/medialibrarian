@@ -65,7 +65,7 @@ from medialib.lib import (
 __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTERS",
            "CHAPTERS_INSTRUCTED", "CHAPTERDB_CHOOSE", "COVER_SEARCH", "COVER_LOOK",
            "CONTENTS_SEARCH", "SUBTITLE_OCR", "PDF_OCR", "PDF_STRUCTURE",
-           "DOCUMENT_LATEX", "DOCUMENT_TIKZ", "DOCUMENT_ADS",
+           "DOCUMENT_LATEX", "DOCUMENT_TIKZ", "DOCUMENT_ADS", "SCAN_SHEETS",
            "VIDEO_PROFILE",
            "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
@@ -225,6 +225,9 @@ DOCUMENT_ADS = Task(
                                item_tokens=_PICTURE_TOKENS,
                                answer_tokens=50,
                                base_tokens=900), effort="none")
+SCAN_SHEETS = Task(
+    "scan-sheets", "tell two facing pages on one scanned sheet from a landscape "
+    "page", requires=("vision",), lean="light", effort="none")
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
     "encoding profile", requires=("vision",), lean="light", effort="none")
@@ -391,7 +394,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       COVER_LOOK, CONTENTS_SEARCH,
                                       SUBTITLE_OCR, PDF_OCR, PDF_STRUCTURE,
                                       DOCUMENT_LATEX, DOCUMENT_TIKZ,
-                                      DOCUMENT_ADS,
+                                      DOCUMENT_ADS, SCAN_SHEETS,
                                       VIDEO_PROFILE,
                                       MUSIC_SEARCH,
                                       PODCAST_ADS, FRAGMENT_CLASSIFY, GAPS_CHECK,

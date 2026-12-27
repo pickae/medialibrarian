@@ -190,8 +190,13 @@ SETTINGS: tuple[Setting, ...] = (
             "`verapdf` is installed and confirms it), or `none`",
             ("ingest-papers", "ocr-document"), "all of them"),
     Setting("documentScanPrep", "What is done to the scanned pages of a "
-            "document before they are read: `straighten` (crooked pages are "
-            "turned straight), or `none`", ("ingest-papers", "ocr-document")),
+            "document before they are read, any of `split` (a sheet that shows "
+            "two facing pages becomes two pages) and `straighten` (crooked "
+            "pages are turned straight), or `none`", ("ocr-document",)),
+    Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
+            "papers of a library. Splitting changes the page numbers of a "
+            "paper, which notes and citations may refer to",
+            ("ingest-papers",)),
     Setting("pdfOcrPictures", "How the pages of a scanned PDF are stored when "
             "it is given its text: `keep` them as they are, `lossless` "
             "(smaller, every pixel the same), `jpeg2000` (about half the size "

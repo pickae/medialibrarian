@@ -38,8 +38,10 @@ voiceSampleCodec=pcm_s16le
 comicMaxResolution=2960h
 documentMaxResolution=300dpi
 
-# --- what is done to a document's scanned pages before they are read
-documentScanPrep=straighten
+# --- what is done to scanned pages before they are read: of a document, and of
+# a paper in a library, whose page numbers others may refer to
+documentScanPrep="split straighten"
+paperScanPrep=straighten
 
 # --- comic PDFs
 comicPdfMinCoverage=80
