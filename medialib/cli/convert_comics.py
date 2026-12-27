@@ -1335,9 +1335,9 @@ def _gray_file(book_temp: str) -> str:
 
 def _gray_reasons_file(folder: str) -> str:
     """A new file in <folder> where convert-images leaves how a book's pages
-    went out, or "" when nobody will read it - without -v - or it cannot be
-    made. Not named after the book, whose name may leave no room for more."""
-    if runlog.verbosity() < runlog.VERBOSE:
+    went out, or "" when nobody will read it or it cannot be made. Not named
+    after the book, whose name may leave no room for more."""
+    if not runlog.tells_details():
         return ""
     try:
         handle, path = tempfile.mkstemp(prefix="greys.", dir=folder)

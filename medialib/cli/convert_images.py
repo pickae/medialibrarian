@@ -856,20 +856,22 @@ class Run:
 
     def _say_gray(self, relative: str, out: str) -> None:
         """Under -v, whether <relative> went out in greys at <out> and what
-        that was judged on - left in :data:`GRAY_REASONS_VARIABLE`'s file too,
-        where the run that started this one asked for it. The image is
-        converted by now, so failing to say so is no failure of the image."""
+        that was judged on - left in :data:`GRAY_REASONS_VARIABLE`'s file
+        instead, where the run that started this one asked to say it. The image
+        is converted by now, so failing to say so is no failure of the image.
+        """
         verdict = self._gray_verdict(relative)
-        if verdict is None or runlog.verbosity() < runlog.VERBOSE:
+        if verdict is None or not runlog.tells_details():
             return
         said = imagegray.went_out(verdict, out)
-        runlog.detail("%s: %s" % (relative, said))
         reasons = self.options.get("grayReasons", "")
         if reasons:
             with contextlib.suppress(OSError), \
                     open(reasons, "ab", buffering=0) as handle:
                 # One write a line: the workers append side by side.
                 handle.write((json.dumps([relative, said]) + "\n").encode())
+                return
+        runlog.detail("%s: %s" % (relative, said))
 
     def _judged_entry(self, relative: str) -> dict:
         """What a page's line of the lane's manifest says of its colour, for

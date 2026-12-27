@@ -897,6 +897,18 @@ class TestThePagesWhoseColourTheCardMeasures:
             "book: odd.jpg - colour, though judged greys (measured)",
             "book: page.jpg - greys (chroma 3)"]
 
+    def test_the_info_log_alone_is_reason_enough_to_say_it(self, run,
+                                                           monkeypatch):
+        said = []
+        monkeypatch.setattr(gpulane.runlog, "detail", said.append)
+        monkeypatch.setattr(gpulane.runlog, "verbosity",
+                            lambda: gpulane.runlog.NORMAL)
+        monkeypatch.setattr(gpulane.runlog, "info_level",
+                            lambda: gpulane.runlog.VERBOSE)
+        run({"page.jpg": 3})
+        assert len([line for line in said
+                    if line.startswith("book: page.jpg - greys (")]) == 1
+
     def test_a_page_left_to_the_cpu_says_it_too(self, run, monkeypatch):
         said = []
         monkeypatch.setattr(gpulane.runlog, "detail", said.append)

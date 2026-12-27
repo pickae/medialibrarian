@@ -589,6 +589,12 @@ class TestThePagesInGreys:
             == str(tmp_path)
         assert cc._gray_reasons_file(str(tmp_path / "full")) == ""
 
+    def test_the_reasons_are_asked_for_when_only_the_info_log_keeps_them(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cc.runlog, "verbosity", lambda: cc.runlog.NORMAL)
+        monkeypatch.setattr(cc.runlog, "info_level", lambda: cc.runlog.VERBOSE)
+        assert cc._gray_reasons_file(str(tmp_path))
+
     def test_a_count_that_cannot_be_kept_costs_no_book(self, tmp_path,
                                                        monkeypatch):
         (tmp_path / "01.avif").write_bytes(b"av1C\x81\x08\x5c")

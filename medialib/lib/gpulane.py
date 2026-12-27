@@ -306,7 +306,7 @@ class Lane:
         """Whether an encoded page went out in greys, and what that was judged
         on. Said before the page is counted done: the book is packaged, and its
         pages gone, as soon as the last one is."""
-        if "judged" in entry and runlog.verbosity() >= runlog.VERBOSE:
+        if "judged" in entry and runlog.tells_details():
             runlog.detail("%s: %s - %s" % (
                 self.name_of(book.item), self._page_name(entry),
                 imagegray.went_out(imagegray.Verdict(*entry["judged"]),

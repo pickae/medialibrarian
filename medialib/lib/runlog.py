@@ -302,6 +302,12 @@ def info_level() -> int:
     return INFO_LEVELS.get(word, INFO_LEVELS[_INFO_DEFAULT])
 
 
+def tells_details() -> bool:
+    """Whether a :func:`detail` line is read anywhere, on the console or in
+    the info log - for one that costs something to find out."""
+    return max(verbosity(), info_level()) >= VERBOSE
+
+
 def info_file() -> str:
     """Where this run's lines go: the error log's name, under `logs/info/`."""
     name = os.path.basename(errorlog.current_file())

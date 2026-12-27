@@ -348,6 +348,23 @@ class TestEncodeArguments:
         state._gray_by_name["page.jpg"] = ci.imagegray.STORED_SO
         state._say_gray("page.jpg", str(tmp_path / "page.avif"))
 
+    @pytest.mark.parametrize("asked", [False, True])
+    def test_the_info_log_alone_gets_each_reason_once(self, tmp_path,
+                                                      monkeypatch, asked):
+        """Said here, or left for the run that asked for it to say."""
+        reasons, said = tmp_path / "reasons", []
+        reasons.touch()
+        monkeypatch.setattr(ci.runlog, "verbosity", lambda: ci.runlog.NORMAL)
+        monkeypatch.setattr(ci.runlog, "info_level", lambda: ci.runlog.VERBOSE)
+        monkeypatch.setattr(ci.runlog, "detail", said.append)
+        options = {"grayscale": "auto",
+                   "grayReasons": str(reasons) if asked else ""}
+        state = ci.Run(str(tmp_path), str(tmp_path), str(tmp_path), options, 1)
+        state._gray_by_name["page.jpg"] = ci.imagegray.STORED_SO
+        state._say_gray("page.jpg", str(tmp_path / "page.avif"))
+        assert (len(said), len(reasons.read_text().splitlines())) == (
+            (0, 1) if asked else (1, 0))
+
 
 class TestTheFormatReachesTheOutputName:
     """disambiguated_output is called with whatever -e settled on, and the
