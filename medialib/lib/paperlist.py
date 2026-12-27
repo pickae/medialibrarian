@@ -292,18 +292,19 @@ def override_key(given: Mapping[str, Entry], relpath: str) -> str | None:
                 None)
 
 
-def write_unmatched(path: str, rows: Iterable[tuple[str, str]],
+def write_unmatched(path: str, rows: Iterable[tuple[str, str, str]],
                     given: Mapping[str, Entry] | None = None) -> None:
-    """Write a UTF-8 TSV of unmatched PDFs for the user to fill in the middle
-    column with a DOI, arXiv ID, PMID or web address. What they filled in
-    before, ``given``, stays: the run after a preview needs it too."""
+    """Write a UTF-8 TSV of unmatched PDFs - path, the web address found for it
+    or "", reason - for the user to fill in the middle column with a DOI, arXiv
+    ID, PMID or web address. What they filled in before, ``given``, stays: the
+    run after a preview needs it too."""
     given = given or {}
-    blank: list[tuple[str, str]] = []
+    fresh: list[tuple[str, str, str]] = []
     reasons: dict[str, str] = {}
-    for relpath, reason in rows:
+    for relpath, address, reason in rows:
         key = override_key(given, relpath)
         if key is None:
-            blank.append((relpath, reason))
+            fresh.append((relpath, address, reason))
         else:
             reasons[key] = reason
 
@@ -315,8 +316,8 @@ def write_unmatched(path: str, rows: Iterable[tuple[str, str]],
         for key, entry in given.items():
             out.write("%s\t%s\t%s\n" % (clean(key), clean(entry.raw),
                                         clean(reasons.get(key, ""))))
-        for relpath, reason in blank:
-            out.write("%s\t\t%s\n" % (clean(relpath), clean(reason)))
+        for row in fresh:
+            out.write("%s\t%s\t%s\n" % tuple(map(clean, row)))
 
 
 def read_overrides(path: str) -> dict[str, Entry]:

@@ -26,7 +26,8 @@ def _layout(*lines):
     return '<doc><page width="600" height="800">%s</page></doc>' % body
 
 
-def _poppler(text=TEXT, info="Pages: 4\n", images="", layout="", pages=4):
+def _poppler(text=TEXT, info="Pages: 4\n", images="", layout="", pages=4,
+             links=""):
     def run(argv):
         if argv[0] == "pdfimages":
             return "page num type\n" + images
@@ -36,6 +37,8 @@ def _poppler(text=TEXT, info="Pages: 4\n", images="", layout="", pages=4):
             return "\f".join([text] * pages)
         if "-meta" in argv:
             return ""
+        if "-url" in argv:
+            return "Page  Type          URL\n" + links
         if "-f" in argv:
             return "".join("Page %4d size: 600 x 800 pts\n" % number
                            for number in range(1, pages + 1))
@@ -159,6 +162,51 @@ def test_ocr_tells_the_lines_and_how_large_they_are(tmp_path):
     assert text == "Tides 12\nSlow Tides\nFooter"
     assert lines == [(40, 18, "Tides 12"), (90, 38, "Slow Tides")]
     assert not list(tmp_path.iterdir())
+
+
+class TestWhatItsMetadataNames:
+    def read(self, title, author):
+        return paperpdf.read("a.pdf", run=_poppler(
+            info="Pages: 4\nTitle: %s\nAuthor: %s\n" % (title, author)))
+
+    def test_what_the_page_carries_too_counts(self):
+        facts = self.read("The Slow Turning of Tides", "Ilse Voss")
+        assert (facts.stated, facts.author) == (
+            "The Slow Turning of Tides", "Ilse Voss")
+
+    def test_what_it_does_not_is_left_out(self):
+        facts = self.read("A Template for Papers", "admin")
+        assert (facts.stated, facts.author) == ("", "")
+
+
+class TestLinks:
+    def test_web_addresses_are_read_once_each(self):
+        facts = paperpdf.read("a.pdf", run=_poppler(links=(
+            "   1  Annotation    https://example.org/a\n"
+            "   2  Annotation    https://example.org/a\n"
+            "   2  Annotation    mailto:voss@example.org\n"
+            "   3  Annotation    http://[broken\n")))
+        assert facts.links == ["https://example.org/a"]
+
+    def test_a_title_is_found_in_an_address(self):
+        tides = "https://example.org/The-Slow-Turning-of-Tides-May-2021/a.pdf"
+        assert paperpdf.link_to(["The Slow Turning of Tides"], [
+            "https://example.org/Waves", tides,
+            tides.replace("Tides", "Tides-II-The-Return")]) == tides
+
+    def test_a_short_title_is_in_too_many(self):
+        assert not paperpdf.link_to(["On Tides"], [
+            "https://example.org/on-tides-and-waves"])
+
+    def test_the_place_linked_to_most_comes_first(self):
+        place = "https://example.org/sea/papers/"
+        links = ["https://doi.org/10.1/a", "https://doi.org/10.1/b",
+                 "https://dx.doi.org/10.1/c", "https://once.example/x/y/z",
+                 "https://other.example/x/y/1", "https://other.example/x/y/2",
+                 place + "1", place + "2", place + "3"]
+        assert paperpdf.cited_places(links) == [
+            place + "1", place + "2", place + "3",
+            "https://other.example/x/y/1", "https://other.example/x/y/2"]
 
 
 class TestWhetherItIsAPaper:

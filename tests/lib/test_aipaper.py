@@ -108,6 +108,16 @@ class TestAsking:
         before, _, _ = model.asked[0].partition("## Text")
         assert "https://example.org/tides" in before
 
+    def test_the_links_are_sent_where_there_is_no_address(self):
+        links = ["https://example.org/waves"]
+        assert links[0] in aipaper.prompt("a.pdf", "Slow Tides", links=links)
+        assert links[0] not in aipaper.prompt(
+            "a.pdf", "Slow Tides", "https://example.org/tides", links=links)
+
+    def test_what_the_metadata_states_is_sent(self):
+        assert "Ilse Voss - Slow Tides" in aipaper.prompt(
+            "a.pdf", "text", stated="Ilse Voss - Slow Tides")
+
 
 class TestWhatIsKept:
     """A second run writes what the first one showed."""

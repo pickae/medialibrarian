@@ -18,15 +18,17 @@ import os
 import re
 import statistics
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import NamedTuple
+from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
 from medialib.lib import papers, pdfprobe, toolcapture
 from medialib.lib.papers import Edition, Kind
 
-__all__ = ["OPENING_PAGES", "Facts", "Line", "md5_of", "ocr", "pictures", "read"]
+__all__ = ["OPENING_PAGES", "Facts", "Line", "cited_places", "link_to", "md5_of",
+           "ocr", "pictures", "read"]
 
 # How many pages are read for clues: a cover sheet a repository put in front,
 # the title page, and the one after it.
@@ -73,6 +75,20 @@ _NO_TITLE = re.compile(r"^(microsoft word|untitled|title|paper|main|layout|"
                        r"ps|qxd)\s*$", re.IGNORECASE)
 
 
+# Where the links of any reference list go: they say nothing of where the paper
+# itself is from.
+_CATALOGUES = ("doi.org", "arxiv.org", "handle.net", "ams.org", "zbmath.org",
+               "jstor.org", "numdam.org", "nih.gov", "semanticscholar.org",
+               "google.com", "wikipedia.org", "orcid.org", "creativecommons.org")
+
+# The places a paper links to most, and the links of each, that are told on.
+_PLACES = 2
+_LINKS_A_PLACE = 4
+
+# A title with fewer letters is part of too many addresses.
+_TITLE_LETTERS = 15
+
+
 class Line(NamedTuple):
     """One printed line: how far down the page, how large, and what it says."""
     top: float
@@ -83,8 +99,10 @@ class Line(NamedTuple):
 @dataclass
 class Facts:
     """What one PDF says. ``text`` is its opening pages', and empty where they
-    have none that can be read. ``address`` is not the PDF's to say: the web
-    page the user gave for it."""
+    have none that can be read. ``stated`` and ``author`` are the title and the
+    author its metadata names, where those pages carry them too, and ``links``
+    the web addresses it can be clicked through to. ``address`` is not the
+    PDF's to say: the web page the user, or another PDF, gives for it."""
     path: str
     pages: int = 0
     text: str = ""
@@ -94,6 +112,9 @@ class Facts:
     arxiv: str = ""
     edition: Edition = Edition()
     paperlike: bool = False
+    stated: str = ""
+    author: str = ""
+    links: list[str] = field(default_factory=list)
     address: str = ""
 
 
@@ -142,6 +163,7 @@ def read(path: str, run: Callable[[list[str]], str] = _run) -> Facts:
     facts.text = run(["pdftotext", "-q", "-enc", "UTF-8", "-l",
                       str(OPENING_PAGES), "--", path, "-"])
     facts.kind = _kind(path, facts.pages, run)
+    facts.links = _links(run(["pdfinfo", "-url", "--", path]))
     if not _legible(facts.text):
         facts.text = ""
         understand(facts, metadata=run(["pdfinfo", "-meta", "--", path]))
@@ -200,7 +222,12 @@ def understand(facts: Facts, info: dict[str, str] | None = None,
     facts.paperlike = bool(facts.arxiv or facts.dois) or (
         len({word.lower() for word in _PAPER_WORDS.findall(opening)}) >= 2
         and not _NOT_A_PAPER.search(opening[:_HEADING]))
-    facts.titles = _titles(info.get("Title", ""), lines or [], opening)
+    facts.stated = _stated(info.get("Title", ""), opening)
+    author = " ".join(info.get("Author", "").split())
+    if len(papers.folded(author)) >= 4 and (
+            papers.folded(author) in papers.folded(opening)):
+        facts.author = author
+    facts.titles = _titles(facts.stated, lines or [], opening)
 
 
 def _fields(text: str) -> dict[str, str]:
@@ -212,16 +239,68 @@ def _fields(text: str) -> dict[str, str]:
     return found
 
 
+def _links(table: str) -> list[str]:
+    """The web addresses in ``pdfinfo -url``'s table of page, type and URL."""
+    rows = [row.split(None, 2) for row in table.splitlines()]
+    return list(dict.fromkeys(
+        row[2].strip() for row in rows
+        if len(row) == 3 and row[2].startswith(("https://", "http://"))
+        and _well_formed(row[2])))
+
+
+def _well_formed(link: str) -> bool:
+    try:
+        return bool(urlsplit(link).hostname)
+    except ValueError:
+        return False
+
+
+def link_to(titles: Iterable[str], links: Iterable[str]) -> str:
+    """The one of ``links`` with one of ``titles`` written out in its path, or
+    "". Of several, the one with the least besides: a sequel's address holds
+    the first part's title too."""
+    paths = {link: papers.folded(unquote(urlsplit(link).path))
+             for link in links}
+    for title in map(papers.folded, titles):
+        found = [link for link, path in paths.items() if title in path]
+        if found and len(title) >= _TITLE_LETTERS:
+            return min(found, key=lambda link: (len(paths[link]), link))
+    return ""
+
+
+def cited_places(links: Iterable[str]) -> list[str]:
+    """Some of ``links`` to the places a paper points to again and again - a
+    site and the first two folders on it - the catalogues aside. Papers put out
+    together cite each other, so its own page is likely near."""
+    places: dict[tuple[str, ...], list[str]] = {}
+    for link in links:
+        parts = urlsplit(link)
+        site = (parts.hostname or "").removeprefix("www.")
+        if not any(site == name or site.endswith("." + name)
+                   for name in _CATALOGUES):
+            places.setdefault((site, *parts.path.split("/")[1:3]),
+                              []).append(link)
+    often = sorted((place for place in places.values() if len(place) > 1),
+                   key=len, reverse=True)
+    return [link for place in often[:_PLACES]
+            for link in place[:_LINKS_A_PLACE]]
+
+
+def _stated(title: str, opening: str) -> str:
+    """The title a file's metadata states, where the page carries it too."""
+    title = " ".join(title.split())
+    if (len(title) >= 8 and " " in title and not _NO_TITLE.search(title)
+            and papers.folded(title) in papers.folded(opening)):
+        return title
+    return ""
+
+
 def _titles(stated: str, lines: list[Line], opening: str) -> list[str]:
-    """What the paper's title may be, likeliest first: the one the file states
-    where the page carries it too, the largest print at the top of the first
-    page, the next largest - a section's name or a masthead can be larger
-    still - and the lines the page starts with."""
-    stated = " ".join(stated.split())
-    found = []
-    if (len(stated) >= 8 and " " in stated and not _NO_TITLE.search(stated)
-            and papers.folded(stated) in papers.folded(opening)):
-        found.append(stated)
+    """What the paper's title may be, likeliest first: the ``stated`` one, the
+    largest print at the top of the first page, the next largest - a section's
+    name or a masthead can be larger still - and the lines the page starts
+    with."""
+    found = [stated] if stated else []
     found += _largest_print(lines)[:2]
     found.append(_first_lines(opening))
     # A formula, or what OCR makes of a smudge, is not worth a search.
