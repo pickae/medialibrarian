@@ -30,6 +30,7 @@ import re
 from collections.abc import Callable, Sequence
 
 from medialib.lib import (
+    instructions,
     llmclient,
     llmladder,
     llmroster,
@@ -267,10 +268,16 @@ def _ask(system: str, request: str, *,
     return given.text, given.model
 
 
+def enabled() -> bool:
+    """Whether a run asks a model who the speakers are: unless the setting
+    says off."""
+    return settings.switched_on(SWITCH_VARIABLE)
+
+
 def models_asked() -> list[llmclient.Llm]:
     """The models this run may ask who the speakers are, best first: none
     without -A, or with the :data:`SWITCH_VARIABLE` setting off."""
-    if not settings.switched_on(SWITCH_VARIABLE):
+    if not enabled():
         return []
     return llmroster.optional(llmroster.SPEAKER_NAMES)[0]
 
@@ -301,12 +308,13 @@ def _model_names(text: str, path: str, about: str,
     heard = labels(text)
     if len(heard) < 2:
         return {}
-    if not settings.switched_on(SWITCH_VARIABLE):
+    if not enabled():
         _detail("  No model asked who the speakers are: the %s setting is "
                 "off" % SWITCH_VARIABLE)
         return {}
-    answer, answered_by = _ask(SYSTEM, speaker_prompt(text, about),
-                               models=models, log=log)
+    answer, answered_by = _ask(
+        instructions.after(SYSTEM, llmroster.SPEAKER_NAMES),
+        speaker_prompt(text, about), models=models, log=log)
     if not answer:
         return {}
     names = parse_answer(answer, heard)

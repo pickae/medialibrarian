@@ -211,6 +211,11 @@ own, with the performers - never the composer - as its artist.
 
 Only tags that are currently empty on the joined output file are filled —
 non-empty tags are never overwritten, and the output file is never renamed.
+
+`-P "<text>"`, with `-A`, reaches this search too, for instance "the year of the
+first edition" or "genres in German". It is asked for the same tags, and one that
+is filled already stays as it is.
+
 `bookTagsLlm=off` switches this step off; the files' names and tags go to the
 model, so use one you trust with them.
 

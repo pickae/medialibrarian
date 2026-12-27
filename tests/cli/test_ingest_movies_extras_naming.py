@@ -13,7 +13,7 @@ import pytest
 from medialib.cli import ingest_extras
 from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_state as runstate
-from medialib.lib import aidiscextras, filmrecord, safety
+from medialib.lib import aidiscextras, filmrecord, runcontext, safety
 from medialib.lib.discimages import Title
 
 pytestmark = pytest.mark.fs
@@ -131,6 +131,14 @@ class TestNaming:
         # the file the model did not know is not asked about again
         extrasnames.name_extras(_state(tmp_path), str(film.parent))
         assert model.asked == [["Extra 01.mkv", "Extra 02.mkv"]]
+
+    def test_other_instructions_ask_about_it_again(self, tmp_path, film,
+                                                   lengths, model):
+        _touch(film / "Featurettes" / "Extra 02.mkv", b"two")
+        for text in ("", "in German", "in German", "in French", ""):
+            runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, text)
+            extrasnames.name_extras(_state(tmp_path), str(film.parent))
+        assert len(model.asked) == 3
 
     def test_no_model_to_ask_leaves_it_for_a_run_with_one(self, tmp_path, film,
                                                           lengths, model):

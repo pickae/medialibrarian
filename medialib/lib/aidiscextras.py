@@ -23,7 +23,15 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from medialib.lib import formatting, llmclient, llmladder, llmroster, runlog, settings
+from medialib.lib import (
+    formatting,
+    instructions,
+    llmclient,
+    llmladder,
+    llmroster,
+    runlog,
+    settings,
+)
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "Asked", "enabled", "prompt",
            "parse_answer", "name_titles"]
@@ -182,8 +190,10 @@ def name_titles(film: str, year: str, kind: str, disc_names: Sequence[str],
             % (name, error))
 
     with llmladder.metered(PURPOSE, log, meter_file, indent="  ") as usage:
-        given = llmladder.ask(searchers, SYSTEM, request, usage, PURPOSE,
-                              failed, search=llmladder.ONLY)
+        given = llmladder.ask(searchers,
+                              instructions.after(SYSTEM, llmroster.DISC_EXTRAS),
+                              request, usage, PURPOSE, failed,
+                              search=llmladder.ONLY)
     answer, used = given.text, given.model
     if not answer:
         return {}

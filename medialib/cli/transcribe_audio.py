@@ -44,7 +44,9 @@ from medialib.lib import (
     errorlog,
     ffmpegselect,
     gpu,
+    instructions,
     llmclient,
+    llmroster,
     modelserver,
     ramscratch,
     runcontext,
@@ -109,6 +111,9 @@ l |  | Also write a copy of each Opus, FLAC, .m4a and .m4b input into the
                     output, with its transcript embedded as lyrics.
 d |  | Start every line with who says it: tell the speakers apart, and
                     under -A name them. Needs huggingFaceToken.
+P | <text> | With -A and -d: your own instructions for naming the
+                    speakers, e.g. "first names only". Only a name the
+                    model is sure of is used, whatever they say.
 j | <jobs> | Run up to <jobs> transcriptions in parallel.
                     Default: what the card can hold, or one per
                     4 CPU threads on the CPU
@@ -126,9 +131,9 @@ f | enum:%s | transcript format
 j | posInt | job count
 """ % "\\|".join(FORMATS)
 
-OPT_VARS = "f:fmt j:whisperJobs l:lyrics d:diarize"
+OPT_VARS = "f:fmt j:whisperJobs l:lyrics d:diarize P:instructions"
 OPT_COLUMN = 20
-OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize"
+OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize P:prompt"
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -790,6 +795,12 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
             "a Hugging Face token, and the %s setting holds none\n"
             "(docs/requirements.md says how to get one).\n"
             "Nothing was changed." % whisper.TOKEN_VARIABLE, kind="config")
+    if clioptions.refuse_instructions(
+            declaration, result, "A" in result.given and diarize,
+            "needs -A and -d"):
+        return 1
+    if diarize and aispeakernames.enabled():
+        instructions.announce([llmroster.SPEAKER_NAMES])
     # Nought stands for "not overridden": the settlement that fills it in
     # cannot run until the scratch its probe writes into exists.
     jobs = int(result.values["whisperJobs"] or 0)

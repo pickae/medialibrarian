@@ -321,7 +321,8 @@ COMIC_CONTENTS = Task("comic-contents", "settle a long comic's chapters and thei
                       prefers=("web", "reasoning"), effort="medium",
                       instructed=_COMIC_CHAPTERS)
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
-                 requires=("web",), prefers=("reasoning",), effort="medium")
+                 requires=("web",), prefers=("reasoning",), effort="medium",
+                 instructed="the tags of a joined audiobook or album")
 AUDIO_CONTENT = Task(
     "audio-content", "classify whether a recording is a podcast, an audio "
     "drama, an audiobook or other", lean="light", effort="none")
@@ -363,16 +364,22 @@ COMMENTARY_NAMES = Task(
                                item_tokens=3500, answer_tokens=150,
                                base_tokens=_SEARCH_TOKENS), effort="low",
     # each track's speakers are looked up apart, once the film's are known
-    subagents=8, parts="the commentary tracks")
+    subagents=8, parts="the commentary tracks",
+    instructed="what a numbered commentary track is called, from its "
+    "speakers' introductions")
 SPEAKER_NAMES = Task(
     "speaker-names",
     "name the voices of a transcript that tells its speakers apart, from "
     "their introductions and what is known about the recording",
-    prefers=("web", "reasoning"), effort="medium")
+    prefers=("web", "reasoning"), effort="medium",
+    instructed="which people the voices of a transcript are, and how their "
+    "names are written")
 DISC_EXTRAS = Task("disc-extras", "name a disc image's extras and other cuts "
                    "from their running times, looking the release up on the "
                    "web", requires=("web",), prefers=("reasoning",),
-                   effort="medium")
+                   effort="medium",
+                   instructed="the names of extras whose file names say "
+                   "nothing")
 BONUS_CATEGORY = Task("bonus-category", "sort an unmatched extra into its "
                       "Plex bonus folder", lean="light",
                       # an extra's file name; its folder back. The disc's
@@ -638,13 +645,15 @@ def run_models(tasks) -> list[llmclient.Llm]:
     return list(found.values())
 
 
-def batch_size(task: Task, llm: llmclient.Llm | None = None) -> int:
+def batch_size(task: Task, llm: llmclient.Llm | None = None,
+               extra_tokens: int = 0) -> int:
     """How many of ``task``'s items one request to ``llm`` asks about: its
     setting, lowered to what fits the model's window at its reasoning effort
-    (:func:`llmbatch.size`). 1 for a task that does not batch."""
+    (:func:`llmbatch.size`), ``extra_tokens`` being what a request carries
+    beyond the task's own. 1 for a task that does not batch."""
     if task.batching is None:
         return 1
-    return llmbatch.size(task.batching, llm)
+    return llmbatch.size(task.batching, llm, extra_tokens)
 
 
 def forget() -> None:

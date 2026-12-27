@@ -26,7 +26,8 @@ With no options, a run:
 - joins each book as soon as its last file is converted, and unpacks archives while others are converted, so no book waits for another
 - carries on when a book fails, and names it with the reason at the end (the run then exits non-zero); a book is never joined from only some of its files
 
-Under `-A`, `-P "<text>"` gives your own instructions for the chapter titles, as
+Under `-A`, `-P "<text>"` gives your own instructions for the chapter titles and
+the [tags](concat-audio.md#metadata-tags) of the books, as
 [`concat-audio -P`](concat-audio.md#chapters-and-cover) does
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 

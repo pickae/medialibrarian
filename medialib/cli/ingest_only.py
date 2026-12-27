@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable, Iterable
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -26,6 +27,9 @@ from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     aichapterdb,
+    aicommentarynames,
+    aidiscextras,
+    aispeakernames,
     aisubtitleads,
     chapterdb,
     clioptions,
@@ -33,8 +37,10 @@ from medialib.lib import (
     donelog,
     ffmpegselect,
     filmrecord,
+    instructions,
     keepparts,
     languages,
+    llmroster,
     modelmeter,
     overwrite,
     phaselog,
@@ -42,6 +48,7 @@ from medialib.lib import (
     redo,
     runlog,
     safety,
+    settings,
     subtitlefiles,
     subtitleocr,
     tmdblookup,
@@ -88,6 +95,39 @@ def settle_redo(declaration, result, program: str, script_dir: str,
     return True
 
 
+def _speakers_named() -> bool:
+    return (aispeakernames.enabled()
+            and settings.switched_on(commentarytranscription.DIARIZE_VARIABLE)
+            and bool(whisper_lib.diarize_token()))
+
+
+# What the user's instructions (-P) steer in each phase, and whether its model
+# is asked at all. The extras' chapters are not here: the check of their model
+# says it for them.
+STEERED: dict[str, tuple[llmroster.Task, Callable[[], bool]]] = {
+    "layout": (llmroster.DISC_EXTRAS, aidiscextras.enabled),
+    "commentary": (llmroster.SPEAKER_NAMES, _speakers_named),
+    "names": (llmroster.COMMENTARY_NAMES, aicommentarynames.enabled),
+    "chapters": (llmroster.CHAPTERDB_CHOOSE, aichapterdb.enabled),
+}
+
+
+def announce_instructions(phases: Iterable[str]) -> None:
+    """Say, at the start of a run, what in ``phases`` its instructions are
+    used for."""
+    phases = set(phases)
+    instructions.announce(task for phase, (task, asked) in STEERED.items()
+                          if phase in phases and asked())
+
+
+def announce_full_ingest(omit: Iterable[str]) -> None:
+    """The same for a full ingest without the phases in ``omit``. What names
+    the commentaries goes with the phase that transcribes them."""
+    announce_instructions(
+        phase for phase in STEERED
+        if ("commentary" if phase == "names" else phase) not in omit)
+
+
 def only_phases(declaration, result, program: str, script_dir: str,
                 phase_rules, main_one, *, log=runlog.log) -> int:
     """``-O``: the single-phase sweeps it names, run one after the other in
@@ -115,9 +155,9 @@ def only_phases(declaration, result, program: str, script_dir: str,
             return 1
     if clioptions.refuse_instructions(
             declaration, result, "A" in result.given
-            and not {"chapters", "extras-chapters"}.isdisjoint(phases),
-            "needs -A, and chapters or extras-chapters\namong the phases named "
-            "in -O"):
+            and not {"extras-chapters", *STEERED}.isdisjoint(phases),
+            "needs -A, and layout, commentary, names,\nchapters or "
+            "extras-chapters among the phases named in -O"):
         return 1
     if redo.refuse(declaration, result.values.get("redoParts") or (),
                    redo.CHAPTERS,
@@ -140,6 +180,7 @@ def only_phases(declaration, result, program: str, script_dir: str,
             "named in -O is one. Drop the -w."
             % (", ".join(writes[:-1]), writes[-1]))
         return 1
+    announce_instructions(phases)
     for number, phase in enumerate(phases, 1):
         if len(phases) > 1:
             log("-O phase %d/%d: %s" % (number, len(phases), phase))
@@ -627,7 +668,6 @@ def chapters_only(program: str, roots: list, *, movies_of=None, title_of=None,
     and chapter-model metering."""
     if tooldeps.require_tools(program, ["ffprobe", "curl", "mkvpropedit"]):
         return 1
-    aichapterdb.announce_instructions()
     totals: dict = {}
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
         safety.init_abort_flag(os.path.join(scratch, "abortRequested"))

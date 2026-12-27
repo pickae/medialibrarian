@@ -303,7 +303,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `comic-pdf-judge` | vision | - | light | - |
 | `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | which pages start a chapter of a comic, and the chapters' titles |
 | `comic-contents` (a long comic's chapters and titles settled as a whole, with what the web says it collects) | - | web, reasoning | balanced | which pages start a chapter of a comic, and the chapters' titles |
-| `book-tags` | web | reasoning | balanced | - |
+| `book-tags` | web | reasoning | balanced | the tags of a joined audiobook or album |
 | `audio-content` | - | - | light | - |
 | `film-year` | web | reasoning | balanced | - |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light | - |
@@ -312,9 +312,9 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced | - |
 | `film-identify` | - | web, reasoning | precise | - |
 | `ambiguous-editions` | web | reasoning | balanced | - |
-| `commentary-names` | - | reasoning, web | balanced | - |
-| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | - |
-| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | - |
+| `commentary-names` | - | reasoning, web | balanced | what a numbered commentary track is called, from its speakers' introductions |
+| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | which people the voices of a transcript are, and how their names are written |
+| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | the names of extras whose file names say nothing |
 | `bonus-category` | - | - | light | - |
 | `track-role` | - | - | light | - |
 | `commentary-judge` | - | reasoning | balanced | - |

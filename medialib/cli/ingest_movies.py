@@ -106,14 +106,17 @@ A |  | let language models help (docs/models.md): in a full ingest
                   and extras steps ask a model. Without -A none is asked,
                   and -O extras-chapters is refused.
 """ + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
-P | <text> | with -A: your own instructions for the chapters. For
-                  the extras, where they start and how they are titled, e.g.
-                  "a chapter per scene"; the model then reasons at medium
-                  effort and may search the web where it can. For chapters
-                  from ChapterDB, which set a film gets and how
-                  its titles are translated, where a model is asked at all.
-                  Not used for any other step -A helps with. With -O,
-                  extras-chapters or chapters has to be among the phases.
+P | <text> | with -A: your own instructions for the chapters and for
+                  names. For the extras' chapters, where they start and how
+                  they are titled, e.g. "a chapter per scene"; the model then
+                  reasons at medium effort and may search the web where it
+                  can. For chapters from ChapterDB, which set a film
+                  gets and how its titles are translated. For names, those
+                  of extras whose file names say nothing, of numbered
+                  commentaries, and of the speakers in their transcripts.
+                  They make no step ask a model that would not, and no other
+                  step is given them. With -O, one of layout, commentary,
+                  names, chapters and extras-chapters has to be named.
 w |  | with -O tagging, subtitles, names or backups: carry out what
                   their dry run only prints. On its own it is refused.
 i | <file> | with -O tagging: the unmatched list, filled in with ids, read
