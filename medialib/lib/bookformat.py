@@ -8,13 +8,15 @@ that holds every speaker of its files, and to the highest rate among them.
 
 from __future__ import annotations
 
+import concurrent.futures
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import NamedTuple
 
 from medialib.lib import channellayout, enums, formatting, mediaprobe
 
-__all__ = ["Fit", "Shape", "all_opus", "differences", "fits", "shape_of"]
+__all__ = ["Fit", "Shape", "account", "all_opus", "differences", "fits",
+           "shape_of", "shapes_of"]
 
 # The most any of the encoders here takes.
 _HIGHEST_RATE = 96000
@@ -59,24 +61,62 @@ def shape_of(path: str) -> Shape | None:
                      str(about.get("sample_rate") or ""))))
 
 
+def shapes_of(paths: Iterable[str]) -> dict[str, Shape]:
+    """The shape of each file, without those ffprobe finds no audio in."""
+    paths = list(paths)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        found = zip(paths, pool.map(shape_of, paths), strict=True)
+        return {path: shape for path, shape in found if shape is not None}
+
+
 def _speakers(shape: Shape) -> tuple[int, int]:
     """The same for 5.1 and 5.1(side), which players do not tell apart."""
     return (shape.channels,
             channellayout.settled(shape.channels, shape.layout))
 
 
+# What has to be the same for files to follow each other: its name, what is
+# compared, and how a file's own is said.
+_KINDS: tuple[tuple[str, Callable[[Shape], object],
+                    Callable[[Shape], str]], ...] = (
+    ("format", lambda one: (one.extension, one.codec, one.profile),
+     lambda one: " ".join(filter(None, (one.codec, one.profile)))),
+    ("channel layout", _speakers,
+     lambda one: one.layout or "%d channels" % one.channels),
+    ("sample rate", lambda one: one.rate, lambda one: "%d Hz" % one.rate),
+)
+# How many files are named before the rest is only counted.
+_NAMED = 3
+
+
 def differences(shapes: Mapping[str, Shape]) -> list[str]:
     """In what the files differ, in words; nothing for a book that can be
     joined as it is."""
-    found = shapes.values()
+    return [name for name, key, _ in _KINDS
+            if len({key(one) for one in shapes.values()}) > 1]
+
+
+def account(shapes: Mapping[str, Shape]) -> str:
+    """In what the files differ, and which of them: what most are, then the
+    others by name."""
     said = []
-    if len({(one.extension, one.codec, one.profile) for one in found}) > 1:
-        said.append("format")
-    if len({_speakers(one) for one in found}) > 1:
-        said.append("channel layout")
-    if len({one.rate for one in found}) > 1:
-        said.append("sample rate")
-    return said
+    for name, key, tell in _KINDS:
+        sorts: dict[object, list[str]] = {}
+        for path, one in shapes.items():
+            sorts.setdefault(key(one), []).append(path)
+        if len(sorts) < 2:
+            continue
+        most, *others = sorted(sorts.values(), key=len, reverse=True)
+        parts = ["%d %s" % (len(most), tell(shapes[most[0]]))]
+        for paths in others:
+            names = ", ".join('"%s"' % os.path.basename(path)
+                              for path in paths[:_NAMED])
+            if len(paths) > _NAMED:
+                names += " and %d more" % (len(paths) - _NAMED)
+            parts.append("%d %s (%s)" % (len(paths), tell(shapes[paths[0]]),
+                                         names))
+        said.append("%s: %s" % (name, ", ".join(parts)))
+    return "; ".join(said)
 
 
 def all_opus(shapes: Mapping[str, Shape]) -> bool:

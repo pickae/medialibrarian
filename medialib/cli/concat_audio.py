@@ -3,8 +3,9 @@
 A sub-folder's tracks are gathered recursively and joined into one file, and the
 result gets the two things a book needs: chapter marks, and a cover image. Which
 of the formats a sub-folder holds decides how the join is done, and a folder
-holding two of them is skipped rather than mangled - mp3, opus, aac, m4a and
-flac streams cannot be concatenated with each other.
+holding two of them is refused rather than mangled - mp3, opus, aac, m4a and
+flac streams cannot be concatenated with each other. So is one whose files
+differ in channel layout or sample rate.
 
 The chapters come from a cue sheet when the folder holds one audio file and a cue
 that describes it, and from the individual files otherwise - one chapter per
@@ -33,6 +34,7 @@ from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
+    bookformat,
     chapters,
     cleannamescollectively,
     cleannamesindividually,
@@ -85,6 +87,8 @@ USAGE_TAIL = """
     requires per desired output file one subfolder in input
     each subfolder respectively needs to have only one of mp3, opus, aac,
     m4a (incl. xHE-AAC) or flac audio
+    and its files need to have the same channel layout and sample rate;
+    one that mixes them is left out and the run ends with an error
     those can be in various recursive folders
     the naming of those files and subfolders should reflect the desired order
 
@@ -175,19 +179,27 @@ FORMATS = {
 
 # The order the formats are counted in, which decides the label a single-format
 # folder is announced with - and the order the per-format counts are listed in
-# when a folder holding more than one of them is passed over.
+# when a folder holding more than one of them is refused.
 FORMAT_ORDER = (("mp3", "MP3"), ("opus", "Opus"), ("aac", "AAC"),
                 ("m4a", "M4A"), ("flac", "FLAC"), ("wav", "WAV"))
 
 
 def _mixed_formats_note(scan: "Scan") -> str:
-    """Why a folder holding two of the formats is passed over, with the tally
+    """Why a folder holding two of the formats makes no book, with the tally
     that says which two - built from FORMAT_ORDER so a format added to the table
     appears here without anyone remembering to add it."""
     counts = " ".join("%s:%d" % (fmt, scan.counts[fmt])
                       for fmt, _label in FORMAT_ORDER)
-    return ("Skipping: mixed audio formats (%s) cannot be concatenated"
-            % counts)
+    return ("mixed audio formats (%s) cannot be joined. convert-and-concat "
+            "(without -c) converts them to one." % counts)
+
+
+def _differing_note(shapes: dict) -> str:
+    """Why files of one format still cannot follow each other in one track: a
+    player reopens its output at every change, or plays the rest wrongly."""
+    return ("its files differ, so that they cannot be joined - %s. "
+            "convert-and-concat (without -c) makes them alike."
+            % bookformat.account(shapes))
 
 
 def _already_present_note() -> str:
@@ -627,7 +639,8 @@ class Run:
                 line += "    %s\n" % note
             self.console.write(line)
 
-    def record_failure(self, name: str, reason: str) -> None:
+    def record_failure(self, name: str, reason: str,
+                       listed: str = "") -> None:
         """A sub-folder whose join produced no file: said at once, and recorded
         where the run that has to set an exit status can read it.
 
@@ -635,13 +648,15 @@ class Run:
         in one of them is invisible to the run - the same reason the safety log
         is one. The line names its sub-folder rather than relying on position:
         it goes out after a join that may have taken minutes, by which time
-        another worker's heading has been printed.
+        another worker's heading has been printed. ``listed`` is what the list
+        that closes the run says beside the name.
         """
         sys.stderr.write('\n!!! "%s": %s\n' % (name, reason))
         try:
             with open(self.failure_file, "a", encoding="utf-8",
                       errors="surrogateescape") as handle:
-                handle.write("%s\n" % name)
+                handle.write("%s\n" % " - ".join(filter(
+                    None, (name, " ".join(listed.split())))))
         except OSError:
             pass
 
@@ -720,11 +735,12 @@ class Run:
 
         # On the progress line itself rather than through step(): a quiet run
         # shows only the heading, which promises processing that never happens.
-        if len(present) != 1:
-            if scan.audio_files > 0:
-                self.report_progress(name, _mixed_formats_note(scan))
-            else:
-                self.report_progress(name, _nothing_found_note())
+        if not present:
+            self.report_progress(name, _nothing_found_note())
+            return
+        if len(present) > 1:
+            self.report_progress(name)
+            self.record_failure(name, _mixed_formats_note(scan))
             return
 
         fmt, label = present[0]
@@ -750,6 +766,11 @@ class Run:
             return
 
         sources = _sorted_by_extension(input_path, FORMATS[fmt][0])
+        shapes = bookformat.shapes_of(sources)
+        if bookformat.differences(shapes):
+            self.record_failure(name, _differing_note(shapes),
+                                bookformat.account(shapes))
+            return
         size = int(_total_size(sources) * BOOK_SIZE_MARGIN) + BOOK_SIZE_SLACK
         scratch, claimed = self._book_scratch(size)
         if not scratch:

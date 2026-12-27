@@ -2516,7 +2516,7 @@ def _judge_groups(state: Run, jobs: int) -> dict:
                for track in members):
             verdicts[group] = True
     if state.uniform:
-        _even_out(state, groups, verdicts, jobs)
+        _even_out(state, groups, verdicts)
     measured = [track for group, members in groups.items()
                 if group not in verdicts for track in members]
     if not measured:
@@ -2553,20 +2553,16 @@ def _judge_groups(state: Run, jobs: int) -> dict:
     return verdicts
 
 
-def _even_out(state: Run, groups: dict, verdicts: dict, jobs: int) -> None:
+def _even_out(state: Run, groups: dict, verdicts: dict) -> None:
     """-u: which folders hold files that could not follow each other, and what
     their files are made to. A folder of nothing but Opus is left to its
     average: kept, its files are widened, which encodes nothing."""
-    import concurrent.futures
-    members = [track for group in groups.values() for track in group]
-    with concurrent.futures.ThreadPoolExecutor(
-            max_workers=max(1, jobs)) as pool:
-        shapes = dict(zip(members, pool.map(
-            lambda track: bookformat.shape_of(
-                os.path.join(state.input_dir, track)), members), strict=True))
+    shapes = bookformat.shapes_of(
+        os.path.join(state.input_dir, track)
+        for group in groups.values() for track in group)
     for group in sorted(groups, key=os.fsencode):
-        known = {track: shape for track in groups[group]
-                 if (shape := shapes[track]) is not None}
+        known = {track: shapes[path] for track in groups[group]
+                 if (path := os.path.join(state.input_dir, track)) in shapes}
         differing = bookformat.differences(known)
         # Of videos that are alike, one soundtrack may be taken out as it is
         # and another encoded, which folds it.
