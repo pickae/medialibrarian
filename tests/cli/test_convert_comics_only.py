@@ -12,6 +12,7 @@ from medialib.cli import convert_comics as cc
 from medialib.cli import convert_comics_archive as cca
 from medialib.cli import convert_comics_only as cco
 from medialib.lib import (
+    aiads,
     aicomicads,
     aicomicchapters,
     aicomicpage,
@@ -232,6 +233,11 @@ class TestOnlyEmpty:
         assert not (out / "AllTiny.cbz").exists()
 
 
+def _judged(*ads: bool) -> list:
+    """The verdicts on a book's pages, the ones to go called ads."""
+    return [aiads.Verdict("ad" if ad else "book", "high") for ad in ads]
+
+
 class TestNamedCover:
     def test_it_comes_first_and_is_never_an_ad(self, tmp_path, monkeypatch):
         """A "cover.jpg" beside numbered pages: shown to the check as page 1,
@@ -243,14 +249,14 @@ class TestNamedCover:
         _make_cbz(lib / "Salt.cbz", {
             "001.jpg": story, "002.jpg": promo, "cover.jpg": cover})
         shown: list[str] = []
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aiads, "models_for", lambda _kind: [object()])
         monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
 
-        def fake_are_ads(paths, **_kw):
+        def fake_verdicts(paths, **_kw):
             shown.extend(os.path.basename(path) for path in paths)
-            return [True, False, True]
+            return _judged(True, False, True)
 
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicads, "verdicts", fake_verdicts)
 
         rc = cc.main(["-O", "ads", "-A", str(lib), str(out)],
                      program="convert-comics")
@@ -277,14 +283,14 @@ class TestOnlyOutput:
         existing = (out / "01 One.cbz").read_bytes()
 
         checked: list[int] = []
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aiads, "models_for", lambda _kind: [object()])
         monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
 
-        def fake_are_ads(paths, **_kw):
+        def fake_verdicts(paths, **_kw):
             checked.append(len(paths))
-            return [False, True]
+            return _judged(False, True)
 
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicads, "verdicts", fake_verdicts)
 
         rc = cc.main(["-O", "ads", "-A", str(lib), str(out)],
                      program="convert-comics")
@@ -330,15 +336,15 @@ class TestOnlyAds:
         )
 
         seen_chapters = []
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aiads, "models_for", lambda _kind: [object()])
         monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
 
-        def fake_are_ads(paths, *, chapters=(), **_kw):
+        def fake_verdicts(paths, *, chapters=(), **_kw):
             seen_chapters.append(list(chapters))
             # Drop last page of Part One (index 1) and last page of book (index 3)
-            return [False, True, False, True]
+            return _judged(False, True, False, True)
 
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicads, "verdicts", fake_verdicts)
 
         rc = cc.main(["-O", "ads", "-A", str(lib), str(out)],
                      program="convert-comics")
@@ -825,7 +831,7 @@ class TestOnlyParallelPhasesAndResumability:
         """A stubbed scan that calls the pages at ``ads`` ads, and a chapter
         search handed what it read; either separate look fails the test."""
         monkeypatch.setattr(aicomicpage, "resolve_models", lambda: [])
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aiads, "models_for", lambda _kind: [object()])
         monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
         monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 3)
         monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
@@ -834,7 +840,7 @@ class TestOnlyParallelPhasesAndResumability:
         def fake_scan(paths, **_kw):
             seen.append(len(paths))
             return aicomicscan.Scan(
-                [i in ads for i in range(len(paths))],
+                _judged(*(i in ads for i in range(len(paths)))),
                 [aicomicchapters.PageRead()] * len(paths))
 
         def fake_find_chapters(paths, *, reads=None, **_kw):
@@ -845,7 +851,7 @@ class TestOnlyParallelPhasesAndResumability:
             ]
 
         monkeypatch.setattr(aicomicscan, "scan_pages", fake_scan)
-        monkeypatch.setattr(aicomicads, "are_ads", _not_asked)
+        monkeypatch.setattr(aicomicads, "verdicts", _not_asked)
         monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
                             fake_find_chapters)
 
@@ -905,11 +911,11 @@ class TestOnlyParallelPhasesAndResumability:
         self._scanning(monkeypatch, (), seen)
         checked: list[int] = []
 
-        def fake_are_ads(paths, **_kw):
+        def fake_verdicts(paths, **_kw):
             checked.append(len(paths))
-            return [False] * len(paths)
+            return _judged(*[False] * len(paths))
 
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicads, "verdicts", fake_verdicts)
         assert cc.main(["-O", "ads,chapters", "-A", str(lib),
                         str(tmp_path / "out")], program="convert-comics") == 0
         assert (seen, checked) == ([], [2])
@@ -965,20 +971,20 @@ class TestOnlyParallelPhasesAndResumability:
 
         ads_calls = 0
         chapter_calls = 0
-        monkeypatch.setattr(aicomicads, "resolve_models", lambda: [object()])
+        monkeypatch.setattr(aiads, "models_for", lambda _kind: [object()])
         monkeypatch.setattr(aicomicchapters, "enabled", lambda: True)
         monkeypatch.setattr(aicomicchapters, "min_pages", lambda: 2)
         monkeypatch.setattr(comicchapters, "styles", lambda: ("comicinfo",))
         monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_kw: 0)
 
-        def fake_are_ads(paths, **_kw):
+        def fake_verdicts(paths, **_kw):
             nonlocal ads_calls
             ads_calls += 1
-            return [False] * len(paths)
+            return _judged(*[False] * len(paths))
 
         def fake_scan(paths, **_kw):
             return aicomicscan.Scan(
-                fake_are_ads(paths),
+                fake_verdicts(paths),
                 [aicomicchapters.PageRead()] * len(paths))
 
         def fake_find_chapters(paths, **_kw):
@@ -987,7 +993,7 @@ class TestOnlyParallelPhasesAndResumability:
             return []
 
         monkeypatch.setattr(aicomicscan, "scan_pages", fake_scan)
-        monkeypatch.setattr(aicomicads, "are_ads", fake_are_ads)
+        monkeypatch.setattr(aicomicads, "verdicts", fake_verdicts)
         monkeypatch.setattr(aicomicchapters, "find_comic_chapters",
                             fake_find_chapters)
 

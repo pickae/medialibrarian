@@ -10,14 +10,13 @@ from pathlib import Path
 import pytest
 
 from medialib.lib import (
+    aiads,
     aidocumentads,
-    llmclient,
     llmroster,
     modelmeter,
     pdfobjects,
     pdfocr,
     pdfpages,
-    settings,
     tooldeps,
 )
 
@@ -41,7 +40,7 @@ class _FakeBound:
         return 1
 
     def ask_pictures(self, system, group_prompt, alone_prompt, images, tally,
-                     *, objects=False):
+                     *, objects=False, reask=None):
         self.calls.append({
             "system": system,
             "group_prompt": group_prompt,
@@ -66,85 +65,26 @@ class _FakeLlm:
         yield self._bound
 
 
-class TestPromptsAndRanges:
-    def test_system_prompt_uses_shared_ad_criteria(self):
-        lower = aidocumentads.SYSTEM.lower()
-        assert "small thumbnails" in lower
-        assert "towards the end" in lower
-        assert "different color scheme" in lower
-
-    def test_group_and_page_prompts(self):
-        gp = aidocumentads.group_prompt(range(1, 5), 20, doc_name="manual")
-        assert "pages 1-4 in that order out of a total 20 of manual" in gp
-        assert "Image 1 to Image 4" in gp
-        pp = aidocumentads.page_prompt(20, 20, doc_name="manual")
-        assert "page 20 out of a total 20 of manual" in pp
+def _judged(*ads):
+    return [aiads.Verdict("ad" if ad else "book", "high") for ad in ads]
 
 
-class TestParseVerdict:
-    @pytest.mark.parametrize("answer,expected", [
-        ('{"verdict": "ad", "confidence": "high", "why": "backlist grid"}', True),
-        ('{"verdict": "ad", "confidence": "medium", "why": "maybe promo"}', False),
-        ('{"verdict": "ad", "confidence": "low", "why": "guess"}', False),
-        ('{"verdict": "book", "confidence": "high", "why": "body text"}', False),
-        ('{"verdict": "unsure", "confidence": "high", "why": "ambiguous"}', False),
-        ("not json", False),
-    ])
-    def test_parse_verdict_requires_high_confidence(self, answer, expected):
-        should_drop, _why = aidocumentads.parse_verdict(answer)
-        assert should_drop is expected
+def test_a_document_needs_a_sure_verdict():
+    verdicts = [aiads.Verdict("ad", "medium"), aiads.Verdict("ad", "high"),
+                aiads.Verdict("book", "high")]
+    assert aiads.to_drop(verdicts, aidocumentads.KIND,
+                         paths=["1.jpg", "2.jpg", "3.jpg"]) == {1}
 
 
-class TestAreAds:
-    def test_batches_and_merges_tally(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(llmroster, "batch_size", lambda *_a: 2)
-        pages = [str(tmp_path / f"p{i}.jpg") for i in range(1, 4)]
-        for p in pages:
-            Path(p).write_bytes(b"\xff\xd8\xff")
-        bound = _FakeBound("vision", [
-            [
-                json.dumps({"verdict": "book", "confidence": "high", "why": "text"}),
-                json.dumps({"verdict": "ad", "confidence": "high", "why": "promo"}),
-            ],
-            [
-                json.dumps({"verdict": "ad", "confidence": "medium", "why": "maybe"}),
-            ],
-        ])
-        tally = modelmeter.Tally()
-        verdicts = aidocumentads.are_ads(
-            pages, doc_name="doc", models=[_FakeLlm(bound)], tally=tally,
-            prepare=lambda path, _dest: path,
-        )
-        assert verdicts == [False, True, False]
-        assert len(bound.calls) == 2
-        assert tally.requests == 2
-        assert tally.tokens == 84
-
-    def test_switch_off_skips_models(self, tmp_path, monkeypatch):
-        monkeypatch.setenv(aidocumentads.SWITCH_VARIABLE, "off")
-        settings.load()
-        bound = _FakeBound("vision", [])
-        verdicts = aidocumentads.are_ads(
-            [str(tmp_path / "p1.jpg"), str(tmp_path / "p2.jpg")],
-            models=[_FakeLlm(bound)],
-            prepare=lambda path, _dest: path,
-        )
-        assert verdicts == [False, False]
-        assert bound.calls == []
-
-    def test_falls_back_to_next_model_on_error(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(llmroster, "batch_size", lambda *_a: 4)
-        pages = [str(tmp_path / "p1.jpg"), str(tmp_path / "p2.jpg")]
-        broken = _FakeBound("broken", [llmclient.LlmError("down")])
-        backup = _FakeBound("backup", [[
-            json.dumps({"verdict": "book", "confidence": "high", "why": "ok"}),
-            json.dumps({"verdict": "ad", "confidence": "high", "why": "ad"}),
-        ]])
-        verdicts = aidocumentads.are_ads(
-            pages, models=[_FakeLlm(broken), _FakeLlm(backup)],
-            prepare=lambda path, _dest: path,
-        )
-        assert verdicts == [False, True]
+def test_what_the_check_used_is_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(llmroster, "batch_size", lambda *_a: 2)
+    pages = [str(tmp_path / ("p%d.jpg" % number)) for number in (1, 2, 3)]
+    answer = json.dumps({"verdict": "book", "confidence": "high"})
+    bound = _FakeBound("vision", [[answer, answer], [answer]])
+    tally = modelmeter.Tally()
+    aidocumentads.verdicts(pages, models=[_FakeLlm(bound)], tally=tally,
+                           prepare=lambda path, _dest: path)
+    assert (tally.requests, tally.tokens) == (2, 84)
 
 
 @pytest.mark.fs
@@ -152,17 +92,23 @@ class TestFilters:
     def test_filter_image_ads_drops_confirmed_and_guards_all_flagged(self):
         pages = ["p1.jpg", "p2.jpg", "p3.jpg"]
         kept, dropped = aidocumentads.filter_image_ads(
-            pages, doc_name="doc", check_ads=lambda *_a, **_k: [False, True, False],
+            pages, doc_name="doc", check_ads=lambda *_a, **_k: _judged(False, True, False),
         )
         assert kept == ["p1.jpg", "p3.jpg"]
         assert dropped == 1
 
         # All flagged -> keep all
         kept_all, dropped_all = aidocumentads.filter_image_ads(
-            pages, doc_name="doc", check_ads=lambda *_a, **_k: [True, True, True],
+            pages, doc_name="doc", check_ads=lambda *_a, **_k: _judged(True, True, True),
         )
         assert kept_all == pages
         assert dropped_all == 0
+
+        # The named cover stays, whatever the model took it for.
+        assert aidocumentads.filter_image_ads(
+            ["cover.jpg", "p2.jpg", "p3.jpg"], doc_name="doc",
+            check_ads=lambda *_a, **_k: _judged(True, True, False),
+        ) == (["cover.jpg", "p3.jpg"], 1)
 
         # Single page -> never checked
         called = []
@@ -201,7 +147,7 @@ class TestFilters:
     def _checked(self, src, *verdicts):
         return aidocumentads.filter_pdf_ads(
             src, str(self.scratch), doc_name="book",
-            check_ads=lambda *_a, **_k: list(verdicts))
+            check_ads=lambda *_a, **_k: _judged(*verdicts))
 
     def test_ad_pages_of_a_pdf_go(self, book):
         self.withdrawn = ["PDF/A-2b"]

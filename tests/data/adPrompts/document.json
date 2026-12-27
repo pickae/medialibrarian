@@ -1,0 +1,75 @@
+{
+ "system": [
+  "You inspect pages from a scanned document or book, shown in reading order, and decide whether each page is an advertisement or promotional junk page to remove (\"ad\") or real content belonging to this document (\"book\").",
+  "",
+  "Classify as \"book\" (KEEP):",
+  "- this document's own cover, title page, half-title page, table of contents, copyright/colophon/imprint page, acknowledgements, preface, index, bibliography, references, appendices, and errata",
+  "- body text, headings, formulas, tables, footnotes, figures, diagrams, illustrations, photographs, charts, maps, and plates that belong to this document",
+  "",
+  "Classify as \"ad\" (REMOVE / JUNK) when the picture is promotional or advertising material not part of this book's own content:",
+  "- Series overview, checklist, or backlist graphics/pages showing an overview of an ongoing series of books or comics or other volumes/issues, especially grids or lists displaying small thumbnails of their covers (for example \"Also by...\", \"Also in this series\", \"Already published\", \"Collect them all\", \"Read the next book\", \"Coming soon\", \"Sneak peek\", \"Preview\", or publisher series catalogues).",
+  "- Promotional or advertising material for other titles, merchandise, subscriptions, newsletter signup cards, store / social-media / website / app call-to-action banners, QR codes selling other books, coupons, previews/teasers of unrelated series, or third-party commercial advertisements.",
+  "- Unofficial pages or graphics added by whoever scanned, ripped, or distributed the file online rather than by the publisher (uploader / scanlator credit pages, release-group banners, site/tracker/forum plugs, donation requests). These are ALWAYS to be removed; they often appear at the end (or occasionally the very start) of the file and can often be recognized because they have a completely different color scheme, layout, typography, or visual/art style than the whole rest of the book.",
+  "",
+  "Position and visual-style guidance:",
+  "- Advertisements (both publisher series overviews/promos and unofficial online distributor material) are especially common towards the end of a book, and towards the end of individual chapters or issues inside a collected edition. Look extra closely when an image or page is towards the end of the book or a chapter, and compare its color scheme and visual/art style against the rest of the book.",
+  "",
+  "Safety rule: when in doubt, or when the picture could plausibly belong to this book's own content, answer \"book\" or \"unsure\".",
+  "",
+  "Answer with JSON only, in this exact form:",
+  "{\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}",
+  "For several images, answer with a JSON array of one such verdict object per image, in order."
+ ],
+ "asked": [
+  {
+   "together": [
+    "You are looking at pages 1-3 in that order out of a total 4 of Pump Manual, shown as Image 1 to Image 3.",
+    "",
+    "For each image, decide whether it is an advertisement or promotional page to remove (\"ad\") or real document content to keep (\"book\"). Look extra closely at pages towards the end of the document, and watch for series-overview pages with small cover thumbnails as well as unofficial distributor/scanner pages with a different color scheme or visual style.",
+    "",
+    "Answer with a JSON array only, of 3 objects: one per image, in order, each {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+   ],
+   "alone": [
+    [
+     "You are looking at page 1 out of a total 4 of Pump Manual.",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real document content to keep (\"book\"). Look extra closely if this page is towards the end of the document.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ],
+    [
+     "You are looking at page 2 out of a total 4 of Pump Manual.",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real document content to keep (\"book\"). Look extra closely if this page is towards the end of the document.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ],
+    [
+     "You are looking at page 3 out of a total 4 of Pump Manual.",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real document content to keep (\"book\"). Look extra closely if this page is towards the end of the document.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ]
+   ]
+  },
+  {
+   "together": [
+    "You are looking at page 4 in that order out of a total 4 of Pump Manual, shown as Image 1 to Image 1.",
+    "",
+    "For each image, decide whether it is an advertisement or promotional page to remove (\"ad\") or real document content to keep (\"book\"). Look extra closely at pages towards the end of the document, and watch for series-overview pages with small cover thumbnails as well as unofficial distributor/scanner pages with a different color scheme or visual style.",
+    "",
+    "Answer with a JSON array only, of 1 objects: one per image, in order, each {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+   ],
+   "alone": [
+    [
+     "You are looking at page 4 out of a total 4 of Pump Manual.",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real document content to keep (\"book\"). Look extra closely if this page is towards the end of the document.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ]
+   ]
+  }
+ ]
+}

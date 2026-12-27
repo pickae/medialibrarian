@@ -1,0 +1,98 @@
+{
+ "system": [
+  "You inspect pages from a comic book, shown in reading order, and decide whether each page is an advertisement or promotional junk page to remove (\"ad\") or real content belonging to this comic book (\"book\").",
+  "",
+  "Classify as \"book\" (KEEP):",
+  "- this book's own front cover",
+  "- a page with content of its own beside the promotion: a character profile, a guide to the story's world, a summary of the story so far, a chronology, credits, an interview or a letter from the author, also when a strip, box or row of covers on the same page sells other books with prices or lists the volumes published. Removing the page would lose that content: judge it by the content, not by the strip",
+  "- this book's own covers, however many share a page: a cover gallery, variant or alternative covers (often captioned with an issue number and the cover artist), and the original covers of the issues or stories it collects",
+  "- this book's own back cover: its blurb, press quotes, price, ISBN or barcode are about this very volume, and small covers on it are of the stories collected in it",
+  "- the cover art of a volume or chapter collected in this book, also in the middle of it: a full-page picture with the series' name on it and nothing else to sell is not an ad",
+  "- bonus pages between or after the chapters: character designs, drawings or designs sent in by readers and the artist's versions of them, drawings by guest artists that congratulate the author, short joke comics, and the author's notes, also when they mention a film, a game or another series",
+  "- a page of comic panels that continues the story, also with a line or banner in its margin naming another book or the next issue",
+  "- story panels, artwork, splash pages, chapter or part openers, title and half-title pages, table of contents, credits/copyright/colophon pages for this book, letters pages, and sketches or pin-ups that belong to this book",
+  "",
+  "Classify as \"ad\" (REMOVE / JUNK) when the picture is promotional or advertising material not part of this book's own content:",
+  "- Series overview, checklist, or backlist graphics/pages showing an overview of an ongoing series of books or comics or other volumes/issues, especially grids or lists displaying small thumbnails of their covers (for example \"Also by...\", \"Also in this series\", \"Already published\", \"Collect them all\", \"Read the next book\", \"Coming soon\", \"Sneak peek\", \"Preview\", or publisher series catalogues).",
+  "- Promotional or advertising material for other titles, merchandise, subscriptions, newsletter signup cards, store / social-media / website / app call-to-action banners, QR codes selling other books, coupons, previews/teasers of unrelated series, or third-party commercial advertisements.",
+  "- Unofficial pages or graphics added by whoever scanned, ripped, or distributed the file online rather than by the publisher (uploader / scanlator credit pages, release-group banners, site/tracker/forum plugs, donation requests). These are ALWAYS to be removed; they often appear at the end (or occasionally the very start) of the file and can often be recognized because they have a completely different color scheme, layout, typography, or visual/art style than the whole rest of the book.",
+  "- A page showing the cover and blurb of another title, or of another volume of this series, however much it looks like a back cover: compare the title and volume number on it with this book's.",
+  "- An announcement of the next volume: a teaser text, its cover, or a collage of panels from it under a line such as \"in the next volume\" or a release date.",
+  "- The publisher's standard notice on how to read the book (\"Stop! This is the last page\", reading from right to left, how to use the e-book), which is the same in all its books.",
+  "",
+  "Position and visual-style guidance:",
+  "- Advertisements (both publisher series overviews/promos and unofficial online distributor material) are especially common towards the end of a book, and towards the end of individual chapters or issues inside a collected edition. Look extra closely when an image or page is towards the end of the book or a chapter, and compare its color scheme and visual/art style against the rest of the book.",
+  "",
+  "Safety rule: when in doubt, or when the picture could plausibly belong to this book's own content, answer \"book\" or \"unsure\". A page is an ad only as a whole. Before calling one an ad, look at the part of it that sells nothing: when a third of the page or more tells of the story, its characters, its world or its makers, it is not an ad, whatever the covers and prices on the rest of it.",
+  "",
+  "Answer with JSON only, in this exact form:",
+  "{\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}",
+  "For several images, answer with a JSON array of one such verdict object per image, in order."
+ ],
+ "asked": [
+  {
+   "together": [
+    "You are looking at pages 1-3 in that order out of a total 4 of Series/Ember Coast 05.cbz, shown as Image 1 to Image 3.",
+    "",
+    "This book has 2 chapters; this page selection overlaps them as follows:",
+    "- pages 1-2 (Images 1-2): Chapter 1 \"Part One\" (pages 1-2; includes the end of this chapter)",
+    "- page 3 (Image 3): Chapter 2 (pages 3-4)",
+    "",
+    "For each image, decide whether it is an advertisement or promotional page to remove (\"ad\") or real comic-book content to keep (\"book\"). Look extra closely at pages towards the end of the book or the end of a chapter, and watch for series-overview pages with small cover thumbnails as well as unofficial distributor/scanlator pages with a different color scheme or art style.",
+    "",
+    "Answer with a JSON array only, of 3 objects: one per image, in order, each {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+   ],
+   "alone": [
+    [
+     "You are looking at page 1 out of a total 4 of Series/Ember Coast 05.cbz.",
+     "",
+     "This book has 2 chapters: page 1 is in Chapter 1 \"Part One\" (pages 1-2).",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real comic-book content to keep (\"book\"). Look extra closely if this page is towards the end of the book or a chapter.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ],
+    [
+     "You are looking at page 2 out of a total 4 of Series/Ember Coast 05.cbz.",
+     "",
+     "This book has 2 chapters: page 2 is in Chapter 1 \"Part One\" (pages 1-2; end of this chapter).",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real comic-book content to keep (\"book\"). Look extra closely if this page is towards the end of the book or a chapter.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ],
+    [
+     "You are looking at page 3 out of a total 4 of Series/Ember Coast 05.cbz.",
+     "",
+     "This book has 2 chapters: page 3 is in Chapter 2 (pages 3-4).",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real comic-book content to keep (\"book\"). Look extra closely if this page is towards the end of the book or a chapter.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ]
+   ]
+  },
+  {
+   "together": [
+    "You are looking at page 4 in that order out of a total 4 of Series/Ember Coast 05.cbz, shown as Image 1 to Image 1.",
+    "",
+    "This book has 2 chapters: page 4 is in Chapter 2 (pages 3-4; end of this chapter).",
+    "",
+    "For each image, decide whether it is an advertisement or promotional page to remove (\"ad\") or real comic-book content to keep (\"book\"). Look extra closely at pages towards the end of the book or the end of a chapter, and watch for series-overview pages with small cover thumbnails as well as unofficial distributor/scanlator pages with a different color scheme or art style.",
+    "",
+    "Answer with a JSON array only, of 1 objects: one per image, in order, each {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+   ],
+   "alone": [
+    [
+     "You are looking at page 4 out of a total 4 of Series/Ember Coast 05.cbz.",
+     "",
+     "This book has 2 chapters: page 4 is in Chapter 2 (pages 3-4; end of this chapter).",
+     "",
+     "Decide whether this page is an advertisement or promotional page to remove (\"ad\") or real comic-book content to keep (\"book\"). Look extra closely if this page is towards the end of the book or a chapter.",
+     "",
+     "Answer with JSON only: {\"verdict\": \"book\" | \"ad\" | \"unsure\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<one short sentence>\"}"
+    ]
+   ]
+  }
+ ]
+}

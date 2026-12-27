@@ -81,7 +81,9 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
   alongside the 1-based page range out of the document's total page count.
 - Only an explicit, high-confidence `ad` verdict drops a page; `book`,
   `unsure`, medium/low confidence, unreadable JSON, an unrenderable image, or
-  any model error always keeps it.
+  any model error always keeps it. A page whose verdict cannot be read is asked
+  about again alone, and then of the next model.
+- A page image named `cover` stays, whatever the model takes it for.
 - Single-page documents, digitally signed PDFs, and any document where every
   page is flagged as an ad are left untouched.
 - A PDF that cannot be opened, or with a page that cannot be drawn, is not

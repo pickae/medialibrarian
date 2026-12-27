@@ -1,42 +1,20 @@
-"""Asking a vision model whether images inside an e-book are part of the book
-or advertising / publisher promotional junk, during ``ingest-books -d``.
+"""Which images inside an e-book are advertising or a publisher's promotion, for
+``ingest-books -d``.
 
-Without a vision model, ``ingest-books -d`` relies on two fixed filename
-substrings (``teaser``, ``backadd``), which can drop a real illustration whose
-name happens to match and miss advertisements with ordinary names. When a
-vision model is available (the :data:`llmroster.BOOK_IMAGE_CHECK` task, which
-needs ``vision`` and leans ``light``), candidate images inside the unpacked
-e-book copy are shown to it:
+The images are judged by :mod:`medialib.lib.aiads`; here is what is particular to
+an e-book:
 
-* an image matching the junk-name substrings is shown to the model too, so a
-  false positive that is actually part of the book is rescued and kept;
-* an image is removed ONLY on an explicit, high-confidence ``"ad"`` verdict -
-  ``"book"``, ``"unsure"``, medium/low confidence, unreadable JSON, or a model
-  error always keeps the image;
-* the book's own cover (declared in the ``.opf`` manifest or named
-  ``cover.<ext>``) is never removed;
-* when :data:`SWITCH_VARIABLE` (``bookJunkImagesLlm``) is ``off``, or no vision
-  model is configured or able to see images, the run falls back cleanly to the
-  existing junk-name substring check.
-
-A book's candidate images are shown in groups of up to the
-``bookJunkImagesBatch`` setting (lowered for a small context window,
-:func:`llmroster.batch_size`), each picture after its number in one request
-whose answer is a JSON array of one verdict object per picture
-(:meth:`llmclient.Llm.ask_pictures`). Each verdict is held to the same strict
-rules as a single answer. A group whose request fails, or whose answer is not
-an array of one object per picture, is asked again one picture at a time,
-each with its own single-image prompt; so is a picture whose own verdict in
-the array is unreadable. A picture that is not one every vision API takes,
-even after preparing it for looking, is always asked alone.
-
-What the model was asked is counted (:mod:`medialib.lib.modelmeter`), logged,
-and recorded for the run's total.
+* the book's own cover, declared in the ``.opf`` manifest or named
+  ``cover.<ext>``, is not looked at and stays;
+* an image whose name holds a junk word is looked at like the others, first, so
+  one that is part of the book after all is kept;
+* a picture is described by its path and size inside the book;
+* where no model could look - the ``bookJunkImagesLlm`` setting is ``off``, none
+  is set up, or none sees pictures - the junk words in the names decide.
 """
 
 from __future__ import annotations
 
-import contextlib
 import os
 import tempfile
 import urllib.parse
@@ -46,68 +24,47 @@ from collections.abc import Callable, Sequence
 from medialib.lib import (
     aiads,
     formatting,
-    llmbatch,
     llmclient,
     llmpages,
     llmroster,
-    modelmeter,
     runlog,
-    safety,
-    settings,
 )
 
 __all__ = [
-    "SWITCH_VARIABLE",
-    "PURPOSE",
-    "LOOK_GEOMETRY",
+    "KIND",
     "MAX_IMAGES_PER_BOOK",
-    "VERDICTS",
-    "CONFIDENCES",
-    "SYSTEM",
-    "Verdict",
-    "enabled",
+    "batch_prompt",
+    "junk_images",
     "matches_junk_name",
     "prompt",
-    "batch_prompt",
-    "parse_verdict",
-    "should_drop",
-    "classify_images",
-    "junk_images",
 ]
-
-# Whether the vision model is asked at all: on unless set to off.
-SWITCH_VARIABLE = "bookJunkImagesLlm"
-
-# What the model's requests are counted as in modelmeter output.
-PURPOSE = "images"
-
-# Maximum dimensions of a picture sent to the vision model: sharp enough to
-# read promotional text and tell a book illustration from an advert.
-LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 
 # Cap on candidate images inspected per book so an image-heavy textbook does
 # not trigger hundreds of vision calls. Substring matches are always inspected
 # first; anything past the cap is kept untouched.
 MAX_IMAGES_PER_BOOK = 64
 
-VERDICTS = aiads.VERDICTS
-CONFIDENCES = aiads.CONFIDENCES
-Verdict = aiads.Verdict
-parse_verdict = aiads.parse_verdict
+# Whether a model is asked at all: on unless set to off.
+SWITCH_VARIABLE = "bookJunkImagesLlm"
 
-SYSTEM = aiads.system_prompt(
+KIND = aiads.Kind(
+    task=llmroster.BOOK_IMAGE_CHECK,
+    switch=SWITCH_VARIABLE,
+    purpose="images",
+    what="e-book",
+    unit="image",
     role=(
         "You classify images extracted from an e-book to decide whether "
         "each picture is part of the book or advertising / publisher "
         "promotional junk."
     ),
-    keep_items=(
+    keep=(
         "the book's own cover, title page, or half-title",
         "story illustrations, chapter headings, drop caps, ornaments, scene breaks",
         "maps, diagrams, charts, tables, equations, sheet music, photographs",
         "author portraits, publisher imprint/colophon logos on title or copyright pages",
     ),
-    extra_safety=(
+    safety=(
         'Never guess "ad" on an illustration, decorative graphic, or unclear '
         "picture. Filenames can be misleading (a real illustration may "
         'contain "teaser" or "backadd", and an advert may have a generic '
@@ -115,16 +72,6 @@ SYSTEM = aiads.system_prompt(
         "title and filename only as context."
     ),
 )
-
-_log = runlog.log
-_detail = runlog.detail
-
-Prepare = Callable[[str, str], str]
-
-
-def enabled() -> bool:
-    """Whether a run asks a vision model about e-book images: on unless off."""
-    return settings.switched_on(SWITCH_VARIABLE)
 
 
 def matches_junk_name(path: str, junk_substrings: Sequence[str]) -> bool:
@@ -195,12 +142,6 @@ def batch_prompt(pictures: Sequence[tuple[str, bool, int | None]],
     return "\n\n".join(lines) + "\n"
 
 
-def should_drop(verdict: Verdict | None) -> bool:
-    """Whether ``verdict`` authorises deleting the image. Always False unless
-    the model returned a valid, high-confidence ``"ad"`` verdict."""
-    return aiads.should_drop(verdict, allow_medium=False)
-
-
 def _norm_path(path: str) -> str:
     return os.path.normcase(os.path.normpath(os.path.abspath(path)))
 
@@ -269,52 +210,9 @@ def _is_cover_path(path: str, opf_covers: set[str],
     return stem == "cover" and not matches_junk_name(path, junk_substrings)
 
 
-_is_direct_picture = llmpages.is_direct_picture
-
-
 def _for_looking(path: str, dest: str) -> str:
-    """``path`` as a JPEG no larger than :data:`LOOK_GEOMETRY`, which every
-    vision API accepts (including rasterising SVG or shrinking huge scans),
-    written to ``dest``; ``path`` itself where conversion fails."""
-    return llmpages.prepared(path, dest, geometry=LOOK_GEOMETRY,
-                             original=llmpages.ALWAYS)
-
-
-def classify_images(images: Sequence[tuple[str, str, bool]],
-                    bound: llmclient.Llm, *, book_name: str = "",
-                    title: str = "", author: str = "",
-                    tally: modelmeter.Tally | None = None,
-                    spans: modelmeter.Spans | None = None,
-                    prepare: Prepare | None = None,
-                    scratch_dir: str = "") -> list[Verdict | None]:
-    """Ask ``bound`` about a group of e-book images in one numbered request
-    (:meth:`llmclient.Llm.ask_pictures`):
-    one verdict per ``(path, relative_path, matched_substring)`` of
-    ``images``, in order. Logs every decision; ``None`` (which keeps the
-    image) on any error or unreadable verdict.
-
-    A group the model does not answer with an array of one verdict per
-    picture is asked again one picture at a time, as is a picture whose own
-    verdict is unreadable, or that is not one every vision API takes."""
-    if not images:
-        return []
-    prepare = prepare or _for_looking
-    temp_ctx = (contextlib.nullcontext(scratch_dir) if scratch_dir
-                else tempfile.TemporaryDirectory(prefix="aibookimg."))
-    with temp_ctx as work:
-        pictures: list[str] = []
-        try:
-            for number, (path, _relative, _matched) in enumerate(images):
-                pictures.append(prepare(
-                    path, os.path.join(work, "look-%d.jpg" % number)))
-            return _classify_prepared(
-                images, pictures, bound, book_name=book_name, title=title,
-                author=author, tally=tally, spans=spans)
-        finally:
-            for (path, _relative, _matched), picture in zip(
-                    images[:len(pictures)], pictures, strict=True):
-                if picture != path:
-                    safety.remove_quietly(picture)
+    """``path`` as a JPEG to look at, or itself where it cannot be converted."""
+    return llmpages.prepared(path, dest, original=llmpages.ALWAYS)
 
 
 def _size(path: str) -> int | None:
@@ -324,201 +222,54 @@ def _size(path: str) -> int | None:
         return None
 
 
-def _timing(spans: modelmeter.Spans | None):
-    return spans.timing() if spans is not None else contextlib.nullcontext()
-
-
-def _classify_prepared(images: Sequence[tuple[str, str, bool]],
-                       pictures: Sequence[str], bound: llmclient.Llm, *,
-                       book_name: str, title: str, author: str,
-                       tally: modelmeter.Tally | None,
-                       spans: modelmeter.Spans | None) -> list[Verdict | None]:
-    """:func:`classify_images` once each image is prepared as ``pictures``."""
-    sizes = [_size(path) for path, _relative, _matched in images]
-    verdicts: list[Verdict | None] = [None] * len(images)
-    # A picture the model's API would refuse fails the whole request it is in,
-    # so it is asked alone, where only its own request fails.
-    together = [at for at, picture in enumerate(pictures)
-                if _is_direct_picture(picture)]
-    alone = [at for at in range(len(images)) if at not in together]
-    if together:
-        request = batch_prompt(
-            [(images[at][1], images[at][2], sizes[at]) for at in together],
-            book_name, title=title, author=author)
-        alone_requests = [
-            prompt(images[at][1], book_name, title=title, author=author,
-                   matched_substring=images[at][2], size_bytes=sizes[at])
-            for at in together]
-        answers: list[str | None]
-        try:
-            with _timing(spans):
-                answers = bound.ask_pictures(
-                    SYSTEM, request, alone_requests,
-                    [pictures[at] for at in together], tally, objects=True,
-                    reask=lambda _index, text: parse_verdict(text) is None)
-        except llmclient.NOT_NOW:
-            raise
-        except llmclient.LlmError as error:
-            _log("    Book images: model error (%s) -> keep" % error)
-            answers = [None] * len(together)
-        for at, answer in zip(together, answers, strict=True):
-            relative_path = images[at][1]
-            if answer is None:
-                _log("    Book image %s: no answer from the model -> keep"
-                     % relative_path)
-                continue
-            verdict = parse_verdict(answer)
-            if verdict is None:
-                _log("    Book image %s: unreadable verdict -> keep" % relative_path)
-                continue
-            verdicts[at] = _logged(verdict, relative_path, images[at][2])
-    for at in alone:
-        _path, relative_path, matched = images[at]
-        verdicts[at] = _ask_alone(pictures[at], relative_path, matched,
-                                  sizes[at], bound, book_name=book_name,
-                                  title=title, author=author, tally=tally,
-                                  spans=spans)
-    return verdicts
-
-
-def _ask_alone(picture: str, relative_path: str, matched_substring: bool,
-               size_bytes: int | None, bound: llmclient.Llm, *,
-               book_name: str, title: str, author: str,
-               tally: modelmeter.Tally | None,
-               spans: modelmeter.Spans | None) -> Verdict | None:
-    """The logged verdict of one prepared picture, asked in a request of its
-    own; None on any error or unreadable verdict, unless the model cannot be
-    asked at all now (:data:`llmclient.NOT_NOW`, raised)."""
-    request = prompt(relative_path, book_name, title=title, author=author,
-                     matched_substring=matched_substring, size_bytes=size_bytes)
-    try:
-        with _timing(spans):
-            answer = bound.ask(SYSTEM, request, tally, images=[picture])
-    except llmclient.NOT_NOW:
-        raise
-    except llmclient.LlmError as error:
-        _log("    Book image %s: model error (%s) -> keep" % (relative_path, error))
-        return None
-    verdict = parse_verdict(answer)
-    if verdict is None:
-        _log("    Book image %s: unreadable verdict -> keep" % relative_path)
-        return None
-    return _logged(verdict, relative_path, matched_substring)
-
-
-def _logged(verdict: Verdict, relative_path: str,
-            matched_substring: bool) -> Verdict:
-    """``verdict`` on the image at ``relative_path``, its decision logged."""
-    reason = " - " + verdict.why if verdict.why else ""
-    if should_drop(verdict):
-        _log("    Book image %s: ad (high confidence) -> drop%s"
-             % (relative_path, reason))
-    elif matched_substring:
-        _log("    Book image %s: %s (%s confidence) -> keep "
-             "(rescued from junk name match)%s"
-             % (relative_path, verdict.verdict, verdict.confidence, reason))
-    else:
-        _log("    Book image %s: %s (%s confidence) -> keep%s"
-             % (relative_path, verdict.verdict, verdict.confidence, reason))
-    return verdict
-
-
 def junk_images(directory: str, image_paths: Sequence[str],
                 junk_substrings: Sequence[str], *, book_name: str = "",
                 lookers: Sequence[llmclient.Llm] | None = None,
                 meter_file: str = "",
-                prepare: Prepare | None = None) -> list[str]:
-    """Which images in ``image_paths`` (inside unpacked e-book ``directory``)
-    should be deleted under ``ingest-books -d``.
-
-    When :func:`enabled` is False, or no vision model is configured or able to
-    see images, falls back cleanly to ``junk_substrings``. Otherwise shows each
-    non-cover candidate image (substring matches first, up to
-    :data:`MAX_IMAGES_PER_BOOK`) to the first available vision model, in
-    groups of :func:`llmroster.batch_size` (:func:`classify_images`), those
-    it gave no verdict on to the next, and returns only those classified as
-    high-confidence ``"ad"``. An image no model gave a verdict on is kept.
-    """
+                prepare: Callable[[str, str], str] | None = None) -> list[str]:
+    """Which of ``image_paths``, inside the unpacked e-book ``directory``, are
+    to be deleted: the confident ads among the first
+    :data:`MAX_IMAGES_PER_BOOK`, those named like junk before the others. Where
+    no model could look, the ones named like junk."""
     if not image_paths:
         return []
-    fallback = [path for path in image_paths
-                if matches_junk_name(path, junk_substrings)]
-    if not enabled():
-        _detail("    Book images not checked by a model: the %s setting is off"
-                % SWITCH_VARIABLE)
-        return fallback
+    named = [path for path in image_paths
+             if matches_junk_name(path, junk_substrings)]
     if lookers is None:
-        lookers, why_none = llmroster.optional(llmroster.BOOK_IMAGE_CHECK)
-        if not lookers:
-            _detail("    Book images not checked by a model: %s" % why_none)
-            return fallback
-    if not lookers:
-        return fallback
+        lookers = aiads.models_for(KIND)
+    if not lookers or not aiads.enabled(KIND):
+        return named
 
-    title, author, opf_covers = _opf_metadata(directory)
-    non_cover = [path for path in image_paths
-                 if not _is_cover_path(path, opf_covers, junk_substrings)]
-    if not non_cover:
+    title, author, covers = _opf_metadata(directory)
+    images = [path for path in image_paths
+              if not _is_cover_path(path, covers, junk_substrings)]
+    images.sort(key=lambda path: path not in named)
+    del images[MAX_IMAGES_PER_BOOK:]
+    if not images:
         return []
-    # Prioritise junk-name matches so false positives are always inspected even
-    # in an image-heavy book that exceeds MAX_IMAGES_PER_BOOK.
-    matched_first = [path for path in non_cover
-                     if matches_junk_name(path, junk_substrings)]
-    others = [path for path in non_cover
-              if not matches_junk_name(path, junk_substrings)]
-    candidates = (matched_first + others)[:MAX_IMAGES_PER_BOOK]
+    labels = [os.path.relpath(path, directory).replace(os.sep, "/")
+              for path in images]
+    shown = [(label, path in named, _size(path))
+             for label, path in zip(labels, images, strict=True)]
 
-    tally, spans = modelmeter.Tally(), modelmeter.Spans()
-    dropped: list[str] = []
-    pending = candidates
-    checked = False
-    had_error = False
-    try:
-        with tempfile.TemporaryDirectory(prefix="aibookimg.") as scratch_dir:
-            for llm in lookers:
-                if not pending:
-                    break
-                try:
-                    with llm.serving(_detail) as bound:
-                        if not bound.sees_images():
-                            _detail("    %s does not see pictures"
-                                    % (bound.model or llm.name))
-                            continue
-                        checked = True
-                        groups = llmbatch.split(pending, llmroster.batch_size(
-                            llmroster.BOOK_IMAGE_CHECK, bound))
-                        for group in groups:
-                            verdicts = classify_images(
-                                [(path,
-                                  os.path.relpath(path, directory).replace(os.sep, "/"),
-                                  matches_junk_name(path, junk_substrings))
-                                 for path in group],
-                                bound,
-                                book_name=book_name,
-                                title=title,
-                                author=author,
-                                tally=tally,
-                                spans=spans,
-                                prepare=prepare,
-                                scratch_dir=scratch_dir,
-                            )
-                            for path, verdict in zip(group, verdicts, strict=True):
-                                if verdict is None:
-                                    continue
-                                pending = [left for left in pending
-                                           if left != path]
-                                if should_drop(verdict):
-                                    dropped.append(path)
-                except llmclient.LlmError as error:
-                    had_error = True
-                    _log("    Book images not checked by %s: %s"
-                         % (llm.name, error))
-    finally:
-        if tally.requests:
-            _log("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))
-        if meter_file and tally.requests:
-            modelmeter.record(meter_file, spans, tally)
+    def alone(number: int) -> str:
+        label, matched, size = shown[number - 1]
+        return prompt(label, book_name, title=title, author=author,
+                      matched_substring=matched, size_bytes=size)
 
-    if not checked:
-        return [] if had_error else fallback
-    return dropped
+    with tempfile.TemporaryDirectory(prefix="aibookimg.") as scratch:
+        judged = aiads.judge(
+            images, KIND, name=book_name, labels=labels, models=lookers,
+            group=lambda numbers: batch_prompt(
+                [shown[number - 1] for number in numbers], book_name,
+                title=title, author=author),
+            alone=alone, prepare=prepare or _for_looking, scratch=scratch,
+            meter_file=meter_file)
+    if not judged.looked:
+        return named
+    dropped = aiads.to_drop(judged.verdicts, KIND, paths=images,
+                            name=book_name, labels=labels)
+    for at, path in enumerate(images):
+        if path in named and at not in dropped:
+            runlog.log("%s: kept, though it is named like junk" % labels[at])
+    return [images[at] for at in sorted(dropped)]
