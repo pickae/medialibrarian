@@ -73,6 +73,7 @@ These are read from the environment:
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
+| `carryAcrossCuts` | taking chapters and tracks from [another cut](#from-another-cut-of-the-film) of the film in the library: `off`, or `cutOnly` for what only has to be cut | `off` |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
 | `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the [extras whose file names say nothing](#extras-whose-names-say-nothing) - a disc's rips and files alike - that dvdcompare.net's listing does not: it is told the film, the names of the discs kept beside it, each extra's length, chapters, size, file name and languages, and the listing | `on`; set to `off` to leave those extras as they are named |
 | `trackRoleLlm` | asking a light language model to classify a borderline subtitle or audio track from sampled cues, a short transcript, and its title/language (`on`/`off`) | `on`; skipped when no model is configured, or set to `off` to keep the deterministic rules alone |
@@ -1335,6 +1336,31 @@ on must lie on one line to within 300 ms: loose for audio, close enough for a
 chapter. The audio is never carried on that timing.
 
 `-O plex` changes nothing, on disk or on the server.
+
+### From another cut of the film
+
+With the `carryAcrossCuts` setting at `cutOnly`, a full ingest also takes from a
+library copy that is another cut, such as the extended one of a film that comes in
+as its theatrical cut:
+
+- **Chapters**, under the same rules as above, each moved to where its scene is. One
+  that starts in a scene the film has not starts where the film goes on.
+- **Tracks the film lacks**: a soundtrack in a language it keeps, commentaries with
+  their transcripts, isolated scores and audio descriptions. The scenes the film has
+  not are cut out of them. The name says where a track is from, as in
+  `Commentary with the director (Extended Cut)`, and it is never the default one.
+
+Only a track with a sound for every scene of the film is taken. Where the film has a
+scene of its own, as a longer cut has beside a shorter one, its tracks stay where
+they are and the run says how much they lack. AC-3, E-AC-3, AAC, MP3 and Opus are cut
+without encoding them again; a lossless track goes to the target codec, and other
+formats become Opus. With `-k audio` lossless tracks stay behind.
+
+Both files are read and compared frame by frame first, as for
+[`-O multicut`](#several-cuts-of-one-film), which takes minutes a film. It is only
+done where the library's cut has something the film might take. `-O plex` says what
+would be taken. Better soundtracks and commentary names are not taken from another
+cut.
 
 ## Several cuts of one film
 

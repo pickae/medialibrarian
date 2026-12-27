@@ -23,9 +23,11 @@ from typing import NamedTuple
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
+    acrosscuts,
     aieditions,
     chapterdb,
     commentarytranscription,
+    cutmap,
     filmfolders,
     librarymatch,
     llmclient,
@@ -41,7 +43,7 @@ from medialib.lib import (
     subtiming,
 )
 
-__all__ = ["Sync", "compare_roots", "folder_key", "timing_of",
+__all__ = ["Sync", "across_of", "compare_roots", "folder_key", "timing_of",
            "transcripts_beside"]
 
 # How each verdict is said, and counted at the end.
@@ -635,7 +637,9 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             log("    carried from it: " + line)
         for line in made.left:
             log("    not carried: " + line)
-    elif comparison.verdict != "different":
+        return comparison.verdict
+    across = across_of(new, old, sync, log) if trackmodel.across_cuts() else None
+    if across is not None or comparison.verdict != "different":
         sound = Soundtracks(new, old, sync)
         would = plexcarry.plan(
             new, old, timing, sync.untimed,
@@ -645,7 +649,7 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             keep_tracks="tracks" in keep_parts,
             subtitle_timing=lambda: subtiming.timing_between(new, old),
             same=sound.same, in_step=sound.in_step,
-            better_audio=trackmodel.better_audio())
+            better_audio=trackmodel.better_audio(), across=across)
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:
@@ -730,6 +734,25 @@ def timing_of(new, old) -> Sync:
                     "differently inside it" % points, cut_inside=True)
     return Sync(None, "too few stretches of the two soundtracks matched (%s)"
                 % points)
+
+
+def across_of(new, old, sync: Sync, log) -> acrosscuts.Across | None:
+    """How the old file goes into the new one where it is another cut of the film,
+    from every frame of both; None where there is no need, or no map."""
+    if sync.timing is not None or not (
+            sync.cut_inside or plexcompare.editions_differ(new, old)
+            or not plexcompare.worth_measuring(new, old)) \
+            or not plexcarry.worth_mapping(new, old):
+        return None
+    pair = plexcompare.audio_pair(new, old)
+    log("  Comparing with the library's cut, frame by frame: " + old.path)
+    try:
+        return acrosscuts.across(cutmap.cut_map(
+            new.path, old.path,
+            (pair[0].stream, pair[1].stream) if pair else (0, 0)), old.path)
+    except (cutmap.NoMapError, ImportError) as why:
+        log("  WARNING: nothing can be taken from the library's cut: %s" % why)
+        return None
 
 
 def transcripts_beside(library: str):

@@ -26,6 +26,8 @@ from collections.abc import Mapping
 from medialib.lib import aispeakernames, cuetimes, safety
 
 __all__ = [
+    "ass_ms",
+    "ass_stamp",
     "ASS_EXTENSION",
     "TRANSCRIPT_EXTENSIONS",
     "PLAY_RES",
@@ -136,7 +138,7 @@ def plain_text(text: str) -> str:
     return aispeakernames.LABEL.sub("", text)
 
 
-def _stamp(milliseconds: int) -> str:
+def ass_stamp(milliseconds: int) -> str:
     """``H:MM:SS.cc``, as an ASS event writes its times."""
     centiseconds = max(milliseconds, 0) // 10
     return "%d:%02d:%02d.%02d" % (centiseconds // 360000,
@@ -183,7 +185,7 @@ def ass_text(text: str, called: Mapping[str, str]) -> str:
         event = _event_text(words, called)
         if event:
             lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s\n"
-                         % (_stamp(start), _stamp(end), event))
+                         % (ass_stamp(start), ass_stamp(end), event))
     return "".join(lines)
 
 
@@ -223,7 +225,7 @@ _DRAWING = re.compile(r"\\p[1-9]")
 _ITALIC = re.compile(r"\\i([01])(?![0-9])")
 
 
-def _ass_ms(stamp: str) -> int | None:
+def ass_ms(stamp: str) -> int | None:
     found = _ASS_TIME.match(stamp)
     if not found:
         return None
@@ -288,7 +290,7 @@ def _events(text: str):
             yield line, None
             continue
         row = dict(zip(fields, values, strict=True))
-        start, end = _ass_ms(row.get("start", "")), _ass_ms(row.get("end", ""))
+        start, end = ass_ms(row.get("start", "")), ass_ms(row.get("end", ""))
         words = _event_words(row["text"])
         yield line, ((start, end, words) if start is not None
                      and end is not None and words else None)
