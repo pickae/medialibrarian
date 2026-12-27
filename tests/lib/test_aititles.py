@@ -9,12 +9,11 @@ no model is asked where the setting or the user's own instructions say so.
 
 from __future__ import annotations
 
-import contextlib
 import json
 
 import pytest
 
-from medialib.lib import aititles, runcontext
+from medialib.lib import aititles
 
 pytestmark = pytest.mark.pure
 
@@ -85,44 +84,3 @@ def test_what_becomes_of_a_list(titles, marks, settled):
     _answer(NOTHING)])
 def test_an_unusable_answer_changes_nothing(answer):
     assert aititles.settled(["1 a", "2 b", "3 c"], answer)[0] is None
-
-
-class _Model:
-    name = "stub"
-    model = ""
-
-    def __init__(self, answer):
-        self.answer = answer
-        self.asked = []
-
-    @contextlib.contextmanager
-    def serving(self, _log):
-        yield self
-
-    def ask(self, _system, prompt, _tally=None):
-        self.asked.append(prompt)
-        return self.answer
-
-
-TITLES = ["Part 1: Salt", "Part 2: Rope", "Part 3: Sand"]
-MARKED = _answer(("Part 1", "part"), ("Part 2", "part"), ("Part 3", "part"))
-
-
-def test_a_model_is_shown_the_whole_list():
-    model = _Model(MARKED)
-    assert aititles.plain(TITLES, models=[model]) == ["Salt", "Rope", "Sand"]
-    assert "[1] Part 1: Salt\n[2] Part 2: Rope\n[3] Part 3: Sand\n" in model.asked[0]
-
-
-@pytest.mark.parametrize("reason", ["off", "instructions", "short"])
-def test_when_none_is_asked(monkeypatch, reason):
-    model = _Model(MARKED)
-    titles = TITLES
-    if reason == "off":
-        monkeypatch.setenv(aititles.SWITCH_VARIABLE, "off")
-    elif reason == "instructions":
-        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "Number them.")
-    else:
-        titles = TITLES[:2]
-    assert aititles.plain(titles, models=[model]) == titles
-    assert model.asked == []

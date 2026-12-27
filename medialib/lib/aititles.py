@@ -17,9 +17,8 @@ settled here (:func:`settled`):
 * only what stands at the front or the end of a title is cut, so none is
   reworded, translated or made up.
 
-Asked under -A alone (:data:`llmroster.CHAPTER_TITLES`), and for the chapters of
-a recording of the model that found them; :data:`SWITCH_VARIABLE`
-turns it off.
+:mod:`medialib.lib.chapterimprove` asks it, for every kind of chapter list;
+:data:`SWITCH_VARIABLE` turns it off.
 """
 
 from __future__ import annotations
@@ -30,19 +29,13 @@ from collections.abc import Callable, Sequence
 from medialib.lib import (
     instructions,
     llmclient,
-    llmladder,
-    llmroster,
-    runlog,
     settings,
 )
 
-__all__ = ["SWITCH_VARIABLE", "PURPOSE", "SYSTEM", "enabled", "shortened",
-           "settled", "request", "wanted", "applied", "plain"]
+__all__ = ["SWITCH_VARIABLE", "SYSTEM", "enabled", "shortened",
+           "settled", "request", "wanted", "applied"]
 
 SWITCH_VARIABLE = "chapterTitlesLlm"
-
-# What the requests are counted under in modelmeter.
-PURPOSE = "chapter-titles"
 
 # Fewer titles than this show no pattern.
 MIN_TITLES = 3
@@ -163,25 +156,3 @@ def applied(titles: Sequence[str], answer: str,
         '"%s"' % next(name for name, title in zip(names, titles, strict=True)
                       if name != title))
     return names
-
-
-def plain(titles: Sequence[str], *,
-          models: Sequence[llmclient.Llm] | None = None,
-          meter_file: str = "") -> list[str]:
-    """``titles`` without the announcement they share, as a model marked it; as
-    they were where there is none, or no usable answer. ``models`` are the
-    roster's unless given. The answer is counted in ``meter_file``."""
-    kept = list(titles)
-    if not wanted(kept):
-        return kept
-    if models is None:
-        models, why = llmroster.optional(llmroster.CHAPTER_TITLES)
-        if not models:
-            runlog.detail("    Chapter titles not looked over: %s" % why)
-            return kept
-    with llmladder.metered(PURPOSE, runlog.log, meter_file, indent="    ") as used:
-        answer = llmladder.ask(
-            models, SYSTEM, request(kept), used, PURPOSE,
-            lambda name, error: runlog.log("    No look over the chapter titles "
-                                           "from %s: %s" % (name, error))).text
-    return applied(kept, answer, runlog.log) if answer else kept

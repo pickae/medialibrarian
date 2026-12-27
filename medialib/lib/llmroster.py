@@ -183,9 +183,10 @@ COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
                        requires=("web",), prefers=("reasoning",), effort="medium")
-CHAPTER_TITLES = Task("chapter-titles", "cut off what all titles of a chapter list "
-                      "announce, such as \"Chapter Three:\"", lean="light",
-                      effort="none")
+CHAPTER_TITLES = Task("chapter-titles", "put right the misread titles of a chapter "
+                      "list, and cut off what all of them announce, such as "
+                      "\"Chapter Three:\"", lean="light", effort="none",
+                      instructed="the titles of the chapters a work has already")
 SUBTITLE_OCR = Task("subtitle-ocr", "read a film's picture subtitles into text",
                     requires=("vision",), prefers=("local", "cheap"), lean="light",
                     # read straight off, no thinking, and with a line or more
