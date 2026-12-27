@@ -6,7 +6,8 @@ normalised first - profile 7 to 8.1, or its false claim dropped - into an
 intermediate the encode reads instead of the source; HDR10+ metadata is
 lifted off the source before the encode and written back into the finished
 video after it, and a round trip that fails keeps HDR10 rather than the
-file.
+file. A Dolby Vision source with no HDR10 in it has nothing to fall back to:
+its picture is converted to HDR10, or the film is not converted.
 """
 
 import os
@@ -15,7 +16,7 @@ import subprocess
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_probes as probes
 from medialib.cli import convert_video_source as videosource
-from medialib.lib import codecs, ramscratch, safety, toolcapture
+from medialib.lib import codecs, gpu, modelserver, ramscratch, safety, toolcapture
 from medialib.lib.runlog import log
 
 # --- the Dolby Vision preparation ---------------------------------------------
@@ -196,6 +197,73 @@ def dolby_vision_mode_for(relative: str, profile: str, enhancement: str,
     log("Dolby Vision profile %s cannot be encoded here - keeping HDR10 only "
         "(%s): %s" % (profile, reason or "no reason given", relative))
     return "0"
+
+
+# What converting one file's picture to HDR10 takes of the card at 4K, in MiB.
+TO_HDR10_MIB = 512
+
+# What becomes of a Dolby Vision only file (dolby_vision_only_choice).
+CARRY = "carry"
+TO_HDR10 = "hdr10"
+LEAVE = "leave"
+
+
+def to_hdr10_probe(relative: str, settings) -> tuple:
+    """Whether this Dolby Vision only file's picture can be converted to HDR10,
+    and why not: (True, "") or (False, reason). Decided by converting one frame
+    with the ffmpeg the encode runs, which needs libplacebo and a GPU with
+    Vulkan; ffmpeg takes no software one.
+
+    The RPU is looked for first: without one libplacebo converts the picture
+    all the same, to the wrong colours, and reports success.
+    """
+    source = os.path.join(settings.input_dir, relative)
+    if not videosource.frame_dolby_vision(source):
+        return False, "ffmpeg finds no RPU in the video"
+    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
+             "-loglevel", "error", "-nostats"] + settings.decode_accel.split()
+            + ["-i", source, "-an", "-sn", "-map", "0:v:0", "-frames:v", "1",
+               "-vf", rules.DOLBY_VISION_TO_HDR10, "-f", "null", "-"])
+    try:
+        with modelserver.card_turn(gpu.DOLBY_VISION, TO_HDR10_MIB, log):
+            done = probes._run(argv, capture=True)
+    except gpu.TurnAborted:
+        return False, "interrupted"
+    if done.returncode == 0:
+        return True, ""
+    said = done.stderr.decode("utf-8", "replace").split("\n")
+    return False, next((line for line in said if line.strip()),
+                       "no reason given")
+
+
+def dolby_vision_only_choice(relative: str, profile: str, settings) -> str:
+    """What becomes of a file whose only picture is Dolby Vision
+    (:func:`videosource.dolby_vision_only`), with the reason logged: CARRY its
+    RPU through the encode, convert the picture TO_HDR10, or LEAVE the film
+    unconverted. Encoding it any other way gives wrong colours."""
+    named = "Dolby Vision%s" % (" profile %s" % profile if profile else "")
+    refused = "%s cannot code an RPU" % settings.encoder
+    if profile and settings.dv_encoder_support:
+        worked, reason = dolby_vision_probe(relative, settings)
+        if worked:
+            log("Dolby Vision: carrying the profile %s RPU through the encode. "
+                "The film has no HDR10 layer, so its copy needs a Dolby Vision "
+                "player as well: %s" % (profile, relative))
+            return CARRY
+        refused = reason or "no reason given"
+    elif not profile:
+        refused = "the container does not signal an RPU"
+    converts, blocked = to_hdr10_probe(relative, settings)
+    if converts:
+        log("%s cannot be kept (%s), and the film has no HDR10 layer to fall "
+            "back to - converting its picture to HDR10: %s"
+            % (named, refused, relative))
+        return TO_HDR10
+    log("WARNING: not converted: %s cannot be kept (%s), the film has no HDR10 "
+        "layer to fall back to, and its picture cannot be converted to HDR10 "
+        "here, which needs an ffmpeg with libplacebo and a GPU with Vulkan (%s): "
+        "%s" % (named, refused, blocked, relative))
+    return LEAVE
 
 
 # --- the HDR10+ round trip ----------------------------------------------------

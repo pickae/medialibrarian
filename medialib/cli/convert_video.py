@@ -705,9 +705,22 @@ def cropped_size(width, height, crop: str) -> tuple:
     return fields[0], fields[1]
 
 
-def video_filter_args(width, height, ceiling: str, crop: str = "") -> str:
+# The HDR10 picture of a Dolby Vision only source: its RPU applied by libplacebo,
+# to BT.2020 PQ. The tone mapping is off, because by default libplacebo fits the
+# picture to the brightness it measures, and the grade would not survive that.
+DOLBY_VISION_TO_HDR10 = (
+    "libplacebo=apply_dolbyvision=1:colorspace=bt2020nc:color_primaries=bt2020"
+    ":color_trc=smpte2084:range=tv:format=yuv420p10le"
+    ":tonemapping=clip:peak_detect=0")
+HDR10_COLOR_ARGS = (" -color_primaries bt2020 -color_trc smpte2084"
+                    " -colorspace bt2020nc -color_range tv")
+
+
+def video_filter_args(width, height, ceiling: str, crop: str = "",
+                      to_hdr10: bool = False) -> str:
     """``videoFilterArgs``: the filter chain a file is encoded through - the
-    measured crop, then the -m downscale - or nothing when it needs neither.
+    measured crop, then the conversion of a Dolby Vision only picture to HDR10
+    (``to_hdr10``), then the -m downscale - or nothing when it needs none.
 
     In that order, because the ceiling is a ceiling on the PICTURE: a scope film
     stored in a 16:9 frame is 1080p once its bands are off, and scaling first
@@ -718,6 +731,8 @@ def video_filter_args(width, height, ceiling: str, crop: str = "") -> str:
     chain = []
     if crop:
         chain.append("crop=" + crop)
+    if to_hdr10:
+        chain.append(DOLBY_VISION_TO_HDR10)
     width, height = cropped_size(width, height, crop)
     if ceiling:
         capped_width, capped_height = resolutions.capped(width, height, ceiling)
@@ -957,7 +972,8 @@ def build_video_args(base: str, path: str, settings) -> str:
         if extra:
             base = merge_param(base, "-svtav1-params", extra.rstrip(":"))
 
-    color_args = videosource.video_color_args(path)
+    color_args = (HDR10_COLOR_ARGS if settings.dolby_vision_to_hdr10
+                  else videosource.video_color_args(path))
     # SVT-AV1-Essential defaults luminance-qp-bias to 10 (for SDR) and only
     # auto-disables it on HDR via its standalone FFMS2 reader, not through
     # libsvtav1 in ffmpeg. Turn it off explicitly on PQ/HLG sources.
@@ -996,7 +1012,8 @@ def build_video_args(base: str, path: str, settings) -> str:
     return "%s -pix_fmt %s%s%s" % (base, pix_fmt_for(base), color_args,
                                    video_filter_args(width, height,
                                                      settings.max_resolution,
-                                                     settings.crop))
+                                                     settings.crop,
+                                                     settings.dolby_vision_to_hdr10))
 
 
 # How far short of its source an encode may measure and still be the WHOLE of it.
@@ -1245,9 +1262,11 @@ class Settings:
         self.svt_builds: dict = {}
         self.svt_ffmpeg = ""
         # Per file, not per run: the Dolby Vision decision this file was given,
+        # whether its picture is converted to HDR10 (a Dolby Vision only source),
         # the profile 8.1 intermediate prepared for it, if any, and the crop -c
         # measured on it, as ffmpeg's crop filter takes it.
         self.dolby_vision_mode = ""
+        self.dolby_vision_to_hdr10 = False
         self.dolby_vision_source = ""
         self.crop = ""
         # -u: the tier to enlarge to and the upscaler proven to work, for the

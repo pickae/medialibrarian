@@ -181,12 +181,11 @@ class Run:
 
         if safety.abort_requested():
             return None
-        self._settle_dolby_vision(plan)
-        self._note_static_hdr(plan)
-
         # From here the plan may hold the run's one Dolby Vision slot, so every
         # way out that does not hand the plan on hands the slot back first.
         try:
+            self._settle_dolby_vision(plan)
+            self._note_static_hdr(plan)
             self._settle_picture(plan, geometry, fields)
         except _NotConverted as dropped:
             self._release_dv(plan)
@@ -352,7 +351,7 @@ class Run:
         if rules.encoder_of(rules.profile_args(
                 rules.video_profiles(), settings.video_profile)) != "libsvtav1":
             return
-        pq = videosource.video_color_space(plan.source)[2] == "smpte2084"
+        pq = videosource.encoded_transfer(plan.source) == "smpte2084"
         use = probes.svt_use(
             settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
             and not settings.grain_option,
@@ -669,10 +668,29 @@ class Run:
         The conversion waits for the run's Dolby Vision slot, so a file prepared
         while another encodes from its own intermediate is prepared once that
         encode is done with it, not beside it.
+
+        Raises :class:`_NotConverted` for a Dolby Vision only file that could
+        only be encoded to wrong colours.
         """
         settings = plan.settings
         settings.dolby_vision_source = ""
         profile, enhancement = videosource.dolby_vision_profile(plan.source)
+        if videosource.dolby_vision_only(plan.source):
+            pausecontrol.wait_while_paused()
+            choice = hdr.dolby_vision_only_choice(plan.relative, profile,
+                                                  settings)
+            if safety.abort_requested():
+                raise _NotConverted()
+            if choice == hdr.LEAVE:
+                raise _NotConverted(skipped=True)
+            settings.dolby_vision_to_hdr10 = choice == hdr.TO_HDR10
+            if choice == hdr.CARRY:
+                settings.dolby_vision_mode = "1"
+            else:
+                settings.dolby_vision_mode = (
+                    "0" if settings.dv_encoder_support else "")
+            plan.source_dv_profile = profile
+            return
         if (enhancement == "1" and settings.dv_encoder_support
                 and self._take_dv_slot()):
             pausecontrol.wait_while_paused()
@@ -773,8 +791,9 @@ class Run:
                                       settings.upscale_resolution, sar)
         if target is None:
             return True
-        color_space, color_range, transfer = videosource.video_color_space(
+        color_space, color_range, _transfer = videosource.video_color_space(
             plan.source)
+        transfer = videosource.encoded_transfer(plan.source)
         if transfer in ("smpte2084", "arib-std-b67"):
             log("Upscale: not for an HDR source - no upscaling network is "
                 "trained on HDR - so it keeps its own size: %s" % relative)

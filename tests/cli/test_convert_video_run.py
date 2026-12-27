@@ -7,6 +7,7 @@ box covers what a measurement means - what is pinned here is the CALL, which is
 the one thing a test of the library alone can never see.
 """
 
+import contextlib
 import os
 import types
 
@@ -499,6 +500,113 @@ class TestTheDolbyVisionModeAFileIsEncodedWith:
         assert chosen == "0"
         assert ("([libsvtav1 @ 0x55d6c2b3e440] Unsupported Dolby Vision "
                 "profile 5)" in lines[-1])
+
+
+class TestADolbyVisionOnlyFile:
+    """Profile 5 has no HDR10 layer to fall back to, so it keeps its RPU, has
+    its picture converted, or is not encoded at all."""
+
+    @pytest.fixture
+    def choose(self, monkeypatch):
+        def run(profile="5", support=True, carries=(False, "no such profile"),
+                converts=(True, "")):
+            lines = []
+            monkeypatch.setattr(hdr, "log", lines.append)
+            monkeypatch.setattr(hdr, "dolby_vision_probe",
+                                lambda relative, settings: carries)
+            monkeypatch.setattr(hdr, "to_hdr10_probe",
+                                lambda relative, settings: converts)
+            settings = rules.Settings(encoder="libsvtav1",
+                                      dv_encoder_support=support)
+            choice = hdr.dolby_vision_only_choice("film.mkv", profile, settings)
+            assert len(lines) == 1
+            return choice, lines[0]
+        return run
+
+    def test_an_encoder_that_takes_the_rpu_carries_it(self, choose):
+        choice, said = choose(carries=(True, ""))
+        assert choice == hdr.CARRY
+        assert "carrying the profile 5 RPU" in said
+
+    def test_a_refused_rpu_has_the_picture_converted(self, choose):
+        choice, said = choose()
+        assert choice == hdr.TO_HDR10
+        assert "no such profile" in said
+        assert "converting its picture to HDR10" in said
+
+    def test_an_encoder_with_no_rpu_support_is_not_asked(self, choose):
+        choice, said = choose(support=False, carries=(True, ""))
+        assert choice == hdr.TO_HDR10
+        assert "libsvtav1 cannot code an RPU" in said
+
+    def test_a_container_that_signals_no_rpu_is_converted(self, choose):
+        assert choose(profile="", carries=(True, ""))[0] == hdr.TO_HDR10
+
+    def test_with_no_conversion_the_film_is_left_and_the_reason_given(
+            self, choose):
+        choice, said = choose(converts=(False, "no Vulkan device"))
+        assert choice == hdr.LEAVE
+        assert "not converted" in said and "no Vulkan device" in said
+        assert "keeping HDR10" not in said
+
+    @pytest.mark.parametrize("choice, support, mode, to_hdr10", [
+        (hdr.CARRY, True, "1", False),
+        (hdr.TO_HDR10, True, "0", True),
+        # An ffmpeg without the switch must not be given it.
+        (hdr.TO_HDR10, False, "", True),
+    ])
+    def test_the_settings_the_choice_becomes(self, monkeypatch, choice, support,
+                                             mode, to_hdr10):
+        plan = self._settled(monkeypatch, choice, support)
+        assert plan.settings.dolby_vision_mode == mode
+        assert plan.settings.dolby_vision_to_hdr10 is to_hdr10
+
+    def test_a_film_left_as_it_is_counts_as_skipped(self, monkeypatch):
+        with pytest.raises(run_module._NotConverted) as dropped:
+            self._settled(monkeypatch, hdr.LEAVE, True)
+        assert dropped.value.skipped
+
+    def _settled(self, monkeypatch, choice, support):
+        monkeypatch.setattr(run_module.pausecontrol, "wait_while_paused",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(videosource, "dolby_vision_profile",
+                            lambda path: ("5", "0"))
+        monkeypatch.setattr(videosource, "dolby_vision_only", lambda path: True)
+        monkeypatch.setattr(hdr, "dolby_vision_only_choice", lambda *a: choice)
+        settings = rules.Settings(input_dir="in", output_dir="out",
+                                  chunk_root="work",
+                                  dv_encoder_support=support)
+        plan = run_module.Plan("film.mkv", settings)
+        run_module.Run(settings)._settle_dolby_vision(plan)
+        return plan
+
+
+class TestTheProbeForConvertingToHdr10:
+
+    @pytest.fixture
+    def probe(self, monkeypatch):
+        def run(rpu=True, returncode=0, stderr=b""):
+            monkeypatch.setattr(videosource, "frame_dolby_vision",
+                                lambda path: {"signal_color_space": 2}
+                                if rpu else {})
+            monkeypatch.setattr(hdr.modelserver, "card_turn",
+                                lambda *a: contextlib.nullcontext())
+            monkeypatch.setattr(
+                probes, "_run", lambda argv, capture=False:
+                types.SimpleNamespace(returncode=returncode, stderr=stderr))
+            return hdr.to_hdr10_probe("film.mkv", rules.Settings())
+        return run
+
+    def test_a_converted_frame_settles_it(self, probe):
+        assert probe() == (True, "")
+
+    def test_a_picture_with_no_rpu_is_refused_though_ffmpeg_would_convert_it(
+            self, probe):
+        assert probe(rpu=False)[0] is False
+
+    def test_a_failure_is_named_by_its_first_line(self, probe):
+        assert probe(returncode=1, stderr=b"\nNo Vulkan device\nmore\n") == (
+            False, "No Vulkan device")
 
 
 class TestWhetherAFileIsUpscaled:
