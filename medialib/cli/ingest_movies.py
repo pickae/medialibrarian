@@ -39,6 +39,7 @@ from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     audiotracks,
     bitrates,
+    channellayout,
     clioptions,
     commentarytranscription,
     diskturn,
@@ -519,51 +520,6 @@ def _is_matroska(path: str) -> bool | None:
         return None
 
 
-# ffmpeg's libopus wrapper takes one layout per channel count - mono, stereo,
-# 3.0, quad, 5.0, 5.1, 6.1 and 7.1 - and anything else handed over with `-ac`
-# is REMIXED onto that count's default, not relabelled: a 4.1 loses its LFE, a
-# 7.0 has its two back speakers folded into one. So the source's layout decides.
-
-# (channels, source layout) -> the options that encode it in its own layout.
-# The side variants of 5.0 and 5.1 are the one remix that is harmless: ffmpeg
-# moves the side pair onto the back pair at full level.
-_OPUS_NATIVE = {
-    ("3", "3.0"): ["-channel_layout", "3.0"],
-    ("4", "quad"): ["-channel_layout", "quad"],
-    ("5", "5.0"): ["-ac", "5"],
-    ("5", "5.0(side)"): ["-ac", "5"],
-    ("6", "5.1"): ["-ac", "6"],
-    ("6", "5.1(side)"): ["-ac", "6"],
-    ("7", "6.1"): ["-ac", "7"],
-    ("8", "7.1"): ["-ac", "8"],
-}
-
-# (channels, source layout) -> (channels it is padded to, the pan filter). A
-# layout with no opus equivalent is padded out to 5.1, or to 7.1 where 5.1 has
-# too few speakers, with every source channel where that layout has it and
-# silence in the rest - opus spends next to nothing on silence, so the padded
-# layout's bitrate costs about what the source's own would. A back centre,
-# which neither has, is shared equally by the back pair (-3 dB each), and a
-# lone surround pair is 5.1's back pair or, beside a back centre, 7.1's sides.
-_PADDED = {
-    ("3", "2.1"): ("6", "pan=5.1|FL=FL|FR=FR|LFE=LFE"),
-    ("3", "3.0(back)"): ("6", "pan=5.1|FL=FL|FR=FR"
-                              "|BL=0.7071*BC|BR=0.7071*BC"),
-    ("4", "3.1"): ("6", "pan=5.1|FL=FL|FR=FR|FC=FC|LFE=LFE"),
-    ("4", "4.0"): ("6", "pan=5.1|FL=FL|FR=FR|FC=FC"
-                        "|BL=0.7071*BC|BR=0.7071*BC"),
-    ("4", "quad(side)"): ("6", "pan=5.1|FL=FL|FR=FR|BL=SL|BR=SR"),
-    ("5", "4.1"): ("6", "pan=5.1|FL=FL|FR=FR|FC=FC|LFE=LFE"
-                        "|BL=0.7071*BC|BR=0.7071*BC"),
-    ("6", "6.0"): ("8", "pan=7.1|FL=FL|FR=FR|FC=FC"
-                        "|BL=0.7071*BC|BR=0.7071*BC|SL=SL|SR=SR"),
-    ("7", "6.1(back)"): ("8", "pan=7.1|FL=FL|FR=FR|FC=FC|LFE=LFE"
-                              "|BL=0.7071*BC|BR=0.7071*BC|SL=BL|SR=BR"),
-    ("7", "7.0"): ("8", "pan=7.1|FL=FL|FR=FR|FC=FC"
-                        "|BL=BL|BR=BR|SL=SL|SR=SR"),
-}
-
-
 def lossless_path(ram_root: str, movie: str, track_id) -> str:
     """Where a track's converted lossless audio waits for the improved copy:
     in the run's RAM scratch, under a mirror of the film's own path, so the
@@ -594,31 +550,25 @@ def opus_encoding(movie: str, index: int, channels: str,
     ffmpeg options that keep its layout, the channels and the bitrate it is
     encoded at) - or why it cannot be, "" where that is not worth a word.
 
-    Mono and stereo need nothing. Past that the source's layout is encoded as
-    it is where opus has it, and padded out to 5.1 / 7.1 where it does not.
-    One the probe cannot name is left to ffmpeg's default for its count from
-    five channels up, which is opus's own; at three or four that default is a
-    layout opus refuses, so it is kept lossless, as is an unusual layout
-    neither table knows."""
-    if channels in ("1", "2"):
-        return ["-ac", channels], channels, bitrate
-    source_layout = _probe([
-        "ffprobe", "-v", "quiet", "-select_streams", "a:%d" % index,
-        "-show_entries", "stream=channel_layout",
-        "-of", "default=nk=1:nw=1", movie]).strip()
-    unnamed = re.fullmatch(r"(\d+ channels)?", source_layout)
-    if (channels, source_layout) in _OPUS_NATIVE:
-        return _OPUS_NATIVE[(channels, source_layout)], channels, bitrate
-    if (channels, source_layout) in _PADDED:
-        padded_channels, pan = _PADDED[(channels, source_layout)]
-        padded = bitrates.audio_bitrate(padded_channels, "normal")
-        if not padded:
-            return ""
-        return ["-af", pan], padded_channels, padded
-    if not (unnamed and int(channels) >= 5):
+    The layout is :func:`channellayout.opus`'s to settle; one it has no
+    answer for is kept lossless."""
+    source_layout = ""
+    if channels not in ("1", "2"):
+        source_layout = _probe([
+            "ffprobe", "-v", "quiet", "-select_streams", "a:%d" % index,
+            "-show_entries", "stream=channel_layout",
+            "-of", "default=nk=1:nw=1", movie]).strip()
+    held = channellayout.opus(int(channels), source_layout)
+    if held is None:
         return ("its %s-channel layout %r has no opus equivalent"
                 % (channels, source_layout or "unknown"))
-    return ["-ac", channels], channels, bitrate
+    if held.channels != int(channels):
+        channels = str(held.channels)
+        padded = bitrates.audio_bitrate(channels, "normal")
+        if not padded:
+            return ""
+        bitrate = padded
+    return list(held.args), channels, bitrate
 
 
 def flac_encoding(channels: str) -> tuple | str:
