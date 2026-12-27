@@ -636,6 +636,11 @@ def read_comic_pages(
     return [parse_page(text) for text in answers]
 
 
+# How often the last look is asked for before the starts stand as they were
+# read: a model now and then gives an empty list for a book it can settle.
+_LOOKS = 2
+
+
 def research_comic_chapters(
     book_name: str,
     page_count: int,
@@ -662,16 +667,19 @@ def research_comic_chapters(
             return None
     with llmladder.metered(CONTENTS_PURPOSE, _log, meter_file,
                            indent="    ") as used:
-        answer = llmladder.ask(
-            searchers, CONTENTS_SYSTEM,
-            contents_prompt(book_name, page_count, reads, about), used,
-            CONTENTS_PURPOSE,
-            lambda name, error: _log("    No last look at the chapters from "
-                                     "%s: %s" % (name, error)),
-            search=llmladder.FIRST).text
-    if not answer:
-        return None
-    chapters, why = settled_chapters(answer, reads, page_count)
+        for _ in range(_LOOKS):
+            answer = llmladder.ask(
+                searchers, CONTENTS_SYSTEM,
+                contents_prompt(book_name, page_count, reads, about), used,
+                CONTENTS_PURPOSE,
+                lambda name, error: _log("    No last look at the chapters from "
+                                         "%s: %s" % (name, error)),
+                search=llmladder.FIRST).text
+            if not answer:
+                return None
+            chapters, why = settled_chapters(answer, reads, page_count)
+            if chapters is not None:
+                break
     if chapters is None:
         _log("%s: chapters as the pages were read - the research: %s"
              % (book_name or "book", why))

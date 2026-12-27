@@ -362,6 +362,23 @@ class TestFind:
                 ComicChapter(0, "One"), ComicChapter(8, "Two")]
         assert len(model.asked) == 1
 
+    @pytest.mark.parametrize("second,titles", [
+        ({"chapters": [{"page": 1, "title": "One"}, {"page": 9, "title": "Two"}]},
+         ["One", "Two"]),
+        ({"chapters": []}, ["Ember Coast 1", "Ember Coast 3"])])
+    def test_an_unusable_last_look_is_taken_once_more(self, tmp_path, second, titles):
+        class _Unsure(_Searcher):
+            def ask(self, system, prompt, tally=None, images=()):
+                self.answer = json.dumps(second if self.asked else {"chapters": []})
+                return super().ask(system, prompt, tally, images)
+
+        model = _Unsure("")
+        found = acc.find_comic_chapters(
+            _pages(tmp_path, 24, self.named), models=[_Vision()],
+            searchers=[model], prepare=_as_is)
+        assert [chapter.title for chapter in found] == titles
+        assert len(model.asked) == 2
+
     def test_a_table_of_contents_found_in_full_leaves_nothing_to_ask(
             self, tmp_path):
         reads = [PageRead()] * 24
