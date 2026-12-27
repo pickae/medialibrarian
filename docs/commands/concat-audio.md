@@ -170,6 +170,25 @@ A cover found online either way is also **kept in the input folder**, as
 nothing is overwritten), so the folder has its cover from then on and the
 next run takes it from there.
 
+## Books that are joined already (`-O`)
+
+`-O`, with `-A`, joins nothing. It works on the chapters of finished books, on
+every audio file under `<inputDir>`:
+
+    concat-audio -A -O add-chapters,improve-chapters books/ better/
+
+- `add-chapters` gives chapters to those that have none, worked out from a
+  transcript;
+- `improve-chapters` gives those that have some
+  [better titles](generate-chapters.md#better-titles).
+
+`<inputDir>` is left as it is. A book whose chapters change is copied into
+`<outputDir>` with the new ones and not encoded again; one that stays the same is
+not copied, and one that is in the output already is skipped. It cannot be
+combined with `-p`, `-u` or `-k`. The work is
+[`generate-chapters -O`](generate-chapters.md#only-adding-or-only-improving--o),
+which changes files in place with `-w`.
+
 ## Metadata tags
 
 After chapters and cover are embedded, a [language model](../models.md) that

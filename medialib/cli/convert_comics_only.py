@@ -61,6 +61,8 @@ from medialib.lib import (
     aicomicads,
     aicomicchapters,
     aicomicpage,
+    aititles,
+    chapterphases,
     clioptions,
     comicchapters,
     comicpdf,
@@ -80,8 +82,10 @@ from medialib.lib import (
 )
 from medialib.lib.runlog import log
 
-ONLY_PHASES = ("names", "repack", "empty", "ads", "chapters")
-ONLY_NEEDS_AI = ("ads", "chapters")
+ONLY_PHASES = ("names", "repack", "empty", "ads", *chapterphases.PHASES)
+ONLY_NEEDS_AI = ("ads", *chapterphases.PHASES)
+# What add-chapters is called among a book's phases, and may be typed as.
+CHAPTERS = "chapters"
 _FULL_ONLY_FLAGS = ("k", "Q", "u", "g", "s", "m", "f")
 
 # Record of books left unchanged by an -O run, per phase scope, so a rerun
@@ -92,8 +96,9 @@ ONLY_SKIPPED_LOG = os.path.join("convert-comics",
 _PHASE_TASKS = {
     "empty": (llmroster.COMIC_PAGE_CHECK,),
     "ads": (llmroster.COMIC_ADS,),
-    "chapters": (llmroster.COMIC_CHAPTERS, llmroster.COMIC_CONTENTS,
-                 llmroster.CHAPTER_TITLES),
+    CHAPTERS: (llmroster.COMIC_CHAPTERS, llmroster.COMIC_CONTENTS,
+               llmroster.CHAPTER_TITLES),
+    chapterphases.IMPROVE: (llmroster.CHAPTER_TITLES,),
 }
 
 
@@ -121,7 +126,8 @@ def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
 
     Returns ``(phases, input, output)`` or ``None`` after printing the refusal.
     """
-    raw = result.values["onlyPhases"]
+    raw = ",".join(chapterphases.ADD if phase == CHAPTERS else phase
+                   for phase in result.values["onlyPhases"].split(","))
     try:
         keepparts.parse(raw, ONLY_PHASES, flag="-O", word="phase")
     except clioptions.UsageError as error:
@@ -146,6 +152,8 @@ def validate_only(declaration, result) -> tuple[list[str], str, str] | None:
     if paths is None:
         return None
     in_path, out_path = paths
+    phases = [CHAPTERS if phase == chapterphases.ADD else phase
+              for phase in phases]
     if not os.path.exists(in_path):
         safety.refuse('path not found: "%s"\nNothing was changed.' % in_path,
                       kind="input-missing", files=[in_path])
@@ -179,7 +187,8 @@ def _book_key(src: str) -> str:
 
 
 def _effective_scope(phases: Sequence[str], *, ai_empty: bool,
-                     run_ads: bool, run_chapters: bool) -> tuple[str, ...]:
+                     run_ads: bool, run_chapters: bool,
+                     run_improve: bool) -> tuple[str, ...]:
     """The phase tags a book that comes out unchanged has passed."""
     tags: list[str] = []
     phase_set = set(phases)
@@ -195,6 +204,8 @@ def _effective_scope(phases: Sequence[str], *, ai_empty: bool,
         tags.append("ads")
     if "chapters" in phase_set and run_chapters:
         tags.append("chapters")
+    if run_improve:
+        tags.append(chapterphases.IMPROVE)
     return tuple(tags)
 
 
@@ -229,11 +240,17 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
         runlog.say("comicChapterLlm is off; nothing to do.\n")
         run_chapters = False
 
+    run_improve = chapterphases.IMPROVE in phase_set and bool(ways)
+    if run_improve and not aititles.enabled():
+        runlog.say("chapterTitlesLlm is off; no title to make better.\n")
+        run_improve = False
+
     active_later = (
         ("repack" in phase_set)
         or ("empty" in phase_set)
         or run_ads
         or run_chapters
+        or run_improve
     )
     if not active_later and "names" not in phase_set:
         return 0
@@ -248,7 +265,8 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
         return 1
 
     scope = _effective_scope(phases, ai_empty=ai_empty,
-                             run_ads=run_ads, run_chapters=run_chapters)
+                             run_ads=run_ads, run_chapters=run_chapters,
+                             run_improve=run_improve)
     skipped_log = donelog.DoneLog(
         commands.logs_file(script_dir, ONLY_SKIPPED_LOG), key=_book_key)
 
@@ -269,6 +287,7 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
         counter_dir=counter_dir,
         run_ads=run_ads,
         run_chapters=run_chapters,
+        run_improve=run_improve,
         ways=ways,
         skipped_log=skipped_log,
         scope=scope,
@@ -306,6 +325,7 @@ class _Stats:
         self.ads_dropped = 0
         self.chaptered = 0
         self.already_chaptered = 0
+        self.retitled = 0
         self.too_short = 0
 
     def add(self, **counts: int) -> None:
@@ -392,7 +412,7 @@ def _plan_books(
 def _process_books(
     phase_set: frozenset[str], books: list[_Book], out_path: str, *,
     copy_others: bool, counter_dir: str,
-    run_ads: bool, run_chapters: bool, ways: tuple[str, ...],
+    run_ads: bool, run_chapters: bool, run_improve: bool, ways: tuple[str, ...],
     skipped_log: donelog.DoneLog, scope: tuple[str, ...],
     again: redo.Redo = redo.NOTHING,
 ) -> int:
@@ -428,6 +448,7 @@ def _process_books(
                 copy_others=copy_others,
                 run_ads=run_ads,
                 run_chapters=run_chapters,
+                run_improve=run_improve,
                 ways=ways,
                 min_pages=min_pages,
                 empty_meter=empty_meter,
@@ -456,7 +477,7 @@ def _process_books(
 def _process_one_book(
     index: int, total: int, book: _Book, reader: cc._Reader, *,
     phase_set: frozenset[str], out_path: str, work_dir: str,
-    copy_others: bool, run_ads: bool, run_chapters: bool,
+    copy_others: bool, run_ads: bool, run_chapters: bool, run_improve: bool,
     ways: tuple[str, ...], min_pages: int,
     empty_meter: str, ads_meter: str,
     chapter_meter: str, contents_meter: str,
@@ -475,6 +496,7 @@ def _process_one_book(
             copy_others=copy_others,
             run_ads=run_ads,
             run_chapters=run_chapters,
+            run_improve=run_improve,
             ways=ways,
             min_pages=min_pages,
             empty_meter=empty_meter,
@@ -495,7 +517,7 @@ def _process_one_book(
 def _treat_one_book(
     number: int, total: int, book: _Book, staged: str, *,
     phase_set: frozenset[str], out_path: str, work_dir: str,
-    copy_others: bool, run_ads: bool, run_chapters: bool,
+    copy_others: bool, run_ads: bool, run_chapters: bool, run_improve: bool,
     ways: tuple[str, ...], min_pages: int,
     empty_meter: str, ads_meter: str,
     chapter_meter: str, contents_meter: str,
@@ -508,7 +530,7 @@ def _treat_one_book(
 
     # Fast paths that need no unpacking at all:
     # 1. names-only on an unchanged book, or on a renamed .cbz.
-    if not (do_repack or do_empty or run_ads or run_chapters):
+    if not (do_repack or do_empty or run_ads or run_chapters or run_improve):
         if book.renamed:
             target = os.path.join(out_path, book.rel)
             if not book.packed:
@@ -534,7 +556,8 @@ def _treat_one_book(
         return
 
     # 2. chapters-only on a .cbz that is already too short to chapter.
-    if (run_chapters and not (do_repack or do_empty or run_ads)
+    if (run_chapters
+            and not (do_repack or do_empty or run_ads or run_improve)
             and not book.packed and not book.renamed):
         page_estimate = _zip_image_count(staged)
         if page_estimate is not None and page_estimate <= min_pages:
@@ -578,6 +601,8 @@ def _treat_one_book(
                 active_phases.append("ads")
             if run_chapters:
                 active_phases.append("chapters")
+            if run_improve:
+                active_phases.append(chapterphases.IMPROVE)
             if do_repack:
                 active_phases.append("repack")
             phase_result = cc.apply_book_phases(
@@ -627,6 +652,10 @@ def _treat_one_book(
                 stats.add(chaptered=1)
                 runlog.say("    Wrote %d chapter(s): %s\n"
                            % (chapter_count, file_name))
+            elif chapter_outcome == "improved":
+                stats.add(retitled=1)
+                runlog.say("    Titles of %d chapter(s) made better: %s\n"
+                           % (chapter_count, file_name))
             elif chapter_outcome == "kept" and run_chapters:
                 stats.add(already_chaptered=1)
                 runlog.detail("    %s: already has %d chapter(s)"
@@ -647,7 +676,7 @@ def _treat_one_book(
                 or repack_changed
                 or empty_dropped > 0
                 or ads_dropped > 0
-                or chapter_outcome == "written"
+                or chapter_outcome in ("written", "improved")
             )
             if not changed:
                 _handle_unchanged(book, out_path, copy_others, skipped_log,
@@ -663,7 +692,7 @@ def _treat_one_book(
             # copy directly without re-packing.
             if (book.renamed and not book.packed and not repack_changed
                     and empty_dropped == 0 and ads_dropped == 0
-                    and chapter_outcome != "written"):
+                    and chapter_outcome not in ("written", "improved")):
                 ok = _copy_book(staged, target)
             else:
                 ok = repack_cbz_in_place(book_dir, target, work_dir, comment)
@@ -723,6 +752,8 @@ def _report_summary(
         runlog.say("%d ad page(s) dropped\n" % stats.ads_dropped)
     if stats.chaptered:
         runlog.say("%d book(s) chaptered\n" % stats.chaptered)
+    if stats.retitled:
+        runlog.say("%d book(s) with better chapter titles\n" % stats.retitled)
     if stats.already_chaptered:
         runlog.say("%d already had chapters\n" % stats.already_chaptered)
     if stats.too_short:
