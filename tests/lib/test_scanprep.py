@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+from typing import NamedTuple
 
 import pytest
 
@@ -16,6 +17,7 @@ from medialib.lib import (
     resolutionlimit,
     runcontext,
     scanprep,
+    scansheets,
     tooldeps,
 )
 from tests import pdfs
@@ -62,11 +64,48 @@ class TestLean:
 
 @pytest.mark.pure
 @pytest.mark.parametrize("said,steps", [
-    ("", ("straighten",)), ("none", ()), ("Straighten", ("straighten",)),
-    ("other, straighten", ("straighten",))])
+    ("", ("split", "straighten")), ("none", ()), ("Straighten", ("straighten",)),
+    ("other, split", ("split",))])
 def test_the_setting_names_the_steps(monkeypatch, said, steps):
     monkeypatch.setenv("documentScanPrep", said)
     assert scanprep.steps_wanted() == steps
+
+
+@pytest.mark.pure
+def test_a_librarys_papers_keep_their_page_numbers(monkeypatch):
+    monkeypatch.delenv("paperScanPrep", raising=False)
+    assert scanprep.steps_wanted(scanprep.PAPER_STEPS_VARIABLE) == ("straighten",)
+
+
+@pytest.mark.pure
+class TestRighted:
+    SHEET = scansheets.Sheet(1.4, (0.4, 0.5), 0.45, 0.6, 0.3)
+
+    def _looks(self, *facing, sheet=SHEET):
+        return {number: scanprep._Look(one, 1.0, sheet)
+                for number, one in enumerate(facing, 1)}
+
+    def test_one_sheet_upside_down_stands_as_the_others_do(self):
+        looks = scanprep._righted(self._looks(0, 0, 180, 0, None))
+        assert looks[3].facing == 0
+        assert looks[3].sheet == self.SHEET.turned_over()
+        assert looks[5].facing is None
+
+    @pytest.mark.parametrize("facing", [
+        (180,), (0, 180, 0, 180), (0, 90, 0, 0), (None,)],
+        ids=["alone", "every other", "on its side", "not told"])
+    def test_else_it_stays(self, facing):
+        assert scanprep._righted(self._looks(*facing)) == self._looks(*facing)
+
+    def test_a_single_page_can_be_upside_down(self):
+        looks = self._looks(0, 0, 0, 0, 180, sheet=None)
+        assert scanprep._righted(looks) == looks
+
+
+class _Upright(NamedTuple):
+    number: int
+    crop: tuple[float, ...] = (0, 0, 612, 792)
+    turned: int = 0
 
 
 class _Paper:
@@ -83,13 +122,14 @@ class _Paper:
         paper = self
 
         class Document:
-            pages = sorted(paper.leaning)
+            pages = [_Upright(number) for number in sorted(paper.leaning)]
 
             def __init__(self):
                 self.turns: dict[int, float] = {}
 
             def page_values(self, page):
-                return {"/Annots": ["7 0 R"] if page in paper.notes else []}
+                return {"/Annots": ["7 0 R"] if page.number in paper.notes
+                        else []}
 
             def resolved(self, value):
                 return value
@@ -320,17 +360,65 @@ class TestWithTheRealTools:
                               text=True, check=True).stdout
         assert said.count("settles slowly") == 12
 
-    def test_facing_pages_that_lean_apart_stay(self, tmp_path):
-        for name, leaning in (("left", 1.5), ("right", -2)):
-            _scan(tmp_path, name, _text(), leaning)
+    def _sheet(self, tmp_path, facing=0, left=b"", right=b""):
+        """Facing pages that lean apart, with page numbers only if given."""
+        for name, leaning, more in (("left", 1.5, left), ("right", -2, right)):
+            _scan(tmp_path, name, _text() + more, leaning)
         both = str(tmp_path / "both.pgm")
         subprocess.run(imagemagick.convert_argv(
             [str(tmp_path / "left.pgm"), str(tmp_path / "right.pgm"),
-             "+append", both]), check=True)
+             "+append", "-rotate", str(facing), both]), check=True)
         picture = pdfocr.read_picture(both)
         src = str(tmp_path / "both.pdf")
         pdfs.scanned(src, picture.pixels, picture.width, picture.height, 150)
+        return src
+
+    def test_a_sheet_that_nothing_settles_stays(self, tmp_path):
+        src = self._sheet(tmp_path)
         assert self._prepared(src).path == src
+
+    def test_one_that_was_looked_at_is_split(self, tmp_path):
+        asked = []
+
+        def judge(paths, folder):
+            asked.extend(pdfocr.read_picture(path)[:2] for path in paths)
+            assert os.path.isdir(folder)
+            return [True]
+        made = scanprep.prepare(self._sheet(tmp_path, 90), str(self.scratch),
+                                ("split",), judge=judge)
+        assert made.report.split == 1 and made.report.straightened == {}
+        (wide, high), = asked
+        assert wide > high
+
+    @pytest.mark.parametrize("facing", [0, 90, 180, 270])
+    def test_with_page_numbers_it_becomes_two_straight_pages(
+            self, tmp_path, facing):
+        number = b" BT /F 12 Tf 300 40 Td (%d) Tj ET"
+        src = self._sheet(tmp_path, facing, number % 14, number % 15)
+        made = self._prepared(src)
+        assert str(made.report) == \
+            "1 sheet(s) split into 2 pages, 2 page(s) straightened"
+        assert made.report.straightened == {1: pytest.approx(-1.5, abs=0.3),
+                                            2: pytest.approx(2, abs=0.3)}
+        assert _picture(made.path) == _picture(src)
+        dest = str(tmp_path / "out.pdf")
+        assert pdfocr.add_text_layer(
+            made.path, dest, turned=made.report.turned,
+            slanted=made.report.straightened, extras=(), pictures="keep",
+            limit=resolutionlimit.Limit(dpi=100),
+            environ={"pdfOcrEngines": "tesseract"}) == "tesseract"
+        for page, printed in ((1, "14"), (2, "15")):
+            said = subprocess.run(
+                ["pdftotext", "-f", str(page), "-l", str(page), dest, "-"],
+                capture_output=True, text=True, check=True).stdout
+            assert said.count("settles slowly") == 12
+            assert printed in said.split()
+        # The one picture both show is scaled once, and to what it is drawn at.
+        told = subprocess.run(["pdfimages", "-list", dest], check=True,
+                              capture_output=True, text=True).stdout
+        rows = [line.split() for line in told.splitlines()[2:]]
+        assert [row[12:14] for row in rows] == [["100", "100"]] * len(rows)
+        assert len({row[10] for row in rows}) == 1
 
     def test_the_text_lies_on_the_straightened_print(self, tmp_path):
         """And the picture under it is still scaled to the right resolution."""

@@ -780,7 +780,7 @@ class TestReferenceListAndNewPhases:
                                                              monkeypatch):
         titles = []
 
-        def fake_prepare(src, folder, steps):
+        def fake_prepare(src, folder, steps, judge):
             assert steps == ("straighten",)
             straight = os.path.join(folder, "straight.pdf")
             shutil.copyfile(src, straight)

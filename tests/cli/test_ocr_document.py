@@ -98,7 +98,7 @@ def tools(monkeypatch):
             handle.write("read " + held.read())
         return "tesseract"
 
-    def prepare(src, scratch, steps):
+    def prepare(src, scratch, steps, judge):
         if not steps or "crooked" not in os.path.basename(src):
             return scanprep.Prepared(src, scanprep.Report())
         straight = os.path.join(scratch, "straight.pdf")

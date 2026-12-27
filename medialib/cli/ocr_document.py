@@ -8,7 +8,8 @@ no pixel changed (medialib/lib/imagepdf.py), so that there is one kind of
 document from there on. A searchable PDF is medialib/lib/pdfocr.py's, with the
 engines, extras and picture storage its settings name; a LaTeX project is
 medialib/lib/ailatex.py's, which a vision model reads for, so only under -A.
-For both, medialib/lib/scanprep.py first puts crooked pages straight.
+For both, medialib/lib/scanprep.py first makes two pages of a sheet that shows
+two, and puts crooked ones straight.
 
 Several documents are worked on at once: a short one does not keep a model or
 the cores busy by itself. Each is made in a scratch folder and moved into the
@@ -27,6 +28,7 @@ from medialib.lib import (
     aiads,
     aidocumentads,
     ailatex,
+    aiscansheets,
     archives,
     clioptions,
     enums,
@@ -431,8 +433,10 @@ class _Run:
             self._fail(document, "it could not be unpacked")
             return ""
         notes = ", %d ad page(s) dropped" % ads_dropped if ads_dropped else ""
-        source, prepared = scanprep.prepare(source, scratch,
-                                            scanprep.steps_wanted())
+        source, prepared = scanprep.prepare(
+            source, scratch, scanprep.steps_wanted(),
+            judge=lambda sheets, folder: aiscansheets.facing_pages(
+                sheets, folder, self.tally))
         if str(prepared):
             notes += ", %s" % prepared
         place = os.path.join(self.output_dir, document.target)

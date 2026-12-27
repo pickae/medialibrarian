@@ -1,6 +1,13 @@
-"""Scanned pages made ready to be read: crooked ones are put straight.
+"""Scanned pages made ready to be read: a sheet that shows two facing pages
+becomes two, and crooked pages are put straight.
 
-:func:`prepare` writes a copy of a PDF in which that is done. A page is turned
+:func:`prepare` writes a copy of a PDF in which that is done. Of a sheet, each
+of the two pages shows its half of the picture, which is stored once. Which
+sheets are cut, and where, :mod:`medialib.lib.scansheets` decides, for the
+document as a whole. This comes first, as facing pages can each lean their own
+way.
+
+A page is turned
 by a matrix in front of what it draws (:meth:`medialib.lib.pdfobjects.Document.straighten`),
 so no picture is decoded, scaled or coded again, and one that needs nothing is
 carried over as it is. The corners that come free get the colour of the page's
@@ -36,18 +43,27 @@ from medialib.lib import (
     llmclient,
     pdfobjects,
     pdfocr,
+    pdfpages,
     runcontext,
     runlog,
+    scansheets,
     settings,
     toolcapture,
     tooldeps,
 )
 
-__all__ = ["STEPS", "STEPS_VARIABLE", "Part", "Prepared", "Report", "lean",
-           "prepare", "steps_wanted"]
+__all__ = ["PAPER_STEPS_VARIABLE", "STEPS", "STEPS_VARIABLE", "Judge", "Part",
+           "Prepared", "Report", "lean", "prepare", "steps_wanted"]
 
+# What is done to the documents a user converts, and to the papers of a library,
+# whose page numbers others may refer to.
 STEPS_VARIABLE = "documentScanPrep"
-STEPS = ("straighten",)
+PAPER_STEPS_VARIABLE = "paperScanPrep"
+STEPS = ("split", "straighten")
+
+# Says of pictures of sheets, given a folder for its files, which of them show
+# two facing pages.
+Judge = Callable[[Sequence[str], str], Sequence[bool]]
 
 # The least and the most a page is turned, in degrees. Up to the least,
 # tesseract reads as well as on a straight page.
@@ -92,16 +108,23 @@ class Part(NamedTuple):
 
 @dataclass(frozen=True)
 class Report:
-    """What was done, by page number: how far each page was straightened,
-    clockwise in degrees, and how far each page that was looked at still has to
-    be turned clockwise to stand upright."""
+    """What was done: how many sheets were split in two and, by the number the
+    page has now, how far each was straightened, clockwise in degrees, and how
+    far each that was looked at still has to be turned clockwise to stand
+    upright."""
 
     straightened: Mapping[int, float] = field(default_factory=dict)
     turned: Mapping[int, int] = field(default_factory=dict)
+    split: int = 0
 
     def __str__(self) -> str:
-        return "%d page(s) straightened" % len(self.straightened) \
-            if self.straightened else ""
+        said = []
+        if self.split:
+            said.append("%d sheet(s) split into %d pages"
+                        % (self.split, 2 * self.split))
+        if self.straightened:
+            said.append("%d page(s) straightened" % len(self.straightened))
+        return ", ".join(said)
 
 
 class Prepared(NamedTuple):
@@ -111,22 +134,34 @@ class Prepared(NamedTuple):
     report: Report
 
 
-def steps_wanted() -> tuple[str, ...]:
-    """The steps the ``documentScanPrep`` setting names."""
+class _Look(NamedTuple):
+    """What a page looks like: how far it must be turned clockwise to stand
+    upright, None where tesseract cannot tell; how far it is to be turned to be
+    straight, None to leave it; and what tells whether it is two pages."""
+
+    facing: int | None
+    lean: float | None
+    sheet: scansheets.Sheet | None
+
+
+def steps_wanted(variable: str = STEPS_VARIABLE) -> tuple[str, ...]:
+    """The steps the setting ``variable`` names."""
     named = map(enums.shell_lower,
-                settings.value(STEPS_VARIABLE).replace(",", " ").split())
+                settings.value(variable).replace(",", " ").split())
     return tuple(one for one in named if one in STEPS)
 
 
 def prepare(src: str, scratch: str, steps: Collection[str],
-            log: Callable[[str], None] = runlog.log) -> Prepared:
+            log: Callable[[str], None] = runlog.log,
+            judge: Judge | None = None) -> Prepared:
     """The PDF ``src`` with ``steps``, of :data:`STEPS`, done to its pages that
     are only pictures: a copy in the folder ``scratch``, or ``src`` itself where
-    nothing needs doing. ``src`` is never changed."""
-    if "straighten" not in steps or pdfocr.is_signed(src):
+    nothing needs doing. ``src`` is never changed. ``judge`` is asked of sheets
+    that nothing else can tell of whether they are two pages."""
+    if not set(steps) & set(STEPS) or pdfocr.is_signed(src):
         return Prepared(src, Report())
     if not tooldeps.tool_present(imagemagick.CONVERT_SPEC):
-        runlog.detail("  ImageMagick not installed, crooked pages stay so")
+        runlog.detail("  ImageMagick not installed, the pages stay as they are")
         return Prepared(src, Report())
     numbers = pdfocr.pages_to_read(src)
     if not numbers:
@@ -134,25 +169,31 @@ def prepare(src: str, scratch: str, steps: Collection[str],
     folder = os.path.join(scratch, "prepared")
     try:
         os.makedirs(folder, exist_ok=True)
-        return _Straightening(src, folder).done(numbers)
+        return _Preparing(src, folder, steps, judge).done(numbers)
     except llmclient.RunInterruptedError:
         pass
     except (pdfobjects.PdfError, OSError) as error:
-        log("  the pages of %s could not be straightened: %s"
+        log("  the pages of %s could not be made ready: %s"
             % (os.path.basename(src), error))
     return Prepared(src, Report())
 
 
-class _Straightening:
-    """The crooked pages of one PDF, turned until they measure straight."""
+class _Preparing:
+    """The pages of one PDF, split and then turned until they measure
+    straight."""
 
-    def __init__(self, src: str, folder: str) -> None:
+    def __init__(self, src: str, folder: str, steps: Collection[str],
+                 judge: Judge | None) -> None:
         self.src = src
         self.folder = folder
+        self.steps = steps
+        self.judge = judge
         self.dest = os.path.join(folder, os.path.basename(src))
         # How far each page must be turned to stand upright, as far as
         # tesseract can tell.
         self.facing: dict[int, int] = {}
+        # How wide each page is against its height, while sheets are looked for.
+        self.shapes: dict[int, float] = {}
         # The colour of the edge of each page that is turned.
         self.edges: dict[int, tuple[float, ...]] = {}
 
@@ -162,8 +203,103 @@ class _Straightening:
         # with it.
         bare = [number for number in numbers if not document.resolved(
             document.page_values(document.pages[number - 1]).get("/Annots"))]
-        left = {number: degrees for number, degrees in
-                self._each(bare, self._look).items() if degrees}
+        self.shapes = {number: (page.crop[2] - page.crop[0])
+                       / (page.crop[3] - page.crop[1]) if page.turned % 180 == 0
+                       else (page.crop[3] - page.crop[1])
+                       / (page.crop[2] - page.crop[0])
+                       for number, page in enumerate(document.pages, 1)}
+        looks = _righted(self._each(bare, self._look))
+        cuts = self._cuts(document, looks) if "split" in self.steps else {}
+        if cuts:
+            looks = self._split(document, cuts, looks)
+        self.facing = {number: look.facing or 0 for number, look in looks.items()}
+        turns = self._straightened({
+            number: look.lean for number, look in looks.items() if look.lean}
+            if "straighten" in self.steps else {})
+        return Prepared(self.dest if turns else self.src,
+                        Report(turns, self.facing, len(cuts)))
+
+    def _cuts(self, document: pdfobjects.Document,
+              looks: Mapping[int, _Look]) -> dict[int, pdfpages.Cut]:
+        """Where to cut which of the pages that were looked at."""
+        def turned(number: int) -> int:
+            return looks[number].facing or 0
+
+        def drawn(some: Sequence[int]) -> dict[int, str]:
+            return {number: path for number, path in self._each(
+                some, lambda number: self._drawn(self.src, number)).items() if path}
+
+        def numbered(some: Sequence[int]) -> list[int]:
+            def told(number: int) -> bool:
+                path = self._drawn(self.src, number)
+                if not path:
+                    return False
+                try:
+                    return scansheets.numbered(
+                        path, turned(number), sum(sheets[number].band) / 2)
+                finally:
+                    os.remove(path)
+            return [number for number, two in self._each(some, told).items() if two]
+
+        def judged(some: Sequence[int]) -> list[int]:
+            pictures = drawn(some)
+            for number, path in pictures.items():
+                if turned(number):
+                    pdfocr.turn_file(path, turned(number))
+            try:
+                said = self.judge(list(pictures.values()), self.folder) \
+                    if self.judge else []
+                return [number for number, two in
+                        zip(pictures, said, strict=False) if two]
+            finally:
+                for path in pictures.values():
+                    os.remove(path)
+
+        sheets = {number: look.sheet for number, look in looks.items()
+                  if look.sheet and pdfpages.can_split(document, number)}
+        found = scansheets.cuts(sheets, numbered,
+                                *([judged] if self.judge else []))
+        whole = sum(sheet.printed_twice for number, sheet in sheets.items()
+                    if number not in found)
+        if whole:
+            runlog.detail("  %d sheet(s) could be two pages, and stay whole as "
+                          "that is not sure" % whole)
+        return {number: pdfpages.Cut(at, turned(number))
+                for number, at in found.items()}
+
+    def _split(self, document: pdfobjects.Document,
+               cuts: Mapping[int, pdfpages.Cut],
+               looks: Mapping[int, _Look]) -> dict[int, _Look]:
+        """Split the pages, and say what those there are now look like."""
+        folder = os.path.join(self.folder, "split")
+        os.makedirs(folder, exist_ok=True)
+        pdfpages.split(document, cuts)
+        dest = os.path.join(folder, os.path.basename(self.src))
+        document.write(dest)
+        self.src = dest
+        self.shapes = {}
+        now: dict[int, _Look] = {}
+        halves: dict[int, int] = {}
+        behind = 0
+        for number in range(1, len(document.pages) - len(cuts) + 1):
+            if number in cuts:
+                halves.update({number + behind + at: cuts[number].turned
+                               for at in (0, 1)})
+                behind += 1
+            elif number in looks:
+                now[number + behind] = looks[number]
+        if "straighten" in self.steps:
+            now.update(self._each(list(halves), self._look))
+        # Print on a half can be too little to tell which way up it is.
+        now.update({number: _Look(turned, now[number].lean
+                                  if number in now
+                                  and now[number].facing == turned else None, None)
+                    for number, turned in halves.items()})
+        return dict(sorted(now.items()))
+
+    def _straightened(self, left: dict[int, float]) -> dict[int, float]:
+        """Turn the pages, each as far as it is from straight, and say how far
+        each was turned in the end."""
         self.edges = self._each(list(left), lambda number: _edge(
             self.src, number, os.path.join(self.folder, "edge%d" % number)))
         turns: dict[int, float] = {}
@@ -190,8 +326,7 @@ class _Straightening:
         for number, degrees in sorted(turns.items()):
             runlog.detail("  page %d straightened by %.2f degrees"
                           % (number, degrees))
-        return Prepared(self.dest if turns else self.src,
-                        Report(turns, self.facing))
+        return turns
 
     def _write(self, turns: Mapping[int, float]) -> None:
         document = pdfobjects.Document(self.src)
@@ -208,15 +343,22 @@ class _Straightening:
         return dict(zip(numbers, llmclient.at_once(
             numbers, unless_stopped, runlog.jobs_per_core()), strict=True))
 
-    def _look(self, number: int) -> float | None:
-        """How far a page is to be turned to be straight; None to leave it."""
+    def _look(self, number: int) -> _Look:
         path = self._drawn(self.src, number)
         if not path:
-            return None
+            return _Look(None, None, None)
         try:
             facing = pdfocr.facing(path)
-            self.facing[number] = facing or 0
-            return None if facing is None else lean(_measured(path, facing))
+            shape = self.shapes.get(number, 0.0)
+            if (facing or 0) % 180 and shape:
+                shape = 1 / shape
+            return _Look(
+                facing,
+                lean(_measured(path, facing)) if facing is not None
+                and "straighten" in self.steps else None,
+                scansheets.measured(path, facing or 0, shape)
+                if "split" in self.steps and scansheets.looks_wide(shape)
+                else None)
         finally:
             os.remove(path)
 
@@ -238,6 +380,23 @@ class _Straightening:
                 src, number, os.path.join(self.folder, "page%d" % number), 0)[0]
         except pdfocr.GaveUpError:
             return ""
+
+
+def _righted(looks: Mapping[int, _Look]) -> dict[int, _Look]:
+    """``looks``, with the few sheets that seem to stand upside down against the
+    rest of the document the way the rest is. Two pages at once are more than
+    tesseract can always tell the top of, and cut the wrong way up they would
+    change places."""
+    told = [look.facing for look in looks.values() if look.facing is not None]
+    if not told:
+        return dict(looks)
+    usual = statistics.mode(told)
+    over = {number: look for number, look in looks.items()
+            if look.sheet and look.facing == (usual + 180) % 360}
+    if 4 * len(over) > len(told):
+        return dict(looks)
+    return {**looks, **{number: _Look(usual, look.lean, look.sheet.turned_over())
+                        for number, look in over.items() if look.sheet}}
 
 
 def _edge(src: str, number: int, stem: str) -> tuple[float, ...]:

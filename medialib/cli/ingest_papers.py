@@ -36,6 +36,7 @@ from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
     aipaper,
+    aiscansheets,
     clioptions,
     console,
     llmclient,
@@ -1099,8 +1100,10 @@ class Run:
                 continue
             with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
                 dest = os.path.join(folder, target)
-                scan, prepared = scanprep.prepare(path, folder,
-                                                  scanprep.steps_wanted())
+                scan, prepared = scanprep.prepare(
+                    path, folder,
+                    scanprep.steps_wanted(scanprep.PAPER_STEPS_VARIABLE),
+                    judge=aiscansheets.facing_pages)
                 engine = pdfocr.add_text_layer(scan, dest, title=item.title,
                                                turned=prepared.turned,
                                                slanted=prepared.straightened)
