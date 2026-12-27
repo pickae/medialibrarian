@@ -2572,11 +2572,16 @@ def _even_out(state: Run, groups: dict, verdicts: dict, jobs: int) -> None:
         # and another encoded, which folds it.
         if not differing and not any(map(is_video_file, known)):
             continue
-        state.fitted.update(bookformat.fits(
-            known, enums.AUDIO_DOWNMIXES[state.downmix]))
+        fits = bookformat.fits(known, enums.AUDIO_DOWNMIXES[state.downmix])
         if (not differing or group in verdicts
                 or bookformat.all_opus(known)):
+            # Of Opus that is kept, the widest files are copied as they are.
+            state.fitted.update(
+                (track, fit) for track, fit in fits.items()
+                if group in verdicts or not bookformat.all_opus(known)
+                or fit.channels != known[track].channels)
             continue
+        state.fitted.update(fits)
         verdicts[group] = True
         runlog.say('The files of "%s" differ in %s: all of it is converted, '
                    "so that it can be joined\n"

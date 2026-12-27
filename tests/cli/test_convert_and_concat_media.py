@@ -121,7 +121,8 @@ def test_a_mono_file_keeps_its_level_beside_stereo(tmp_path):
 
 def test_opus_files_are_widened_and_not_encoded(tmp_path):
     book, said = _joined(tmp_path, [("opus", 32, 1), ("opus", 48)])
-    assert "Widening without encoding" in said
+    # The stereo file is there already.
+    assert said.count("Widening without encoding") == 1
 
     def packets(path):
         rows = subprocess.run(
