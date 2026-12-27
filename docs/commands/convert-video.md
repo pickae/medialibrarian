@@ -74,6 +74,14 @@ A video that has no chapters is given some, worked out by the language model the
 `llm` [settings](../settings.md) name, the way `generate-chapters` does it.
 A video that has chapters keeps them.
 
+`-R chapters`, with `-A`, gives them new ones all the same. A video that is
+converted already has its chapters replaced in place, without a new encode
+(needs `mkvpropedit`); there a transcript whisper made is used for the chapters
+only. The old chapters go only once there are new ones, and are kept as text
+under `logs/convert-video/replaced/`
+([more on `-R`](generate-chapters.md#making-them-again--r)). A video that holds
+several cuts keeps the chapters of each.
+
 What is said in the film is read from its first text subtitle that is its
 dialogue: not a commentary's, not one for the deaf and hard of hearing, not the
 forced lines - by the track's flags, or by its name where it has none (with the

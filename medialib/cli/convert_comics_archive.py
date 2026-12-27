@@ -38,6 +38,7 @@ from medialib.lib import (
     safety,
     toolcapture,
 )
+from medialib.lib.pageorder import is_cover_name, page_key
 from medialib.lib.runlog import log
 
 if TYPE_CHECKING:
@@ -381,12 +382,13 @@ def extract(archive: str, destination: str, max_res: int | str, source: str = ""
     # The links an archive was allowed to carry, gone before the flattening
     # walks the tree: a page that is a link is somebody else's file.
     archives.prune_irregular(destination)
-    metadata, marked = (comicchapters.read_unpacked(destination)
-                        if record and os.path.isdir(destination) else ({}, {}))
+    metadata, marked, fields = (
+        comicchapters.read_unpacked(destination)
+        if record and os.path.isdir(destination) else ({}, {}, []))
     flattened = _flatten(destination)
     if record and os.path.isdir(destination):
         comicchapters.write_source(record, comicchapters.source_record(
-            metadata, marked, flattened))
+            metadata, marked, flattened, fields))
     if os.path.isdir(destination):
         # One line per book rather than per page: a scanner's working files
         # left beside every export would otherwise be a line for every page.
@@ -470,7 +472,9 @@ def _unzip_in_threads(archive: str, destination: str, threads: int) -> bool:
 def _flatten(destination: str) -> dict[str, str]:
     """The archive's nested layout flattened, then everything that is not a page
     pruned. Two same-named pages from different sub-folders would clobber each
-    other, so a colliding file is given a " (N)" suffix instead.
+    other, so a colliding file is given a " (N)" suffix instead - and where two
+    folders number their pages alike, every page is named by its place in the
+    book, which its own name no longer tells (:func:`_places`).
 
     The resource forks a Mac leaves in an archive - ``__MACOSX/`` and ``._``
     files, which carry a page's name and none of its picture - go first and
@@ -480,15 +484,16 @@ def _flatten(destination: str) -> dict[str, str]:
     the chapters its folders were (comicchapters)."""
     _drop_apple_double(destination)
     flattened: dict[str, str] = {}
+    places = _places(destination)
     for parent, _dirs, names in os.walk(destination):
         at_top = os.path.abspath(parent) == os.path.abspath(destination)
         for name in names:
             source = os.path.join(parent, name)
             relative = os.path.relpath(source, destination).replace(os.sep, "/")
-            if at_top:
+            if at_top and relative not in places:
                 flattened.setdefault(name, relative)
                 continue
-            target = os.path.join(destination, name)
+            target = os.path.join(destination, places.get(relative, name))
             if os.path.exists(target):
                 target = safety.unique_suffix_path(target)
             try:
@@ -515,6 +520,30 @@ def _flatten(destination: str) -> dict[str, str]:
         except OSError:
             pass
     return flattened
+
+
+def _places(destination: str) -> dict[str, str]:
+    """The names that keep an archive's pages in their reading order once its
+    folders are gone, by their path in it: each page's place, then its own
+    name. Empty where no two folders hold a page of one name, whose names
+    tell the order themselves. The book's own named cover keeps its name."""
+    wanted = tuple("." + extension for extension in enums.IMAGE_EXTENSIONS)
+    pages = [os.path.relpath(os.path.join(parent, name),
+                             destination).replace(os.sep, "/")
+             for parent, _dirs, names in os.walk(destination)
+             for name in names if name.lower().endswith(wanted)]
+    held: dict[str, str] = {}
+    for page in pages:
+        folder, _slash, name = page.rpartition("/")
+        if held.setdefault(os.path.splitext(name)[0].casefold(), folder) != folder:
+            break
+    else:
+        return {}
+    pages.sort(key=page_key)
+    width = len(str(len(pages)))
+    return {page: "%0*d %s" % (width, at, page.rpartition("/")[2])
+            for at, page in enumerate(pages, 1)
+            if at > 1 or not is_cover_name(page)}
 
 
 def _drop_apple_double(destination: str) -> None:

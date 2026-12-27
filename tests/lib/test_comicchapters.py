@@ -217,7 +217,8 @@ class TestInputChapters:
             "ComicInfo.xml": _COMIC_INFO,
             "a/p1.jpg": b"1", "a/p2.jpg": b"2", "b/p1.jpg": b"3",
             "b/p2.jpg": b"4"})
-        metadata, marked = comicchapters.read_unpacked(str(root))
+        metadata, marked, fields = comicchapters.read_unpacked(str(root))
+        assert ("Series", "Ember Coast") in fields
         assert marked == {"a/p1.jpg": "Salt", "b/p2.jpg": "Rope"}
         # As _flatten names them: the clashing names of b/ get a suffix.
         record = comicchapters.source_record(metadata, marked, {

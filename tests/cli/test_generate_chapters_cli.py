@@ -11,6 +11,7 @@ leaves alone, and that a missing model is refused before anything runs.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -143,7 +144,7 @@ def test_whisper_is_handed_only_what_has_no_transcript(chaptering, tmp_path):
     assert (out / "other.chapters.txt").is_file()
 
 
-def test_a_rerun_leaves_finished_files_alone_unless_forced(chaptering, tmp_path):
+def test_a_rerun_leaves_finished_files_alone_unless_named_in_R(chaptering, tmp_path):
     source, out = _tree(tmp_path, "show.mp3")
     chaptering.chapter(source, out)
     chaptering.whisper_log.write_text("")
@@ -152,9 +153,60 @@ def test_a_rerun_leaves_finished_files_alone_unless_forced(chaptering, tmp_path)
     assert "already present: show.mp3" in log
     assert chaptering.whisper_log.read_text() == ""
     assert chaptering.model_log.read_text() == ""
-    chaptering.chapter("-f", source, out)
+    chaptering.chapter("-R", "chapters", source, out)
     assert chaptering.whisper_log.read_text() == ""
     assert chaptering.model_log.read_text() != ""
+
+
+def _replaced(sandbox):
+    logs = Path(sandbox.environment["CLI_SCRIPT_DIR"]) / "logs/generate-chapters"
+    return sorted((logs / "replaced").rglob("*.txt"))
+
+
+def test_r_replaces_the_chapters_and_keeps_the_old_ones(chaptering, tmp_path):
+    source, out = _tree(tmp_path, "a/show.mp3", "b/show.mp3")
+    chaptering.chapter(source, out)
+    old = "CHAPTER01=00:00:00.000\nCHAPTER01NAME=By hand\n"
+    (out / "a/show.chapters.txt").write_text(old)
+    said = chaptering.chapter("-R", "chapters", source, out)
+    assert "Doing the chapters of 2 file(s) again" in said
+    assert "Chapters replaced (-R): 2 file(s)" in said
+    assert "NAME=Second half" in (out / "a/show.chapters.txt").read_text()
+    assert [path.read_text() == old for path in _replaced(chaptering)] == [True, False]
+
+
+def test_r_keeps_what_is_there_when_the_model_gives_nothing(chaptering, tmp_path):
+    source, out = _tree(tmp_path, "show.mp3")
+    chaptering.chapter(source, out)
+    before = (out / "show.chapters.txt").read_bytes()
+    chaptering.with_tool("curl", "printf '{}200'")
+    said = chaptering.chapter("-R", "chapters", source, out, expect=1)
+    assert "Chapters replaced (-R): 0 file(s)." in said
+    assert (out / "show.chapters.txt").read_bytes() == before
+    assert _replaced(chaptering) == []
+
+
+@pytest.mark.parametrize("typed,said", [
+    ("output", "chapters"), ("", "chapters"), ("chapters,all", "all")])
+def test_r_takes_only_what_there_is_to_redo(chaptering, tmp_path, typed, said):
+    source, out = _tree(tmp_path, "show.mp3")
+    assert said in chaptering.chapter("-R", typed, source, out, expect=1)
+    assert not out.exists()
+
+
+def test_a_child_command_is_not_told_of_r(chaptering, tmp_path):
+    source, out = _tree(tmp_path, "show.mp3")
+    chaptering.with_tool("pipx", 'env -0 | cut -z -d= -f1 | sort -z | '
+                         'tr "\\0" "\\n" >> "$WHISPERLOG"\n' + _PIPX)
+    names = []
+    for options in ((), ("-R", "chapters")):
+        chaptering.whisper_log.write_text("")
+        (out / "show.srt").unlink(missing_ok=True)
+        (out / "show.chapters.txt").unlink(missing_ok=True)
+        chaptering.chapter(*options, source, out)
+        names.append([line for line in chaptering.whisper_log.read_text().splitlines()
+                      if " " not in line])
+    assert names[0] and names[0] == names[1]
 
 
 def test_no_model_is_refused_before_anything_runs(chaptering, tmp_path):

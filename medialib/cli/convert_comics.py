@@ -110,6 +110,7 @@ from medialib.lib import (
     modelserver,
     numbering,
     ramscratch,
+    redo,
     resolutionlimit,
     runcontext,
     runlog,
@@ -156,6 +157,9 @@ DEFAULT_FUZZ = 10
 
 # The spec is DATA, and the page it renders is compared byte for byte against the
 # recorded contract under tests/data/cliContract.
+# What -R does again: the chapters a book brought along.
+REDO_PARTS = (redo.CHAPTERS,)
+
 OPT_SPEC = """
 h |  | Print this help page.
 k | [part] | keep <part>: takes nothing away. The parts are pages and input,
@@ -192,6 +196,7 @@ O | <phases> | do only these lossless phases on <input>, comma-separated, in
                     leave as it was is not (-c copies it), and a book already
                     there is skipped. Cannot be combined with -k, -Q, -u, -g,
                     -s, -m or -f.
+{redo}
 c |  | with -O, copy the books the phases left as they were from <input>
                     into <outputDir> verbatim too
 """.format(quality=DEFAULT_QUALITY, chromas=" or ".join(CHROMAS),
@@ -200,6 +205,7 @@ c |  | with -O, copy the books the phases left as they were from <input>
                                     GRAYSCALE_MODES[-1]),
            grayscale=DEFAULT_GRAYSCALE,
            speed=DEFAULT_SPEED_PRESET,
+           redo=redo.option(REDO_PARTS),
            fuzz=DEFAULT_FUZZ)
 
 # Checked here rather than left to convert-images, where a bad value would be
@@ -217,10 +223,10 @@ m | resolution | maximum resolution
 MAX_RESOLUTION_VARIABLE = "comicMaxResolution"
 
 OPT_VARS = ("Q:quality u:chroma g:grayscale s:speedPreset m:maxRes f:fuzz "
-            "k:keepParts O:onlyPhases c:copyOthers")
+            "k:keepParts O:onlyPhases c:copyOthers R:redo")
 OPT_COLUMN = 20
 OPT_LONG = ("h:help Q:quality u:chroma g:grayscale s:speed m:max-resolution "
-            "f:fuzz k:keep O:only c:copy-others")
+            "f:fuzz k:keep O:only c:copy-others R:redo")
 
 # The smallest an AVIF page can plausibly be, in bytes, under the size-only
 # rule (without AI). A page that encodes to less than this is dropped as empty.
@@ -653,6 +659,8 @@ class Run:
     # (aicomicchapters): reading the pages, and researching what was read.
     chapter_meter: str = ""
     contents_meter: str = ""
+    # -R: the chapters of a book that brought its own looked for all the same.
+    again: redo.Redo = redo.NOTHING
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -900,6 +908,7 @@ class Run:
             book_avif, file_name, post_phases,
             source=source,
             source_path=os.path.join(self.in_path, partial_path or file_name),
+            again=self.again,
             out_name=os.path.basename(out_rel),
             ads_meter=self.ads_meter,
             chapter_meter=self.chapter_meter,
@@ -946,6 +955,7 @@ class Run:
             book_temp, file_name, post_phases,
             source=source,
             source_path=os.path.join(self.in_path, partial_path or file_name),
+            again=self.again,
             out_name=os.path.basename(out_rel),
             ads_meter=self.ads_meter,
             chapter_meter=self.chapter_meter,
@@ -1597,6 +1607,7 @@ def apply_book_phases(
     on_chapter_search=None,
     extensions: tuple[str, ...] = ("avif",),
     finalize: bool = False,
+    again: redo.Redo = redo.NOTHING,
 ) -> BookPhaseResult:
     """Run the selected per-book ``phases`` (a subset of ``empty``, ``ads``,
     ``chapters``, ``repack``) on ``book_dir`` in dependency waves via
@@ -1607,6 +1618,8 @@ def apply_book_phases(
     (:func:`_scan_pages`) answers for both, and ``chapters`` only researches
     what it read. Page drops, chapter remapping, numbering, and
     chapter writing are applied in the finalization step after them.
+    ``again`` (-R) looks for the chapters of a book that brought its own too,
+    and the new ones take their place.
     """
     selected = frozenset(phases)
     do_empty = "empty" in selected
@@ -1614,6 +1627,7 @@ def apply_book_phases(
     do_chapters = "chapters" in selected
     do_repack = "repack" in selected
     ways = comicchapters.styles()
+    fields = (source or {}).get("fields") or ()
 
     result = BookPhaseResult()
     state: dict = {
@@ -1641,7 +1655,8 @@ def apply_book_phases(
 
     def looks_for_chapters() -> bool:
         pages = state["pages"]
-        return bool(ways and not state["kept"] and pages
+        return bool(ways and pages
+                    and (not state["kept"] or again.wants(redo.CHAPTERS))
                     and aicomicchapters.enabled()
                     and aicomicchapters.wanted(len(pages)))
 
@@ -1704,6 +1719,16 @@ def apply_book_phases(
             if len(remapped) >= 2:
                 found_chapters = remapped
 
+        if found_chapters and kept:
+            # Under its own folder's name, which tells one series from another.
+            folder = os.path.basename(os.path.dirname(source_path))
+            if again.keep(os.path.join(folder, file_name), [
+                    "%d %s" % (chapter.first_page + 1, chapter.title)
+                    for chapter in kept]):
+                kept = []
+            else:
+                found_chapters = []
+
         should_finalize = (
             finalize or do_repack or result.empty_dropped > 0
             or result.ads_dropped > 0 or bool(found_chapters)
@@ -1713,7 +1738,7 @@ def apply_book_phases(
 
         if not do_chapters:
             if should_finalize and kept and ways:
-                comicchapters.write_comic_chapters(book_dir, kept, ways)
+                comicchapters.write_comic_chapters(book_dir, kept, ways, fields)
             result.chapter_outcome = "off"
             result.chapter_count = 0
             return
@@ -1723,7 +1748,7 @@ def apply_book_phases(
             return
         if kept:
             if should_finalize:
-                if comicchapters.write_comic_chapters(book_dir, kept, ways):
+                if comicchapters.write_comic_chapters(book_dir, kept, ways, fields):
                     result.chapter_outcome = "kept"
                     result.chapter_count = len(kept)
                 else:
@@ -1734,7 +1759,7 @@ def apply_book_phases(
             return
         if found_chapters:
             if comicchapters.write_comic_chapters(book_dir, found_chapters,
-                                                  ways):
+                                                  ways, fields):
                 result.chapter_outcome = "written"
                 result.chapter_count = len(found_chapters)
             else:
@@ -2269,17 +2294,26 @@ def main(argv: list, program: str = "convert-comics",
         return 1
 
     script_dir = script_dir or commands.script_dir()
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None or redo.refuse(declaration, parts, redo.CHAPTERS,
+                                    "A" in result.given, "needs -A"):
+        return 1
 
     only_plan = None
     if "O" in result.given:
         from medialib.cli import convert_comics_only as only_mod
         only_plan = only_mod.validate_only(declaration, result)
-        if only_plan is None:
+        if only_plan is None or redo.refuse(
+                declaration, parts, redo.CHAPTERS,
+                "chapters" in only_plan[0],
+                "needs chapters among the phases named in -O"):
             return 1
         tasks = only_mod.tasks_for_phases(
             only_plan[0], has_pdfs=only_mod.has_pdf_inputs([only_plan[1]]))
     else:
         tasks = _LLM_TASKS
+    again = redo.Redo(program, script_dir, parts,
+                      (*result.positionals, result.values["onlyPhases"] or ""))
 
     # Where the counters and both work trees are created. An explicit
     # comicsRamBase wins over the default tmpfs - a caller that wants the work
@@ -2301,9 +2335,10 @@ def main(argv: list, program: str = "convert-comics",
                 return only_mod.run_only(
                     only_plan[0], only_plan[1], only_plan[2],
                     copy_others="c" in result.given, program=program,
-                    script_dir=script_dir, counter_dir=counter_dir)
+                    script_dir=script_dir, counter_dir=counter_dir,
+                    again=again)
             return _run(result, declaration, program, script_dir,
-                        counter_dir, keep_parts)
+                        counter_dir, keep_parts, again)
     finally:
         # The run directory, both RAM work trees and the counter dir go back
         # to the tmpfs however this run ends.
@@ -2311,7 +2346,8 @@ def main(argv: list, program: str = "convert-comics",
 
 
 def _run(result, declaration, program: str, script_dir: str,
-         counter_dir: str, keep_parts: frozenset) -> int:
+         counter_dir: str, keep_parts: frozenset,
+         again: redo.Redo = redo.NOTHING) -> int:
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
         return 1
@@ -2401,6 +2437,7 @@ def _run(result, declaration, program: str, script_dir: str,
         crop_meter=os.path.join(counter_dir, "cropModel.meter"),
         chapter_meter=os.path.join(counter_dir, "chapterModel.meter"),
         contents_meter=os.path.join(counter_dir, "contentsModel.meter"),
+        again=again,
     )
     safety.set_run_footer(lambda: footer(state))
 
@@ -2526,6 +2563,7 @@ def _run(result, declaration, program: str, script_dir: str,
             in_path, "pages that could be converted to AVIF (all encodes failed "
             "or came out empty)")
 
+    again.finish()
     safety.print_run_footer()
     # A book that could not be unpacked, converted whole or packaged is a run
     # that did not do what it was asked, as it is for convert-images.

@@ -144,6 +144,13 @@ of its own keeps them and is not sent to the model. A rerun tries again only for
 outputs that still have none. Without a usable model, `-A` is refused before
 anything is encoded.
 
+`-R chapters`, with `-A`, gives new chapters to the outputs that have some
+already, and to those whose source has some. Nothing is encoded again, and the
+transcript an output carries is used rather than made again. A chapter file
+beside the source still wins. The old chapters go only once there are new ones,
+and are kept as text under `logs/convert-audio/replaced/`
+([more on `-R`](generate-chapters.md#making-them-again--r)).
+
 `-P "<text>"` gives your own instructions for these chapters, as
 [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
 needs `-A`. The cover search is not given them

@@ -10,7 +10,7 @@ projects, with the drawings redrawn in TikZ if you like.
 | **Takes** | a folder tree of PDFs, folders of page images, and archives of page images or PDFs |
 | **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` with a text layer, or with `-l` a folder `<name>/` with a LaTeX project and its PDF |
 | **Input** | never modified |
-| **Reruns** | a document already in the output is skipped (`-f` makes it again) |
+| **Reruns** | a document already in the output is skipped (`-R output` makes it again) |
 | **Network** | none without `-A`; with it, the language model's server, wherever the settings point: on this machine or a hosted API |
 
 ## What counts as a document
@@ -65,8 +65,10 @@ the `documentMaxResolution` setting applies, shipped as `300dpi`. An A4 page is
 - With `-l` it is the figures cut out of the scan that are limited; they are
   cut at 300 dpi at most in any case.
 
-Documents already in the output are skipped with another `-m` too; `-f` makes
-them again.
+Documents already in the output are skipped with another `-m` too;
+`-R output` makes them again. Each takes the place of the old one once it is
+complete, and one that fails leaves the old one there. A run that was stopped
+goes on where it was when it is started again with the same options.
 
 ## Ad-page check
 

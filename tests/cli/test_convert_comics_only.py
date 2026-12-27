@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import zipfile
+from xml.etree import ElementTree
 
 import pytest
 
@@ -18,6 +19,7 @@ from medialib.lib import (
     comicchapters,
     comicpdf,
     llmroster,
+    redo,
     settings,
     toolcapture,
     tooldeps,
@@ -415,6 +417,123 @@ class TestOnlyChapters:
             "02 Ending/5.avif",
             "02 Ending/6.avif",
         ]
+
+
+class TestRedoChapters:
+    """-R chapters: a book that brought chapters is given new ones."""
+
+    BIG = b"C" * (12 * 1024)
+    INFO = (b"<ComicInfo><Title>One</Title><Series>Ember Coast</Series>"
+            b"<Writer>A &amp; B</Writer><Summary>Two\nlines</Summary>"
+            b"<PageCount>9</PageCount><ScanInformation>300 dpi</ScanInformation>"
+            b"<Pages><Page Image='0' Bookmark='Old one' />"
+            b"<Page Image='4' Bookmark='Old two' /></Pages>"
+            b"<CommunityRating>4</CommunityRating></ComicInfo>")
+
+    @pytest.fixture
+    def run(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(tooldeps, "require_tools", lambda *_a, **_k: 0)
+        self.asked: list = []
+        self.found = [comicchapters.ComicChapter(0, "New one"),
+                      comicchapters.ComicChapter(3, "New two")]
+
+        def find(_pages, *, book_name="", **_kwargs):
+            self.asked.append(book_name)
+            return self.found
+
+        monkeypatch.setattr(aicomicchapters, "find_comic_chapters", find)
+
+        def go(*options):
+            return cc.main(["-O", "chapters", "-A", "-x",
+                            "comicChapterMinPages=4", *options,
+                            str(tmp_path / "in"), str(tmp_path / "out")],
+                           program="convert-comics",
+                           script_dir=str(tmp_path / "home"))
+        return go
+
+    def _replaced(self, tmp_path):
+        return [path.read_text() for path in sorted(
+            (tmp_path / "home/logs/convert-comics").glob("replaced/**/*.txt"))]
+
+    def _folders(self, tmp_path, name="Book.cbz"):
+        # The page numbers start again in every folder.
+        _make_cbz(tmp_path / "in" / name, {
+            "%s/%02d.avif" % (folder, page): self.BIG + b"%d%d" % (at, page)
+            for at, folder in enumerate(("01 Act One", "02 Act Two"))
+            for page in (1, 2, 3)})
+
+    def test_chapter_folders_give_way_and_the_pages_keep_their_order(
+            self, tmp_path, run):
+        self._folders(tmp_path)
+        assert run() == 0
+        assert self.asked == [] and not (tmp_path / "out").exists()
+        # The run before recorded the book as looked at.
+        assert run("-R", "chapters") == 0
+        data, _comp, _comment = _read_cbz(tmp_path / "out/Book.cbz")
+        pages = sorted(name for name in data if name.endswith(".avif"))
+        assert pages == ["01 New one/1.avif", "01 New one/2.avif",
+                         "01 New one/3.avif", "02 New two/4.avif",
+                         "02 New two/5.avif", "02 New two/6.avif"]
+        assert [data[name][-2:] for name in pages] == [
+            b"01", b"02", b"03", b"11", b"12", b"13"]
+        assert self._replaced(tmp_path) == ["1 Act One\n4 Act Two\n"]
+
+    def test_bookmarks_give_way_and_the_books_own_fields_stay(
+            self, tmp_path, run):
+        _make_cbz(tmp_path / "in/Book.cbz", {
+            "ComicInfo.xml": self.INFO,
+            **{"%02d.avif" % page: self.BIG for page in range(1, 7)}})
+        assert run("-R", "chapters") == 0
+        data, _comp, _comment = _read_cbz(tmp_path / "out/Book.cbz")
+        root = ElementTree.fromstring(data["ComicInfo.xml"])
+        assert [element.tag for element in root] == [
+            "Title", "Series", "Writer", "Summary", "PageCount",
+            "ScanInformation", "Pages", "CommunityRating"]
+        assert root.findtext("Writer") == "A & B"
+        assert root.findtext("Summary") == "Two\nlines"
+        assert root.findtext("PageCount") == "6"
+        assert [(page.get("Image"), page.get("Bookmark"))
+                for page in root.iter("Page")] == [
+            ("0", "New one"), ("3", "New two")]
+        assert self._replaced(tmp_path) == ["1 Old one\n5 Old two\n"]
+
+    def test_a_book_the_model_finds_none_in_keeps_its_own(self, tmp_path, run):
+        self._folders(tmp_path)
+        self.found = []
+        assert run("-c", "-R", "chapters") == 0
+        assert (tmp_path / "out/Book.cbz").read_bytes() == \
+            (tmp_path / "in/Book.cbz").read_bytes()
+        assert self._replaced(tmp_path) == []
+
+    def test_a_stopped_run_goes_on_where_it_was(self, tmp_path, run,
+                                                monkeypatch):
+        self._folders(tmp_path, "One.cbz")
+        self._folders(tmp_path, "Two.cbz")
+        self.found = []
+        with monkeypatch.context() as stopped:
+            stopped.setattr(redo.Redo, "finish", lambda _self: None)
+            assert run("-R", "chapters") == 0
+        assert sorted(self.asked) == ["One.cbz", "Two.cbz"]
+        self._folders(tmp_path, "Three.cbz")
+        self.asked.clear()
+        assert run("-R", "chapters") == 0
+        assert self.asked == ["Three.cbz"]
+        # That one came to its end, so the next starts anew.
+        self.asked.clear()
+        assert run("-R", "chapters") == 0
+        assert len(self.asked) == 3
+
+    def test_refused_where_it_could_do_nothing(self, tmp_path, capsys):
+        self._folders(tmp_path)
+        for argv, said in (
+                (["-R", "chapters"], "-R chapters needs -A"),
+                (["-A", "-O", "empty", "-R", "chapters"],
+                 "needs chapters among the phases"),
+                (["-A", "-R", "pages"], "pages")):
+            assert cc.main([*argv, str(tmp_path / "in"), str(tmp_path / "out")],
+                           program="convert-comics",
+                           script_dir=str(tmp_path / "home")) == 1
+            assert said in capsys.readouterr().err
 
 
 class TestOnlyRepack:

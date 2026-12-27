@@ -31,6 +31,7 @@ from medialib.cli import convert_video_startup as startup
 from medialib.launch import launch
 from medialib.lib import (
     aivideoprofile,
+    chapters,
     clioptions,
     console,
     durationcheck,
@@ -41,6 +42,7 @@ from medialib.lib import (
     modelmeter,
     pausecontrol,
     ramscratch,
+    redo,
     resolutions,
     runlog,
     safety,
@@ -218,7 +220,11 @@ class Run:
             out_duration = videosource._media_duration(plan.output)
             if duration > 0 and durationcheck.length_matches(duration,
                                                              out_duration):
-                log("Up to date, skipping: " + relative)
+                if settings.redo.again(redo.CHAPTERS, plan.output) \
+                        and self.llm is not None:
+                    self._rechapter(plan)
+                else:
+                    log("Up to date, skipping: " + relative)
                 self.count("skipped")
                 return None
 
@@ -538,6 +544,8 @@ class Run:
             # skipped or failed one did work that produced nothing, and
             # averaging it in would report a throughput the finished library
             # does not reflect.
+            if chaptered is not None and chaptered.rows:
+                plan.settings.redo.done(redo.CHAPTERS, plan.output)
             with self.tally:
                 self.converted += 1
                 self.frames += frames
@@ -545,6 +553,28 @@ class Run:
             return 0
 
         return tail
+
+    def _rechapter(self, plan: Plan) -> None:
+        """-R chapters for a video that is converted already."""
+        log("Up to date, only its chapters are made again: " + plan.relative)
+        scratch, status = ramscratch.ram_scratch_dir("convertVideo.chapters")
+        if status != 0 or not scratch:
+            runlog.error("%s: no scratch to make its chapters in" % plan.relative)
+            return
+        ramscratch.add_exit_cleanup([scratch])
+        try:
+            with self.chaptering:
+                if not safety.abort_requested() and chapterwork.rechapter(
+                        plan.output, os.path.relpath(
+                            plan.output, plan.settings.output_dir),
+                        scratch, self.llm, plan.settings.script_dir, log,
+                        plan.settings.redo):
+                    log("Chapters made again: " + plan.relative)
+        except Exception as failed:  # noqa: BLE001 - only the chapters
+            runlog.error("%s: keeps its chapters, making new ones failed: %s"
+                         % (plan.relative, failed))
+        finally:
+            ramscratch.release_exit_cleanup([scratch])
 
     def _start_chaptering(self, plan: Plan):
         """-A's chapters for this file started on a thread of their own, and
@@ -559,9 +589,15 @@ class Run:
                 if safety.abort_requested():
                     return
                 try:
-                    done.append(chapterwork.chapter(
+                    made = chapterwork.chapter(
                         plan.source, plan.directory, self.llm, plan.relative,
-                        plan.settings.script_dir, log))
+                        plan.settings.script_dir, log,
+                        again=plan.settings.redo.wants(redo.CHAPTERS))
+                    if made is not None and plan.settings.redo.wants(
+                            redo.CHAPTERS) and not plan.settings.redo.keep(
+                                plan.relative, chapters.rows_of(plan.source)):
+                        made = None
+                    done.append(made)
                 except Exception as failed:  # noqa: BLE001 - only the chapters
                     # A file whose chapters could not be had is still converted.
                     runlog.error("%s: no chapters, the chaptering failed: %s"
@@ -1098,6 +1134,11 @@ def main(argv: list, program: str = "convert-video",
     if clioptions.refuse_instructions(declaration, result,
                                       settings.ai_chapters, "needs -A"):
         return 1
+    parts = redo.typed(declaration, result, rules.REDO_PARTS)
+    if parts is None or redo.refuse(declaration, parts, redo.CHAPTERS,
+                                    settings.ai_chapters, "needs -A"):
+        return 1
+    settings.redo = redo.Redo(program, script_dir, parts, paths)
 
     refusal = startup._validate(settings, video_args, grain, engines_override)
     if refusal:
@@ -1178,7 +1219,8 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     if tooldeps.require_tools(program, tooldeps.command_tools(
             "convert-video",
             *(["transcribe-audio"] if settings.ai_chapters else []))
-            + (["mkvmerge"] if settings.keep_tracks else [])):
+            + (["mkvmerge"] if settings.keep_tracks else [])
+            + (["mkvpropedit"] if settings.redo.parts else [])):
         return 1
     # Asked now, so a run whose model is not set up is refused before hours of
     # encoding rather than found out at the first file's mux.
@@ -1286,6 +1328,11 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
                 os.path.relpath(os.path.join(parent, name),
                                 settings.input_dir)), exist_ok=True)
 
+    if settings.redo.wants(redo.CHAPTERS):
+        settings.redo.announce(redo.CHAPTERS, [
+            rules.output_path_of(relative, settings.input_dir, settings.output_dir)
+            for relative in probes._sources(settings.input_dir)])
+
     output = workerpool.HeldOutput(sys.stderr)
     sys.stderr = output
 
@@ -1374,6 +1421,7 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
         pausecontrol.kill_pausable_jobs()
         ramscratch.run_exit_cleanup()
 
+    settings.redo.finish()
     safety.print_run_footer()
     return workerpool.exit_status(1 if run.failed else 0)
 

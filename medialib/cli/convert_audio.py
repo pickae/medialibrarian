@@ -70,6 +70,7 @@ from medialib.lib import (
     modelmeter,
     onlinecover,
     ramscratch,
+    redo,
     runlog,
     safety,
     segments,
@@ -115,6 +116,9 @@ CODEC_NAMES = {"opus": "Opus", "aac": "AAC", "xheaac": "xHE-AAC"}
 
 # The spec is DATA, and the page it renders is compared byte for byte against the
 # recorded contract under tests/data/cliContract.
+# What -R does again: the chapters a source or an output has.
+REDO_PARTS = (redo.CHAPTERS,)
+
 OPT_SPEC = """
 h |  | Print this help page.
 m |  | Force mono output.
@@ -166,20 +170,22 @@ P | <text> | With -A: your own instructions for the chapters made from a
                     topic". The model then reasons at medium effort and may
                     search the web where it can. Not used for the cover
                     search.
+{redo}
 O | <folder> | Only the files under <inputDir>/<folder>, converted to
                     where a run over all of <inputDir> would put them. May
                     be given more than once.
 """.format(codecs=" or ".join(enums.AUDIO_CODECS),
-           encoders=xheaac.ENCODER_SPEC,
+           encoders=xheaac.ENCODER_SPEC, redo=redo.option(REDO_PARTS),
            codec=DEFAULT_CODEC)
 
 OPT_VARS = ("m:mono s:surround a:adaptive c:copy k:keepNames e:outputCodec "
-            "b:bitrate T:threshold j:jobs g:groupDepth O:only P:instructions")
+            "b:bitrate T:threshold j:jobs g:groupDepth O:only P:instructions "
+            "R:redo")
 OPT_FLAGS = "repeat:O"
 OPT_COLUMN = 20
 OPT_LONG = ("h:help m:mono s:surround a:adaptive c:copy-others k:keep-names "
             "e:encoding b:bitrate T:threshold j:jobs g:group "
-            "P:prompt O:only")
+            "P:prompt O:only R:redo")
 
 # The codec has to be one this command can write, or a typo would only surface
 # as a per-file failure deep into a run. The choices are joined with an ESCAPED
@@ -1822,6 +1828,10 @@ def main(argv: list, program: str = "convert-audio",
     if clioptions.refuse_instructions(declaration, result, ai_chapters,
                                       "needs -A"):
         return 1
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None or redo.refuse(declaration, parts, redo.CHAPTERS,
+                                    ai_chapters, "needs -A"):
+        return 1
 
     # A codec with a whole-file ceiling cuts past it even where chunking would
     # otherwise be skipped - but only if this run may chunk at all. Adaptive
@@ -1861,7 +1871,10 @@ def main(argv: list, program: str = "convert-audio",
                                    mono, adaptive, copy, bitrate,
                                    cutoff, jobs, codec, chunk_over_ceiling,
                                    surround, group_depth, ai_chapters, only,
-                                   keep_names=keep_names)
+                                   keep_names=keep_names,
+                                   again=redo.Redo(
+                                       program, script_dir, parts,
+                                       (input_dir, output_dir, *only)))
     finally:
         # The ffmpeg pin can make the run directory before init_ram_base
         # does, and every refusal after it must hand it back.
@@ -1873,7 +1886,8 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
                         copy: bool, bitrate: int, cutoff: int,
                         jobs: int, codec: str, chunk_over_ceiling: bool,
                         surround: bool, group_depth: int, ai_chapters: bool,
-                        only=(), keep_names: bool = False) -> int:
+                        only=(), keep_names: bool = False,
+                        again: redo.Redo = redo.NOTHING) -> int:
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     # -A transcribes what has no transcript through transcribe-audio, after
@@ -1925,7 +1939,7 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
                         bitrate=bitrate, cutoff=cutoff, codec=codec,
                         chunk_over_ceiling=chunk_over_ceiling,
                         group_depth=group_depth, llm=llm, only=only,
-                        keep_names=keep_names)
+                        keep_names=keep_names, again=again)
     finally:
         console.hide_active()
         safety.release_abort_flag()
@@ -1969,7 +1983,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
              mono: bool, surround: bool, adaptive: bool, copy: bool,
              bitrate: int, cutoff: int = 0, codec: str,
              chunk_over_ceiling: bool, group_depth: int, llm=None,
-             only=(), keep_names: bool = False) -> int:
+             only=(), keep_names: bool = False,
+             again: redo.Redo = redo.NOTHING) -> int:
     """The run itself, once the tools are checked. The command line's choices
     are keyword-only: there are too many flags of one type to pass by
     position."""
@@ -2036,7 +2051,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
         _encode_all(state, jobs)
         _rejoin_split_files(state, jobs)
     report_cover_model(state.model_meter)
-    _add_transcripts_and_chapters(state, llm)
+    _add_transcripts_and_chapters(state, llm, again)
+    again.finish()
     runlog.say("Done.\n")
 
     safety.print_run_footer()
@@ -2047,7 +2063,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
     return workerpool.exit_status(1 if durationcheck.failures() else 0)
 
 
-def _add_transcripts_and_chapters(state: Run, llm) -> None:
+def _add_transcripts_and_chapters(state: Run, llm,
+                                  again: redo.Redo = redo.NOTHING) -> None:
     """The last phase, over every output this run's codec wrote, encoded now
     or by an earlier run: a transcript sidecar beside its source written into
     it, a chapter file beside its source (``<name>.chapters.txt``) likewise,
@@ -2093,8 +2110,9 @@ def _add_transcripts_and_chapters(state: Run, llm) -> None:
                     runlog.error("%s: the chapters beside its source could not "
                                  "be written into it" % track)
             continue
-        if llm is not None and chapters.chapter_count(source) < 2 \
-                and chapters.chapter_count(out) < 2:
+        if llm is not None and (again.again(redo.CHAPTERS, out) or (
+                chapters.chapter_count(source) < 2
+                and chapters.chapter_count(out) < 2)):
             # Too short for two chapters: not transcribed only to be turned
             # down, and so not again on every rerun either.
             if aichapters.too_short(chapters.duration_ms(out)):
@@ -2110,6 +2128,12 @@ def _add_transcripts_and_chapters(state: Run, llm) -> None:
         runlog.error("no scratch for the transcripts, so no chapters were added")
         return
     ramscratch.add_exit_cleanup([transcript_root, stage])
+    again.announce(redo.CHAPTERS, [out for _track, _source, out, _sidecar in pending
+                                   if chapters.chapter_count(out)])
+    # The transcript an earlier run wrote into an output serves again.
+    if again.wants(redo.CHAPTERS):
+        pending = [(track, source, out, sidecar or _own_transcript(
+            state, out, transcript_root)) for track, source, out, sidecar in pending]
     untranscribed = [(os.path.relpath(out, state.output_dir), out)
                      for _track, _source, out, sidecar in pending if not sidecar]
     transcribe = None
@@ -2152,13 +2176,24 @@ def _add_transcripts_and_chapters(state: Run, llm) -> None:
                 transcripttags.embed_transcript(out, transcript, tmp)
             return status
 
+        if again.again(redo.CHAPTERS, out) and not again.keep(
+                os.path.relpath(out, state.output_dir), chapters.rows_of(out)):
+            return
         if _rewrite(source, out, write) == 0:
             runlog.say("%s: %d chapters\n" % (label, len(marks)))
+            again.done(redo.CHAPTERS, out)
 
     aichapters.as_ready(
         pending, transcript_of, transcribe, llm, chapter,
         begin=lambda: runlog.say("Chaptering %d file(s) with %s...\n"
                                  % (len(pending), llm.describe())))
+
+
+def _own_transcript(state: Run, out: str, folder: str) -> str:
+    """The transcript an output carries, written into ``folder``."""
+    stem = os.path.join(folder, "own", os.path.relpath(out, state.output_dir))
+    os.makedirs(os.path.dirname(stem), exist_ok=True)
+    return transcripttags.extract_transcript(out, stem)
 
 
 def _rewrite(source: str, out: str, change) -> int:

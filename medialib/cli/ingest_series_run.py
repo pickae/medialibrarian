@@ -55,6 +55,7 @@ from medialib.lib import (
     plexcompare,
     plexnames,
     ramscratch,
+    redo,
     runcontext,
     safety,
     seriesfolders,
@@ -181,6 +182,10 @@ def main(argv: list, program: str = "ingest-series",
         return status
     if clioptions.args_out_of_range(len(result.positionals), 1, None):
         sys.stderr.write(clioptions.no_args_text(declaration))
+        return 1
+    script_dir = script_dir or commands.script_dir()
+    if not ingest_only.settle_redo(declaration, result, program, script_dir,
+                                   rules.REDO_PARTS):
         return 1
     if "O" in result.given:
         return ingest_only.only_phases(declaration, result, program,
@@ -314,11 +319,13 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         return ingest_only.chapters_only(
             program, roots, movies_of=rules.all_episode_files,
             title_of=show_title, row_fits_for=row_fits_for,
-            item_label="episodes", item_singular="episode", log=log)
+            item_label="episodes", item_singular="episode", log=log,
+            again=result.values["again"])
     if phase == "extras-chapters":
         return ingest_only.extras_chapters_only(
             program, script_dir, roots,
-            items=rules.extras_files, ram_prefix="ingestSeries", log=log)
+            items=rules.extras_files, ram_prefix="ingestSeries", log=log,
+            again=result.values["again"])
     if phase == "split":
         return _split_only(program, script_dir, roots, names)
     if phase == "plex":
@@ -874,15 +881,17 @@ def row_fits_for(episode: str, existing):
     return fits
 
 
-def _chapter_phase(root: str, meter_file: str = "") -> None:
+def _chapter_phase(root: str, meter_file: str = "",
+                   again: redo.Redo = redo.NOTHING) -> None:
     movies = rules.all_episode_files(root)
     with phaselog.Phase('looking up chapters for the episodes in "%s"' % root,
                         movies, log):
         if not movies:
             return
+        again.announce(redo.CHAPTERS, movies)
         outcome = chapterdb.add_chapters(
             root, log, meter_file=meter_file, movies=movies,
-            title_of=show_title, row_fits_for=row_fits_for)
+            title_of=show_title, row_fits_for=row_fits_for, again=again)
         ingest_only.report_chapters({verdict: len(found)
                                      for verdict, found in outcome.items()},
                                     item_singular="episode", log=log)
@@ -1457,6 +1466,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         commentary_names_usage=names_usage,
         convert_remuxes=bool(result.values.get("convertRemuxes")),
         keep_parts=keep_parts, omit_phases=omit, extras_llm=extras_llm,
+        again=result.values["again"],
         film_year_meter="", film_tags=None, carry=None,
         keep_languages=kept, subtitle_languages=wanted,
         tagged=tagged, commentary_orphans=orphans,
@@ -1477,6 +1487,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
             log('Commentary transcript(s) with no matching track in the '
                 'episode, listed in "%s"' % commands.logs_file(
                     script_dir, COMMENTARY_ORPHANS_LIST))
+        state.again.finish()
     finally:
         tmdbclient.remember_answers(False)
         tvdbclient.remember_answers(False)
@@ -1634,7 +1645,8 @@ def _ingest(state: movierun.Run, root: str, subtitle_work: bool, name: str) -> N
         phaselog.missing(chapters, "curl is not installed", log)
     else:
         _chapter_phase(root, os.path.join(state.ram_root,
-                                          "chapterdb-model.jsonl"))
+                                          "chapterdb-model.jsonl"),
+                       state.again)
 
     comparing = "comparing with the media server"
     if "plex" in omit:

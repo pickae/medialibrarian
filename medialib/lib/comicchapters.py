@@ -36,7 +36,7 @@ import re
 from collections.abc import Sequence
 from typing import NamedTuple
 from xml.etree import ElementTree
-from xml.sax.saxutils import quoteattr
+from xml.sax.saxutils import escape, quoteattr
 
 from medialib.lib import enums, settings
 from medialib.lib.pageorder import archive_key
@@ -45,7 +45,8 @@ __all__ = ["STYLE_VARIABLE", "STYLES", "COMIC_INFO", "SOURCE_SUFFIX",
            "METADATA_FIELDS", "ComicChapter", "styles", "comic_info_xml",
            "SHORTEST_CHAPTER", "OPENING_TITLE", "cover_first_page",
            "folder_name", "write_comic_chapters", "read_comic_info",
-           "read_unpacked", "source_record", "write_source", "take_source", "input_chapters"]
+           "own_fields", "read_unpacked", "source_record", "write_source",
+           "take_source", "input_chapters"]
 
 # Beside a book's AVIF folder from its unpacking to its packaging: what the
 # archive said of itself before it was flattened (source_record).
@@ -64,6 +65,9 @@ _FIELD_LIMIT = 500
 # The largest ComicInfo.xml read: past it the file is not the small record
 # the schema describes.
 _COMIC_INFO_LIMIT = 1 << 20
+
+# The names an element of the schema can have.
+_FIELD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
 
 # The number a chapter folder's name starts with, which is its place rather
 # than its title: "03 Night Harbour".
@@ -125,20 +129,37 @@ def cover_first_page(chapters: list[ComicChapter],
     return [ComicChapter(0, title or OPENING_TITLE), *chapters]
 
 
-def comic_info_xml(chapters: list[ComicChapter], page_count: int) -> str:
-    """A ``ComicInfo.xml`` that carries the chapters as page bookmarks, and
-    nothing it does not know: the page count, and a ``<Page>`` for each
-    chapter's first page. A chapter with no title is bookmarked by number."""
+def comic_info_xml(chapters: list[ComicChapter], page_count: int,
+                   fields: Sequence[Sequence[str]] = ()) -> str:
+    """A ``ComicInfo.xml`` that carries the chapters as page bookmarks: the
+    page count, and a ``<Page>`` for each chapter's first page. A chapter with
+    no title is bookmarked by number. ``fields`` are what the book's own said
+    of it (:func:`own_fields`), written back in the order they were in."""
     lines = ['<?xml version="1.0" encoding="utf-8"?>',
              '<ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
-             'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
-             "  <PageCount>%d</PageCount>" % page_count,
-             "  <Pages>"]
+             'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">']
+    count = "  <PageCount>%d</PageCount>" % page_count
+    pages = ["  <Pages>"]
     for number, chapter in enumerate(chapters, 1):
         title = chapter.title or "Chapter %d" % number
-        lines.append("    <Page Image=\"%d\" Bookmark=%s />"
+        pages.append("    <Page Image=\"%d\" Bookmark=%s />"
                      % (chapter.first_page, quoteattr(title)))
-    lines += ["  </Pages>", "</ComicInfo>", ""]
+    pages.append("  </Pages>")
+    named = {name for name, _text in fields}
+    if "PageCount" not in named:
+        fields = [*fields, ("PageCount", "")] if "Pages" not in named else [
+            entry for one in fields
+            for entry in ([("PageCount", "")] if one[0] == "Pages" else []) + [one]]
+    if "Pages" not in named:
+        fields = [*fields, ("Pages", "")]
+    for name, text in fields:
+        if name == "PageCount":
+            lines.append(count)
+        elif name == "Pages":
+            lines += pages
+        else:
+            lines.append("  <%s>%s</%s>" % (name, escape(text), name))
+    lines += ["</ComicInfo>", ""]
     return "\n".join(lines)
 
 
@@ -152,11 +173,13 @@ def folder_name(number: int, title: str, width: int) -> str:
 
 
 def write_comic_chapters(book_dir: str, chapters: list[ComicChapter],
-                         ways: tuple[str, ...]) -> bool:
+                         ways: tuple[str, ...],
+                         fields: Sequence[Sequence[str]] = ()) -> bool:
     """A book folder of numbered pages given its chapters, in each of
     ``ways``; whether anything was written. The pages are the folder's files
     in name order - the order :func:`numbering` left them in - and a book of
-    fewer than two chapters has none worth writing."""
+    fewer than two chapters has none worth writing. ``fields`` are
+    :func:`comic_info_xml`'s."""
     if len(chapters) < 2 or not ways:
         return False
     pages = sorted(name for name in os.listdir(book_dir)
@@ -181,7 +204,7 @@ def write_comic_chapters(book_dir: str, chapters: list[ComicChapter],
     if "comicinfo" in ways:
         with open(os.path.join(book_dir, COMIC_INFO), "w",
                   encoding="utf-8", newline="\n") as handle:
-            handle.write(comic_info_xml(starts, len(pages)))
+            handle.write(comic_info_xml(starts, len(pages), fields))
     return True
 
 
@@ -221,10 +244,30 @@ def read_comic_info(text: bytes) -> tuple[dict[str, str], dict[int, str]]:
     return metadata, bookmarks
 
 
-def read_unpacked(unpacked: str) -> tuple[dict[str, str], dict[str, str]]:
+def own_fields(text: bytes) -> list[tuple[str, str]]:
+    """Every plain field a ``ComicInfo.xml`` holds, name and text, in its own
+    order; ``PageCount`` and ``Pages``, which are written anew, by name only,
+    for the place they have among them."""
+    try:
+        root = ElementTree.fromstring(text[:_COMIC_INFO_LIMIT])
+    except ElementTree.ParseError:
+        return []
+    found: dict[str, str] = {}
+    for element in root:
+        name = element.tag.rpartition("}")[2]
+        value = "" if name in ("PageCount", "Pages") else (element.text or "")
+        if _FIELD_NAME.match(name) and name not in found and (
+                value.strip() or name in ("PageCount", "Pages")):
+            found[name] = value
+    return list(found.items())
+
+
+def read_unpacked(unpacked: str) -> tuple[dict[str, str], dict[str, str],
+                                          list[tuple[str, str]]]:
     """What an unpacked archive says of itself, read before its folders are
     flattened: its ComicInfo.xml metadata, and its bookmarks - a page's path
-    in the archive to the bookmark's title."""
+    in the archive to the bookmark's title, and all its own fields
+    (:func:`own_fields`)."""
     images: list[str] = []
     comic_info = b""
     wanted = tuple("." + extension for extension in enums.IMAGE_EXTENSIONS)
@@ -246,11 +289,12 @@ def read_unpacked(unpacked: str) -> tuple[dict[str, str], dict[str, str]]:
     images.sort(key=archive_key)
     marked = {images[index]: title for index, title in bookmarks.items()
               if index < len(images)}
-    return metadata, marked
+    return metadata, marked, own_fields(comic_info) if comic_info else []
 
 
 def source_record(metadata: dict[str, str], marked: dict[str, str],
-                  flattened: dict[str, str]) -> dict:
+                  flattened: dict[str, str],
+                  fields: Sequence[Sequence[str]] = ()) -> dict:
     """The record kept for packaging (:func:`read_unpacked`'s ``metadata``
     and ``marked``): the metadata, and for each page - by the stem of the
     name it was flattened to (``flattened``: that name to the path it had in
@@ -264,7 +308,7 @@ def source_record(metadata: dict[str, str], marked: dict[str, str],
         if relative in marked:
             entry["bookmark"] = marked[relative]
         pages[_stem(target)] = entry
-    return {"metadata": metadata, "pages": pages}
+    return {"metadata": metadata, "pages": pages, "fields": list(fields)}
 
 
 def write_source(path: str, record: dict) -> None:

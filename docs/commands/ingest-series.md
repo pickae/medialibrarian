@@ -287,6 +287,10 @@ already has numbered chapters, when the set's marks fall where those are: the
 episodes of one show run to the same length, and the length alone says nothing
 about which episode a set is of.
 
+`-R chapters` looks up the episodes that have named chapters too, and under `-A`
+gives the extras that have chapters new ones, as
+[`ingest-movies`](ingest-movies.md#chapters) does.
+
 ## Not done for shows (yet)
 
 - commentary names from the disc database (see above);

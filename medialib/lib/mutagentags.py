@@ -37,7 +37,7 @@ from collections.abc import Mapping, Sequence
 __all__ = ["BOOK_TAG_FIELDS", "CLASSICAL_TAG_FIELDS", "COVER_SUFFIXES", "VORBIS_SUFFIXES",
            "MP4_SUFFIXES", "MUSIC_TAG_FIELDS", "embed_chapters", "embed_cover",
            "fill_book_tags", "has_tag", "read_book_tags", "remove_cover",
-           "set_tag"]
+           "set_tag", "tag"]
 
 # The containers whose metadata is MP4's rather than a Vorbis comment's: a cover
 # is a `covr` atom, and chapters are a track this module cannot write at all.
@@ -295,6 +295,14 @@ def has_tag(audio: str, name: str) -> bool:
         return any(value.strip() for value in _open(audio).get(name) or [])
     except Exception:
         return False
+
+
+def tag(audio: str, name: str) -> str:
+    """This Vorbis comment of an Opus or FLAC file, "" where it has none."""
+    try:
+        return "\n".join(_open(audio).get(name) or [])
+    except Exception:
+        return ""
 
 
 def set_tag(audio: str, name: str, value: str) -> int:

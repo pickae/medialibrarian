@@ -37,6 +37,7 @@ from medialib.lib import (
     pdfocr,
     pdfpictures,
     ramscratch,
+    redo,
     resolutionlimit,
     runcontext,
     runlog,
@@ -61,6 +62,9 @@ PDFs. With -l each gets a folder with its LaTeX project instead:
 
 Options:"""
 
+# What -R does again: the documents that are in the output already.
+REDO_PARTS = (redo.OUTPUT,)
+
 OPT_SPEC = """
 h |  | Print this help page.
 l |  | Recreate each document in LaTeX: text, formulas, tables,
@@ -76,9 +80,8 @@ m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     for no limit. The text is read at full resolution first.
                     With -l it is the figures that are limited. Default: the
                     documentMaxResolution setting, 300dpi as shipped.
-f |  | Make the documents again that are in <outputDir> already,
-                    over what is there.
-"""
+{redo}
+""".format(redo=redo.option(REDO_PARTS))
 
 OPT_CHECKS = """
 m | resolution | maximum resolution
@@ -87,9 +90,9 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
-OPT_VARS = "l:latex t:tikz m:maxRes f:force"
+OPT_VARS = "l:latex t:tikz m:maxRes R:redo"
 OPT_COLUMN = 20
-OPT_LONG = "h:help l:latex t:tikz m:max-resolution f:force"
+OPT_LONG = "h:help l:latex t:tikz m:max-resolution R:redo"
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
 _COMICS = frozenset(enums.COMIC_EXTENSIONS)
@@ -147,9 +150,13 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
         return 1
     if safety.require_separate_output(input_dir, output_dir):
         return 1
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
     try:
         return _run(program, input_dir, output_dir, latex, tikz,
-                    "f" in result.given,
+                    redo.Redo(program, script_dir, parts,
+                              (input_dir, output_dir, str(latex))),
                     resolutionlimit.asked(result.values["maxRes"],
                                           MAX_RESOLUTION_VARIABLE))
     finally:
@@ -239,14 +246,16 @@ def _made(output_dir: str, document: Document, latex: bool) -> str:
 # --- the run
 
 def _run(program: str, input_dir: str, output_dir: str, latex: bool,
-         tikz: bool, force: bool, limit: resolutionlimit.Limit) -> int:
+         tikz: bool, again: redo.Redo, limit: resolutionlimit.Limit) -> int:
     found = documents(input_dir)
     if not found:
         return safety.fail_no_relevant_input(
             input_dir, "PDFs, page images (%s) or archives of them"
             % enums.extension_list(sorted(_IMAGES)))
-    todo = [one for one in found
-            if force or not os.path.exists(_made(output_dir, one, latex))]
+    there = [one for one in found
+             if os.path.exists(_made(output_dir, one, latex))]
+    todo = [one for one in found if one not in there
+            or again.again(redo.OUTPUT, _made(output_dir, one, latex))]
     if len(todo) < len(found):
         runlog.say("%d document(s) are in the output already.\n"
                    % (len(found) - len(todo)))
@@ -281,9 +290,11 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
     safety.init_abort_flag()
     safety.trap_run_abort()
     ramscratch.init_ram_base()
-    run = _Run(output_dir, latex, tikz, limit, len(todo))
+    again.announce(redo.OUTPUT, [_made(output_dir, one, latex) for one in there])
+    run = _Run(output_dir, latex, tikz, limit, len(todo), again)
     llmclient.at_once(todo, run.one, at_once)
     safety.exit_if_aborted()
+    again.finish()
     return run.report()
 
 
@@ -291,12 +302,14 @@ class _Run:
     """The documents of a run, and what became of them."""
 
     def __init__(self, output_dir: str, latex: bool, tikz: bool,
-                 limit: resolutionlimit.Limit, total: int) -> None:
+                 limit: resolutionlimit.Limit, total: int,
+                 again: redo.Redo) -> None:
         self.output_dir = output_dir
         self.latex = latex
         self.tikz = tikz
         self.limit = limit
         self.total = total
+        self.again = again
         self.done = 0
         self.copied = 0
         self.failed: list[str] = []
@@ -322,6 +335,8 @@ class _Run:
         else:
             if said:
                 self.done += 1
+                self.again.done(redo.OUTPUT, _made(self.output_dir, document,
+                                                   self.latex))
                 runlog.say("Done: %s (%s)\n" % (document.target, said))
         finally:
             ramscratch.release_exit_cleanup([scratch])

@@ -50,6 +50,7 @@ from medialib.lib import (
     objectaudio,
     pendingedits,
     plexnames,
+    redo,
     releaseyear,
     runlog,
     safety,
@@ -71,6 +72,9 @@ USAGE_HEAD = """Usage:
 
     Options
     -------"""
+
+# What -R does again: the chapters of the films or episodes and the extras.
+REDO_PARTS = (redo.CHAPTERS,)
 
 OPT_SPEC = """
 f | <file> | read the name fragments to remove from <file> (one per line,
@@ -100,6 +104,7 @@ A |  | let language models help (docs/models.md): in a full ingest
                   run let the identification, track, commentary, subtitle
                   and extras steps ask a model. Without -A none is asked,
                   and -O extras-chapters is refused.
+""" + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
 P | <text> | with -A: your own instructions for the extras' chapters:
                   where they start and how they are titled, e.g. "a chapter
                   per scene". The model then reasons at medium effort and may
@@ -114,11 +119,11 @@ i | <file> | with -O tagging: the unmatched list, filled in with ids, read
 OPT_VARS = ("f:fragmentsOverride "
             "r:convertRemuxes P:instructions "
             "w:writeTags i:idList k:keepParts o:omitPhases "
-            "O:onlyPhases")
+            "O:onlyPhases R:redo")
 OPT_COLUMN = 18
 OPT_LONG = ("f:fragments "
             "r:convert-remuxes P:prompt w:write "
-            "i:ids k:keep o:omit O:only")
+            "i:ids k:keep o:omit O:only R:redo")
 
 # The single-phase sweeps -O names, in the order the page lists them. The
 # words are -o's where -o has the same phase.

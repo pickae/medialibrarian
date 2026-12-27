@@ -82,7 +82,7 @@ class TestIngestSeriesOnlyPhases:
         monkeypatch.setattr(safety, "trap_run_abort", lambda: None)
 
         def fake_queued(root, meter_file="", *, movies=None, title_of=None,
-                        row_fits_for=None, log=None):
+                        row_fits_for=None, log=None, again=None):
             called["root"] = root
             called["meter_file"] = meter_file
             called["movies"] = movies

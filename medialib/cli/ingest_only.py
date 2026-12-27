@@ -38,6 +38,7 @@ from medialib.lib import (
     overwrite,
     phaselog,
     ramscratch,
+    redo,
     runlog,
     safety,
     subtitlefiles,
@@ -58,10 +59,32 @@ APPLY_BUFFER_FACTOR = 8
 # How each verdict of the chapter lookup is counted in its closing line.
 _CHAPTER_VERDICTS = (("added", "given chapters"),
                      ("replaced", "had numbered ones replaced"),
+                     ("redone", "had named ones replaced"),
                      ("kept", "already named"),
                      ("cuts", "holding several cuts"),
                      ("unmatched", "with no set that fits"),
                      ("untagged", "untagged"), ("failed", "failed"))
+
+
+def settle_redo(declaration, result, program: str, script_dir: str,
+                offered: tuple) -> bool:
+    """-R read off the command line, for the run that follows: its
+    :class:`redo.Redo` under the values' ``again``. False for one refused."""
+    parts = redo.typed(declaration, result, offered)
+    if parts is None:
+        return False
+    if "O" not in result.given and redo.refuse(
+            declaration, parts, redo.CHAPTERS,
+            "A" in result.given or "chapters" not in (
+                result.values.get("omitPhases") or "chapters"
+                if "o" in result.given else "").split(","),
+            "has nothing to do: -o leaves the chapters out"):
+        return False
+    result.values["redoParts"] = parts
+    result.values["again"] = redo.Redo(
+        program, script_dir, parts,
+        (*result.positionals, result.values.get("onlyPhases") or ""))
+    return True
 
 
 def only_phases(declaration, result, program: str, script_dir: str,
@@ -93,6 +116,12 @@ def only_phases(declaration, result, program: str, script_dir: str,
             declaration, result, "extras-chapters" in phases,
             "needs extras-chapters among the phases\nnamed in -O"):
         return 1
+    if redo.refuse(declaration, result.values.get("redoParts") or (),
+                   redo.CHAPTERS,
+                   "chapters" in phases or "extras-chapters" in phases,
+                   "needs chapters or extras-chapters among the\nphases named "
+                   "in -O"):
+        return 1
     if result.values.get("idList") and "tagging" not in phases:
         clioptions.refuse_usage(
             declaration,
@@ -119,6 +148,7 @@ def only_phases(declaration, result, program: str, script_dir: str,
                           program, script_dir, phase)
         if status:
             return status
+    result.values["again"].finish()
     return 0
 
 
@@ -334,7 +364,8 @@ def ocr_only(program: str, script_dir: str, roots: list,
 def extras_chapters_only(program: str, script_dir: str, roots: list,
                          *, items,
                          ram_prefix: str = "ingestMovies",
-                         log=runlog.log) -> int:
+                         log=runlog.log,
+                         again: redo.Redo = redo.NOTHING) -> int:
     """The extras' chapters phase on its own: every extra under each root that
     has no chapters is given chapters worked out by the chapter model."""
     if tooldeps.require_tools(program, tooldeps.command_tools("transcribe-audio")
@@ -351,7 +382,7 @@ def extras_chapters_only(program: str, script_dir: str, roots: list,
     safety.init_abort_flag(os.path.join(ram_root, "abortRequested"))
     safety.trap_run_abort()
     from medialib.cli import ingest_movies_run as movierun
-    state = movierun.Run(script_dir=script_dir, ram_root=ram_root)
+    state = movierun.Run(script_dir=script_dir, ram_root=ram_root, again=again)
     try:
         for root in roots:
             found = items(root)
@@ -359,6 +390,7 @@ def extras_chapters_only(program: str, script_dir: str, roots: list,
                                 % (len(found), root), found, log):
                 if not found:
                     continue
+                again.announce(redo.CHAPTERS, found)
                 chaptering = lanes.ChapterLane(
                     found, lambda movie, whisper, _root=root:
                     movierun._chapter_extra(state, _root, llm, movie, whisper),
@@ -530,13 +562,13 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
 
 
 def _write_chapter_set(work: tuple) -> str:
-    movie, existing, chosen = work
-    return chapterdb.apply_set(movie, existing, chosen, runlog.log)
+    movie, existing, chosen, name, again = work
+    return chapterdb.apply_set(movie, existing, chosen, runlog.log, name, again)
 
 
 def queued_chapters(root: str, meter_file: str = "", *, movies=None,
                     title_of=None, row_fits_for=None,
-                    log=runlog.log) -> dict:
+                    log=runlog.log, again: redo.Redo = redo.NOTHING) -> dict:
     """One folder's chapters, looked up and written concurrently via a worker
     queue."""
     outcome = chapterdb.empty_outcome()
@@ -552,13 +584,16 @@ def queued_chapters(root: str, meter_file: str = "", *, movies=None,
             kwargs["title_of"] = title_of
         if row_fits_for is not None:
             kwargs["row_fits_for"] = row_fits_for
+        if again.parts:
+            kwargs["again"] = again
         for movie, verdict, existing, chosen in chapterdb.findings(
                 root, log, **kwargs):
             if verdict != "found":
                 outcome[verdict].append(movie)
                 continue
             found.append(movie)
-            yield movie, (movie, existing, chosen)
+            yield movie, (movie, existing, chosen,
+                          os.path.relpath(movie, root), again)
 
     verdicts = apply_as_prepared(prepared(), _write_chapter_set, log=log)
     for movie, verdict in zip(found, verdicts, strict=True):
@@ -583,7 +618,8 @@ def report_chapters(totals: dict, *, item_singular: str = "film",
 
 def chapters_only(program: str, roots: list, *, movies_of=None, title_of=None,
                   row_fits_for=None, item_label: str = "films",
-                  item_singular: str = "film", log=runlog.log) -> int:
+                  item_singular: str = "film", log=runlog.log,
+                  again: redo.Redo = redo.NOTHING) -> int:
     """The chapter phase on its own: queued lookup + write, abort-flag trap
     and chapter-model metering."""
     if tooldeps.require_tools(program, ["ffprobe", "curl", "mkvpropedit"]):
@@ -595,12 +631,16 @@ def chapters_only(program: str, roots: list, *, movies_of=None, title_of=None,
         meter_file = os.path.join(scratch, "chapterdb-model.jsonl")
         for root in roots:
             items = movies_of(root) if movies_of is not None else None
+            if again.wants(redo.CHAPTERS):
+                again.announce(redo.CHAPTERS, items if items is not None
+                               else subtitlefiles.subtitle_movies(root))
             with phaselog.Phase('looking up chapters for the %s in "%s"'
                                 % (item_label, root),
                                 items, log):
                 for verdict, found in queued_chapters(
                         root, meter_file, movies=items, title_of=title_of,
-                        row_fits_for=row_fits_for, log=log).items():
+                        row_fits_for=row_fits_for, log=log,
+                        again=again).items():
                     totals[verdict] = totals.get(verdict, 0) + len(found)
             safety.exit_if_aborted()
         report_chapters(totals, item_singular=item_singular, log=log)
