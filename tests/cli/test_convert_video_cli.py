@@ -303,7 +303,7 @@ class TestPairingTheAudioProfileWithItsBitrate:
     """
 
     _ACCEPTED = ("Audio profile: opusCustom (46 kbit/s Opus applied to every "
-                 "track, surround downmixed to stereo)")
+                 "track, stereo at most)")
 
     @pytest.mark.parametrize("options", [["-b", 46],
                                          ["-a", "opusCustom", "-b", 46]],
@@ -336,19 +336,28 @@ class TestPairingTheAudioProfileWithItsBitrate:
         assert message in log
 
 
-class TestTheSurroundOption:
-    """-s re-encodes the audio keeping the source's channels up to 7.1, and the
-    run's summary says so rather than downmixing in silence."""
+class TestTheDownmixOption:
+    """-d names the widest layout, and the run's summary says which it is
+    rather than downmixing in silence."""
 
-    def test_the_run_says_what_it_does_to_surround_tracks(self, video_cli):
-        _status, log = video_cli.start("-s")
+    @pytest.mark.parametrize("options, layout", [
+        ([], "stereo"), (["-d", "mono"], "mono"), (["-d", "5.1"], "5.1"),
+        (["--downmix", "7.1"], "7.1")])
+    def test_the_run_says_what_it_does_to_surround_tracks(
+            self, video_cli, options, layout):
+        _status, log = video_cli.start(*options)
         assert ("Audio profile: opus (per-channel Opus bitrate from the "
-                "shared table, surround kept up to 7.1 (-s))") in log
+                "shared table, %s at most)" % layout) in log
 
-    def test_without_it_the_summary_says_what_it_always_did(self, video_cli):
-        _status, log = video_cli.start()
-        assert ("Audio profile: opus (per-channel Opus bitrate from the "
-                "shared table, surround downmixed to stereo)") in log
+    def test_a_layout_it_does_not_know_is_refused(self, video_cli):
+        status, _log = video_cli.start("-d", "6.1")
+        assert status == 1
+
+    @pytest.mark.parametrize("option", ["-s", "--surround"])
+    def test_the_old_option_names_the_new_one(self, video_cli, option):
+        status, log = video_cli.start(option)
+        assert status == 1
+        assert "The option %s is gone: use -d 7.1" % option in log
 
 
 class TestFlagsOnlySomeProfilesCanUse:

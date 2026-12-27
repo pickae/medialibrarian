@@ -115,7 +115,7 @@ class Planner:
         if not worth_splitting and not (
                 state.chunk_over_ceiling
                 and rules.too_long_for_one_encode(source, duration,
-                                                  state.mono, state.surround)):
+                                                  state.downmix)):
             _write_jobs(base, [track])
             return False
 
@@ -231,8 +231,8 @@ class Planner:
             return 0, 0, 0
         source = os.path.join(state.input_dir, track)
         rate = xheaac.input_sample_rate(rules.source_sample_rate(source))
-        channels = 1 if state.mono else rules.output_channels(
-            rules.source_channels(source), state.surround)
+        channels = rules.output_channels(rules.source_channels(source),
+                                         state.downmix)
         preset = xheaac.exhale_preset(
             rules.resolve_bitrate(state.bitrate, state.mono, state.codec),
             channels)

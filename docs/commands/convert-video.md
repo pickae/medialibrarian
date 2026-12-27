@@ -23,7 +23,7 @@ With no options, a run:
 - **measures each film's grain, denoises it out and synthesises it back** (`-g`)
 - **keeps the picture as it is**: no cropping, scaling or deinterlacing (`-c`, `-m`, `-u`)
 - keeps the first video stream only, and drops data streams
-- **re-encodes every audio track to Opus, surround downmixed to stereo**, 120 kbps for stereo (`-a`, `-b`; `-s` keeps the source's channels up to 7.1)
+- **re-encodes every audio track to Opus, surround downmixed to stereo**, 120 kbps for stereo (`-a`, `-b`; `-d 7.1` keeps the source's channels, as in [`convert-audio`](convert-audio.md#channels-and-bitrate))
 - copies subtitles, attachments, chapters and metadata across
 - keeps HDR10, Dolby Vision and HDR10+ where the tools allow ([details](#hdr-and-dolby-vision))
 - converts every file, whether or not it saves much (`-t`)

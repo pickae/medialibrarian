@@ -162,23 +162,3 @@ class TestLadder:
     def test_a_codec_id_with_a_suffix_still_lands_on_its_rung(self):
         """mkvmerge writes A_AC3/BSID9 for some streams."""
         assert oa.audio_ladder_score("A_AC3/BSID9", "6", "") == "50"
-
-
-class TestOpusLayout:
-    """The layouts ffmpeg's libopus wrapper has to be told."""
-
-    @pytest.mark.parametrize("channels,expected", [
-        ("3", "3.0"), ("4", "quad"),
-    ])
-    def test_the_two_counts_that_need_one(self, channels, expected):
-        """`-ac` alone lands 3 and 4 on ffmpeg's defaults - 2.1 and 4.0 - and
-        the encoder accepts neither."""
-        from medialib.lib import bitrates
-        assert bitrates.audio_opus_layout(channels) == expected
-
-    @pytest.mark.parametrize("channels", ["1", "2", "5", "6", "7", "8", "9",
-                                          "0", ""])
-    def test_every_other_count_needs_nothing(self, channels):
-        """Their defaults are exactly the layout the encoder wants."""
-        from medialib.lib import bitrates
-        assert bitrates.audio_opus_layout(channels) is None

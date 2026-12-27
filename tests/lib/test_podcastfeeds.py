@@ -141,7 +141,7 @@ def test_every_profile_is_one_of_the_two():
 
 
 def test_the_ingest_answer_is_keyed_on_the_conversion():
-    assert pf.podcast_profile_ingest("rssAudio") == "Speech -c -m"
+    assert pf.podcast_profile_ingest("rssAudio") == "Speech -c -d mono"
     assert pf.podcast_profile_ingest("youtubeAudio") == "Music -c -b 65"
 
 

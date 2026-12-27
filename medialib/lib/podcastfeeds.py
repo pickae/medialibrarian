@@ -167,7 +167,7 @@ _PROFILE_ARGS = {
 }
 
 _INGEST = {
-    "rssAudio": "Speech -c -m",
+    "rssAudio": "Speech -c -d mono",
     "youtubeAudio": "Music -c -b 65",
 }
 

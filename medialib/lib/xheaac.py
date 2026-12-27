@@ -39,11 +39,12 @@ import subprocess
 import sys
 import tempfile
 
-from medialib.lib import mediaprobe, tooldeps
+from medialib.lib import enums, mediaprobe, tooldeps
 
 __all__ = [
     "EXHALE",
     "ENCODER_SPEC",
+    "downmix_refusal",
     "require_encoder",
     "encoder_present",
     "exhale_preset",
@@ -421,6 +422,16 @@ def chunk_start_offset(priming: int, rate: int) -> float:
     return max(0, priming) / rate
 
 
+def downmix_refusal(codec: str, downmix: str) -> str:
+    """Why a run cannot write <codec> with channels up to <downmix>, or "".
+
+    exhale reads the channels of a WAVE as MPEG orders them, so surround comes
+    out of the wrong speakers, and ffmpeg cannot decode the 5.1 it writes."""
+    if codec == "xheaac" and enums.AUDIO_DOWNMIXES[downmix] > 2:
+        return "-e xheaac holds stereo at most, not -d %s." % downmix
+    return ""
+
+
 def wav_argv(source: str, rate: int, downmix: int = 0,
              start: str = "", duration: str = "") -> list[str]:
     """ffmpeg decoding one source's first audio stream to WAVE on stdout.
@@ -432,8 +443,8 @@ def wav_argv(source: str, rate: int, downmix: int = 0,
     same way the Opus path does it, so carrying them through the intermediate
     would only give the encoder a WAVE header full of tags to ignore.
 
-    <downmix> is the channel count to fold the source down to - 1 for -m, 2
-    for a surround source the run is not keeping - and 0 for "as it is". The
+    <downmix> is the channel count to fold the source down to - 1 for mono, 2
+    for a surround source - and 0 for "as it is". The
     encoder has no downmix of its own, so this is the only place one can happen.
 
     <start> and <duration> cut one time range out instead of taking the whole

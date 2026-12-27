@@ -84,7 +84,8 @@ USAGE_HEAD = """Usage:
     ======="""
 
 OPT_SPEC = """
-m |  | mono output, lower default bitrate.
+d | <layout> | The widest channel layout of a book, handed to convert-audio:
+            {downmixes}. Default {downmix}
 s |  | iterate through different input subfolders independently
 c |  | Skip the conversion: join the files as they are.
 b | <bitrate> | The conversion's bitrate, handed to convert-audio -b.
@@ -96,19 +97,25 @@ e | <codec> | output encoding of the transcoding phase, handed to
             which the concatenating phase joins into an .m4b; xheaac
             needs an external encoder.
             Default {codec}
-""".format(codecs=" or ".join(enums.AUDIO_CODECS), codec=DEFAULT_CODEC)
+""".format(codecs=" or ".join(enums.AUDIO_CODECS), codec=DEFAULT_CODEC,
+           downmixes=", ".join(enums.AUDIO_DOWNMIXES),
+           downmix=enums.DEFAULT_AUDIO_DOWNMIX)
 
-OPT_VARS = ("m:mono s:subFolders c:onlyConcat b:bitrate i:inputClean "
+OPT_VARS = ("d:downmix s:subFolders c:onlyConcat b:bitrate i:inputClean "
             "e:outputCodec k:keepNames")
 OPT_COLUMN = 12
-OPT_LONG = ("m:mono s:sub-folders c:only-concat b:bitrate i:clean-input "
+OPT_LONG = ("d:downmix s:sub-folders c:only-concat b:bitrate i:clean-input "
             "e:encoding k:keep-names")
 
 # Checked here and not left to the child: the transcode is the THIRD phase, so
 # a typo would surface only after the cleaning and unpacking have run.
 OPT_CHECKS = """
 e | enum:{codecs} | output encoding
-""".format(codecs="\\|".join(enums.AUDIO_CODECS))
+d | enum:{downmixes} | channel layout
+""".format(codecs="\\|".join(enums.AUDIO_CODECS),
+           downmixes="\\|".join(enums.AUDIO_DOWNMIXES))
+
+OPT_RETIRED = (("m", "mono", "-d mono"),)
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -120,6 +127,7 @@ def spec(program: str) -> clioptions.Spec:
         checks=OPT_CHECKS,
         column=OPT_COLUMN,
         credits=CREDITS,
+        retired=OPT_RETIRED,
     ))
 
 
@@ -354,7 +362,7 @@ def main(argv: list, program: str = "convert-and-concat",
         except (AttributeError, OSError):
             pass
 
-    mono = "m" in result.given
+    downmix = result.values["downmix"] or enums.DEFAULT_AUDIO_DOWNMIX
     sub_folders = "s" in result.given
     only_concat = "c" in result.given
     input_clean = "i" in result.given
@@ -362,6 +370,11 @@ def main(argv: list, program: str = "convert-and-concat",
     bitrate = result.values["bitrate"]
     codec = result.values["outputCodec"] or DEFAULT_CODEC
     script_dir = script_dir or commands.script_dir()
+
+    refusal = "" if only_concat else xheaac.downmix_refusal(codec, downmix)
+    if refusal:
+        clioptions.refuse_usage(declaration, "error: " + refusal)
+        return 1
 
     in_path, out_path = paths
     if not os.path.isdir(in_path):
@@ -403,7 +416,7 @@ def main(argv: list, program: str = "convert-and-concat",
         archive_depth = 2 if sub_folders else 1
         archive_types, archive_tools = _archives_present(in_path, archive_depth)
 
-        _summarise(in_path, out_path, temp_path, only_concat, mono, bitrate,
+        _summarise(in_path, out_path, temp_path, only_concat, downmix, bitrate,
                    codec, sub_folders, archive_types)
         if sub_folders:
             _warn_top_level_archives(in_path)
@@ -424,7 +437,7 @@ def main(argv: list, program: str = "convert-and-concat",
         _stop_if_interrupted()
 
         # PHASE 3
-        _transcode_phase(in_path, temp_path, stage, only_concat, mono, bitrate,
+        _transcode_phase(in_path, temp_path, stage, only_concat, downmix, bitrate,
                          codec, sub_folders, script_dir)
         _stop_if_interrupted()
 
@@ -529,7 +542,7 @@ def _archives_present(in_path: str, depth: int):
     return types, tools
 
 
-def _summarise(in_path, out_path, temp_path, only_concat, mono, bitrate,
+def _summarise(in_path, out_path, temp_path, only_concat, downmix, bitrate,
                codec, sub_folders, archive_types) -> None:
     progress("Input:   " + in_path)
     progress("Output:  " + out_path)
@@ -537,7 +550,7 @@ def _summarise(in_path, out_path, temp_path, only_concat, mono, bitrate,
     progress("Mode: %s | codec: %s | channels: %s | bitrate: %s | "
              "per-subfolder: %s"
              % ("only-concat" if only_concat else "transcode+concat",
-                codec, "mono" if mono else "stereo", bitrate or "default",
+                codec, downmix, bitrate or "default",
                 "yes" if sub_folders else "no"))
     progress("Archives standing in for a folder: %s"
              % (" ".join(archive_types) if archive_types else "none"))
@@ -603,12 +616,12 @@ def _unpack_phase(in_path: str, archive_types, depth: int):
     return stage
 
 
-def _transcode_phase(in_path, temp_path, stage, only_concat, mono, bitrate,
+def _transcode_phase(in_path, temp_path, stage, only_concat, downmix, bitrate,
                      codec, sub_folders, script_dir) -> None:
     if only_concat:
         progress("PHASE 3/4: skipped")
         return
-    options = ["-m", "-c"] if mono else ["-c"]
+    options = ["-c", "-d", downmix]
     if bitrate:
         options += ["-b", bitrate]
     # Always passed, never only when it differs from the default: a run that

@@ -17,7 +17,7 @@ entirely in RAM.
 
 With no options, a run:
 
-- converts every book's audio to **Opus at 46 kbps**, keeping the source's channels, and copies the files too small to re-encode (`-e`, `-b`, `-m`; see [`convert-audio`](convert-audio.md#default-behavior))
+- converts every book's audio to **Opus at 46 kbps**, in mono or stereo as the source is, and copies the files too small to re-encode (`-e`, `-b`, `-d`; see [`convert-audio`](convert-audio.md#default-behavior))
 - then joins one book per subfolder of the input (`-s` for one level deeper; `-c` skips the conversion)
 - unpacks archives into RAM ([below](#archives))
 - does not clean the input folders (`-i`), but the conversion does **lower-case the input's file extensions**

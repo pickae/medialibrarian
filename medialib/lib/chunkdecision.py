@@ -159,7 +159,7 @@ UNKNOWN_ROWS = (("aac", 2, 128, 1.0),)
 # What one second of audio costs to encode as Opus, in FULL-LOAD seconds - the
 # seconds it takes a job while every thread of the machine is encoding - at
 # the default output rate: 46 kbps keeping the source's channels, 32 kbps with
-# -m. Keyed (decoder, source channels, forced mono). Measured on a 32-thread
+# -d mono. Keyed (decoder, source channels, forced mono). Measured on a 32-thread
 # CPU (8 performance and 16 efficiency cores) with the sources in RAM.
 OPUS_COST = {
     ("mp3", 2, False): 1 / 40.0,

@@ -897,17 +897,15 @@ class TestVideoIntermediateComplete:
 
 
 class TestTheAudioTracks:
-    """What each track is encoded with: without -s a track above stereo is
-    downmixed - libopus refuses a 5.1(side) layout outright - and is then
-    priced as the stereo track it has become. With -s the shared layout
-    decision settles the count the encode carries instead, and the track is
-    priced at that count."""
+    """What each track is encoded with: a track wider than -d is downmixed,
+    and is then priced as what it has become. The shared layout decision
+    settles the count the encode carries, and the track is priced at that."""
 
-    def _args(self, channels, profile="opus", custom="", surround=False,
+    def _args(self, channels, profile="opus", custom="", downmix="stereo",
               layout=""):
         return cv.audio_track_args(channels, cv.Settings(
             audio_profile=profile, custom_audio_bitrate=custom,
-            surround=surround), layout)
+            downmix=downmix), layout)
 
     @pytest.mark.parametrize("channels", ["6", "8"])
     def test_a_surround_track_is_downmixed_to_stereo(self, channels):
@@ -920,7 +918,7 @@ class TestTheAudioTracks:
         ("5", "220"), ("6", "250"), ("7", "285"), ("8", "320")])
     def test_surround_keeps_the_count_and_prices_it_as_it_comes_out(
             self, channels, bitrate):
-        args, found = self._args(channels, surround=True)
+        args, found = self._args(channels, downmix="7.1")
         assert args == "-ac %s -c:a libopus" % channels
         assert found == bitrate
 
@@ -929,22 +927,35 @@ class TestTheAudioTracks:
         ("4", "quad(side)", "quad", "185")])
     def test_surround_names_a_layout_libopus_takes_another_shape(
             self, channels, layout, named, bitrate):
-        args, found = self._args(channels, surround=True, layout=layout)
+        args, found = self._args(channels, downmix="7.1", layout=layout)
         assert args == "-channel_layout %s -c:a libopus" % named
         assert found == bitrate
 
     @pytest.mark.parametrize("channels, layout", [
-        ("3", "2.1"), ("4", "3.1"), ("3", "unknown"), ("4", "")])
-    def test_surround_still_downmixes_a_layout_libopus_will_not_take(
+        ("3", "unknown"), ("4", "")])
+    def test_a_layout_without_a_name_is_still_downmixed(
             self, channels, layout):
-        args, found = self._args(channels, surround=True, layout=layout)
+        args, found = self._args(channels, downmix="7.1", layout=layout)
         assert args == "-ac 2 -c:a libopus"
         assert found == "120"
+
+    @pytest.mark.parametrize("channels, layout, bitrate", [
+        ("2", "stereo", "100"), ("6", "5.1", "100"), ("1", "mono", "100")])
+    def test_mono_changes_every_track(self, channels, layout, bitrate):
+        args, found = self._args(channels, downmix="mono", layout=layout)
+        assert args == ("-c:a libopus" if channels == "1"
+                        else "-ac 1 -c:a libopus")
+        assert found == bitrate
+
+    def test_a_track_wider_than_the_ceiling_is_folded_to_it(self):
+        args, found = self._args("8", downmix="5.1", layout="7.1")
+        assert args == "-ac 6 -c:a libopus"
+        assert found == "250"
 
     @pytest.mark.parametrize("channels", ["9", "12"])
     def test_surround_folds_a_wider_source_down_to_seven_one(self, channels):
         """Past eight channels Opus has no layout to offer at all."""
-        args, found = self._args(channels, surround=True)
+        args, found = self._args(channels, downmix="7.1")
         assert args == "-ac 8 -c:a libopus"
         assert found == "320"
 
@@ -976,20 +987,20 @@ class TestTheAudioTracks:
 
     @pytest.mark.parametrize("channels,bitrate", [("2", "120"), ("1", "100")])
     def test_surround_leaves_stereo_and_mono_alone(self, channels, bitrate):
-        """Nothing is ever widened, so -s has nothing to do for them."""
-        args, found = self._args(channels, surround=True)
+        """Nothing is ever widened, so -d has nothing to do for them."""
+        args, found = self._args(channels, downmix="7.1")
         assert "-ac " not in args
         assert found == bitrate
 
     def test_surround_leaves_an_unreadable_count_alone(self):
-        args, bitrate = self._args("N/A", surround=True)
+        args, bitrate = self._args("N/A", downmix="7.1")
         assert "-ac " not in args
         assert bitrate == "120"
 
     def test_a_pinned_bitrate_still_keeps_the_channels(self):
-        """-b says nothing about channels, and -s's decision stands on its own."""
+        """-b says nothing about channels, and -d's decision stands on its own."""
         args, bitrate = self._args("6", profile="opusCustom", custom="96",
-                                   surround=True)
+                                   downmix="7.1")
         assert args == "-ac 6 -c:a libopus"
         assert bitrate == "96"
 
@@ -999,12 +1010,12 @@ class TestTheAudioPass:
     the ffmpeg each track is given - the seam between the shared layout
     decision and the encode."""
 
-    def _runs(self, surround, probed, monkeypatch):
+    def _runs(self, downmix, probed, monkeypatch):
         """ONE file's audio pass, the probe and the processes stubbed,
         handing back the probe's argv and each track's (bitrate, track args)."""
         import multiprocessing
 
-        settings = cv.Settings(input_dir="/in", surround=surround)
+        settings = cv.Settings(input_dir="/in", downmix=downmix)
         asked = []
         tracks = []
 
@@ -1032,12 +1043,12 @@ class TestTheAudioPass:
     @pytest.mark.parametrize("probed, expected", [
         ("6,5.1(side)", ("250", "-ac 6 -c:a libopus")),
         ("3,3.0", ("150", "-channel_layout 3.0 -c:a libopus")),
-        ("3,2.1", ("120", "-ac 2 -c:a libopus")),
+        ("3,2.1", ("250", "-af pan=5.1|FL=FL|FR=FR|LFE=LFE -c:a libopus")),
         ("9,unknown", ("320", "-ac 8 -c:a libopus")),
         ("2,stereo", ("120", "-c:a libopus"))])
     def test_surround_gives_each_track_its_own_call(self, monkeypatch,
                                                     probed, expected):
-        _asked, tracks = self._runs(True, probed, monkeypatch)
+        _asked, tracks = self._runs("7.1", probed, monkeypatch)
         assert len(tracks) == 1
         _source, index, bitrate, track_args, _out, _label = tracks[0]
         assert index == "0"
@@ -1048,7 +1059,7 @@ class TestTheAudioPass:
         ("1", ("100", "-c:a libopus"))])
     def test_without_surround_the_pass_is_what_it_was(self, monkeypatch,
                                                       probed, expected):
-        _asked, tracks = self._runs(False, probed, monkeypatch)
+        _asked, tracks = self._runs("stereo", probed, monkeypatch)
         assert len(tracks) == 1
         _source, index, bitrate, track_args, _out, _label = tracks[0]
         assert index == "0"
@@ -1056,16 +1067,16 @@ class TestTheAudioPass:
 
     def test_the_probe_asks_for_the_layout_only_when_its_needed(
             self, monkeypatch):
-        asked, _ = self._runs(True, "6,5.1", monkeypatch)
+        asked, _ = self._runs("7.1", "6,5.1", monkeypatch)
         assert asked[0][asked[0].index("-show_entries") + 1] == \
             "stream=channels,channel_layout"
-        asked, _ = self._runs(False, "6", monkeypatch)
+        asked, _ = self._runs("stereo", "6", monkeypatch)
         assert asked[0][asked[0].index("-show_entries") + 1] == \
             "stream=channels"
 
     def test_the_track_argv_is_the_fixed_prefix_around_the_track_args(
             self, monkeypatch):
-        """What -s moves is the middle of the argv - the channel flags and the
+        """What -d moves is the middle of the argv - the channel flags and the
         rate - and the map and the mux around them stay where they were."""
         asked = []
 

@@ -17,7 +17,7 @@ carrying over chapters and cover art.
 
 With no options, a run:
 
-- writes **Opus at 46 kbps**, keeping the source's channel count (`-e`, `-b`, `-m`, `-a`)
+- writes **Opus at 46 kbps**, in mono or stereo as the source is, wider sources downmixed (`-e`, `-b`, `-d`, `-a`)
 - re-encodes only what is at or above 90 kbps (50 kbps in a mono run; `-T`), or in a format not worth keeping, and **leaves smaller files out of the output** ([below](#what-gets-re-encoded); `-c` copies them)
 - **splits long files** into chunks that encode in parallel, when that finishes the run sooner ([below](#what-gets-re-encoded))
 - carries chapters and cover art over, and copies images across ([below](#cover-art))
@@ -62,21 +62,38 @@ stereo and mono alike, and the `-g` folder verdicts read against it as well.
 | Mode | Channels | Bitrate |
 | --- | --- | --- |
 | default | as the source, but at most stereo — a surround source is downmixed | 46 kbps |
-| `-m` | forced mono | 32 kbps |
-| `-s` (surround) | the source's own count, up to 7.1 | 46 kbps scaled up with the channel count (106 for 5.1) |
+| `-d mono` | mono | 32 kbps |
+| `-d 5.1`, `-d 7.1` | as the source, but at most that layout | 46 kbps scaled up with the channel count (106 for 5.1) |
 | `-b <kbps>` | — | that bitrate |
-| `-a` (adaptive) | the source's own count, decided per file, capped at stereo unless `-s` | the slightly higher spoken-word figure for that channel count, allowing for sound-effects. Cannot be combined with `-m` or `-b`, and turns long-file splitting off |
+| `-a` (adaptive) | the source's own count, decided per file, up to `-d` | the slightly higher spoken-word figure for that channel count, allowing for sound-effects. Cannot be combined with `-d mono` or `-b`, and turns long-file splitting off |
 
-The output is meant for a phone, so stereo is the ceiling unless `-s` asks for
-more. With `-s`, Opus carries surround in only one fixed layout per channel
-count, so a source in any other layout (the 5.1(side) that EAC3 decodes to, or
-7.1(wide)) is re-labelled onto it. A 2.1 or 3.1 source is still downmixed to
-stereo rather than have its LFE played from a full-range speaker, and one wider
-than 7.1 is folded down to 7.1.
+`-d` (`--downmix`) names the widest layout an output has: `mono`, `stereo`,
+`5.1` or `7.1`. It is a ceiling, judged file by file: a wider source is downmixed
+to it, a narrower one keeps its own channels. Only `mono` changes every file. The
+output is meant for a phone, so stereo is the default.
+
+Opus has one fixed layout per channel count. A source in a layout it lacks is
+**padded** into the smallest one that holds every speaker, with silence in the
+rest, unless that would be wider than `-d`:
+
+| Source | `mono` | `stereo` | `5.1` | `7.1` |
+| --- | --- | --- | --- | --- |
+| mono | mono | mono | mono | mono |
+| stereo | mono | stereo | stereo | stereo |
+| 2.1, 3.1, 4.0, 4.1 | mono | stereo | 5.1, padded | 5.1, padded |
+| 3.0, quad, 5.0 | mono | stereo | as it is | as it is |
+| 5.1 | mono | stereo | 5.1 | 5.1 |
+| 6.0, 6.1 (back), 7.0 | mono | stereo | 5.1, folded | 7.1, padded |
+| 6.1 | mono | stereo | 5.1, folded | 6.1 |
+| 7.1 | mono | stereo | 5.1, folded | 7.1 |
+| wider than 7.1 | mono | stereo | 5.1, folded | 7.1, folded |
+
+A fold to stereo leaves out the bass channel. AAC takes all of these layouts as
+they are, and xHE-AAC is written in stereo at most.
 
 The table is the Opus one: `-e aac` runs at 64 kbps by default and 48 kbps in a
-forced mono run, and an AAC figure is not scaled up with the channel count the
-Opus one is — a `-s` run of it stays at the rate the codec needs of speech.
+`-d mono` run, and an AAC figure is not scaled up with the channel count the
+Opus one is — a `-d 5.1` run of it stays at the rate the codec needs of speech.
 
 ## AAC (`-e aac`)
 
@@ -188,7 +205,7 @@ does: under `-A`, when a [language model](../models.md) is set up and
 path, file name, tags, duration, and channel count; otherwise, or when the
 model is unsure, it falls back to the length and stereo heuristic — a dated
 name or 30–200 minutes in mono reads as a podcast, 30–200 minutes encoded in
-**stereo** (not `-m`, and not a mono source under `-a`) reads as a full-cast
+**stereo** (not `-d mono`, and not a mono source under `-a`) reads as a full-cast
 drama and is looked for where audiobooks are, and anything longer reads as an
 audiobook. An answer is taken only when it is the same title. The
 `coverSearch` and `contentKindLlm` [settings](../settings.md) switch these

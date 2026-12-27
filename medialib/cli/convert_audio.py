@@ -54,6 +54,7 @@ from medialib.launch import launch
 from medialib.lib import (
     aichapters,
     bitrates,
+    channellayout,
     chapters,
     chunkdecision,
     clioptions,
@@ -121,18 +122,18 @@ REDO_PARTS = (redo.CHAPTERS,)
 
 OPT_SPEC = """
 h |  | Print this help page.
-m |  | Force mono output.
-s |  | Keep a surround source's channels, up to 7.1, instead of
-                    downmixing it to stereo.
+d | <layout> | The widest channel layout of the output: {downmixes}.
+                    A wider source is downmixed to it, a narrower one keeps
+                    its channels; only mono changes every file. 5.1 and 7.1
+                    are for Opus and AAC. Default {downmix}
 a |  | Adaptive mode: decide channels and bitrate per file rather
                     than globally. The output keeps the source's own channel
-                    count - capped at stereo unless -s is given - and its target
-                    bitrate is the spoken-word figure for that channel count
-                    (55 kbps mono, 65 stereo, rising to 200 for 7.1), so a mono
-                    source encodes mono at the lower rate, a stereo one stays
-                    stereo, and with -s a multi-channel one gets its own rate.
-                    Cannot be combined with -m or -b, and disables long-file
-                    splitting.
+                    count, up to the layout of -d, and its target bitrate is
+                    the spoken-word figure for that channel count (55 kbps
+                    mono, 65 stereo, rising to 200 for 7.1), so a mono source
+                    encodes mono at the lower rate and a stereo one stays
+                    stereo. Cannot be combined with -d mono or -b, and
+                    disables long-file splitting.
 c |  | Copy non transcoded files from <inputDir> into <outputDir>
 k |  | Keep the input's file and folder names in the output. By
                     default they are made safe for Android and iOS: no
@@ -143,8 +144,8 @@ e | <codec> | Output encoding: {codecs}.
                     Default {codec}
 b | <bitrate> | Bitrate of the output files
                     Default 46 kbps Opus or 64 kbps AAC, or 32 or 48 kbps
-                    for forced mono output, and with -s the Opus default
-                    scaled up with the channel count for a surround source
+                    with -d mono, and with -d 5.1 or 7.1 the Opus default
+                    scaled up with the channel count of a surround source
 T | <kbps> | The bitrate a file must reach to be re-encoded.
                     Default 90 kbps, or 50 kbps for a mono run
 j | <jobs> | Run up to <jobs> encoder processes in parallel.
@@ -176,14 +177,16 @@ O | <folder> | Only the files under <inputDir>/<folder>, converted to
                     be given more than once.
 """.format(codecs=" or ".join(enums.AUDIO_CODECS),
            encoders=xheaac.ENCODER_SPEC, redo=redo.option(REDO_PARTS),
-           codec=DEFAULT_CODEC)
+           codec=DEFAULT_CODEC,
+           downmixes=", ".join(enums.AUDIO_DOWNMIXES),
+           downmix=enums.DEFAULT_AUDIO_DOWNMIX)
 
-OPT_VARS = ("m:mono s:surround a:adaptive c:copy k:keepNames e:outputCodec "
+OPT_VARS = ("d:downmix a:adaptive c:copy k:keepNames e:outputCodec "
             "b:bitrate T:threshold j:jobs g:groupDepth O:only P:instructions "
             "R:redo")
 OPT_FLAGS = "repeat:O"
 OPT_COLUMN = 20
-OPT_LONG = ("h:help m:mono s:surround a:adaptive c:copy-others k:keep-names "
+OPT_LONG = ("h:help d:downmix a:adaptive c:copy-others k:keep-names "
             "e:encoding b:bitrate T:threshold j:jobs g:group "
             "P:prompt O:only R:redo")
 
@@ -194,9 +197,13 @@ OPT_LONG = ("h:help m:mono s:surround a:adaptive c:copy-others k:keep-names "
 # pipe, the kind ends at the first codec and every other one is refused.
 OPT_CHECKS = """
 e | enum:{codecs} | output encoding
+d | enum:{downmixes} | channel layout
 T | posInt | threshold
 g | posInt | group depth
-""".format(codecs="\\|".join(enums.AUDIO_CODECS))
+""".format(codecs="\\|".join(enums.AUDIO_CODECS),
+           downmixes="\\|".join(enums.AUDIO_DOWNMIXES))
+
+OPT_RETIRED = (("m", "mono", "-d mono"), ("s", "surround", "-d 7.1"))
 
 # The default output rate, in kbps, and the one a forced mono run encodes at -
 # per codec, because the mono counterpart is a decision the rate belongs to.
@@ -241,6 +248,7 @@ def spec(program: str) -> clioptions.Spec:
         checks=OPT_CHECKS,
         column=OPT_COLUMN,
         credits=CREDITS_LINE,
+        retired=OPT_RETIRED,
     ))
 
 
@@ -482,7 +490,7 @@ def source_audio_is_finished(src: str, bitrate, limit,
     a stream that already IS the output codec - the codec is the cheap question
     and is asked first - so nothing else in a run pays for it.
 
-    What is deliberately NOT asked is the channel count: -m does not downmix a
+    What is deliberately NOT asked is the channel count: -d does not downmix a
     file under the threshold either, so a stereo stream small enough to keep is
     kept for exactly the same reason.
     """
@@ -537,7 +545,7 @@ def source_sample_rate(src: str) -> int:
 
 
 def too_long_for_one_encode(source: str, duration: float,
-                           mono: bool, surround: bool = False) -> bool:
+                           downmix: str) -> bool:
     """Whether this file is past what one encode of it could carry, so that
     chunking it is the only way to convert it at all.
 
@@ -553,11 +561,10 @@ def too_long_for_one_encode(source: str, duration: float,
     quietly cut short.
     """
     if duration <= xheaac.wave_seconds_ceiling(
-            max(xheaac.SAMPLE_RATES), bitrates.WIDEST_LAYOUT):
+            max(xheaac.SAMPLE_RATES), channellayout.WIDEST):
         return False
     rate = xheaac.input_sample_rate(source_sample_rate(source))
-    channels = 1 if mono else output_channels(source_channels(source),
-                                              surround)
+    channels = output_channels(source_channels(source), downmix)
     return not xheaac.fits_in_one_wave(duration, rate, channels)
 
 
@@ -573,31 +580,27 @@ def adaptive_bitrate(channels, default: int) -> int:
     return int(value) if value else default
 
 
-def output_channels(channels: int, surround: bool) -> int:
+def output_channels(channels: int, downmix: str) -> int:
     """How many channels a source of <channels> is encoded to when the run is
     not forcing mono.
 
-    Stereo unless -s asked otherwise. What this command makes is listened to on
+    Stereo unless -d asked otherwise. What this command makes is listened to on
     a phone, in earbuds, and a 5.1 audiobook - which is what an Atmos m4b
     decodes to - spends two and a half times the bytes on speakers that are not
     there, to be folded back down by the player anyway. Folded down once here
-    instead, by ffmpeg, the book costs the stereo rate. A mono or stereo source
-    keeps its own count either way: nothing is ever widened.
-
-    -s keeps the source's count, up to the 7.1 that is the widest layout either
-    encoder takes - `opus_channel_args` then settles the layout Opus can carry
-    it in.
+    instead, by ffmpeg, the book costs the stereo rate. A source narrower than
+    <downmix> keeps its own count.
     """
     channels = max(1, channels)
-    return min(channels, bitrates.WIDEST_LAYOUT if surround else 2)
+    return min(channels, enums.AUDIO_DOWNMIXES[downmix])
 
 
 def source_channel_layout(src: str) -> str:
     """The channel layout ffprobe names for the source's first AUDIO stream,
     or "" when it names none.
 
-    Only asked of a three- or four-channel source, the two counts whose layout
-    decides whether Opus can carry them as they are - see `opus_channel_args`.
+    Only asked of a source with more than two channels that keeps them: its
+    layout decides how the encoder can hold them - see `channellayout`.
     """
     return _probe(["ffprobe", "-v", "quiet", "-select_streams", "a:0",
                    "-show_entries", "stream=channel_layout",
@@ -795,10 +798,8 @@ class Run:
     input_dir: str
     output_dir: str
     script_dir: str
-    mono: bool
-    # -s: a surround source keeps its channels rather than being folded down to
-    # stereo, the default for listening on a phone.
-    surround: bool
+    # -d: the widest layout an output has, one of enums.AUDIO_DOWNMIXES.
+    downmix: str
     adaptive: bool
     copy: bool
     # Without -k: every output file and folder named the way a phone accepts
@@ -858,6 +859,10 @@ class Run:
         # The stems shared by more than one track, by folder, read off the
         # input the first time output_path asks about that folder.
         self.shared_stems: dict = {}
+
+    @property
+    def mono(self) -> bool:
+        return self.downmix == "mono"
 
     def _run_tool(self, argv: list, out: str) -> None:
         """One encode or join making ``out``, its output kept for
@@ -1028,7 +1033,7 @@ class Run:
         # Video sources are flagged so their audio stream is extracted, and their
         # video stream is not mistaken for cover art - in every mode. Adaptive
         # mode additionally derives this file's own channel and bitrate decision
-        # from its first audio stream instead of the global -m/-b.
+        # from its first audio stream instead of the global -d/-b.
         video = is_video_file(relative)
         mono, bitrate, threshold = self.mono, self.bitrate, self.threshold
         # 0 is "not asked yet". Only two things want it - adaptive mode and the
@@ -1041,7 +1046,7 @@ class Run:
             # Priced for what is ENCODED, not what the source carries: a 5.1
             # folded down to stereo is a stereo encode, at the stereo rate.
             bitrate = adaptive_bitrate(
-                output_channels(channels, self.surround), self.bitrate)
+                output_channels(channels, self.downmix), self.bitrate)
 
         input_duration_raw = _probe(
             ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
@@ -1178,28 +1183,35 @@ class Run:
         for "ask" - asked only when the output is not forced mono, since mono
         needs nothing but its `-ac 1`.
 
-        A surround source is folded down to stereo with `-ac 2` unless -s asked
-        to keep it (`output_channels`), which is also what gets it past libopus
-        at all: the encoder refuses every surround layout but one per count. Kept
-        with -s, the layout step (`opus_channel_args`) is what lets a 5.1(side)
-        audiobook encode, and the default bitrate grows with it
-        (`surround_bitrate`) - except in adaptive mode, whose rate was already
-        looked up for this very channel count.
+        A source wider than -d is folded down to it, which is also what gets it
+        past libopus at all: the encoder refuses every surround layout but one
+        per count. One that keeps more than two channels goes into the layout
+        `channellayout.opus_within` settles, and is priced for what comes out:
+        the default bitrate grows with it (`surround_bitrate`), and adaptive
+        mode, whose rate was looked up for the source's count, looks again
+        where the layout is padded.
         """
         if mono:
-            layout = ["-ac", "1"]
+            layout: tuple = ("-ac", "1")
         else:
             channels = channels or source_channels(source)
-            if output_channels(channels, self.surround) <= 2:
-                layout = ["-ac", "2"] if channels > 2 else []
-            else:
-                probed = (source_channel_layout(source)
-                          if channels in (3, 4) else "")
-                channels, layout = bitrates.opus_channel_args(channels,
-                                                              probed)
-                if not self.adaptive:
-                    bitrate = surround_bitrate(bitrate, channels)
-        return layout + ["-c:a", "libopus", "-b:a", "%dk" % bitrate]
+            ceiling = output_channels(channels, self.downmix)
+            held = channellayout.opus_within(
+                channels, self._layout_of(source, channels),
+                enums.AUDIO_DOWNMIXES[self.downmix])
+            layout = held.args
+            if not self.adaptive:
+                bitrate = surround_bitrate(bitrate, held.channels)
+            elif held.channels != ceiling:
+                bitrate = adaptive_bitrate(held.channels, bitrate)
+        return [*layout, "-c:a", "libopus", "-b:a", "%dk" % bitrate]
+
+    def _layout_of(self, source: str, channels: int) -> str:
+        """The source's channel layout where the encode depends on it, "" where
+        it does not and nothing is probed."""
+        if output_channels(channels, self.downmix) <= 2:
+            return ""
+        return source_channel_layout(source)
 
     def _aac_codec(self, source: str, mono: bool, bitrate: int,
                    channels: int = 0) -> list:
@@ -1216,16 +1228,16 @@ class Run:
 
         The encoder is ffmpeg's own, and it takes the source's layout as it is
         - a 5.1(side) comes out 5.1 - so the channel question is only the FOLD:
-        a source wider than the ceiling downmixes, and the ceiling is stereo
-        unless -s asked to keep the count.
+        see `channellayout.aac_within`.
         """
         if mono:
-            layout = ["-ac", "1"]
+            layout: tuple = ("-ac", "1")
         else:
             channels = channels or source_channels(source)
-            target = output_channels(channels, self.surround)
-            layout = ["-ac", str(target)] if target != channels else []
-        return layout + ["-c:a", "aac", "-b:a", "%dk" % bitrate]
+            layout = channellayout.aac_within(
+                channels, self._layout_of(source, channels),
+                enums.AUDIO_DOWNMIXES[self.downmix]).args
+        return [*layout, "-c:a", "aac", "-b:a", "%dk" % bitrate]
 
     def _encode_xheaac(self, source: str, out: str, mono: bool,
                        bitrate: int, channels: int = 0,
@@ -1242,8 +1254,8 @@ class Run:
         back-end today is precisely that it accepts one.
 
         The channel count is settled on the ffmpeg side, because the encoder has
-        no downmix of its own - it encodes the channels it is given - so -m is
-        `-ac 1` here exactly as it is for Opus.
+        no downmix of its own - it encodes the channels it is given - so
+        `-d mono` is `-ac 1` here exactly as it is for Opus.
 
         <start> and <take> cut one range out instead of taking the whole file,
         which is what makes this the chunk encoder as well as the whole-file one.
@@ -1266,15 +1278,15 @@ class Run:
 
         rate = xheaac.input_sample_rate(source_sample_rate(source))
         if mono:
-            # -m is a downmix, so the output really is one channel whatever the
-            # source had - and the preset is a rate for the OUTPUT.
+            # -d mono is a downmix, so the output really is one channel whatever
+            # the source had - and the preset is a rate for the OUTPUT.
             channels = downmix = 1
         else:
-            # Folded to stereo unless -s keeps it, exactly as for Opus - and the
-            # preset and the WAVE ceiling below are asked for the count that is
-            # ENCODED, since that is what the pipe carries.
+            # Folded to stereo, which is all -e xheaac holds. The preset and
+            # the WAVE ceiling below are asked for the count that is ENCODED,
+            # since that is what the pipe carries.
             source_count = max(1, channels or source_channels(source))
-            channels = output_channels(source_count, self.surround)
+            channels = output_channels(source_count, self.downmix)
             downmix = channels if channels < source_count else 0
         preset = xheaac.exhale_preset(bitrate, channels)
 
@@ -1472,7 +1484,7 @@ class Run:
         ``channels`` is the source's count where the run already probed it, 0
         where it did not.
 
-        ``seconds`` None is probed here and ``mono`` None is the run's own -m -
+        ``seconds`` None is probed here and ``mono`` None is the run's own -d -
         both only once the search is known to run, so a run with it switched
         off pays nothing for it."""
         stem = os.path.splitext(relative)[0]
@@ -1491,7 +1503,7 @@ class Run:
             if mono is None:
                 mono = self.mono
             stereo = not mono and output_channels(
-                channels or source_channels(source), self.surround) >= 2
+                channels or source_channels(source), self.downmix) >= 2
             onlinecover.track_cover(source, seconds, tmp_dir, stereo=stereo,
                                     meter_file=getattr(self, "model_meter", ""))
 
@@ -1588,7 +1600,7 @@ class Run:
                 thumbnails.extract_source_cover(source, tmp_dir)
             if not os.path.isfile(os.path.join(tmp_dir, "tempCover.jpg")):
                 cover_origin = "an online search"
-            # A split file is never adaptive, so the run's own -m is what
+            # A split file is never adaptive, so the run's own -d is what
             # decides its channels: no mono passed.
             self._online_cover(relative, source, tmp_dir)
             thumbnails.apply_cover(relative, stage, thumbnails.cover_threshold(),
@@ -1791,8 +1803,7 @@ def main(argv: list, program: str = "convert-audio",
     if result is None:
         return status
 
-    mono = "m" in result.given
-    surround = "s" in result.given
+    downmix = result.values["downmix"] or enums.DEFAULT_AUDIO_DOWNMIX
     adaptive = "a" in result.given
     copy = "c" in result.given
     keep_names = "k" in result.given
@@ -1806,12 +1817,12 @@ def main(argv: list, program: str = "convert-audio",
     only = tuple(result.values["only"] or ())
 
     # Adaptive mode owns the channel and bitrate decision per file, so a global
-    # -m or -b would contradict it. It also keeps files whole: the split queue
+    # -d mono or -b would contradict it. It also keeps files whole: the split queue
     # threads the global settings through its chunk jobs, whereas adaptive needs a
     # per-file decision.
-    if adaptive and (mono or bitrate_set):
+    if adaptive and (downmix == "mono" or bitrate_set):
         sys.stderr.write("%s\n\nerror: -a (adaptive) cannot be combined "
-                         "with -m or -b.\n\n%s\n"
+                         "with -d mono or -b.\n\n%s\n"
                          % (declaration.credits,
                             clioptions.page(declaration)))
         return 1
@@ -1822,6 +1833,11 @@ def main(argv: list, program: str = "convert-audio",
                          "with -g.\n\n%s\n"
                          % (declaration.credits,
                             clioptions.page(declaration)))
+        return 1
+
+    refusal = xheaac.downmix_refusal(codec, downmix)
+    if refusal:
+        clioptions.refuse_usage(declaration, "error: " + refusal)
         return 1
 
     # The instructions are for the model -A asks; without it there is none.
@@ -1868,9 +1884,9 @@ def main(argv: list, program: str = "convert-audio",
 
     try:
         return _settle_and_convert(program, script_dir, input_dir, output_dir,
-                                   mono, adaptive, copy, bitrate,
+                                   downmix, adaptive, copy, bitrate,
                                    cutoff, jobs, codec, chunk_over_ceiling,
-                                   surround, group_depth, ai_chapters, only,
+                                   group_depth, ai_chapters, only,
                                    keep_names=keep_names,
                                    again=redo.Redo(
                                        program, script_dir, parts,
@@ -1882,10 +1898,10 @@ def main(argv: list, program: str = "convert-audio",
 
 
 def _settle_and_convert(program: str, script_dir: str, input_dir: str,
-                        output_dir: str, mono: bool, adaptive: bool,
+                        output_dir: str, downmix: str, adaptive: bool,
                         copy: bool, bitrate: int, cutoff: int,
                         jobs: int, codec: str, chunk_over_ceiling: bool,
-                        surround: bool, group_depth: int, ai_chapters: bool,
+                        group_depth: int, ai_chapters: bool,
                         only=(), keep_names: bool = False,
                         again: redo.Redo = redo.NOTHING) -> int:
     ffmpegselect.select_ffmpeg()
@@ -1904,7 +1920,7 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
         if xheaac.require_encoder("%s (-e %s)" % (program, codec),
                                   skip_preflight=skip_preflight):
             return 1
-        _report_encoder(codec, bitrate, mono, adaptive)
+        _report_encoder(codec, bitrate, downmix == "mono", adaptive)
     # Asked before anything is encoded: a model that cannot be reached is
     # better found out now than after the last encode.
     llm = aichapters.model(program) if ai_chapters else None
@@ -1934,8 +1950,8 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
 
     try:
         return _convert(input_dir, output_dir, probe_what, skips, jobs,
-                        mkvtoolnix_unsaid, script_dir=script_dir, mono=mono,
-                        surround=surround, adaptive=adaptive, copy=copy,
+                        mkvtoolnix_unsaid, script_dir=script_dir, downmix=downmix,
+                        adaptive=adaptive, copy=copy,
                         bitrate=bitrate, cutoff=cutoff, codec=codec,
                         chunk_over_ceiling=chunk_over_ceiling,
                         group_depth=group_depth, llm=llm, only=only,
@@ -1980,7 +1996,7 @@ def _holds_input(input_dir: str, only=()) -> bool:
 
 def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
              jobs: int, mkvtoolnix_unsaid: bool, *, script_dir: str,
-             mono: bool, surround: bool, adaptive: bool, copy: bool,
+             downmix: str, adaptive: bool, copy: bool,
              bitrate: int, cutoff: int = 0, codec: str,
              chunk_over_ceiling: bool, group_depth: int, llm=None,
              only=(), keep_names: bool = False,
@@ -1995,7 +2011,7 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
 
     state = Run(
         input_dir=input_dir, output_dir=output_dir, script_dir=script_dir,
-        mono=mono, surround=surround, adaptive=adaptive, copy=copy,
+        downmix=downmix, adaptive=adaptive, copy=copy,
         bitrate=bitrate, mobile=not keep_names,
         # A -T value stands for both cut-offs; without one the defaults stand.
         threshold=cutoff or THRESHOLD,

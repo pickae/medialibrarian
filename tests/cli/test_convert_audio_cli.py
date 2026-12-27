@@ -494,35 +494,56 @@ class TestAFileTooLongForOneXheAacEncode:
         assert done.stdout == "", done.stdout
 
 
+@pytest.fixture
+def refusable(sandbox, tmp_path):
+    """One track to convert, for a run that is refused before it does."""
+    convert = _stubbed(sandbox)
+    convert.inputs = tmp_path / "in"
+    convert.inputs.mkdir()
+    (convert.inputs / "track.m4a").write_bytes(b"\0" * 1000)
+    convert.outputs = tmp_path / "out"
+    return convert
+
+
 class TestAdaptiveRefusesTheGlobals:
-    """-a decides the channel and the bitrate per file, so a global -m or -b
+    """-a decides the channel and the bitrate per file, so a global -d mono or -b
     would contradict it: refused at the option line, before a file is looked
     at and before the output folder is made."""
 
-    @pytest.fixture
-    def convert(self, sandbox, tmp_path):
-        convert = _stubbed(sandbox)
-        convert.inputs = tmp_path / "in"
-        convert.inputs.mkdir()
-        (convert.inputs / "track.m4a").write_bytes(b"\0" * 1000)
-        convert.outputs = tmp_path / "out"
-        return convert
-
-    def _refused(self, convert, *options):
-        before = blackbox.tree_of(convert.inputs)
-        done = convert.run("convert-audio", *options, convert.inputs,
-                           convert.outputs)
+    def _refused(self, refusable, *options):
+        before = blackbox.tree_of(refusable.inputs)
+        done = refusable.run("convert-audio", *options, refusable.inputs,
+                             refusable.outputs)
         assert done.returncode == 1, done.stdout + done.stderr
-        assert "error: -a (adaptive) cannot be combined with -m or -b." \
+        assert "error: -a (adaptive) cannot be combined with -d mono or -b." \
             in done.stderr
-        assert blackbox.tree_of(convert.inputs) == before
-        assert not convert.outputs.exists()
+        assert blackbox.tree_of(refusable.inputs) == before
+        assert not refusable.outputs.exists()
 
-    def test_a_global_mono_is_refused(self, convert):
-        self._refused(convert, "-a", "-m")
+    def test_a_global_mono_is_refused(self, refusable):
+        self._refused(refusable, "-a", "-d", "mono")
 
-    def test_a_global_bitrate_is_refused(self, convert):
-        self._refused(convert, "-a", "-b", "64")
+    def test_a_global_bitrate_is_refused(self, refusable):
+        self._refused(refusable, "-a", "-b", "64")
+
+
+class TestTheDownmixOption:
+    """What -d refuses, before anything is written."""
+
+    @pytest.mark.parametrize("options, said", [
+        (["-m"], "The option -m is gone: use -d mono"),
+        (["--mono"], "The option --mono is gone: use -d mono"),
+        (["-s"], "The option -s is gone: use -d 7.1"),
+        (["-d", "6.1"], "6.1"),
+        (["-d", "5.1", "-e", "xheaac"],
+         "-e xheaac holds stereo at most, not -d 5.1.")])
+    def test_a_run_it_cannot_do_is_refused_with_the_way_out(
+            self, refusable, options, said):
+        done = refusable.run("convert-audio", *options, refusable.inputs,
+                             refusable.outputs)
+        assert done.returncode == 1
+        assert said in done.stderr
+        assert not refusable.outputs.exists()
 
 
 class TestXheAacWithoutItsEncoder:
@@ -598,8 +619,8 @@ class TestTheAacEncode:
 
     def test_a_mono_run_downmixes_and_encodes_at_the_mono_figure(self, convert,
                                                                  tmp_path):
-        encodes = self._encodes(self._run(convert, tmp_path, "-m", "-e",
-                                          "aac"))
+        encodes = self._encodes(self._run(convert, tmp_path, "-d", "mono",
+                                          "-e", "aac"))
         assert len(encodes) == 1
         assert "-ac 1 -c:a aac -b:a 48k" in encodes[0]
         assert (tmp_path / "out" / "book.m4a").is_file()

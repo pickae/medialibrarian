@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from medialib.lib import channellayout
+from medialib.lib import channellayout, enums
 
 # What ffmpeg calls the speakers of each layout the tables name.
 SPEAKERS = {
@@ -55,3 +55,60 @@ def test_a_layout_without_a_name_is_left_to_the_count(layout):
     (12, "7.1.4")])
 def test_a_layout_with_no_place_for_a_speaker_has_no_answer(channels, layout):
     assert channellayout.opus(channels, layout) is None
+
+
+# (source layout, its channels) -> the channels Opus comes out with under each
+# -d, and whether the sound is padded there. The rows of the help page.
+OPUS_TABLE = {
+    ("mono", 1): (1, 1, 1, 1),
+    ("stereo", 2): (1, 2, 2, 2),
+    ("2.1", 3): (1, 2, "6 padded", "6 padded"),
+    ("3.1", 4): (1, 2, "6 padded", "6 padded"),
+    ("4.0", 4): (1, 2, "6 padded", "6 padded"),
+    ("4.1", 5): (1, 2, "6 padded", "6 padded"),
+    ("3.0", 3): (1, 2, 3, 3),
+    ("quad", 4): (1, 2, 4, 4),
+    ("quad(side)", 4): (1, 2, 4, 4),
+    ("5.0", 5): (1, 2, 5, 5),
+    ("5.0(side)", 5): (1, 2, 5, 5),
+    ("5.1", 6): (1, 2, 6, 6),
+    ("5.1(side)", 6): (1, 2, 6, 6),
+    ("6.0", 6): (1, 2, 6, "8 padded"),
+    ("6.1(back)", 7): (1, 2, 6, "8 padded"),
+    ("7.0", 7): (1, 2, 6, "8 padded"),
+    ("6.1", 7): (1, 2, 6, 7),
+    ("7.1", 8): (1, 2, 6, 8),
+    ("7.1.4", 12): (1, 2, 6, 8),
+    ("22.2", 24): (1, 2, 6, 8),
+}
+
+
+@pytest.mark.parametrize("source", OPUS_TABLE, ids=lambda key: key[0])
+@pytest.mark.parametrize("column, downmix", enumerate(enums.AUDIO_DOWNMIXES))
+def test_every_cell_of_the_downmix_table(source, column, downmix):
+    layout, channels = source
+    held = channellayout.opus_within(channels, layout,
+                                     enums.AUDIO_DOWNMIXES[downmix])
+    expected = OPUS_TABLE[source][column]
+    padded = " padded" if held.args[:1] == ("-af",) else ""
+    assert "%d%s" % (held.channels, padded) == str(expected)
+    assert held.channels <= enums.AUDIO_DOWNMIXES[downmix]
+
+
+@pytest.mark.parametrize("channels, layout, folded", [
+    (3, "", 2), (4, "4 channels", 2), (6, "", 6), (6, "6.0(front)", 6),
+    (8, "5.1.2", 8)])
+def test_a_layout_opus_cannot_hold_is_folded(channels, layout, folded):
+    held = channellayout.opus_within(channels, layout, 8)
+    assert held == (folded, ("-ac", str(folded)))
+
+
+@pytest.mark.parametrize("channels, layout, ceiling, expected", [
+    (1, "mono", 8, (1, ())), (2, "stereo", 1, (1, ("-ac", "1"))),
+    (3, "2.1", 8, (3, ())), (7, "7.0", 8, (7, ())),
+    (8, "7.1", 6, (6, ("-ac", "6"))), (12, "7.1.4", 8, (8, ("-ac", "8"))),
+    (6, "3.1.2", 8, (6, ("-ac", "6"))), (8, "5.1.2", 8, (8, ("-ac", "8"))),
+    (8, "5.1.2", 6, (6, ("-ac", "6")))])
+def test_aac_keeps_a_layout_it_takes_and_folds_the_rest(channels, layout,
+                                                        ceiling, expected):
+    assert channellayout.aac_within(channels, layout, ceiling) == expected

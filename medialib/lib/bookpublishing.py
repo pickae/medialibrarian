@@ -196,7 +196,7 @@ def audiobook_to_opus(audiobook, work_dir, bitrate, jobs, log_file,
     try:
         with open(log_file, "ab") as handle:
             commands.run_command("convert-audio",
-                                 ["-m", "-b", bitrate, "-j", jobs,
+                                 ["-d", "mono", "-b", bitrate, "-j", jobs,
                                   in_dir, out_dir],
                                  script_dir=script_dir,
                                  stdin=subprocess.DEVNULL, stdout=handle,

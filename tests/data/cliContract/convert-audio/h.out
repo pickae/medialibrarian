@@ -9,18 +9,19 @@ A transcript beside a source (<name>.srt, .vtt or .lrc, or with a language code:
 subtitle track in an .m4a.
 Options:
     -h, --help      Print this help page.
-    -m, --mono      Force mono output.
-    -s, --surround  Keep a surround source's channels, up to 7.1, instead of
-                    downmixing it to stereo.
+    -d, --downmix <layout>
+                    The widest channel layout of the output: mono, stereo, 5.1, 7.1.
+                    A wider source is downmixed to it, a narrower one keeps
+                    its channels; only mono changes every file. 5.1 and 7.1
+                    are for Opus and AAC. Default stereo
     -a, --adaptive  Adaptive mode: decide channels and bitrate per file rather
                     than globally. The output keeps the source's own channel
-                    count - capped at stereo unless -s is given - and its target
-                    bitrate is the spoken-word figure for that channel count
-                    (55 kbps mono, 65 stereo, rising to 200 for 7.1), so a mono
-                    source encodes mono at the lower rate, a stereo one stays
-                    stereo, and with -s a multi-channel one gets its own rate.
-                    Cannot be combined with -m or -b, and disables long-file
-                    splitting.
+                    count, up to the layout of -d, and its target bitrate is
+                    the spoken-word figure for that channel count (55 kbps
+                    mono, 65 stereo, rising to 200 for 7.1), so a mono source
+                    encodes mono at the lower rate and a stereo one stays
+                    stereo. Cannot be combined with -d mono or -b, and
+                    disables long-file splitting.
     -c, --copy-others
                     Copy non transcoded files from <inputDir> into <outputDir>
     -k, --keep-names
@@ -35,8 +36,8 @@ Options:
     -b, --bitrate <bitrate>
                     Bitrate of the output files
                     Default 46 kbps Opus or 64 kbps AAC, or 32 or 48 kbps
-                    for forced mono output, and with -s the Opus default
-                    scaled up with the channel count for a surround source
+                    with -d mono, and with -d 5.1 or 7.1 the Opus default
+                    scaled up with the channel count of a surround source
     -T, --threshold <kbps>
                     The bitrate a file must reach to be re-encoded.
                     Default 90 kbps, or 50 kbps for a mono run
