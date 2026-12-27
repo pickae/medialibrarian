@@ -307,7 +307,7 @@ class TestOutputsAreNamedForAPhone:
         (source / " cover.jpg").write_bytes(b"jpg")
         (source / "track.flac").write_bytes(b"")
         out = tmp_path / "out"
-        ca._mirror_folders_and_covers(str(tmp_path / "in"), str(out),
+        ca.mirror_folders_and_covers(str(tmp_path / "in"), str(out),
                                       mobile=True)
         assert (out / "Disc 1" / "cover.jpg").read_bytes() == b"jpg"
         assert not (out / "Disc 1" / "track.flac").exists()
@@ -1443,6 +1443,7 @@ class TestTheQueueOrder:
         state = types.SimpleNamespace(
             tracks=sorted(sizes, key=lambda track: -sizes[track]),
             input_dir=str(inputs), plan_root=str(plans),
+            source_of=lambda track: str(inputs / track),
             chunked=frozenset(chunked), codec="opus")
         preload, candidates = ca._settle_preload(state, _Planner(state, 1))
         total_file = str(tmp_path / "total")

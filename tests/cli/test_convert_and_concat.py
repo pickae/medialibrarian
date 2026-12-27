@@ -13,6 +13,7 @@ import os
 import pytest
 
 from medialib.cli import convert_and_concat as cac
+from medialib.cli import convert_audio_books as books
 from medialib.lib import enums, safety
 
 pytestmark = pytest.mark.pure
@@ -29,46 +30,11 @@ def _folds_case(directory) -> bool:
         probe.unlink()
 
 
-class _Phases:
-    """The child commands a run would have started, as (command, argv)."""
-
-    def __init__(self) -> None:
-        self.started: list = []
-
-    def __call__(self, command, argv, script_dir="") -> None:
-        self.started.append((command, list(argv)))
-
-    @property
-    def transcode(self) -> list:
-        for command, argv in self.started:
-            if command == "convert-audio":
-                return argv
-        raise AssertionError("no transcoding phase ran: %s" % self.started)
-
-
-@pytest.fixture
-def phases(monkeypatch, tmp_path):
-    recorder = _Phases()
-    monkeypatch.setattr(cac, "_run_phase", recorder)
-    # The phase hands a tree over only when it holds something to transcode,
-    # and copies cue sheets afterwards - neither is what this file is about.
-    monkeypatch.setattr(cac, "holds_ingestible_audio", lambda *a, **k: True)
-    monkeypatch.setattr(cac, "_copy_cue_files", lambda *a, **k: None)
-    return recorder
-
-
-def _transcode(phases, tmp_path, **overrides):
-    settings = dict(in_path=str(tmp_path / "in"),
-                    temp_path=str(tmp_path / "temp"), stage=None,
-                    only_concat=False, downmix="stereo", bitrate="",
-                    codec="opus", sub_folders=False, script_dir="")
+def _transcode(**overrides):
+    settings = dict(downmix="stereo", bitrate="", codec="opus",
+                    sub_folders=False)
     settings.update(overrides)
-    cac._transcode_phase(settings["in_path"], settings["temp_path"],
-                         settings["stage"], settings["only_concat"],
-                         settings["downmix"], settings["bitrate"],
-                         settings["codec"], settings["sub_folders"],
-                         settings["script_dir"])
-    return phases.transcode
+    return cac._transcode_options(**settings)
 
 
 class TestTheCodecReachesTheTranscoder:
@@ -76,29 +42,22 @@ class TestTheCodecReachesTheTranscoder:
     it says it by handing the token to `convert-audio` rather than by acting on
     it here: that command owns the encoders, the containers and the refusals."""
 
-    def test_the_chosen_codec_is_handed_over(self, phases, tmp_path):
-        argv = _transcode(phases, tmp_path, codec="xheaac")
+    def test_the_chosen_codec_is_handed_over(self):
+        argv = _transcode(codec="xheaac")
         assert argv[argv.index("-e") + 1] == "xheaac"
 
-    def test_the_default_is_handed_over_just_as_explicitly(self, phases,
-                                                           tmp_path):
+    def test_the_default_is_handed_over_just_as_explicitly(self):
         """Named on the command line rather than left to the child's own
         default: a run that SAYS which codec it is using in its summary must
         not have the actual choice settled somewhere else."""
-        argv = _transcode(phases, tmp_path, codec="opus")
+        argv = _transcode(codec="opus")
         assert argv[argv.index("-e") + 1] == "opus"
 
-    def test_it_rides_alongside_the_other_pass_through_options(self, phases,
-                                                              tmp_path):
-        argv = _transcode(phases, tmp_path, codec="xheaac", downmix="mono",
+    def test_it_rides_alongside_the_other_pass_through_options(self):
+        argv = _transcode(codec="xheaac", downmix="mono",
                           bitrate="64")
         assert argv[:7] == ["-c", "-d", "mono", "-b", "64", "-e",
                             "xheaac"]
-
-    def test_only_concat_starts_no_transcoder_at_all(self, phases, tmp_path):
-        cac._transcode_phase(str(tmp_path / "in"), str(tmp_path / "temp"),
-                             None, True, "stereo", "", "xheaac", False, "")
-        assert phases.started == []
 
 
 class TestEachBookIsJudgedWhole:
@@ -107,15 +66,15 @@ class TestEachBookIsJudgedWhole:
     can then never be joined - so the transcoder judges each book whole, at the
     depth this run's books lie at."""
 
-    def test_a_book_is_a_subfolder_of_the_input(self, phases, tmp_path):
-        argv = _transcode(phases, tmp_path)
+    def test_a_book_is_a_subfolder_of_the_input(self):
+        argv = _transcode()
         assert argv[argv.index("-g") + 1] == "1"
 
-    def test_the_files_of_a_book_are_made_alike(self, phases, tmp_path):
-        assert "-u" in _transcode(phases, tmp_path)
+    def test_the_files_of_a_book_are_made_alike(self):
+        assert "-u" in _transcode()
 
-    def test_with_s_a_book_is_one_level_further_in(self, phases, tmp_path):
-        argv = _transcode(phases, tmp_path, sub_folders=True)
+    def test_with_s_a_book_is_one_level_further_in(self):
+        argv = _transcode(sub_folders=True)
         assert argv[argv.index("-g") + 1] == "2"
 
 
@@ -124,8 +83,8 @@ class TestOnlyTheFinishedBooksAreRenamedForAPhone:
     the cover search find their way back by relative path - so the transcoder
     always keeps names, and -k reaches only the concatenation."""
 
-    def test_the_transcoder_always_keeps_the_names(self, phases, tmp_path):
-        assert "-k" in _transcode(phases, tmp_path)
+    def test_the_transcoder_always_keeps_the_names(self):
+        assert "-k" in _transcode()
 
     @pytest.mark.parametrize("keep,expected", [(False, []), (True, ["-k"])])
     def test_k_is_handed_to_the_concatenation(self, monkeypatch, keep,
@@ -171,7 +130,7 @@ class TestTheCueSheetsATranscodeHandsOver:
         (source / "Disc 1" / "track.cue").write_text("cue one")
         destination = tmp_path / "out"
 
-        cac._copy_cue_files(str(source), str(destination))
+        books.copy_cue_files(str(source), str(destination))
 
         assert (destination / "top.cue").read_text() == "cue two"
         assert (destination / "Disc 1" / "track.cue").read_text() == "cue one"
@@ -184,7 +143,7 @@ class TestTheCueSheetsATranscodeHandsOver:
         (source / "notes.txt").write_text("not a cue")
         destination = tmp_path / "out"
 
-        cac._copy_cue_files(str(source), str(destination))
+        books.copy_cue_files(str(source), str(destination))
 
         copied = sorted(os.path.relpath(path, str(destination))
                         for path in destination.rglob("*") if path.is_file())
@@ -200,7 +159,7 @@ class TestTheCueSheetsATranscodeHandsOver:
         (source / "sheet.cue").write_text("two")
         destination = tmp_path / "out"
 
-        cac._copy_cue_files(str(source), str(destination))
+        books.copy_cue_files(str(source), str(destination))
 
         assert sorted(p.name for p in destination.iterdir()) == [
             "sheet.CUE", "sheet.cue"]

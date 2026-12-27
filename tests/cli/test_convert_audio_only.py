@@ -19,19 +19,19 @@ def tree(tmp_path):
 
 
 def test_only_the_named_folders_are_read(tree):
-    tracks = convert_audio._scan_tracks(str(tree / "in"), ("A", "B"))
+    tracks = convert_audio.scan_tracks(str(tree / "in"), ("A", "B"))
     assert sorted(path.replace("\\", "/") for path in tracks) == [
         "A/one.mp3", "B/inner/one.mp3"]
 
 
 def test_their_paths_are_still_relative_to_the_whole_input(tree):
     """Which is what makes an output's place the same either way."""
-    tracks = convert_audio._scan_tracks(str(tree / "in"), ("C",))
+    tracks = convert_audio.scan_tracks(str(tree / "in"), ("C",))
     assert [path.replace("\\", "/") for path in tracks] == ["C/one.mp3"]
 
 
 def test_without_r_everything_is(tree):
-    assert len(convert_audio._scan_tracks(str(tree / "in"))) == 3
+    assert len(convert_audio.scan_tracks(str(tree / "in"))) == 3
 
 
 def test_an_empty_named_folder_is_kept(tree):

@@ -50,6 +50,7 @@ import time
 from typing import TYPE_CHECKING
 
 from medialib import commands
+from medialib.cli.convert_audio_queue import Followers, Rejoin, with_followers
 from medialib.launch import launch
 from medialib.lib import (
     aichapters,
@@ -88,6 +89,7 @@ from medialib.lib import (
 from medialib.lib.runlog import log
 
 if TYPE_CHECKING:
+    from medialib.cli.convert_audio_books import Books
     from medialib.cli.convert_audio_plan import Planner
 
 # The uses of a model a track may make, whose servers the run holds for its
@@ -825,9 +827,14 @@ class Run:
     group_depth: int
     verdicts: dict
     # -u: the files of a folder are made alike where they are not. What each
-    # such file is encoded or widened to, by its path under the input.
+    # such file is encoded or widened to, by its path.
     uniform: bool = False
     fitted: dict
+    # The folders that came out of archives, with the tree each was unpacked
+    # in, and the books joined beside the encodes. Both only for
+    # convert-and-concat.
+    unpacked: dict = {}  # noqa: RUF012 - replaced, never changed
+    books: "Books | None" = None
     # The tracks the run decided to cut into chunks, for being long enough
     # against the rest of the queue that cutting them shortens the run.
     chunked: frozenset
@@ -849,18 +856,13 @@ class Run:
     plan_root: str
     model_meter: str
     counters: "Counters"
-    # How many split files the post-conversion phase joined back together, so
-    # the closing report times that phase only when it had work.
-    rejoined: int
     # The threads other processes were keeping busy as the run started, which
     # the chunk decision cannot count on having to itself.
     background: float
-    # The four phase clocks, unset until the phase they time has begun.
+    # The phase clocks, unset until the phase they time has begun.
     pre_start: float
     conv_start: float | None
     conv_end: float | None
-    post_start: float | None
-    post_end: float | None
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -873,12 +875,22 @@ class Run:
         self.shared_stems: dict = {}
         self.__dict__.setdefault("fitted", {})
 
+    def root_of(self, relative: str) -> str:
+        """The tree a file lies in: the input, or the one its archive was
+        unpacked in."""
+        if not self.unpacked:
+            return self.input_dir
+        return self.unpacked.get(self.group_of(relative), self.input_dir)
+
+    def source_of(self, relative: str) -> str:
+        return os.path.join(self.root_of(relative), relative)
+
     def fit_of(self, source: str) -> bookformat.Fit | None:
         """What -u makes of the file at ``source``, None where it is encoded
         as any other."""
         if not self.fitted:
             return None
-        return self.fitted.get(os.path.relpath(source, self.input_dir))
+        return self.fitted.get(source)
 
     def encoded_channels(self, source: str, channels: int = 0) -> int:
         """The channels a source is encoded with when the run is not forcing
@@ -959,6 +971,10 @@ class Run:
         return os.path.join(self.output_dir,
                             self.out_relative(stem + "." + self.extension))
 
+    def copy_path(self, relative: str) -> str:
+        """Where a track goes that -c copies as it is."""
+        return os.path.join(self.output_dir, self.out_relative(relative))
+
     def out_relative(self, relative: str) -> str:
         """A path relative to the input, as it is named under the output."""
         return mobilenames.mobile_path(relative) if self.mobile else relative
@@ -972,7 +988,10 @@ class Run:
             return known
         seen: dict = {}
         try:
-            with os.scandir(os.path.join(self.input_dir, folder)) as entries:
+            # The root of a file in it: the folder itself may lie above the
+            # depth books are judged at.
+            root = self.root_of(os.path.join(folder, "-"))
+            with os.scandir(os.path.join(root, folder)) as entries:
                 for entry in entries:
                     if entry.name.endswith(_TRACK_SUFFIXES):
                         stem = os.path.join(
@@ -1007,8 +1026,20 @@ class Run:
 
     # --- encoding -------------------------------------------------------------
 
-    def encode(self, token: str) -> None:
-        """One queue job: a whole file, or one time-range of a long one."""
+    def encode(self, token) -> None:
+        """One queue job: a whole file, one time-range of a long one, or the
+        ranges of one put together."""
+        if isinstance(token, Rejoin):
+            self.reconcat("%s\t%d" % token)
+            return
+        if not isinstance(token, str):
+            # An archive or a book of convert-and-concat's.
+            assert self.books is not None
+            if hasattr(token, "archive"):
+                self.books.unpack(token)
+            else:
+                self.books.join(token, self)
+            return
         if UNIT in token:
             self.encode_chunk(token)
             return
@@ -1030,7 +1061,7 @@ class Run:
         self.counters.report_progress(
             "%s [chunk %d/%s]" % (relative, int(index) + 1, total))
 
-        source = os.path.join(self.input_dir, relative)
+        source = self.source_of(relative)
         directory = segments.chunk_dir_for(self.chunk_root, relative)
         os.makedirs(directory, exist_ok=True)
         out = self.chunk_path(directory, int(index))
@@ -1077,7 +1108,7 @@ class Run:
         self.counters.tally_duration(duration)
 
     def encode_whole(self, relative: str) -> None:
-        source = os.path.join(self.input_dir, relative)
+        source = self.source_of(relative)
         out = self.output_path(relative)
 
         # Video sources are flagged so their audio stream is extracted, and their
@@ -1158,7 +1189,8 @@ class Run:
         if self.transcodes(relative, source_bitrate, threshold):
             return "Converting"
         action = "copying" if self.copy else "skipping"
-        if self.copy and self.fitted.get(relative) is not None:
+        if self.copy and self.fitted.get(
+                self.source_of(relative)) is not None:
             return "Widening without encoding"
         if self.group_of(relative) in self.verdicts:
             return "Folder under %d kbps on average, %s" % (threshold // 1000,
@@ -1480,10 +1512,10 @@ class Run:
                                _seconds(input_duration_raw), mono, channels)
             cover_target = out
         elif self.copy:
-            copied = os.path.join(self.output_dir, self.out_relative(relative))
+            copied = self.copy_path(relative)
             os.makedirs(os.path.dirname(copied) or self.output_dir,
                         exist_ok=True)
-            fit = self.fitted.get(relative)
+            fit = self.fitted.get(source)
             with self.counters.encoding():
                 if fit is None:
                     shutil.copyfile(source, copied)
@@ -1501,7 +1533,7 @@ class Run:
         if cover_target:
             thumbnails.apply_cover(relative, cover_target, thumbnails.cover_threshold(),
                                    thumbnails.cover_quality(), self.cover_resolution,
-                                   self.input_dir, self.output_dir, tmp_dir,
+                                   self.root_of(relative), self.output_dir, tmp_dir,
                                    out, self.script_dir,
                                    origin=cover_origin,
                                    out_track=self.out_relative(relative))
@@ -1562,7 +1594,7 @@ class Run:
         both only once the search is known to run, so a run with it switched
         off pays nothing for it."""
         stem = os.path.splitext(relative)[0]
-        if any(os.path.isfile(os.path.join(self.input_dir, stem + suffix))
+        if any(os.path.isfile(self.source_of(stem + suffix))
                for suffix in (".webp", ".jpg")):
             return
         if not onlinecover.enabled():
@@ -1588,7 +1620,7 @@ class Run:
         whatever the existing output carries, through the same path a fresh
         encode uses. A no-op when there is no sidecar."""
         stem = os.path.splitext(relative)[0]
-        if not any(os.path.isfile(os.path.join(self.input_dir, stem + suffix))
+        if not any(os.path.isfile(self.source_of(stem + suffix))
                    for suffix in (".webp", ".jpg")):
             return
         tmp_dir, status = ramscratch.ram_scratch_dir("convertAudio")
@@ -1598,7 +1630,7 @@ class Run:
         try:
             thumbnails.apply_cover(relative, None, thumbnails.cover_threshold(),
                                    thumbnails.cover_quality(), self.cover_resolution,
-                                   self.input_dir, self.output_dir, tmp_dir,
+                                   self.root_of(relative), self.output_dir, tmp_dir,
                                    existing, self.script_dir,
                                    out_track=self.out_relative(relative))
             # Re-embedding bumped the existing output's mtime; restore the
@@ -1620,7 +1652,7 @@ class Run:
         single sequential write instead of three read-modify-write passes.
         """
         relative, _, total = token.partition("\t")
-        source = os.path.join(self.input_dir, relative)
+        source = self.source_of(relative)
         out = self.output_path(relative)
         directory = segments.chunk_dir_for(self.chunk_root, relative)
         chunk_files = [self.chunk_path(directory, index)
@@ -1679,7 +1711,7 @@ class Run:
             self._online_cover(relative, source, tmp_dir)
             thumbnails.apply_cover(relative, stage, thumbnails.cover_threshold(),
                                    thumbnails.cover_quality(), self.cover_resolution,
-                                   self.input_dir, self.output_dir, tmp_dir,
+                                   self.root_of(relative), self.output_dir, tmp_dir,
                                    stage, self.script_dir,
                                    origin=cover_origin,
                                    out_track=self.out_relative(relative))
@@ -1775,10 +1807,9 @@ def _records(path: str) -> list:
 
 
 def footer(state: Run) -> None:
-    """The closing report: wall-clock split into three phases - pre-conversion
-    (setup), conversion (the parallel encode loop and the planning that runs
-    inside it) and post-conversion (re-concatenating split files) - plus the
-    audio-seconds
+    """The closing report: wall-clock split into two phases - pre-conversion
+    (setup) and conversion (the queue: the encodes, the planning that runs
+    beside them and the split files put together) - plus the audio-seconds
     actually encoded, tallied as the run went so chunks are never double-counted
     with their parent.
 
@@ -1790,13 +1821,10 @@ def footer(state: Run) -> None:
     now = time.time()
     conv_start = state.conv_start if state.conv_start is not None else now
     conv_end = state.conv_end if state.conv_end is not None else conv_start
-    post_start = state.post_start if state.post_start is not None else now
-    post_end = state.post_end if state.post_end is not None else post_start
 
     pre_seconds = conv_start - state.pre_start
     conv_seconds = conv_end - conv_start
-    post_seconds = post_end - post_start
-    total_seconds = (state.post_end if state.post_end is not None
+    total_seconds = (state.conv_end if state.conv_end is not None
                      else now) - state.pre_start
 
     file_count = len(state.tracks)
@@ -1805,12 +1833,8 @@ def footer(state: Run) -> None:
         with open(state.duration_file) as handle:
             audio_seconds = formatting.awk_number(handle.read())
 
-    # Post-conversion is the re-joining of split files and nothing else, so a
-    # run that split nothing has no such phase to time.
-    phases = [("Pre-conversion", pre_seconds), ("Conversion", conv_seconds)]
-    if state.rejoined:
-        phases.append(("Post-conversion", post_seconds))
-    phases.append(("Total time", total_seconds))
+    phases = [("Pre-conversion", pre_seconds), ("Conversion", conv_seconds),
+              ("Total time", total_seconds)]
 
     runlog.say("\nStats\n=====\n")
     for label, seconds in phases:
@@ -1837,6 +1861,8 @@ def footer(state: Run) -> None:
     sys.stderr.flush()
     safety.report_safety_skips()
     durationcheck.report()
+    if state.books is not None:
+        state.books.report()
 
 
 # What makes a file a track: the scan below and the output naming, which has to
@@ -1846,7 +1872,7 @@ _TRACK_SUFFIXES = tuple(
     tuple(enums.AUDIO_EXTENSIONS) + tuple(enums.VIDEO_EXTENSIONS))
 
 
-def _scan_tracks(input_dir: str, only=()) -> list:
+def scan_tracks(input_dir: str, only=()) -> list:
     """Every track, LARGEST FILE FIRST.
 
     Byte size is a cheap, probe-free proxy for encode time, and starting the long
@@ -2013,7 +2039,9 @@ def _settle_and_convert(program: str, script_dir: str, input_dir: str,
     probe_what = ("audio files (%s) or video files to take the audio from (%s)"
                   % (enums.extension_list(list(enums.AUDIO_EXTENSIONS)),
                      enums.extension_list(list(enums.VIDEO_EXTENSIONS))))
-    if not _holds_input(input_dir, only):
+    from medialib.cli import convert_audio_books
+    if (not _holds_input(input_dir, only)
+            and not convert_audio_books.handed_down().get("archives")):
         return safety.fail_no_relevant_input(input_dir, probe_what)
 
     os.makedirs(output_dir, exist_ok=True)
@@ -2084,6 +2112,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
     """The run itself, once the tools are checked. The command line's choices
     are keyword-only: there are too many flags of one type to pass by
     position."""
+    from medialib.cli import convert_audio_books
+    plan = convert_audio_books.handed_down()
     pre_start = time.time()
     # Read before this run has started anything of its own, so what it says is
     # other processes' work.
@@ -2107,26 +2137,26 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
         cover_resolution=imagesizes.geometry(imagesizes.DEFAULT_TIER),
         tracks=[], pre_start=pre_start,
         conv_start=None, conv_end=None,
-        post_start=None, post_end=None, duration_file="", counters=None,
-        chunk_root="", plan_root="", model_meter="", rejoined=0,
+        duration_file="", counters=None,
+        chunk_root="", plan_root="", model_meter="",
         background=background,
     )
     safety.set_run_footer(lambda: footer(state))
 
-    _pretreat_input(input_dir, skips, only)
+    pretreat_input(input_dir, skips, only)
 
     try:
         os.chdir(input_dir)
     except OSError:
         return 1
-    _mirror_folders_and_covers(input_dir, output_dir, only,
+    mirror_folders_and_covers(input_dir, output_dir, only,
                                mobile=not keep_names)
 
-    state.tracks = _scan_tracks(input_dir, only)
+    state.tracks = scan_tracks(input_dir, only)
     # Belt and braces: the pre-flight probe is case-INsensitive while this scan
     # is not, so a file whose extension could not be lower-cased would slip past
     # the probe and leave the queue empty here.
-    if not state.tracks:
+    if not state.tracks and not plan.get("archives"):
         return safety.fail_no_relevant_input(input_dir, probe_what)
     if mkvtoolnix_unsaid:
         _warn_mkvtoolnix(state.tracks)
@@ -2135,7 +2165,7 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
     state.verdicts = _judge_groups(state, jobs)
     state.chunked = _decide_chunking(state, jobs)
 
-    if not _settle_scratch(state):
+    if not _settle_scratch(state, convert_audio_books.archive_bytes(plan)):
         return 1
 
     # The model servers held here rather than in the workers: one a worker
@@ -2143,11 +2173,13 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
     # transcripts, which want the card for whisper; the chapters after them
     # start their server again when they ask.
     with llmclient.held_for_run(
-            llmroster.run_models(_LLM_TASKS),
+            llmroster.run_models(_LLM_TASKS) + (
+                convert_audio_books.models() if plan else []),
             os.path.join(state.plan_root, "llmSlots"), log):
-        _encode_all(state, jobs)
-        _rejoin_split_files(state, jobs)
+        _encode_all(state, jobs, plan)
     report_cover_model(state.model_meter)
+    if state.books is not None:
+        convert_audio_books.finished(state.books)
     _add_transcripts_and_chapters(state, llm, again)
     again.finish()
     runlog.say("Done.\n")
@@ -2157,7 +2189,9 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
     _remove_empty_folders(input_dir, only)
     # A file that came out the wrong length is not a warning: the run did not do
     # what it was asked, and a caller chaining commands has to see that.
-    return workerpool.exit_status(1 if durationcheck.failures() else 0)
+    unjoined = state.books.failures() if state.books is not None else []
+    return workerpool.exit_status(
+        1 if durationcheck.failures() or unjoined else 0)
 
 
 def _add_transcripts_and_chapters(state: Run, llm,
@@ -2184,28 +2218,9 @@ def _add_transcripts_and_chapters(state: Run, llm,
         out = state.output_path(track)
         if not os.path.isfile(out):
             continue
-        source = os.path.join(state.input_dir, track)
-        sidecar = transcripttags.find_sidecar(os.path.splitext(source)[0])
-        if sidecar and not transcripttags.has_transcript(out):
-            if _rewrite(source, out, lambda tmp, out=out, sidecar=sidecar:
-                        transcripttags.embed_transcript(out, sidecar, tmp)) == 0:
-                runlog.log("Transcript added from %s: %s"
-                           % (os.path.basename(sidecar), track))
-        # A chapter file beside the source wins over the source's own
-        # chapters and over the model: it was made, or corrected, for this
-        # recording.
-        rows = chapters.read_sidecar(os.path.splitext(source)[0])
-        if rows:
-            if not chapters.carries_chapters(out, rows):
-                if _rewrite(source, out, lambda tmp, out=out, rows=rows:
-                            chapters.write_chapters(out, rows, tmp)) == 0:
-                    runlog.log("Chapters added from %s: %s"
-                               % (os.path.basename(os.path.splitext(source)[0]
-                                                   + chapters.SIDECAR_SUFFIX),
-                                  track))
-                else:
-                    runlog.error("%s: the chapters beside its source could not "
-                                 "be written into it" % track)
+        source = state.source_of(track)
+        sidecar, chaptered = add_sidecars(state, track)
+        if chaptered:
             continue
         if llm is not None and (again.again(redo.CHAPTERS, out) or (
                 chapters.chapter_count(source) < 2
@@ -2293,6 +2308,32 @@ def _own_transcript(state: Run, out: str, folder: str) -> str:
     return transcripttags.extract_transcript(out, stem)
 
 
+def add_sidecars(state: Run, track: str) -> tuple:
+    """What lies beside a source written into its output: a transcript, and a
+    chapter file. The transcript's path, and whether there were chapters."""
+    source, out = state.source_of(track), state.output_path(track)
+    stem = os.path.splitext(source)[0]
+    sidecar = transcripttags.find_sidecar(stem)
+    if sidecar and not transcripttags.has_transcript(out):
+        if _rewrite(source, out, lambda tmp:
+                    transcripttags.embed_transcript(out, sidecar, tmp)) == 0:
+            runlog.log("Transcript added from %s: %s"
+                       % (os.path.basename(sidecar), track))
+    # A chapter file beside the source wins over the source's own chapters and
+    # over the model: it was made, or corrected, for this recording.
+    rows = chapters.read_sidecar(stem)
+    if rows and not chapters.carries_chapters(out, rows):
+        if _rewrite(source, out, lambda tmp:
+                    chapters.write_chapters(out, rows, tmp)) == 0:
+            runlog.log("Chapters added from %s: %s"
+                       % (os.path.basename(stem + chapters.SIDECAR_SUFFIX),
+                          track))
+        else:
+            runlog.error("%s: the chapters beside its source could not "
+                         "be written into it" % track)
+    return sidecar, bool(rows)
+
+
 def _rewrite(source: str, out: str, change) -> int:
     """``change(tmp_dir)`` made to a finished output in a scratch directory of
     its own, and the source's time put back on the output after it."""
@@ -2309,7 +2350,7 @@ def _rewrite(source: str, out: str, change) -> int:
 _COVER_EXTENSIONS = (".jpg", ".png", ".webp", ".avif")
 
 
-def _mirror_folders_and_covers(input_dir: str, output_dir: str, only=(),
+def mirror_folders_and_covers(input_dir: str, output_dir: str, only=(),
                                mobile: bool = False) -> None:
     """The input's folder tree built under the output, and its images copied
     across - with ``mobile``, under the names a phone accepts."""
@@ -2359,11 +2400,12 @@ def _mirror_for_mobile(input_dir: str, output_dir: str, only=()) -> None:
                             % (source, error.strerror or error))
 
 
-def _settle_scratch(state: Run) -> bool:
+def _settle_scratch(state: Run, arriving: int = 0) -> bool:
     """The run's chunk and plan folders in RAM scratch (spilling chunks to
-    disk when the input tree is too large for available RAM), or False - said -
+    disk when the input tree, and the ``arriving`` bytes still in archives,
+    are too large for available RAM), or False - said -
     when either could not be made."""
-    input_bytes = ramscratch.tree_size_bytes(state.input_dir)
+    input_bytes = ramscratch.tree_size_bytes(state.input_dir) + arriving
     chunk_root, on_disk, chunk_status = ramscratch.ram_scratch_dir_for(
         str(input_bytes) if input_bytes else "", "convertAudio.chunks")
     plan_root, plan_status = ramscratch.ram_scratch_dir("convertAudio.plans")
@@ -2391,7 +2433,7 @@ def report_cover_model(meter_file: str) -> None:
             + modelmeter.rate_line("all", spans.seconds, tally))
 
 
-def _encode_all(state: Run, jobs: int) -> None:
+def _encode_all(state: Run, jobs: int, plan: dict) -> None:
     """The conversion phase: every track planned and encoded, the planning
     running beside the encodes it feeds."""
     # Imported here, not at the top: the planner reads its rules from this
@@ -2421,7 +2463,14 @@ def _encode_all(state: Run, jobs: int) -> None:
     # headline names no number it would have to promise.
     runlog.say("Converting...\n")
     state.conv_start = time.time()
-    if preload or candidates:
+    followers = Followers(UNIT)
+    if plan:
+        from medialib.cli.convert_audio_books import BookFollowers, Books
+        state.books = Books(plan, state)
+        followers = BookFollowers(UNIT, state.books, state, planner, total_file)
+        # Which it tells itself, once every archive is unpacked.
+        total_file += ".own"
+    if preload or candidates or plan:
         # The live row, refreshed underneath the per-file lines for as long as
         # the queue is draining, under the console lock the per-file lines are
         # printed under, so the two never interleave mid-line.
@@ -2430,28 +2479,16 @@ def _encode_all(state: Run, jobs: int) -> None:
                                     total_file, seed)
         # At width one the planning and the encode run one after the other
         # in this process: there is nothing to interleave them with.
-        workerpool.map(producer, jobs, state.encode, prepared=True,
-                       buffer_factor=QUEUE_BUFFER_FACTOR, log=log)
+        workerpool.map(with_followers(producer, followers), jobs,
+                       state.encode, followers.done, prepared=True,
+                       buffer_factor=QUEUE_BUFFER_FACTOR, log=log,
+                       # Not once the buffer is full: a short queue never
+                       # fills it, and its last jobs only come once the
+                       # first are done.
+                       start_after=1)
         state.counters.console.hide()
         safety.exit_if_aborted()
     state.conv_end = time.time()
-
-
-def _rejoin_split_files(state: Run, jobs: int) -> None:
-    """The split files re-concatenated, only after the whole encode queue has
-    drained, so all of a file's chunks exist. The plans were written as the
-    candidates were planned, during the run."""
-    plans_queue = []
-    for track in state.tracks:
-        plans_queue += _records(
-            segments.plan_file_for(state.plan_root, track) + ".plans")
-    state.post_start = time.time()
-    state.rejoined = len(plans_queue)
-    if plans_queue:
-        runlog.say("Re-concatenating %d split file(s)...\n" % len(plans_queue))
-        workerpool.map(plans_queue, jobs, state.reconcat)
-        safety.exit_if_aborted()
-    state.post_end = time.time()
 
 
 def _remove_empty_folders(input_dir: str, only=()) -> None:
@@ -2474,7 +2511,7 @@ def _remove_empty_below(input_dir: str) -> None:
 def _filesize(state: Run, track: str) -> int:
     """A track's byte size, the queue's probe-free measure of what it holds."""
     try:
-        return os.path.getsize(os.path.join(state.input_dir, track))
+        return os.path.getsize(state.source_of(track))
     except OSError:
         return 0
 
@@ -2493,7 +2530,7 @@ def _measured_rate(src: str):
     return bps, seconds
 
 
-def _judge_groups(state: Run, jobs: int) -> dict:
+def _judge_groups(state: Run, jobs: int, tracks: list | None = None) -> dict:
     """-g: each folder's verdict, converted whole or kept whole.
 
     Read against the threshold from the folder's average bitrate, weighted by
@@ -2506,7 +2543,7 @@ def _judge_groups(state: Run, jobs: int) -> dict:
     each of them is made to is left in ``state.fitted``.
     """
     groups: dict[str, list] = {}
-    for track in state.tracks:
+    for track in state.tracks if tracks is None else tracks:
         group = state.group_of(track)
         if group:
             groups.setdefault(group, []).append(track)
@@ -2527,7 +2564,7 @@ def _judge_groups(state: Run, jobs: int) -> dict:
     with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, jobs)) as pool:
         rates = dict(zip(measured, pool.map(
-            lambda track: _measured_rate(os.path.join(state.input_dir, track)),
+            lambda track: _measured_rate(state.source_of(track)),
             measured), strict=True))
 
     threshold = state.mono_threshold if state.mono else state.threshold
@@ -2558,33 +2595,34 @@ def _even_out(state: Run, groups: dict, verdicts: dict) -> None:
     their files are made to. A folder of nothing but Opus is left to its
     average: kept, its files are widened, which encodes nothing."""
     shapes = bookformat.shapes_of(
-        os.path.join(state.input_dir, track)
+        state.source_of(track)
         for group in groups.values() for track in group)
     for group in sorted(groups, key=os.fsencode):
         known = {track: shapes[path] for track in groups[group]
-                 if (path := os.path.join(state.input_dir, track)) in shapes}
+                 if (path := state.source_of(track)) in shapes}
         differing = bookformat.differences(known)
         # Of videos that are alike, one soundtrack may be taken out as it is
         # and another encoded, which folds it.
         if not differing and not any(map(is_video_file, known)):
             continue
         fits = bookformat.fits(known, enums.AUDIO_DOWNMIXES[state.downmix])
-        if (not differing or group in verdicts
-                or bookformat.all_opus(known)):
-            # Of Opus that is kept, the widest files are copied as they are.
-            state.fitted.update(
-                (track, fit) for track, fit in fits.items()
-                if group in verdicts or not bookformat.all_opus(known)
-                or fit.channels != known[track].channels)
+        kept = group not in verdicts and bookformat.all_opus(known)
+        # Of Opus that is kept, the widest files are copied as they are.
+        # Replaced and never changed, since the run is pickled for the workers
+        # by another thread.
+        state.fitted = state.fitted | {
+            state.source_of(track): fit for track, fit in fits.items()
+            if not kept or fit.channels != known[track].channels}
+        if not differing or group in verdicts or kept:
             continue
-        state.fitted.update(fits)
         verdicts[group] = True
         runlog.say('The files of "%s" differ in %s: all of it is converted, '
                    "so that it can be joined\n"
                    % (group, " and ".join(differing)))
 
 
-def _decide_chunking(state: Run, jobs: int) -> frozenset:
+def _decide_chunking(state: Run, jobs: int,
+                     tracks: list | None = None) -> frozenset:
     """The tracks this run cuts into chunks, weighed from their sizes.
 
     The decision is made before the queue starts, from what each file's size
@@ -2593,11 +2631,12 @@ def _decide_chunking(state: Run, jobs: int) -> frozenset:
     decides to chunk says so and what it expects to gain; one that does not
     says nothing, because nothing about the run has changed.
     """
-    if state.adaptive or not state.tracks:
+    tracks = state.tracks if tracks is None else tracks
+    if state.adaptive or not tracks:
         return frozenset()
     decision = chunkdecision.decide(
         [(enums.lower_extension_of(track), _filesize(state, track))
-         for track in state.tracks],
+         for track in tracks],
         jobs, runlog.cpu_count(), state.mono,
         resolve_bitrate(state.bitrate, state.mono, state.codec),
         state.mono_threshold if state.mono else state.threshold,
@@ -2605,9 +2644,9 @@ def _decide_chunking(state: Run, jobs: int) -> frozenset:
         lambda extension: extension in enums.ALWAYS_TRANSCODE_EXTENSIONS,
         state.codec,
         lambda index: chunk_candidate_audio(
-            os.path.join(state.input_dir, state.tracks[index])),
+            state.source_of(tracks[index])),
         verdicts=[state.verdicts.get(state.group_of(track))
-                  for track in state.tracks],
+                  for track in tracks],
         background=state.background)
     if not decision.chunked:
         return frozenset()
@@ -2616,7 +2655,7 @@ def _decide_chunking(state: Run, jobs: int) -> frozenset:
                % (len(decision.chunked),
                   formatting.fmt_hms("%.0f" % decision.expected),
                   formatting.fmt_hms("%.0f" % decision.whole)))
-    return frozenset(state.tracks[index] for index in decision.chunked)
+    return frozenset(tracks[index] for index in decision.chunked)
 
 
 def _background_load() -> float:
@@ -2638,13 +2677,15 @@ def _background_load() -> float:
     return max(0.0, min(float(runlog.cpu_count()), load))
 
 
-def _settle_preload(state: Run, planner: "Planner") -> tuple:
+def _settle_preload(state: Run, planner: "Planner",
+                    tracks: list | None = None) -> tuple:
     """The tracks the queue loads naively, and the rest it must plan for.
 
     The preload is every track the run does not owe planning to, in the scan's
     largest-first order, each paired with the size the queue keeps it by.
     Everything else is a candidate the queue is planned for while it runs.
     """
+    tracks = state.tracks if tracks is None else tracks
     preload, candidates = [], []
     if state.codec == "xheaac":
         # A preload track is encoded whole without being asked, so for a codec
@@ -2652,9 +2693,9 @@ def _settle_preload(state: Run, planner: "Planner") -> tuple:
         # up front, and plan only what it settled as a candidate. What it
         # settled whole is preloaded; what it settled up to date is neither, and
         # wants no job at all.
-        workerpool.map(state.tracks, planner.jobs, planner.classify)
+        workerpool.map(tracks, planner.jobs, planner.classify)
         safety.exit_if_aborted()
-        for track in state.tracks:
+        for track in tracks:
             base = segments.plan_file_for(state.plan_root, track)
             if os.path.isfile(base + ".meta"):
                 candidates.append(track)
@@ -2665,12 +2706,23 @@ def _settle_preload(state: Run, planner: "Planner") -> tuple:
     # No ceiling can refuse a whole encode, so the split is the run's decision
     # and nothing else: what it chose is planned, and everything else is loaded
     # as it is.
-    for track in state.tracks:
+    for track in tracks:
         if track in state.chunked:
             candidates.append(track)
         else:
             preload.append((track, _filesize(state, track)))
     return preload, candidates
+
+
+def queue_of(state: Run, planner: "Planner", tracks: list,
+             total_file: str):
+    """The queue of files that arrive while the run is going: judged, planned
+    and handed over the way the run's own are."""
+    state.verdicts = state.verdicts | _judge_groups(state, planner.jobs, tracks)
+    state.chunked = state.chunked | _decide_chunking(state, planner.jobs, tracks)
+    preload, candidates = _settle_preload(state, planner, tracks)
+    yield from _encode_producer(state, planner, preload, candidates,
+                                total_file, 0)
 
 
 def _handover(state: Run, track: str) -> list:
@@ -2684,7 +2736,7 @@ def _handover(state: Run, track: str) -> list:
     return _weigh_jobs(state, track, _records(base + ".jobs"))
 
 
-def _write_total(path: str, total: int) -> None:
+def write_total(path: str, total: int) -> None:
     """The run's job total, written the moment it is known.
 
     The queue's lines read it live; until this write they count without a
@@ -2711,7 +2763,7 @@ def _encode_producer(state, planner, preload, candidates, total_file, seed):
     if not candidates:
         # Nothing to plan, so the queue knows its own length before it hands
         # over its first job and its very first line can carry it.
-        _write_total(total_file, len(preload))
+        write_total(total_file, len(preload))
     for item in head:
         if safety.abort_requested():
             return
@@ -2733,7 +2785,7 @@ def _encode_producer(state, planner, preload, candidates, total_file, seed):
     ordered = sorted(enumerate(weighed),
                      key=lambda entry: (-entry[1][0], entry[0]))
     if candidates:
-        _write_total(total_file, len(head) + len(ordered))
+        write_total(total_file, len(head) + len(ordered))
     for _seq, (weight, token) in ordered:
         yield token, weight
 
@@ -2747,7 +2799,7 @@ def _weigh_jobs(state: Run, track: str, tokens: list) -> list:
     share costs no probe.
     """
     try:
-        size = float(os.path.getsize(os.path.join(state.input_dir, track)))
+        size = float(os.path.getsize(state.source_of(track)))
     except OSError:
         size = 0.0
     lengths = [formatting.awk_number(token.split(UNIT)[4])
@@ -2759,7 +2811,7 @@ def _weigh_jobs(state: Run, track: str, tokens: list) -> list:
             for length, token in zip(lengths, tokens, strict=True)]
 
 
-def _pretreat_input(input_dir: str, skips, only=()) -> None:
+def pretreat_input(input_dir: str, skips, only=()) -> None:
     for root in _roots(input_dir, only):
         safety.lower_case_extensions(root, skips)
     for parent, _dirs, names in _walk(input_dir, only):
