@@ -1258,6 +1258,22 @@ speed where the two differ; a lossy one at another speed is left. The picture,
 the subtitles and a better soundtrack in a language the film already has are
 never carried: those are left for you to decide. `-o plex` carries nothing.
 
+**A better soundtrack in a language the film has is said**, with whether it is
+worth adding or having in place of the film's own. The two are weighed as they
+will be in the improved copy, and only against their own kind:
+
+- **AC-3 and E-AC-3 from 5.1 up**, by the order the improved copy itself picks
+  the best of them.
+- **Everything else**: more channels, then a lossless source over a lossy one.
+  Converted, a lossless track loses its Atmos or DTS:X objects, so an E-AC-3
+  track that has them is worth adding beside it.
+
+One of a kind the film lacks is worth adding, and so is surround sound beside
+mono or stereo, which may be the original mix. One that is not even as
+loud at the same moments as the film's own is another recording, and worth
+adding too. In place of the film's own goes only one whose sound matches it at
+three of the five points or more.
+
 A film not in the library says so. One that is gets the library's file printed,
 so you do not have to search for it, and a verdict. The closing count lists
 every such film again with its library copy beside it, MIXED first.

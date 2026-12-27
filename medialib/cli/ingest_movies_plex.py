@@ -634,14 +634,16 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             log("    carried from it: " + line)
         for line in made.left:
             log("    not carried: " + line)
-    elif comparison.verdict in ("mixed", "old"):
+    elif comparison.verdict != "different":
         would = plexcarry.plan(
             new, old, timing, sync.untimed,
             keeps_for(movie) if keeps_for is not None else lambda _audio: True,
             transcripts_beside(old.path), chapterdb.existing_chapters(old.path),
             keep_audio="audio" in keep_parts,
             keep_tracks="tracks" in keep_parts,
-            subtitle_timing=lambda: subtiming.timing_between(new, old))
+            subtitle_timing=lambda: subtiming.timing_between(new, old),
+            same=lambda mine, theirs: sync.same_recording(
+                new, old, mine, theirs))
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:
@@ -652,11 +654,22 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
 class Sync(NamedTuple):
     """Where the old file's moments fall in the new one, or None and why the
     two cannot be put in sync; ``cut_inside`` where that is because they were
-    found to be cut differently."""
+    found to be cut differently. ``pair`` are the soundtracks it was measured
+    on, and ``offset`` what was measured."""
 
     timing: plexcompare.Timing | None
     untimed: str = ""
     cut_inside: bool = False
+    pair: tuple = ()
+    offset: plexcompare.Offset | None = None
+
+    def same_recording(self, new, old, mine, theirs) -> bool | None:
+        """Whether a soundtrack of each file are one recording, measured unless
+        it was already."""
+        offset = self.offset if self.offset is not None \
+            and self.pair == (mine, theirs) else \
+            plexcompare.measure_offset(new, old, (mine, theirs))
+        return offset.same_recording
 
 
 def timing_of(new, old) -> Sync:
@@ -675,7 +688,7 @@ def timing_of(new, old) -> Sync:
         return Sync(None, "no stretch of the two soundtracks matched")
     timing = offset.timing()
     if timing is not None:
-        return Sync(timing)
+        return Sync(timing, pair=pair, offset=offset)
     points = ", ".join(
         "%s at %s" % ("%+d ms" % ms if ms is not None else "no match", _clock(at))
         for at, ms in zip(offset.at, offset.ms, strict=True))

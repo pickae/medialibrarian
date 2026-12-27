@@ -23,7 +23,7 @@ import json
 import subprocess
 from typing import NamedTuple
 
-from medialib.lib import audiotracks, chapterdb, filmrecord
+from medialib.lib import audiotracks, chapterdb, filmrecord, objectaudio
 
 __all__ = ["Audio", "Profile", "Comparison", "Offset", "Timing",
            "read_profile", "compare", "different_versions",
@@ -79,7 +79,8 @@ class Audio(NamedTuple):
     (what ffmpeg's ``-map 0:a:N`` takes), and what it is. ``track`` is its id
     in the file (what mkvmerge's ``-a`` takes), ``ietf`` its BCP 47 tag and
     ``rate`` its sample rate - all three what carrying it into another file
-    needs."""
+    needs. ``codec`` is its Matroska codec id and ``ex`` whether it is Dolby
+    Surround EX."""
 
     stream: int
     language: str
@@ -90,6 +91,8 @@ class Audio(NamedTuple):
     track: int = -1
     ietf: str = ""
     rate: int = 0
+    codec: str = ""
+    ex: bool = False
 
 
 class Profile(NamedTuple):
@@ -121,10 +124,12 @@ class Comparison(NamedTuple):
 class Offset(NamedTuple):
     """The delay to give the old file's tracks when muxing them into the new
     one, in milliseconds - one per point measured, None where nothing
-    matched."""
+    matched. ``waves`` says of each point whether the waveforms matched too, not
+    just how loud the two are."""
 
     at: tuple
     ms: tuple
+    waves: tuple = ()
 
     @property
     def measured(self) -> list:
@@ -183,6 +188,23 @@ class Offset(NamedTuple):
         drift = slope / 1000.0
         speed = 1.0 / (1.0 - drift)
         return Timing(start / 1000.0 * speed, speed)
+
+
+    @property
+    def same_recording(self) -> bool | None:
+        """Whether the two tracks measured are one recording, by whichever mix
+        or codec: at three points or more their waveforms match, on one line.
+        False where not even their loudness matches at more than one of as many.
+        None in between: two mixes of one recording can be as loud at the same
+        moments and no closer, and so can two dubs."""
+        close = [(at, ms) for at, ms, wave in zip(
+            self.at, self.ms, self.waves, strict=False)
+            if wave and ms is not None]
+        if len(close) >= 3:
+            at, ms = zip(*close, strict=True)
+            return True if Offset(at, ms).timing() is not None else None
+        heard = sum(ms is not None for ms in self.ms)
+        return False if len(self.waves) >= 3 and heard <= 1 else None
 
 
 class Timing(NamedTuple):
@@ -296,7 +318,10 @@ def read_profile(path: str, edition: str = "") -> Profile | None:
             or bool(_number((row.get("extra") or {}).get("NumberOfDynamicObjects"))),
             name, _number(track.get("id"), int),
             str(properties.get("language_ietf") or ""),
-            _number(properties.get("audio_sampling_frequency")))
+            _number(properties.get("audio_sampling_frequency")),
+            str(properties.get("codec_id") or ""),
+            bool(objectaudio.audio_ex_flag(
+                str(row.get("Format_Settings_Mode") or ""), name)))
         index += 1
         role = audiotracks.audio_role(
             name, commentary=bool(properties.get("flag_commentary")),
@@ -558,19 +583,20 @@ def _envelope(samples):
     return loudness - loudness.mean()
 
 
-def _lag_seconds(needle, haystack) -> float | None:
+def _lag_seconds(needle, haystack) -> tuple:
     """Where the needle starts in the haystack, in seconds: found on the two
     loudness envelopes, then placed to the sample on the waveforms where
-    those match closely enough to say."""
+    those match closely enough to say, and whether they did. None where not even
+    the envelopes match."""
     lag, score = best_lag(_envelope(needle), _envelope(haystack))
     if score < _TRUSTED_ENVELOPE:
-        return None
+        return None, False
     coarse = lag * _HOP
     near = max(0, coarse - _REFINE)
     fine, fine_score = best_lag(needle, haystack[near:coarse + _REFINE + len(needle)])
     if fine_score >= _TRUSTED_WAVEFORM:
-        return (near + fine) / _RATE
-    return coarse / _RATE
+        return (near + fine) / _RATE, True
+    return coarse / _RATE, False
 
 
 def measure_offset(new: Profile, old: Profile, pair: tuple) -> Offset:
@@ -580,15 +606,17 @@ def measure_offset(new: Profile, old: Profile, pair: tuple) -> Offset:
     enough to reach past the whole length difference."""
     new_audio, old_audio = pair
     reach = max(_REACH, abs(new.seconds - old.seconds) + _REACH)
-    at, found = [], []
+    at, found, waves = [], [], []
     for point in _POINTS:
         start = new.seconds * point
         needle = _pcm(new.path, new_audio.stream, start, _WINDOW)
         old_start = max(0.0, start - reach)
         haystack = _pcm(old.path, old_audio.stream, old_start,
                         _WINDOW + 2 * reach)
-        lag = _lag_seconds(needle, haystack) if len(needle) >= _RATE else None
+        lag, wave = _lag_seconds(needle, haystack) \
+            if len(needle) >= _RATE else (None, False)
         at.append(start)
         found.append(None if lag is None
                      else round((start - (old_start + lag)) * 1000))
-    return Offset(tuple(at), tuple(found))
+        waves.append(wave)
+    return Offset(tuple(at), tuple(found), tuple(waves))

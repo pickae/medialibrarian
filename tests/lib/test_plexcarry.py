@@ -32,9 +32,10 @@ def _profile(audio=None, commentaries=(), others=(), chapters=0, named=False,
 
 def _plan(new, old, timing=STEADY, untimed="", keeps=lambda _a: True,
           transcripts=lambda _a: (), chapters=None, keep_audio=False,
-          keep_tracks=False, subtitle_timing=None):
+          keep_tracks=False, subtitle_timing=None, same=None):
     return pcy.plan(new, old, timing, untimed, keeps, transcripts, chapters,
-                    keep_audio, keep_tracks, subtitle_timing=subtitle_timing)
+                    keep_audio, keep_tracks, subtitle_timing=subtitle_timing,
+                    same=lambda _mine, _theirs: same)
 
 
 NAMED = chapterdb.Existing(5942.0, ("Prologue", "Opening credits", "Harbour"),
@@ -184,12 +185,27 @@ class TestCarriedAudio:
         assert found.left == ("the ger soundtrack (5.1): not a language the "
                               "improved copy keeps",)
 
-    def test_a_better_soundtrack_in_a_shared_language_is_never_swapped(self):
+    @pytest.mark.parametrize("same, timing, said", [
+        (True, STEADY, "worth having in its place, which is yours to do"),
+        (None, STEADY, "worth adding, which is yours to do"),
+        (True, DRIFTING, "the existing file runs at another speed"),
+        (True, None, "the two cannot be put in sync")])
+    def test_a_better_soundtrack_in_a_shared_language_is_said(
+            self, same, timing, said):
         old = _profile(path="old.mkv", audio=[_audio(channels=8)])
-        found = _plan(_profile(), old)
-        assert found.audio == ()
-        assert found.left[0].startswith(
-            "the better fre soundtrack (7.1 against 5.1)")
+        found = _plan(_profile(), old, timing=timing, same=same)
+        assert found.audio == () and len(found.left) == 1
+        assert found.left[0].startswith("the fre soundtrack 7.1 (better than")
+        assert found.left[0].endswith(said)
+
+    def test_one_in_a_language_the_improved_copy_drops_is_not(self):
+        old = _profile(path="old.mkv", audio=[_audio(channels=8)])
+        assert _plan(_profile(), old, keeps=lambda _a: False).left == ()
+
+    def test_the_tracks_part_only_ever_adds_one(self):
+        old = _profile(path="old.mkv", audio=[_audio(channels=8)])
+        found = _plan(_profile(), old, keep_tracks=True, same=True)
+        assert "worth adding" in found.left[0]
 
     def test_bonus_audio_of_a_kind_the_new_copy_lacks(self):
         score = _audio("zxx", 2, "Isolated Score", track=3)
