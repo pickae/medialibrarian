@@ -78,3 +78,19 @@ def test_a_folded_file_is_then_put_beside_a_wider_one():
     assert found["0"].filter == (
         "aformat=channel_layouts=stereo,"
         "aformat=channel_layouts=stereo,pan=5.1|FL=FL|FR=FR")
+
+
+def test_the_account_names_the_files_most_are_not_like():
+    shapes = {"/in/%02d.mp3" % at: bookformat.Shape(
+        "mp3", "mp3", "", 1 if at < 5 else 2, "mono" if at < 5 else "stereo",
+        44100) for at in range(12)}
+    shapes["/in/11.mp3"] = shapes["/in/11.mp3"]._replace(rate=48000)
+    assert bookformat.account(shapes) == (
+        'channel layout: 7 stereo, 5 mono ("00.mp3", "01.mp3", "02.mp3" and '
+        '2 more); sample rate: 11 44100 Hz, 1 48000 Hz ("11.mp3")')
+
+
+def test_the_account_tells_two_codecs_of_one_extension_apart():
+    assert bookformat.account(_shapes(
+        ("m4a", "aac", "LC", 2, 44100), ("m4a", "alac", "", 2, 44100))) == (
+        'format: 1 aac LC, 1 alac ("1")')

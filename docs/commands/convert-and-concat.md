@@ -50,7 +50,8 @@ The book takes the widest channel layout among its files, up to `-d`, and the
 highest sample rate. A mono file in a stereo book plays on both sides at its own
 level.
 
-With `-c` nothing is converted, so there a book has to be all one type of file.
+With `-c` nothing is converted, so there a book whose files differ is left out,
+named, and the run ends with an error status.
 
 ## Archives
 

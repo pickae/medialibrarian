@@ -98,18 +98,16 @@ class TestParallelConcatenation:
 
 class TestAMixedSubfolder:
     """A sub-folder must hold exactly one audio format - mp3, opus and aac
-    streams can never be concatenated together - and mixing them is skipped
-    gracefully rather than crashing or stopping the run."""
+    streams can never be concatenated together - and mixing them fails that
+    folder without stopping the run."""
 
     @pytest.fixture
     def run(self, concat):
         _tree(concat.inputs,
               "Alpha/01 - part.mp3", "Alpha/02 - part.opus",
               "Bravo/01 - part.mp3", "Bravo/02 - part.mp3")
-        # -v: the per-step "Skipping" line is what this is about, and quiet mode
-        # leaves only the progress line.
-        done = concat.run("concat-audio", "-v", concat.inputs, concat.outputs)
-        assert done.returncode == 0, done.stdout + done.stderr
+        done = concat.run("concat-audio", concat.inputs, concat.outputs)
+        assert done.returncode == 1, done.stdout + done.stderr
         return concat, done.stdout + done.stderr
 
     def test_only_the_clean_subfolder_produces_output(self, run):
@@ -118,9 +116,10 @@ class TestAMixedSubfolder:
         assert len(produced) == 1
         assert produced[0].endswith(".mp3")
 
-    def test_the_skip_is_announced_rather_than_silent(self, run):
+    def test_it_is_said_and_listed_at_the_end(self, run):
         _, log = run
-        assert "Skipping: mixed audio formats" in log
+        assert '!!! "Alpha": mixed audio formats' in log
+        assert "1 subfolder(s) produced no file:\n  Alpha" in log
 
     def test_the_mixed_sources_are_left_exactly_as_they_were(self, run):
         concat, _ = run
@@ -128,7 +127,7 @@ class TestAMixedSubfolder:
         assert (concat.inputs / "Alpha" / "02 - part.opus").exists()
 
     def test_both_subfolders_were_still_visited(self, run):
-        """The skip did not abort the run before its clean sibling."""
+        """The refusal did not abort the run before its clean sibling."""
         _, log = run
         assert len(_starts(log)) == 2
 
@@ -143,7 +142,7 @@ class TestFlac:
               "Album/01 - first.flac", "Album/02 - second.flac",
               "Mixed/01 - part.flac", "Mixed/02 - part.mp3")
         done = concat.run("concat-audio", "-v", concat.inputs, concat.outputs)
-        assert done.returncode == 0, done.stdout + done.stderr
+        assert done.returncode == 1, done.stdout + done.stderr
         return concat, done.stdout + done.stderr
 
     def test_a_pure_flac_subfolder_produces_one_flac(self, run):
@@ -154,15 +153,15 @@ class TestFlac:
         _, log = run
         assert re.search(r"Concatenating .*FLAC file\(s\)", log), log
 
-    def test_a_flac_and_mp3_mix_names_flac_in_the_skip_recap(self, run):
+    def test_a_flac_and_mp3_mix_names_flac_in_the_refusal(self, run):
         """So a mix involving flac is visible rather than silently mishandled.
 
-        The per-format counts on the skip line itself, not merely somewhere in
+        The per-format counts on that line itself, not merely somewhere in
         the log - which is what the claim would decay into if the line were
         looked for loosely."""
         _, log = run
         skips = [line for line in log.splitlines()
-                 if "Skipping: mixed audio formats" in line]
+                 if "mixed audio formats" in line]
         assert len(skips) == 1, log
         assert "flac:1" in skips[0] and "mp3:1" in skips[0]
 
@@ -244,7 +243,7 @@ class TestASubfolderThatProducesNothing:
               "Fine/01 - part.mp3", "Fine/02 - part.mp3")
         # No -v: that a plain run says it is the whole point.
         done = concat.run("concat-audio", concat.inputs, concat.outputs)
-        assert done.returncode == 0, done.stdout + done.stderr
+        assert done.returncode == 1, done.stdout + done.stderr
         return concat, done.stdout + done.stderr
 
     def _note(self, log, folder):
@@ -269,7 +268,7 @@ class TestASubfolderThatProducesNothing:
 
     def test_a_mixed_folder_says_so_without_v_as_well(self, run):
         _, log = run
-        assert "mixed audio formats" in self._note(log, "Mixed")
+        assert '!!! "Mixed": mixed audio formats' in log
 
     def test_the_folder_that_works_carries_no_such_note(self, run):
         concat, log = run

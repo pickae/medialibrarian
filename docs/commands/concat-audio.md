@@ -7,7 +7,7 @@ subfolder, with chapters and an embedded cover.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | one subfolder per book, holding only one of mp3, opus, aac, m4a (incl. xHE-AAC), flac or wav — in folders of any depth |
+| **Takes** | one subfolder per book, holding only one of mp3, opus, aac, m4a (incl. xHE-AAC), flac or wav, all of one channel layout and sample rate — in folders of any depth |
 | **Writes** | one audiobook file per subfolder into `<outputDir>` |
 | **Input** | untouched, unless pretreatment (`-p`) is opted into, which renames folders and files in place - except that a cover found online is added beside the audio (see [Chapters and cover](#chapters-and-cover)); nothing there is overwritten |
 | **Network** | none |
@@ -17,13 +17,30 @@ subfolder, with chapters and an embedded cover.
 With no options, a run:
 
 - joins each subfolder's audio in name order into one book, **without re-encoding** (FLAC and WAV are re-encoded to FLAC, which loses nothing); AAC and m4a books come out as `.m4b`
-- passes over a subfolder holding more than one audio format
+- **refuses a subfolder whose files differ** in format, channel layout or sample rate ([below](#files-that-differ)), joins the rest, and ends with an error status
 - takes chapters from a cue sheet, else makes one per file, and embeds a cover ([below](#chapters-and-cover))
 - **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped; two subfolders of one run that clean to the same name fail the second
 - leaves the input alone (`-p`)
 
 The naming of the files and subfolders should reflect the order they are to be
 joined in.
+
+## Files that differ
+
+A track holds one format, one channel layout and one sample rate. Where they
+change in the middle, a player reopens its sound output with a gap, or plays the
+rest wrongly: a stereo file after a mono one as mono, for instance. So a
+subfolder is refused when its files differ in
+
+- the format, by what is inside the files: an `.m4a` can hold AAC, xHE-AAC or ALAC
+- the channel layout
+- the sample rate
+
+It is named with the files that differ, again in the list that closes the run,
+and the run ends with an error status. The other subfolders are joined as usual.
+
+[`convert-and-concat`](convert-and-concat.md#a-book-whose-files-differ) without
+`-c` converts such a book to one format, layout and rate.
 
 ## What a run prints
 
