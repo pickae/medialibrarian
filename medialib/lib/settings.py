@@ -190,7 +190,8 @@ SETTINGS: tuple[Setting, ...] = (
             "`verapdf` is installed and confirms it), or `none`",
             ("ingest-papers", "ocr-document"), "all of them"),
     Setting("documentScanPrep", "What is done to the scanned pages of a "
-            "document before they are read, any of `split` (a sheet that shows "
+            "document before they are read, any of `clean` (specks are covered "
+            "with the colour of the paper), `split` (a sheet that shows "
             "two facing pages becomes two pages) and `straighten` (crooked "
             "pages are turned straight), or `none`", ("ocr-document",)),
     Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
