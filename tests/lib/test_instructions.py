@@ -31,7 +31,7 @@ ODD = 'Name\n\n100% of "them" {title} %s \'é\' — 東京'
 
 # The commands that take -P, by the module that declares it.
 TAKES = ("generate_chapters", "convert_audio", "convert_video", "ytdlp",
-         "ingest_movies", "ingest_series")
+         "ingest_movies", "ingest_series", "convert_comics")
 
 
 def _spec(module):

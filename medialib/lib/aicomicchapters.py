@@ -32,7 +32,9 @@ Asked only under -A, of a book of more than :data:`MIN_PAGES_VARIABLE` pages
             ids: a start can be wrongly kept or left out, never put on a page
             nobody looked at. It has :data:`RESEARCH_ITEMS` items' time. A
             book whose printed table of contents was found in full needs none
-            of this (:func:`settled_by_contents`).
+            of this (:func:`settled_by_contents`), unless the user gave
+            instructions (-P). The read step takes from those only which pages
+            start something, and this one the form of the titles too.
 
 Then, and where that has no model, no answer or no usable one, the read step's own
 starts are written (:func:`pick_starts`):
@@ -72,6 +74,7 @@ from medialib.lib import (
     comicpdf,
     enums,
     formatting,
+    instructions,
     llmclient,
     llmladder,
     llmpages,
@@ -85,7 +88,7 @@ from medialib.lib.versionsort import version_key
 __all__ = ["SWITCH_VARIABLE", "CONTENTS_VARIABLE", "MIN_PAGES_VARIABLE",
            "PURPOSE", "CONTENTS_PURPOSE", "LOOK_GEOMETRY", "SHORTEST_CHAPTER",
            "LONGEST_INTRO",
-           "SYSTEM", "CONTENTS_SYSTEM", "PageRead", "enabled",
+           "SYSTEM", "AS_PRINTED", "CONTENTS_SYSTEM", "PageRead", "enabled",
            "contents_enabled", "min_pages", "wanted", "group_prompt",
            "page_prompt", "parse_page", "all_answered",
            "read_comic_pages",
@@ -187,6 +190,13 @@ SYSTEM = (
     + "\nFor several pages, a JSON array of one such object per page, in order.\n"
     + ENTRIES_SHAPE
 )
+
+# Told behind the user's instructions where only some of the pages are seen: a
+# title's number can only be given to a list seen as a whole.
+AS_PRINTED = (
+    "Take from the user's instructions only which pages start something. Give "
+    "every title as it is printed on the page, whatever form they ask for: "
+    "the finished list is put into that form later.")
 
 CONTENTS_SYSTEM = """You settle the chapter list of one long comic book file \
 in a personal library.
@@ -619,7 +629,8 @@ def read_comic_pages(
     None when a page got no answer from any of them (:func:`all_answered`)."""
     count = len(paths)
     answers = llmpages.ask(
-        paths, models=models, system=SYSTEM,
+        paths, models=models,
+        system=instructions.after(SYSTEM, llmroster.COMIC_CHAPTERS, AS_PRINTED),
         group=lambda pages: group_prompt(pages[0], len(pages), count, book_name),
         alone=lambda pages: [page_prompt(page, count, book_name)
                              for page in pages],
@@ -669,7 +680,8 @@ def research_comic_chapters(
                            indent="    ") as used:
         for _ in range(_LOOKS):
             answer = llmladder.ask(
-                searchers, CONTENTS_SYSTEM,
+                searchers,
+                instructions.after(CONTENTS_SYSTEM, llmroster.COMIC_CONTENTS),
                 contents_prompt(book_name, page_count, reads, about), used,
                 CONTENTS_PURPOSE,
                 lambda name, error: _log("    No last look at the chapters from "
@@ -736,7 +748,8 @@ def find_comic_chapters(
     if reads is None:
         return []
     chapters = None
-    if settled_by_contents(reads, count):
+    # The user may want other chapters, or other titles, than those printed.
+    if settled_by_contents(reads, count) and not instructions.given():
         _detail("    Chapters as the table of contents in the book has them")
     else:
         with llmclient.time_limit(llmroster.item_seconds() * RESEARCH_ITEMS):

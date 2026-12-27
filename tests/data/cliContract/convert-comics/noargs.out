@@ -55,6 +55,12 @@ Options:
                     leave as it was is not (-c copies it), and a book already
                     there is skipped. Cannot be combined with -k, -Q, -u, -g,
                     -s, -m or -f.
+    -P, --prompt <text>
+                    With -A: your own instructions for the chapters of a long
+                    book: which pages start one and how they are titled, e.g.
+                    "one chapter per issue, titled 'Issue 3: <story title>'".
+                    Not used for dropping ads or blank pages, nor for the
+                    crop. With -O, chapters has to be among the phases.
     -R, --redo <parts>
                     Do these again although they are there already: chapters.
                     Everything else stays as it is.

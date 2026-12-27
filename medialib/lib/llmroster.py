@@ -298,6 +298,7 @@ COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          effort="low")
 COMIC_PDF_JUDGE = Task("comic-pdf-judge", "judge whether a borderline PDF is "
                        "a comic book", requires=("vision",), lean="light", effort="none")
+_COMIC_CHAPTERS = "which pages start a chapter of a comic, and the chapters' titles"
 COMIC_CHAPTERS = Task("comic-chapters", "find the pages where the books or "
                       "chapters of a long comic start, and their titles",
                       requires=("vision",), lean="light",
@@ -305,11 +306,13 @@ COMIC_CHAPTERS = Task("comic-chapters", "find the pages where the books or "
                       batching=llmbatch.Batching(COMIC_CHAPTERS_BATCH_VARIABLE,
                                                  item_tokens=_PICTURE_TOKENS,
                                                  answer_tokens=60,
-                                                 base_tokens=900), effort="none")
+                                                 base_tokens=900), effort="none",
+                      instructed=_COMIC_CHAPTERS)
 COMIC_CONTENTS = Task("comic-contents", "settle a long comic's chapters and their "
                       "titles from the starts its pages were read for, with "
                       "what the web says it collects",
-                      prefers=("web", "reasoning"), effort="medium")
+                      prefers=("web", "reasoning"), effort="medium",
+                      instructed=_COMIC_CHAPTERS)
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
                  requires=("web",), prefers=("reasoning",), effort="medium")
 AUDIO_CONTENT = Task(

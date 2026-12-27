@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable
 
 from medialib.lib import llmroster, runcontext, runlog
 
-__all__ = ["given", "section", "announce"]
+__all__ = ["given", "section", "after", "announce"]
 
 
 def given() -> str:
@@ -37,6 +37,14 @@ def section(task: llmroster.Task) -> str:
             "the JSON form of the answer, choosing only from what is offered, "
             "and leaving out what you are not sure of.\n<<<\n"
             + text + "\n>>>")
+
+
+def after(system: str, task: llmroster.Task, limit: str = "") -> str:
+    """The prompt ``system`` with the user's instructions for ``task`` behind
+    it, and behind those a ``limit`` to them. Without any, ``system`` as it is."""
+    said = section(task)
+    return "\n\n".join(part for part in (system, said, limit if said else "")
+                       if part)
 
 
 def announce(tasks: Iterable[llmroster.Task],
