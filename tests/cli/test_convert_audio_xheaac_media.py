@@ -199,7 +199,7 @@ def test_the_run_exits_zero(converted):
 def test_the_run_says_which_encoder_it_picked(converted):
     """Two back-ends can encode this codec, so a library has to be able to say
     which one made it."""
-    assert "exhale" in converted["done"].stdout
+    assert "exhale" in converted["done"].stderr
 
 
 class TestWhatCameOut:
@@ -249,10 +249,10 @@ class TestSplittingHappensAndLeavesNoSeam:
     would ever have."""
 
     def test_the_files_really_were_cut_up(self, converted):
-        assert "chunk 1/" in converted["done"].stdout
+        assert "chunk 1/" in converted["done"].stderr
 
     def test_and_put_back_together(self, converted):
-        assert "Joining " in converted["done"].stdout
+        assert "Joining " in converted["done"].stderr
 
     @pytest.mark.parametrize("name", ["chaptered", "aaclc", "opus"])
     def test_a_rejoined_file_is_its_source_length_to_the_millisecond(
@@ -305,8 +305,11 @@ class TestABookTooLongForOneWave:
         # Past the 48 kHz stereo ceiling, and not much past it: the fixture
         # has to cost seconds, not minutes.
         made = _hours_of_silence(source / "book.m4b", 22700)
-        done = blackbox.run("convert-audio", "-e", "xheaac", source, out,
-                            cwd=tmp, timeout=3600)
+        # Silence costs about 2 kbps whatever rate is asked for, and a book
+        # under the re-encode threshold is skipped, so the threshold goes below
+        # it.
+        done = blackbox.run("convert-audio", "-e", "xheaac", "-T", "1",
+                            source, out, cwd=tmp, timeout=3600)
         return {"out": out, "done": done, "source": made,
                 "seconds": _seconds(made)}
 
