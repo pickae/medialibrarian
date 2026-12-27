@@ -134,6 +134,24 @@ def test_opus_files_are_widened_and_not_encoded(tmp_path):
     assert packets(book)[:len(first)] == first
 
 
+def test_videos_that_are_alike_come_out_alike(tmp_path):
+    """One soundtrack is small enough to be taken out as it is, the other is
+    encoded, which folds it."""
+    books = [tmp_path / "in" / name for name in ("Audio", "Videos")]
+    for book in books:
+        book.mkdir(parents=True)
+    _track(books[0], "01.mp3", 64)
+    _track(books[1], "01.mkv", 64, 6)
+    _track(books[1], "02.mkv", 256, 6)
+    out = tmp_path / "tracks"
+    done = subprocess.run(
+        [sys.executable, "-m", "medialib.cli.convert_audio", "-c", "-g", "1",
+         "-u", str(tmp_path / "in"), str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert {_shapes(path) for path in (out / "Videos").glob("*.opus")} == {
+        ("opus", 2, 48000)}, done.stdout + done.stderr
+
+
 def test_a_long_file_cut_in_pieces_is_made_like_the_rest(tmp_path,
                                                          monkeypatch):
     monkeypatch.setenv("audioChunkMinSeconds", "1")

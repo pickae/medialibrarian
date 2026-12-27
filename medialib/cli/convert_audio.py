@@ -903,10 +903,12 @@ class Run:
                 source, source_bitrate, threshold, self.codec):
             return False
         fit = self.fit_of(source)
-        return fit is None or (
-            source_channels(source) == fit.channels
-            and (self.codec == "opus" or source_sample_rate(source)
-                 == fit.rate))
+        if fit is None:
+            return True
+        rate = (self.encoded_rate(source) if self.codec == "xheaac"
+                else fit.rate)
+        return source_channels(source) == fit.channels and (
+            self.codec == "opus" or source_sample_rate(source) == rate)
 
     @property
     def mono(self) -> bool:
@@ -2566,11 +2568,14 @@ def _even_out(state: Run, groups: dict, verdicts: dict, jobs: int) -> None:
         known = {track: shape for track in groups[group]
                  if (shape := shapes[track]) is not None}
         differing = bookformat.differences(known)
-        if not differing:
+        # Of videos that are alike, one soundtrack may be taken out as it is
+        # and another encoded, which folds it.
+        if not differing and not any(map(is_video_file, known)):
             continue
         state.fitted.update(bookformat.fits(
             known, enums.AUDIO_DOWNMIXES[state.downmix]))
-        if group in verdicts or bookformat.all_opus(known):
+        if (not differing or group in verdicts
+                or bookformat.all_opus(known)):
             continue
         verdicts[group] = True
         runlog.say('The files of "%s" differ in %s: all of it is converted, '
