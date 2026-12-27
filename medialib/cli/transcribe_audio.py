@@ -211,12 +211,16 @@ class Run:
         self.cued = fmt in CUED_FORMATS or lyrics
 
     @property
+    def whisperx(self) -> bool:
+        """Whether the run's transcripts are WhisperX's."""
+        return self.diarize or whisper.engine() == "whisperx"
+
+    @property
     def cpu_retry(self) -> bool:
         """WhisperX is not probed before the run - its PyTorch is not the
         probe's ctranslate2 - so a run of it that fails on the GPU is tried
         again on the CPU."""
-        return (self.model.get("device") == "cuda"
-                and (self.diarize or whisper.engine() == "whisperx"))
+        return self.model.get("device") == "cuda" and self.whisperx
 
     def report_progress(self, label: str, failed: bool = False) -> None:
         """Increment the shared counter and print one clean progress line.
@@ -486,6 +490,8 @@ class Run:
         try:
             log("Transcribing: " + relative)
             whisper_out = self._whisper_out(for_whisper, work)
+            if self.whisperx:
+                whisper.ready_whisperx(log)
 
             def attempt(plan=None, report=True):
                 with whisper.on_card(plan or self.model, log) as now:
@@ -554,6 +560,8 @@ class Run:
                     for _relative, for_whisper, _work in members]
             # Not reported here: a file this call missed is tried again on
             # its own, and only that call's failure is the file's.
+            if self.whisperx:
+                whisper.ready_whisperx(log)
             with whisper.on_card(self.model, log) as now:
                 done = toolcapture.run(
                     self._whisper([m[1] for m in members], output_dir, now),

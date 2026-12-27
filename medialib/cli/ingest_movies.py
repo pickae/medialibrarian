@@ -202,20 +202,74 @@ MAX_SYNC_QUALITY_OFFSET = "60"
 MAX_WHISPER_SYNC_OFFSET = "5"
 
 # Plex bonus-material categories and the keywords that identify them, in priority
-# order - the first matching row wins.
+# order - the first matching row wins. A keyword is found anywhere in the name, in
+# any case, with or without its accents (:func:`languages.unaccented`), and is
+# spelled as the disc of its language spells it; the English ones come first.
 # https://support.plex.tv/articles/local-files-for-trailers-and-extras/
 BONUS_CATEGORIES = (
-    ("Behind The Scenes", ("behind the scene", "behind-the-scene", "making of",
-                           "making-of", "inside", "revealed", "filming",
-                           "backstage")),
-    ("Deleted Scenes", ("deleted scene", "delete scene", "extended scene",
-                        "alternate")),
-    ("Interviews", ("interview", "conversation", "talk", "chat", "discuss",
-                    "q&a", "press conference", "panel")),
-    ("Shorts", ("short",)),
-    ("Trailers", ("trailer", "teaser", "preview", "spot", "promo")),
-    ("Scenes", ("test", "blooper", "outtake", "gag", "reel")),
-    ("Other", ("review",)),
+    ("Behind The Scenes", (
+        "behind the scene", "behind-the-scene", "making of", "making-of",
+        "inside", "revealed", "filming", "backstage", "behind the camera",
+        "on the set", "on location", "set visit", "set tour", "b-roll",
+        "production diar", "video diar", "effects breakdown", "vfx breakdown",
+        # German, Dutch, Swedish, Danish, Norwegian
+        "hinter den kulissen", "dreharbeiten", "entstehung",
+        "achter de schermen", "bakom kulisserna", "bag kulisserne",
+        "bak kulissene",
+        # French, Spanish, Portuguese, Italian
+        "coulisses", "tournage", "detrás de las cámaras", "detrás de cámaras",
+        "así se hizo", "cómo se hizo", "rodaje", "bastidores",
+        "por trás das câmeras", "dietro le quinte",
+        # Polish, Czech, Hungarian, Finnish, Turkish
+        "za kulisami", "zákulisí", "z natáčení", "így készült",
+        "kulissien takana", "kamera arkası",
+        # Russian, Japanese, Korean, Chinese
+        "за кадром", "как снимали", "о съёмках", "メイキング", "메이킹",
+        "幕后", "幕後")),
+    ("Deleted Scenes", (
+        "deleted scene", "delete scene", "extended scene", "alternate",
+        "deleted footage", "deleted sequence", "unused scene", "unused footage",
+        "additional scene", "lost scene", "omitted scene", "alternative ending",
+        "alternative opening", "alternative scene", "extended ending",
+        # German, Dutch, Swedish, Danish and Norwegian
+        "entfallene szene", "gelöschte szene", "geschnittene szene",
+        "erweiterte szene", "alternatives ende", "verwijderde scène",
+        "borttagna scener", "bortklippta scener", "slettede scener",
+        # French, Spanish and Portuguese, Italian
+        "scène coupée", "scènes coupées", "scène supprimée",
+        "scènes supprimées", "fin alternative", "escena eliminada",
+        "escenas eliminadas", "final alternativo", "cenas deletadas",
+        "cenas cortadas", "cenas excluídas", "cenas eliminadas",
+        "scena eliminata", "scene eliminate", "scene tagliate",
+        "finale alternativo",
+        # Polish, Czech, Hungarian, Finnish, Turkish
+        "usunięte sceny", "sceny usunięte", "vymazané scény",
+        "vystřižené scény", "kimaradt jelenet", "törölt jelenet",
+        "poistetut kohtaukset", "silinmiş sahne", "silinen sahne",
+        # Russian, Japanese, Korean, Chinese
+        "удалённые сцены", "вырезанные сцены", "未公開シーン", "削除シーン",
+        "삭제 장면", "삭제장면", "删减片段", "刪減片段")),
+    ("Interviews", languages.SPOKEN_KEYWORDS + languages.SPOKEN_TITLE_KEYWORDS),
+    ("Shorts", (
+        "short", "kurzfilm", "korte film", "kortfilm", "court métrage",
+        "court-métrage", "courts métrages", "courts-métrages", "cortometraje",
+        "curta-metragem", "curta metragem", "cortometragg", "krótkometraż",
+        "krátký film", "rövidfilm", "lyhytelokuva", "kısa film",
+        "короткометраж", "短編", "단편", "短片")),
+    ("Trailers", (
+        "trailer", "teaser", "preview", "spot", "promo", "sneak peek",
+        "tv commercial", "coming attraction", "vorschau", "bande-annonce",
+        "bande annonce", "zwiastun", "upoutávka", "előzetes", "fragman",
+        "трейлер", "тизер", "予告", "예고", "预告", "預告")),
+    ("Scenes", (
+        "test", "blooper", "outtake", "gag", "reel", "out-take", "goof",
+        "flubs", "audition", "drehpannen", "versprecher", "probeaufnahmen",
+        "bêtisier", "tomas falsas", "erros de gravação", "errori sul set",
+        "papere", "кинопробы", "неудачные дубли", "ng集", "ngシーン")),
+    ("Other", (
+        "review", "trivia", "rezension", "filmkritik", "recensie", "recension",
+        "reseña", "recenzja", "recenze", "рецензия", "レビュー", "리뷰",
+        "影评", "影評")),
 )
 
 # Longer words that contain a short bonus keyword as a false substring.
@@ -226,14 +280,15 @@ _BONUS_EXCLUSIONS: dict[str, tuple[str, ...]] = {
     "chat": ("chateau",),
     "spot": ("spotlight", "hotspot", "despot", "spotting", "spotted",
              "spotless"),
-    "promo": ("promotional",),
+    "promo": ("promotional", "promontor"),
     "test": ("contest", "protest", "detest", "attest", "latest", "greatest",
              "hottest", "fastest", "brightest", "darkest", "sweetest",
              "smartest", "shortest", "fittest", "slightest", "tightest",
+             "lightest", "quietest", "softest", "swiftest", "cutest",
              "neatest", "politest", "testament", "testimon", "testif",
              "intestin"),
-    "gag": ("engag", "luggage", "baggage", "mortgage"),
-    "reel": ("freelanc",),
+    "gag": ("gaga", "engag", "luggage", "baggage", "mortgage"),
+    "reel": ("freelanc", "reelect"),
     "review": ("preview",),
 }
 
@@ -335,9 +390,10 @@ def bonus_category_for(name: str) -> str:
 
     The table's order is the priority: the first matching category wins.
     """
-    folded = enums.shell_lower(name)
+    folded = languages.unaccented(name)
     for subfolder, keywords in BONUS_CATEGORIES:
-        if any(_keyword_matches(keyword, folded) for keyword in keywords):
+        if any(_keyword_matches(languages.unaccented(keyword), folded)
+               for keyword in keywords):
             return subfolder
     return ""
 
@@ -946,8 +1002,8 @@ def role_edit_arguments(track, said: str, measured: str) -> list:
     ``measured`` where they said ``said``. A forced track that is the whole
     dialogue loses the word "forced" from its name as well, or the next run's
     tag refresh would flag it forced again from its name. An audio track is
-    flagged a commentary or an audio description; a score, effects or an
-    interview has no flag of its own (:func:`audio_role_edit_arguments`)."""
+    flagged a commentary or an audio description; a score or effects has no
+    flag of its own (:func:`audio_role_edit_arguments`)."""
     if track.is_audio:
         return audio_role_edit_arguments(measured)
     sets = []
@@ -969,8 +1025,9 @@ def role_edit_arguments(track, said: str, measured: str) -> list:
 def audio_role_edit_arguments(measured: str) -> list:
     """The mkvpropedit ``--set`` arguments for an audio track found to be
     ``measured``: the commentary or visually-impaired flag, and no language
-    for music with no words in it. Matroska has no flag for an interview."""
-    if measured == "commentary":
+    for music with no words in it. Matroska has no flag for an interview, which
+    is transcribed and kept as a commentary is, and so is flagged as one."""
+    if measured in ("commentary", "interview"):
         return ["--set", "flag-commentary=1"]
     if measured == "description":
         return ["--set", "flag-visual-impaired=1"]

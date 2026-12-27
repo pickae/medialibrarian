@@ -207,6 +207,41 @@ COMMENTARY_KEYWORDS = ("comment", "kommentar", "commentaar", "commentaire",
                        "comentariu", "yorum", "комментарий", "σχόλιο",
                        "解説", "해설", "解说")
 
+# The other words for people talking: an interview, a discussion, a lecture. THE
+# list of them, read twice - a bonus file named with one is sorted into Interviews,
+# and an audio track named with one is transcribed and kept as a commentary is.
+SPOKEN_KEYWORDS = (
+    # English, and the languages that borrow its words. "discuss" is also the
+    # front of the Dutch, Italian and Portuguese words.
+    "interview", "discuss", "q&a", "q & a", "q and a", "panel",
+    "press conference", "roundtable", "round table", "round-table",
+    "masterclass", "master class", "lecture", "seminar", "symposium", "podcast",
+    "audio essay", "oral history", "reminiscence",
+    # German, Dutch, Swedish and Danish
+    "gespräch", "diskussion", "gesprek", "samtal",
+    # French, Spanish, Portuguese, Italian, Romanian
+    "entretien", "table ronde", "conférence de presse", "entrevista",
+    "discusión", "mesa redonda", "intervista", "tavola rotonda",
+    "interviu",
+    # Polish, Czech and Slovak, Hungarian, Finnish, Turkish
+    "wywiad", "rozmowa", "rozhovor", "interjú", "haastattelu",
+    "röportaj", "söyleşi",
+    # Russian, Greek, Japanese, Korean, Chinese
+    "интервью", "беседа", "συνέντευξη", "インタビュー", "対談", "座談会",
+    "인터뷰", "대담", "访谈", "訪談", "采访", "採訪", "专访", "專訪")
+# The ones that are films' titles as well, and so say it of a track only with who
+# is talking after them: "Talk by a historian", not "Harbour Talk". A bonus file is
+# sorted by the bare word. "conversa" is the front of the word in English, French,
+# Spanish, Portuguese and Italian.
+SPOKEN_TITLE_KEYWORDS = ("conversa", "talk", "chat")
+_TALKING_WITH = re.compile(
+    r"\bin conversa|\b(?:%s)\w* (?:with|between|by|about|on|avec|entre|con|com)\b"
+    % "|".join(SPOKEN_TITLE_KEYWORDS))
+# A talked track is two channels at most: a name that gives a surround layout is a
+# soundtrack's, whatever film title stands in it.
+_SURROUND_NAME = re.compile(r"\b[5-9]\.[0-2]\b|atmos|surround|dts[-: ]?(?:hd|x)|"
+                            r"truehd", re.I)
+
 # mkvmerge reports an unset language as "und", and a missing property renders as the
 # literal "null"; "mis", "qaa" and "zxx" are uncoded, reserved and "no linguistic
 # content". None of them names a language.
@@ -248,11 +283,27 @@ def is_commentary_word(word: str) -> bool:
                for target in COMMENTARY_WORDS)
 
 
+@functools.lru_cache(maxsize=4096)
+def unaccented(text: str) -> str:
+    """``text`` in lower case and without its accents, for a word to be found in
+    however it was typed, and however a file system spells the accents."""
+    # The Turkish dotless i is a letter of its own, whose capital is plain "I".
+    # Put together again, or a Korean word is found by half a syllable.
+    return unicodedata.normalize(
+        "NFC", _fold_accents(shell_lower(text).replace("ı", "i")))
+
+
 def is_commentary_name(name: str) -> bool:
     """Does this track name mark it as a commentary? A keyword anywhere in it,
-    or a word of it that is a commentary word spelled a letter wrong."""
+    another word for people talking (:data:`SPOKEN_KEYWORDS`), or a word of it
+    that is a commentary word spelled a letter wrong."""
     folded = shell_lower(name)
     if any(keyword in folded for keyword in COMMENTARY_KEYWORDS):
+        return True
+    plain = unaccented(name)
+    if ((any(unaccented(keyword) in plain for keyword in SPOKEN_KEYWORDS)
+         or _TALKING_WITH.search(plain))
+            and not _SURROUND_NAME.search(plain)):
         return True
     return any(is_commentary_word(word)
                for word in re.findall(r"[^\W\d_]+", folded))

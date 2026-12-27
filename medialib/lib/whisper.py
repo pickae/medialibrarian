@@ -25,7 +25,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 
 from medialib import helpers
-from medialib.lib import gpu, modelserver, runlog, settings
+from medialib.lib import gpu, helperenv, modelserver, runlog, settings
 
 __all__ = [
     "WHISPER_COMMAND",
@@ -58,6 +58,7 @@ __all__ = [
     "WHISPERX_PYTHON",
     "WHISPERX_GPU_THREADS",
     "WHISPERX_COMMAND",
+    "ready_whisperx",
     "ENGINE_VARIABLE",
     "ENGINES",
     "TOKEN_VARIABLE",
@@ -209,11 +210,61 @@ def whisper_is_multilingual(model: str) -> bool:
 
 def launcher(device: str, tool: tuple | None = None) -> list:
     """How ``tool``, a whisper program - :data:`WHISPER_COMMAND` unless given -
-    is started: on the GPU only in
+    is started, in the installed tool's own Python where there is one
+    (:mod:`helperenv`): on the GPU only in
     whisper's turn on it (:func:`on_card`), or RuntimeError."""
     if device == "cuda":
         gpu.require(gpu.WHISPER)
-    return list(tool or WHISPER_COMMAND)
+    return helperenv.command(tool or WHISPER_COMMAND)
+
+
+# Set once this process has seen WhisperX's environment whole.
+_WHISPERX_READY = False
+# How long pipx may take to answer before it is said to be installing.
+_INSTALLING_SECONDS = 10
+
+
+def ready_whisperx(log) -> bool:
+    """WhisperX's environment built, and whole, before a run is started in it.
+    An installed WhisperX is; the rest is for a host without one.
+
+    ``pipx run`` builds the environment the first time, and again once it is
+    two weeks old, and takes one whose folder is there for finished: a second
+    run started during the build fails for want of WhisperX, and so does every
+    run after a build that was interrupted. So one process at a time builds
+    it, under a lock every medialib command shares, and one found half built
+    is built anew. False when it could not be: the run itself then says why."""
+    global _WHISPERX_READY
+    if _WHISPERX_READY or helperenv.installed(WHISPERX_COMMAND[-1]):
+        return True
+    lock = os.path.join(settings.cache_home(), "whisperx.lock")
+    try:
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        with (open(lock, "a", encoding="utf-8") as handle,
+              runlog.take_lock(handle)):
+            _WHISPERX_READY = (_whisperx_installed([], log)
+                               or _whisperx_installed(["--no-cache"], log))
+    except OSError:
+        return False
+    return _WHISPERX_READY
+
+
+def _whisperx_installed(options: list, log) -> bool:
+    """Whether WhisperX's environment is whole, built by pipx if it is not
+    there, or, with ``--no-cache`` in ``options``, whatever is there."""
+    argv = [*WHISPERX_COMMAND[:2], *options, *WHISPERX_COMMAND[2:],
+            "--installed"]
+    try:
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as asked:
+            try:
+                return asked.wait(timeout=_INSTALLING_SECONDS) == 0
+            except subprocess.TimeoutExpired:
+                log("pipx is installing WhisperX, a few GB, into its cache ...")
+                return asked.wait() == 0
+    except OSError:
+        return False
 
 
 def whisper_works(device: str, compute_type: str, model: str,

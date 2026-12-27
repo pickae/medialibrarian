@@ -223,6 +223,38 @@ class TestRecognisingACommentary:
     def test_a_name_that_marks_nothing(self, name):
         assert not lang.is_commentary_name(name)
 
+    @pytest.mark.parametrize("name", [
+        "Interview from 1969 with the writer", "Cast Interviews", "Q&A", "Q & A",
+        "Audience Q and A", "Panel discussion", "Roundtable", "Round-table",
+        "The director in conversation", "A conversation with the producer",
+        "Talk by a film historian", "Fireside chat with the cast",
+        "Press Conference", "Masterclass", "Lecture", "Audio essay",
+        "The editor discusses the cut", "Conversación con el director",
+        "Gespräch mit dem Regisseur", "Podiumsdiskussion", "Entretien",
+        "Entrevista con el director", "Intervista al regista", "Wywiad",
+        "Rozhovor", "Interjú", "Haastattelu", "Интервью", "インタビュー",
+        "인터뷰", "专访",
+    ])
+    def test_other_words_for_people_talking(self, name):
+        assert lang.is_commentary_name(name)
+
+    @pytest.mark.parametrize("keyword", lang.SPOKEN_KEYWORDS)
+    def test_every_word_a_bonus_file_is_sorted_by_says_it(self, keyword):
+        assert lang.is_commentary_name("1969 " + keyword.upper())
+
+    @pytest.mark.parametrize("keyword", lang.SPOKEN_TITLE_KEYWORDS)
+    def test_a_title_word_says_it_with_who_is_talking(self, keyword):
+        assert not lang.is_commentary_name(keyword)
+        assert lang.is_commentary_name(keyword + " with the writer")
+
+    @pytest.mark.parametrize("name", [
+        "Stalking", "Harbour Talk", "A Harbour Conversation", "Chateau", "Chat Room",
+        "Q", "Introduction", "Filtered", "Stereo",
+        "Interview 5.1", "Harbour Interview (Dolby Atmos)", "Interview DTS-HD MA",
+    ])
+    def test_a_film_title_or_a_surround_mix_is_not_talk(self, name):
+        assert not lang.is_commentary_name(name)
+
     def test_the_shortest_keyword_is_what_makes_the_longer_ones_redundant(self):
         """"comment" is inside "commentary" and "commentaire", so those two are
         found by the English keyword alone - the list is longer than it strictly

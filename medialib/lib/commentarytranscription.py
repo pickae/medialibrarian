@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import math
 import os
 import re
 import shutil
@@ -84,6 +85,11 @@ COMMENTARY_DETECT_MIN_PROBABILITY = 0.5
 
 # The pause between landing a finished transcript and aligning it.
 SYNC_SETTLE_SECONDS = 1
+# How far off the best fit of a transcript the sync scored too low may be for it
+# to be kept as whisper timed it. A noisy recording - a hall, an audience, music
+# underneath - is speech from end to end to the voice detection, so even a
+# transcript in perfect step scores below zero against it.
+IN_STEP_SECONDS = 1.0
 
 # The setting that tells a commentary's speakers apart, on unless set off.
 DIARIZE_VARIABLE = "commentaryDiarize"
@@ -527,6 +533,9 @@ def _transcribe_anywhere(mka: str, out_dir: str, whisper_srt: str,
         return _whisper_attempt(mka, out_dir, whisper_srt, plan, model, task,
                                 lang, diarize)
 
+    if speakers or whisper_lib.engine() == "whisperx":
+        # Before the GPU's turn: an install is no use of it.
+        whisper_lib.ready_whisperx(log)
     ended = ""
     for again in (False, True):
         with whisper_lib.on_card(whisper, log) as plan:
@@ -695,16 +704,24 @@ def transcribe_commentary(record: str, whisper: Mapping,
                                   % (srt, failure))
                 time.sleep(SYNC_SETTLE_SECONDS)
                 # A transcript that could not be synced is thrown out rather
-                # than kept out of step: both ways of failing are the discard.
+                # than kept out of step: both ways of failing are the discard,
+                # unless the refused fit says it is in step already.
                 # Not by confidence, though, which needs a search wide enough
                 # to have somewhere else to look: in a window of a few seconds
                 # every offset is near the right one, and a transcript made
                 # from this very audio scores no differently from another
                 # commentary's.
+                fit: dict = {}
                 status = sync_subtitle(mka, srt, max_sync_offset,
                                        max_sync_offset,
                                        "yes" if quality == "confidence"
-                                       else quality)
+                                       else quality, fit)
+                if status == 2 and abs(fit.get("offset", math.inf)
+                                       ) <= IN_STEP_SECONDS:
+                    log("  sync scored too low to trust, but its best fit is "
+                        "only {:+.1f} s off: kept as whisper timed it: {}"
+                        .format(fit["offset"], os.path.basename(srt)))
+                    status = 0
                 if status == 1:
                     log("WARNING: transcript sync failed, discarding: {}"
                         .format(os.path.basename(srt)))

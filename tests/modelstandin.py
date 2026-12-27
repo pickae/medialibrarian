@@ -131,6 +131,7 @@ case "$*" in
 esac
 """ % {"card": card})
     sandbox.with_tool("pipx", r"""
+[[ "$*" == *" --installed" ]] && exit 0
 inputs=(); helper=""
 for a in "$@"; do
     if [[ -z "$helper" ]]; then [[ "$a" == *.py ]] && helper="$a"; continue; fi

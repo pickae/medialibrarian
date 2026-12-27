@@ -280,7 +280,10 @@ def _tag_arguments(tracks: list, role_edits=None, original: str = "") -> list:
 
         folded = enums.shell_lower(track.name)
         edit = (role_edits or {}).get(track.id)
-        if languages.is_commentary_name(track.name):
+        # A video track is often named after the film, and a film's title may
+        # hold any of the words.
+        if (not track.is_video
+                and languages.is_commentary_name(track.name)):
             sets += ["--set", "flag-commentary=1"]
         if languages.is_forced_name(track.name) and not (
                 edit and edit[0] == "forced"):

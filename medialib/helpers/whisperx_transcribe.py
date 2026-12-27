@@ -6,6 +6,7 @@
 the diarization token taken from the settings rather than the command line.
 
     whisperx_transcribe.py <whisperx's own arguments>
+    whisperx_transcribe.py --installed      exit 0 if this environment is whole
 
 WhisperX transcribes with the same faster-whisper models whisper-ctranslate2
 does, then aligns every word against the audio with a phoneme model and - with
@@ -29,8 +30,18 @@ asks for it by name, for the same reason whisper_transcribe.py loads it.
 
 import ctypes
 import glob
+import importlib.metadata
 import os
 import sys
+
+if sys.argv[1:] == ["--installed"]:
+    # pip installs a package after everything it depends on, so WhisperX being
+    # there says the rest is.
+    try:
+        importlib.metadata.version("whisperx")
+    except importlib.metadata.PackageNotFoundError:
+        sys.exit(1)
+    sys.exit(0)
 
 
 def _load_cublas():

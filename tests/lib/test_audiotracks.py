@@ -38,7 +38,7 @@ def test_a_flag_says_it(flag, role):
     ("Isolated Score", "score"),
     ("Score only", "score"),
     ("Musique", "score"),
-    ("Cast Interview", "interview"),
+    ("Cast Interview", "commentary"),
 ])
 def test_a_name_says_it(name, role):
     assert at.audio_role(name) == role

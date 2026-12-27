@@ -334,6 +334,11 @@ SETTINGS: tuple[Setting, ...] = (
             "`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`, "
             "`/opt/ffmpeg-essential/bin`, `/opt/ffmpeg-tritium/bin`, `/usr/bin`",
             tuning=True),
+    Setting("helperLadder", "The directories searched for an installed "
+            "whisper-ctranslate2, whisperx and subliminal, separated as `PATH` is; "
+            "where none holds one that will do, `pipx run` builds it", _WHISPER,
+            "`PATH`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`",
+            tuning=True),
     Setting("beetsConfig", "The beets config ingest-music's tagging phase runs "
             "with", ("ingest-music",),
             "the shipped `medialib/config/beets.yaml`"),

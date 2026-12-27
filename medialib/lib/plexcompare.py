@@ -66,7 +66,7 @@ _TRUSTED_WAVEFORM = 0.3
 # Bonus audio that is neither a commentary nor a soundtrack to watch the film
 # in: each audiotracks role of it, as a report names it.
 _OTHER_AUDIO = {"description": "audio description", "effects": "music & effects",
-                "score": "isolated score", "interview": "interview"}
+                "score": "isolated score"}
 
 # The HDR kinds, worst to best.
 _HDR_RANK = {"SDR": 0, "HLG": 1, "HDR10": 1, "HDR10+": 2, "Dolby Vision": 3}

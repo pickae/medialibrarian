@@ -252,13 +252,14 @@ COMMENTARY_MIN_NEW_WORDS = 0.5
 # What an audio track is FOR, the way SUBTITLE_ROLES above says it of a
 # subtitle. A film can carry five tracks of one language that are five things:
 #
-#   commentary   people talking over the film, not the film itself
+#   commentary   people talking over the film, not the film itself - an interview
+#                or a discussion its name calls one too
 #   description  the film's own mix with a narrator describing the picture, for
 #                the blind and visually impaired
 #   effects      the music and effects with the dialogue taken out (M&E)
 #   score        the music alone: an isolated score
-#   interview    an interview or other spoken extra that happens to play
-#                alongside the picture
+#   interview    an interview or other spoken extra the name does not give away,
+#                as the model reads it: flagged and treated as a commentary
 #   main         the film's soundtrack, in some language - what it is watched in
 #
 # In the order they are asked: the first that fits a track is its role, so a

@@ -22,10 +22,9 @@ _DESCRIPTION_NAME = re.compile(r"(?i:descri|deskri)|\bAD\b")
 _EFFECTS_NAME = re.compile(r"effects|\bm ?& ?e\b", re.IGNORECASE)
 # "Isolated Score", "Score only", "Music only", "Musik", "Musique".
 _SCORE_NAME = re.compile(r"isolat|\bscore\b|\bmusi[ck]\b|\bmusique\b", re.IGNORECASE)
-_INTERVIEW_NAME = re.compile(r"interview", re.IGNORECASE)
 
 _NAMED = (("description", _DESCRIPTION_NAME), ("effects", _EFFECTS_NAME),
-          ("score", _SCORE_NAME), ("interview", _INTERVIEW_NAME))
+          ("score", _SCORE_NAME))
 
 
 def audio_role(name: str, *, commentary: bool = False,
