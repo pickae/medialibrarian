@@ -45,11 +45,13 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from medialib.lib import (
+    chapters,
     editionchapters,
     filmrecord,
     mediaprobe,
     pendingedits,
     plexnames,
+    redo,
     runlog,
     subtitlefiles,
     titlematch,
@@ -350,20 +352,21 @@ def same_marks(chapter_set: ChapterSet, existing: Existing) -> bool:
 def choose(sets, existing: Existing, *, title: str = "",
            log: Callable[[str], None] = runlog.log,
            use_llm: bool = True,
-           meter_file: str = "") -> ChapterSet | None:
+           meter_file: str = "", again: bool = False) -> ChapterSet | None:
     """The set this film should be given, or ``None``.
 
     Only sets :func:`plausible` passes, and of those a named one over a
     numbered one - a numbered one only for a film that has no chapters at all,
     and for a film with numbered ones only a named set with
-    :func:`same_marks`.
+    :func:`same_marks`. A film with named ones keeps them, but under
+    ``again`` (-R) another named set may take their place.
     Deterministically, English names win, then the set more people confirmed,
     then the closer length. When ``use_llm`` is true and named sets fit,
     :func:`medialib.lib.aichapterdb.choose` may pick a set matching the
     library's language or translate one into it, falling back to that
     deterministic winner otherwise.
     """
-    if existing.kind == "named":
+    if existing.kind == "named" and not again:
         return None
     fitting = [candidate for candidate in
                (_trimmed(each, existing.seconds) for each in sets)
@@ -371,6 +374,8 @@ def choose(sets, existing: Existing, *, title: str = "",
     if existing.kind == "numbered":
         fitting = [candidate for candidate in fitting
                    if candidate.named and same_marks(candidate, existing)]
+    elif existing.kind == "named":
+        fitting = [candidate for candidate in fitting if candidate.named]
     if not fitting:
         return None
     best = min(fitting, key=lambda candidate: (
@@ -504,12 +509,13 @@ def find_set(title: str, existing: Existing,
              log: Callable[[str], None] = runlog.log,
              use_llm: bool = True,
              meter_file: str = "",
-             row_fits: Callable | None = None) -> tuple:
+             row_fits: Callable | None = None,
+             again: bool = False) -> tuple:
     """(the set for this film or ``None``, whether the archive answered).
 
     ``row_fits`` says whether a search row is filed under this file, where
     that is not :func:`same_title` - an episode, whose sets are filed under
-    its show and its episode (ingest-series)."""
+    its show and its episode (ingest-series). ``again`` is :func:`choose`'s."""
     fetch = fetch or ask_archive
     fits = row_fits or (lambda row: same_title(title, row.title))
     queries = [title] + ([_ascii(title)] if _ascii(title) != title else [])
@@ -530,15 +536,17 @@ def find_set(title: str, existing: Existing,
         if parsed is not None:
             sets.append(parsed)
     return choose(sets, existing, title=title, log=log, use_llm=use_llm,
-                  meter_file=meter_file), True
+                  meter_file=meter_file, again=again), True
 
 
-def examine(movie: str, title_of: Callable[[str], str] = film_title) -> tuple:
+def examine(movie: str, title_of: Callable[[str], str] = film_title,
+            again: redo.Redo = redo.NOTHING) -> tuple:
     """(verdict, title, existing) for one film, without asking the archive
     anything: "untagged", "failed", "cuts" or "kept" when it is not to be
     looked up, and "" when it is - by ``title``, for a film with ``existing``.
     ``title_of`` reads the title, :func:`film_title` unless another command
-    knows its files by another (an episode by its show's)."""
+    knows its files by another (an episode by its show's). Under ``again``
+    (-R) named chapters are looked up like any other."""
     title = title_of(movie)
     if not title:
         return "untagged", "", None
@@ -547,7 +555,7 @@ def examine(movie: str, title_of: Callable[[str], str] = film_title) -> tuple:
         return "failed", title, None
     if existing.editions > 1:
         return "cuts", title, existing
-    if existing.kind == "named":
+    if existing.kind == "named" and not again.again(redo.CHAPTERS, movie):
         return "kept", title, existing
     return "", title, existing
 
@@ -556,7 +564,8 @@ def findings(directory: str, log: Callable[[str], None],
              fetch: Callable | None = None, *,
              meter_file: str = "", movies: list | None = None,
              title_of: Callable[[str], str] = film_title,
-             row_fits_for: Callable | None = None):
+             row_fits_for: Callable | None = None,
+             again: redo.Redo = redo.NOTHING):
     """Every film under ``directory`` as ``(movie, verdict, existing, set)``:
     the verdicts :func:`examine` comes to, "unmatched" for a film the archive
     has no fitting set for, and "found" with the set it has.
@@ -577,7 +586,7 @@ def findings(directory: str, log: Callable[[str], None],
         movies = subtitlefiles.subtitle_movies(directory)
     for index, movie in enumerate(movies, start=1):
         log(runlog.film_header(index, len(movies), directory, movie))
-        verdict, title, existing = examine(movie, title_of)
+        verdict, title, existing = examine(movie, title_of, again)
         if verdict:
             log("  " + _NOT_LOOKED_UP[verdict])
             yield movie, verdict, existing, None
@@ -585,7 +594,7 @@ def findings(directory: str, log: Callable[[str], None],
         chosen, answered = find_set(
             title, existing, fetch, log=log, meter_file=meter_file,
             row_fits=(row_fits_for(movie, existing) if row_fits_for
-                      else None))
+                      else None), again=again.wants(redo.CHAPTERS))
         if not answered:
             log("WARNING: the chapter archive at %s did not answer - no more "
                 "films are looked up this run"
@@ -611,13 +620,21 @@ _NOT_LOOKED_UP = {"untagged": "untagged - not looked up",
 
 
 def apply_set(movie: str, existing: Existing, chosen: ChapterSet,
-              log: Callable[[str], None]) -> str:
+              log: Callable[[str], None], name: str = "",
+              again: redo.Redo = redo.NOTHING) -> str:
     """Write the set a film was found, and say what came of it: "added",
-    "replaced" or "failed"."""
-    verdict = "replaced" if existing.kind == "numbered" else "added"
+    "replaced", "redone" for named ones under ``again`` (-R), or "failed".
+    ``name`` is what ``again`` keeps the old ones under."""
+    verdict = {"numbered": "replaced", "named": "redone"}.get(
+        existing.kind, "added")
+    if again.wants(redo.CHAPTERS) and existing.kind and not again.keep(
+            name or os.path.basename(movie), chapters.rows_of(movie)):
+        return "failed"
     if write_chapters(movie, chosen):
+        again.done(redo.CHAPTERS, movie)
         # the set itself was said under the film's header
-        log("Chapters %s from set %s: %s" % (verdict, chosen.set_id, movie))
+        log("Chapters %s from set %s: %s" % (
+            "replaced" if verdict == "redone" else verdict, chosen.set_id, movie))
         return verdict
     log("WARNING: mkvpropedit could not write the chapters, left as it was: "
         + movie)
@@ -626,7 +643,7 @@ def apply_set(movie: str, existing: Existing, chosen: ChapterSet,
 
 def empty_outcome() -> dict:
     """The films by what came of them, before any has come to anything."""
-    return {"added": [], "replaced": [], "unmatched": [], "kept": [],
+    return {"added": [], "replaced": [], "redone": [], "unmatched": [], "kept": [],
             "cuts": [], "untagged": [], "failed": []}
 
 
@@ -634,15 +651,17 @@ def add_chapters(directory: str, log: Callable[[str], None],
                  fetch: Callable | None = None, *,
                  meter_file: str = "", movies: list | None = None,
                  title_of: Callable[[str], str] = film_title,
-                 row_fits_for: Callable | None = None) -> dict:
+                 row_fits_for: Callable | None = None,
+                 again: redo.Redo = redo.NOTHING) -> dict:
     """Give every tagged film under ``directory`` the chapters :func:`choose`
     picks for it, one film at a time, and return the films by what came of
     them. ``fetch`` and the rest are :func:`findings`'."""
     outcome = empty_outcome()
     for movie, verdict, existing, chosen in findings(
             directory, log, fetch, meter_file=meter_file, movies=movies,
-            title_of=title_of, row_fits_for=row_fits_for):
+            title_of=title_of, row_fits_for=row_fits_for, again=again):
         if verdict == "found":
-            verdict = apply_set(movie, existing, chosen, log)
+            verdict = apply_set(movie, existing, chosen, log,
+                                os.path.relpath(movie, directory), again)
         outcome[verdict].append(movie)
     return outcome

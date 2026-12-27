@@ -34,13 +34,15 @@ from medialib.lib import (
     editionchapters,
     languages,
     mediaprobe,
+    redo,
+    runlog,
     safety,
     subtitletracks,
     toolcapture,
 )
 
 __all__ = ["Candidate", "Deferred", "LATER", "Outcome", "candidates", "chapter",
-           "model", "TRANSCRIPT_TITLE"]
+           "model", "rechapter", "TRANSCRIPT_TITLE"]
 
 # Where the work is done, under the file's own scratch folder, which the run
 # removes with the rest once the file is finished.
@@ -203,19 +205,48 @@ def _transcribe(source: str, candidate: Candidate, work: str, label: str,
     return aichapters.find_transcript(os.path.join(transcripts, stem))
 
 
+def rechapter(movie: str, name: str, directory: str, llm, script_dir: str,
+              log: Callable[[str], None], again: redo.Redo) -> bool:
+    """A finished video's chapters made again and written into it, the picture
+    and sound untouched; the ones it had are kept in the logs. False where it
+    keeps what it has."""
+    made = chapter(movie, directory, llm, name, script_dir, log, again=True)
+    if made is None or not isinstance(made, Outcome) or not made.marks:
+        return False
+    if not again.keep(name, chapters.rows_of(movie)):
+        return False
+    stamp = os.stat(movie)
+    status = chapters.write_chapters(movie, aichapters.chapter_rows(made.marks),
+                                     directory)
+    os.utime(movie, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    if status != 0:
+        runlog.error("%s: its new chapters could not be written into it"
+                     % name, files=[movie])
+        return False
+    again.done(redo.CHAPTERS, movie)
+    return True
+
+
 def chapter(source: str, directory: str, llm, label: str, script_dir: str,
             log: Callable[[str], None], *, allow_audio: bool = True,
-            disk=contextlib.nullcontext) -> Outcome | None | Deferred:
+            disk=contextlib.nullcontext,
+            again: bool = False) -> Outcome | None | Deferred:
     """Chapters for ``source``, worked out in ``directory``'s scratch, or None
     when it has chapters already, is too short for them, or nothing it holds
-    could be read or heard.
+    could be read or heard. ``again`` (-R) makes them for one that has
+    chapters too, but for a file with several cuts: each has its own.
 
     ``disk`` is called for a context that holds the source's disk's turn around
     each read of the source, and not around the model's questions. Without
     ``allow_audio`` a source that has no dialogue subtitle to read is not
     transcribed but answered :data:`LATER`, for a caller that has whisper's
     turn to wait for."""
-    if chapters.chapter_count(source) > 0 or editionchapters.several(source):
+    if editionchapters.several(source):
+        if again:
+            log("Holds several cuts, each with chapters of its own, so it keeps "
+                "them: " + label)
+        return None
+    if chapters.chapter_count(source) > 0 and not again:
         return None
     duration = chapters.duration_ms(source)
     if aichapters.too_short(duration):

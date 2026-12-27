@@ -13,7 +13,7 @@ import dataclasses
 import typing
 from collections.abc import Callable, Mapping
 
-from medialib.lib import safety
+from medialib.lib import redo, safety
 
 if typing.TYPE_CHECKING:
     from medialib.cli import (
@@ -43,6 +43,8 @@ class State:
     omit_phases: frozenset = frozenset()
     convert_remuxes: bool = False
     ai: bool = False
+    # -R: the chapters made again for what has them.
+    again: redo.Redo = redo.NOTHING
 
     # --- what the machine offers ----------------------------------------------
     # The plan whisper runs on (whisper.LazyPlan), settled when the first

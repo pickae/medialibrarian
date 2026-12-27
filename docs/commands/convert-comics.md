@@ -328,7 +328,7 @@ so a reader that reads neither still shows them in order, whether it sorts by
 full path or by file name alone. Reader support for both is patchy: some read
 only one of them, and some ignore folders inside an archive entirely.
 
-**A book that arrives with chapters keeps them**, with or without `-A` and
+**A book that arrives with chapters keeps them** (but see [`-R`](#new-chapters-for-a-book-that-has-them--r)), with or without `-A` and
 however long it is, and no model is asked about it. Its own chapters are
 read before its pages are flattened: the bookmarks in its `ComicInfo.xml`
 where it has two or more, else its folders, where every page sits in one of
@@ -336,8 +336,26 @@ two or more folders (inside the one folder the whole book may be packed in)
 and each folder's pages run together. A page loose beside the folders, or
 pages interleaved across them, mean the folders are not chapters: many
 archives carry a folder a scanner left behind. So a `.cbz` this command wrote, converted again, comes
-out with the same chapters. The rest of its `ComicInfo.xml` is not carried
-into the output; only what the research is told of it is used.
+out with the same chapters. The other fields of its `ComicInfo.xml` (series,
+writer, summary and so on) are carried into the one the chapters are written
+to; a book that gets no such file loses them.
+
+### New chapters for a book that has them (`-R`)
+
+`-R chapters`, with `-A`, looks for the chapters of a book that brought its own
+as well, its folders and its bookmarks alike. The pages stay in their order.
+Books converted earlier are given new chapters without being encoded again by
+
+```
+convert-comics -A -O chapters -R chapters Comics/ Fixed/
+```
+
+which writes them into `Fixed/` and leaves `Comics/` as it is. A book in which no
+chapters are found keeps its own. The chapters replaced are kept as text, page
+and title, under `logs/convert-comics/replaced/`; the rest is as
+[`generate-chapters -R`](generate-chapters.md#making-them-again--r) has it. A
+`.cbz` that is in the output already is skipped as ever. With `-O`, `chapters`
+has to be among the phases.
 
 ## Plain archives
 
@@ -406,7 +424,7 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
   `logs/convert-comics/convert-comics-only-skipped.txt` with its path, size,
   modification time, and the phases it passed, so a rerun with the same (or a
   narrower) phase set skips it without re-checking; widening the phases,
-  modifying the input, or passing `-c` processes it again.
+  modifying the input, or passing `-c` or `-R` processes it again.
 
 | Phase | What it does | Needs `-A` |
 | --- | --- | --- |
@@ -414,7 +432,7 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
 | `repack` | strips `__MACOSX`/`._` and non-image junk, flattens stray non-chapter folders, drops alternate-format duplicate pages, numbers pages, writes existing chapters in `comicChapterStyle` and stores members at zip level 0; skips archives that are already clean | no |
 | `empty` | drops blank/empty pages (`< 10 KiB`, or `< 40 KiB` judged by `comic-page-check` under `-A`), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | optional |
 | `ads` | drops advertisement and promotional pages judged by `comic-ads` (with page-range and chapter-overlap context), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | yes |
-| `chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and books that already carry chapters | yes |
+| `chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and, without `-R chapters`, books that already carry chapters | yes |
 
 Every archive write builds the `.cbz` in RAM scratch, preserves or records
 the zip comment (provenance), and replaces the file atomically. `-O` cannot be

@@ -29,8 +29,9 @@ Options:
                     for no limit. The text is read at full resolution first.
                     With -l it is the figures that are limited. Default: the
                     documentMaxResolution setting, 300dpi as shipped.
-    -f, --force     Make the documents again that are in <outputDir> already,
-                    over what is there.
+    -R, --redo <parts>
+                    Do these again although they are there already: output.
+                    Everything else stays as it is.
     -A, --ai        Let language models help (docs/models.md). Without -A no
                     step asks one; the commands this one starts are handed it.
     -v, --verbose   Also say why each item was handled the way it was, and on a

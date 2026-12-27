@@ -37,6 +37,7 @@ from medialib.lib import (
     enums,
     llmclient,
     ramscratch,
+    redo,
     runlog,
     safety,
     tooldeps,
@@ -61,9 +62,12 @@ hosted) or Claude.
 
 Options:"""
 
+# What -R does again.
+REDO_PARTS = (redo.CHAPTERS,)
+
 OPT_SPEC = """
 h |  | Print this help page.
-f |  | Make the chapter files again, over the ones already there.
+{redo}
 m | <minutes> | The shortest chapter, in minutes; a fraction is allowed,
                     0.5 being thirty seconds.
                     Default {minimum}
@@ -79,7 +83,7 @@ P | <text> | Your own instructions for the chapters: where they start and
                     how they are titled, e.g. "a chapter per speaker, titled
                     with their name and topic". The model then reasons at
                     medium effort and may search the web where it can.
-""".format(minimum=aichapters.DEFAULT_MIN_MINUTES,
+""".format(redo=redo.option(REDO_PARTS), minimum=aichapters.DEFAULT_MIN_MINUTES,
            typical=aichapters.DEFAULT_TYPICAL_MINUTES)
 
 OPT_CHECKS = """
@@ -87,9 +91,9 @@ m | posNum | shortest chapter
 l | posInt | chapter length
 """
 
-OPT_VARS = "f:force m:minMinutes l:typicalMinutes w:embed P:instructions"
+OPT_VARS = "R:redo m:minMinutes l:typicalMinutes w:embed P:instructions"
 OPT_COLUMN = 20
-OPT_LONG = "h:help f:force m:min-length l:length w:write-into P:prompt"
+OPT_LONG = "h:help R:redo m:min-length l:length w:write-into P:prompt"
 
 # What a chapter file is called beside the transcript.
 CHAPTER_SUFFIX = chapters.SIDECAR_SUFFIX
@@ -138,20 +142,22 @@ def main(argv: list, program: str = "generate-chapters",
         clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
 
-    force = "f" in result.given
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
     min_minutes = float(result.values["minMinutes"] or aichapters.DEFAULT_MIN_MINUTES)
     typical = int(result.values["typicalMinutes"] or aichapters.DEFAULT_TYPICAL_MINUTES)
     embed = "w" in result.given
 
     try:
         return _run(program, script_dir or commands.script_dir(), input_dir,
-                    output_dir, force, min_minutes, typical, embed)
+                    output_dir, parts, min_minutes, typical, embed)
     finally:
         ramscratch.run_exit_cleanup()
 
 
 def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
-         force: bool, min_minutes: float, typical: int,
+         parts, min_minutes: float, typical: int,
          embed: bool = False) -> int:
     inputs = _inputs(input_dir)
     if not inputs:
@@ -175,8 +181,10 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
         return os.path.isfile(chapter_file(relative)) \
             and os.path.getsize(chapter_file(relative)) > 0
 
-    todo = [relative for relative in inputs
-            if force or not has_chapter_file(relative)]
+    again = redo.Redo(program, script_dir, parts, (input_dir, output_dir))
+    there = [relative for relative in inputs if has_chapter_file(relative)]
+    todo = [relative for relative in inputs if relative not in there
+            or again.again(redo.CHAPTERS, os.path.join(input_dir, relative))]
     # Only -w over chapter files already made needs no model at all.
     llm = None
     if todo:
@@ -190,8 +198,11 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
     for relative in inputs:
         if relative not in todo:
             runlog.say("already present: %s\n" % relative)
+    again.announce(redo.CHAPTERS, [os.path.join(input_dir, relative)
+                                   for relative in there])
     failed = _chapter(program, script_dir, input_dir, output_dir, todo, llm,
-                      min_minutes, typical, chapter_file) if todo else 0
+                      min_minutes, typical, chapter_file, again) if todo else 0
+    again.finish()
     if embed:
         failed |= _write_into(input_dir, [relative for relative in inputs
                                           if has_chapter_file(relative)],
@@ -264,6 +275,14 @@ def _write_into(input_dir: str, relatives: list[str], chapter_file) -> int:
     return failed
 
 
+def _lines(path: str) -> list[str]:
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as handle:
+            return handle.read().splitlines()
+    except OSError:
+        return []
+
+
 def _same_text(path: str, text: str) -> bool:
     try:
         with open(path, encoding="utf-8") as handle:
@@ -286,7 +305,7 @@ def _put_beside(made: str, sidecar: str) -> bool:
 
 def _chapter(program: str, script_dir: str, input_dir: str, output_dir: str,
              todo: list[str], llm, min_minutes: float,
-             typical: int, chapter_file) -> int:
+             typical: int, chapter_file, again: redo.Redo) -> int:
     """The two phases over ``todo``: transcripts first where there are none,
     then a chapter file for each. 1 when any of them failed."""
 
@@ -359,8 +378,10 @@ def _chapter(program: str, script_dir: str, input_dir: str, output_dir: str,
             return False
         target = chapter_file(relative)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(aichapters.chapter_rows(marks)) + "\n")
+        if not again.keep(relative, _lines(target)):
+            return False
+        safety.write_text(target, "\n".join(aichapters.chapter_rows(marks)) + "\n")
+        again.done(redo.CHAPTERS, os.path.join(input_dir, relative))
         for start, title in marks:
             log("    %s  %s" % (aichapters.time_label(start), title))
         return True

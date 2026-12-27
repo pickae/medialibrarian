@@ -33,6 +33,7 @@ from medialib.lib import (
     imdbdata,
     modelmeter,
     phaselog,
+    redo,
     runlog,
     safety,
     tmdblookup,
@@ -369,9 +370,10 @@ def _roles_only(program: str, roots: list) -> int:
     return ingest_only.roles_only(program, roots, log=log)
 
 
-def _chapters_only(program: str, roots: list) -> int:
+def _chapters_only(program: str, roots: list,
+                   again: redo.Redo = redo.NOTHING) -> int:
     """The chapter phase on its own for films."""
-    return ingest_only.chapters_only(program, roots, log=log)
+    return ingest_only.chapters_only(program, roots, log=log, again=again)
 
 
 def _queued_chapters(root: str, meter_file: str = "") -> dict:

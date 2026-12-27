@@ -30,6 +30,7 @@ from medialib.lib import (
     languages,
     phaselog,
     plexnames,
+    redo,
     releaseyear,
     safety,
     seriesfolders,
@@ -51,6 +52,9 @@ USAGE_HEAD = """Usage:
 
     Options
     -------"""
+
+# What -R does again: the chapters of the films or episodes and the extras.
+REDO_PARTS = (redo.CHAPTERS,)
 
 OPT_SPEC = """
 r |  | also convert the remuxes, last of all, with convert-video -k,
@@ -77,6 +81,7 @@ A |  | let language models help (docs/models.md): in a full ingest
                   track, commentary, subtitle and extras steps ask a model.
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
+""" + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
 P | <text> | with -A: your own instructions for the extras' chapters:
                   where they start and how they are titled, e.g. "a chapter
                   per scene". The model then reasons at medium effort and may
@@ -91,10 +96,10 @@ i | <file> | with -O tagging: the unmatched list, filled in with ids, read
 
 OPT_VARS = ("r:convertRemuxes P:instructions "
             "w:writeTags i:idList k:keepParts o:omitPhases "
-            "O:onlyPhases")
+            "O:onlyPhases R:redo")
 OPT_COLUMN = 18
 OPT_LONG = ("r:convert-remuxes P:prompt w:write "
-            "i:ids k:keep o:omit O:only")
+            "i:ids k:keep o:omit O:only R:redo")
 
 # The single-phase sweeps -O names, in the order the page lists them.
 ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",

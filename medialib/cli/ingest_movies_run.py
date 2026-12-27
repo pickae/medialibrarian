@@ -49,6 +49,7 @@ from medialib.lib import (
     aisubtitleads,
     aitmdb,
     chapterdb,
+    chapters,
     cleannamesindividually,
     clioptions,
     commentarydetection,
@@ -73,6 +74,7 @@ from medialib.lib import (
     phaselog,
     plexnames,
     ramscratch,
+    redo,
     research,
     runcontext,
     runlog,
@@ -1182,6 +1184,10 @@ def main(argv: list, program: str = "ingest-movies",
         sys.stderr.write(clioptions.no_args_text(declaration))
         return 1
 
+    script_dir = script_dir or commands.script_dir()
+    if not ingest_only.settle_redo(declaration, result, program, script_dir,
+                                   rules.REDO_PARTS):
+        return 1
     if "O" in result.given:
         return only_phases(declaration, result, program, script_dir)
     # -A chapters the extras beside a full ingest.
@@ -1382,7 +1388,8 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
     if phase == "ocr":
         return _ocr_only(program, script_dir, roots, wanted)
     if phase == "extras-chapters":
-        return _extras_chapters_only(program, script_dir, roots)
+        return _extras_chapters_only(program, script_dir, roots,
+                                     result.values["again"])
     if phase == "names":
         return _names_only(result, program, script_dir, roots, names,
                            fragments_file)
@@ -1393,7 +1400,8 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
         return _subtitles_only(program, script_dir, roots, names,
                                bool(result.values.get("writeTags")), wanted)
     if phase == "chapters":
-        return phasemodes._chapters_only(program, roots)
+        return phasemodes._chapters_only(program, roots,
+                                         result.values["again"])
     if phase == "plex":
         if tooldeps.require_tools(program, ["curl", "mkvmerge", "mediainfo",
                                             "ffprobe", "ffmpeg"]):
@@ -1583,6 +1591,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                 convert_remuxes=bool(result.values.get("convertRemuxes")),
                 keep_parts=keep_parts,
                 omit_phases=omit_phases, extras_llm=extras_llm,
+                again=result.values["again"],
                 film_year_meter=film_year_meter,
                 keep_languages=kept, subtitle_languages=wanted)
 
@@ -1602,6 +1611,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                     log('WARNING: %d film(s) are kept in more than one '
                         'folder - listed in "%s"'
                         % (len(duplicates), listing))
+        state.again.finish()
     finally:
         aifilmyear.remember_answers(False)
         tmdbclient.remember_answers(False)
@@ -1653,14 +1663,16 @@ def _ocr_only(program: str, script_dir: str, roots: list,
 
 
 def _extras_chapters_only(program: str, script_dir: str,
-                          roots: list) -> int:
+                          roots: list,
+                          again: redo.Redo = redo.NOTHING) -> int:
     """The extras' chapters phase on its own for films."""
     return ingest_only.extras_chapters_only(
         program, script_dir, roots, items=extras,
-        ram_prefix="ingestMovies", log=log)
+        ram_prefix="ingestMovies", log=log, again=again)
 
 
-def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
+def _chapter_phase(root: str, ahead: dict, meter_file: str = "",
+                   again: redo.Redo = redo.NOTHING) -> None:
     """The full ingest's chapter lookup, which needs curl and nothing that
     would stop the rest of the run without it - asked of the pages its
     research fetched while the run did everything else."""
@@ -1669,8 +1681,10 @@ def _chapter_phase(root: str, ahead: dict, meter_file: str = "") -> None:
         return
     with phaselog.Phase(startup.CHAPTERS_PHASE, log=log):
         ahead["chapters"].finish(log)
+        if again.wants(redo.CHAPTERS):
+            again.announce(redo.CHAPTERS, subtitlefiles.subtitle_movies(root))
         outcome = chapterdb.add_chapters(root, log, ahead["chapter pages"],
-                                         meter_file=meter_file)
+                                         meter_file=meter_file, again=again)
         phasemodes._report_chapters({verdict: len(films)
                                      for verdict, films in outcome.items()})
     if meter_file:
@@ -1702,11 +1716,13 @@ def _chapter_extra(state: "Run", root: str, llm, movie: str, whisper: bool) -> s
     place and cannot add the transcript as a subtitle, so the transcript the
     work made is left in the scratch it is removed with."""
     label = os.path.relpath(movie, root)
+    again = state.again.again(redo.CHAPTERS, movie)
     scratch = tempfile.mkdtemp(prefix="extra-chapters-", dir=state.ram_root)
     try:
         done = chapterwork.chapter(
             movie, scratch, llm, label, state.script_dir, log,
-            allow_audio=whisper, disk=lambda: diskturn.turn(movie))
+            allow_audio=whisper, disk=lambda: diskturn.turn(movie),
+            again=again)
         if isinstance(done, chapterwork.Deferred):
             return "later"
         if done is None or not done.marks:
@@ -1714,11 +1730,14 @@ def _chapter_extra(state: "Run", root: str, llm, movie: str, whisper: bool) -> s
         chosen = chapterdb.ChapterSet(
             "", "", "", "", 0, 0.0,
             tuple((start / 1000, title) for start, title in done.marks))
+        if again and not state.again.keep(label, chapters.rows_of(movie)):
+            return "left"
         if not chapterdb.write_chapters(movie, chosen):
             log("WARNING: mkvpropedit could not write the chapters, left as "
                 "it was: " + movie)
             return "left"
         log("Chapters written for the extra: " + movie)
+        state.again.done(redo.CHAPTERS, movie)
         return "done"
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -2202,7 +2221,7 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
     # Asked again, now that the tagging has given the rest of the folders the
     # title they are looked up by: what was asked before is remembered, so this
     # is only the films the tagging named.
-    _research_again(ahead, root)
+    _research_again(ahead, root, state.again)
 
     # After the tagging, so a film is searched for by the id its name now
     # carries rather than by a title a remake or a namesake also answers to.
@@ -2247,7 +2266,7 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         ram_root = state.ram_root
         meter_file = (os.path.join(ram_root, "chapterdb-model.jsonl")
                       if ram_root else "")
-        _chapter_phase(root, ahead, meter_file)
+        _chapter_phase(root, ahead, meter_file, state.again)
     cut_entries: list = []
     cut_suggestions: dict[str, list[str]] = {}
     _plex_phase(root, state, cut_entries=cut_entries,
@@ -2662,11 +2681,12 @@ def _start_research(state: "Run", root: str, omit: frozenset = frozenset()) -> d
         ahead["film_tags"] = film_tags
         ahead["said"] = said
     if ahead:
-        _research_again(ahead, root)
+        _research_again(ahead, root, state.again)
     return ahead
 
 
-def _research_again(ahead: dict, root: str) -> None:
+def _research_again(ahead: dict, root: str,
+                    again: redo.Redo = redo.NOTHING) -> None:
     """Every film under ``root`` handed to the research, again: a film already
     asked about is answered from memory, so this only reaches the ones whose
     question changed. A research the run was told to omit is not asked of at
@@ -2674,25 +2694,27 @@ def _research_again(ahead: dict, root: str) -> None:
     if not ahead:
         return
     if "chapters" in ahead:
-        ahead["chapters"].ahead(lambda: _chapter_questions(root,
-                                                           ahead["chapter pages"]))
+        ahead["chapters"].ahead(lambda: _chapter_questions(
+            root, ahead["chapter pages"], again))
     if "names" in ahead:
         ahead["names"].ahead(lambda: commentarynaming._commentary_questions(
             root, ahead["names"], ahead.get("film_tags")))
 
 
-def _chapter_questions(root: str, fetch) -> None:
-    """Every film under ``root`` without named chapters looked up, and
-    nothing written: the full ingest's research. Stops the first time the
+def _chapter_questions(root: str, fetch,
+                       again: redo.Redo = redo.NOTHING) -> None:
+    """Every film under ``root`` without named chapters (or with them, under
+    -R) looked up, and nothing written: the full ingest's research. Stops the first time the
     archive does not answer, the way the lookup itself does."""
     for movie in subtitlefiles.subtitle_movies(root):
         if safety.abort_requested():
             return
-        verdict, title, existing = chapterdb.examine(movie)
+        verdict, title, existing = chapterdb.examine(movie, again=again)
         if verdict:
             continue
         _chosen, answered = chapterdb.find_set(title, existing, fetch,
-                                               use_llm=False)
+                                               use_llm=False,
+                                               again=again.wants(redo.CHAPTERS))
         if not answered:
             return
 

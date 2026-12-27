@@ -42,6 +42,9 @@ Usage:
                   run let the identification, track, commentary, subtitle
                   and extras steps ask a model. Without -A none is asked,
                   and -O extras-chapters is refused.
+    -R, --redo <parts>
+                  Do these again although they are there already: chapters.
+                  Everything else stays as it is.
     -P, --prompt <text>
                   with -A: your own instructions for the extras' chapters:
                   where they start and how they are titled, e.g. "a chapter

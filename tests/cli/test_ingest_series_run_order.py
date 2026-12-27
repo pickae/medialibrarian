@@ -8,7 +8,7 @@ import pytest
 
 from medialib.cli import ingest_series as rules
 from medialib.cli import ingest_series_run as run
-from medialib.lib import safety
+from medialib.lib import redo, safety
 
 pytestmark = pytest.mark.fs
 
@@ -49,7 +49,8 @@ def ingest(monkeypatch, tmp_path):
             "subtitle_languages": (), "whisper": {}, "convert_remuxes": False,
             "commentary_names_usage": None, "skips": safety.RunSkipLog(),
             "known_original_language": None, "carry_keeps": None,
-            "carry_names": None, "shows": run.Shows(), **settings})
+            "carry_names": None, "shows": run.Shows(),
+            "again": redo.NOTHING, **settings})
         run._ingest(state, str(tmp_path), True, "Shows")
         return said
     return go

@@ -1192,7 +1192,7 @@ be in order, and reach past the middle of the film. Of the sets that fit:
 | --- | --- |
 | no chapters | the best named set, or a numbered one when that is all there is |
 | numbered chapters | **replaced** only by a named set with the same number of chapters, each starting within a second of the film's own: the same marks, now with names. Numbered chapters at other times — a different authoring, or marks a muxer put every five minutes — are kept, since there is no point dropping marks the film already has |
-| named chapters | not looked up at all |
+| named chapters | not looked up at all, unless `-R chapters` is given: then another named set that fits takes their place |
 | several cuts in one file (ordered Matroska editions) | not looked up either: each cut has chapters of its own, and one list would replace them all. The run says so, and the closing count names such films |
 
 Among sets that fit, English names win deterministically, then the set more
@@ -1207,6 +1207,14 @@ Timestamps and chapter counts are never altered; on any invalid answer,
 `unsure`, model error, or when no model is available, the deterministic
 choice stands. When the deterministic winner already clearly matches your
 primary language, no model is called.
+
+**Looked up again with `-R chapters`.** Films that have named chapters are then
+looked up like the others, and the extras that have chapters are given new ones
+under `-A`. A film no set fits, and an extra the model finds none for, keeps what
+it has. The chapters replaced are kept as text under
+`logs/ingest-movies/replaced/`
+([more on `-R`](generate-chapters.md#making-them-again--r)). With `-O`,
+`chapters` or `extras-chapters` has to be among the phases.
 
 **Written in place, never remuxed.** `mkvpropedit --chapters` replaces every
 chapter the film had, so it never ends up carrying two sets. It writes as it
@@ -1294,7 +1302,7 @@ a Plex bonus folder (`Featurettes`, `Deleted Scenes`, `Interviews`, …),
 never a film's main movie — that has no chapters is given some, worked out by
 the language model the `llm` [settings](../settings.md) name, the way
 [`generate-chapters`](generate-chapters.md) does it. An extra that has chapters
-keeps them, and one too short to divide is left alone. This is separate from
+keeps them unless `-R chapters` is given, and one too short to divide is left alone. This is separate from
 the [ChapterDB lookup](#chapters), which is only for films.
 
 What is said is read from the extra's dialogue subtitle, or else transcribed

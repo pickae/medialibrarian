@@ -132,7 +132,7 @@ class TestSearchable:
         _touch(tmp_path / "out", "report.pdf")
         assert self._run(tmp_path) == 0
         assert self._held(tmp_path) == {"report.pdf": "x"}
-        assert self._run(tmp_path, "-f") == 0
+        assert self._run(tmp_path, "-R", "output") == 0
         assert self._held(tmp_path) == {"report.pdf": "read x"}
 
     @pytest.mark.parametrize("said,limit", [

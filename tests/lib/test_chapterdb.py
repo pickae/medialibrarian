@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from medialib.lib import chapterdb
+from medialib.lib import chapterdb, redo
 
 pytestmark = pytest.mark.pure
 
@@ -251,6 +251,12 @@ class TestWhichSetAFilmIsGiven:
         existing = chapterdb.Existing(FILM, ("Opening", "Storm"))
         assert chapterdb.choose([_set(NAMED)], existing) is None
 
+    def test_under_r_named_chapters_take_another_named_set(self):
+        film = chapterdb.Existing(FILM, ("Opening", "The Harbour"))
+        assert chapterdb.choose([_set(NAMED)], film, use_llm=False, again=True)
+        assert chapterdb.choose([_set(NUMBERED)], film, use_llm=False,
+                                again=True) is None
+
     def test_english_then_confirmations_then_length(self):
         german = _set(NAMED, language="ger", confirmations=99, set_id="de")
         few = _set(NAMED, confirmations=2, set_id="few")
@@ -372,6 +378,40 @@ class TestAddingChaptersToALibrary:
                                          self._archive([]))
         assert probed == []
         assert len(outcome["unmatched"]) == 2
+
+    def test_under_r_named_ones_are_looked_up_and_kept_aside(
+            self, library, probed, monkeypatch, tmp_path):
+        monkeypatch.setattr(chapterdb.chapters, "rows_of", lambda movie: ["old"])
+        home = tmp_path / "home"
+
+        def again():
+            return redo.Redo("ingest-movies", str(home), ["chapters"],
+                             [str(library)])
+
+        fetch = self._archive([])
+
+        def named(path, params=()):
+            if path == "/browse" and dict(params).get("title") == "Named":
+                return _row("42", "Named", "02:16.17")
+            return fetch(path, params)
+
+        outcome = chapterdb.add_chapters(str(library), [].append, named,
+                                         again=again())
+        assert [len(outcome[one]) for one in ("redone", "replaced", "kept")] == [
+            1, 1, 0]
+        assert sorted(path.read_text() for path in home.rglob("*.chapters.txt")) == [
+            "old\n", "old\n"]
+        # Not finished: a run like it goes on, and has nothing left to redo.
+        probed.clear()
+        assert len(chapterdb.add_chapters(str(library), [].append, named,
+                                          again=again())["kept"]) == 1
+
+    def test_under_r_a_film_no_set_fits_keeps_its_names(self, library, probed):
+        outcome = chapterdb.add_chapters(
+            str(library), [].append, self._archive([]),
+            again=redo.Redo("ingest-movies", str(library / "home"), ["chapters"]))
+        assert [os.path.basename(movie) for movie in outcome["unmatched"]] == [
+            "Named (2003) {imdb-tt0000003}.mkv"]
 
     def test_an_archive_that_does_not_answer_stops_the_lookups(self, library,
                                                                probed):

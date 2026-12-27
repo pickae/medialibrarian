@@ -30,6 +30,7 @@ from medialib.lib import (
     codecs,
     enums,
     hostmem,
+    redo,
     resolutions,
     settings,
     upscale,
@@ -53,6 +54,9 @@ While it runs:
                   (Ctrl+C still ends the run, paused or not.)
 
 Options:"""
+
+# What -R does again: the chapters a video has.
+REDO_PARTS = (redo.CHAPTERS,)
 
 OPT_SPEC = r"""
 h |  | Print this help page.
@@ -176,12 +180,12 @@ P | <text> | With -A: your own instructions for the chapters made from
                   model then reasons at medium effort and may search the web
                   where it can. Not used for picking the profile or a track's
                   role.
-"""
+""" + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + "\n"
 
 OPT_LONG = ("h:help j:cores p:profile a:audio-profile b:audio-bitrate "
             "s:surround e:nvenc-engines Q:quality m:max-resolution "
             "u:upscale c:crop F:svt-fork f:fast-decode g:grain t:test k:keep-tracks "
-            "P:prompt")
+            "P:prompt R:redo")
 
 USAGE_TAIL = r"""
 
@@ -349,7 +353,7 @@ def spec(program: str) -> "clioptions.Spec":
         vars="j:CORES p:videoProfile a:audioProfile b:customAudioBitrate "
              "e:nvencEnginesOverride Q:videoQuality f:videoFastDecode "
              "g:videoGrain m:maxVideoResolution u:upscaleResolution "
-             "P:instructions F:svtFork",
+             "P:instructions F:svtFork R:redo",
         flags="optionalArg:t:^[0-9]+$",
         column=18,
         tail=USAGE_TAIL,
@@ -1208,6 +1212,8 @@ class Settings:
         self.keep_tracks = False
         # -A: chapters worked out by a language model for a video with none.
         self.ai_chapters = False
+        # -R: the chapters of a source or a finished output made again.
+        self.redo = redo.NOTHING
         self.hardware_encode = False
         self.nvenc_engines = 1
         self.nvenc_tune = NVENC_TUNE_WANTED

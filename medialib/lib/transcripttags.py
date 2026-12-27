@@ -23,7 +23,7 @@ import subprocess
 from medialib.lib import aichapters, chapters, cuetimes, mutagentags, safety, toolcapture
 
 __all__ = ["LYRICS_TAG", "SIDECAR_SUFFIXES", "find_sidecar", "sidecar_stems", "lrc_text",
-           "embed_transcript", "has_transcript"]
+           "embed_transcript", "extract_transcript", "has_transcript"]
 
 LYRICS_TAG = "LYRICS"
 
@@ -112,6 +112,25 @@ def embed_transcript(target: str, transcript: str, tmp_dir: str,
     if not target.lower().endswith((".opus", ".flac")):
         return 1
     return mutagentags.set_tag(target, LYRICS_TAG, lrc_text(cues))
+
+
+def extract_transcript(target: str, stem: str, run=chapters._run) -> str:
+    """The transcript ``target`` carries, written beside ``stem`` in a form
+    :func:`aichapters.read_transcript` reads: its path, "" for none."""
+    if chapters._is_mp4(target):
+        made = stem + ".srt"
+        if has_transcript(target):
+            run(["ffmpeg", "-nostdin", "-hide_banner",
+                 *toolcapture.ffmpeg_loglevel(), "-y", "-i", target,
+                 "-map", "0:s:0", made])
+    else:
+        made = stem + ".lrc"
+        text = mutagentags.tag(target, LYRICS_TAG) \
+            if target.lower().endswith((".opus", ".flac")) else ""
+        if text:
+            safety.write_text(made, text, errors="replace")
+    return made if os.path.isfile(made) \
+        and aichapters.read_transcript(made) else ""
 
 
 def has_transcript(target: str) -> bool:

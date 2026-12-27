@@ -20,6 +20,8 @@ from the command's `-h`; read it before choosing options.
 - `generate-chapters` writes into the media files only when asked to; ask the
   user before that option
   (docs/commands/generate-chapters.md#into-the-files-themselves--w).
+- Chapters that are there already are kept. To replace them, ask the user, then
+  pass `-R chapters` (docs/commands/generate-chapters.md#making-them-again--r).
 - `transcribe-audio -d` is not done while its output holds
   `*.speakers-unnamed.*` files: run the same command again, which finishes them
   (docs/commands/transcribe-audio.md#transcripts-waiting-for-names).

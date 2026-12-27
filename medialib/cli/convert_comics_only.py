@@ -71,6 +71,7 @@ from medialib.lib import (
     llmclient,
     llmroster,
     ramscratch,
+    redo,
     runlog,
     safety,
     toolcapture,
@@ -197,12 +198,13 @@ def _effective_scope(phases: Sequence[str], *, ai_empty: bool,
 
 def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
              copy_others: bool = False, program: str, script_dir: str,
-             counter_dir: str) -> int:
+             counter_dir: str, again: redo.Redo = redo.NOTHING) -> int:
     """Run ``phases`` over every comic book under ``in_path`` in parallel,
     writing each changed book as a stored ``.cbz`` into the mirrored folder
     under ``out_path`` as soon as it finishes. Unchanged books are copied
     verbatim only under ``copy_others``, and otherwise recorded in the
-    skipped-book log so a rerun skips them."""
+    skipped-book log so a rerun skips them - but for one under ``again``
+    (-R), which looks at every book."""
     # What -O writes is what it reads, so an output inside the input would be
     # read back as input by the next run.
     if safety.require_separate_output(in_path, out_path):
@@ -251,12 +253,14 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
     books = _plan_books(in_path, out_path, "names" in phase_set, program,
                         script_dir, counter_dir,
                         skipped_log=None if copy_others else skipped_log,
-                        scope=scope)
+                        scope=scope, again=again)
     if books is None:
         return 1
     if not books:
+        again.finish()
         return 0
 
+    again.announce(redo.CHAPTERS, [book.src for book in books])
     return _process_books(
         phase_set, books, out_path,
         copy_others=copy_others,
@@ -266,6 +270,7 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
         ways=ways,
         skipped_log=skipped_log,
         scope=scope,
+        again=again,
     )
 
 
@@ -312,6 +317,7 @@ def _plan_books(
     counter_dir: str, *,
     skipped_log: donelog.DoneLog | None = None,
     scope: tuple[str, ...] = (),
+    again: redo.Redo = redo.NOTHING,
 ) -> list[_Book] | None:
     """The books under ``in_path`` this run works on, named, with those
     already in ``out_path`` or previously unchanged in ``skipped_log`` said
@@ -365,7 +371,12 @@ def _plan_books(
                 or os.path.lexists(os.path.join(out_path, book.source_rel))):
             runlog.say("Skip (exists): %s\n" % book.rel)
             continue
-        if skipped_log is not None and scope and skipped_log.has(src, scope):
+        if again.wants(redo.CHAPTERS):
+            if not again.again(redo.CHAPTERS, src):
+                runlog.say("Skip (done before the run was stopped): %s\n"
+                           % book.source_rel)
+                continue
+        elif skipped_log is not None and scope and skipped_log.has(src, scope):
             skipped_before += 1
             runlog.detail("Skip (unchanged before): %s" % book.source_rel)
             continue
@@ -381,6 +392,7 @@ def _process_books(
     copy_others: bool, counter_dir: str,
     run_ads: bool, run_chapters: bool, ways: tuple[str, ...],
     skipped_log: donelog.DoneLog, scope: tuple[str, ...],
+    again: redo.Redo = redo.NOTHING,
 ) -> int:
     work_dir = _make_work_dir("convertComicsOnly")
     if work_dir is None:
@@ -423,6 +435,7 @@ def _process_books(
                 skipped_log=skipped_log,
                 scope=scope,
                 stats=stats,
+                again=again,
             ),
             workers,
         )
@@ -434,6 +447,7 @@ def _process_books(
     _report_summary(stats, total, runtime,
                     empty_meter=empty_meter, ads_meter=ads_meter,
                     chapter_meter=chapter_meter, contents_meter=contents_meter)
+    again.finish()
     return 1 if stats.failed else 0
 
 
@@ -445,7 +459,7 @@ def _process_one_book(
     empty_meter: str, ads_meter: str,
     chapter_meter: str, contents_meter: str,
     skipped_log: donelog.DoneLog, scope: tuple[str, ...],
-    stats: _Stats,
+    stats: _Stats, again: redo.Redo = redo.NOTHING,
 ) -> None:
     staged, size = reader.take(index)
     try:
@@ -468,6 +482,7 @@ def _process_one_book(
             skipped_log=skipped_log,
             scope=scope,
             stats=stats,
+            again=again,
         )
     finally:
         if staged != book.src:
@@ -483,7 +498,7 @@ def _treat_one_book(
     empty_meter: str, ads_meter: str,
     chapter_meter: str, contents_meter: str,
     skipped_log: donelog.DoneLog, scope: tuple[str, ...],
-    stats: _Stats,
+    stats: _Stats, again: redo.Redo = redo.NOTHING,
 ) -> None:
     file_name = os.path.basename(book.src)
     do_repack = "repack" in phase_set
@@ -579,7 +594,12 @@ def _treat_one_book(
                 chapter_turn=None,
                 extensions=enums.IMAGE_EXTENSIONS,
                 finalize=book.renamed and book.packed,
+                again=again,
             )
+            # A book that comes out unchanged leaves nothing in the output that
+            # says it was looked at.
+            if not phase_result.all_empty and not safety.abort_requested():
+                again.done(redo.CHAPTERS, book.src)
             if phase_result.small_kept:
                 stats.add(small_kept=phase_result.small_kept)
             if phase_result.all_empty:
@@ -814,7 +834,8 @@ def _pack_archive_to_cbz(src: str, target: str, work_dir: str,
             kept = cc._input_chapters(book_dir, source)
             cc._number_pages(book_dir)
             if kept and ways:
-                comicchapters.write_comic_chapters(book_dir, kept, ways)
+                comicchapters.write_comic_chapters(
+                    book_dir, kept, ways, source.get("fields") or ())
             comment = file_name.encode("utf-8", errors="surrogateescape")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             return repack_cbz_in_place(book_dir, target, work_dir, comment)

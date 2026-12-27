@@ -17,7 +17,7 @@ from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
 from medialib.cli import ingest_movies_startup as startup
-from medialib.lib import llmclient
+from medialib.lib import llmclient, redo
 
 pytestmark = pytest.mark.fs
 
@@ -106,6 +106,22 @@ class TestOneExtra:
         monkeypatch.setattr(run.chapterdb, "write_chapters", lambda *a: False)
         assert _extra(work) == "left"
 
+    @pytest.mark.parametrize("found", [True, False])
+    def test_under_r_one_with_chapters_is_asked_about_again(
+            self, work, monkeypatch, tmp_path, found):
+        work[0].again = redo.Redo("ingest-movies", str(tmp_path / "home"),
+                                  ["chapters"])
+        told = []
+        monkeypatch.setattr(chapterwork, "chapter", lambda *a, **k: (
+            told.append(k["again"]),
+            _outcome((0, "Start"), (60000, "Later")) if found else None)[1])
+        monkeypatch.setattr(run.chapters, "rows_of", lambda movie: ["old"])
+        assert _extra(work) == ("done" if found else "left")
+        assert told == [True]
+        assert [path.name for path in (tmp_path / "home").rglob("*.chapters.txt")
+                ] == (["A.chapters.txt"] if found else [])
+        assert len(work[3]) == found
+
     def test_the_scratch_is_removed(self, work, monkeypatch):
         monkeypatch.setattr(chapterwork, "chapter", lambda *a, **k: None)
         _extra(work)
@@ -171,3 +187,13 @@ class TestTheOptions:
         assert "-P (your own instructions for the model) needs -A." in \
             capsys.readouterr().err
 
+
+
+@pytest.mark.parametrize("typed,said", [
+    (("-O", "roles", "-R", "chapters"), "needs chapters or extras-chapters"),
+    (("-o", "chapters", "-R", "chapters"), "-o leaves the chapters out"),
+    (("-R", "names"), "names")])
+def test_r_is_refused_where_it_could_do_nothing(tmp_path, capsys, typed, said):
+    assert run.main([*typed, str(tmp_path)],
+                    script_dir=str(tmp_path / "home")) == 1
+    assert said in capsys.readouterr().err

@@ -10,7 +10,7 @@ language model works out from a transcript of what is said.
 | **Takes** | a folder of audio and video |
 | **Writes** | per input, under `<outputDir>` in the same sub-folders: `<name>.chapters.txt` (OGM chapter rows) and `<name>.srt`, the transcript |
 | **Input** | never modified, unless `-w` writes the chapters into it, or beside it ([below](#into-the-files-themselves--w)) |
-| **Reruns** | a chapter file already present is kept (`-f` makes it again); a transcript already present is reused |
+| **Reruns** | a chapter file already present is kept ([`-R chapters`](#making-them-again--r) makes it again); a transcript already present is reused |
 | **Network** | the language model's server, wherever the settings point: on this machine or a hosted API |
 
 ## Two phases
@@ -90,6 +90,28 @@ through.
 
 A transcript does not say who is speaking, so the model works speakers out from
 what they say: introductions, names, how they address each other.
+
+## Making them again (`-R`)
+
+`-R chapters` makes the chapter files again that are there already, for
+instance with other instructions or another model. Everything else stays: a
+transcript that is there is used again, not made again.
+
+- **An old result goes only once there is a new one.** Where the model fails or
+  finds no chapters, the old ones stay.
+- **The chapters replaced are kept** as text under
+  `logs/generate-chapters/replaced/`, in a folder per run, since they may have
+  been corrected by hand.
+- **A run that was stopped goes on where it was.** Typed again with the same
+  folders and the same `-P`, it leaves out what it has already done. Once a run
+  has come to its end, the next one starts anew.
+
+The run says at the start how many files it is about, and at the end how many
+had their chapters replaced. `-R` always needs the word, is not a setting, and
+is not handed on to other commands. `convert-audio`, `convert-video`,
+`convert-comics`, `ingest-movies` and `ingest-series` take `-R chapters` too, by
+the same rules, each with its own folder under `logs/`; `ocr-document` takes
+`-R output`.
 
 ## Into the files themselves (`-w`)
 

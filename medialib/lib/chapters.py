@@ -45,6 +45,7 @@ __all__ = [
     "carries_chapters",
     "CANNOT_HOLD",
     "SEVERAL_EDITIONS",
+    "rows_of",
     "SIDECAR_SUFFIX",
     "read_sidecar",
     "MATROSKA_SUFFIXES",
@@ -593,6 +594,12 @@ def chapter_count(path: str,
     return len(_flat_entries(probe(path)))
 
 
+def rows_of(path: str,
+            probe: Callable[[str], str] = _flat_chapters) -> list[str]:
+    """The chapters a file carries as OGM rows, the lines of a chapter file."""
+    return _chapters_from_flat(probe(path))
+
+
 # The containers that keep their chapters where a tool can rewrite them without
 # copying the file: Vorbis comments, written by mutagen, and Matroska's chapter
 # element, written by mkvpropedit.
@@ -701,6 +708,9 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
     result = run(["ffmpeg", "-nostdin", "-hide_banner",
                   *toolcapture.ffmpeg_loglevel(), "-y", "-i", target,
                   "-i", metadata_file, "-map", "0:a" if book else "0",
+                  # The chapters an MP4 has are a data track too, which it does
+                  # not take back as one.
+                  *([] if book else ["-map", "-0:d"]),
                   "-map_metadata", "1" if book else "0", "-map_chapters", "1",
                   "-c", "copy", staged])
     safety.remove_quietly(metadata_file)

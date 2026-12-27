@@ -65,7 +65,7 @@ exit 0
         with zipfile.ZipFile(str(archive), "w") as packed:
             for name in ("00.jpg", "sub1/01.jpg", "sub1/02.jpg",
                          "sub2/01.jpg", "sub2/notes.txt"):
-                packed.writestr(name, "x")
+                packed.writestr(name, name)
         # The work folder is named after the whole FILE, extension included:
         # "book.cbz" and "book.pdf" side by side are two different books that
         # would otherwise be unpacked into one folder.
@@ -80,14 +80,12 @@ exit 0
                  if os.path.abspath(parent) != os.path.abspath(str(book))]
         assert below == []
 
-    @pytest.mark.parametrize("page", ["00.jpg", "01.jpg", "02.jpg"])
-    def test_a_page_that_did_not_collide_keeps_its_name(self, book, page):
-        assert (book / page).exists()
-
-    def test_the_colliding_page_is_kept_under_a_suffixed_name(self, book):
-        """Both pages survive: the first keeps the name and the second takes the
-        " (N)" suffix the rest of the repo gives a collision."""
-        assert (book / "01 (2).jpg").exists()
+    def test_colliding_pages_are_all_kept_in_reading_order(self, book):
+        """Folder by folder, though both folders number their pages from 1."""
+        pages = sorted(os.listdir(str(book)), key=cca.page_key)
+        assert [(book / page).read_text() for page in pages] == [
+            "00.jpg", "sub1/01.jpg", "sub1/02.jpg", "sub2/01.jpg"]
+        assert pages[1] == "2 01.jpg"
 
     def test_exactly_four_pages_survive(self, book):
         """Nothing lost, nothing duplicated."""
@@ -199,7 +197,7 @@ exit 0
     def test_both_same_named_pages_are_kept(self, book):
         destination, _log, _unpacked = book
         pages = sorted(os.listdir(str(destination)))
-        assert len(pages) == 2 and "01.jpg" in pages
+        assert pages == ["1 01.jpg", "2 01.jpg"]
         assert {(destination / p).read_text() for p in pages} == {"a", "b"}
 
     def test_unrar_extracts_WITH_the_archive_s_paths(self, book):
