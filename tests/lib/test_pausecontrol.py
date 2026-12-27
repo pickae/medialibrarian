@@ -24,6 +24,7 @@ import time
 import pytest
 
 from medialib.lib import pausecontrol as pc
+from medialib.lib import upscale
 
 pytestmark = pytest.mark.stubbed
 
@@ -317,6 +318,30 @@ def test_a_number_handed_to_another_program_is_left_alone(real_signals, pause_st
     pc.kill_pausable_jobs()
     assert other.poll() is None
     assert not entry.exists()
+
+
+def test_the_upscaling_shell_outlives_an_interrupt_sent_to_all_three(tmp_path):
+    """It is the job the run knows, so an encoder slower to end than its
+    shell would be out of the run's reach."""
+    up = tmp_path / "up"
+    up.write_text("#!/bin/bash\nexec sleep 60\n")
+    up.chmod(0o755)
+    ready = tmp_path / "ready"
+    argv = upscale.pipeline_argv(
+        upscale.Stack(vspipe=str(up), plugin="p"), "s", {},
+        ["bash", "-c", "trap '' TERM; touch %s; sleep 60 & wait" % ready])
+    shell = subprocess.Popen(argv, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 20
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists()
+        os.killpg(shell.pid, signal.SIGTERM)
+        with pytest.raises(subprocess.TimeoutExpired):
+            shell.wait(timeout=0.5)
+    finally:
+        os.killpg(shell.pid, signal.SIGKILL)
+        shell.wait()
 
 
 # --- the liveness filter and the tree, on real processes -----------------------
