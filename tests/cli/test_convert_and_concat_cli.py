@@ -8,8 +8,8 @@ real depth rules and the real collision rules rather than a stand-in for them.
 The probe exists because one output file of this command is a CONCATENATION, and a
 concatenation is only possible for audio that is all one type. The conversion makes
 it so, and under `-c` it has to be so already. So before a run spends itself
-converting a tree it looks for at least one book at the depth this run makes one output - a subfolder
-normally, a subfolder of a subfolder under `-s`. A tree with no book there is
+converting a tree it looks for at least one book at the depth this run makes one
+output - a subfolder normally, a subfolder of a subfolder under `-s`. A tree with no book there is
 refused up front, because converting it would only produce tracks that can then
 never be concatenated.
 """
