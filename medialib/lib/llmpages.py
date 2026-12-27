@@ -9,6 +9,7 @@ each check.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -111,7 +112,10 @@ def ask(
     failed: Callable[[str, Exception, Sequence[int]], None],
     unprepared: Callable[[int], None] | None = None,
     unanswered: Callable[[int, str], None] | None = None,
+    unreadable: Callable[[str], bool] | None = None,
+    apart: Callable[[str], bool] | None = None,
     suffix: str = ".look.jpg",
+    scratch: str = "",
     meter_file: str = "",
     tally: modelmeter.Tally | None = None,
 ) -> Look:
@@ -121,7 +125,12 @@ def ask(
     page numbers (counted from 1), or with ``alone`` of them, a page at a time
     (:meth:`llmclient.Llm.ask_pictures`), as many requests at once as the
     model takes (:meth:`llmclient.Llm.lanes`). ``prepare`` makes a page ready
-    beside it, under its name and ``suffix``.
+    beside it, under its name and ``suffix``, or in the folder ``scratch``.
+
+    An answer ``unreadable`` says yes to is none: that page alone is asked about
+    again, and then of the next model. A picture ``apart`` says yes to is shown
+    in a request of its own, as a server that refuses one picture refuses the
+    whole request.
 
     Told as it happens, with pages counted from 0: ``unprepared`` of a page
     that could not be made ready, which is not asked about; ``unanswered`` of
@@ -129,7 +138,8 @@ def ask(
     the pages still waiting. The requests are counted under ``purpose``, in
     ``meter_file`` for the run and in ``tally``."""
     count = len(paths)
-    dests = [path + suffix for path in paths]
+    dests = [os.path.join(scratch, "%d%s" % (at, suffix)) if scratch
+             else path + suffix for at, path in enumerate(paths)]
     pictures = [""] * count
     answers = [""] * count
     tried: set[int] = set()
@@ -171,19 +181,27 @@ def ask(
                              model: str = llm.name) -> None:
                         tried.update(some)
                         numbers = [at + 1 for at in some]
+                        again: dict = {} if unreadable is None else {
+                            "reask": lambda _at, text: unreadable(text)}
                         with used.spans.timing():
                             found = bound.ask_pictures(
                                 system, group(numbers), alone(numbers),
                                 [pictures[at] for at in some], used.tally,
-                                objects=True)
+                                objects=True, **again)
                         for at, text in zip(some, found, strict=True):
-                            if text:
+                            if text and not (unreadable is not None
+                                             and unreadable(text)):
                                 answers[at] = text
                             elif unanswered is not None:
                                 unanswered(at, model)
 
-                    llmclient.at_once(llmbatch.split(waiting(), batch(bound)),
-                                      show, bound.lanes())
+                    left = waiting()
+                    single = [at for at in left
+                              if apart is not None and apart(pictures[at])]
+                    llmclient.at_once(
+                        [*llmbatch.split([at for at in left if at not in single],
+                                         batch(bound)),
+                         *([at] for at in single)], show, bound.lanes())
             except llmclient.LlmError as error:
                 left = waiting()
                 tried.update(left)

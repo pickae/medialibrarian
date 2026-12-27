@@ -15,7 +15,7 @@ import threading
 
 import pytest
 
-from medialib.lib import aicomicads, aicomicscan, llmclient, modelmeter
+from medialib.lib import aiads, aicomicads, aicomicscan, llmclient, modelmeter
 from medialib.lib.aicomicchapters import PageRead
 
 pytestmark = pytest.mark.pure
@@ -72,6 +72,12 @@ def _scan(paths, *models, **more):
                                   prepare=lambda path, _dest: path, **more)
 
 
+def _dropped(verdicts):
+    """Whether each page goes, as an ad the comic check is sure enough of."""
+    return [verdict is not None and verdict.is_confident_ad(
+        allow_medium=aicomicads.KIND.allow_medium) for verdict in verdicts]
+
+
 @pytest.mark.parametrize("answer,ad,read", [
     (_answer("ad", why="a series list"), True, PageRead()),
     (_answer("ad", confidence="medium"), True, PageRead()),
@@ -85,8 +91,8 @@ def _scan(paths, *models, **more):
     ("no json", False, PageRead()),
 ])
 def test_parse_page(answer, ad, read):
-    found, _why, starts = aicomicscan.parse_page(answer)
-    assert (found, starts) == (ad, read)
+    verdict, starts = aicomicscan.parse_page(answer)
+    assert (_dropped([verdict]), starts) == ([ad], read)
 
 
 def test_one_look_gives_ads_and_starts(tmp_path, monkeypatch):
@@ -96,7 +102,7 @@ def test_one_look_gives_ads_and_starts(tmp_path, monkeypatch):
                      3: _answer("chapter", "Two"), 4: _answer("ad")})
     meter = tmp_path / "scan.meter"
     scan = _scan(_pages(tmp_path, 4), model, meter_file=str(meter))
-    assert scan.ads == [False, False, False, True]
+    assert _dropped(scan.verdicts) == [False, False, False, True]
     assert scan.reads == [PageRead("book", "One", True), PageRead(),
                           PageRead("chapter", "Two", True), PageRead()]
     assert len(model.asked) == 2
@@ -108,7 +114,7 @@ def test_an_unanswered_page_goes_to_the_next_model(tmp_path):
     first = _Vision({1: _answer("book", "One"), 3: _answer("ad")})
     second = _Vision({2: _answer("ad")})
     scan = _scan(_pages(tmp_path, 3), first, second)
-    assert scan.ads == [False, True, True]
+    assert _dropped(scan.verdicts) == [False, True, True]
     assert scan.reads is not None
     assert "page 2 of 3" in second.asked[0]
 
@@ -116,7 +122,8 @@ def test_an_unanswered_page_goes_to_the_next_model(tmp_path):
 def test_a_page_nobody_answers_is_kept_and_leaves_no_chapters(tmp_path):
     scan = _scan(_pages(tmp_path, 3),
                  _Vision({1: _answer("book", "One"), 3: _answer("ad")}))
-    assert scan == aicomicscan.Scan([False, False, True], None)
+    assert _dropped(scan.verdicts) == [False, False, True]
+    assert scan.reads is None
 
 
 def test_the_requests_fill_the_models_lanes(tmp_path, monkeypatch):
@@ -134,7 +141,7 @@ def test_the_requests_fill_the_models_lanes(tmp_path, monkeypatch):
 
     scan = _scan(_pages(tmp_path, 3), _Wide(
         {1: _answer("book", "One"), 2: _answer("story"), 3: _answer("ad")}))
-    assert scan.ads == [False, False, True]
+    assert _dropped(scan.verdicts) == [False, False, True]
 
 
 def test_a_model_that_fails_is_no_ads(tmp_path):
@@ -143,16 +150,16 @@ def test_a_model_that_fails_is_no_ads(tmp_path):
             raise llmclient.LlmError("gone")
 
     assert _scan(_pages(tmp_path, 2), _Broken({})) == \
-        aicomicscan.Scan([False, False], None)
+        aicomicscan.Scan([None, None], None)
 
 
 def test_both_checks_are_told_to_keep_the_books_own_pages():
     for item in aicomicads.OWN_PAGES:
         assert item in aicomicscan.SYSTEM
-        assert item in aicomicads.SYSTEM
+        assert item in aiads.system_prompt(aicomicads.KIND)
 
 
 def test_both_checks_are_told_what_only_looks_like_the_books_own_page():
     for item in (*aicomicads.AD_PAGES, aicomicads.WHOLE_PAGE_RULE):
         assert item in aicomicscan.SYSTEM
-        assert item in aicomicads.SYSTEM
+        assert item in aiads.system_prompt(aicomicads.KIND)

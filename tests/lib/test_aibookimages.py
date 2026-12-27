@@ -21,6 +21,7 @@ import pytest
 
 from medialib.cli import ingest_books as ib
 from medialib.lib import (
+    aiads,
     aibookimages,
     llmclient,
     llmpages,
@@ -57,6 +58,9 @@ class _VisionModel:
         if self.serve_error is not None:
             raise self.serve_error
         yield self
+
+    def lanes(self) -> int:
+        return 1
 
     def sees_images(self) -> bool:
         return self.sees
@@ -116,7 +120,7 @@ def _make_book(tmp_path: pathlib.Path, files: dict[str, bytes | str]) -> list[st
 
 @pytest.fixture(autouse=True)
 def _enable_switch(monkeypatch):
-    monkeypatch.setenv(aibookimages.SWITCH_VARIABLE, "on")
+    monkeypatch.setenv(aibookimages.KIND.switch, "on")
 
 
 class TestPromptAndParsing:
@@ -135,7 +139,7 @@ class TestPromptAndParsing:
         assert "OEBPS/images/teaser_dragon.jpg" in text
         assert "false positive" in text
         assert '"verdict"' in text and '"confidence"' in text
-        system_lower = aibookimages.SYSTEM.lower()
+        system_lower = aiads.system_prompt(aibookimages.KIND).lower()
         assert "when in doubt" in system_lower
         assert "small thumbnails" in system_lower
         assert "towards the end" in system_lower
@@ -143,15 +147,15 @@ class TestPromptAndParsing:
 
     @pytest.mark.parametrize("raw, expected", [
         ('{"verdict": "ad", "confidence": "high", "why": "other book promo"}',
-         aibookimages.Verdict("ad", "high", "other book promo")),
+         aiads.Verdict("ad", "high", "other book promo")),
         ('Here is my answer:\n```json\n{"verdict": "BOOK", "confidence": "Medium", '
          '"why": "chapter map"}\n```',
-         aibookimages.Verdict("book", "medium", "chapter map")),
+         aiads.Verdict("book", "medium", "chapter map")),
         ('{"verdict": "unsure", "confidence": "low"}',
-         aibookimages.Verdict("unsure", "low", "")),
+         aiads.Verdict("unsure", "low", "")),
     ])
     def test_parse_verdict_accepts_valid_json(self, raw, expected):
-        assert aibookimages.parse_verdict(raw) == expected
+        assert aiads.parse_verdict(raw) == expected
 
     @pytest.mark.parametrize("bad", [
         "",
@@ -165,9 +169,8 @@ class TestPromptAndParsing:
         '{"verdict": null, "confidence": "high"}',
     ])
     def test_parse_verdict_rejects_malformed_or_invalid_values(self, bad):
-        verdict = aibookimages.parse_verdict(bad)
+        verdict = aiads.parse_verdict(bad)
         assert verdict is None
-        assert not aibookimages.should_drop(verdict)
 
     @pytest.mark.parametrize("verdict, confidence, drop", [
         ("ad", "high", True),
@@ -179,8 +182,9 @@ class TestPromptAndParsing:
         ("unsure", "low", False),
     ])
     def test_only_high_confidence_ad_is_dropped(self, verdict, confidence, drop):
-        parsed = aibookimages.Verdict(verdict, confidence)
-        assert aibookimages.should_drop(parsed) is drop
+        parsed = aiads.Verdict(verdict, confidence)
+        assert aiads.to_drop([parsed], aibookimages.KIND,
+                             paths=["a.jpg"]) == ({0} if drop else set())
 
 
 class TestClassificationDecisions:
@@ -274,7 +278,7 @@ class TestClassificationDecisions:
         assert dropped == []
 
     def test_switch_off_falls_back_to_junk_substrings(self, tmp_path, monkeypatch):
-        monkeypatch.setenv(aibookimages.SWITCH_VARIABLE, "off")
+        monkeypatch.setenv(aibookimages.KIND.switch, "off")
         images = _make_book(tmp_path, {
             "OEBPS/images/teaser_ad.jpg": _JPEG,
             "OEBPS/images/BackAdd.png": _PNG,
@@ -471,8 +475,8 @@ class TestMeterLoggingAndIntegration:
         assert (tally.requests, tally.tokens, tally.read) == (1, 25, 400)
         assert spans.all()
         output = capsys.readouterr().err
-        assert "rescued from junk name match" in output
-        assert "ad (high confidence) -> drop" in output
+        assert "teaser_art.jpg: kept, though it is named like junk" in output
+        assert "promo_banner.jpg: dropped ad (buy next book)" in output
 
     def test_for_looking_invokes_imagemagick_capped_at_look_geometry(
             self, tmp_path, monkeypatch):
@@ -489,7 +493,7 @@ class TestMeterLoggingAndIntegration:
         result = aibookimages._for_looking(str(src), str(dest))
         assert result == str(dest)
         assert calls
-        assert aibookimages.LOOK_GEOMETRY + ">" in calls[0]
+        assert llmpages.LOOK_GEOMETRY + ">" in calls[0]
 
     def test_report_image_model_prints_total_for_multiple_requests(
             self, tmp_path, capsys):

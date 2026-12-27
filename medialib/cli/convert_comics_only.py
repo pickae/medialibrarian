@@ -57,6 +57,7 @@ from medialib.cli.convert_comics_archive import (
     extract,
 )
 from medialib.lib import (
+    aiads,
     aicomicads,
     aicomicchapters,
     aicomicpage,
@@ -216,7 +217,7 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
     ways = comicchapters.styles()
     ai_empty = "empty" in phase_set and bool(aicomicpage.resolve_models())
     run_ads = "ads" in phase_set
-    if run_ads and not aicomicads.enabled():
+    if run_ads and not aiads.enabled(aicomicads.KIND):
         runlog.say("comicAdsLlm is off; nothing to do.\n")
         run_ads = False
     run_chapters = "chapters" in phase_set
@@ -238,7 +239,7 @@ def run_only(phases: Sequence[str], in_path: str, out_path: str, *,
 
     needs_im = (
         ai_empty
-        or (run_ads and bool(aicomicads.resolve_models()))
+        or (run_ads and bool(aiads.models_for(aicomicads.KIND)))
         or run_chapters
     )
     if needs_im and tooldeps.require_tools(program,

@@ -83,6 +83,7 @@ from medialib.cli.convert_images import (
 from medialib.launch import launch
 from medialib.lib import (
     adequacy,
+    aiads,
     aicomicads,
     aicomicchapters,
     aicomiccrop,
@@ -1471,24 +1472,23 @@ def _name_in_folder(source_path: str, file_name: str) -> str:
 def _detect_ads(
     pages: list[str], file_name: str, *,
     chapters=(), models=(), meter_file: str = "", turn=None,
-) -> list[bool]:
-    names = [os.path.basename(path) for path in pages]
-    verdicts: list[bool] = [False] * len(pages)
+) -> list[aiads.Verdict | None]:
+    verdicts: list[aiads.Verdict | None] = [None] * len(pages)
     turn_ctx = (
         turn(len(pages)) if turn is not None else contextlib.nullcontext()
     )
     with turn_ctx, llmclient.guarded("the ad check of %s" % file_name, log):
-        verdicts = aicomicads.are_ads(
-            pages, book_name=file_name, page_names=names,
-            chapters=chapters, models=models, meter_file=meter_file)
+        verdicts = aicomicads.verdicts(
+            pages, book_name=file_name, chapters=chapters, models=models, meter_file=meter_file)
     return verdicts
 
 
 def _scan_pages(pages: list[str], file_name: str, *, models,
                 meter_file: str = "", turn=None) -> aicomicscan.Scan:
-    """Which of a book's ``pages`` are ads and what each starts, from one look
-    at each (aicomicscan); no ads and nothing read when that fails."""
-    scan = aicomicscan.Scan([False] * len(pages), None)
+    """The verdict on each of a book's ``pages`` as an ad, and what each starts,
+    from one look at each (aicomicscan); no verdicts and nothing read when that
+    fails."""
+    scan = aicomicscan.Scan([None] * len(pages), None)
     turn_ctx = (
         turn(len(pages)) if turn is not None else contextlib.nullcontext()
     )
@@ -1499,29 +1499,22 @@ def _scan_pages(pages: list[str], file_name: str, *, models,
     return scan
 
 
-def _apply_ad_verdicts(pages: list[str], verdicts: list[bool],
+def _apply_ad_verdicts(pages: list[str], verdicts: list[aiads.Verdict | None],
                        file_name: str) -> set[int]:
     """The pages found to be ads deleted, and their indices. A page named as
     the book's cover stays, whatever the model took it for."""
-    to_drop = [
-        (index, path, os.path.basename(path))
-        for index, (path, is_ad) in enumerate(zip(pages, verdicts, strict=True))
-        if is_ad and not is_cover_name(path)
-    ]
-    if not to_drop:
-        return set()
-    if len(to_drop) >= len(pages):
-        log("%s: every page looked like an ad; keeping all %d page(s)"
-            % (file_name, len(pages)))
-        return set()
     dropped: set[int] = set()
-    for index, path, name in to_drop:
+    for index in aiads.to_drop(
+            verdicts, aicomicads.KIND, paths=pages, name=file_name,
+            protected=[at for at, page in enumerate(pages)
+                       if is_cover_name(page)]):
         try:
-            os.remove(path)
-        except OSError:
+            os.remove(pages[index])
+        except OSError as error:
+            log("%s: %s could not be removed: %s"
+                % (file_name, os.path.basename(pages[index]), error))
             continue
         dropped.add(index)
-        runlog.detail("%s: %s - dropped ad page" % (file_name, name))
     return dropped
 
 
@@ -1663,7 +1656,7 @@ def apply_book_phases(
     def step_scan() -> None:
         if result.all_empty or not looks_for_chapters():
             return
-        models = aicomicads.resolve_models()
+        models = aiads.models_for(aicomicads.KIND)
         if not models:
             return
         pages = state["pages"]
@@ -1672,13 +1665,13 @@ def apply_book_phases(
         state["scan"] = _scan_pages(
             pages, _name_in_folder(source_path, file_name), models=models,
             meter_file=ads_meter, turn=ads_turn)
-        state["ad_verdicts"] = state["scan"].ads
+        state["ad_verdicts"] = state["scan"].verdicts
 
     def step_ads() -> None:
         if result.all_empty or state["scan"] is not None:
             return
         pages = state["pages"]
-        ads_models = aicomicads.resolve_models() if pages else []
+        ads_models = aiads.models_for(aicomicads.KIND) if pages else []
         if not ads_models:
             return
         state["ad_verdicts"] = _detect_ads(

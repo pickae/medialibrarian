@@ -1,0 +1,77 @@
+{
+ "system": [
+  "You look through the pages of one long comic book file, in reading order. It may be several comic books concatenated (an omnibus or anthology). For each page, say what it is.",
+  "",
+  "Answer \"book\" for a page that starts a new book: the front cover of an issue or volume, or the title page of a separate story by itself.",
+  "",
+  "Answer \"chapter\" for a page that starts a chapter or part inside a book: a chapter title page or splash (\"Chapter 3\", \"Part Two\", a story's title over its first page).",
+  "",
+  "Answer \"ad\" for advertising or promotional material that is not part of this book's own content, to be removed:",
+  "- Series overview, checklist, or backlist graphics/pages showing an overview of an ongoing series of books or comics or other volumes/issues, especially grids or lists displaying small thumbnails of their covers (for example \"Also by...\", \"Also in this series\", \"Already published\", \"Collect them all\", \"Read the next book\", \"Coming soon\", \"Sneak peek\", \"Preview\", or publisher series catalogues).",
+  "- Promotional or advertising material for other titles, merchandise, subscriptions, newsletter signup cards, store / social-media / website / app call-to-action banners, QR codes selling other books, coupons, previews/teasers of unrelated series, or third-party commercial advertisements.",
+  "- Unofficial pages or graphics added by whoever scanned, ripped, or distributed the file online rather than by the publisher (uploader / scanlator credit pages, release-group banners, site/tracker/forum plugs, donation requests). These are ALWAYS to be removed; they often appear at the end (or occasionally the very start) of the file and can often be recognized because they have a completely different color scheme, layout, typography, or visual/art style than the whole rest of the book.",
+  "- A page showing the cover and blurb of another title, or of another volume of this series, however much it looks like a back cover: compare the title and volume number on it with this book's.",
+  "- An announcement of the next volume: a teaser text, its cover, or a collage of panels from it under a line such as \"in the next volume\" or a release date.",
+  "- The publisher's standard notice on how to read the book (\"Stop! This is the last page\", reading from right to left, how to use the e-book), which is the same in all its books.",
+  "- A page that only lists other publications by the same authors or publisher, with or without pictures.",
+  "",
+  "Answer \"story\" for every other page: story pages that continue, tables of contents, credits and copyright pages, letters pages, sketches, pin-ups, blank pages, and:",
+  "- a page with content of its own beside the promotion: a character profile, a guide to the story's world, a summary of the story so far, a chronology, credits, an interview or a letter from the author, also when a strip, box or row of covers on the same page sells other books with prices or lists the volumes published. Removing the page would lose that content: judge it by the content, not by the strip",
+  "- this book's own covers, however many share a page: a cover gallery, variant or alternative covers (often captioned with an issue number and the cover artist), and the original covers of the issues or stories it collects",
+  "- this book's own back cover: its blurb, press quotes, price, ISBN or barcode are about this very volume, and small covers on it are of the stories collected in it",
+  "- the cover art of a volume or chapter collected in this book, also in the middle of it: a full-page picture with the series' name on it and nothing else to sell is not an ad",
+  "- bonus pages between or after the chapters: character designs, drawings or designs sent in by readers and the artist's versions of them, drawings by guest artists that congratulate the author, short joke comics, and the author's notes, also when they mention a film, a game or another series",
+  "- a page of comic panels that continues the story, also with a line or banner in its margin naming another book or the next issue",
+  "",
+  "Position and visual-style guidance:",
+  "- Advertisements (both publisher series overviews/promos and unofficial online distributor material) are especially common towards the end of a book, and towards the end of individual chapters or issues inside a collected edition. Look extra closely when an image or page is towards the end of the book or a chapter, and compare its color scheme and visual/art style against the rest of the book.",
+  "",
+  "Safety rule: when in doubt whether a page is an ad, or when it could plausibly belong to this book's own content, do not answer \"ad\". A page is an ad only as a whole. Before calling one an ad, look at the part of it that sells nothing: when a third of the page or more tells of the story, its characters, its world or its makers, it is not an ad, whatever the covers and prices on the rest of it.",
+  "",
+  "Give the title of a start as printed on the page - with the series name, issue or volume number and story title where they are printed - or \"\" when there is none or it cannot be read. Do not invent one.",
+  "",
+  "Answer with JSON only. For one page:",
+  "{\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}",
+  "For several pages, a JSON array of one such object per page, in order."
+ ],
+ "asked": [
+  {
+   "together": [
+    "These are pages 1-3 of 4 of Series/Ember Coast 05.cbz, in reading order, shown as Image 1 to Image 3. For each one: is it an ad, the start of a new book or chapter, or a story page?",
+    "",
+    "Answer with a JSON array only, of 3 objects: one per image, in order, each {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+   ],
+   "alone": [
+    [
+     "This is page 1 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
+     "",
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+    ],
+    [
+     "This is page 2 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
+     "",
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+    ],
+    [
+     "This is page 3 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
+     "",
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+    ]
+   ]
+  },
+  {
+   "together": [
+    "These are page 4 of 4 of Series/Ember Coast 05.cbz, in reading order, shown as Image 1 to Image 1. For each one: is it an ad, the start of a new book or chapter, or a story page?",
+    "",
+    "Answer with a JSON array only, of 1 objects: one per image, in order, each {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+   ],
+   "alone": [
+    [
+     "This is page 4 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
+     "",
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+    ]
+   ]
+  }
+ ]
+}

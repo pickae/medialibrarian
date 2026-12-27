@@ -325,7 +325,7 @@ class TestConvertComicsWritesChapters:
     @pytest.fixture(autouse=True)
     def _model(self, monkeypatch):
         monkeypatch.setattr(cc.aicomicchapters, "enabled", lambda: True)
-        monkeypatch.setattr(cc.aicomicads, "resolve_models", lambda: [])
+        monkeypatch.setattr(cc.aiads, "models_for", lambda _kind: [])
 
     def _chapters(self, book, name, **settings):
         result = cc.apply_book_phases(str(book), name, ("chapters",),

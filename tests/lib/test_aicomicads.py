@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import pytest
 
 from medialib.cli import convert_comics as cc
-from medialib.lib import aicomicads, settings
+from medialib.lib import aiads, aicomicads, settings
 from medialib.lib.comicchapters import ComicChapter
 
 pytestmark = pytest.mark.pure
@@ -34,7 +34,7 @@ class _FakeBound:
         return self._sees
 
     def ask_pictures(self, system, group_prompt, alone_prompt, images, tally,
-                     *, objects=False):
+                     *, objects=False, reask=None):
         self.calls.append({
             "system": system,
             "group_prompt": group_prompt,
@@ -59,27 +59,7 @@ class _FakeLlm:
         yield self._bound
 
 
-class TestPromptAndChapters:
-    def test_system_prompt_covers_requested_ad_patterns(self):
-        lower = aicomicads.SYSTEM.lower()
-        assert "small thumbnails" in lower
-        assert "ongoing series" in lower
-        assert "towards the end" in lower
-        assert "different color scheme" in lower
-        assert "art style" in lower
-        assert "distributed the file online" in lower or "distributor" in lower
-
-    def test_group_prompt_gives_contiguous_range_and_total(self):
-        text = aicomicads.group_prompt(range(1, 9), 48, book_name="Asterix 01.cbz")
-        assert "You are looking at pages 1-8 in that order out of a total 48" in text
-        assert "Asterix 01.cbz" in text
-        assert "Image 1 to Image 8" in text
-
-    def test_group_prompt_handles_non_contiguous_pages(self):
-        text = aicomicads.group_prompt([3, 6, 8], 48)
-        assert "You are looking at pages 3, 6, 8 in that order out of a total 48" in text
-        assert "Image 1 to Image 3" in text
-
+class TestChapters:
     def test_chapter_overlap_single_and_spanning(self):
         chapters = [
             ComicChapter(0, "Opening"),
@@ -99,33 +79,8 @@ class TestPromptAndChapters:
 
         assert aicomicads.chapter_overlap(range(1, 9), 48, []) == ""
 
-    def test_prompts_embed_chapter_overlap_when_present(self):
-        chapters = [ComicChapter(0, "Part One"), ComicChapter(10, "Part Two")]
-        gp = aicomicads.group_prompt([9, 10, 11, 12], 20, chapters=chapters)
-        assert 'Chapter 1 "Part One"' in gp
-        assert 'Chapter 2 "Part Two"' in gp
-        pp = aicomicads.page_prompt(10, 20, chapters=chapters)
-        assert 'Chapter 1 "Part One"' in pp
-        assert "end of this chapter" in pp
 
-
-class TestParseVerdict:
-    @pytest.mark.parametrize("answer,expected", [
-        ('{"verdict": "ad", "confidence": "high", "why": "series cover grid"}', True),
-        ('{"verdict": "ad", "confidence": "medium", "why": "scanlator banner"}', True),
-        ('{"verdict": "ad", "confidence": "low", "why": "maybe"}', False),
-        ('{"verdict": "ad", "confidence": 0.75, "why": "non-string"}', False),
-        ('{"verdict": "ad", "why": "missing confidence"}', False),
-        ('{"verdict": "book", "confidence": "high", "why": "story panels"}', False),
-        ('{"verdict": "unsure", "confidence": "high", "why": "ambiguous"}', False),
-        ("not json at all", False),
-    ])
-    def test_parse_verdict(self, answer, expected):
-        should_drop, _why = aicomicads.parse_verdict(answer)
-        assert should_drop is expected
-
-
-class TestAreAds:
+class TestVerdicts:
     def test_batches_pages_with_range_and_chapters_and_fallback(self, tmp_path, monkeypatch):
         monkeypatch.setenv("comicAdsLlm", "on")
         monkeypatch.setenv("comicAdsBatch", "3")
@@ -153,14 +108,15 @@ class TestAreAds:
             [json.dumps({"verdict": "ad", "confidence": "medium", "why": "series thumbnail grid"})],
         ])
 
-        verdicts = aicomicads.are_ads(
+        verdicts = aicomicads.verdicts(
             paths,
             book_name="Album.cbz",
             chapters=chapters,
             models=[_FakeLlm(bound1), _FakeLlm(bound2)],
             prepare=lambda src, _dest: src,
         )
-        assert verdicts == [False, False, True, False, True]
+        assert [verdict.verdict for verdict in verdicts] == [
+            "book", "book", "ad", "book", "ad"]
         assert len(bound1.calls) == 2
         assert "pages 1-3 in that order out of a total 5" in bound1.calls[0]["group_prompt"]
         assert 'Chapter 1 "Issue 1"' in bound1.calls[0]["group_prompt"]
@@ -175,8 +131,12 @@ class TestAreAds:
         p = tmp_path / "01.avif"
         p.write_bytes(b"fake")
         bound = _FakeBound("vision-1", [])
-        assert aicomicads.are_ads([str(p)], models=[_FakeLlm(bound)]) == [False]
+        assert aicomicads.verdicts([str(p)], models=[_FakeLlm(bound)]) == [None]
         assert bound.calls == []
+
+
+def _judged(*ads):
+    return [aiads.Verdict("ad" if ad else "book", "high") for ad in ads]
 
 
 class TestDropAdPages:
@@ -187,10 +147,10 @@ class TestDropAdPages:
 
         def judged(pages, **_kwargs):
             shown.extend(os.path.basename(page) for page in pages)
-            return verdicts
+            return _judged(*verdicts)
 
-        monkeypatch.setattr(cc.aicomicads, "resolve_models", lambda: ["model"])
-        monkeypatch.setattr(cc.aicomicads, "are_ads", judged)
+        monkeypatch.setattr(cc.aiads, "models_for", lambda _kind: ["model"])
+        monkeypatch.setattr(cc.aicomicads, "verdicts", judged)
         result = cc.apply_book_phases(str(book), "Book.cbz", ("ads",))
         return shown, result.ads_dropped
 
@@ -217,11 +177,11 @@ class TestDropAdPages:
                                                          monkeypatch):
         (tmp_path / "page_1.avif").write_bytes(b"one")
         told = []
-        monkeypatch.setattr(cc.aicomicads, "resolve_models", lambda: ["model"])
+        monkeypatch.setattr(cc.aiads, "models_for", lambda _kind: ["model"])
         monkeypatch.setattr(
-            cc.aicomicads, "are_ads",
+            cc.aicomicads, "verdicts",
             lambda pages, *, book_name, **_kw:
-                told.append(book_name) or [False] * len(pages))
+                told.append(book_name) or _judged(*[False] * len(pages)))
         for source_path in ("/comics/Ember Coast/05.cbz", "05.cbz", ""):
             cc.apply_book_phases(str(tmp_path), "05.cbz", ("ads",),
                                  source_path=source_path)

@@ -12,7 +12,7 @@ The pages are shown as the ad check shows them (its geometry is the larger,
 for small print), to its models, and a request holds no more pages than either
 task's setting allows. The answers are taken by the two modules' own rules:
 
-* only a confident "ad" removes a page (:func:`aiads.should_drop`), and a page
+* only a confident "ad" removes a page (:func:`aiads.to_drop`), and a page
   with no answer is kept;
 * a start is sure or unsure as :func:`aicomicchapters.parse_page` reads it,
   and a page with no answer from any model leaves the book without chapters.
@@ -23,7 +23,6 @@ The requests are counted with the ad check's.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
@@ -83,10 +82,10 @@ SYSTEM = "\n\n".join((
 
 
 class Scan(NamedTuple):
-    """What one look at a book's pages found: whether each is an ad to
-    remove, and what each starts - None when a page went unanswered."""
+    """What one look at a book's pages found: the verdict on each as an ad,
+    and what each starts - None when a page went unanswered."""
 
-    ads: list[bool]
+    verdicts: list[aiads.Verdict | None]
     reads: list[PageRead] | None
 
 
@@ -110,18 +109,17 @@ def group_prompt(pages: Sequence[int], total: int, book_name: str = "") -> str:
                where, len(pages), len(pages), _SHAPE))
 
 
-def parse_page(answer: str) -> tuple[bool, str, PageRead]:
-    """Whether one page's answer is a confident ad, why, and what the page
-    starts; a page to keep that starts nothing for an answer that is none."""
+def parse_page(answer: str) -> tuple[aiads.Verdict | None, PageRead]:
+    """The verdict on one page as an ad, None for a page that is not said to be
+    one, and what the page starts."""
     found = llmclient.longest_json(answer or "")
     if not isinstance(found, dict):
-        return False, "", PageRead()
+        return None, PageRead()
     kind = str(found.get("page") or "").strip().lower()
     if kind == "ad":
-        drop, why = aicomicads.parse_verdict(
-            json.dumps({**found, "verdict": "ad"}))
-        return drop, why, PageRead()
-    return False, "", aicomicchapters.parse_page(
+        return aiads.parse_verdict(
+            json.dumps({**found, "verdict": "ad"})), PageRead()
+    return None, aicomicchapters.parse_page(
         json.dumps({**found, "starts": kind}))
 
 
@@ -133,7 +131,7 @@ def scan_pages(
     meter_file: str = "",
     prepare: Callable[[str, str], str] | None = None,
 ) -> Scan:
-    """Which pages of ``paths`` (in reading order) are ads, and what each
+    """The verdict on each page of ``paths`` (in reading order), and what each
     starts, from one look at each by the vision ``models``."""
     count = len(paths)
     answers = llmpages.ask(
@@ -151,14 +149,7 @@ def scan_pages(
         failed=lambda model, error, _left: runlog.log(
             "%s: the ad and chapter check failed on %s: %s"
             % (book_name or "book", model, error))).answers
-    ads: list[bool] = []
-    reads: list[PageRead] = []
-    for path, answer in zip(paths, answers, strict=True):
-        is_ad, why, read = parse_page(answer)
-        if is_ad:
-            runlog.log("%s: %s: dropped ad (%s)"
-                       % (book_name or "book", os.path.basename(path), why))
-        ads.append(is_ad)
-        reads.append(read)
+    pages = [parse_page(answer) for answer in answers]
     whole = aicomicchapters.all_answered(answers, book_name)
-    return Scan(ads, reads if whole else None)
+    return Scan([verdict for verdict, _read in pages],
+                [read for _verdict, read in pages] if whole else None)
