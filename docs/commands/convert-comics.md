@@ -309,6 +309,9 @@ in two steps:
    it was found among the sure starts and says the same there: those are its chapters, with an
    introduction before them, and the titles are the ones in the table.
 
+What all titles announce, such as "Chapter Three:", is cut off them at the end,
+as [`concat-audio`](concat-audio.md#chapters-and-cover) does it.
+
 An introduction, foreword or editorial before the first story has a chapter of
 its own, and the cover belongs to it. Without one, the pages before the first chapter are
 part of it when they are fewer than 4. Four or more get an entry of their own at page 1,

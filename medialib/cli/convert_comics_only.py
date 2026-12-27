@@ -92,7 +92,8 @@ ONLY_SKIPPED_LOG = os.path.join("convert-comics",
 _PHASE_TASKS = {
     "empty": (llmroster.COMIC_PAGE_CHECK,),
     "ads": (llmroster.COMIC_ADS,),
-    "chapters": (llmroster.COMIC_CHAPTERS, llmroster.COMIC_CONTENTS),
+    "chapters": (llmroster.COMIC_CHAPTERS, llmroster.COMIC_CONTENTS,
+                 llmroster.CHAPTER_TITLES),
 }
 
 

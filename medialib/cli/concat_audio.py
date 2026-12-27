@@ -34,6 +34,7 @@ from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
+    aititles,
     audiostitch,
     bookformat,
     chapters,
@@ -152,6 +153,7 @@ BOOK_SIZE_MARGIN = 1.1
 # The uses of a model a book may make, whose servers the run holds for its
 # workers.
 _LLM_TASKS = (llmroster.AUDIO_CONTENT, llmroster.CONTENTS_SEARCH,
+              llmroster.CHAPTER_TITLES,
               llmroster.COVER_SEARCH, llmroster.COVER_LOOK,
               llmroster.BOOK_TAGS, llmroster.MUSIC_SEARCH)
 BOOK_SIZE_SLACK = 64 * 1024 * 1024
@@ -971,6 +973,13 @@ class Run:
                     joined, meter_file=self.contents_meter)
 
         if chapter_lines:
+            with llmclient.guarded("the look over the chapter titles of %s"
+                                   % name, log):
+                titles = [title for _start, title in
+                          chapters._row_chapters(chapter_lines)]
+                chapter_lines = aicontents.renamed(
+                    chapter_lines,
+                    aititles.plain(titles, meter_file=self.contents_meter))
             step("    Embedding chapters")
             chapters.embed_chapters(chapter_file, chapter_lines, scratch)
 

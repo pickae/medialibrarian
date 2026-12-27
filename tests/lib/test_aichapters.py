@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from medialib.lib import aichapters, llmclient
+from medialib.lib import aichapters, aititles, llmclient
 
 pytestmark = pytest.mark.pure
 
@@ -44,12 +44,16 @@ class Model:
         self._refine = refine or (lambda prompt: json.dumps(
             {"start": _first_line(prompt), "title": _placed_title(prompt)}))
         self._sections = sections
+        self.titles = self.titles_asked = ""
         self._review = review or (lambda prompt: '{"chapters": []}')
 
     def lanes(self):
         return self.jobs
 
     def ask(self, system, prompt, tally=None):
+        if system == aititles.SYSTEM:
+            self.titles_asked = prompt
+            return self.titles
         self.asked.append(prompt)
         if tally is not None:
             tally.add(0.5, 10)
@@ -531,6 +535,21 @@ class TestTheReviewOfTheTitles:
     def test_a_review_that_fails_keeps_every_title(self):
         marks, _ = self._run(lambda p: "no json at all")
         assert [title for _, title in marks] == ["Topic 1", "Topic 21", "Topic 41"]
+
+    @pytest.mark.parametrize("announced", [True, False])
+    def test_the_titles_lose_what_they_all_announce(self, announced):
+        names = ["Ep. 1: Salt", "Ep. 2: Rope", "Ep. 3: Sand"]
+        model = Model(outline=_outline(1, 21, 41), review=lambda prompt: json.dumps(
+            {"chapters": [{"id": "C%d" % number, "title": name}
+                          for number, name in enumerate(names, 1)]}))
+        if announced:
+            model.titles = json.dumps({"titles": [
+                {"id": number, "announces": "Ep. %d" % number, "kind": "ep."}
+                for number in (1, 2, 3)]})
+        marks = aichapters.generate(_cues(60), model)
+        assert model.titles_asked.count("\n") == 4
+        assert [title for _at, title in marks] == (
+            ["Salt", "Rope", "Sand"] if announced else names)
 
     def test_a_list_of_two_is_not_worth_a_review(self):
         _, model = self._run(None, 1, 21)

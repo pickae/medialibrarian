@@ -471,6 +471,13 @@ SETTINGS: tuple[Setting, ...] = (
             "the model, and when none looks like a cover or no vision model "
             "is set up, the first image is taken: `on` or `off`",
             ("concat-audio", "convert-and-concat"), "on"),
+    Setting("chapterTitlesLlm", "Whether the chapter titles of a joined book, a "
+            "long comic or a recording are shown to a language model to cut off "
+            "what all of them announce, such as `Chapter Three:` (the "
+            "`chapter-titles` task, see docs/models.md): `on` or `off`",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "convert-comics", "convert-video", "generate-chapters",
+             "ingest-movies", "ingest-series", "ytdlp"), "on"),
     Setting("contentsSearchLlm", "Whether a book whose chapters its file names "
             "only number is handed to a language model to search the web for "
             "its table of contents (the `contents-search` task, see "

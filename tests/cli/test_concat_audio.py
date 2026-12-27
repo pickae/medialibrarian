@@ -551,7 +551,7 @@ class TestABooksModelStepsShareOneTimeLimit:
     """A slow or failing model holds a book up for llmItemSeconds at most and
     never costs it: the book is written with what was found by then."""
 
-    def _build(self, monkeypatch, tmp_path, titles):
+    def _build(self, monkeypatch, tmp_path, titles, embed=lambda *_a: ""):
         folder = tmp_path / "Book"
         folder.mkdir()
         for number in (1, 2):
@@ -568,7 +568,7 @@ class TestABooksModelStepsShareOneTimeLimit:
         monkeypatch.setattr(ca.chapters, "chapters_from_files",
                             lambda _list: ["one", "two"])
         monkeypatch.setattr(ca.aicontents, "book_titles", titles)
-        monkeypatch.setattr(ca.chapters, "embed_chapters", lambda *a, **k: "")
+        monkeypatch.setattr(ca.chapters, "embed_chapters", embed)
         monkeypatch.setattr(ca.thumbnails, "embed_thumbnail", lambda *a, **k: "")
         monkeypatch.setattr(ca.aibooktags, "enabled", lambda: False)
         monkeypatch.setattr(ca.durationcheck, "checking", lambda: False)
@@ -606,6 +606,18 @@ class TestABooksModelStepsShareOneTimeLimit:
         built = self._build(monkeypatch, tmp_path, titles)
         assert built.endswith("Book.mp3") and os.path.isfile(built)
         assert isinstance(asked[0], ca.llmclient.OutOfTimeError)
+
+    def test_the_titles_lose_what_they_all_announce(self, monkeypatch, tmp_path):
+        embedded = []
+        monkeypatch.setattr(ca.aititles, "plain", lambda titles, **_more: [
+            title.split(": ")[1] for title in titles])
+        rows = ["CHAPTER01=00:00:00.000", "CHAPTER01NAME=Part One: Salt",
+                "CHAPTER02=00:00:09.000", "CHAPTER02NAME=Part Two: Rope"]
+        assert self._build(
+            monkeypatch, tmp_path, lambda *_a, **_k: rows,
+            embed=lambda _file, lines, _scratch: embedded.append(list(lines)))
+        assert embedded == [[rows[0], "CHAPTER01NAME=Salt",
+                             rows[2], "CHAPTER02NAME=Rope"]]
 
     def test_a_step_that_breaks_still_leaves_the_book(self, monkeypatch, tmp_path):
         def titles(*args, **kwargs):

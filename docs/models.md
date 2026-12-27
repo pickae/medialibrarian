@@ -280,6 +280,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `cover-search` | web | reasoning | balanced | - |
 | `cover-look` (picking among web results or unnamed folder images) | vision | - | light | - |
 | `contents-search` | web | reasoning | balanced | - |
+| `chapter-titles` (cutting off what all titles of a joined book or a long comic announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | - |
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
@@ -343,7 +344,7 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
+| none - read or classify straight off | `chapters`, `chapter-titles`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
 | medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
 
@@ -530,6 +531,7 @@ Every task:
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | no | no | no | `concat-audio` |
+| `chapter-titles` | one request per list | no | no | `concat-audio`, `convert-comics` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |
 | `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
