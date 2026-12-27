@@ -1,13 +1,14 @@
 # `ocr-document`
 
 Makes scanned documents searchable - or, with `-l`, recreates them as LaTeX
-projects, with the drawings redrawn in TikZ if you like.
+projects, with the drawings redrawn in TikZ if you like. With `-O ads` it only
+takes the advertisement pages out of PDFs.
 
-    ocr-document [options] <inputDir> <outputDir>
+    ocr-document [options] <input> <outputDir>
 
 | At a glance | |
 | --- | --- |
-| **Takes** | a folder tree of PDFs, folders of page images, and archives of page images or PDFs |
+| **Takes** | a folder tree of PDFs, folders of page images, and archives of page images or PDFs; or a single PDF or archive |
 | **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` with a text layer, or with `-l` a folder `<name>/` with a LaTeX project and its PDF |
 | **Input** | never modified |
 | **Reruns** | a document already in the output is skipped (`-R output` makes it again) |
@@ -24,7 +25,7 @@ projects, with the drawings redrawn in TikZ if you like.
 | `a/box.zip` with several PDFs | `a/box/<name>.pdf` each |
 
 With `-l` each `.pdf` on the right is a folder of that name. Images lying in
-`<inputDir>` itself make one document with that folder's name. Pages are put in
+`<input>` itself make one document with that folder's name. Pages are put in
 the order of their numbers, `page 2` before `page 10`. Where two documents
 would get the same name, the second is called `<name>-2`.
 
@@ -95,6 +96,30 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
   still does.
 - For image folders and archives, ad pages are dropped before the pages are
   bound into a PDF. Set `documentAdsLlm=off` to skip the check.
+
+## Only the ad pages (`-O ads`)
+
+    ocr-document -A -O ads <input> <outputDir>
+
+Writes every PDF without its ad pages and **changes nothing else**: no text is
+added, no picture is scaled or coded again. It takes any PDF, not only scans, and
+also those `ocr-document` made earlier, which stay searchable. The check is the
+one above.
+
+| A PDF | What becomes of it |
+| --- | --- |
+| with ad pages | written without them; the run names them by their numbers in the input |
+| without any | copied as it is, so the output is complete |
+| with a digital signature | copied as it is, and named as signed |
+| that could not be checked: it needs a password, a page cannot be drawn, no model answered | **not written**, and the run ends with an error |
+
+- The input stays as it is, so a wrongly dropped page is still there.
+- A page no model gave a readable verdict on is kept and named.
+- Page images are left out, with a line that says how many documents they are.
+- Needs `-A` and a vision model. With `documentAdsLlm=off` it does nothing.
+- Cannot be combined with `-l`, `-t` or `-m`.
+- Needs only `pdfinfo`, `pdftoppm` and `qpdf`, and what unpacks an archive.
+- A PDF already in the output is skipped, also one a run without `-O` made.
 
 ## LaTeX projects (`-l`)
 

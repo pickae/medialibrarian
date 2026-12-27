@@ -1,16 +1,17 @@
 searchable PDFs and LaTeX from scanned documents
 
 Usage:
-    ocr-document [options] <inputDir> <outputDir>
+    ocr-document [options] <input> <outputDir>
 
-Each scanned document in <inputDir> gets a searchable PDF in <outputDir>, in
+Each scanned document in <input>, a folder, gets a searchable PDF in <outputDir>, in
 the same sub-folder structure:
-    <inputDir>/a/report.pdf      ->   <outputDir>/a/report.pdf
-    <inputDir>/a/letter/*.jpg    ->   <outputDir>/a/letter.pdf
-    <inputDir>/a/book.zip        ->   <outputDir>/a/book.pdf
+    <input>/a/report.pdf         ->   <outputDir>/a/report.pdf
+    <input>/a/letter/*.jpg       ->   <outputDir>/a/letter.pdf
+    <input>/a/book.zip           ->   <outputDir>/a/book.pdf
 A document is a PDF, a folder of page images, or an archive of page images or
-PDFs. With -l each gets a folder with its LaTeX project instead:
-    <inputDir>/a/report.pdf      ->   <outputDir>/a/report/main.tex
+PDFs. <input> can also be one PDF or archive. With -l each document gets a
+folder with its LaTeX project instead:
+    <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
 
 Options:
@@ -29,6 +30,12 @@ Options:
                     for no limit. The text is read at full resolution first.
                     With -l it is the figures that are limited. Default: the
                     documentMaxResolution setting, 300dpi as shipped.
+    -O, --only <phases>
+                    Only these phases: ads writes each PDF without its
+                    advertisement pages, which a vision model finds, and
+                    changes nothing else: no text is added, no picture
+                    touched. One without any is copied. Page images are left
+                    out. Needs -A; not with -l, -t or -m.
     -R, --redo <parts>
                     Do these again although they are there already: output.
                     Everything else stays as it is.
