@@ -64,7 +64,8 @@ Options:
                     <name>.chapters.txt beside it, worked out from a
                     transcript of the speech, and write the transcript into
                     the output as well (a transcript sidecar is used rather
-                    than transcribing again); and let the cover search and
+                    than transcribing again); make the titles of the chapters
+                    a source has better; and let the cover search and
                     the other steps that ask a model do so. Without -A none
                     is asked.
     -P, --prompt <text>

@@ -72,7 +72,10 @@ encoded.
 
 A video that has no chapters is given some, worked out by the language model the
 `llm` [settings](../settings.md) name, the way `generate-chapters` does it.
-A video that has chapters keeps them.
+A video that has chapters keeps them, with
+[better titles](generate-chapters.md#better-titles) in the output.
+[`generate-chapters -w -O`](generate-chapters.md#only-adding-or-only-improving--o)
+does either for a video that is not to be converted.
 
 `-R chapters`, with `-A`, gives them new ones all the same. A video that is
 converted already has its chapters replaced in place, without a new encode

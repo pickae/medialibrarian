@@ -57,6 +57,7 @@ from medialib.lib import (
     bitrates,
     bookformat,
     channellayout,
+    chapterimprove,
     chapters,
     chunkdecision,
     clioptions,
@@ -75,6 +76,7 @@ from medialib.lib import (
     opuswiden,
     ramscratch,
     redo,
+    runcontext,
     runlog,
     safety,
     segments,
@@ -95,7 +97,7 @@ if TYPE_CHECKING:
 # The uses of a model a track may make, whose servers the run holds for its
 # workers.
 _LLM_TASKS = (llmroster.AUDIO_CONTENT, llmroster.COVER_SEARCH,
-              llmroster.COVER_LOOK)
+              llmroster.COVER_LOOK, llmroster.CHAPTER_TITLES)
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -173,7 +175,8 @@ A |  | Let language models help (docs/models.md): add chapters to
                     <name>.chapters.txt beside it, worked out from a
                     transcript of the speech, and write the transcript into
                     the output as well (a transcript sidecar is used rather
-                    than transcribing again); and let the cover search and
+                    than transcribing again); make the titles of the chapters
+                    a source has better; and let the cover search and
                     the other steps that ask a model do so. Without -A none
                     is asked.
 P | <text> | With -A: your own instructions for the chapters made from a
@@ -1500,6 +1503,7 @@ class Run:
             # from the extension it is handed.
             chapters.attach_chapters(source, out, tmp_dir, self.script_dir)
             self._say_chapters(relative, source)
+            self._better_chapter_titles(relative, out, tmp_dir)
             # Cover art often lives ONLY inside the source, so it is pulled from
             # there; a sidecar image sharing the track name overrides it below.
             # Not from a video, whose "video stream" is not cover art - but a
@@ -1576,6 +1580,24 @@ class Run:
         else:
             runlog.detail("    %s: no chapters - the source carried none"
                           % relative)
+
+    def _better_chapter_titles(self, relative: str, made: str,
+                               tmp_dir: str) -> None:
+        """-A: the titles of the chapters ``made`` took over from its source
+        made better (:mod:`medialib.lib.chapterimprove`). Not for a file of a
+        book, whose chapters are looked at once they are all together."""
+        if self.books is not None or not runcontext.get(runcontext.AI_VARIABLE):
+            return
+        with llmclient.time_limit(llmroster.item_seconds()), llmclient.guarded(
+                "the look over the chapter titles of %s" % relative, log):
+            rows = chapters.rows_of(made)
+            better = chapterimprove.improved_rows(
+                rows, os.path.splitext(os.path.basename(relative))[0],
+                meter_file=self.model_meter)
+            if better != rows and chapters.write_chapters(
+                    made, better, tmp_dir) != 0:
+                runlog.error("%s: the better chapter titles could not be written "
+                             "into it" % relative)
 
     def _online_cover(self, relative: str, source: str, tmp_dir: str,
                       seconds: float | None = None, mono: bool | None = None,
@@ -1698,6 +1720,7 @@ class Run:
 
             chapters.attach_chapters(source, stage, tmp_dir, self.script_dir)
             self._say_chapters(relative, source)
+            self._better_chapter_titles(relative, stage, tmp_dir)
             # A video source's "video stream" is not cover art, so it is not
             # pulled in - the online search and a sidecar image still apply,
             # the same rule a whole-file encode follows.
