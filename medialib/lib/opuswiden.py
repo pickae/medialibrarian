@@ -16,8 +16,10 @@ import struct
 from collections.abc import Callable
 from typing import NamedTuple
 
+from medialib.lib import oggopus
+
 __all__ = ["BadPacket", "Head", "head_for", "packet_samples", "parse_head",
-           "silence", "widener"]
+           "silence", "widen_file", "widener"]
 
 
 class BadPacket(ValueError):
@@ -289,3 +291,28 @@ def widener(source: Head, target: Head) -> Callable[[bytes], bytes] | None:
             else given[place] for number, place in enumerate(places)])
 
     return widen
+
+
+def widen_file(source: str, dest: str, channels: int) -> bool:
+    """An Ogg Opus file with ``channels``, its tags, cover and length kept.
+    False, and nothing written, where it cannot be had without encoding."""
+    try:
+        with open(source, "rb") as handle:
+            first, tags, *audio = oggopus.packets(handle)
+            handle.seek(0)
+            position = oggopus.last_position(handle)
+        head = parse_head(first)
+        target = head_for(channels)._replace(skip=head.skip, gain=head.gain,
+                                             rate=head.rate)
+        widen = widener(head, target)
+        if widen is None:
+            return False
+        made = [(widen(packet), packet_samples(packet)) for packet in audio]
+    except (BadPacket, oggopus.NotOggOpus, ValueError):
+        return False
+    whole = sum(samples for _, samples in made)
+    # Less than the packets hold, by up to the longest one: the end is trimmed.
+    end = position if 0 < whole - position <= 5760 else None
+    with open(dest, "wb") as handle:
+        oggopus.write(handle, target.packed(), tags, made, end)
+    return True

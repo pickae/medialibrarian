@@ -535,6 +535,7 @@ class TestTheDownmixOption:
         (["--mono"], "The option --mono is gone: use -d mono"),
         (["-s"], "The option -s is gone: use -d 7.1"),
         (["-d", "6.1"], "6.1"),
+        (["-u"], "-u (uniform) needs -g"),
         (["-d", "5.1", "-e", "xheaac"],
          "-e xheaac holds stereo at most, not -d 5.1.")])
     def test_a_run_it_cannot_do_is_refused_with_the_way_out(

@@ -433,7 +433,8 @@ def downmix_refusal(codec: str, downmix: str) -> str:
 
 
 def wav_argv(source: str, rate: int, downmix: int = 0,
-             start: str = "", duration: str = "") -> list[str]:
+             start: str = "", duration: str = "",
+             layout: str = "") -> list[str]:
     """ffmpeg decoding one source's first audio stream to WAVE on stdout.
 
     16-bit signed, because that is the one word size both encoders document
@@ -446,6 +447,7 @@ def wav_argv(source: str, rate: int, downmix: int = 0,
     <downmix> is the channel count to fold the source down to - 1 for mono, 2
     for a surround source - and 0 for "as it is". The
     encoder has no downmix of its own, so this is the only place one can happen.
+    <layout> is a filter that puts the source into a layout instead.
 
     <start> and <duration> cut one time range out instead of taking the whole
     file, which is what makes this the chunk decoder as well as the whole-file
@@ -466,9 +468,13 @@ def wav_argv(source: str, rate: int, downmix: int = 0,
     if start and duration:
         begin = max(0.0, float(start) - SEEK_LEAD)
         argv += ["-copyts", "-ss", "%.9f" % begin]
-        cut = ["-af", "atrim=start=%.9f:end=%.9f,asetpts=PTS-STARTPTS"
+        cut = ["atrim=start=%.9f:end=%.9f,asetpts=PTS-STARTPTS"
                % (float(start), float(start) + float(duration))]
-    argv += ["-i", source, "-map", "0:a:0", "-map_metadata", "-1"] + cut
+    if layout:
+        cut.append(layout)
+    argv += ["-i", source, "-map", "0:a:0", "-map_metadata", "-1"]
+    if cut:
+        argv += ["-af", ",".join(cut)]
     if downmix:
         argv += ["-ac", str(downmix)]
     return argv + ["-ar", str(rate), "-c:a", "pcm_s16le", "-f", "wav", "-"]

@@ -49,6 +49,15 @@ short for two; and nothing is cut unless the run is expected to finish at least
 Both floors are the `audioChunkMinSeconds` and `audioChunkMinSavingSeconds`
 [settings](../settings.md).
 
+With `-g <depth>` the files under one folder are judged together, by their average
+bitrate weighted by length: all of them are re-encoded or none is. `-u` adds that
+they come out alike, so that they can be joined. Where they differ in format,
+channel layout or sample rate, all are re-encoded whatever their bitrate, to the
+widest layout among them, up to `-d`, and one sample rate. Opus files under the
+threshold that differ in layout only are widened without encoding them again, with
+`-c`. This is what [`convert-and-concat`](convert-and-concat.md#a-book-whose-files-differ)
+uses.
+
 ## The re-encode threshold (`-T`)
 
 The threshold is tuned to the 46 kbps Opus default - 90 kbps, or 50 kbps in a

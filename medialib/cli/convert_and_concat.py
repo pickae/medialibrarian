@@ -17,10 +17,10 @@ that exits non-zero ends this run rather than being skipped - except a
 concatenation, which fails only the books it was handed, so the rest are still
 joined and the run ends non-zero after them.
 
-A BOOK is a folder whose audio is all one type, or an archive standing in for
-one. That is asked of the input before the run spends itself on it: mp3 and flac
-in one folder can never be joined into a single file, so transcoding such a tree
-would be work with nothing to show for it.
+A BOOK is a folder of audio, or an archive standing in for one. The conversion
+makes the files of a book alike where they differ. Under -c nothing is
+converted, so there a book is a folder whose audio is all one type; an input
+that holds none is refused before the run spends itself on it.
 """
 
 import os
@@ -75,7 +75,9 @@ USAGE_HEAD = """Usage:
     Whether a book is converted is decided for the book as a whole: all of its
     files when their average bitrate is high enough to be worth converting, and
     none of them otherwise - one file converted beside others copied as they
-    are could never be joined.
+    are could never be joined. A book whose files differ in format, channel
+    layout or sample rate is converted whatever its bitrate, except for Opus
+    files that differ in layout only: those are evened out as they are.
 
     The intermediate transcoded tree is kept entirely in RAM
     (/dev/shm), so only the final output folder is written to disk.
@@ -163,9 +165,10 @@ def _ingestible_names():
             | {e.lower() for e in enums.VIDEO_EXTENSIONS})
 
 
-def holds_one_audio_type(directory: str) -> bool:
-    """True when <directory> holds audio, recursively, and every audio file in
-    it is ONE type - which is what can be joined into a single file."""
+def holds_a_book(directory: str, only_concat: bool) -> bool:
+    """True when <directory> holds audio, recursively, that this run can join
+    into a single file: any, since the conversion makes the files of a book
+    alike, and under -c only files that are all of ONE type."""
     wanted = _audio_names()
     kinds = set()
     for _parent, _dirs, names in os.walk(directory):
@@ -173,7 +176,7 @@ def holds_one_audio_type(directory: str) -> bool:
             extension = enums.lower_extension_of(name)
             if extension in wanted:
                 kinds.add(extension)
-    return len(kinds) == 1
+    return len(kinds) == 1 or (bool(kinds) and not only_concat)
 
 
 def holds_ingestible_audio(directory: str) -> bool:
@@ -206,12 +209,13 @@ def holds_concat_unit(directory: str) -> bool:
     return any(holds_ingestible_audio(child) for child in children)
 
 
-def input_holds_a_book(in_path: str, sub_folders: bool) -> bool:
+def input_holds_a_book(in_path: str, sub_folders: bool,
+                       only_concat: bool) -> bool:
     """True when the input holds a book at this run's book depth: the input's
     immediate subfolder, or its sub-subfolder with -s."""
     depth = 2 if sub_folders else 1
     for candidate in _at_depth(in_path, depth, want_dirs=True):
-        if holds_one_audio_type(candidate):
+        if holds_a_book(candidate, only_concat):
             return True
     archive_names = {e.lower() for e in enums.ARCHIVE_EXTENSIONS}
     for candidate in _at_depth(in_path, depth, want_dirs=False):
@@ -386,8 +390,8 @@ def main(argv: list, program: str = "convert-and-concat",
     if safety.require_separate_output(in_path, out_path):
         return 1
 
-    if not input_holds_a_book(in_path, sub_folders):
-        _say_no_book(in_path, sub_folders)
+    if not input_holds_a_book(in_path, sub_folders, only_concat):
+        _say_no_book(in_path, sub_folders, only_concat)
         return 1
 
     ramscratch.init_ram_base()
@@ -458,18 +462,23 @@ def main(argv: list, program: str = "convert-and-concat",
         ramscratch.run_exit_cleanup()
 
 
-def _say_no_book(in_path: str, sub_folders: bool) -> None:
+def _say_no_book(in_path: str, sub_folders: bool,
+                 only_concat: bool) -> None:
     """Why a run whose input holds no book refuses to start."""
     where = ("a subfolder of a subfolder of the input" if sub_folders
              else "a subfolder of the input")
     sys.stderr.write("\n")
     sys.stderr.write('Nothing to concatenate: no %s in "%s" holds a '
                      "book.\n" % (where, in_path))
-    sys.stderr.write("A book is a folder whose audio files are all one type "
-                     "(all .mp3, all .opus, ...),\nor an archive standing "
-                     "in for one; a folder mixing two types can never be\n"
-                     "joined into a single file, so converting it would be "
-                     "work with nothing to show.\n")
+    if only_concat:
+        sys.stderr.write("With -c a book is a folder whose audio files are "
+                         "all one type (all .mp3, all .opus, ...),\nor an "
+                         "archive standing in for one: files of two types can "
+                         "only be joined once they\nare converted, which "
+                         "happens without -c.\n")
+    else:
+        sys.stderr.write("A book is a folder of audio files, or an archive "
+                         "standing in for one.\n")
     sys.stderr.write("Nothing was changed.\n")
 
 
@@ -631,8 +640,9 @@ def _transcode_phase(in_path, temp_path, stage, only_concat, downmix, bitrate,
     # Each book judged whole, at the depth this run's books lie at - the same in
     # the staging tree, which mirrors the input's. Judged file by file, a book
     # would come out part converted and part copied as it was, two formats the
-    # concatenation then cannot join.
-    options += ["-g", "2" if sub_folders else "1"]
+    # concatenation then cannot join. Nor can it join files that differ from
+    # the start, so those are made alike.
+    options += ["-g", "2" if sub_folders else "1", "-u"]
     # The staging tree keeps the input's names: the cue sheets are copied into
     # it and the cover search reads the source beside it by the same relative
     # path, and the concatenation names the books and their chapters from it.

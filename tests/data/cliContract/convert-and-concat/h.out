@@ -20,7 +20,9 @@ Usage:
     Whether a book is converted is decided for the book as a whole: all of its
     files when their average bitrate is high enough to be worth converting, and
     none of them otherwise - one file converted beside others copied as they
-    are could never be joined.
+    are could never be joined. A book whose files differ in format, channel
+    layout or sample rate is converted whatever its bitrate, except for Opus
+    files that differ in layout only: those are evened out as they are.
 
     The intermediate transcoded tree is kept entirely in RAM
     (/dev/shm), so only the final output folder is written to disk.

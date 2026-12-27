@@ -111,6 +111,9 @@ class TestEachBookIsJudgedWhole:
         argv = _transcode(phases, tmp_path)
         assert argv[argv.index("-g") + 1] == "1"
 
+    def test_the_files_of_a_book_are_made_alike(self, phases, tmp_path):
+        assert "-u" in _transcode(phases, tmp_path)
+
     def test_with_s_a_book_is_one_level_further_in(self, phases, tmp_path):
         argv = _transcode(phases, tmp_path, sub_folders=True)
         assert argv[argv.index("-g") + 1] == "2"
