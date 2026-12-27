@@ -1087,7 +1087,7 @@ class TestTheAudioPass:
     def test_a_track_listed_under_its_program_too_is_one_track(self,
                                                                monkeypatch):
         """What ffprobe 8.0 prints for a transport stream."""
-        _asked, tracks = self._runs(False, "2\n1\n\n2\n1\n", monkeypatch)
+        _asked, tracks = self._runs("stereo", "2\n1\n\n2\n1\n", monkeypatch)
         assert [track[1] for track in tracks] == ["0", "1"]
 
     @pytest.mark.parametrize("probed, expected", [
