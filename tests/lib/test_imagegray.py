@@ -63,7 +63,8 @@ class TestIsGrayscaleModes:
     def test_auto_prefers_identify_when_present(self, monkeypatch):
         monkeypatch.setattr(imagegray, "judge_on_cpu",
                             lambda _p: pytest.fail("should not fall back"))
-        assert imagegray.judge("page.jpg", "auto", {"chroma_p99": 5}).gray is True
+        assert imagegray.judge("page.jpg", "auto", {
+            "chroma_p99": 5, "chroma_max": 48}).gray is True
         assert imagegray.judge("page.jpg", "auto", {"chroma_p99": 40}).gray is False
 
     def test_auto_falls_back_to_cpu_without_chroma_field(self, monkeypatch):
@@ -116,6 +117,38 @@ class TestIsGrayscaleCpu:
                        "-fill", "red", "-draw", "rectangle 0,0 2,2")
         assert imagegray.judge_on_cpu(p).gray is True
 
+    @pytest.mark.parametrize("identified", [
+        None, {"chroma_p99": 0, "chroma_max": 254}, {"chroma_p99": 0},
+        {"chroma_p99": 0, "chroma_max": 254, "width": 2000, "height": 2830}])
+    @pytest.mark.parametrize("kind", ["png", "jpg"])
+    @pytest.mark.parametrize("colour, side, said", [
+        ("red", 200, "colour (a coloured area)"),
+        ("yellow", 24, "colour (a coloured area)"),
+        ("red", 8, "greys"),
+        ("rgb(150,128,120)", 200, "greys")])
+    def test_a_page_with_a_coloured_area_stays_in_colour(
+            self, tmp_path, identified, kind, colour, side, said):
+        """Under 1% of the page, so neither share nor percentile sees it."""
+        p = self._make(tmp_path / ("page." + kind), "-size", "2000x2830",
+                       "xc:rgb(250,250,250)", "-fill", "black",
+                       "-draw", "rectangle 100,100 1800,1200",
+                       "-fill", colour, "-draw",
+                       "rectangle 400,1600 %d,%d" % (399 + side, 1599 + side))
+        assert str(imagegray.judge(p, "auto", identified)).startswith(said)
+
+    def test_colour_too_weak_for_an_area_needs_no_look(self, monkeypatch):
+        monkeypatch.setattr(imagegray.pageink, "has_coloured_area",
+                            lambda *_a: pytest.fail("looked"))
+        assert imagegray.judge("page.jpg", "auto", {
+            "chroma_p99": 3, "chroma_max": 48}).gray
+        assert not imagegray.judge("page.jpg", "auto", {
+            "chroma_p99": 17, "chroma_max": 255}).gray
+
+    def test_an_image_that_cannot_be_looked_over_stays_in_colour(
+            self, tmp_path):
+        assert str(imagegray.judge(str(tmp_path / "missing.jpg"), "auto", {
+            "chroma_p99": 3, "chroma_max": 200})) == str(imagegray._UNMEASURED)
+
     def test_missing_file_conservatively_returns_false(self, tmp_path):
         assert imagegray.judge_on_cpu(str(tmp_path / "missing.jpg")).gray is False
 
@@ -136,6 +169,8 @@ class TestIsGrayscaleCpu:
     def test_the_share_is_on_the_side_of_the_limit_it_was_judged(
             self, monkeypatch, share, said):
         answers = iter((b"sRGB", share.encode()))
+        monkeypatch.setattr(imagegray.pageink, "has_coloured_area",
+                            lambda *_a: False)
         monkeypatch.setattr(
             imagegray.subprocess, "run",
             lambda *_a, **_k: subprocess.CompletedProcess((), 0, next(answers)))

@@ -11,7 +11,9 @@ than HSL saturation (which explodes on dark scanner noise) or mean chroma
 (which misses a small coloured logo or panel):
 
 - an image whose 99th-percentile chroma is at most :data:`CHROMA_THRESHOLD`
-  (equivalently, at most :data:`COLOR_SHARE` of pixels exceed it) is greyscale;
+  (equivalently, at most :data:`COLOR_SHARE` of pixels exceed it) is greyscale,
+  unless it has a coloured area (:func:`pageink.has_coloured_area`): a stamp,
+  a signature or one coloured figure is less than that share of a page;
 - anything above that, or any image that cannot be measured, is kept in colour.
 
 When ``av1gpu --identify --identify-chroma`` has already measured the image on
@@ -26,7 +28,7 @@ from __future__ import annotations
 import subprocess
 from typing import NamedTuple
 
-from medialib.lib import imagecodecs, imagemagick
+from medialib.lib import imagecodecs, imagemagick, pageink
 
 __all__ = [
     "MODES",
@@ -52,6 +54,13 @@ CHROMA_THRESHOLD = 16
 # Share of pixels that may exceed CHROMA_THRESHOLD and still count as noise:
 # 1 % matches the 99th-percentile chroma reported by av1gpu --identify-chroma.
 COLOR_SHARE = 0.01
+
+# A coloured area: connected cells of the quarter-size page above this chroma,
+# 16 of them being 16x16 pixels. On scans of black-and-white pages the fringes
+# of the print reach 32 in areas of up to 7 cells and 48 in none, while the
+# smallest coloured details measured 38 cells at 48.
+AREA_CHROMA = 48
+AREA_CELLS = 16
 
 _THRESHOLD_PERCENT = "%.4f%%" % (100.0 * CHROMA_THRESHOLD / 255.0)
 _THUMBNAIL_SIZE = "128x128"
@@ -79,6 +88,7 @@ class Verdict(NamedTuple):
 # An image of one channel, which its header says.
 STORED_SO = Verdict(True, "stored so")
 _UNMEASURED = Verdict(False, "it could not be measured")
+_COLOURED_AREA = Verdict(False, "a coloured area")
 
 
 def _told(value: float, limit: float, digits: int) -> str:
@@ -89,15 +99,36 @@ def _told(value: float, limit: float, digits: int) -> str:
     return "%.*f" % (digits, value)
 
 
-def from_identify(entry: dict | None) -> Verdict | None:
-    """Whether an ``av1gpu --identify --identify-chroma`` JSON entry describes
-    a greyscale image, or None when the entry carries no ``chroma_p99``."""
-    if not isinstance(entry, dict):
-        return None
-    value = entry.get("chroma_p99")
+def _unless_coloured(verdict: Verdict, path: str,
+                     size: tuple[int, int] | None = None) -> Verdict:
+    """<verdict> on the image at <path>, or colour where it says greys and the
+    image has a coloured area."""
+    if not verdict.gray:
+        return verdict
+    try:
+        coloured = pageink.has_coloured_area(path, AREA_CHROMA, AREA_CELLS,
+                                             size)
+    except OSError:
+        coloured = None
+    if coloured is None:
+        return _UNMEASURED
+    return _COLOURED_AREA if coloured else verdict
+
+
+def _figure(entry: dict | None, name: str) -> float | None:
+    """The number an identify entry has under <name>, or None."""
+    value = entry.get(name) if isinstance(entry, dict) else None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if value != value:  # nan
+    return None if value != value else value  # nan
+
+
+def from_identify(entry: dict | None) -> Verdict | None:
+    """What the ``chroma_p99`` of an ``av1gpu --identify --identify-chroma``
+    JSON entry says of the image, or None when the entry carries none. It does
+    not see a small coloured area, which :func:`judge` looks for."""
+    value = _figure(entry, "chroma_p99")
+    if value is None:
         return None
     return Verdict(value <= CHROMA_THRESHOLD, "chroma " + _told(value, CHROMA_THRESHOLD, 0))
 
@@ -108,7 +139,8 @@ def judge_on_cpu(path: str) -> Verdict:
     True 1-channel ``Gray`` files are answered by one header ping with no
     decode. Anything else is decoded to a 128x128 thumbnail (using libjpeg's
     DCT scaling for JPEGs) and checked for the share of pixels whose HCL
-    chroma exceeds :data:`CHROMA_THRESHOLD`. Any error or unreadable answer
+    chroma exceeds :data:`CHROMA_THRESHOLD`, and one that passes is looked
+    over for a coloured area. Any error or unreadable answer
     is colour, so colour is never discarded on a guess.
     """
     source = imagecodecs.coder_prefixed(path)
@@ -150,9 +182,10 @@ def judge_on_cpu(path: str) -> Verdict:
         return _UNMEASURED
     if share != share or not 0.0 <= share <= 1.0:
         return _UNMEASURED
-    return Verdict(share <= COLOR_SHARE,
-                   _told(100 * share, 100 * COLOR_SHARE, 1)
-                   + "% of it coloured")
+    return _unless_coloured(
+        Verdict(share <= COLOR_SHARE,
+                _told(100 * share, 100 * COLOR_SHARE, 1) + "% of it coloured"),
+        path)
 
 
 def judge(path: str, mode: str,
@@ -162,9 +195,14 @@ def judge(path: str, mode: str,
     if mode in ("off", "always"):
         return Verdict(mode == "always", mode)
     verdict = from_identify(identified)
-    if verdict is not None:
+    if verdict is None:
+        return judge_on_cpu(path)
+    highest = _figure(identified, "chroma_max")
+    if highest is not None and highest <= AREA_CHROMA:
         return verdict
-    return judge_on_cpu(path)
+    width, height = (_figure(identified, side) for side in ("width", "height"))
+    size = (int(width), int(height)) if width and height else None
+    return _unless_coloured(verdict, path, size)
 
 
 def is_monochrome(path: str) -> bool | None:

@@ -305,8 +305,10 @@ class TestEncodeArguments:
             identified_paths.extend(paths)
             return {
                 str(src / "01_cover.jpg"): {"chroma_p99": 120},
-                str(src / "02_page.jpg"): {"chroma_p99": 4},
-                str(src / "03_page.jpg"): {"chroma_p99": 0},
+                str(src / "02_page.jpg"): {"chroma_p99": 4,
+                                            "chroma_max": 20},
+                str(src / "03_page.jpg"): {"chroma_p99": 0,
+                                            "chroma_max": 0},
             }
 
         calls = []

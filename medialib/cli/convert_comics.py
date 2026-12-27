@@ -1048,11 +1048,14 @@ class Run:
                     [*gpu_trim_arguments("%s%%" % self.fuzz),
                      *(av1gpu.chroma_arguments(card)
                        if self.grayscale == "auto" else ())])
-        gray = {}
-        for path, entry in on_card.items():
-            verdict = imagegray.from_identify(entry)
-            if verdict is not None:
-                gray[os.path.relpath(path, book_temp).lower()] = verdict
+        told = [path for path, entry in on_card.items()
+                if imagegray.from_identify(entry) is not None]
+        with ThreadPoolExecutor(CROP_MEASURE_THREADS) as pool:
+            verdicts = list(pool.map(
+                lambda path: imagegray.judge(path, "auto", on_card[path]),
+                told))
+        gray = {os.path.relpath(path, book_temp).lower(): verdict
+                for path, verdict in zip(told, verdicts, strict=True)}
         if gray:
             with open(_gray_file(book_temp), "w", encoding="utf-8") as handle:
                 json.dump(gray, handle)

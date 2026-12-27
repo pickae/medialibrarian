@@ -153,7 +153,21 @@ decoders in phones and tablets do not, so check your reader app.
 | `off` | never | keep colour planes on every page |
 
 A page stored as single-channel greyscale needs no measuring: its header says
-so. With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
+so.
+
+**A page with a small coloured area stays in colour** under `auto`: a stamp, a
+signature or one yellow figure on a black-and-white page. An area counts from
+about 16×16 pixels of clear colour. The fringes a scanner leaves around black
+print are not one.
+
+**What monochrome is worth:** it makes grey pages encode about a fifth faster,
+and it plays on devices that lack AV1's High profile. It hardly makes them
+smaller: at equal quality, by less than 1% on scans of black-and-white pages,
+since colour planes without colour cost next to nothing. Scans with strong
+colour fringes around the print count as colour, and `always` saves about 4% on
+them.
+
+With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
 the GPU encodes on the GPU: together with the crop review's measuring under `-A`,
 otherwise in calls that take pages from several books. Pages the GPU cannot
 read or does not answer for are measured on the CPU, as every page is without
@@ -172,6 +186,7 @@ Under `-v`, `auto` says of each page how it went out and what it was judged on:
 | `greys (stored so)` | has a single channel |
 | `greys (chroma 6)`, `colour (chroma 36)` | was measured on the GPU: all but its 1% most colourful pixels have at most this chroma, and up to 16 is grey |
 | `greys (0.4% of it coloured)`, `colour (12.0% of it coloured)` | was measured on the CPU: this share of it is above that chroma, and up to 1% is grey |
+| `colour (a coloured area)` | is grey but for an area with colour |
 | `colour (it could not be measured)` | could not be read for measuring, so it keeps its colour |
 | `colour, though judged greys (…)` | is grey, but was written in colour all the same |
 

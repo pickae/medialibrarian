@@ -823,7 +823,8 @@ class TestThePagesWhoseColourTheCardMeasures:
 
             def identify_chroma(encoder, paths):
                 asked.append(sorted(os.path.basename(p) for p in paths))
-                return {path: {"chroma_p99": measured[os.path.basename(path)]}
+                return {path: {"chroma_p99": measured[os.path.basename(path)],
+                               "chroma_max": measured[os.path.basename(path)]}
                         for path in paths if os.path.basename(path) in measured}
 
             def encode_chunk(encoder, items, workdir, quality, preset,

@@ -321,7 +321,8 @@ class TestConvertComics:
         book.mkdir()
         for name in ("Cover.jpg", "page.jpg", "odd.png"):
             (book / name).write_bytes(b"x")
-        chroma = {"Cover.jpg": {"chroma_p99": 90}, "page.jpg": {"chroma_p99": 2},
+        chroma = {"Cover.jpg": {"chroma_p99": 90}, "page.jpg": {"chroma_p99": 2,
+                                                         "chroma_max": 9},
                   "odd.png": {}}
         asked = []
         monkeypatch.setattr(cc.av1gpu, "supports_identify_chroma",

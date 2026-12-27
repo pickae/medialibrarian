@@ -606,19 +606,18 @@ class Lane:
                 self.log("WARNING: the card could not measure the pages' "
                          "colour: %s" % error)
                 measured = {}
-            on_cpu = []
-            for _book, entry in taken:
-                verdict = imagegray.from_identify(measured.get(entry["input"]))
-                if verdict is None:
-                    on_cpu.append(entry)
-                else:
-                    self._settle_gray(entry, verdict)
-            if on_cpu and not safety.abort_requested():
+            on_cpu = [entry for _book, entry in taken
+                      if imagegray.from_identify(
+                          measured.get(entry["input"])) is None]
+            if not safety.abort_requested():
                 with ThreadPoolExecutor(self.cpu_jobs) as pool:
                     verdicts = list(pool.map(
-                        lambda entry: imagegray.judge_on_cpu(
-                            entry["input"]), on_cpu))
-                for entry, verdict in zip(on_cpu, verdicts, strict=True):
+                        lambda path, told: imagegray.judge(path, "auto", told),
+                        [entry["input"] for _book, entry in taken],
+                        [measured.get(entry["input"])
+                         for _book, entry in taken]))
+                for (_book, entry), verdict in zip(taken, verdicts,
+                                                   strict=True):
                     self._settle_gray(entry, verdict)
             runlog.detail(
                 "greyscale check: %d page(s) in %.1f s, %d of them on the CPU"
