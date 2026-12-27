@@ -41,6 +41,7 @@ from typing import TypeVar
 
 from medialib import commands
 from medialib.lib import (
+    chaptertitles,
     cuechapters,
     cuetimes,
     llmclient,
@@ -605,14 +606,7 @@ def clean_title(value) -> str:
     number or "Chapter n" in front, at most :data:`MAX_TITLE` characters."""
     if not isinstance(value, str):
         return ""
-    title = " ".join(value.split())
-    title = title.strip("\"'“”‘’«» ")
-    title = re.sub(r"^(?:chapter|chapitre|kapitel|hoofdstuk|cap[ií]tulo)\s*\d*\s*[:.\-–]\s*",
-                   "", title, flags=re.IGNORECASE)
-    title = re.sub(r"^#?\d{1,2}[.):\-–]\s+", "", title)
-    if len(title) > MAX_TITLE:
-        title = title[:MAX_TITLE].rsplit(" ", 1)[0].rstrip(",;:-–") + "…"
-    return title
+    return chaptertitles.clean(value, MAX_TITLE, unnumbered=True, shorten=True)
 
 
 def _place(cues: Sequence[Cue], index: int) -> int:

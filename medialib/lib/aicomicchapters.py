@@ -57,6 +57,7 @@ from typing import NamedTuple
 from medialib.lib import (
     aicomicpage,
     aicontents,
+    chaptertitles,
     comicchapters,
     comicpdf,
     enums,
@@ -235,11 +236,6 @@ def group_prompt(first: int, count: int, total: int, book_name: str = "") -> str
                _VERDICT_SHAPE))
 
 
-def _clean_title(value) -> str:
-    title = " ".join(str(value or "").split())
-    return title if len(title) <= MAX_TITLE_CHARS else ""
-
-
 def parse_page(answer: str) -> PageRead:
     """What one page's answer says it starts, its title, and whether the
     model was sure (high or medium, or 0.6 and up); nothing for an answer
@@ -257,7 +253,7 @@ def parse_page(answer: str) -> PageRead:
         sure = float(confidence) >= _MIN_NUMERIC_CONFIDENCE
     else:
         sure = False
-    return PageRead(starts, _clean_title(found.get("title")), sure)
+    return PageRead(starts, chaptertitles.clean(found.get("title"), MAX_TITLE_CHARS), sure)
 
 
 def pick_starts(reads: Sequence[PageRead],
@@ -391,7 +387,7 @@ def settled_chapters(answer: str, reads: Sequence[PageRead],
             at = int(str(entry.get("page"))) - 1
         except (TypeError, ValueError):
             return None, "it gave a page that is no number"
-        title = _clean_title(entry.get("title"))
+        title = chaptertitles.clean(entry.get("title"), MAX_TITLE_CHARS)
         if at not in listed:
             return None, "it chose page %d, which was not listed" % (at + 1)
         if not title:
