@@ -134,9 +134,19 @@ def enabled() -> bool:
     return settings.switched_on(SWITCH_VARIABLE)
 
 
-def prompt(file_name: str, text: str) -> str:
-    return ("File name: %s\n\n## Text of the opening page\n\n%s\n"
-            % (file_name, text.strip()[:_LETTERS]))
+# Said with the PDF rather than in SYSTEM: most have no address.
+_ADDRESS = """Address the user gave for it: %s
+Open that address first. When it is the PDF itself or shows no record, open \
+the page or folder that lists it, on the same site. Search elsewhere only \
+when the site does not say what the paper is.
+
+"""
+
+
+def prompt(file_name: str, text: str, address: str = "") -> str:
+    return ("File name: %s\n\n%s## Text of the opening page\n\n%s\n"
+            % (file_name, _ADDRESS % address if address else "",
+               text.strip()[:_LETTERS]))
 
 
 def _text(value: object) -> str:
@@ -228,16 +238,17 @@ def _run_models(
     return found
 
 
-def identify(file_name: str, text: str, *,
+def identify(file_name: str, text: str, *, address: str = "",
              searchers: Sequence[llmclient.Llm] | None = None,
              kept: Kept | None = None,
              log: Callable[[str], None] = runlog.log) -> Paper | None:
-    """Which paper this is, as far as a model can find out, or None. An answer
+    """Which paper this is, as far as a model can find out, or None. It starts
+    at ``address``, where the user gave one. An answer
     that names one is ``kept``: a run after a preview writes what the preview
     showed, and one that was stopped asks only for the rest."""
     if not enabled() or not text.strip():
         return None
-    user = prompt(file_name, text)
+    user = prompt(file_name, text, address)
 
     def _ask(llm: llmclient.Llm, tally: modelmeter.Tally,
              spans: modelmeter.Spans) -> str | None:

@@ -70,7 +70,11 @@ other run too: for as long as it says, and longer each time it asks again. Googl
 
 Unmatched PDFs can be resolved on a rerun with `-i <file>`: the run writes
 still-unmatched PDFs to `<file>` as `path<TAB><TAB>reason`, and on the next run
-reads any DOI, arXiv ID or PMID you filled into the middle column. With
+reads any DOI, arXiv ID, PMID or web address you filled into the middle column.
+What you filled in stays in the file. A web address is for a paper no catalogue
+has, such as a preprint only on its authors' site: with `-A`, step 5 starts at
+that page instead of searching for one, and what it finds has to be on the PDF's
+opening pages like any other record. With
 `-m <dir>`, PDFs that were added, improved or already in the library are moved
 into `<dir>` while unmatched ones stay behind. `-j <jobs>` caps how many PDFs
 are read and looked up in parallel.

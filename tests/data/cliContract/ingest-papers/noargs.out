@@ -27,8 +27,10 @@ Options:
           Move PDFs that were added, improved or already in the
           library into <dir> instead of leaving them in place.
     -i, --overrides <file>
-          Read manual identifier overrides (path<TAB>identifier)
-          from <file>, and write still-unmatched PDFs back to it.
+          Read what you know of a PDF (path<TAB>identifier) from
+          <file>, and write still-unmatched PDFs back to it. The
+          identifier is a DOI, an arXiv ID, a PMID or, with -A, the
+          address of a web page about the paper.
     -O, --only <phases>
           Run these phases over the library instead of ingesting
           inputs, comma-separated, in the order typed, or all:
