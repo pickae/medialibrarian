@@ -17,13 +17,16 @@ The interrupt is the same pair again: the run records the abort BEFORE
 ``kill_pausable_jobs`` walks the registry, and a job looks at the abort AFTER it
 has registered and stopped itself - so a job the walk never saw takes itself
 down rather than staying stopped for ever under a worker waiting on it.
+Taking a job down is asking first (TERM) and then making sure of it (KILL): an
+encoder asked to end flushes everything it holds, on every core, for up to half
+a minute.
 
-The state lives in the environment: ``PAUSE_JOBS`` a directory holding one empty
-file per running pausable job (named by its pid), ``PAUSE_FLAG`` a file that
-exists while the run is paused and holds the epoch second the pause began, and
-``PAUSE_ACCUM`` the seconds already spent paused. ``init`` arms them; a caller
-that never armed a pause finds them unset and every question here answers "no,
-none, zero" rather than erroring.
+The state lives in the environment: ``PAUSE_JOBS`` a directory holding one file
+per running pausable job (named by its pid, holding when that process started),
+``PAUSE_FLAG`` a file that exists while the run is paused and holds the epoch
+second the pause began, and ``PAUSE_ACCUM`` the seconds already spent paused.
+``init`` arms them; a caller that never armed a pause finds them unset and every
+question here answers "no, none, zero" rather than erroring.
 """
 
 import glob
@@ -31,6 +34,7 @@ import os
 import signal as _signal
 import subprocess
 import sys
+import time
 
 from medialib.lib import console, runcontext, safety
 
@@ -67,6 +71,11 @@ PAUSE_ANNOUNCE_PAUSE = (
     'to resume (its memory is still held, and Ctrl+C still ends the run).'
 )
 PAUSE_ANNOUNCE_RESUME = "Resumed - %s spent paused so far."
+
+# How long a job asked to end may take before it is killed, in seconds. Short,
+# because nothing an interrupted job still writes is kept.
+END_GRACE_SECONDS = 1.0
+_END_POLL_SECONDS = 0.05
 
 
 def _env(name: str) -> str:
@@ -185,6 +194,10 @@ def pausable_job_pids() -> list[int]:
         elif not _kill_zero(pid):
             safety.remove_quietly(entry)
             continue
+        started = _registered_identity(entry)
+        if started and _process_identity(pid) != started:
+            safety.remove_quietly(entry)
+            continue
         live.append(pid)
     return live
 
@@ -238,6 +251,78 @@ def _children(pid: int) -> list[int]:
         except (OSError, ValueError):
             kids = []
     return kids
+
+
+def _registered_identity(entry: str) -> str:
+    """The identity a job was registered with, or "" where none was read."""
+    try:
+        with open(entry, encoding="ascii") as handle:
+            return handle.read()
+    except (OSError, ValueError):
+        return ""
+
+
+def _process_identity(pid: int) -> str:
+    """What tells a running process from a later one under the same number: when
+    it started. "" once it has ended, which a zombie nobody has collected yet
+    has too."""
+    if os.path.isdir("/proc/self"):
+        try:
+            with open("/proc/{}/stat".format(pid), encoding="ascii",
+                      errors="replace") as handle:
+                # The name in the second field may itself hold spaces and
+                # brackets, so the fields are counted from its last bracket.
+                fields = handle.read().rpartition(")")[2].split()
+        except OSError:
+            return ""
+        if len(fields) < 20 or fields[0] in ("Z", "X"):
+            return ""
+        return fields[19]
+    try:
+        out = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)],
+                             capture_output=True, check=False)
+    except OSError:
+        return ""
+    state, _sep, started = out.stdout.decode(
+        "ascii", "replace").strip().partition(" ")
+    return "" if state.startswith("Z") else started.strip()
+
+
+def _end_job_trees(pids) -> None:
+    """End jobs and everything under them, and return once they have ended.
+
+    Each is continued before it is asked to end, because a stopped process acts
+    on a TERM only once it runs again. What is still there after
+    END_GRACE_SECONDS is killed. The processes are listed before the first
+    signal goes out, since a job that ends takes with it the only link to the
+    helpers it started, and each is known by when it started, so a number the
+    system has handed to another program meanwhile is left alone.
+    """
+    running = {}
+    for pid in pids:
+        for member in process_tree(pid):
+            identity = _process_identity(member)
+            if identity:
+                running[member] = identity
+        signal_job_tree("CONT", pid)
+        signal_job_tree("TERM", pid)
+
+    def left() -> list[int]:
+        return [pid for pid, identity in running.items()
+                if _process_identity(pid) == identity]
+
+    deadline = time.monotonic() + END_GRACE_SECONDS
+    while left():
+        if time.monotonic() >= deadline:
+            for pid in left():
+                signal_job_tree("KILL", pid)
+            break
+        time.sleep(_END_POLL_SECONDS)
+    # A killed process is gone only once the kernel has taken it down, and one
+    # held in a disk or driver call can outlast any wait.
+    deadline = time.monotonic() + END_GRACE_SECONDS
+    while left() and time.monotonic() < deadline:
+        time.sleep(_END_POLL_SECONDS)
 
 
 def _signal_pids(sig_name: str, pids) -> None:
@@ -295,14 +380,13 @@ def register_pausable_job(pid: int) -> None:
     entry = os.path.join(jobs, str(pid))
     try:
         with open(entry, "w", encoding="ascii") as handle:
-            handle.write("")
+            handle.write(_process_identity(pid))
     except OSError:
         pass
     if pause_requested():
         signal_job_tree("STOP", pid)
     if abort_requested():
-        signal_job_tree("CONT", pid)
-        signal_job_tree("TERM", pid)
+        _end_job_trees([pid])
 
 
 def unregister_pausable_job(pid: int) -> None:
@@ -326,11 +410,15 @@ def run_pausable(command, output=None) -> int:
     """
     import subprocess as _sp
 
-    if output is None:
-        process = _sp.Popen(list(command))
-    else:
-        process = _sp.Popen(list(command), stdout=_sp.PIPE, stderr=_sp.STDOUT)
-    register_pausable_job(process.pid)
+    # An interrupt between the start and the registration would leave a job
+    # running that nothing knows of.
+    with safety.interrupts_held():
+        if output is None:
+            process = _sp.Popen(list(command))
+        else:
+            process = _sp.Popen(list(command), stdout=_sp.PIPE,
+                                stderr=_sp.STDOUT)
+        register_pausable_job(process.pid)
     if output is not None:
         output.drain(process.stdout)
         output.close()
@@ -413,8 +501,6 @@ def wait_while_paused() -> None:
     encoder that happened to be running. The wait is a series of short sleeps rather
     than one long one so that an interrupt is noticed promptly: a paused run is
     exactly when somebody decides to stop it instead."""
-    import time
-
     while pause_requested():
         if abort_requested():
             return
@@ -422,17 +508,12 @@ def wait_while_paused() -> None:
 
 
 def kill_pausable_jobs() -> None:
-    """Continue every job and then take it down. What an interrupt handler calls: it
-    is the only thing that reaches the encoders of a paused run, which have already
-    been stopped or have gone.
-
-    The CONT is not politeness: a stopped process cannot act on the TERM that
-    follows it - the signal queues up behind the SIGSTOP - so a job that is not
-    continued first is left stopped for ever, still holding the memory the pause
-    never released."""
-    for pid in pausable_job_pids():
-        signal_job_tree("CONT", pid)
-        signal_job_tree("TERM", pid)
+    """End every job, paused or not, and return once they have ended. What an
+    interrupt handler calls: it is the only thing that reaches the encoders of a
+    paused run, and the scratch they write to can be handed back after it."""
+    pids = pausable_job_pids()
+    _end_job_trees(pids)
+    for pid in pids:
         unregister_pausable_job(pid)
 
 
@@ -542,8 +623,6 @@ def _is_console() -> bool:
 
 
 def _time_now() -> int:
-    import time
-
     return int(time.time())
 
 

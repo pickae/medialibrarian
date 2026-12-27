@@ -78,7 +78,8 @@ def run_quiet_encode(argv: list, label: str = "",
             status = pausecontrol.run_pausable(argv, output=output)
     except gpu.TurnAborted:
         return 130
-    if status != 0:
+    # An encode the interrupt ended is no failure of its own.
+    if status != 0 and not safety.abort_requested():
         toolcapture.report_failure(toolcapture.finished(
             argv, status, output, label=label, tool=tool))
     return status

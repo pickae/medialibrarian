@@ -16,6 +16,7 @@ real ``/proc`` - a pid that is alive and one that is gone must come out differen
 """
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ import time
 import pytest
 
 from medialib.lib import pausecontrol as pc
+from medialib.lib import upscale
 
 pytestmark = pytest.mark.stubbed
 
@@ -236,7 +238,8 @@ def _live_job():
     return job
 
 
-def test_kill_pausable_jobs_continues_before_it_terms_and_drops_the_entry(pause_state):
+def test_kill_pausable_jobs_continues_asks_and_then_kills(pause_state, monkeypatch):
+    monkeypatch.setattr(pc, "END_GRACE_SECONDS", 0.0)
     job = _live_job()
     try:
         _register(pause_state["jobs"], job.pid)
@@ -244,11 +247,101 @@ def test_kill_pausable_jobs_continues_before_it_terms_and_drops_the_entry(pause_
         assert _signals(pause_state["kill_log"]) == [
             ("CONT", [str(job.pid)]),
             ("TERM", [str(job.pid)]),
+            ("KILL", [str(job.pid)]),
         ]
         assert not (pause_state["jobs"] / str(job.pid)).exists()
     finally:
         job.kill()
         job.wait()
+
+
+# --- ending jobs for real -------------------------------------------------------
+
+# A job that acts on no TERM, with a helper that does not either. The outer shell
+# of "orphaning" does act on it, and leaves the helper without a parent.
+_DEAF = "trap '' TERM; sleep 300 & echo $!; wait"
+_ORPHANING = "bash -c \"trap '' TERM; echo \\$\\$; while :; do sleep 0.1; done\" & wait"
+
+
+@pytest.fixture
+def real_signals(pause_state, monkeypatch):
+    monkeypatch.delenv("PAUSE_KILL_RECORD")
+    monkeypatch.setattr(pc, "END_GRACE_SECONDS", 0.3)
+    jobs = []
+
+    def start(script):
+        job = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE,
+                               start_new_session=True)
+        jobs.append(job)
+        # Said once the trap is in place.
+        return job, int(job.stdout.readline())
+
+    yield start
+    for job in jobs:
+        try:
+            os.killpg(job.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        job.stdout.close()
+        job.wait()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+@pytest.mark.parametrize("script", [_DEAF, _ORPHANING])
+def test_a_job_that_ignores_term_is_gone_when_the_kill_returns(
+        real_signals, script, paused):
+    job, helper = real_signals(script)
+    pc.register_pausable_job(job.pid)
+    if paused:
+        pc.pause_jobs(100)
+    pc.kill_pausable_jobs()
+    assert not pc._process_identity(job.pid)  # noqa: SLF001
+    assert not pc._process_identity(helper)  # noqa: SLF001
+    assert pc.pausable_job_pids() == []
+
+
+def test_a_job_that_ignores_term_and_starts_after_the_interrupt_is_killed(
+        real_signals, tmp_path, monkeypatch):
+    abort = tmp_path / "abort"
+    abort.write_text("")
+    monkeypatch.setenv("ABORT_FLAG", str(abort))
+    job, helper = real_signals(_DEAF)
+    pc.register_pausable_job(job.pid)
+    assert not pc._process_identity(job.pid)  # noqa: SLF001
+    assert not pc._process_identity(helper)  # noqa: SLF001
+
+
+def test_a_number_handed_to_another_program_is_left_alone(real_signals, pause_state):
+    other, _helper = real_signals(_DEAF)
+    entry = pause_state["jobs"] / str(other.pid)
+    entry.write_text("started at another time", encoding="ascii")
+    pc.kill_pausable_jobs()
+    assert other.poll() is None
+    assert not entry.exists()
+
+
+def test_the_upscaling_shell_outlives_an_interrupt_sent_to_all_three(tmp_path):
+    """It is the job the run knows, so an encoder slower to end than its
+    shell would be out of the run's reach."""
+    up = tmp_path / "up"
+    up.write_text("#!/bin/bash\nexec sleep 60\n")
+    up.chmod(0o755)
+    ready = tmp_path / "ready"
+    argv = upscale.pipeline_argv(
+        upscale.Stack(vspipe=str(up), plugin="p"), "s", {},
+        ["bash", "-c", "trap '' TERM; touch %s; sleep 60 & wait" % ready])
+    shell = subprocess.Popen(argv, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 20
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ready.exists()
+        os.killpg(shell.pid, signal.SIGTERM)
+        with pytest.raises(subprocess.TimeoutExpired):
+            shell.wait(timeout=0.5)
+    finally:
+        os.killpg(shell.pid, signal.SIGKILL)
+        shell.wait()
 
 
 # --- the liveness filter and the tree, on real processes -----------------------

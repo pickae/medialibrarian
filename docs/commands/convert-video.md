@@ -421,7 +421,7 @@ encode written beside it as `<name> (2).mkv` rather than over the top.
 | --- | --- |
 | `p` | every video encoder of the moment stops where it is — however the work is being spread, over the CPU's chunks or the GPU's engines — so the cores or the NVENC engines are free for something else |
 | `r` | they all carry on from exactly where they stopped |
-| `Ctrl+C` | still ends the run, paused or not |
+| `Ctrl+C` | still ends the run and its encoders, paused or not |
 
 This frees **computation, not memory**: the encoders are stopped, not unloaded, so
 their RAM and VRAM stay allocated, and the pause lives and dies with the run itself

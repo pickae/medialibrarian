@@ -297,7 +297,9 @@ class TestThePipeline:
         argv = upscale.pipeline_argv(self.STACK, "/tmp/up.vpy",
                                      {"start": "0"}, ["ffmpeg", "-i", "pipe:0"])
         assert argv[:2] == ["bash", "-c"]
-        assert argv[2].startswith("set -o pipefail; /vs/venv/bin/vspipe -c y4m ")
+        assert argv[2].startswith(
+            "set -o pipefail; trap : INT TERM HUP; "
+            "/vs/venv/bin/vspipe -c y4m ")
         assert argv[2].endswith(" /tmp/up.vpy - | ffmpeg -i pipe:0")
 
     def test_every_value_travels_as_a_script_argument(self):
