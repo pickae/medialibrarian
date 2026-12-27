@@ -30,14 +30,21 @@ __all__ = [
     "VERDICTS",
     "CONFIDENCES",
     "VERDICT_SHAPE",
-    "COMMON_AD_CRITERIA",
-    "COMMON_POSITION_GUIDANCE",
+    "COMMON_ADS",
+    "COMMON_KEEP",
+    "COMMON_POSITION",
+    "COMMON_SAFETY",
+    "PAGE_KEEP",
+    "PAGE_SAFETY",
     "Judged",
     "Kind",
+    "Layers",
     "Verdict",
     "enabled",
     "group_prompt",
     "judge",
+    "layers",
+    "listed",
     "models_for",
     "page_prompt",
     "parse_verdict",
@@ -54,35 +61,57 @@ VERDICT_SHAPE = (
     '"why": "<one short sentence>"}'
 )
 
-COMMON_AD_CRITERIA = (
-    "Series overview, checklist, or backlist graphics/pages showing an "
-    "overview of an ongoing series of books or comics or other volumes/issues, "
-    "especially grids or lists displaying small thumbnails of their covers "
-    '(for example "Also by...", "Also in this series", "Already published", '
-    '"Collect them all", "Read the next book", "Coming soon", "Sneak peek", '
-    '"Preview", or publisher series catalogues).',
-    "Promotional or advertising material for other titles, merchandise, "
-    "subscriptions, newsletter signup cards, store / social-media / website / "
-    "app call-to-action banners, QR codes selling other books, coupons, "
-    "previews/teasers of unrelated series, or third-party commercial "
-    "advertisements.",
-    "Unofficial pages or graphics added by whoever scanned, ripped, or "
-    "distributed the file online rather than by the publisher (uploader / "
-    "scanlator credit pages, release-group banners, site/tracker/forum plugs, "
-    "donation requests). These are ALWAYS to be removed; they often appear at "
-    "the end (or occasionally the very start) of the file and can often be "
-    "recognized because they have a completely different color scheme, "
-    "layout, typography, or visual/art style than the whole rest of the book.",
+# What the model is told is put together from layers: what holds for any picture
+# of any work, what holds for one that is a whole page, and what only one kind of
+# work needs, which its :class:`Kind` adds. No kind of work is named in the first
+# two, and no verdict before the last lines, as a check may have words of its own
+# for them.
+COMMON_KEEP = (
+    "this work's own covers, front and back: a blurb, press quotes, a price, an "
+    "ISBN or a barcode about this very work belong to it",
+    "its title and half-title pages, table of contents, imprint, copyright page "
+    "and colophon",
 )
 
-COMMON_POSITION_GUIDANCE = (
-    "Position and visual-style guidance:\n"
-    "- Advertisements (both publisher series overviews/promos and unofficial "
-    "online distributor material) are especially common towards the end of a "
-    "book, and towards the end of individual chapters or issues inside a "
-    "collected edition. Look extra closely when an image or page is towards "
-    "the end of the book or a chapter, and compare its color scheme and "
-    "visual/art style against the rest of the book."
+PAGE_KEEP = (
+    "a page with content of its own beside the promotion: removing the page "
+    "would lose that content, so judge it by the content, not by the strip, box "
+    "or column that sells something",
+)
+
+COMMON_ADS = (
+    "an overview, checklist or backlist of other titles or of other volumes in "
+    "the series, especially a grid or list of small thumbnails of their covers "
+    '(for example "Also by...", "Also in this series", "Already published", '
+    '"Collect them all", "Read the next book", "Coming soon", "Sneak peek", '
+    '"Preview")',
+    "promotion of other titles, merchandise, subscriptions, newsletters, shops, "
+    "social media, websites or apps; QR codes and coupons that sell something; "
+    "previews of unrelated works; commercial advertisements of third parties",
+    "the cover and blurb of another title or another volume, however much it "
+    "looks like a back cover: compare its title and volume number with this "
+    "work's",
+    "anything added by whoever scanned, ripped or distributed the file rather "
+    "than by its publisher: uploader credits, plugs for a site, tracker or "
+    "forum, requests for donations. These always go. They are mostly at the end, "
+    "sometimes at the very start, and often differ from the rest in color "
+    "scheme, layout, typography or style",
+)
+
+COMMON_POSITION = (
+    "promotion is most common towards the end: look extra closely there, and "
+    "compare the style with the rest of the work",
+)
+
+COMMON_SAFETY = (
+    "when in doubt, or when it could plausibly be this work's own content, do "
+    "not call it an ad",
+)
+
+PAGE_SAFETY = (
+    "a page is an ad only as a whole. Before calling one an ad, look at the part "
+    "of it that sells nothing: when a third of the page or more is content of "
+    "this work, it is not an ad, whatever the rest of it sells",
 )
 
 
@@ -99,12 +128,11 @@ class Kind:
     what: str
     unit: str
     role: str
-    keep: tuple[str, ...]
-    # What is asked of a page shown alone, and of each of several.
-    ask_one: str = ""
-    ask_each: str = ""
+    # What it adds to each layer of what the model is told.
+    keep: tuple[str, ...] = ()
     ads: tuple[str, ...] = ()
-    safety: str = ""
+    position: tuple[str, ...] = ()
+    safety: tuple[str, ...] = ()
     # A verdict of medium confidence is enough.
     allow_medium: bool = False
     # Above this share of ads, the verdicts are not believed.
@@ -128,32 +156,48 @@ class Verdict:
         return self.confidence == "high"
 
 
+class Layers(NamedTuple):
+    """What the model is told to keep of a ``kind`` and to remove, where to look
+    closely, and what to do in doubt."""
+
+    keep: tuple[str, ...]
+    ads: tuple[str, ...]
+    position: tuple[str, ...]
+    safety: tuple[str, ...]
+
+
+def layers(kind: Kind) -> Layers:
+    page = kind.unit == "page"
+    return Layers(
+        (*COMMON_KEEP, *(PAGE_KEEP if page else ()), *kind.keep),
+        (*COMMON_ADS, *kind.ads),
+        (*COMMON_POSITION, *kind.position),
+        (*COMMON_SAFETY, *(PAGE_SAFETY if page else ()), *kind.safety))
+
+
+def listed(heading: str, items: Sequence[str]) -> str:
+    return "\n".join((heading, *("- " + item for item in items)))
+
+
 def system_prompt(kind: Kind) -> str:
     """What the model is told about every picture of a ``kind``."""
-    keep_lines = "\n".join("- " + item for item in kind.keep)
-    ad_lines = "\n".join("- " + item for item in (*COMMON_AD_CRITERIA, *kind.ads))
-    safety_text = (
-        "Safety rule: when in doubt, or when the picture could plausibly "
-        'belong to this book\'s own content, answer "book" or "unsure".'
-    )
-    if kind.safety:
-        safety_text += " " + kind.safety
-    answer_text = (
+    told = layers(kind)
+    answer = (
         "Answer with JSON only, in this exact form:\n" + VERDICT_SHAPE
-    )
+        + '\n"book" is for a picture to keep, "ad" for one to remove, and '
+        '"unsure" for one you cannot tell.')
     if kind.unit == "page":
-        answer_text += (
+        answer += (
             "\nFor several images, answer with a JSON array of one such "
-            "verdict object per image, in order."
-        )
+            "verdict object per image, in order.")
     return "\n\n".join((
         kind.role,
-        'Classify as "book" (KEEP):\n' + keep_lines,
-        'Classify as "ad" (REMOVE / JUNK) when the picture is promotional or '
-        "advertising material not part of this book's own content:\n" + ad_lines,
-        COMMON_POSITION_GUIDANCE,
-        safety_text,
-        answer_text,
+        listed("Keep what belongs to this work:", told.keep),
+        listed("Remove what is promotion or advertising and not part of this "
+               "work's own content:", told.ads),
+        listed("Where to look closely:", told.position),
+        listed("Before you decide:", told.safety),
+        answer,
     ))
 
 
@@ -164,7 +208,6 @@ def page_prompt(kind: Kind, page: int, total: int, name: str = "",
         "You are looking at page %d out of a total %d%s."
         % (page, total, " of %s" % name if name else ""),
         context,
-        kind.ask_one,
         "Answer with JSON only: %s" % VERDICT_SHAPE)))
 
 
@@ -177,7 +220,6 @@ def group_prompt(kind: Kind, pages: Sequence[int], total: int, name: str = "",
         "Image 1 to Image %d." % (llmpages.span(pages), total,
                                   " of %s" % name if name else "", len(pages)),
         context,
-        kind.ask_each,
         "Answer with a JSON array only, of %d objects: one per image, in "
         "order, each %s" % (len(pages), VERDICT_SHAPE))))
 

@@ -32,56 +32,6 @@ LOOK_GEOMETRY = llmpages.LOOK_GEOMETRY
 # pages so long omnibuses are not cut off partway through.
 PAGES_PER_ITEM = 100
 
-# The pages of a book that look most like a promotion of other books and are
-# its own. Told to every check of a comic's pages for ads.
-OWN_PAGES = (
-    "a page with content of its own beside the promotion: a character "
-    "profile, a guide to the story's world, a summary of the story so far, a "
-    "chronology, credits, an interview or a letter from the author, also when "
-    "a strip, box or row of covers on the same page sells other books with "
-    "prices or lists the volumes published. Removing the page would lose that "
-    "content: judge it by the content, not by the strip",
-    "this book's own covers, however many share a page: a cover gallery, "
-    "variant or alternative covers (often captioned with an issue number and "
-    "the cover artist), and the original covers of the issues or stories it "
-    "collects",
-    "this book's own back cover: its blurb, press quotes, price, ISBN or "
-    "barcode are about this very volume, and small covers on it are of the "
-    "stories collected in it",
-    "the cover art of a volume or chapter collected in this book, also in the "
-    "middle of it: a full-page picture with the series' name on it and nothing "
-    "else to sell is not an ad",
-    "bonus pages between or after the chapters: character designs, drawings "
-    "or designs sent in by readers and the artist's versions of them, "
-    "drawings by guest artists that congratulate the author, short joke "
-    "comics, and the author's notes, also when they mention a film, a game or "
-    "another series",
-    "a page of comic panels that continues the story, also with a line or "
-    "banner in its margin naming another book or the next issue",
-)
-
-# The pages of a comic that are easily taken for its own and are promotion.
-# Told to every check of a comic's pages for ads.
-AD_PAGES = (
-    "A page showing the cover and blurb of another title, or of another "
-    "volume of this series, however much it looks like a back cover: compare "
-    "the title and volume number on it with this book's.",
-    "An announcement of the next volume: a teaser text, its cover, or a "
-    "collage of panels from it under a line such as \"in the next volume\" or "
-    "a release date.",
-    "The publisher's standard notice on how to read the book (\"Stop! This is "
-    "the last page\", reading from right to left, how to use the e-book), "
-    "which is the same in all its books.",
-)
-
-# The last word on a page that is part content, part promotion.
-WHOLE_PAGE_RULE = (
-    "A page is an ad only as a whole. Before calling one an ad, look at the "
-    "part of it that sells nothing: when a third of the page or more tells of "
-    "the story, its characters, its world or its makers, it is not an ad, "
-    "whatever the covers and prices on the rest of it."
-)
-
 # Whether a model is asked at all: on unless set to off.
 SWITCH_VARIABLE = "comicAdsLlm"
 
@@ -94,33 +44,46 @@ KIND = aiads.Kind(
     role=(
         "You inspect pages from a comic book, shown in reading order, and "
         "decide whether each page is an advertisement or promotional junk "
-        'page to remove ("ad") or real content belonging to this comic book '
-        '("book").'
+        "page to remove, or real content belonging to this comic book."
     ),
     keep=(
-        "this book's own front cover",
-        *OWN_PAGES,
-        "story panels, artwork, splash pages, chapter or part openers, title "
-        "and half-title pages, table of contents, credits/copyright/colophon "
-        "pages for this book, letters pages, and sketches or pin-ups that "
-        "belong to this book",
+        "character profiles, guides to the story's world, a summary of the "
+        "story so far, a chronology, credits, an interview or a letter from the "
+        "author, also when a strip, box or row of covers on the same page sells "
+        "other books with prices or lists the volumes published",
+        "the book's covers however many share a page: a cover gallery, variant "
+        "or alternative covers (often captioned with an issue number and the "
+        "cover artist), the original covers of the issues or stories it "
+        "collects, and small covers of the stories collected in it on its back "
+        "cover",
+        "the cover art of a volume or chapter collected in this book, also in "
+        "the middle of it: a full-page picture with the series' name on it and "
+        "nothing else to sell is not an ad",
+        "bonus pages between or after the chapters: character designs, drawings "
+        "or designs sent in by readers and the artist's versions of them, "
+        "drawings by guest artists that congratulate the author, short joke "
+        "comics, and the author's notes, also when they mention a film, a game "
+        "or another series",
+        "a page of comic panels that continues the story, also with a line or "
+        "banner in its margin naming another book or the next issue",
+        "story panels, artwork, splash pages, chapter or part openers, letters "
+        "pages, and sketches or pin-ups that belong to this book",
     ),
-    ask_one=(
-        'Decide whether this page is an advertisement or promotional page to '
-        'remove ("ad") or real comic-book content to keep ("book"). Look '
-        "extra closely if this page is towards the end of the book or a "
-        "chapter."
+    ads=(
+        "an announcement of the next volume: a teaser text, its cover, or a "
+        'collage of panels from it under a line such as "in the next volume" or '
+        "a release date",
+        'the publisher\'s standard notice on how to read the book ("Stop! This '
+        'is the last page", reading from right to left, how to use the e-book), '
+        "which is the same in all its books",
+        "scanlator credits and release-group banners",
     ),
-    ask_each=(
-        'For each image, decide whether it is an advertisement or promotional '
-        'page to remove ("ad") or real comic-book content to keep ("book"). '
-        "Look extra closely at pages towards the end of the book or the end "
-        "of a chapter, and watch for series-overview pages with small cover "
-        "thumbnails as well as unofficial distributor/scanlator pages with a "
-        "different color scheme or art style."
+    position=(
+        "in a collected edition, also towards the end of each chapter or issue",
     ),
-    ads=AD_PAGES,
-    safety=WHOLE_PAGE_RULE,
+    safety=(
+        "content means the story, its characters, its world or its makers",
+    ),
     allow_medium=True,
 )
 

@@ -65,11 +65,11 @@ KIND = aiads.Kind(
         "author portraits, publisher imprint/colophon logos on title or copyright pages",
     ),
     safety=(
-        'Never guess "ad" on an illustration, decorative graphic, or unclear '
-        "picture. Filenames can be misleading (a real illustration may "
+        "never guess that an illustration, a decorative graphic or an unclear "
+        "picture is an ad. Filenames can be misleading (a real illustration may "
         'contain "teaser" or "backadd", and an advert may have a generic '
         "name): judge primarily from what the picture shows, using the book "
-        "title and filename only as context."
+        "title and filename only as context.",
     ),
 )
 

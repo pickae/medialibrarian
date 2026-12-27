@@ -224,7 +224,7 @@ DOCUMENT_ADS = Task(
     batching=llmbatch.Batching(DOCUMENT_ADS_BATCH_VARIABLE,
                                item_tokens=_PICTURE_TOKENS,
                                answer_tokens=50,
-                               base_tokens=1100), effort="none")
+                               base_tokens=900), effort="none")
 VIDEO_PROFILE = Task(
     "video-profile", "classify a video from sampled frames to choose its "
     "encoding profile", requires=("vision",), lean="light", effort="none")
@@ -286,7 +286,7 @@ COMIC_ADS = Task("comic-ads", "detect advertisement and promotional pages in "
                  batching=llmbatch.Batching(COMIC_ADS_BATCH_VARIABLE,
                                             item_tokens=_PICTURE_TOKENS,
                                             answer_tokens=50,
-                                            base_tokens=1100), effort="none")
+                                            base_tokens=1300), effort="none")
 COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          "cropped out of line with the rest of their book",
                          requires=("vision",), lean="light",

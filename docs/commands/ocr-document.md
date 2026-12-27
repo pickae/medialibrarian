@@ -85,8 +85,10 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
   any model error always keeps it. A page whose verdict cannot be read is asked
   about again alone, and then of the next model.
 - A page image named `cover` stays, whatever the model takes it for.
-- Single-page documents, digitally signed PDFs, and any document where every
-  page is flagged as an ad are left untouched.
+- A page is an ad only as a whole: one that is part article, part advertisement
+  stays, and so do the product pages of a catalogue or brochure.
+- Single-page documents, digitally signed PDFs, and any document where more than
+  half of the pages are flagged as ads are left untouched.
 - A PDF that cannot be opened, or with a page that cannot be drawn, is not
   checked and keeps all its pages. The run says so and goes on.
 - For PDFs, confirmed ad pages are removed with `qpdf` while preserving the

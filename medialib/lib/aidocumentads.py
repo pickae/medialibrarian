@@ -53,32 +53,26 @@ KIND = aiads.Kind(
     what="document",
     unit="page",
     role=(
-        "You inspect pages from a scanned document or book, shown in reading "
-        "order, and decide whether each page is an advertisement or "
-        'promotional junk page to remove ("ad") or real content belonging to '
-        'this document ("book").'
+        "You inspect pages from a document or book, shown in reading order, and "
+        "decide whether each page is an advertisement or promotional junk page "
+        "to remove, or real content belonging to this document."
     ),
     keep=(
-        "this document's own cover, title page, half-title page, table of "
-        "contents, copyright/colophon/imprint page, acknowledgements, "
-        "preface, index, bibliography, references, appendices, and errata",
+        "acknowledgements, preface, index, bibliography, references, "
+        "appendices, and errata",
         "body text, headings, formulas, tables, footnotes, figures, diagrams, "
         "illustrations, photographs, charts, maps, and plates that belong to "
         "this document",
+        "an article, report or letter with ads in a column or strip beside it",
+        "the product pages, price lists and order forms of a document that is "
+        "itself a catalogue, brochure, manual or price list",
     ),
-    ask_one=(
-        'Decide whether this page is an advertisement or promotional page to '
-        'remove ("ad") or real document content to keep ("book"). Look extra '
-        "closely if this page is towards the end of the document."
+    ads=(
+        "full-page commercial advertisements between the articles of a magazine "
+        "or journal",
     ),
-    ask_each=(
-        'For each image, decide whether it is an advertisement or promotional '
-        'page to remove ("ad") or real document content to keep ("book"). '
-        "Look extra closely at pages towards the end of the document, and "
-        "watch for series-overview pages with small cover thumbnails as well "
-        "as unofficial distributor/scanner pages with a different color "
-        "scheme or visual style."
-    ),
+    # Among PDFs there are brochures, where most pages look like ads.
+    max_share=0.5,
 )
 
 _log = runlog.log
