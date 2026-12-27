@@ -34,9 +34,9 @@ from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
-    aititles,
     audiostitch,
     bookformat,
+    chapterimprove,
     chapters,
     cleannamescollectively,
     cleannamesindividually,
@@ -975,11 +975,9 @@ class Run:
         if chapter_lines:
             with llmclient.guarded("the look over the chapter titles of %s"
                                    % name, log):
-                titles = [title for _start, title in
-                          chapters._row_chapters(chapter_lines)]
-                chapter_lines = aicontents.renamed(
-                    chapter_lines,
-                    aititles.plain(titles, meter_file=self.contents_meter))
+                chapter_lines = chapterimprove.improved_rows(
+                    chapter_lines, os.path.splitext(name)[0],
+                    meter_file=self.contents_meter)
             step("    Embedding chapters")
             chapters.embed_chapters(chapter_file, chapter_lines, scratch)
 

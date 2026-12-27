@@ -607,10 +607,12 @@ class TestABooksModelStepsShareOneTimeLimit:
         assert built.endswith("Book.mp3") and os.path.isfile(built)
         assert isinstance(asked[0], ca.llmclient.OutOfTimeError)
 
-    def test_the_titles_lose_what_they_all_announce(self, monkeypatch, tmp_path):
+    def test_the_titles_are_made_better(self, monkeypatch, tmp_path):
         embedded = []
-        monkeypatch.setattr(ca.aititles, "plain", lambda titles, **_more: [
-            title.split(": ")[1] for title in titles])
+        monkeypatch.setattr(ca.chapterimprove, "improved",
+                            lambda titles, about, **_more: [
+                                title.split(": ")[1] for title in titles]
+                            if about == "Book" else titles)
         rows = ["CHAPTER01=00:00:00.000", "CHAPTER01NAME=Part One: Salt",
                 "CHAPTER02=00:00:09.000", "CHAPTER02NAME=Part Two: Rope"]
         assert self._build(

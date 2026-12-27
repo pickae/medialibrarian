@@ -51,9 +51,36 @@ A chapter list is a division of the whole recording, so it is made in three pass
   them. It cannot move or add a chapter, or drop one that is long enough, and a
   title it does not name stays as it was. It is one short request, skipped for
   fewer than three chapters.
-- **What all titles announce**, such as "Episode 3:" before each name, is cut off
-  them at the end, as [`concat-audio`](concat-audio.md#chapters-and-cover) does
-  it. Your own instructions switch this off, as does `chapterTitlesLlm=off`.
+- **The titles** are then [made better](#better-titles) as those of any chapter
+  list are. Your own instructions switch this off, as the review has followed
+  them already.
+
+### Better titles
+
+Every command that writes chapters under `-A` has a model look over their titles
+at the end, in the same way wherever they come from: a recording, file names, a
+cue sheet or the pages of a comic. This is the `chapter-titles` task. No start is
+moved, and no title is made up:
+
+1. **Repairs.** A title that the rest of the list shows to be misread, cut off or
+   in another form is put right: "Kapitl Zwei" among "Kapitel Eins" and "Kapitel
+   Drei", "Chapter 3 - Sand" among "Chapter 2: Rope" and "Chapter 4: Ice". A
+   correction is taken only if every word it puts in stands in another title too
+   and all figures stay. If the model wants to change more than half of the
+   titles, none is changed.
+2. **What all titles announce** is cut off: "Chapter Three: The Ferry" and
+   "Drittes Kapitel Die Fähre" become "The Ferry" and "Die Fähre". That goes for
+   any word for what the entries are - chapter, episode, book, part -, for a
+   series' name with a number, and for bare numbers, in any language. The model
+   only marks the words; they go where
+
+   - most titles have them, and a name of their own beside them. "Chapter
+     Three" alone stays;
+   - they all announce the same kind of thing. Titles that show what belongs to
+     what, such as series with their episodes, stay as they are.
+
+With your own instructions (`-P`) the model words the titles as you ask instead,
+and nothing is cut off. `chapterTitlesLlm=off` skips all of this.
 
 **A recording made of parts**, such as several episodes in a row each with its
 own segments, comes out as one flat list in which every part is divided the same

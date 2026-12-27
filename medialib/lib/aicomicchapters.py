@@ -53,7 +53,7 @@ starts are written (:func:`pick_starts`):
   the same or one has no title, and so are a cover and the title page right
   behind it, which then have both titles;
 * what all titles announce, such as "Chapter Three:", is cut off them
-  (:mod:`medialib.lib.aititles`);
+  (:mod:`medialib.lib.chapterimprove`);
 * the first page always starts the first chapter. Its cover belongs to the
   introduction behind it, or to a first story that follows closely.
 
@@ -70,7 +70,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
 
 from medialib.lib import (
-    aititles,
+    chapterimprove,
     chapterreview,
     chaptertitles,
     comicchapters,
@@ -762,8 +762,8 @@ def find_comic_chapters(
     if chapters is None:
         chapters = pick_starts(reads, count)
     with llmclient.time_limit(llmroster.item_seconds()):
-        titles = aititles.plain([chapter.title for chapter in chapters],
-                                meter_file=contents_meter_file)
+        titles = chapterimprove.improved([chapter.title for chapter in chapters],
+                                         book_name, meter_file=contents_meter_file)
     chapters = [chapter._replace(title=title)
                 for chapter, title in zip(chapters, titles, strict=True)]
     for chapter in chapters:

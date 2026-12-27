@@ -280,7 +280,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `cover-search` | web | reasoning | balanced | - |
 | `cover-look` (picking among web results or unnamed folder images) | vision | - | light | - |
 | `contents-search` | web | reasoning | balanced | - |
-| `chapter-titles` (cutting off what all titles of a joined book or a long comic announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | - |
+| `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
@@ -531,7 +531,7 @@ Every task:
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | no | no | no | `concat-audio` |
-| `chapter-titles` | one request per list | no | no | `concat-audio`, `convert-comics` |
+| `chapter-titles` | two requests per list | no | no | `concat-audio`, `convert-comics` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |
 | `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
