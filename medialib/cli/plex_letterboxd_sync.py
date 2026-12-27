@@ -235,8 +235,10 @@ def _groups(movies: list, films: list, pending: list) -> list:
                    movie.film.year)
         if key in groups:
             groups[key].movies.append(movie)
+            groups[key].sent.extend(row for row in rows
+                                    if row not in groups[key].sent)
         else:
-            groups[key] = _Group([movie], found, rows)
+            groups[key] = _Group([movie], found, list(rows))
     return list(groups.values())
 
 
@@ -252,8 +254,8 @@ def _rows_for(group: _Group) -> tuple:
         | {row.date for row in group.sent}
     known_rating = (theirs.rating if theirs else 0) \
         or max((row.rating for row in group.sent), default=0)
-    earliest = min(filter(None, (*(theirs.dates if theirs else ()),
-                                 theirs.logged if theirs else "")), default="")
+    earliest = min(filter(None, (*known_days, theirs.logged if theirs else "")),
+                   default="")
 
     film = _plain(plex)
     rows = [Row(film, day, rewatch=bool(plays[:index]) or bool(earliest)
@@ -291,7 +293,7 @@ def plan(movies: list, films: list, pending: list, to_plex_only=False) -> Plan:
                 if theirs.rating and not plex_rated:
                     result.rate.append((movie, theirs.rating))
         if not to_plex_only and (any(movie.played for movie in group.movies)
-                                 or theirs is not None):
+                                 or theirs is not None or group.sent):
             rows, disagree = _rows_for(group)
             result.rows.extend(rows)
             if disagree:

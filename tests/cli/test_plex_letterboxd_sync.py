@@ -115,6 +115,30 @@ def test_a_row_sent_and_waiting_is_not_sent_again():
     assert plan.rows == []
 
 
+def test_a_row_sent_for_one_copy_is_not_sent_again_for_another():
+    # The first copy is not known to be the film that was sent; the second is.
+    movies = [_movie("1", "Lantern", "2007"),
+              Movie("2", Film("Lantern", "2007", tmdb="3", dates=("2023-01-01",)),
+                    True, "Kids")]
+    waiting = [Row(Film("Lantern", "2007", tmdb="3"), "2023-01-01",
+                   sent="2026-10-14")]
+    assert sync.plan(movies, [], waiting).rows == []
+
+
+def test_a_play_after_one_already_sent_is_a_rewatch():
+    # Plex has forgotten the first play, and Letterboxd does not show it yet.
+    waiting = [Row(Film("Lantern", "2007"), "2023-01-01", sent="2026-10-14")]
+    plan = sync.plan([_movie("1", "Lantern", "2007", played=True,
+                             dates=["2024-02-02"])], [], waiting)
+    assert [(row.date, row.rewatch) for row in plan.rows] == [("2024-02-02", True)]
+
+
+def test_a_film_sent_counts_as_logged_before_it_is_uploaded():
+    waiting = [Row(Film("Lantern", "2007"), sent="2026-10-14")]
+    plan = sync.plan([_movie("1", "Lantern", "2007", rating=8)], [], waiting)
+    assert plan.rows == [Row(Film("Lantern", "2007"), rating=8)]
+
+
 def test_only_the_marking_with_to_plex_only():
     plan = sync.plan([_movie("1", "Lantern", "2007", played=True,
                              dates=["2023-01-01"])], [], [], to_plex_only=True)
