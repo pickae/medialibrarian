@@ -13,11 +13,13 @@ no answer can move a chapter or invent one (:func:`look`). Without an answer
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
-__all__ = ["RULES", "Start", "apart", "close", "listing", "look", "same"]
+__all__ = ["RULES", "Start", "alike", "apart", "close", "listing", "look",
+           "matched", "same", "unnumbered"]
 
 # What holds for the list of any kind of work.
 RULES = (
@@ -29,6 +31,17 @@ RULES = (
     "episode.\n"
     "- Two starts close together are one entry only when they announce the same "
     "thing.\n")
+
+
+# How many letters a title needs to be told inside a longer one.
+_TELLING = 4
+
+# The page number a line of a table of contents ends in, with the dots or the
+# line that lead to it. What closes the title - "?", "!", ")" - is not of it.
+_PAGE = r"(?<=[^\W_]|[?!)\]}\"'»”’])[\s.,:;|·…_–—-]+\d+$"
+
+# How much of two titles is the same where one was misread, of 1.
+_NEARLY = 0.85
 
 
 class Start(NamedTuple):
@@ -47,6 +60,68 @@ class Start(NamedTuple):
 def same(one: str, other: str) -> bool:
     """Whether two titles are one, case and spaces aside."""
     return " ".join(one.casefold().split()) == " ".join(other.casefold().split())
+
+
+def _letters(title: str) -> str:
+    """The letters and figures of ``title``, without the number before it."""
+    told = re.sub(r"^\W*\d+\W+(?=.*[^\W\d])", "", title.casefold())
+    return re.sub(r"[\W_]+", "", told)
+
+
+def alike(one: str, other: str) -> bool:
+    """Whether two titles can name the same thing: they are the same, however
+    they are numbered, spaced and set, or one holds all of the other, as with
+    a series' name before it. One without a title is like any."""
+    short, long = sorted((_letters(one), _letters(other)), key=len)
+    return short == long or not short or (len(short) >= _TELLING and short in long)
+
+
+def _misread(line: str, title: str) -> bool:
+    """Whether ``line`` of a table of contents and ``title`` are one but for a
+    letter or two read wrongly. Their figures have to be the same: those tell
+    a chapter from the next."""
+    told, read = _letters(re.sub(_PAGE, "", line)), _letters(title)
+    return (min(len(told), len(read)) >= 2 * _TELLING
+            and re.findall(r"\d+", told) == re.findall(r"\d+", read)
+            and difflib.SequenceMatcher(None, told, read, False).ratio() >= _NEARLY)
+
+
+def matched(lines: Sequence[str], titles: Sequence[str]) -> dict[int, int]:
+    """Which of ``titles``, in the order they come in the work, each of the
+    ``lines`` of its printed table of contents stands for, by index. A title
+    that was misread is looked for between those of the lines around it. A line
+    whose title was not found is left out."""
+    found: dict[int, int] = {}
+    after = 0
+    for number, line in enumerate(lines):
+        told = _letters(line)
+        options = [index for index in range(after, len(titles))
+                   if told and _letters(titles[index]) and alike(line, titles[index])]
+        if options:
+            exact = [at for at in options if _letters(titles[at]) == told]
+            found[number] = (exact or options)[0]
+            after = found[number] + 1
+    for number in sorted(set(range(len(lines))) - found.keys()):
+        first = max((found[n] + 1 for n in found if n < number), default=0)
+        until = min((found[n] for n in found if n > number), default=len(titles))
+        near = [index for index in range(first, until)
+                if _misread(lines[number], titles[index])]
+        if near:
+            found[number] = near[0]
+    return dict(sorted(found.items()))
+
+
+def unnumbered(lines: Sequence[str]) -> list[str]:
+    """The ``lines`` of a printed table of contents without the numbers most of
+    them begin with and the page numbers all of them end in. Numbers that alone
+    tell the lines apart stay."""
+    titles = list(lines)
+    for number, needed in ((r"^\W*\d+\W+(?=.*[^\W\d])", len(titles) // 2 + 1),
+                           (_PAGE, len(titles))):
+        cut = [re.sub(number, "", title) for title in titles]
+        if sum(map(str.__ne__, cut, titles)) >= needed and len(set(cut)) == len(cut):
+            titles = cut
+    return titles
 
 
 def _short(start: Start, until: int, least: int) -> bool:

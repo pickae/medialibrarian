@@ -6,6 +6,12 @@
   "",
   "Answer \"chapter\" for a page that starts a chapter or part inside a book: a chapter title page or splash (\"Chapter 3\", \"Part Two\", a story's title over its first page).",
   "",
+  "Answer \"intro\" for the first page of a foreword, introduction, preface, editorial or interview that stands before the story or stories, with its heading as the title. Not for a page of credits or copyright, and not for the pages it continues on.",
+  "",
+  "Answer \"contents\" for a printed table of contents: a page that lists the stories or chapters in this file, also where it is part of a title page. Give its lines in \"entries\", each with its number where one is printed.",
+  "",
+  "An anthology often runs cover, credits, table of contents, introduction, then one story after another, each with its own title page or a title over its first panel. A back cover starts nothing.",
+  "",
   "Answer \"ad\" for advertising or promotional material that is not part of this work's own content, to be removed:",
   "- an overview, checklist or backlist of other titles or of other volumes in the series, especially a grid or list of small thumbnails of their covers (for example \"Also by...\", \"Also in this series\", \"Already published\", \"Collect them all\", \"Read the next book\", \"Coming soon\", \"Sneak peek\", \"Preview\")",
   "- promotion of other titles, merchandise, subscriptions, newsletters, shops, social media, websites or apps; QR codes and coupons that sell something; previews of unrelated works; commercial advertisements of third parties",
@@ -16,7 +22,7 @@
   "- scanlator credits and release-group banners",
   "- a page that only lists other publications by the same authors or publisher, with or without pictures",
   "",
-  "Answer \"story\" for every other page: story pages that continue, tables of contents, credits and copyright pages, letters pages, sketches, pin-ups and blank pages.",
+  "Answer \"story\" for every other page: story pages that continue, credits and copyright pages, letters pages, sketches, pin-ups and blank pages.",
   "",
   "These belong to the work and are never ads:",
   "- this work's own covers, front and back: a blurb, press quotes, a price, an ISBN or a barcode about this very work belong to it",
@@ -41,31 +47,32 @@
   "Give the title of a start as printed on the page - with the series name, issue or volume number and story title where they are printed - or \"\" when there is none or it cannot be read. Do not invent one.",
   "",
   "Answer with JSON only. For one page:",
-  "{\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}",
-  "For several pages, a JSON array of one such object per page, in order."
+  "{\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}",
+  "For several pages, a JSON array of one such object per page, in order.",
+  "For a table of contents, add \"entries\": [\"<line>\", ...] to its object."
  ],
  "asked": [
   {
    "together": [
     "These are pages 1-3 of 4 of Series/Ember Coast 05.cbz, in reading order, shown as Image 1 to Image 3. For each one: is it an ad, the start of a new book or chapter, or a story page?",
     "",
-    "Answer with a JSON array only, of 3 objects: one per image, in order, each {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+    "Answer with a JSON array only, of 3 objects: one per image, in order, each {\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
    ],
    "alone": [
     [
      "This is page 1 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
      "",
-     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
     ],
     [
      "This is page 2 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
      "",
-     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
     ],
     [
      "This is page 3 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
      "",
-     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
     ]
    ]
   },
@@ -73,13 +80,13 @@
    "together": [
     "These are page 4 of 4 of Series/Ember Coast 05.cbz, in reading order, shown as Image 1 to Image 1. For each one: is it an ad, the start of a new book or chapter, or a story page?",
     "",
-    "Answer with a JSON array only, of 1 objects: one per image, in order, each {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+    "Answer with a JSON array only, of 1 objects: one per image, in order, each {\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
    ],
    "alone": [
     [
      "This is page 4 of 4 of Series/Ember Coast 05.cbz. Is it an ad, the start of a new book or chapter, or a story page?",
      "",
-     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"story\", \"title\": \"<for book or chapter: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
+     "Answer with JSON only: {\"page\": \"ad\" | \"book\" | \"chapter\" | \"intro\" | \"contents\" | \"story\", \"title\": \"<for book, chapter or intro: the title printed on the page, or empty>\", \"confidence\": \"high\" | \"medium\" | \"low\", \"why\": \"<for ad: what it promotes, in a few words; else empty>\"}"
     ]
    ]
   }

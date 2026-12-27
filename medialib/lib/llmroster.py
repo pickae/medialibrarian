@@ -306,10 +306,10 @@ COMIC_CHAPTERS = Task("comic-chapters", "find the pages where the books or "
                                                  item_tokens=_PICTURE_TOKENS,
                                                  answer_tokens=60,
                                                  base_tokens=900), effort="none")
-COMIC_CONTENTS = Task("comic-contents", "search the web for what a long comic "
-                      "collects, and settle its chapters and their titles "
-                      "from the starts its pages were read for",
-                      requires=("web",), prefers=("reasoning",), effort="medium")
+COMIC_CONTENTS = Task("comic-contents", "settle a long comic's chapters and their "
+                      "titles from the starts its pages were read for, with "
+                      "what the web says it collects",
+                      prefers=("web", "reasoning"), effort="medium")
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
                  requires=("web",), prefers=("reasoning",), effort="medium")
 AUDIO_CONTENT = Task(

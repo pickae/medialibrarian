@@ -13,7 +13,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; their web research, `comicContentsLlm=off`) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
 
 ## Default behavior
 
@@ -279,40 +279,49 @@ in two steps:
 1. **Read.** Every page is shown, small, to a vision model (the
    `comic-chapters` task, `comicChapterLlm`), a batch at a time
    (`comicChapterBatch`): does the page start a new book (a cover, the title
-   page of a separate story), a chapter, or neither - and what title is
-   printed on it. Where the book is checked for ads as well, one request asks
-   both at the ad check's picture size: is the page an ad, the start of a book
-   or chapter, or neither. It holds no more pages than the smaller of
+   page of a separate story), a chapter, an introduction, or none of these -
+   and what title is printed on it. The lines of a printed table of contents
+   are read too. Where the book is checked for ads as well, one request asks
+   both at the ad check's picture size. It holds no more pages than the smaller of
    `comicAdsBatch` and `comicChapterBatch`, and is counted with the ad check
    in the closing report. Either way a book's requests go out side by side, as
    many as its share of `llmJobs`.
-2. **Research.** The starts it read, sure or not, with their titles and how
-   many pages each runs, go to a model that can search the web (the
-   `comic-contents` task, `comicContentsLlm`), together with what is known of
+2. **Settle.** The starts it read, sure or not, with their titles and how
+   many pages each runs, go to a model that looks at the list as a whole (the
+   `comic-contents` task, `comicContentsLlm`), together with the table of
+   contents and what is known of
    the book: its file name and size, the folders it is in, the comics beside
    it and their sizes, the metadata in its `ComicInfo.xml` (series, issue,
    volume, writer, publisher, year, summary) or a PDF's document info (title,
    author, subject, keywords, date), its page count and the name it is
    written out under - as the audio commands tell their own web lookups about
-   a book. The model is given all of it and can only search the web: it has
-   no access to the disk.
-   It finds out what the file collects and answers with the starts that are
-   real and their published titles. It can only choose among the pages it
+   a book. The model is given all of it and has no access to the disk.
+   It answers with the starts that are real and their titles, which it puts
+   into one form: a chapter whose lettering was misread, cut off or not read
+   at all is named like the others. One that can
+   search the web looks up what the file collects first, and takes the
+   published titles. It can only choose among the pages it
    was given: a start can be wrongly kept or dropped, but never put on a page
    nobody looked at. A local model's lookup takes minutes, so it is given
    three times `llmItemSeconds` (15 minutes by default).
 
-The pages before the first chapter - a cover, a foreword - are part of it when
-they are fewer than 4. Four or more get an entry of their own at page 1,
+   A book with a printed table of contents skips this step where every line of
+   it was found among the sure starts and says the same there: those are its chapters, with an
+   introduction before them, and the titles are the ones in the table.
+
+An introduction, foreword or editorial before the first story has a chapter of
+its own, and the cover belongs to it. Without one, the pages before the first chapter are
+part of it when they are fewer than 4. Four or more get an entry of their own at page 1,
 named with the title read off the first page, or `Opening pages`, so the
 chapter's title stays where the chapter starts.
 
-Without a model that can search, or without a usable answer, the read step's
-own sure starts are written. When the book holds several books, only those
-are kept, not every chapter of each. A start within 4 pages of the one before
-counts as the same start (a cover, then the title page behind it). A book
-where any page got no answer, or where fewer than two chapters are found, is
-packaged without chapters.
+Without a usable answer the read step's own sure starts are written. What a
+printed table of contents lists stays. When the book holds several books of about one length, only those and the introduction
+are kept, not every chapter of each. Of two starts less than 4 pages apart, the
+second counts as the same start where it has no title or says the same, and a
+title page right behind a cover always does. A page that got no answer is asked
+about once more. A book where any page still has none, or where fewer than two
+chapters are found, is packaged without chapters.
 
 The chapters are written in the ways `comicChapterStyle` lists, both by
 default:

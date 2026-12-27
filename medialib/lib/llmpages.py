@@ -118,6 +118,7 @@ def ask(
     scratch: str = "",
     meter_file: str = "",
     tally: modelmeter.Tally | None = None,
+    twice: bool = False,
 ) -> Look:
     """The vision ``models``' answer about each page of ``paths``.
 
@@ -130,7 +131,8 @@ def ask(
     An answer ``unreadable`` says yes to is none: that page alone is asked about
     again, and then of the next model. A picture ``apart`` says yes to is shown
     in a request of its own, as a server that refuses one picture refuses the
-    whole request.
+    whole request. With ``twice``, the pages the models left are asked about once
+    more, of the best model that answered others.
 
     Told as it happens, with pages counted from 0: ``unprepared`` of a page
     that could not be made ready, which is not asked about; ``unanswered`` of
@@ -160,8 +162,11 @@ def ask(
                     if unprepared is not None:
                         unprepared(at)
 
+    ladder = list(models)
+    able: list[llmclient.Llm] = []
     try:
-        for llm in models:
+        while ladder:
+            llm = ladder.pop(0)
             pending = waiting()
             if not pending:
                 break
@@ -206,6 +211,10 @@ def ask(
                 left = waiting()
                 tried.update(left)
                 failed(llm.name, error, left)
+            if len(waiting()) < len(pending):
+                able.append(llm)
+            if twice and not ladder and able:
+                ladder, twice = able[:1], False
     finally:
         for path, dest, picture in zip(paths, dests, pictures, strict=True):
             if dest != path:

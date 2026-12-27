@@ -301,7 +301,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light | - |
 | `comic-pdf-judge` | vision | - | light | - |
 | `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | - |
-| `comic-contents` (what a long comic collects, researched to settle its chapters and titles) | web | reasoning | balanced | - |
+| `comic-contents` (a long comic's chapters and titles settled as a whole, with what the web says it collects) | - | web, reasoning | balanced | - |
 | `book-tags` | web | reasoning | balanced | - |
 | `audio-content` | - | - | light | - |
 | `film-year` | web | reasoning | balanced | - |

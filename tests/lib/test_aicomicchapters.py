@@ -128,6 +128,12 @@ class TestParsePage:
          PageRead("book", "x", False)),
         ('{"starts": "no", "title": "", "confidence": "high"}', PageRead()),
         ("not json", PageRead()),
+        ('{"starts": "intro", "title": "A word before", "confidence": "high"}',
+         PageRead("intro", "A word before", True)),
+        ('{"starts": "contents", "title": "", "confidence": "high", "entries": '
+         '["1. Salt", " ", "2.  Rope"]}',
+         PageRead(entries=("1. Salt", "2. Rope"))),
+        ('{"starts": "contents", "entries": "Salt"}', PageRead()),
     ])
     def test_reads(self, answer, read):
         assert acc.parse_page(answer) == read
@@ -160,6 +166,68 @@ class TestPickStarts:
 
     def test_nothing_found_is_no_chapters(self):
         assert acc.pick_starts([PageRead()] * 20, 20) == []
+
+    @pytest.mark.parametrize("starts,found", [
+        ({1: "book Tide Tales", 2: "intro A word before", 4: "chapter Salt",
+          30: "chapter Rope"}, {1: "A word before", 4: "Salt", 30: "Rope"}),
+        ({1: "book Tide Tales", 5: "intro A word before", 9: "book Salt",
+          30: "book Rope"}, {1: "A word before", 9: "Salt", 30: "Rope"}),
+        ({1: "book Tide Tales", 4: "chapter Salt", 30: "chapter Rope"},
+         {1: "Salt", 30: "Rope"}),
+        ({1: "book Tide Tales", 9: "book Salt", 40: "book Rope",
+          72: "chapter Sand", 104: "chapter Foam"},
+         {1: "Tide Tales", 9: "Salt", 40: "Rope", 72: "Sand", 104: "Foam"}),
+        ({1: "book Tide Tales", 9: "chapter Salt", 40: "book Tide Tales 2",
+          72: "chapter Rope"},
+         {1: "Tide Tales", 9: "Salt", 40: "Tide Tales 2", 72: "Rope"}),
+        ({1: "book Tide Tales", 3: "contents 1. Salt, 2. Rope, Short: Sand",
+          5: "intro A word before", 9: "book 1 | SALT", 30: "chapter Low tide",
+          40: "book 2 | Ro pe", 42: "chapter Rope", 72: "chapter Sand",
+          75: "book Sand - my dear", 110: "chapter The making of"},
+         {1: "A word before", 9: "Salt", 40: "Rope", 72: "Short: Sand"}),
+        ({1: "book Tide Tales", 3: "contents A word before, Salt, Rope",
+          5: "intro A word before Salt", 9: "book Tide: Salt", 30: "book Low",
+          40: "chapter Rope"}, {1: "A word before", 9: "Salt", 40: "Rope"}),
+        ({1: "book Tide Tales", 3: "contents 1. Salt, 2. Rope, 3. Sand",
+          9: "chapter Salt", 40: "book Rope", 72: "book Foam"},
+         {1: "Tide Tales", 9: "Salt", 40: "Rope", 72: "Foam"}),
+        ({1: "book Tide Tales", 3: "book Tide - Tales", 5: "intro A word before",
+          15: "book Salt", 60: "book Rope"},
+         {1: "A word before", 15: "Salt", 60: "Rope"}),
+        ({1: "chapter Salt", 4: "chapter Rope", 7: "chapter Sand"},
+         {1: "Salt", 4: "Rope", 7: "Sand"}),
+        ({1: "book Tide 1", 3: "chapter Salt", 41: "book Tide 2",
+          43: "chapter Rope", 81: "book Tide 3", 84: "chapter Sand"},
+         {1: "Tide 1", 41: "Tide 2", 81: "Tide 3"}),
+        ({1: "book Tide 1", 2: "intro A word before", 41: "book Tide 2",
+          81: "book Tide 3"},
+         {1: "Tide 1", 2: "A word before", 41: "Tide 2", 81: "Tide 3"}),
+        ({1: "book Tide Tales", 5: "intro A word before", 7: "chapter Tide 1",
+          8: "chapter Salt", 40: "book Tide 2", 41: "book Rope", 80: "book Tide 3",
+          81: "chapter Sand", 118: "intro About us"},
+         {1: "A word before", 7: "Tide 1", 40: "Tide 2: Rope",
+          80: "Tide 3: Sand"}),
+        ({1: "book Tide 1", 60: "book Tide 2", 62: "book Tide 2: Rope"},
+         {1: "Tide 1", 60: "Tide 2: Rope"}),
+        ({1: "book Tide 1", 60: "book Tide 2", 120: "book Tide"},
+         {1: "Tide 1", 60: "Tide 2"})],
+        ids=["an intro close before the first", "an intro after the cover",
+             "a short cover part", "read as books and as chapters",
+             "one book among chapters", "all the contents found",
+             "the introduction among the contents",
+             "one of the contents not found", "a title page before the intro",
+             "strips of three pages", "an omnibus",
+             "an editorial in the first issue",
+             "an introduction to an omnibus",
+             "a cover and its title page", "a back cover"])
+    def test_the_list(self, starts, found):
+        reads = [PageRead()] * 120
+        for page, said in starts.items():
+            kind, title = said.split(" ", 1)
+            reads[page - 1] = PageRead(entries=tuple(title.split(", "))) \
+                if kind == "contents" else PageRead(kind, title, True)
+        assert {chapter.first_page + 1: chapter.title
+                for chapter in acc.pick_starts(reads, 120)} == found
 
 
 class TestSettled:
@@ -212,6 +280,30 @@ class TestSettled:
             in prompt
         assert "- page 25: book start, unsure, 26 page(s) to the next; " \
                "title read: (none)" in prompt
+        assert "table of contents" not in prompt
+
+    def test_the_prompt_has_the_printed_table_of_contents(self):
+        self.reads[1] = PageRead(entries=("1. Salt 9", "2. Rope 57"))
+        prompt = acc.contents_prompt("Ember Coast.cbz", 50, self.reads)
+        assert "- page 2: 1. Salt 9\n- page 2: 2. Rope 57\n" in prompt
+        assert "- page 2: " not in prompt.split("## The starts")[1]
+
+    def test_a_start_listed_twice_begins_on_its_first_page(self):
+        self.reads[22] = PageRead("book", "Rope", True)
+        self.reads[24] = PageRead("chapter", "ROPE!", True)
+        chapters, _why = acc.settled_chapters(self._answer(
+            [{"page": 1, "title": "Salt"}, {"page": 25, "title": "Rope"}]),
+            self.reads, 50)
+        assert chapters == [ComicChapter(0, "Salt"), ComicChapter(22, "Rope")]
+
+    @pytest.mark.parametrize("cover", [[], [{"page": 1, "title": "EC"}]])
+    def test_the_cover_belongs_to_the_introduction(self, cover):
+        self.reads[4] = PageRead("intro", "A word before", True)
+        chapters, _why = acc.settled_chapters(self._answer(
+            [*cover, {"page": 5, "title": "A word before"},
+             {"page": 25, "title": "Rope"}]), self.reads, 50)
+        assert chapters == [ComicChapter(0, "A word before"),
+                            ComicChapter(24, "Rope")]
 
 
 class TestFind:
@@ -260,7 +352,58 @@ class TestFind:
         assert 100 * acc.RESEARCH_ITEMS - 30 < left[0] \
             <= 100 * acc.RESEARCH_ITEMS + 1e-6
 
-    def test_without_a_searcher_the_sure_starts_stand(self, tmp_path):
+    def test_a_model_that_cannot_search_settles_them_too(self, tmp_path):
+        model = _Searcher(json.dumps({"chapters": [
+            {"page": 1, "title": "One"}, {"page": 9, "title": "Two"}]}),
+            can_search=False)
+        assert acc.find_comic_chapters(
+            _pages(tmp_path, 24, self.named), models=[_Vision()],
+            searchers=[model], prepare=_as_is) == [
+                ComicChapter(0, "One"), ComicChapter(8, "Two")]
+        assert len(model.asked) == 1
+
+    @pytest.mark.parametrize("second,titles", [
+        ({"chapters": [{"page": 1, "title": "One"}, {"page": 9, "title": "Two"}]},
+         ["One", "Two"]),
+        ({"chapters": []}, ["Ember Coast 1", "Ember Coast 3"])])
+    def test_an_unusable_last_look_is_taken_once_more(self, tmp_path, second, titles):
+        class _Unsure(_Searcher):
+            def ask(self, system, prompt, tally=None, images=()):
+                self.answer = json.dumps(second if self.asked else {"chapters": []})
+                return super().ask(system, prompt, tally, images)
+
+        model = _Unsure("")
+        found = acc.find_comic_chapters(
+            _pages(tmp_path, 24, self.named), models=[_Vision()],
+            searchers=[model], prepare=_as_is)
+        assert [chapter.title for chapter in found] == titles
+        assert len(model.asked) == 2
+
+    def test_a_table_of_contents_found_in_full_leaves_nothing_to_ask(
+            self, tmp_path):
+        reads = [PageRead()] * 24
+        reads[1] = PageRead(entries=("One", "Two"))
+        reads[3] = PageRead("chapter", "One", True)
+        reads[12] = PageRead("book", "Two", True)
+        model = _Searcher("{}")
+        assert acc.find_comic_chapters(
+            _pages(tmp_path, 24, {}), models=[], reads=reads,
+            searchers=[model]) == [ComicChapter(0, "One"), ComicChapter(12, "Two")]
+        assert model.asked == []
+
+    @pytest.mark.parametrize("read,settled", [
+        ("One salt road", True), ("ONE: salt road!", True),
+        ("One malt road", False)])
+    def test_a_title_read_two_ways_is_asked_about(self, read, settled):
+        reads = [PageRead()] * 24
+        reads[1] = PageRead(entries=("One salt road", "Two"))
+        reads[3] = PageRead("chapter", read, True)
+        reads[12] = PageRead("book", "Two", True)
+        assert acc.settled_by_contents(reads, 24) is settled
+        assert acc.pick_starts(reads, 24) == [
+            ComicChapter(0, "One salt road"), ComicChapter(12, "Two")]
+
+    def test_without_an_answer_the_sure_starts_stand(self, tmp_path):
         paths = _pages(tmp_path, 24, self.named)
         chapters = acc.find_comic_chapters(
             paths, models=[_Vision()],
