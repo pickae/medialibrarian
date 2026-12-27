@@ -26,6 +26,7 @@ from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_probes as probes
+from medialib.cli import convert_video_scenes as scenes
 from medialib.cli import convert_video_source as videosource
 from medialib.cli import convert_video_startup as startup
 from medialib.launch import launch
@@ -39,6 +40,7 @@ from medialib.lib import (
     enums,
     ffmpegselect,
     formatting,
+    keepparts,
     modelmeter,
     pausecontrol,
     ramscratch,
@@ -100,6 +102,10 @@ class Plan:
         # not read.
         self.starts: list = []
         self.lasts: list = []
+        # How many chunks it is cut into, and the measuring of its scenes where
+        # it is encoded by them instead.
+        self.count = 1
+        self.measuring: scenes.Measuring | None = None
         # The scratch holding a Dolby Vision intermediate, and whether this file
         # holds the run's one slot for it.
         self.scratch = ""
@@ -289,13 +295,12 @@ class Run:
         # Film grain: measure THIS source, so a clean file is not given grain it
         # never had and a grainy one gets as much as it actually has.
         source_grain = ""
-        if settings.grain_probe_wanted:
-            pausecontrol.wait_while_paused()
-            settings.grain_level = videograin.grain_level_for(
-                source, relative, videosource._media_duration,
-                videosource._dimensions_line, runlog.jobs_per_core,
-                settings.decode_accel)
-            source_grain = settings.grain_level
+        settings.scene_grain = scenes.grain_wanted(settings)
+        if "grain" in (settings.per_scene or ()) and not settings.scene_grain:
+            log("Scenes: %s synthesises no grain for this file, so there is none "
+                "to set per scene: %s" % (settings.video_profile, relative))
+        if settings.grain_probe_wanted and not settings.scene_grain:
+            source_grain = self._settle_grain_level(plan)
 
         if settings.test_source_bitrate:
             if not source_grain:
@@ -311,6 +316,17 @@ class Run:
                 self.count("skipped")
                 return None
         return width, height, sar
+
+    @staticmethod
+    def _settle_grain_level(plan: Plan) -> str:
+        """The one grain level of a file, measured across it."""
+        settings = plan.settings
+        pausecontrol.wait_while_paused()
+        settings.grain_level = videograin.grain_level_for(
+            plan.source, plan.relative, videosource._media_duration,
+            videosource._dimensions_line, runlog.jobs_per_core,
+            settings.decode_accel)
+        return settings.grain_level
 
     def _settle_auto_profile(self, plan: Plan) -> None:
         """Pick this file's video profile with the vision model (-p auto) and
@@ -421,9 +437,9 @@ class Run:
         # A hardware encode uses one chunk per NVENC engine so the GPU's engines
         # all stay busy; a software encode uses the resolution-driven count that
         # fills the CPU cores.
-        count = (settings.nvenc_engines if settings.hardware_encode
-                 else rules.chunk_count_for(enc_width, enc_height,
-                                            settings.cores))
+        plan.count = count = (
+            settings.nvenc_engines if settings.hardware_encode
+            else rules.chunk_count_for(enc_width, enc_height, settings.cores))
         if not settings.hardware_encode:
             # The count is the file's own: the run's summary names the policy,
             # this names the tier the file fell on and the cores it was scaled
@@ -433,7 +449,25 @@ class Run:
                           % (relative, count,
                              resolutions.tier_of(enc_width, enc_height),
                              settings.cores))
-        plan.bounds = chunk_bounds(plan.duration, count)
+        if settings.scene_grain:
+            if safety.abort_requested():
+                raise _NotConverted()
+            settings.encoders = rules.encoder_count_for(enc_width, enc_height,
+                                                        settings.cores)
+            pausecontrol.wait_while_paused()
+            plan.measuring = scenes.measure(
+                rules.video_source_for(relative, settings.input_dir,
+                                       settings.dolby_vision_source),
+                plan.video_duration, (int(width), int(height)), settings)
+        else:
+            self._settle_chunks(plan)
+        self._settle_quality_note(plan, enc_width, enc_height)
+
+    def _settle_chunks(self, plan: Plan) -> None:
+        """Where the file is cut into its chunks, each cut on a change of picture
+        near it. Raises :class:`_NotConverted` when interrupted."""
+        settings, relative = plan.settings, plan.relative
+        plan.bounds = chunk_bounds(plan.duration, plan.count)
         # Last, because it reads the video the encode will: the Dolby Vision
         # intermediate where there is one.
         video = rules.video_source_for(relative, settings.input_dir,
@@ -455,7 +489,6 @@ class Run:
                 video, late + scenecuts.SCENE_WINDOW, settings.decode_accel)
             if settings.first_frame is not None:
                 settings.first_frame += videosource.start_shift(video)
-        self._settle_quality_note(plan, enc_width, enc_height)
 
     def _settle_quality_note(self, plan: Plan, enc_width, enc_height) -> None:
         """The quality level this file actually encodes at, spoken under -v when
@@ -528,10 +561,11 @@ class Run:
             # does, and what they make is only wanted at the mux.
             chaptering = self._start_chaptering(plan)
 
-            self._encode(settings, relative, directory, plan.video_duration,
-                         plan.bounds,
-                         plan.size_text, scenecuts.describe(plan.cut_kinds),
-                         plan.position, plan.starts, plan.lasts)
+            if plan.measuring is None or not self._encode_scenes(plan):
+                self._encode(settings, relative, directory, plan.video_duration,
+                             plan.bounds,
+                             plan.size_text, scenecuts.describe(plan.cut_kinds),
+                             plan.position, plan.starts, plan.lasts)
             frames, micros, _written = rules.sum_encode_progress(directory)
         finally:
             # The intermediate has been read for the last time - everything
@@ -851,6 +885,60 @@ class Run:
         settings.upscale_range = "full" if color_range == "pc" else "limited"
         return True
 
+    @staticmethod
+    def _show_progress(relative: str, directory: str, duration: float,
+                       position: str) -> None:
+        """The status row of one file's video pass, pinned from now on."""
+        started = int(time.time())
+        paused_at_start = pausecontrol.paused_seconds(started)
+        console.current().show(
+            lambda: rules.video_status_text(
+                directory, duration, relative, started, paused_at_start,
+                cols=statusline.state.cols, paused=pausecontrol.pause_requested(),
+                paused_now=pausecontrol.paused_seconds(int(time.time())),
+                now=int(time.time()), position=position), travels=False)
+
+    def _encode_scenes(self, plan: Plan) -> bool:
+        """The video pass scene by scene, each run handed to an encoder as soon
+        as it is measured. False when nothing could be measured, with the file
+        prepared for :meth:`_encode` instead."""
+        settings, relative = plan.settings, plan.relative
+        assert plan.measuring is not None
+        first = plan.measuring.first()
+        if safety.abort_requested():
+            return True
+        if first is None:
+            log("Scenes: none could be measured, so the film gets one setting: "
+                + relative)
+            settings.scene_grain, settings.encoders = False, 0
+            if settings.grain_probe_wanted:
+                self._settle_grain_level(plan)
+            try:
+                self._settle_chunks(plan)
+            except _NotConverted:
+                return True
+            return False
+
+        self._show_progress(relative, plan.directory, plan.video_duration,
+                            plan.position)
+        log("%sEncoding %s (%s) scene by scene, %d at a time..."
+            % (plan.position, relative, plan.size_text, settings.encoders))
+        video = rules.video_source_for(relative, settings.input_dir,
+                                       settings.dolby_vision_source)
+        settings.first_frame = first.start + videosource.start_shift(video)
+        cuts = scenes.Cuts()
+        workerpool.run(
+            scenes.chunks(relative, video, plan.video_duration, plan.measuring,
+                          settings, cuts),
+            settings.encoders, encode.encode_video_chunk,
+            lambda chunk: (settings, chunk), prepared=True, start_after=1)
+        if safety.abort_requested():
+            return True
+        log("Scenes: %s: %s" % (cuts.described(), relative))
+        encode.reconcat_video_only(relative, cuts.bounds, cuts.starts, cuts.lasts,
+                                   plan.video_duration, settings)
+        return True
+
     def _encode(self, settings, relative: str, directory: str,
                 duration: float, bounds: list, size_text: str,
                 cuts: str = "", position: str = "", starts=(),
@@ -864,15 +952,7 @@ class Run:
         single arbiter of whether there is a usable video, so a broken encode skips
         that ONE file instead of aborting the whole run.
         """
-        started = int(time.time())
-        paused_at_start = pausecontrol.paused_seconds(started)
-        console.current().show(
-            lambda: rules.video_status_text(
-                directory, duration, relative, started, paused_at_start,
-                cols=statusline.state.cols, paused=pausecontrol.pause_requested(),
-                paused_now=pausecontrol.paused_seconds(int(time.time())),
-                now=int(time.time()), position=position), travels=False)
-
+        self._show_progress(relative, directory, duration, position)
         if not bounds:
             log("%sEncoding whole %s (%s)..." % (position, relative,
                                                  size_text))
@@ -892,16 +972,16 @@ class Run:
             # where the container starts.
             cut_at = ["%.3f" % max(0.0, formatting.awk_number(bound)
                                    - starts[0]) for bound in bounds]
-        tokens = []
+        chunks = []
         for index in range(total):
             start, end = cut_at[index], cut_at[index + 1]
             span = "%.3f" % (formatting.awk_number(end)
                              - formatting.awk_number(start))
-            tokens.append(rules.UNIT.join(
-                [relative, str(index), str(total), start, span]))
+            chunks.append(rules.Chunk(relative, index, start, span,
+                                      index == total - 1, total))
         # -P is the CHUNK count, not the core count: the count is already sized to
         # fill the encoder, so this is the one place video parallelism lives.
-        _run_chunk_pool(settings, tokens, total)
+        _run_chunk_pool(settings, chunks, total)
         # An interrupt must not fall through into the re-concatenation of a
         # half-encoded chunk set.
         if safety.abort_requested():
@@ -1077,9 +1157,9 @@ def _audio_worker(relative: str, directory: str, settings) -> None:
     raise SystemExit(encode.encode_audio_all(relative, directory, settings))
 
 
-def _run_chunk_pool(settings, tokens: list, width: int) -> None:
-    workerpool.run(tokens, width, encode.encode_video_chunk,
-                   lambda token: (settings, token))
+def _run_chunk_pool(settings, chunks: list, width: int) -> None:
+    workerpool.run(chunks, width, encode.encode_video_chunk,
+                   lambda chunk: (settings, chunk))
 
 
 # --- the run ------------------------------------------------------------------
@@ -1187,6 +1267,18 @@ def main(argv: list, program: str = "convert-video",
                                     settings.ai_chapters, "needs -A"):
         return 1
     settings.redo = redo.Redo(program, script_dir, parts, paths)
+
+    if "S" in result.given:
+        try:
+            settings.per_scene = keepparts.parse(
+                result.values["perScene"], rules.SCENE_PARTS, "-S")
+        except clioptions.UsageError as unknown:
+            clioptions.refuse_usage(declaration, unknown.message)
+            return 1
+        if "off" in settings.per_scene and len(settings.per_scene) > 1:
+            clioptions.refuse_usage(declaration, "-S off turns the encode scene "
+                                    "by scene off and stands alone.")
+            return 1
 
     refusal = startup._validate(settings, video_args, grain, engines_override)
     if refusal:
