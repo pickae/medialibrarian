@@ -55,6 +55,14 @@ from medialib.lib import errorlog, phaselog, runcontext, runlog, safety
 # How often a wait with nothing to wake it looks at the abort flag.
 _POLL_SECONDS = 0.5
 
+# Held for every start of a worker and every read of one's exit status. A
+# worker from a forkserver leaves its status in a pipe that can be read once,
+# and multiprocessing puts 255 in the place of one it finds gone. Starting ANY
+# worker reads the status of all that have ended, so a thread that starts one
+# and a thread that joins another are two readers. Reentrant, because an
+# interrupt's handler runs in the thread that may be holding it.
+_exit_statuses = threading.RLock()
+
 
 def start_worker(target, args: tuple, name: str, width: int = 1):
     """One worker process, started, from a forkserver where the platform's
@@ -84,8 +92,29 @@ def start_worker(target, args: tuple, name: str, width: int = 1):
     else:
         worker = multiprocessing.Process(target=run_in_worker,
                                          args=wrapped, name=name)
-    worker.start()
+    with _exit_statuses:
+        worker.start()
     return worker
+
+
+def join(worker) -> int:
+    """Wait for <worker> to end, and return its exit status. What a thread
+    that has a worker of its own waits with: ``worker.join()`` can lose the
+    status to another thread (``_exit_statuses``)."""
+    import multiprocessing.connection
+
+    # Waited for without the lock, which would keep every other worker from
+    # starting for as long as this one runs.
+    multiprocessing.connection.wait([worker.sentinel])
+    with _exit_statuses:
+        worker.join()
+        return worker.exitcode
+
+
+def is_alive(worker) -> bool:
+    """Whether <worker> is still running."""
+    with _exit_statuses:
+        return worker.is_alive()
 
 
 def run_in_worker(run, target, args: tuple, label: str, width: int = 1) -> None:
@@ -266,8 +295,8 @@ def reap_one(running: list, wake=None, timeout=None, on_done=None) -> list:
     ready = set(multiprocessing.connection.wait(waited, timeout))
     alive = []
     for worker, sentinel in zip(running, sentinels, strict=True):
-        if sentinel in ready or not worker.is_alive():
-            worker.join()
+        if sentinel in ready or not is_alive(worker):
+            join(worker)
             reason = note_exit(worker)
             if on_done is not None:
                 on_done(worker, reason)
@@ -280,7 +309,7 @@ def join_all(running: list) -> None:
     """Wait for the workers still running, classifying each one's exit. What a
     caller that keeps its own queue does with the stragglers it is holding."""
     for worker in running:
-        worker.join()
+        join(worker)
         note_exit(worker)
 
 

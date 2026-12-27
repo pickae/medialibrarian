@@ -531,12 +531,12 @@ class Run:
         console.hide_active()
 
         def tail() -> int:
-            audio.join()
+            audio_status = workerpool.join(audio)
             chaptered = chaptering() if chaptering is not None else None
             if safety.abort_requested():
                 return safety.INTERRUPTED_EXIT_STATUS
             if self.finish(relative, directory, plan.duration,
-                           audio.exitcode or 0, replacing=plan.replacing,
+                           audio_status, replacing=plan.replacing,
                            plan=plan, chaptered=chaptered) != 0:
                 return 1
             # Only a file that came out complete counts towards the stats: a

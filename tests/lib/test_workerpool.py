@@ -20,7 +20,7 @@ import time
 import pytest
 
 from medialib.lib import safety, workerpool
-from tests import blackbox
+from tests import blackbox, exitraces
 
 pytestmark = pytest.mark.fs
 
@@ -325,6 +325,23 @@ class TestJoiningTheStragglers:
 
         assert [label for label, _ in workerpool.failed_workers()] == [
             "left over"]
+
+
+@pytest.mark.parametrize("status, failures", [
+    (0, []), (4, [("the item", "exited with status 4")])],
+    ids=["finished", "failed"])
+def test_a_worker_started_meanwhile_does_not_take_the_exit_status(
+        monkeypatch, status, failures):
+    """Starting a worker reads the status of every one that has ended, and the
+    thread waiting for one of those still gets the status it left with."""
+    exitraces.hold_reads(monkeypatch)
+    worker = workerpool.start_worker(exitraces.exit_with, (status,), "the item")
+
+    exitraces.while_another_starts(worker,
+                                   lambda: workerpool.join_all([worker]))
+
+    assert workerpool.failed_workers() == failures
+    assert worker.exitcode == status
 
 
 def test_no_command_keeps_a_queue_of_its_own():
