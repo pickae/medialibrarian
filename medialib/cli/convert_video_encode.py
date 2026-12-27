@@ -10,8 +10,10 @@ the cheap ones.
 """
 
 import contextlib
+import math
 import os
 import shutil
+from typing import NamedTuple
 
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_chapters as chapterwork
@@ -40,6 +42,16 @@ from medialib.lib.runlog import log
 # upscaler's TensorRT streams or the Dolby Vision conversion on top.
 NVENC_MIB = 1024
 UPSCALE_MIB = 3072
+
+# How far ahead of its cut a chunk is sought to in a source whose seeks can miss
+# the keyframe they need (`videosource.is_mpeg_stream`), in seconds. Longer
+# than the ten between two keyframes that encoders leave at most by default.
+SEEK_AHEAD_SECONDS = 15.0
+
+# The filter that makes a video's first frame its time 0. One that starts after its
+# sound can otherwise have every frame halfway between two ticks of the encoder's
+# clock, and stretches of them come out a frame late.
+FROM_FIRST_FRAME = "setpts=PTS-STARTPTS"
 
 
 def card_job(settings, args: str) -> tuple[str, int] | None:
@@ -100,6 +112,11 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
         source, settings)
     out = os.path.join(directory, "video.mkv")
     progress = os.path.join(directory, "prog.0000")
+    if settings.first_frame:
+        # Encoded from 0 and written where the source has it.
+        if not settings.upscale_size:
+            args = rules.with_first_filter(args, FROM_FIRST_FRAME)
+        args += " -output_ts_offset %.6f" % settings.first_frame
     if settings.upscale_size:
         return run_upscaled_encode(settings, source, args, progress, out, 0, -1,
                                    relative)
@@ -175,25 +192,141 @@ def encode_video_chunk(settings, token: str) -> int:
                         + formatting.awk_number(duration))
         last = (upscale.frame_at(end, settings.upscale_fps)
                 if int(index) < int(total) - 1 else -1)
-        return run_upscaled_encode(settings, source, args, progress, out,
-                                   first, last, chunk_label)
+        return _mark_finished(out, run_upscaled_encode(
+            settings, source, args, progress, out, first, last, chunk_label))
     # The last chunk runs to the end of the stream rather than to the container's
     # duration, so a final frame past that rounded figure is not lost.
-    if int(index) < int(total) - 1:
-        args = rules.with_chunk_end(args, duration)
+    span = duration if int(index) < int(total) - 1 else ""
+    ahead = ""
+    if videosource.is_mpeg_stream(source):
+        start, span, ahead = _seek_ahead(start, span,
+                                         videosource.start_shift(source))
+    if not int(index) and settings.first_frame is not None:
+        args = rules.with_first_filter(args, FROM_FIRST_FRAME)
+    args = rules.with_chunk_end(args, span, ahead)
     argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
              "-y"]
             + settings.decode_accel.split()
-            + ["-ss", start, "-i", source, "-an", "-sn",
+            + scenecuts.seek_args(formatting.awk_number(start))
+            + ["-i", source, "-an", "-sn",
                "-map", "0:v:0"] + args.split() + ["-f", "matroska", out])
-    return run_quiet_encode(argv, chunk_label, card=card_job(settings, args))
+    return _mark_finished(out, run_quiet_encode(argv, chunk_label,
+                                                card=card_job(settings, args)))
 
 
-def reconcat_video_only(relative: str, bounds: list, starts: list,
-                        settings) -> int:
+def _seek_ahead(start: str, span: str, shift: float) -> tuple:
+    """(seek, span, ahead) for a chunk from <start>, sought to early enough to
+    have the keyframe it needs: <ahead> is what is to be dropped before the cut,
+    "" for nothing. <shift> is `videosource.start_shift`, which counts wherever
+    the reading begins at the start of the file."""
+    cut = formatting.awk_number(start)
+    seek = cut - SEEK_AHEAD_SECONDS
+    if seek > shift + 1:
+        return "%.3f" % seek, span, "%.3f" % SEEK_AHEAD_SECONDS
+    if cut > shift:
+        return "0", span, "%.3f" % (cut - shift)
+    if span:
+        span = "%.3f" % (formatting.awk_number(span) + cut - shift)
+    return "0", span, ""
+
+
+def _mark_finished(chunk: str, status: int) -> int:
+    """<status>, that of the encode of <chunk>, noted beside it when it is a
+    success."""
+    if status == 0:
+        with open(_finished_mark(chunk), "w"):
+            pass
+    return status
+
+
+# How far from the source's own frame a chunk may start or stop, in seconds, and
+# still be the whole of it; a frame, where a frame is shown for longer. The
+# encoder's clock moves a frame by up to one tick, and a damaged source can decode
+# to a few frames more or less from one seek than from another. Smaller than what
+# a seek that missed its keyframe loses, which was 0.3 to 0.7 s at each cut.
+CHUNK_SLACK_SECONDS = 0.1
+
+
+def _finished_mark(chunk: str) -> str:
+    """The file that says <chunk>'s encode ended well. A chunk has no other way
+    to: one that failed or was killed leaves a video behind too."""
+    return chunk + ".done"
+
+
+class _Piece(NamedTuple):
+    """One chunk of a file: where it is, the source time its own 0 stands for,
+    and the times of the first and last frame it has to hold, each within
+    <early> and <late> seconds. <owed> is False for one the source may have no
+    picture for."""
+
+    path: str
+    zero: float
+    first: float
+    last: float
+    early: float
+    late: float
+    owed: bool
+
+
+def _pieces(directory: str, bounds: list, starts: list, lasts: list,
+            duration: float, picture_start: float, settings) -> list:
+    """What each chunk has to hold, out of the frames that were read round the
+    cuts. Where none was, the cuts themselves say it, as closely as a whole
+    encode is measured (``LENGTH_SLACK_SECONDS``); the picture of a source can
+    also start after its first cut or, <duration>, end before its last."""
+    slack = rules.LENGTH_SLACK_SECONDS
+    cuts = [formatting.awk_number(bound) for bound in bounds]
+    pieces = []
+    for index, (start, last) in enumerate(zip(starts, lasts, strict=True)):
+        cut = cuts[index]
+        early = late = slack
+        if start is None and not index:
+            # Read from the start of the file, so what is missing there is
+            # missing in the source.
+            early = math.inf
+        if start is not None:
+            before = lasts[index - 1] if index else None
+            early = max(CHUNK_SLACK_SECONDS,
+                        start - before if before is not None else 0.0)
+        if last is not None:
+            late = max(CHUNK_SLACK_SECONDS, starts[index + 1] - last)
+        first = max(cut, picture_start) if start is None else start
+        end = min(cuts[index + 1], duration) if last is None else last
+        # The first chunk and an upscaled one count from their first frame, the
+        # others from the point they were sought to.
+        counted = index == 0 or settings.upscale_size
+        pieces.append(_Piece(
+            os.path.join(directory, "%04d.mkv" % index),
+            first if counted and start is not None else cut, first, end,
+            early, late,
+            start is not None or last is not None or end - first >= slack))
+    return pieces
+
+
+def _fault_of(piece: _Piece) -> str:
+    """Why <piece> is not the whole of its part of the film, or ""."""
+    if not piece.owed:
+        return ""
+    if not os.path.isfile(_finished_mark(piece.path)):
+        return "its encode failed"
+    length = videosource._media_duration(piece.path)
+    if length <= 0:
+        return "it holds no video"
+    late = piece.zero + videosource.start_time(piece.path) - piece.first
+    if late > piece.early:
+        return "its first %.1f s are missing" % late
+    short = piece.last - (piece.zero + length)
+    if short > piece.late:
+        return "its last %.1f s are missing" % short
+    return ""
+
+
+def reconcat_video_only(relative: str, bounds: list, starts: list, lasts: list,
+                        duration: float, settings) -> int:
     """The chunks cut at <bounds> re-joined into the video-only intermediate,
-    each at the time its first frame has in the source (<starts>).
+    each at the time its first frame has in the source (<starts>). <duration> is
+    the picture's own.
 
     The concat demuxer streams them through verbatim; because every chunk opens
     with a keyframe and the audio is no longer part of them, the join is seamless.
@@ -201,30 +334,50 @@ def reconcat_video_only(relative: str, bounds: list, starts: list,
     itself is up to a frame too long, which adds up from join to join. It also
     starts the first chunk at 0, so a video that starts later is moved back
     to where it was.
+
+    With its length stated, a chunk that is missing or short leaves a hole and
+    not a shorter film, so each one is checked first against the frames it has
+    to hold (<lasts>), and nothing is joined unless they all are whole.
     """
     directory = segments.chunk_dir_for(settings.chunk_root, relative)
     total = len(bounds) - 1
-    chunks = [os.path.join(directory, "%04d.mkv" % index)
-              for index in range(total)]
-    first = starts[0]
-    if first is None:
-        first = videosource.start_time(chunks[0])
-    lengths = scenecuts.chunk_lengths(bounds, [first, *starts[1:]])
+    picture_start = starts[0]
+    if picture_start is None:
+        picture_start = videosource.lateness_of(rules.video_source_for(
+            relative, settings.input_dir, settings.dolby_vision_source))
+    pieces = _pieces(directory, bounds, starts, lasts, duration, picture_start,
+                     settings)
+    faults = [(index, fault) for index, fault in
+              enumerate(map(_fault_of, pieces), 1) if fault]
+    for index, fault in faults:
+        runlog.error("%s: video chunk %d of %d is not whole, %s"
+                     % (relative, index, total, fault), kind="tool-bad-output",
+                     files=[relative, directory])
+    if faults:
+        return 1
+
+    # A chunk the source has no picture for is empty, and no part of the join.
+    joined = [(piece, start) for piece, start in zip(pieces, starts, strict=True)
+              if piece.owed or videosource._media_duration(piece.path) > 0]
+    points = [piece.zero + videosource.start_time(piece.path)
+              if start is None else start for piece, start in joined]
     listing = os.path.join(directory, "concat.txt")
     with open(listing, "w") as handle:
-        for index, chunk in enumerate(chunks):
-            handle.write("file '%s'\n" % chunk)
-            if index < total - 1:
-                handle.write("duration %.6f\n" % lengths[index])
+        for index, (piece, _start) in enumerate(joined):
+            handle.write("file '%s'\n" % piece.path)
+            if index < len(joined) - 1:
+                handle.write("duration %.6f\n"
+                             % (points[index + 1] - points[index]))
 
     # The status row is still live here - the video pass is not over until the
     # chunks are re-joined - and the console erases it for this line.
-    log("Joining %d video chunks: %s" % (total, relative))
+    log("Joining %d video chunks: %s" % (len(joined), relative))
     return toolcapture.run(
         ["ffmpeg", "-nostdin", "-hide_banner", *toolcapture.ffmpeg_loglevel(),
          "-nostats", "-y", "-safe", "0", "-f", "concat",
          "-i", listing, "-map", "0:v", "-c", "copy",
-         "-output_ts_offset", "%.6f" % first, "-f", "matroska",
+         "-output_ts_offset", "%.6f" % (points[0] if points else 0.0),
+         "-f", "matroska",
          os.path.join(directory, "video.mkv")], relative).returncode
 
 
@@ -253,7 +406,9 @@ def encode_audio_all(relative: str, directory: str, settings) -> int:
                                "-show_entries", entries,
                                "-of", "csv=p=0", source])
     tracks = []
-    for line in text.splitlines():
+    # The last block: some versions of ffprobe list a transport stream's streams
+    # once more ahead of it, under their program.
+    for line in text.rstrip().rpartition("\n\n")[2].splitlines():
         if not line.strip():
             continue
         parts = line.split(",", 1)
@@ -287,10 +442,13 @@ def _encode_audio_track(source: str, index: str, bitrate: str, audio_args: str,
     across automatically, so the final mux keeps them.
     """
     safety.trap_worker_abort()
+    shift = videosource.start_shift(source, "a:" + index)
     argv = (["ffmpeg", "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-nostats", "-y", "-i", source,
              "-map", "0:a:" + index, "-vn", "-sn"] + audio_args.split()
-            + ["-b:a", bitrate + "k", "-f", "matroska", out])
+            + ["-b:a", bitrate + "k"]
+            + (["-output_ts_offset", "%.6f" % shift] if shift else [])
+            + ["-f", "matroska", out])
     raise SystemExit(toolcapture.run(argv, label).returncode)
 
 
@@ -342,6 +500,20 @@ def _placed_input(path: str) -> list:
     the rest of the film forward."""
     start = videosource.start_time(path)
     return (["-itsoffset", "%.6f" % start] if start else []) + ["-i", path]
+
+
+def _source_clock(source: str) -> list:
+    """mkvmerge's option that puts the encoded video on <source>'s own clock.
+    ffmpeg counts from where the source starts. So does mkvmerge, but for a
+    Matroska source, whose tracks it copies at the times they state: one that
+    starts late, or, to some versions of ffmpeg, before 0 by its sound's
+    priming."""
+    if not videosource.is_matroska(source):
+        return []
+    # A half rounded away from 0, as ffmpeg did when it wrote the video.
+    start = videosource.start_time(source) * 1000
+    offset = int(start + math.copysign(0.5, start))
+    return ["--sync", "0:%d" % offset] if offset else []
 
 
 def mux_final(relative: str, directory: str, settings, output: str,
@@ -436,9 +608,9 @@ def _mux_with_mkvmerge(relative: str, directory: str, source: str,
     argv = ["mkvmerge", "--quiet", "-o", output,
             "--no-audio", "--no-subtitles", "--no-buttons", "--no-attachments",
             "--no-chapters", "--no-track-tags", "--no-global-tags",
-            os.path.join(directory, "video.mkv")]
+            *_source_clock(source), os.path.join(directory, "video.mkv")]
     for path in encoded_audio:
-        argv += ["--no-chapters", "--no-global-tags", path]
+        argv += ["--no-chapters", "--no-global-tags", *_source_clock(source), path]
     argv += (["--no-audio"] if encoded_audio else []) + ["--no-video", source]
     # -A's chapters stand in for the source's - it had none to speak of - and
     # its transcript follows the source's subtitles.

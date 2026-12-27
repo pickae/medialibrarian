@@ -96,8 +96,10 @@ class Plan:
         # and what each interior one was moved onto.
         self.bounds: list = []
         self.cut_kinds: list = []
-        # The time of each chunk's first frame, None where it was not read.
+        # The times of each chunk's first and last frame, None where they were
+        # not read.
         self.starts: list = []
+        self.lasts: list = []
         # The scratch holding a Dolby Vision intermediate, and whether this file
         # holds the run's one slot for it.
         self.scratch = ""
@@ -434,14 +436,25 @@ class Run:
         plan.bounds = chunk_bounds(plan.duration, count)
         # Last, because it reads the video the encode will: the Dolby Vision
         # intermediate where there is one.
+        video = rules.video_source_for(relative, settings.input_dir,
+                                       settings.dolby_vision_source)
         if plan.bounds and safety.abort_requested():
             raise _NotConverted()
+        late = videosource.lateness_of(video)
         if plan.bounds:
             pausecontrol.wait_while_paused()
-            plan.bounds, plan.cut_kinds, plan.starts = scenecuts.aligned_bounds(
-                rules.video_source_for(relative, settings.input_dir,
-                                       settings.dolby_vision_source),
-                plan.bounds, settings.decode_accel)
+            (plan.bounds, plan.cut_kinds, plan.starts,
+             plan.lasts) = scenecuts.aligned_bounds(
+                 video, plan.bounds, settings.decode_accel, late)
+            if plan.starts and plan.starts[0] is not None:
+                plan.starts[0] += videosource.start_shift(video)
+        elif late > 0:
+            # Only where the first packet says the picture starts late is it worth a
+            # decode to find out exactly when.
+            settings.first_frame = scenecuts.first_frame(
+                video, late + scenecuts.SCENE_WINDOW, settings.decode_accel)
+            if settings.first_frame is not None:
+                settings.first_frame += videosource.start_shift(video)
         self._settle_quality_note(plan, enc_width, enc_height)
 
     def _settle_quality_note(self, plan: Plan, enc_width, enc_height) -> None:
@@ -518,7 +531,7 @@ class Run:
             self._encode(settings, relative, directory, plan.video_duration,
                          plan.bounds,
                          plan.size_text, scenecuts.describe(plan.cut_kinds),
-                         plan.position, plan.starts)
+                         plan.position, plan.starts, plan.lasts)
             frames, micros, _written = rules.sum_encode_progress(directory)
         finally:
             # The intermediate has been read for the last time - everything
@@ -840,10 +853,12 @@ class Run:
 
     def _encode(self, settings, relative: str, directory: str,
                 duration: float, bounds: list, size_text: str,
-                cuts: str = "", position: str = "", starts=()) -> int:
+                cuts: str = "", position: str = "", starts=(),
+                lasts=()) -> int:
         """The video pass, whole or cut at <bounds>, with the status row pinned
         under it. <position> is the file's place in the run (Plan.position),
-        <starts> the time of each chunk's first frame as far as it is known.
+        <starts> and <lasts> the times of each chunk's first and last frame as
+        far as they are known.
 
         A failing pass is deliberately not fatal: the completeness check is the
         single arbiter of whether there is a usable video, so a broken encode skips
@@ -869,6 +884,8 @@ class Run:
             % (position, relative, size_text, total,
                " (cut %s)" % cuts if cuts else ""))
         starts = list(starts) or [None] * total
+        lasts = list(lasts) or [None] * total
+        settings.first_frame = starts[0]
         cut_at = bounds
         if settings.upscale_size and starts[0]:
             # The upscaler numbers frames from the video's first one, not from
@@ -889,7 +906,8 @@ class Run:
         # half-encoded chunk set.
         if safety.abort_requested():
             return safety.INTERRUPTED_EXIT_STATUS
-        encode.reconcat_video_only(relative, bounds, starts, settings)
+        encode.reconcat_video_only(relative, bounds, starts, lasts, duration,
+                                   settings)
         return 0
 
     def finish(self, relative: str, directory: str, duration: float,

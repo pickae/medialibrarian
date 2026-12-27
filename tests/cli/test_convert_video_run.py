@@ -911,8 +911,8 @@ class TestTheVerbosePreparation:
             monkeypatch.setattr(hdr10plus, "stream_has_hdr10plus",
                                 lambda path: False)
             monkeypatch.setattr(run_module.scenecuts, "aligned_bounds",
-                                lambda source, bounds, accel="": (
-                                    list(bounds), [], []))
+                                lambda source, bounds, accel="", late=0: (
+                                    list(bounds), [], [], []))
             monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
             details = []
             monkeypatch.setattr(runlog, "detail", details.append)

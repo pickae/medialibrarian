@@ -36,10 +36,12 @@ __all__ = [
     "SEEK_LEAD",
     "Frame",
     "Cut",
+    "Aligned",
+    "seek_args",
     "window_frames",
     "pick_cut",
     "seek_point",
-    "chunk_lengths",
+    "first_frame",
     "aligned_bounds",
     "describe",
 ]
@@ -91,6 +93,17 @@ class Cut(NamedTuple):
     kind: str
 
 
+class Aligned(NamedTuple):
+    """The chunks of a file: the ``bounds`` they are cut at, start to end, what
+    each interior cut landed on (``kinds``), and the times of each chunk's first
+    (``starts``) and last (``lasts``) frame, None where they were not read."""
+
+    bounds: list
+    kinds: list
+    starts: list
+    lasts: list
+
+
 def _parse(text: str, start: float) -> list:
     """The frames the metadata filter printed, placed at ``start`` onwards."""
     frames: list = []
@@ -116,6 +129,13 @@ def _parse(text: str, start: float) -> list:
     return frames
 
 
+def seek_args(start: float) -> list:
+    """What makes ffmpeg read a file from ``start``: nothing for its start, as
+    a seek to 0 can still land on a later keyframe and lose what is before it."""
+    said = "%.3f" % start
+    return ["-ss", said] if float(said) else []
+
+
 def window_frames(source: str, start: float, span: float,
                   decode_accel_args: str = "") -> list:
     """Every frame of ``span`` seconds of ``source`` from ``start``, scored.
@@ -129,6 +149,9 @@ def window_frames(source: str, start: float, span: float,
     Nothing comes back from a decode that failed, which leaves every cut in the
     window where it was.
     """
+    # The value the seek is written with, so the times are measured from the
+    # point the seek really went to.
+    start = round(start, 3)
     chain = ",".join([
         # The default scaler, not fast_bilinear: on a source already this
         # width that one leaves scdet with no scores to print at all.
@@ -142,7 +165,7 @@ def window_frames(source: str, start: float, span: float,
     ])
     argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-nostats",
             *shlex.split(decode_accel_args),
-            "-ss", "%.3f" % start, "-t", "%.3f" % span, "-i", source,
+            *seek_args(start), "-t", "%.3f" % span, "-i", source,
             "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", chain,
             "-f", "null", "-"]
     try:
@@ -150,7 +173,11 @@ def window_frames(source: str, start: float, span: float,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return []
-    return _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
+    # -t counts from the first frame there is, so a window the picture has not
+    # started in yet comes back with what follows it.
+    return [frame for frame in
+            _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
+            if frame.time <= start + span]
 
 
 def pick_cut(frames: list, target: float) -> Cut | None:
@@ -191,33 +218,27 @@ def seek_point(before: float, time: float) -> float:
     return time - (time - before) * SEEK_LEAD
 
 
-def chunk_lengths(bounds: list, starts: list) -> list:
-    """How long each chunk but the last is shown for: from its first frame to
-    the next chunk's first frame, in seconds.
-
-    ``starts`` are those frames' times. Where one is None the cut in ``bounds``
-    stands in for it, which is up to a frame early, and only at that seam: the
-    lengths either side of it still add up to the same.
-    """
-    points = [formatting.awk_number(bound) if start is None else start
-              for bound, start in zip(bounds, starts, strict=False)]
-    return [after - here for here, after in itertools.pairwise(points)]
+def first_frame(source: str, span: float, decode_accel_args: str = "",
+                frames_of=window_frames) -> float | None:
+    """When the video of ``source`` shows its first frame, which can be after
+    the sound starts; None when none could be read in its first ``span``
+    seconds."""
+    frames = frames_of(source, 0.0, span, decode_accel_args)
+    return frames[0].time if frames else None
 
 
 def aligned_bounds(source: str, bounds: list, decode_accel_args: str = "",
-                   frames_of=window_frames) -> tuple:
-    """``(bounds, kinds, starts)``: the even chunk ``bounds``, "0" to the end,
-    with each interior cut moved to the nearest picture change; what each
-    interior cut landed on - "scene", "black" or "even" where nothing was near;
-    and the time of each chunk's first frame, None where it could not be read.
-    The first of those is where the video itself starts, which can be after
-    the sound does.
+                   late: float = 0.0, frames_of=window_frames) -> Aligned:
+    """The even chunk ``bounds``, "0" to the end, with each interior cut moved
+    to the nearest picture change ("scene" or "black"), or to the nearest frame
+    ("even") where nothing was near. ``late`` is how long after the container
+    the picture is said to start.
 
     ``frames_of`` is :func:`window_frames`, taken as a parameter so the choice
     can be tested without a decoder.
     """
     if len(bounds) < 3:
-        return list(bounds), [], []
+        return Aligned(list(bounds), [], [], [])
     values = [formatting.awk_number(bound) for bound in bounds]
     shortest = min(b - a for a, b in itertools.pairwise(values))
     window = min(SCENE_WINDOW, shortest / 4)
@@ -228,10 +249,12 @@ def aligned_bounds(source: str, bounds: list, decode_accel_args: str = "",
         return ([] if safety.abort_requested() else
                 frames_of(source, start, span, decode_accel_args))
 
-    opening = read(values[0], window)
+    # A damaged first shot can leave the first frame well into the chunk.
+    opening = read(values[0], late + min(SCENE_WINDOW, values[1]))
     out = [bounds[0]]
     kinds = []
-    starts = [opening[0].time if opening else None]
+    starts: list = [None]
+    lasts: list = []
     for target in values[1:-1]:
         frames = read(target - window, 2 * window)
         cut = pick_cut(frames, target) or _nearest_frame(frames, target)
@@ -239,12 +262,21 @@ def aligned_bounds(source: str, bounds: list, decode_accel_args: str = "",
             out.append("%.3f" % target)
             kinds.append("even")
             starts.append(None)
+            lasts.append(None)
         else:
             out.append("%.3f" % seek_point(cut.before, cut.time))
             kinds.append(cut.kind)
             starts.append(cut.time)
+            lasts.append(cut.before)
+    if opening:
+        # Usually the first chunk; a picture that starts after a cut leaves
+        # the chunks before it empty.
+        holder = max(index for index, cut in enumerate(out)
+                     if formatting.awk_number(cut) <= opening[0].time)
+        starts[holder] = opening[0].time
     out.append(bounds[-1])
-    return out, kinds, starts
+    lasts.append(None)
+    return Aligned(out, kinds, starts, lasts)
 
 
 def describe(kinds: list) -> str:

@@ -18,8 +18,10 @@ that is early throughout is as wrong as one that drifts.
 """
 
 import os
+import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -74,7 +76,8 @@ def _probe(path, entries):
 
 
 def _frames(path):
-    return int(_probe(path, "stream=nb_read_frames"))
+    # Some versions list a transport stream's streams under their program too.
+    return int(_probe(path, "stream=nb_read_frames").split()[0])
 
 
 # What an AAC track's priming leaves the video behind by at 48 kHz.
@@ -158,6 +161,9 @@ TIMED = {
     "59.94": ("60000/1001", 0, "", 0.002),
     "late by half a frame": ("24000/1001", LATE, "", 0.002),
     "late by many frames": ("25", 0.5, "", 0.002),
+    # Half a second and half a frame, so every frame of the first chunk would
+    # be on the edge between two ticks if it were encoded from 0.
+    "late, on the edge": ("24000/1001", 0.521, "", 0.002),
     "variable": ("30", 0, "select='not(mod(n,2))+gt(mod(n,150),75)'", 1 / 30),
 }
 
@@ -197,12 +203,13 @@ def _joined(root, rate, late, thinned, read=True):
     os.makedirs(settings.output_dir, exist_ok=True)
     duration = videosource._media_duration(str(source))
     bounds = run_module.chunk_bounds(duration, CHUNKS)
-    starts = []
+    starts = lasts = []
     if read:
-        bounds, kinds, starts = scenecuts.aligned_bounds(str(source), bounds)
+        bounds, kinds, starts, lasts = scenecuts.aligned_bounds(str(source), bounds)
         assert len(kinds) == CHUNKS - 1 and "scene" in kinds
     run_module.Run(settings)._encode(settings, "clip.mkv", directory, duration,
-                                     bounds, "", starts=starts)
+                                     bounds, "", starts=starts,
+                                     lasts=lasts)
     assert encode.encode_audio_all("clip.mkv", directory, settings) == 0
     output = os.path.join(settings.output_dir, "clip.mkv")
     assert encode.mux_final("clip.mkv", directory, settings, output) == 0
@@ -258,3 +265,203 @@ def test_sound_that_starts_late_is_muxed_where_it_was(tmp_path):
                   "-show_entries", "stream=start_time", "-of",
                   "default=nk=1:nw=1", output])
     assert float(start) == pytest.approx(0.7, abs=0.01)
+
+
+# --- a chunk that is not whole ------------------------------------------------
+
+# An ffmpeg that spoils one chunk, by its number, and is the real one otherwise.
+SPOILER = """#!/usr/bin/env bash
+last="${@: -1}"
+case "$last" in
+*/%(chunk)s.mkv)
+    %(ffmpeg)s "${@:1:$#-1}" -frames:v 5 "$last"
+    exit %(status)d ;;
+esac
+exec %(ffmpeg)s "$@"
+"""
+
+
+def _convert(root, *options, spoil=None):
+    """The command itself on root/in, and what it printed."""
+    env = dict(os.environ, ramScratchBase=str(root), HOME=str(root))
+    if spoil:
+        chunk, status = spoil
+        stub = root / "bin" / "ffmpeg"
+        stub.parent.mkdir()
+        stub.write_text(SPOILER % {"chunk": chunk, "status": status,
+                                   "ffmpeg": shutil.which("ffmpeg")})
+        stub.chmod(0o755)
+        env["PATH"] = "%s:%s" % (stub.parent, env["PATH"])
+    ran = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; from medialib.cli.convert_video_run import cli; "
+         "sys.argv[0] = 'convert-video'; sys.exit(cli())",
+         "-p", "x265Fast", *options, str(root / "in"), str(root / "out")],
+        env=env, cwd=root, capture_output=True, text=True,
+        stdin=subprocess.DEVNULL)
+    return ran.returncode, ran.stdout + ran.stderr
+
+
+def _clip(path, seconds, *extra):
+    path.parent.mkdir()
+    _run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+          "testsrc2=size=160x120:rate=25", "-f", "lavfi", "-i", "sine",
+          "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast",
+          *extra, str(path)])
+    return path
+
+
+@pytest.mark.parametrize("status", [1, 0], ids=["died", "short"])
+@pytest.mark.parametrize("chunk", ["0000", "0005", "0011"])
+def test_a_file_with_a_broken_chunk_fails(chunk, status, tmp_path):
+    source = _clip(tmp_path / "in" / "clip.mkv", 30)
+    before = source.read_bytes()
+    _code, said = _convert(tmp_path, "-j", "64", spoil=(chunk, status))
+    assert "into 12 parts" in said
+    assert "video chunk %d of 12 is not whole" % (int(chunk) + 1) in said
+    assert "Video encoding failed" in said
+    assert re.search(r"Files failed: +1", said)
+    assert not list((tmp_path / "out").rglob("*.mkv"))
+    assert source.read_bytes() == before
+
+
+def test_a_picture_that_ends_before_the_sound_is_whole(tmp_path):
+    """Its last chunks have no picture to hold, and are no failure."""
+    source = tmp_path / "in" / "clip.mkv"
+    _clip(source, 30, "-vf", "trim=end=14")
+    _code, said = _convert(tmp_path, "-j", "64")
+    assert re.search(r"Files converted: +1", said), said
+    assert _frames(tmp_path / "out" / "clip.mkv") == _frames(source) == 350
+
+
+def test_a_picture_that_starts_after_the_first_cut_is_whole(tmp_path):
+    source = _clip(tmp_path / "in" / "clip.mkv", 24)
+    _start_late(source, 6)
+    _code, said = _convert(tmp_path, "-j", "64")
+    assert re.search(r"Files converted: +1", said), said
+    assert _worst(tmp_path / "out" / "clip.mkv", source) <= 0.002 + 1e-6
+
+
+def test_a_source_whose_first_shot_cannot_be_decoded_is_whole(tmp_path):
+    """Nothing can be shown until the second keyframe: the source's own loss,
+    and not the first chunk's."""
+    whole = _clip(tmp_path / "made" / "clip.mkv", 30, "-g", "39",
+                  "-sc_threshold", "0")
+    source = tmp_path / "in" / "clip.mkv"
+    source.parent.mkdir()
+    _run(["ffmpeg", "-v", "error", "-y", "-i", str(whole), "-map", "0", "-c",
+          "copy", "-bsf:v", "noise=drop=eq(n\\,0)", str(source)])
+    _code, said = _convert(tmp_path, "-j", "64")
+    assert re.search(r"Files converted: +1", said), said
+    assert _worst(tmp_path / "out" / "clip.mkv", source) <= 0.002 + 1e-6
+
+
+@pytest.mark.parametrize("codec", [["-c:v", "libx264", "-g", "250"],
+                                   ["-c:v", "mpeg2video", "-g", "12"]],
+                         ids=["h264", "mpeg2"])
+def test_a_transport_stream_keeps_every_frame(codec, tmp_path):
+    """It has no index, so a seek can land after the keyframe it needs, and its
+    picture starts a few milliseconds after its sound."""
+    source = tmp_path / "in" / "clip.ts"
+    source.parent.mkdir()
+    _run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+          "testsrc2=size=160x120:rate=25", "-f", "lavfi", "-i", "sine",
+          "-t", "80", *codec, "-c:a", "mp2", str(source)])
+    _code, said = _convert(tmp_path, "-j", "20")
+    assert "Chunking" in said and re.search(r"Files converted: +1", said), said
+    output = tmp_path / "out" / "clip.mkv"
+    assert _frames(output) == 2000
+    assert _worst(output, source) <= 0.002 + 1e-6
+
+
+@pytest.mark.parametrize("group", ["5", "25"])
+@pytest.mark.parametrize("jobs", ["1", "20"], ids=["whole", "chunked"])
+def test_a_file_whose_seek_to_its_start_skips_frames_keeps_them(
+        jobs, group, tmp_path):
+    """A seek to 0 in an FLV with B-frames lands on a later keyframe."""
+    source = tmp_path / "in" / "clip.flv"
+    source.parent.mkdir()
+    _run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+          "testsrc2=size=1280x720:rate=25", "-f", "lavfi", "-i", "sine",
+          "-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2",
+          "-b:v", "12M", "-g", group, "-sc_threshold", "0", "-c:a", "aac",
+          str(source)])
+    _code, said = _convert(tmp_path, "-j", jobs)
+    assert ("Chunking" in said) == (jobs == "20"), said
+    assert re.search(r"Files converted: +1", said), said
+    output = tmp_path / "out" / "clip.mkv"
+    assert _frames(output) == 300
+    # FLV writes its times in whole milliseconds, and the sound may start up
+    # to its priming apart.
+    assert _sync(output) == pytest.approx(_sync(source), abs=0.025)
+
+
+# --- a file encoded whole, and -k ---------------------------------------------
+
+def _sync(path):
+    """How long after its sound a file's picture starts."""
+    first = [float(_run(["ffprobe", "-v", "error", "-select_streams", kind,
+                         "-show_entries", "frame=pts_time", "-read_intervals",
+                         "%+1", "-of", "default=nk=1:nw=1",
+                         str(path)]).split()[0]) for kind in ("v:0", "a:0")]
+    return first[0] - first[1]
+
+
+@pytest.mark.parametrize("jobs", ["1", "64"], ids=["whole", "chunked"])
+@pytest.mark.parametrize("options", [[], ["-k"]], ids=["", "k"])
+@pytest.mark.parametrize("codec", ["aac", "libopus"])
+@pytest.mark.parametrize("late", [0, 0.021, 0.5])
+def test_the_picture_keeps_its_place_beside_the_sound(late, codec, options,
+                                                      jobs, tmp_path):
+    source = tmp_path / "in" / "clip.mkv"
+    source.parent.mkdir()
+    _run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+          "testsrc2=size=160x120:rate=24000/1001", "-f", "lavfi", "-i",
+          "sine=sample_rate=48000", "-t", "8", "-c:v", "libx264", "-preset",
+          "ultrafast", "-c:a", codec, str(source)])
+    if late:
+        _start_late(source, late)
+    _code, said = _convert(tmp_path, "-j", jobs, *options)
+    assert re.search(r"Files converted: +1", said), said
+    # A re-encoded sound track starts up to its own priming apart from the
+    # source's.
+    assert _sync(tmp_path / "out" / "clip.mkv") == pytest.approx(
+        _sync(source), abs=0.002 if options else 0.008)
+
+
+# How the container is written, and which of its tracks starts late.
+LATE_SOURCES = {
+    "mkv": ["-c", "copy"],
+    "ts": ["-c", "copy"],
+    "mpg": ["-c:v", "mpeg2video", "-c:a", "mp2"],
+    "mp4": ["-c", "copy"],
+}
+
+
+@pytest.mark.skipif(shutil.which("mkvmerge") is None, reason="needs mkvmerge")
+@pytest.mark.parametrize("options", [[], ["-k"]], ids=["", "k"])
+@pytest.mark.parametrize("container", sorted(LATE_SOURCES))
+@pytest.mark.parametrize("delays", [(0.8, 0.8), (0.5, 0), (0, 0.7)],
+                         ids=["all", "picture", "sound"])
+def test_a_late_start_leaves_picture_and_sound_together(
+        delays, container, options, tmp_path, request):
+    if options and container == "mp4" and delays[1] > delays[0]:
+        request.node.add_marker(pytest.mark.xfail(
+            strict=True, reason="mkvmerge moves the sound of an MP4 it reads "
+                                "without its video to 0"))
+    made = _clip(tmp_path / "made" / "clip.mkv", 30, "-c:a", "aac")
+    source = tmp_path / "in" / ("clip." + container)
+    source.parent.mkdir()
+    _run(["ffmpeg", "-v", "error", "-y",
+          "-itsoffset", str(delays[0]), "-i", str(made),
+          "-itsoffset", str(delays[1]), "-i", str(made),
+          "-map", "0:v", "-map", "1:a", *LATE_SOURCES[container],
+          str(source)])
+    _code, said = _convert(tmp_path, "-j", "64", *options)
+    assert re.search(r"Files converted: +1", said), said
+    # mkvmerge leaves an MP4's edit list unread, and with it up to an AAC
+    # track's priming.
+    allowed = 0.022 if options and container == "mp4" else 0.008
+    assert _sync(tmp_path / "out" / "clip.mkv") == pytest.approx(
+        _sync(source), abs=allowed)
+    assert _frames(tmp_path / "out" / "clip.mkv") == _frames(source)

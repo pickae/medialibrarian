@@ -5,6 +5,8 @@ choice itself; what ffmpeg reports about a real picture is
 tests/lib/test_scenecuts_media.py.
 """
 
+import types
+
 import pytest
 
 from medialib.lib import scenecuts
@@ -66,18 +68,29 @@ class TestSeekPoint:
             assert 0.2 < (time - written) * rate < 0.3
 
 
-class TestChunkLengths:
-    def test_a_chunk_lasts_until_the_next_ones_first_frame(self):
-        assert scenecuts.chunk_lengths(
-            ["0", "9.990", "20.010", "30.000"], [0.021, 10.0, 20.02]) == [
-                pytest.approx(9.979), pytest.approx(10.02)]
+class TestFirstFrame:
+    def test_it_is_when_the_video_starts(self):
+        assert scenecuts.first_frame(
+            "s", 2.0, frames_of=lambda *a: _frames(0.5, 10)) == 0.5
 
-    def test_an_unread_frame_leaves_the_cut_itself(self):
-        """Off by a frame at that seam, and exact again at the next."""
-        lengths = scenecuts.chunk_lengths(
-            ["0", "9.990", "20.010", "30.000"], [0.0, None, 20.02])
-        assert lengths == [pytest.approx(9.99), pytest.approx(10.03)]
-        assert sum(lengths) == pytest.approx(20.02)
+    def test_nothing_read_is_not_known(self):
+        assert scenecuts.first_frame("s", 2.0, frames_of=lambda *a: []) is None
+
+
+class TestWindowFrames:
+    def test_the_times_count_from_the_point_that_was_sought(self, monkeypatch):
+        """A cut lies at any fraction of a millisecond and the seek is written
+        in whole ones."""
+        asked = []
+
+        def run(argv, **_kwargs):
+            asked.append(argv[argv.index("-ss") + 1])
+            return types.SimpleNamespace(
+                stdout=b"frame:0    pts:0       pts_time:0\n")
+        monkeypatch.setattr(scenecuts.subprocess, "run", run)
+        frames = scenecuts.window_frames("s", 7.33349, 1.0)
+        assert asked == ["7.333"]
+        assert frames[0].time == 7.333
 
 
 class TestAlignedBounds:
@@ -105,45 +118,55 @@ class TestAlignedBounds:
         calls, frames_of = probed
         scenecuts.aligned_bounds("s", ["0", "8.000", "16.000"],
                                  frames_of=frames_of(set()))
-        assert calls == [(0.0, 2.0), (6.0, 4.0)]
+        assert calls == [(0.0, 8.0), (6.0, 4.0)]
 
     def test_a_cut_with_nothing_near_goes_to_the_nearest_frame(self, probed):
         _calls, frames_of = probed
-        out, kinds, starts = scenecuts.aligned_bounds(
+        out, kinds, starts, lasts = scenecuts.aligned_bounds(
             "s", ["0", "1200.010", "2400.000"], frames_of=frames_of(set()))
         assert kinds == ["even"]
         assert starts == [0.0, pytest.approx(1200.01, abs=STEP / 2)]
+        assert lasts == [pytest.approx(starts[1] - STEP), None]
         assert starts[1] - float(out[1]) == pytest.approx(STEP / 4, abs=0.001)
 
     def test_the_ends_are_never_moved(self, probed):
         _calls, frames_of = probed
         change = 1190.0 + 100 * STEP
-        out, kinds, starts = scenecuts.aligned_bounds(
+        out, kinds, starts, lasts = scenecuts.aligned_bounds(
             "s", ["0", "1200.000", "2401.250"], frames_of=frames_of({change}))
         assert out[0] == "0" and out[-1] == "2401.250"
         assert kinds == ["scene"]
         assert starts == [0.0, change]
+        assert lasts == [pytest.approx(change - STEP), None]
         assert 1190.0 + 99 * STEP < float(out[1]) < change
 
     def test_a_video_that_starts_late_says_when(self):
         def late(source, start, span, accel):
             return [Frame(start + 0.021 + i * STEP, 0.5, False)
                     for i in range(48)]
-        _out, _kinds, starts = scenecuts.aligned_bounds(
+        _out, _kinds, starts, _lasts = scenecuts.aligned_bounds(
             "s", ["0", "20.000", "40.000"], frames_of=late)
         assert starts[0] == 0.021
+
+    def test_a_video_that_starts_after_a_cut_starts_the_chunk_it_is_in(self):
+        def later(source, start, span, accel):
+            return [Frame(25.0, 0.5, False)] if start + span > 25 else []
+        _out, _kinds, starts, _lasts = scenecuts.aligned_bounds(
+            "s", ["0", "20.000", "40.000", "60.000"], late=25.0,
+            frames_of=later)
+        assert starts == [None, 25.0, None]
 
     def test_a_file_encoded_whole_is_not_probed(self, probed):
         calls, frames_of = probed
         assert scenecuts.aligned_bounds("s", [], frames_of=frames_of(set())) == (
-            [], [], [])
+            [], [], [], [])
         assert calls == []
 
     def test_an_unreadable_source_is_cut_where_the_arithmetic_says(self):
         bounds = ["0", "20.000", "40.000"]
         assert scenecuts.aligned_bounds(
             "s", bounds, frames_of=lambda *a: []) == (
-                bounds, ["even"], [None, None])
+                bounds, ["even"], [None, None], [None, None])
 
 
 class TestParse:

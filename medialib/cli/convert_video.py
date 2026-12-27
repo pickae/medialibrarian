@@ -743,9 +743,18 @@ def video_filter_args(width, height, ceiling: str, crop: str = "",
     return " -vf " + ",".join(chain)
 
 
-def with_chunk_end(args: str, span: str) -> str:
+def with_first_filter(args: str, chain: str) -> str:
+    """The video arguments with ``chain`` ahead of every filter the file already
+    has. One -vf only: ffmpeg keeps the last of several."""
+    if " -vf " in args:
+        return args.replace(" -vf ", " -vf %s," % chain, 1)
+    return "%s -vf %s" % (args, chain)
+
+
+def with_chunk_end(args: str, span: str, ahead: str = "") -> str:
     """``withChunkEnd``: the video arguments of a chunk that stops ``span``
-    seconds after its -ss, as the first filter of the file's chain.
+    seconds after its cut, as the first filter of the file's chain. "" for a
+    chunk that runs to the end.
 
     Not -t, because -t counts from the chunk's first FRAME, while -ss drops
     frames by the seek point: every chunk after the first then reaches past the
@@ -755,11 +764,18 @@ def with_chunk_end(args: str, span: str) -> str:
     trim's end is measured from the seek point like -ss, so the chunks tile the
     source exactly. First in the chain, so it drops frames before they are
     cropped or scaled.
+
+    ``ahead`` is how many seconds before its cut the chunk was sought to, ""
+    for none: those frames are dropped too, and the times count from the cut
+    again.
     """
-    trim = "trim=end=" + span
-    if " -vf " in args:
-        return args.replace(" -vf ", " -vf %s," % trim, 1)
-    return "%s -vf %s" % (args, trim)
+    from medialib.lib import formatting
+    if not ahead:
+        return with_first_filter(args, "trim=end=" + span) if span else args
+    end = ":end=%.3f" % (formatting.awk_number(ahead)
+                         + formatting.awk_number(span)) if span else ""
+    return with_first_filter(args, "trim=start=%s%s,setpts=PTS-%s/TB"
+                             % (ahead, end, ahead))
 
 
 # The sources this command converts, by lower-cased extension.
@@ -1020,12 +1036,12 @@ def build_video_args(base: str, path: str, settings) -> str:
 #
 # Two containers' stated durations, compared: neither is a count of the frames,
 # and they disagree by milliseconds for reasons that have nothing to do with what
-# was lost. A re-join states the sum of its chunks, each rounded to its own
+# was lost. A re-join ends with its last chunk, rounded to that one's own
 # timebase; a muxed output states whichever stream ends LAST, and an Opus track
 # drops the priming an AAC one carried, so it ends a few milliseconds before the
 # source's audio did. Neither comes near a second. What this is here to catch
-# does: a chunk that died is a whole chunk's worth of film, and an output whose
-# mux was killed stops wherever the kill landed.
+# does: an encode that died stops where it was, and an output whose mux was killed
+# stops wherever the kill landed.
 #
 # A second, not durationcheck's larger "one second or one percent". The percent
 # is for an audio source that only ESTIMATES its length; a video source states
@@ -1040,10 +1056,15 @@ def video_intermediate_complete(directory: str, source_duration) -> bool:
     """``videoIntermediateComplete``: is the video-only intermediate a COMPLETE
     encode of the source?
 
-    A missing, empty or short video.mkv means the video pass itself failed - a
-    chunk that died leaves a short re-join - and half a video is not worth keeping.
-    Short by more than ``LENGTH_SLACK_SECONDS``, that is: less than that is the
-    rounding between a container's duration and the sum of the chunks.
+    A missing, empty or short video.mkv means the video pass itself failed, and
+    half a video is not worth keeping. Short by more than
+    ``LENGTH_SLACK_SECONDS``, that is: less than that is the rounding between two
+    containers' durations.
+
+    It says nothing about a hole in the middle: a re-join puts every chunk at its
+    own time, so one that is missing or short leaves the length as it was. The
+    chunks are checked one by one before they are joined, and a set that is not
+    whole is never made into a video.mkv.
     """
     from medialib.lib import formatting
     path = os.path.join(directory, "video.mkv")
@@ -1284,6 +1305,8 @@ class Settings:
         self.upscale_matrix = ""
         self.upscale_range = "limited"
         self.upscale_fps = ""
+        # When the video shows its first frame, or None when that was not read.
+        self.first_frame: float | None = None
         self.__dict__.update(values)
 
 

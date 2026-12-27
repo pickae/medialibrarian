@@ -324,6 +324,15 @@ class TestWithChunkEnd:
                           "-vf trim=end=40.000,crop=1920:800:0:140")
         assert merged.count("-vf") == 1
 
+    def test_what_was_sought_ahead_of_the_cut_is_dropped_too(self):
+        assert cv.with_chunk_end("-crf 24", "40.000", "15.000") == (
+            "-crf 24 -vf trim=start=15.000:end=55.000,setpts=PTS-15.000/TB")
+        assert cv.with_chunk_end("-crf 24", "", "15.000") == (
+            "-crf 24 -vf trim=start=15.000,setpts=PTS-15.000/TB")
+
+    def test_a_chunk_that_runs_to_the_end_is_left_alone(self):
+        assert cv.with_chunk_end("-crf 24", "") == "-crf 24"
+
 
 class TestEqualBoundaries:
 
@@ -1074,6 +1083,12 @@ class TestTheAudioPass:
         _source, index, bitrate, track_args, _out, _label = tracks[0]
         assert index == "0"
         assert (bitrate, track_args) == expected
+
+    def test_a_track_listed_under_its_program_too_is_one_track(self,
+                                                               monkeypatch):
+        """What ffprobe 8.0 prints for a transport stream."""
+        _asked, tracks = self._runs(False, "2\n1\n\n2\n1\n", monkeypatch)
+        assert [track[1] for track in tracks] == ["0", "1"]
 
     @pytest.mark.parametrize("probed, expected", [
         ("6", ("120", "-ac 2 -c:a libopus")),
