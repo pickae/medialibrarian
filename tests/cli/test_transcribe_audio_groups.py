@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import sys
 import pytest
 
 from medialib.cli import transcribe_audio
-from medialib.lib import transcriptparts, whisper
+from medialib.lib import hostmem, transcriptparts, whisper
 
 
 def _ready(relative, for_whisper=None):
@@ -198,7 +199,7 @@ class TestARecordingTooLongForOneRun:
 
     @pytest.fixture
     def long_state(self, state, monkeypatch):
-        monkeypatch.setattr(transcriptparts, "MOST_HOURS", 15 / 3600)
+        state.longest_part = 15
         monkeypatch.setattr(transcriptparts, "_LOOK_SECONDS", 3)
         for name, seconds in (("long.m4a", 40), ("short.m4a", 5)):
             # A tone that pauses for half a second at 12 and 27 seconds.
@@ -221,14 +222,31 @@ class TestARecordingTooLongForOneRun:
         assert not long_state.any_failed()
         assert os.listdir(long_state.ram_root) == []
 
+    def test_a_run_s_only_one_goes_through_two_at_once(self, long_state,
+                                                       monkeypatch):
+        """Where the card holds two, neither process does another's part."""
+        long_state.model.update(device="cuda", jobs=2)
+        long_state.total = 1
+        monkeypatch.setattr(whisper, "on_card", lambda plan, _log:
+                            contextlib.nullcontext({**plan, "device": "cpu"}))
+        long_state.transcribe_one(long_state._prepare("long.m4a"))
+        assert sorted([os.path.basename(p) for p in start.split()]
+                      for start in _starts(long_state)) == [
+            ["part0000.mka", "part0002.mka"], ["part0001.mka"]]
+        with open(os.path.join(long_state.output_dir, "long.txt")) as handle:
+            assert handle.read() == "stub transcript\n" * 3
+        assert not long_state.any_failed()
+
     def test_it_is_cut_in_its_pauses(self, long_state, tmp_path):
         parts = transcriptparts.cut(
-            os.path.join(long_state.input_dir, "long.m4a"), 40.0, str(tmp_path))
+            os.path.join(long_state.input_dir, "long.m4a"), 40.0, 3,
+            str(tmp_path))
         assert [start for _path, start in parts] == pytest.approx(
             [0.0, 12.25, 27.25], abs=0.1)
 
-    def test_its_speakers_are_not_told_apart(self, long_state, capfd):
+    def test_its_speakers_are_not_told_apart(self, long_state, monkeypatch, capfd):
         long_state.diarize = True
+        monkeypatch.setattr(hostmem, "available_ram_bytes", lambda: 10 ** 6)
         long_state.transcribe_one(long_state._prepare("long.m4a"))
         assert _starts(long_state) == []
         assert long_state.any_failed()

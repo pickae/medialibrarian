@@ -8,10 +8,26 @@ from medialib.lib import transcriptparts as tp
 pytestmark = pytest.mark.pure
 
 
-@pytest.mark.parametrize("hours, parts", [(0, 1), (11.9, 1), (12, 1), (12.1, 2),
-                                          (305.5, 26)])
+@pytest.mark.parametrize("hours, parts", [(0, 1), (11.9, 1), (12, 1), (12.1, 7),
+                                          (305.5, 153)])
 def test_a_recording_is_cut_only_where_it_is_too_long(hours, parts):
-    assert tp.count(hours * 3600) == parts
+    assert tp.count(hours * 3600, 12 * 3600) == parts
+
+
+def test_the_parts_fit_a_host_that_holds_less():
+    assert tp.count(3 * 3600, 3600) == 3
+
+
+@pytest.mark.parametrize("free_gb, side_by_side, hours", [
+    (100, 2, 12), (6, 1, 5), (6, 2, 3), (0.5, 1, 1), (0, 0, 1)])
+def test_the_parts_are_as_long_as_the_memory_allows(free_gb, side_by_side, hours):
+    longest = tp.longest_part(int(free_gb * 10 ** 9), side_by_side)
+    assert round(longest / 3600) == hours
+
+
+def test_whether_a_recording_fits_whole():
+    assert tp.fits_whole(10 * 3600, 6 * 10 ** 9)
+    assert not tp.fits_whole(300 * 3600, 100 * 10 ** 9)
 
 
 def test_subtitles_are_moved_on_and_numbered_through():

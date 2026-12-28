@@ -1,10 +1,10 @@
 """A recording too long for whisper to hold, transcribed in parts.
 
 Both whisper engines decode their whole input into memory before they start, as
-16-bit and as 32-bit samples side by side: about 0.6 GB for every hour. A film or
-a novel fits; a collected-works audiobook of 300 hours does not fit in anything.
-Such a recording is cut at pauses into parts that do, and the transcripts of the
-parts are joined into the one it would have had.
+16-bit and as 32-bit samples side by side: about 0.6 GB for every hour. A film
+fits nearly anywhere; a collected-works audiobook of 300 hours fits nowhere. A
+recording too long for the host's memory is cut at pauses into parts that fit, and
+the transcripts of the parts are joined into the one it would have had.
 """
 
 from __future__ import annotations
@@ -13,14 +13,26 @@ import math
 import os
 import re
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
-from medialib.lib import cuetimes, segments, toolcapture
+from medialib.lib import cuetimes, runlog, segments, toolcapture
 
-__all__ = ["MOST_HOURS", "count", "cut", "joined"]
+__all__ = ["MOST_SECONDS", "count", "cut", "fits_whole", "joined", "longest_part"]
 
-# The longest recording handed to whisper whole, and the longest part, in hours:
-# around 7 GB of memory.
-MOST_HOURS = 12
+# What whisper holds of a recording, in bytes for a second of it: 16000 samples, as
+# 16-bit ones, as 32-bit ones, and as 32-bit ones again while they are scaled.
+_BYTES_A_SECOND = 16000 * (2 + 4 + 4)
+
+# The longest recording transcribed whole on a host with memory to spare, in
+# seconds, and the least any host is asked to hold.
+MOST_SECONDS = 12 * 3600
+_LEAST_SECONDS = 3600
+
+# The longest part of one that is cut. Whisper works on the CPU through the whole of
+# what it is handed before the GPU gets any of it, about as long as the GPU then
+# needs: the GPU waits a minute for a part of this length, and most of ten for one
+# of 12 hours.
+_PART_SECONDS = 2 * 3600
 
 # How far either side of a cut a pause is looked for, in seconds.
 _LOOK_SECONDS = 60
@@ -31,17 +43,31 @@ _PART_CODECS = (("-c:a", "copy"),
                 ("-ac", "1", "-ar", "16000", "-c:a", "flac"))
 
 
-def count(seconds: float) -> int:
-    """How many parts a recording of ``seconds`` is transcribed in: 1 for one
-    that is short enough whole."""
-    return max(1, math.ceil(seconds / (MOST_HOURS * 3600)))
+def longest_part(free_bytes: int, side_by_side: int = 1) -> int:
+    """The longest recording handed to whisper whole on a host with ``free_bytes``
+    of memory to spare, in seconds: what ``side_by_side`` of them hold is at most
+    half of that, the rest being the model's and everyone else's."""
+    held = free_bytes // 2 // max(side_by_side, 1) // _BYTES_A_SECOND
+    return min(max(held, _LEAST_SECONDS), MOST_SECONDS)
+
+
+def fits_whole(seconds: float, free_bytes: int) -> bool:
+    """Whether whisper can hold a recording of ``seconds`` at all."""
+    return seconds * _BYTES_A_SECOND < free_bytes
+
+
+def count(seconds: float, longest: int) -> int:
+    """How many parts a recording of ``seconds`` is transcribed in: 1 for one of at
+    most ``longest``, which is short enough whole."""
+    if seconds <= longest:
+        return 1
+    return math.ceil(seconds / min(longest, _PART_SECONDS))
 
 
 def _cut_points(source: str, seconds: float, parts: int) -> list[float]:
     """Where the parts begin after the first, in seconds: in a pause near each
     even share, or at the share itself where none is heard."""
-    points = []
-    for index in range(1, parts):
+    def point(index: int) -> float:
         share = seconds * index / parts
         heard = toolcapture.run(
             ["ffmpeg", "-nostdin", "-hide_banner", "-copyts",
@@ -50,16 +76,17 @@ def _cut_points(source: str, seconds: float, parts: int) -> list[float]:
              "-af", "silencedetect=noise=-30dB:d=0.3", "-f", "null", "-"],
             report=False)
         pauses = segments.silence_midpoints("\n".join(heard.output.lines()))
-        points.append(min((point for point in pauses
-                           if abs(point - share) <= _LOOK_SECONDS),
-                          key=lambda point: abs(point - share), default=share))
-    return points
+        return min((pause for pause in pauses if abs(pause - share) <= _LOOK_SECONDS),
+                   key=lambda pause: abs(pause - share), default=share)
+
+    # Opening a file of hundreds of hours takes seconds, most of them on one core.
+    with ThreadPoolExecutor(min(8, runlog.cpu_count())) as pool:
+        return list(pool.map(point, range(1, parts)))
 
 
-def cut(source: str, seconds: float, folder: str) -> list[tuple[str, float]]:
-    """``source`` cut into its parts in ``folder``, as (file, where it starts in
+def cut(source: str, seconds: float, parts: int, folder: str) -> list[tuple[str, float]]:
+    """``source`` cut into ``parts`` in ``folder``, as (file, where it starts in
     seconds). Empty when it could not be cut."""
-    parts = count(seconds)
     points = _cut_points(source, seconds, parts)
     pattern = os.path.join(folder, "part%04d.mka")
     files = [pattern % index for index in range(parts)]
