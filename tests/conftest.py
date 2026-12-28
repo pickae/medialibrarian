@@ -383,6 +383,9 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # And a settings file that is not there, so no case - nor a command a case
     # starts - reads the settings of the machine the suite runs on.
     monkeypatch.setenv("CLI_SETTINGS_FILE", str(scratch / "no-settings-file"))
+    # The cache likewise. The lock WhisperX is installed under is in it: a case whose
+    # stub takes its time under that lock would keep every other case waiting.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))
 
     # The ffmpeg ladder's rungs past PATH are absolute paths into the MACHINE -
     # /opt/ffmpeg/bin, /usr/local/bin, /usr/bin, $HOME/.local/bin - and a caller
