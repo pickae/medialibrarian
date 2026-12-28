@@ -2691,9 +2691,10 @@ def _decide_chunking(state: Run, jobs: int,
         background=state.background)
     if not decision.chunked:
         return frozenset()
-    runlog.say("Splitting %d long file(s) into chunks: expected %s, against %s "
-               "encoding every file whole.\n"
-               % (len(decision.chunked),
+    count = len(decision.chunked)
+    runlog.say("Splitting %d long %s into chunks that encode in parallel.\n"
+               "Estimated time: %s (without splitting: %s).\n"
+               % (count, "file" if count == 1 else "files",
                   formatting.fmt_hms("%.0f" % decision.expected),
                   formatting.fmt_hms("%.0f" % decision.whole)))
     return frozenset(tracks[index] for index in decision.chunked)
