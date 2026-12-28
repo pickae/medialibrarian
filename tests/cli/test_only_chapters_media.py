@@ -14,6 +14,7 @@ from medialib import commands
 from medialib.cli import concat_audio, generate_chapters
 from medialib.lib import (
     aichapters,
+    aicontents,
     chapterimprove,
     chapterphases,
     chapters,
@@ -36,6 +37,9 @@ class _Model:
 
     def describe(self):
         return "stub"
+
+    def ask(self, *_a):
+        return ""
 
 
 @pytest.fixture
@@ -73,6 +77,33 @@ def test_generate_chapters(books, tmp_path, phases, has, none):
                                    str(tmp_path / "out")]) == 0
     assert _titles(books / "shelf/Has.opus") == has
     assert _titles(books / "shelf/None.mp3") == none
+
+
+def test_numbered_chapters_get_the_names_that_are_heard_or_found(
+        books, tmp_path, monkeypatch):
+    path = books / "shelf/Has.opus"
+    for other in ("Has.m4b", "None.mp3", "None.srt"):
+        (books / "shelf" / other).unlink()
+    numbered = ["CHAPTER01=00:00:00.000", "CHAPTER01NAME=Chapter 1",
+                "CHAPTER02=00:00:02.000", "CHAPTER02NAME=Chapter 2"]
+    assert chapters.write_chapters(str(path), numbered, str(tmp_path)) == 0
+    path.with_suffix(".srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nChapter one. The salt.\n\n"
+        "2\n00:00:02,000 --> 00:00:03,000\nIt was late.\n")
+    monkeypatch.setattr(_Model, "ask", lambda *_a: (
+        '{"titles": [{"id": 1, "title": "The Salt"}]}'))
+    searched = []
+
+    def contents(_folder, _name, rows, *_a, heard, **_k):
+        searched.append((rows[1::2], heard))
+        return aicontents.renamed(rows, ["Chapter 1: The Salt", "Chapter 2: The Rope"])
+    monkeypatch.setattr(aicontents, "book_titles", contents)
+    monkeypatch.setattr(chapterimprove, "improved", lambda titles, *_a, **_k: titles)
+    assert generate_chapters.main(["-A", "-w", "-O", "improve-chapters", str(books),
+                                   str(tmp_path / "out")]) == 0
+    assert searched == [(["CHAPTER01NAME=Chapter 1: The Salt",
+                          "CHAPTER02NAME=Chapter 2"], [0])]
+    assert _titles(path) == ["Chapter 1: The Salt", "Chapter 2: The Rope"]
 
 
 def test_concat_audio_writes_the_changed_books_beside(books, tmp_path, monkeypatch):

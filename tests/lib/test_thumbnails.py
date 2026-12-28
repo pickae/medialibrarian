@@ -249,11 +249,12 @@ def test_an_opus_cover_without_mkvtoolnix_goes_through_ffmpeg(tmp_path, isolated
     assert run.called("ffmpeg")[0][-3:] == ["-vcodec", "copy", "ram/track01.jpg"]
 
 
-def test_the_audio_sources_are_tried_opus_then_mp3_then_flac(tmp_path, isolated_env,
+def test_the_audio_sources_are_tried_in_order(tmp_path, isolated_env,
                                                              monkeypatch):
-    for names, tool_input in ((["a.opus", "b.mp3", "c.flac"], "a.opus"),
+    for names, tool_input in ((["a.opus", "b.mp3", "c.flac", "d.m4a"], "a.opus"),
                               (["b.mp3", "c.flac"], "b.mp3"),
-                              (["c.flac"], "c.flac")):
+                              (["c.flac", "d.m4a"], "c.flac"),
+                              (["d.M4A"], "d.M4A")):
         sub = tmp_path / names[0]
         _folder(sub, names)
         run = _Run()

@@ -9,6 +9,7 @@ counted.
 """
 
 import contextlib
+import json
 
 import pytest
 
@@ -202,3 +203,94 @@ def test_instructions_do_not_change_where_chapters_start(tmp_path):
     rows = _rows("01", "02", "03")
     model = _Model('{"chapters": ["One", "Two"]}')
     assert _ask(tmp_path, model, rows) == rows
+
+
+# --- filling in what was not heard ---------------------------------------------
+
+_HEARD = ("Chapter 1: The Gate", "Chapter 2", "Chapter 3: The Well", "Chapter 4: The Hill")
+
+
+def _filled(tmp_path, *found, **kwargs):
+    return _names(_ask(tmp_path, _Model(json.dumps({"chapters": list(found)})),
+                       _rows(*_HEARD), heard=(2, 3), **kwargs))
+
+
+def test_missing_names_are_filled_and_heard_ones_spelt_as_printed(tmp_path):
+    assert _filled(tmp_path, "The Gates", "The Path", "The Wells", "On the Hill") == [
+        "Chapter 1: The Gate", "Chapter 2: The Path", "Chapter 3: The Wells",
+        "Chapter 4: On the Hill"]
+
+
+def test_a_table_of_contents_that_disagrees_is_not_used(tmp_path):
+    assert _filled(tmp_path, "Morning", "The Path", "Noon", "Evening") == list(_HEARD)
+
+
+@pytest.mark.parametrize("found, names", [
+    # The recording has credits that the book has not.
+    (["The Gate", "The Path", "The Well"],
+     ["Chapter 1", "Chapter 2: The Gate", "Chapter 3: The Path", "Chapter 4: The Well",
+      "Chapter 5"]),
+    # An entry without a name keeps its place.
+    (["The Gate", "", "The Well"],
+     ["Chapter 1", "Chapter 2: The Gate", "Chapter 3", "Chapter 4: The Well",
+      "Chapter 5"]),
+    # The book has more between two names than the recording.
+    (["The Gate", "The Path", "The Ford", "The Well"],
+     ["Chapter 1", "Chapter 2: The Gate", "Chapter 3", "Chapter 4: The Well",
+      "Chapter 5"]),
+    (["Foreword", "The Gate", "Chapter 2: The Path", "The Well", "The Hill"],
+     ["Chapter 1: Foreword", "Chapter 2: The Gate", "Chapter 3: The Path",
+      "Chapter 4: The Well", "Chapter 5: The Hill"])])
+def test_a_table_of_contents_is_lined_up_by_the_names_in_it(found, names):
+    assert aicontents.filled(["Chapter 1", "Chapter 2: The Gate", "Chapter 3",
+                              "Chapter 4: The Well", "Chapter 5"], found, ()) == names
+
+
+def test_without_filling_a_book_with_names_is_not_asked_about(tmp_path):
+    model = _Model("")
+    assert _names(_ask(tmp_path, model, _rows(*_HEARD))) == list(_HEARD)
+
+
+def test_a_shelf_of_books_is_not_looked_up(tmp_path):
+    model = _Model("")
+    names = ["Chapter %d" % number for number in range(1, aicontents.MOST_CHAPTERS + 2)]
+    assert _names(_ask(tmp_path, model, _rows(*names))) == names
+    assert not model.asked
+
+
+@pytest.mark.parametrize("title", [
+    "Chapter 12", "12", "Kapitel IV", "Track 03",
+    "Harbour Tales: Part Two: Chapter 5"])
+def test_a_title_that_only_numbers_is_bare(title):
+    assert aicontents.bare(title)
+
+
+@pytest.mark.parametrize("title", ["Chapter 12: The Ferry", "Prologue", ""])
+def test_a_title_with_a_name_is_not(title):
+    assert not aicontents.bare(title)
+
+
+def test_a_collection_divides_where_its_numbers_begin_again():
+    names = ["Credits", "The Quiet Orchard, read by Ann Mirelle", "Chapter 1",
+             "Chapter 2: The Gate", "The Salt Road, read by Ann Mirelle", "Preface",
+             "Chapter 1", "Chapter 2"]
+    assert aicontents.works(names) == [range(4), range(4, 8)]
+
+
+def test_a_collection_divides_where_its_titles_name_another_work():
+    names = ["%s: Part %s: Chapter %d" % (work, part, number)
+             for work in ("The Quiet Orchard", "The Salt Road")
+             for part in ("One", "Two") for number in (1, 2)]
+    assert aicontents.works(names) == [range(4), range(4, 8)]
+
+
+def test_each_work_of_a_collection_is_looked_up_with_its_own_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(aicontents, "MOST_CHAPTERS", 5)
+    model = _Model(json.dumps({"chapters": ["The Gate", "The Path", "The Well"]}))
+    rows = _rows("Chapter 1: The Gate", "Chapter 2", "Chapter 3: The Well",
+                 "Chapter 1", "Chapter 2", "Chapter 3")
+    assert _names(_ask(tmp_path, model, rows, heard=(0, 2))) == [
+        "Chapter 1: The Gate", "Chapter 2: The Path", "Chapter 3: The Well",
+        "Chapter 1", "Chapter 2", "Chapter 3"]
+    [(_system, request)] = model.asked
+    assert "entries 1 to 3 of a collection" in request

@@ -618,10 +618,12 @@ def forget_lossless(ram_root: str, movie: str) -> None:
 
 
 def opus_encoding(movie: str, index: int, channels: str,
-                  bitrate: str) -> tuple | str:
+                  bitrate: str, column: str = "normal") -> tuple | str:
     """How audio stream ``index`` of ``movie`` is encoded to opus: (the
     ffmpeg options that keep its layout, the channels and the bitrate it is
     encoded at) - or why it cannot be, "" where that is not worth a word.
+    ``column`` is the one of :mod:`medialib.lib.bitrates` that ``bitrate`` is
+    from.
 
     The layout is :func:`channellayout.opus`'s to settle; one it has no
     answer for is kept lossless."""
@@ -637,7 +639,7 @@ def opus_encoding(movie: str, index: int, channels: str,
                 % (channels, source_layout or "unknown"))
     if held.channels != int(channels):
         channels = str(held.channels)
-        padded = bitrates.audio_bitrate(channels, "normal")
+        padded = bitrates.audio_bitrate(channels, column)
         if not padded:
             return ""
         bitrate = padded
@@ -704,10 +706,11 @@ def check_audio_tracks(movie: str, root: str, ram_root: str) -> None:
                 # FLAC 1.0: barely worth it, and some TVs choke on opus mono, so
                 # the lossless stays.
                 continue
-            bitrate = bitrates.audio_bitrate(channels, "normal")
+            column = "comment" if track.is_commentary else "normal"
+            bitrate = bitrates.audio_bitrate(channels, column)
             if not bitrate:
                 continue
-            encoding = opus_encoding(movie, index, channels, bitrate)
+            encoding = opus_encoding(movie, index, channels, bitrate, column)
             if isinstance(encoding, str):
                 if encoding:
                     log("WARNING: audio track %d kept as it is, %s: %s"

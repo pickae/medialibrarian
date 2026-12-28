@@ -665,31 +665,9 @@ def detect_window(token: str, noise: str, min_duration: str) -> None:
     try:
         with open(mids_file, "w") as handle:
             handle.write("".join("%.3f\n" % point
-                                 for point in _silence_midpoints(text)))
+                                 for point in segments.silence_midpoints(text)))
     except OSError:
         pass
-
-
-def _silence_midpoints(text: str) -> list:
-    """The middle of every silence silencedetect printed, in seconds.
-
-    ffmpeg prints a silence's start and its end on two separate lines, so the
-    start is carried from one line to the next. A start with no end after it -
-    a silence still running when the window closed - gives nothing.
-    """
-    midpoints = []
-    start = None
-    for line in text.split("\n"):
-        fields = line.split()
-        for index, field in enumerate(fields):
-            if field == "silence_start:" and index + 1 < len(fields):
-                start = formatting.awk_number(fields[index + 1])
-            elif field == "silence_end:" and index + 1 < len(fields) \
-                    and start is not None:
-                end = formatting.awk_number(fields[index + 1])
-                midpoints.append((start + end) / 2)
-                start = None
-    return midpoints
 
 
 class Counters:
@@ -909,10 +887,10 @@ class Run:
                                self.downmix)
 
     def encoded_rate(self, source: str) -> int:
-        """The sample rate the xHE-AAC encoder is given a source at."""
+        """The sample rate the encoder is given a source at."""
         fit = self.fit_of(source)
-        return xheaac.input_sample_rate(
-            fit.rate if fit is not None else source_sample_rate(source))
+        rate = fit.rate if fit is not None else source_sample_rate(source)
+        return xheaac.input_sample_rate(rate) if self.codec == "xheaac" else rate
 
     def lifts_out(self, relative: str, source: str, source_bitrate: int,
                   threshold: int) -> bool:
@@ -924,10 +902,9 @@ class Run:
         fit = self.fit_of(source)
         if fit is None:
             return True
-        rate = (self.encoded_rate(source) if self.codec == "xheaac"
-                else fit.rate)
         return source_channels(source) == fit.channels and (
-            self.codec == "opus" or source_sample_rate(source) == rate)
+            self.codec == "opus"
+            or source_sample_rate(source) == self.encoded_rate(source))
 
     @property
     def mono(self) -> bool:

@@ -40,7 +40,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple, TypeVar
 
 from medialib import commands
@@ -892,6 +892,52 @@ def too_short(duration: int, min_minutes: float | None = None) -> bool:
     return 0 < duration < 2 * _shortest(min_minutes) * _MS_PER_MINUTE
 
 
+# The longest recording divided at once, in milliseconds. The outline is one answer
+# that lists every chapter, and past a day of them it is longer than what a model
+# writes in one go.
+STRETCH_MS = 24 * 3600 * _MS_PER_SECOND
+
+# How far from an even share a stretch may end, to end in the longest pause.
+_STRETCH_SLACK_MS = 30 * _MS_PER_MINUTE
+
+
+def stretches(cues: Sequence[Cue]) -> list[list[Cue]]:
+    """The cues of a recording longer than :data:`STRETCH_MS` cut into even
+    stretches that are not, each ending in the longest pause near its share -
+    between two books of a collection, where there is one. Any other recording is
+    one stretch."""
+    duration = max(cue.end for cue in cues)
+    parts = -(-duration // STRETCH_MS)
+    cuts = [0]
+    for index in range(1, parts):
+        share = duration * index // parts
+        near = [at for at in range(cuts[-1] + 1, len(cues))
+                if abs(cues[at].start - share) <= _STRETCH_SLACK_MS]
+        if near:
+            cuts.append(max(near, key=lambda at: cues[at].start - cues[at - 1].end))
+    return [list(cues[first:last])
+            for first, last in zip(cuts, [*cuts[1:], len(cues)], strict=True)]
+
+
+def _in_stretches(parts: Sequence[Sequence[Cue]], chapter: Callable[
+        [Sequence[Cue]], list[tuple[int, str]]],
+        log: Callable[[str], None]) -> list[tuple[int, str]]:
+    """The chapters of every stretch, each divided as a recording of its own.
+    Empty when one of them has none: a list with hours missing would pass for
+    the whole."""
+    marks: list[tuple[int, str]] = []
+    for number, part in enumerate(parts, 1):
+        begin = part[0].start if number > 1 else 0
+        log("    part %d of %d, from %s" % (number, len(parts), time_label(begin)))
+        found = chapter([replace(cue, start=cue.start - begin, end=cue.end - begin)
+                         for cue in part])
+        if not found:
+            log("    no chapters for part %d, so none at all" % number)
+            return []
+        marks += [(start + begin, title) for start, title in found]
+    return marks
+
+
 def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
              typical_minutes: int = DEFAULT_TYPICAL_MINUTES,
              log: Callable[[str], None] = lambda line: None,
@@ -912,6 +958,8 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
     :data:`DEFAULT_MIN_MINUTES`, and :data:`OPENING_MINUTES` for what opens one
     of several episodes.
 
+    One longer than a day is divided a stretch at a time (:func:`stretches`).
+
     Empty when there is nothing to divide - a recording too short for two
     chapters, or one the model gave no usable outline for.
     """
@@ -921,6 +969,11 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
     duration = max(cue.end for cue in cues)
     if too_short(duration, min_minutes):
         return []
+    parts = stretches(cues)
+    if len(parts) > 1:
+        return _in_stretches(parts, lambda part: generate(
+            part, llm, min_minutes=min_minutes, typical_minutes=typical_minutes,
+            log=log, meter=meter, raise_if_down=raise_if_down), log)
     found = passages(cues)
     count = max(2, round(duration / (typical_minutes * _MS_PER_MINUTE)))
     held = (llm.serving(log) if isinstance(llm, llmclient.Llm)

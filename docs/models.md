@@ -534,8 +534,8 @@ Every task:
 | `ambiguous-editions` | one request per folder | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
-| `contents-search` | no | no | no | `concat-audio` |
-| `chapter-titles` | two requests per list | no | no | `concat-audio`, `convert-comics` |
+| `contents-search` | one request per work of a collection | no | no | `concat-audio`, `generate-chapters` |
+| `chapter-titles` | two requests per list, and one per 30 chapters that are only numbered in a recording | no | no | `concat-audio`, `convert-comics`, `generate-chapters` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |
 | `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
