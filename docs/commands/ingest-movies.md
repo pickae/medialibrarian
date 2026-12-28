@@ -1450,6 +1450,9 @@ setting `insert` has a full ingest do it too.
 - **It is checked before it gets its name:** every frame of every cut against the cut's
   own file, the length, the tracks, and the sound after every join. A file that fails is
   not kept, and the report says why.
+- **A tenth of a second may be missing in mpv** where a scene left out begins on a
+  keyframe of an open-GOP encode, as most HEVC films are: mpv then skips up to three
+  frames before it. The file has them.
 - **Running it again** does nothing while the cuts are unchanged. If one was changed,
   the file is written anew. A file of that name this command did not make is left alone,
   and nothing is written.
