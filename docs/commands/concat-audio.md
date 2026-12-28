@@ -19,7 +19,7 @@ With no options, a run:
 - joins each subfolder's audio in name order into one book, **without re-encoding** (FLAC and WAV are re-encoded to FLAC, which loses nothing); AAC and m4a books come out as `.m4b`
 - **refuses a subfolder whose files differ** in format, channel layout or sample rate ([below](#files-that-differ); `-u` evens some of them out), joins the rest, and ends with an error status
 - takes chapters from a cue sheet, else makes one per file, and embeds a cover ([below](#chapters-and-cover))
-- **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped; two subfolders of one run that clean to the same name fail the second
+- **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped, unless `-R output` joins them again ([more on `-R`](generate-chapters.md#making-them-again--r)); two subfolders of one run that clean to the same name fail the second
 - leaves the input alone (`-p`)
 
 The naming of the files and subfolders should reflect the order they are to be

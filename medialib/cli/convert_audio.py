@@ -124,7 +124,7 @@ CODEC_NAMES = {"opus": "Opus", "aac": "AAC", "xheaac": "xHE-AAC"}
 # The spec is DATA, and the page it renders is compared byte for byte against the
 # recorded contract under tests/data/cliContract.
 # What -R does again: the chapters a source or an output has.
-REDO_PARTS = (redo.CHAPTERS,)
+REDO_PARTS = (redo.CHAPTERS, redo.OUTPUT)
 
 OPT_SPEC = """
 h |  | Print this help page.
@@ -862,6 +862,8 @@ class Run:
     # The threads other processes were keeping busy as the run started, which
     # the chunk decision cannot count on having to itself.
     background: float
+    # -R: what is made again although it is there.
+    again: redo.Redo = redo.NOTHING
     # The phase clocks, unset until the phase they time has begun.
     pre_start: float
     conv_start: float | None
@@ -951,6 +953,24 @@ class Run:
         runlog.error("no scratch directory for %s, so %s" % (relative, left),
                      files=[relative])
         workerpool.item_failed(relative)
+
+    def is_done_again(self, out: str) -> bool:
+        """Whether an output that is there already is to be made again."""
+        return self.again.replaces(redo.OUTPUT, out, out)
+
+    def _take_place(self, made: str, out: str) -> bool:
+        """The output ``made`` again put in place of ``out``, whose chapters
+        are kept. False, said, where it could not be."""
+        name = os.path.relpath(out, self.output_dir)
+        if not self.again.keep(name, chapters.rows_of(out)):
+            return False
+        failure = safety.put_in_place(made, out)
+        if failure:
+            runlog.error("%s could not be written: %s" % (name, failure),
+                         files=[out])
+            return False
+        self.again.done(redo.OUTPUT, out)
+        return True
 
     def output_path(self, relative: str) -> str:
         """Where a track's converted file goes: the mirrored path under the
@@ -1143,7 +1163,8 @@ class Run:
         # Up to date by the measure an encode is accepted by: an output the
         # check below lets through for being within its slack must not be
         # encoded again by every rerun for being a fraction of a second short.
-        if os.path.isfile(out) and durationcheck.length_matches(
+        again = self.is_done_again(out)
+        if not again and os.path.isfile(out) and durationcheck.length_matches(
                 input_duration_raw, output_duration_raw):
             self.counters.report_progress(relative, "Up to date, skipping")
             self._reapply_sidecar_cover(relative, source, out)
@@ -1171,11 +1192,18 @@ class Run:
             self._no_scratch_for(relative)
             return
         errorlog.note_origin(tmp_dir, source)
+        # Beside the one it replaces, which stays until this one is whole.
+        made = os.path.join(os.path.dirname(out), ".redo-%d.%s" % (
+            os.getpid(), self.extension)) if again else out
         try:
-            self._produce(relative, source, out, video, mono, bitrate,
+            self._produce(relative, source, made, video, mono, bitrate,
                           threshold, source_bitrate, tmp_dir,
                           input_duration_raw, channels, lift_out)
+            if again and os.path.isfile(made) and self._take_place(made, out):
+                _touch_from(source, out)
         finally:
+            if again:
+                safety.remove_quietly(made)
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _what_happens(self, relative: str, lift_out: bool,
@@ -1742,6 +1770,13 @@ class Run:
             # The source's modification time, after the mutagen writes that each
             # bumped it, so the final timestamp matches the source.
             _touch_from(source, stage)
+            if self.is_done_again(out):
+                if not durationcheck.verify(relative, source, stage):
+                    self._replay(out, relative)
+                elif self._take_place(stage, out):
+                    _touch_from(source, out)
+                self.tool_runs.pop(out, None)
+                return
             os.makedirs(os.path.dirname(out) or self.output_dir,
                         exist_ok=True)
             failure = safety.put_in_place(stage, out)
@@ -2162,7 +2197,7 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
         conv_start=None, conv_end=None,
         duration_file="", counters=None,
         chunk_root="", plan_root="", model_meter="",
-        background=background,
+        background=background, again=again,
     )
     safety.set_run_footer(lambda: footer(state))
 
@@ -2176,6 +2211,8 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
                                mobile=not keep_names)
 
     state.tracks = scan_tracks(input_dir, only)
+    again.announce(redo.OUTPUT, [out for out in map(
+        state.output_path, state.tracks) if os.path.isfile(out)])
     # Belt and braces: the pre-flight probe is case-INsensitive while this scan
     # is not, so a file whose extension could not be lower-cased would slip past
     # the probe and leave the queue empty here.

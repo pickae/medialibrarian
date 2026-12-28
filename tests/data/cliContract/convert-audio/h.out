@@ -76,7 +76,7 @@ Options:
                     search the web where it can. Not used for the cover
                     search.
     -R, --redo <parts>
-                    Do these again although they are there already: chapters.
+                    Do these again although they are there already: chapters, output.
                     Everything else stays as it is.
     -O, --only <folder>
                     Only the files under <inputDir>/<folder>, converted to

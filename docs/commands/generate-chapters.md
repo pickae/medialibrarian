@@ -175,10 +175,22 @@ transcript that is there is used again, not made again.
 
 The run says at the start how many files it is about, and at the end how many
 had their chapters replaced. `-R` always needs the word, is not a setting, and
-is not handed on to other commands. `convert-audio`, `convert-video`,
-`convert-comics`, `ingest-movies` and `ingest-series` take `-R chapters` too, by
-the same rules, each with its own folder under `logs/`; `ocr-document` takes
-`-R output`.
+is not handed on to other commands. Other commands take it too, by the same
+rules, each with its own folder under `logs/`:
+
+| Command | `-R` takes |
+| --- | --- |
+| `convert-audio`, `convert-comics`, `convert-video` | `chapters`, `output` |
+| `ingest-movies`, `ingest-series` | `chapters`, `names`, `subtitles` |
+| `concat-audio`, `convert-and-concat`, `convert-images`, `ingest-books`, `ocr-document`, `read-library` | `output` |
+| `transcribe-audio` | `transcripts` |
+| `find-covers` | `covers` |
+
+**`-R output` makes the whole file anew** from its source and the options given,
+and puts it in the place of the one that is there. What the old one had and the
+source does not, such as chapters a model made, is not carried over: give `-A`
+to have a model make them again. The chapters of a file replaced so are kept
+under `replaced/` as well.
 
 ## Into the files themselves (`-w`)
 

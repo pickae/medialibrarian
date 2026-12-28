@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from medialib import commands
 from medialib.cli import ingest_discs as discs
@@ -32,12 +32,14 @@ from medialib.lib import (
     instructions,
     llmroster,
     plexnames,
+    redo,
     runlog,
     safety,
 )
 from medialib.lib.runlog import log
 
-__all__ = ["probe", "kind_of", "AskedRecord", "asked_record", "ask_model",
+__all__ = ["probe", "kind_of", "AskedRecord", "asked_record",
+           "announce_again", "ask_model",
            "disc_names", "rename", "is_generic"]
 
 
@@ -146,6 +148,25 @@ def asked_record(state: runstate.State, record_path: str) -> AskedRecord:
     return record
 
 
+def _asked_key(path: str) -> str:
+    """What the record knows a file by: its content, and the instructions the
+    model had. "" for one that cannot be read."""
+    key = discs.disc_key(Source(path))
+    mark = instructions.mark(llmroster.DISC_EXTRAS)
+    return "%s prompt:%s" % (key, mark) if key and mark else key
+
+
+def announce_again(state: runstate.State, record_path: str,
+                   files: Iterable[str]) -> None:
+    """Under -R, say how many of ``files``, whose names say nothing, the model
+    was asked about before."""
+    if not state.again.wants(redo.NAMES):
+        return
+    record = asked_record(state, record_path)
+    state.again.announce(redo.NAMES, [
+        os.sep + key for key in map(_asked_key, files) if key in record])
+
+
 def ask_model(state: runstate.State, record_path: str, what: str, year: str, kind: str,
               names_of_discs: list[str], items: dict, listing: Sequence[str] = (),
               subject: str = "Film") -> dict:
@@ -154,15 +175,12 @@ def ask_model(state: runstate.State, record_path: str, what: str, year: str, kin
 
     A file the model was asked about before (:class:`AskedRecord`, by its
     content) is not asked about again, unless the user's instructions (-P)
-    are others than then; the files are recorded only when a model did answer,
+    are others than then, or -R asks again; the files are recorded only when a model did answer,
     so a run with none to ask leaves them for one with."""
     record = asked_record(state, record_path)
-    mark = instructions.mark(llmroster.DISC_EXTRAS)
-    keys = {}
-    for path in items:
-        key = discs.disc_key(Source(path))
-        keys[path] = "%s prompt:%s" % (key, mark) if key and mark else key
-    unasked = [path for path in items if keys[path] not in record]
+    keys = {path: _asked_key(path) for path in items}
+    unasked = [path for path in items if keys[path] not in record
+               or state.again.again(redo.NAMES, os.sep + keys[path])]
     if not unasked or not aidiscextras.enabled():
         return {}
     asked = {"f:%d" % number: path for number, path in enumerate(unasked, 1)}
@@ -178,6 +196,9 @@ def ask_model(state: runstate.State, record_path: str, what: str, year: str, kin
         subject=subject, on_answer=lambda: replied.append(True))
     if replied:
         record.add({keys[path]: path for path in unasked})
+        for path in unasked:
+            if keys[path]:
+                state.again.done(redo.NAMES, os.sep + keys[path])
     named = {}
     for key, name in answered.items():
         named[asked[key]] = name

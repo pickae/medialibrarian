@@ -40,6 +40,9 @@ Options:
                     Run up to <jobs> transcriptions in parallel.
                     Default: what the card can hold, or one per
                     4 CPU threads on the CPU
+    -R, --redo <parts>
+                    Do these again although they are there already: transcripts.
+                    Everything else stays as it is.
     -A, --ai        Let language models help (docs/models.md). Without -A no
                     step asks one; the commands this one starts are handed it.
     -v, --verbose   Also say why each item was handled the way it was, and on a

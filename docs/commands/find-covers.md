@@ -207,6 +207,11 @@ An album is skipped when its folder under `<outputDir>` holds an image named
 as a cover, or when every one of its tracks would be skipped by the rules
 above.
 
+`-R covers` looks past all of these: what has a cover in `<outputDir>` is looked
+for again, and the new one takes the place of the old. Where none is found, the
+old one stays ([more on `-R`](generate-chapters.md#making-them-again--r)).
+An image in the input is not looked past by it; that is `-i`.
+
 What a run found no cover for is looked for again on a rerun, unless `-k`
 says otherwise (see below).
 

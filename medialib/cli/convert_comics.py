@@ -45,7 +45,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
@@ -170,8 +170,9 @@ DEFAULT_FUZZ = 10
 
 # The spec is DATA, and the page it renders is compared byte for byte against the
 # recorded contract under tests/data/cliContract.
-# What -R does again: the chapters a book brought along.
-REDO_PARTS = (redo.CHAPTERS,)
+# What -R does again: the chapters a book brought along, and a .cbz that is
+# in the output already.
+REDO_PARTS = (redo.CHAPTERS, redo.OUTPUT)
 
 OPT_SPEC = """
 h |  | Print this help page.
@@ -647,8 +648,9 @@ class Run:
     # -k input: the rename of an archive to the extension of what it really is
     # is skipped - the unpack goes by content either way.
     keep_input: bool
-    # The books already packaged, so a resumed run skips them.
-    converted: set[str]
+    # The books already packaged and the .cbz each is in, so a resumed run
+    # skips them.
+    converted: dict[str, str]
     input_list: str
     stats_file: str
     total: int
@@ -682,8 +684,11 @@ class Run:
     # (aicomicchapters): reading the pages, and researching what was read.
     chapter_meter: str = ""
     contents_meter: str = ""
-    # -R: the chapters of a book that brought its own looked for all the same.
+    # -R: the chapters of a book that brought its own looked for all the same,
+    # and a book converted although its .cbz is there.
     again: redo.Redo = redo.NOTHING
+    # Those .cbz, by their place under the output, which the new one takes.
+    replaced: frozenset[str] = frozenset()
 
     def __init__(self, **settings) -> None:
         self.__dict__.update(settings)
@@ -775,6 +780,17 @@ class Run:
                 toolcapture.report_warnings(unpacked)
             else:
                 toolcapture.report_failure(unpacked)
+                if record.partition(UNIT)[2] in self.replaced:
+                    # The .cbz that is there may hold every page of it.
+                    comicchapters.take_source(self._source_path(partial_path))
+                    shutil.rmtree(book_temp, ignore_errors=True)
+                    self.counters.note(
+                        "Not converted again (it could not be unpacked "
+                        "whole): %s" % os.path.basename(partial_path),
+                        failed=True)
+                    self.counters.bump("failedBooks")
+                    self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
+                    return None
         self.counters.bump("pagesFound")
 
         # Judged before a single page is encoded, because the answer decides
@@ -948,8 +964,7 @@ class Run:
             self.counters.bump("pagesAds", phase_result.ads_dropped)
         self._record_chapter_outcome(file_name, phase_result.chapter_outcome,
                                      phase_result.chapter_count)
-        if package_book(book_avif, self.out_path, out_rel, partial_path,
-                        self.avif_path, self.counters):
+        if self._package(book_avif, out_rel, partial_path, self.avif_path):
             self.counters.bump("packaged")
             self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
@@ -959,6 +974,22 @@ class Run:
         # The pages are inside the archive on disk now: this book's RAM back
         # before the next one is unpacked into it.
         shutil.rmtree(book_avif, ignore_errors=True)
+
+    def _package(self, book_dir: str, out_rel: str, partial_path: str,
+                 stage_root: str) -> bool:
+        """The finished book into its .cbz - over the one that is there when
+        it is converted again (-R), whose chapters are written down first."""
+        cbz = os.path.join(self.out_path, out_rel)
+        over = out_rel in self.replaced
+        if over and not self.again.keep(out_rel, chapter_lines(
+                comicchapters.packaged_chapters(cbz))):
+            return False
+        if not package_book(book_dir, self.out_path, out_rel, partial_path,
+                            stage_root, self.counters, over=over):
+            return False
+        self.again.done(redo.OUTPUT, os.path.join(self.in_path, partial_path),
+                        cbz)
+        return True
 
     def _repackage_book(self, book_temp: str, out_rel: str, partial_path: str,
                         file_name: str, starved: int, measured: int) -> None:
@@ -997,8 +1028,7 @@ class Run:
             self.counters.bump("pagesAds", phase_result.ads_dropped)
         self._record_chapter_outcome(file_name, phase_result.chapter_outcome,
                                      phase_result.chapter_count)
-        if package_book(book_temp, self.out_path, out_rel, partial_path,
-                        self.temp_path, self.counters):
+        if self._package(book_temp, out_rel, partial_path, self.temp_path):
             self.counters.bump("packaged")
             self.counters.bump("repackaged")
             self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
@@ -1464,6 +1494,13 @@ def report_chapter_model(meter_file: str, contents_file: str = "") -> None:
                        % modelmeter.rate_line("all", spans.seconds, tally))
 
 
+def chapter_lines(chapters: Iterable[comicchapters.ComicChapter]) -> list[str]:
+    """A book's chapters as they are written down before others take their
+    place: each one's first page and its title."""
+    return ["%d %s" % (chapter.first_page + 1, chapter.title)
+            for chapter in chapters]
+
+
 def _input_chapters(book_dir: str, source: dict) -> list:
     """The chapters a book arrived with (comicchapters.input_chapters), on
     its pages in the order _number_pages is about to number them."""
@@ -1793,9 +1830,8 @@ def apply_book_phases(
         if found_chapters and kept:
             # Under its own folder's name, which tells one series from another.
             folder = os.path.basename(os.path.dirname(source_path))
-            if again.keep(os.path.join(folder, file_name), [
-                    "%d %s" % (chapter.first_page + 1, chapter.title)
-                    for chapter in kept]):
+            if again.keep(os.path.join(folder, file_name),
+                          chapter_lines(kept)):
                 kept = []
             else:
                 found_chapters = []
@@ -2337,8 +2373,37 @@ def is_packaged(state: Run, record: str) -> bool:
     before provenance was recorded: no comment to go by, but a matching name
     is still a finished book."""
     partial_path, _, out_rel = record.partition(UNIT)
+    if out_rel in state.replaced:
+        return False
     return (partial_path in state.converted
             or os.path.exists(os.path.join(state.out_path, out_rel)))
+
+
+def convert_again(state: Run, book_list: list[str]) -> list[str]:
+    """The named books, those that -R converts again under the name of the
+    .cbz they are in: the one that says it was made of the book, or else the
+    one of that name that does not say what it was made of. Those are noted
+    in the run (``replaced``); every other is left as it was named."""
+    if not state.again.wants(redo.OUTPUT):
+        return book_list
+    says = set(state.converted.values())
+    books, sources, replaced = [], [], set()
+    for record in book_list:
+        partial_path, _, out_rel = record.partition(UNIT)
+        source = os.path.join(state.in_path, partial_path)
+        there = state.converted.get(partial_path, "")
+        if not there and out_rel not in says and os.path.exists(
+                os.path.join(state.out_path, out_rel)):
+            there = out_rel
+        if there:
+            sources.append(source)
+            if state.again.again(redo.OUTPUT, source):
+                replaced.add(there)
+                record = partial_path + UNIT + there
+        books.append(record)
+    state.replaced = frozenset(replaced)
+    state.again.announce(redo.OUTPUT, sources)
+    return books
 
 
 def split_packaged(state: Run,
@@ -2391,7 +2456,9 @@ def main(argv: list, program: str = "convert-comics",
                     declaration, result,
                     bool({"chapters", chapterphases.IMPROVE} & set(only_plan[0])),
                     "needs add-chapters or improve-chapters among the phases "
-                    "named in -O"):
+                    "named in -O") \
+                or redo.refuse(declaration, parts, redo.OUTPUT, False,
+                               "converts the books anew, which -O does not"):
             return 1
         tasks = only_mod.tasks_for_phases(
             only_plan[0], has_pdfs=only_mod.has_pdf_inputs([only_plan[1]]))
@@ -2514,7 +2581,7 @@ def _run(result, declaration, program: str, script_dir: str,
         pages_per_book=IMAGES_PER_BOOK, max_res=max_res, fuzz=fuzz,
         keep_pages="pages" in keep_parts,
         keep_input="input" in keep_parts,
-        converted=set(), input_list=os.path.join(counter_dir, "inputs"),
+        converted={}, input_list=os.path.join(counter_dir, "inputs"),
         stats_file=os.path.join(counter_dir, "pageStats"),
         phase_start=None, phase_end=None, total=0, lane=None,
         read_path=read_path,
@@ -2586,6 +2653,7 @@ def _run(result, declaration, program: str, script_dir: str,
         state.converted.update(_converted_in(out_path))
 
     named = _naming_pass(state, books_found)
+    named = convert_again(state, named)
     book_list, packaged = split_packaged(state, named)
     cleaner = sum(1 for record in named
                   if os.path.splitext(record.partition(UNIT)[0])[0]
@@ -2781,16 +2849,18 @@ def _vet_pdfs(state, pdfs: list, counter_dir: str, speed: int) -> None:
                    % (comic_count, len(pdfs)))
 
 
-def _converted_in(out_path: str) -> set:
-    """The books the .cbz under ``out_path`` say they were converted from."""
-    converted = set()
+def _converted_in(out_path: str) -> dict[str, str]:
+    """The books the .cbz under ``out_path`` say they were converted from,
+    and the .cbz that says so, by its place there."""
+    converted: dict[str, str] = {}
     for existing in _files_matching(out_path, ("cbz",)):
         done = subprocess.run(["unzip", "-z", "-qq", "--", existing],
                               stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL)
         first = done.stdout.decode("utf-8", "surrogateescape").split("\n")
         if first and first[0].strip():
-            converted.add(first[0].strip())
+            converted.setdefault(first[0].strip(),
+                                 os.path.relpath(existing, out_path))
     return converted
 
 

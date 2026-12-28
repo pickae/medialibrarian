@@ -136,7 +136,8 @@ class Planner:
         # settled here never reaches encode_whole, which is where that check
         # otherwise lives.
         out = state.output_path(track)
-        if os.path.isfile(out) and durationcheck.length_matches(
+        if not state.is_done_again(out) and os.path.isfile(
+                out) and durationcheck.length_matches(
                 duration, rules._probe(
                     ["ffprobe", "-v", "quiet", "-show_entries",
                      "format=duration", "-of", "default=nk=1:nw=1", out])):

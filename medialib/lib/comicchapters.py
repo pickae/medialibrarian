@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import zipfile
 from collections.abc import Sequence
 from typing import NamedTuple
 from xml.etree import ElementTree
@@ -46,7 +47,8 @@ __all__ = ["STYLE_VARIABLE", "STYLES", "COMIC_INFO", "SOURCE_SUFFIX",
            "SHORTEST_CHAPTER", "OPENING_TITLE", "cover_first_page",
            "folder_name", "write_comic_chapters", "read_comic_info",
            "own_fields", "read_unpacked", "source_record", "write_source",
-           "take_source", "input_chapters"]
+           "take_source", "input_chapters",
+           "packaged_chapters"]
 
 # Beside a book's AVIF folder from its unpacking to its packaging: what the
 # archive said of itself before it was flattened (source_record).
@@ -382,3 +384,27 @@ def input_chapters(record: dict, page_names: Sequence[str]) -> list[ComicChapter
         title = _FOLDER_NUMBER.sub("", folder.rpartition("/")[2]).strip()
         starts.append(ComicChapter(at, title))
     return starts if len(starts) >= 2 else []
+
+
+def packaged_chapters(path: str) -> list[ComicChapter]:
+    """The chapters of a book packed in the .cbz at ``path``, read without
+    unpacking it. None for a file that cannot be read."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [name for name in archive.namelist()
+                     if not name.endswith("/")]
+            info = next((name for name in names if os.path.basename(
+                name).lower() == COMIC_INFO.lower()), "")
+            text = archive.open(info).read(_COMIC_INFO_LIMIT) if info else b""
+    except (OSError, ValueError, RuntimeError, NotImplementedError,
+            zipfile.BadZipFile):
+        return []
+    images = sorted((name for name in names if name.lower().endswith(
+        tuple("." + extension for extension in enums.IMAGE_EXTENSIONS))),
+        key=archive_key)
+    _metadata, bookmarks = read_comic_info(text)
+    # By a name of its own each: two chapters' folders can hold pages of one.
+    pages = {"%d.jpg" % at: name for at, name in enumerate(images)}
+    marked = {images[index]: title for index, title in bookmarks.items()
+              if index < len(images)}
+    return input_chapters(source_record({}, marked, pages), list(pages))

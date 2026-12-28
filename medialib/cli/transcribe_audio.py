@@ -49,6 +49,7 @@ from medialib.lib import (
     llmroster,
     modelserver,
     ramscratch,
+    redo,
     runcontext,
     runlog,
     safety,
@@ -61,6 +62,8 @@ from medialib.lib import (
 )
 from medialib.lib.formatting import fmt_hms
 from medialib.lib.runlog import log
+
+REDO_PARTS = (redo.TRANSCRIPTS,)
 
 CREDITS = "transcribe an input folder of audio and video with whisper"
 
@@ -117,7 +120,8 @@ P | <text> | With -A and -d: your own instructions for naming the
 j | <jobs> | Run up to <jobs> transcriptions in parallel.
                     Default: what the card can hold, or one per
                     4 CPU threads on the CPU
-"""
+{redo}
+""".format(redo=redo.option(REDO_PARTS))
 
 # The format has to be one whisper-ctranslate2 knows, or it would only surface as
 # a per-file failure deep into the run; the parallelism feeds the pool, where a
@@ -131,9 +135,10 @@ f | enum:%s | transcript format
 j | posInt | job count
 """ % "\\|".join(FORMATS)
 
-OPT_VARS = "f:fmt j:whisperJobs l:lyrics d:diarize P:instructions"
+OPT_VARS = ("f:fmt j:whisperJobs l:lyrics d:diarize P:instructions "
+            "R:redo")
 OPT_COLUMN = 20
-OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize P:prompt"
+OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize P:prompt R:redo"
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -196,7 +201,8 @@ class Run:
     """One transcription run: the settled world its workers inherit."""
 
     def __init__(self, input_dir, output_dir, fmt, model, ram_root,
-                 counter_dir, total, lyrics=False, diarize=False):
+                 counter_dir, total, lyrics=False, diarize=False,
+                 again=redo.NOTHING):
         self.input_dir = input_dir
         self.output_dir = output_dir
         self.fmt = fmt
@@ -214,6 +220,10 @@ class Run:
         # transcript that is read has no cues to spoil. Lyrics are timed, so
         # the cues are wanted whatever the format is.
         self.cued = fmt in CUED_FORMATS or lyrics
+        self.again = again
+        self.run_marker = os.path.join(counter_dir, "runStart")
+        with open(self.run_marker, "w"):
+            pass
 
     @property
     def whisperx(self) -> bool:
@@ -337,7 +347,12 @@ class Run:
 
     def is_finished(self, relative: str) -> bool:
         """Whether the output already has all this run makes of
-        ``relative``."""
+        ``relative``, and it is not to be made again."""
+        return self._is_there(relative) and not self.again.replaces(
+            redo.TRANSCRIPTS, os.path.join(self.input_dir, relative),
+            self._transcript(relative), self.run_marker)
+
+    def _is_there(self, relative: str) -> bool:
         return _has_content(self._transcript(relative)) and not (
             self.lyrics and _takes_lyrics(relative)
             and not os.path.isfile(self._audio_copy(relative)))
@@ -346,6 +361,10 @@ class Run:
         """Whether an earlier run transcribed ``relative`` and only its
         speakers' names are missing. Where this run wants lyrics and that one
         kept no cues for them, it is transcribed again."""
+        if self._is_there(relative) and _older(self._unnamed(relative),
+                                               self._transcript(relative)):
+            # Left over from before that transcript.
+            return False
         return (not self.is_finished(relative)
                 and _has_content(self._unnamed(relative))
                 and (not self._needs_cues(relative)
@@ -469,6 +488,9 @@ class Run:
             self._embed(relative, transcript)
         _move_whole(transcript, self._transcript(relative))
         self._drop_unnamed(relative)
+        self.again.done(redo.TRANSCRIPTS,
+                        os.path.join(self.input_dir, relative),
+                        self._transcript(relative))
         self.report_progress("transcribed: " + relative)
 
     def _say_language(self, relative: str, detection) -> None:
@@ -702,6 +724,13 @@ def _has_content(path: str) -> bool:
         return False
 
 
+def _older(path: str, than: str) -> bool:
+    try:
+        return os.path.getmtime(path) < os.path.getmtime(than)
+    except OSError:
+        return False
+
+
 def _move_whole(source: str, target: str) -> None:
     """``source`` moved in whole: a chapter run reading the folder as it fills
     never sees half of one."""
@@ -771,7 +800,8 @@ def _groups(prepared, size: int):
         yield handed()
 
 
-def main(argv: list, program: str = "transcribe-audio") -> int:
+def main(argv: list, program: str = "transcribe-audio",
+         script_dir: str = "") -> int:
     declaration = spec(program)
     result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
@@ -799,6 +829,9 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
             declaration, result, "A" in result.given and diarize,
             "needs -A and -d"):
         return 1
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
     if diarize and aispeakernames.enabled():
         instructions.announce([llmroster.SPEAKER_NAMES])
     # Nought stands for "not overridden": the settlement that fills it in
@@ -808,7 +841,8 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
     runlog.settle_flock()
     try:
         return _transcribe(program, input_dir, output_dir, fmt, jobs, lyrics,
-                           diarize)
+                           diarize, redo.Redo(program, script_dir, parts,
+                                              (input_dir, output_dir, fmt)))
     finally:
         # The ffmpeg pin can make the run directory before anything below
         # does, and every refusal after it must hand it back.
@@ -816,7 +850,8 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
 
 
 def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
-                jobs: int, lyrics: bool = False, diarize: bool = False) -> int:
+                jobs: int, lyrics: bool = False, diarize: bool = False,
+                again: redo.Redo = redo.NOTHING) -> int:
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     if tooldeps.require_tools(
@@ -874,7 +909,10 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.add_exit_cleanup([counter_dir])
 
     state = Run(input_dir, output_dir, fmt, model, ram_root, counter_dir,
-                len(tracks), lyrics, diarize)
+                len(tracks), lyrics, diarize, again)
+    again.announce(redo.TRANSCRIPTS, [os.path.join(input_dir, track)
+                                      for track in tracks
+                                      if state._is_there(track)])
     unnamed = [track for track in tracks if state.is_unnamed(track)]
     for track in unnamed:
         state.await_names(track)
@@ -919,6 +957,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     finally:
         if naming is not None:
             naming.close()
+    again.finish()
     runlog.say("Done.\n")
     safety.print_run_footer()
     # A file that came out with no transcript, or with a short one, means
@@ -929,7 +968,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
 
 
 def cli(argv: list | None = None) -> int:
-    return launch(main, __spec__.name, argv, script_dir=False)
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

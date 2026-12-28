@@ -22,6 +22,9 @@ Options:
     -z, --zpaq
           Text mode only: also create a zpaq archive of the resulting folder
           (output folder, or input folder when no conversion was done).
+    -R, --redo <parts>
+          Do these again although they are there already: output.
+          Everything else stays as it is.
     -A, --ai
           Let language models help (docs/models.md). Without -A no step asks
           one; the commands this one starts are handed it.

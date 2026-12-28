@@ -43,7 +43,7 @@ Usage:
                   and extras steps ask a model. Without -A none is asked,
                   and -O extras-chapters is refused.
     -R, --redo <parts>
-                  Do these again although they are there already: chapters.
+                  Do these again although they are there already: chapters, names, subtitles.
                   Everything else stays as it is.
     -P, --prompt <text>
                   with -A: your own instructions for the chapters and for

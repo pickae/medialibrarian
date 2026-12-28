@@ -151,7 +151,7 @@ Options:
                   where it can. Not used for picking the profile or a track's
                   role.
     -R, --redo <parts>
-                  Do these again although they are there already: chapters.
+                  Do these again although they are there already: chapters, output.
                   Everything else stays as it is.
     -v, --verbose Also say why each item was handled the way it was, and on a
                   failure print the tool's whole output rather than its last

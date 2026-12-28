@@ -10,7 +10,7 @@ each source's name and sub-folder into the output.
 | **Takes** | a folder of e-books |
 | **Writes** | the finished books under `<outputDir>`; a collision keeps both via a ` (N)` suffix |
 | **Input** | never modified |
-| **Reruns** | a book whose output already exists from a previous run is skipped |
+| **Reruns** | a book whose output already exists from a previous run is skipped (`-R output` makes it again) |
 | **Network** | none |
 
 ## Default behavior
@@ -19,7 +19,7 @@ With no options, a run:
 
 - copies PDFs, **converts other formats to epub, and re-converts every epub** (an epub goes across as a copy with `-k`; `-t` for plain text)
 - **keeps everything in a book**: fonts, images, a PDF's pictures (`-d`)
-- skips a book already in the output, and keeps both on a name collision
+- skips a book already in the output, unless `-R output` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r)), and keeps both on a name collision
 - ignores formats it does not list, and does not clean the names afterwards (`-c`)
 
 Books are processed in parallel across all cores, and only the finished file is
