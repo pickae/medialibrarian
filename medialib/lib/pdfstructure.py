@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from medialib.lib import pdfobjects
+from medialib.lib import pdfobjects, titlematch
 from medialib.lib.pdftextlayer import Box, Line, Page, Tagged
 
 __all__ = ["Candidate", "Entry", "Heading", "Picture", "Structure", "apply",
@@ -110,7 +110,7 @@ _CAPTION = re.compile(
     r"(?:fig(?:ure|uur)?|abb(?:ildung)?|afb(?:eelding)?|tab(?:le|elle|el|leau)?|"
     r"plate|tafel|schema|chart)\b\.?\s*(?:\d|[IVX]+\b)", re.I)
 
-_ROMAN = re.compile(r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
+_ROMAN = re.compile(titlematch.ROMAN)
 _PAGE_NUMBER = re.compile(
     r"[\s\-–—|.]*(?:(?:page|seite|pagina|blz|p|s)\b[\s.:]*)?(\d{1,4}|[ivxlc]{1,7})"
     r"[\s\-–—|.]*", re.I)
@@ -163,9 +163,7 @@ def _value(number: str) -> tuple[str, int] | None:
     small = number.lower()
     if not small or not _ROMAN.fullmatch(small):
         return None
-    worth = [dict(i=1, v=5, x=10, l=50, c=100, d=500, m=1000)[c] for c in small]
-    return "r", sum(-one if one < after else one
-                    for one, after in zip(worth, [*worth[1:], 0], strict=True))
+    return "r", titlematch.roman_value(small)
 
 
 def _roman(value: int) -> str:
