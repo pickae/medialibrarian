@@ -622,9 +622,11 @@ def attach_mp4_chapters(src: str, target: str, tmp_dir: str,
     only metadata.
 
     ffmpeg reads a source holding several cuts as one mixed list, so from such
-    a source the default cut's chapters are written instead.
+    a source the default cut's chapters are written instead. Of the chapters in
+    a file's tags it reads only the first 100 hours and 999, so those are
+    written from the tags as well.
     """
-    if editionchapters.several(src):
+    if editionchapters.several(src) or tagged_chapters(src):
         rows = _chapters_from_flat(_flat_chapters(src))
         return write_chapters(target, rows, tmp_dir, run)
     staged = os.path.join(tmp_dir, "chapters" + os.path.splitext(target)[1])
