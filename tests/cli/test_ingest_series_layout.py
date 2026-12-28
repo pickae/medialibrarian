@@ -30,6 +30,7 @@ class TestReadingARelease:
     @pytest.mark.parametrize("name,title,year", [
         ("Moss.Harbour.S01E02.1080p.WEB.mkv", "Moss Harbour", ""),
         ("Moss Harbour (2005) - S01E02 - The Tide.mkv", "Moss Harbour", "2005"),
+        ("Moss Harbour Season 24 Episode 6.mkv", "Moss Harbour", ""),
         ("Moss.Harbour.2005.S02.1080p.BluRay-GRP", "Moss Harbour", "2005"),
         ("Moss.Harbour.2099.S01.2160p.WEB-DL", "Moss Harbour 2099", ""),
         ("Moss Harbour (2099) - S01E02.mkv", "Moss Harbour 2099", ""),
@@ -43,6 +44,49 @@ class TestShowsAndSeasons:
         _touch(tmp_path, "Moss.Harbour.S01E02.mkv")
         rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
         assert _files(tmp_path) == ["Moss Harbour/Moss.Harbour.S01E02.mkv"]
+
+    def test_an_episode_written_out_in_words_is_laid_out_too(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour Season 24 Episode 6.mkv",
+               "Moss Harbour Season 24 Episode 6.en.srt")
+        rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
+        rules.episodes_into_seasons(str(tmp_path / "Moss Harbour"), SkipLog())
+        assert _files(tmp_path) == [
+            "Moss Harbour/Season 24/Moss Harbour Season 24 Episode 6.en.srt",
+            "Moss Harbour/Season 24/Moss Harbour Season 24 Episode 6.mkv"]
+
+    def test_a_loose_episode_that_names_no_show_stays(self, tmp_path):
+        _touch(tmp_path, "Season 1 Episode 2.mkv")
+        assert rules.loose_episodes_into_shows(str(tmp_path), SkipLog()) == 0
+        assert _files(tmp_path) == ["Season 1 Episode 2.mkv"]
+
+    def test_one_show_spelled_several_ways_is_one_folder(self, tmp_path):
+        _touch(tmp_path, "moss.harbour.S01E01.mkv",
+               "Moss Harbour (2005) - S01E02.mkv", "Other Pier S01E01.mkv")
+        rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
+        assert _files(tmp_path) == [
+            "Moss Harbour (2005)/Moss Harbour (2005) - S01E02.mkv",
+            "Moss Harbour (2005)/moss.harbour.S01E01.mkv",
+            "Other Pier/Other Pier S01E01.mkv"]
+
+    def test_an_undated_name_of_two_dated_shows_joins_neither(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour (1978) S01E01.mkv",
+               "Moss Harbour (2005) S01E01.mkv", "Moss Harbour S01E02.mkv")
+        rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
+        assert "Moss Harbour/Moss Harbour S01E02.mkv" in _files(tmp_path)
+
+    def test_an_episode_naming_no_show_joins_the_only_one(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour S01E01.mkv", "S01E02.mkv",
+               "S01E02.en.srt")
+        rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
+        assert _files(tmp_path) == [
+            "Moss Harbour/Moss Harbour S01E01.mkv",
+            "Moss Harbour/S01E02.en.srt", "Moss Harbour/S01E02.mkv"]
+
+    def test_and_joins_none_of_two(self, tmp_path):
+        _touch(tmp_path, "Moss Harbour S01E01.mkv", "Other Pier S01E01.mkv",
+               "S01E02.mkv")
+        rules.loose_episodes_into_shows(str(tmp_path), SkipLog())
+        assert "S01E02.mkv" in _files(tmp_path)
 
     def test_a_loose_episodes_sidecars_go_with_it(self, tmp_path):
         _touch(tmp_path, "Moss Harbour - S01E02 - The Tide.mkv",

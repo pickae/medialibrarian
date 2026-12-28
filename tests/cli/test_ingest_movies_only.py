@@ -55,7 +55,8 @@ def test_write_with_no_phase_that_takes_it_is_refused(calls, tmp_path, capsys):
 
 def test_an_id_list_needs_the_tagging_phase(calls, tmp_path, capsys):
     assert run.main(["-O", "plex", "-i", "ids.tsv", str(tmp_path)]) == 1
-    assert "tagging is not among" in capsys.readouterr().err
+    assert "for tagging, which is not among" in " ".join(
+        capsys.readouterr().err.split())
     assert calls == []
 
 
