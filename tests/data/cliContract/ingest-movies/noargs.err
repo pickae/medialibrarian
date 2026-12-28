@@ -55,11 +55,13 @@ Usage:
                   They make no step ask a model that would not, and no other
                   step is given them. With -O, one of layout, commentary,
                   names, chapters and extras-chapters has to be named.
-    -w, --write   with -O tagging, subtitles, names or backups: carry out what
-                  their dry run only prints. On its own it is refused.
+    -w, --write   with -O layout, tagging, subtitles, names or backups: carry
+                  out what their dry run only lists. On its own it is refused.
     -i, --ids <file>
-                  with -O tagging: the unmatched list, filled in with ids, read
-                  back. A dry run unless -w is given.
+                  a list a dry run left, read back: with -O tagging the
+                  unmatched list, filled in with ids; with -O layout the
+                  layout plan, as you edited it. A dry run unless -w is
+                  given.
     -v, --verbose Also say why each item was handled the way it was, and on a
                   failure print the tool's whole output rather than its last
                   lines.
@@ -82,7 +84,8 @@ Usage:
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           rips discs, remuxes into Matroska, gives each film a
                      folder, sorts the extras, cleans the names and joins
-                     a split film's parts into one file (joinFilmParts)
+                     a split film's parts into one file (joinFilmParts);
+                     with -O a dry run that lists its moves, unless -w
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          writes the IMDb id and editions into the names (tmdbApiKey)

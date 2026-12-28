@@ -61,6 +61,7 @@ AMBIGUOUS_LIST = os.path.join(LOGS, "ingest-movies-ambiguous-%s.txt")
 # And what a dry run WOULD have renamed. A library of any size prints thousands
 # of those lines, and a file is where they can be read through rather than
 # scrolled past.
+LAYOUT_LIST = os.path.join(LOGS, "ingest-movies-layout-%s.txt")
 RENAMES_LIST = os.path.join(LOGS, "ingest-movies-renames-%s.txt")
 
 # And how close the folders in the first two lists came - what TMDb was asked,
@@ -241,10 +242,17 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
                 shared += unmatched
                 shared_suggestions.update(suggestions)
                 continue
-            if unmatched:
+            settled = sorted(set(suggestions) - set(unmatched))
+            if unmatched or settled:
                 listing = commands.logs_file(script_dir, UNMATCHED_LIST % name)
-                if tmdbworklists.write_id_list(listing, unmatched, None, log,
-                                               suggestions=suggestions):
+                written = tmdbworklists.write_id_list(
+                    listing, settled + unmatched, None, log,
+                    suggestions=suggestions)
+                if written and settled:
+                    log('%d film(s) in "%s" a model named - kept in "%s", so '
+                        "-O tagging -w -i with it asks no model again"
+                        % (len(settled), root, listing))
+                if written and unmatched:
                     suggested = sum(1 for one in unmatched if one in suggestions)
                     if suggested:
                         log('%d film(s) in "%s" could not be identified (%d with '
