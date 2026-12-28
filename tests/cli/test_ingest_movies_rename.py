@@ -38,3 +38,16 @@ def test_a_rename_refused_leaves_the_transcripts_with_the_film(film, tmp_path):
     assert layoutphase.rename_movies(str(tmp_path), "", skips) == 0
     assert (film / (OLD + " 2 Commentary 1.en.srt")).is_file()
     assert not (film / (NEW + " 2 Commentary 1.en.srt")).exists()
+
+
+@pytest.mark.parametrize("name, cleaned", [
+    ("Harbour's End... (1975) {imdb-tt0000002}",
+     "Harbour's End... (1975) {imdb-tt0000002}"),
+    ("M. Harbour (1975) [imdbid-tt0000002]",
+     "M. Harbour (1975) [imdbid-tt0000002]"),
+    ("Harbour's.End.1975 {imdb-tt0000002}",
+     "Harbours End (1975) {imdb-tt0000002}"),
+    ("Harbour's End (1975)", "Harbours End (1975)"),
+])
+def test_a_title_the_tagging_settled_is_not_cleaned(name, cleaned):
+    assert layoutphase.rename(name) == cleaned

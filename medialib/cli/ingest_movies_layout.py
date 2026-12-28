@@ -29,11 +29,14 @@ from medialib.lib import (
     releaseyear,
     runlog,
     safety,
+    seriesnames,
+    standin,
     treewalk,
 )
 from medialib.lib.runlog import log
 
 _YEAR = re.compile(r"[1-2][0-9][0-9][0-9]")
+_SETTLED = re.compile(r" \([12][0-9]{3}\)$")
 
 
 def rename(name: str, fragments_file: str = "") -> str:
@@ -52,6 +55,10 @@ def rename(name: str, fragments_file: str = "") -> str:
     # The Plex tags are held back from every rule below: they are a convention
     # rather than a release's noise, and cleaning one changes what it means.
     base, tags = plexnames.split_tags(base)
+    # Tagged already, so its title is the catalogue's own: "Harbour's End...
+    # (1975) {imdb-tt0000002}" has nothing to clean, only its spelling to lose.
+    if _SETTLED.search(base) and plexnames.ID_TAG_RE.search(tags):
+        return directory + base + " " + tags
 
     prefix, cleaned = cleannamesindividually.clean_names_individually(
         base, fragments_file or None)
@@ -101,8 +108,11 @@ def cleanup(root: str) -> None:
                 continue
             # The sample clips are not always NAMED sample: a video this small
             # holds seconds of it, so it is one of those rather than a movie,
-            # whatever it is called.
+            # whatever it is called. Among the extras it is one of them: a
+            # deleted scene runs for seconds.
             if plexnames.is_video_name(name) \
+                    and not _is_among_extras(root, parent) \
+                    and not seriesnames.INLINE_EXTRA.search(os.path.splitext(name)[0]) \
                     and rules._size_of(path) < rules.MIN_MOVIE_BYTES:
                 safety.remove_quietly(path)
 
@@ -115,6 +125,15 @@ def cleanup(root: str) -> None:
             phaselog.worked()
 
     _remove_empty_below(root)
+
+
+def _is_among_extras(root: str, folder: str) -> bool:
+    """Whether ``folder``, somewhere under ``root``, is an extras folder or
+    inside one."""
+    return any(plexnames.is_bonus_folder_name(part)
+               or enums.shell_lower(part).endswith(
+                   ("extras", "bonus", "specials", "featurettes", "clips"))
+               for part in os.path.relpath(folder, root).split(os.sep))
 
 
 def _remove_empty_below(root: str) -> None:
@@ -415,3 +434,5 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
             destination = safety.unique_suffix_path(
                 os.path.join(category_dir, name))
             rules._rename_quiet(os.path.join(folder, name), destination)
+            if name in unmatched:
+                standin.remark(destination, "sorted by the model")

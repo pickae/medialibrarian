@@ -110,3 +110,9 @@ class TestInlineExtras:
             == stem + "-deleted2.mkv"
         assert seriesnames.is_inline_extra(stem + "-deleted2.mkv")
         assert not seriesnames.is_inline_extra(stem + ".mkv")
+
+
+def test_an_episode_written_out_in_words_is_in_neither_servers_style():
+    assert seriesnames.style_of("Moss Harbour Season 24 Episode 6") \
+        == seriesnames.style()
+    assert seriesnames.style_of("Moss Harbour S24E06").token == "jellyfin"

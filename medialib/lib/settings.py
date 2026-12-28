@@ -531,7 +531,9 @@ SETTINGS: tuple[Setting, ...] = (
             "and the near-miss notes. `on` accepts a high-confidence pick only "
             "when its runtime also fits and writes every other pick as a "
             "suggestion in the unmatched list; `suggest` writes suggestions "
-            "only; `off` never asks the model",
+            "only; `off` never asks the model. Where no candidate was offered, "
+            "the model is asked what the film is called, and TMDb is asked "
+            "again under that name",
             ("ingest-movies",), "on"),
     Setting("ambiguousEditionsLlm", "Whether ambiguous film folders and cuts "
             "differing by more than a minute are handed to a language model "
@@ -569,6 +571,13 @@ SETTINGS: tuple[Setting, ...] = (
             "length, chapters, size, file name and languages, and for a film "
             "the listing: `on` or `off`",
             ("ingest-movies", "ingest-series"), "on"),
+    Setting("episodeNamesLlm", "Whether episodes whose show, season or episode "
+            "cannot be read off their names, and show folders no catalogue "
+            "knows by name, are handed to a language model under -A (the "
+            "`episode-names` task, see docs/models.md): it is told the "
+            "folder's name and the file names in it, and its answer counts "
+            "only where TMDb or TheTVDB confirms it: `on` or `off`",
+            ("ingest-series",), "on"),
     Setting("trackRoleLlm", "Whether a subtitle or audio track whose role the "
             "flags, names and line or speech counts leave borderline or "
             "unmeasurable is handed to a light language model (the "
