@@ -649,7 +649,8 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             keep_tracks="tracks" in keep_parts,
             subtitle_timing=lambda: subtiming.timing_between(new, old),
             same=sound.same, in_step=sound.in_step,
-            better_audio=trackmodel.better_audio(), across=across)
+            better_audio=trackmodel.better_audio(), across=across,
+            fill=trackmodel.across_cuts() == "padding")
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:

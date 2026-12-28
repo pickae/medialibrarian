@@ -43,6 +43,12 @@ class Across(NamedTuple):
     missing: tuple[Span, ...]
 
     @property
+    def seconds(self) -> float:
+        """How long the film is."""
+        return max([one.at + one.stop - one.start for one in self.passages]
+                   + [span.stop for span in self.missing], default=0.0)
+
+    @property
     def missing_seconds(self) -> float:
         return sum(span.seconds for span in self.missing)
 

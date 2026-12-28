@@ -46,6 +46,7 @@ from medialib.lib import (
     commentarytranscription,
     diskturn,
     mediaserver,
+    padding,
     plexcarry,
     plexcompare,
     plexnames,
@@ -101,14 +102,14 @@ class LibraryCarry:
     answers what ``found_in`` looks a file up in; ``found_in(movie,
     library, tag)`` the library's copies of it; ``key`` what a file's
     carry-over is kept under across the run's renames; ``edition`` a file's
-    (edition, part). ``across_cuts`` is whether another cut of the film is
-    taken from too.
+    (edition, part). ``across_cuts`` is what is taken from another cut
+    of the film, as :func:`trackmodel.across_cuts` says it.
     """
 
     def __init__(self, root: str, films, film_tags, log,
                  ram_root: str = "", keep_parts: frozenset = frozenset(), *,
                  read_library=None, found_in=None, key=None,
-                 edition=None, across_cuts: bool = False) -> None:
+                 edition=None, across_cuts: str = "") -> None:
         self._across_cuts = across_cuts
         self._root = root
         self._read_library = read_library or _read_films
@@ -284,7 +285,8 @@ class LibraryCarry:
                 subtitle_timing=functools.partial(
                     subtiming.timing_between, new, item.old),
                 same=item.sound.same, in_step=item.sound.in_step,
-                better_audio=trackmodel.better_audio(), across=item.across)
+                better_audio=trackmodel.better_audio(), across=item.across,
+                fill=self._across_cuts == "padding")
             if best is None or len(plan.carried) > len(best.carried):
                 best = plan
         return best
@@ -360,7 +362,8 @@ class LibraryCarry:
     def _cut_inputs(self, movie: str, plan: plexcarry.Plan,
                     across: acrosscuts.Across) -> list:
         """The tracks of another cut, each cut to the film's scenes in the RAM
-        scratch: a lossless one encoded to the run's target first."""
+        scratch, and filled where it lacks one: a lossless one encoded to the
+        run's target first."""
         inputs = []
         for carried in plan.audio:
             audio = carried.audio
@@ -374,11 +377,15 @@ class LibraryCarry:
                         raise audiostitch.NotJoined("it could not be encoded")
                     # The converted track starts at 0 wherever its source did.
                     begins = whole.start - audiostitch.piece(path).start
-                wanted = [passage for passage in across.passages
-                          if passage.stop > whole.start and passage.start < whole.end]
-                pieces = [audiostitch.piece(
-                    path, stream, max(passage.start, whole.start) - begins,
-                    min(passage.stop, whole.end) - begins) for passage in wanted]
+                filling = carried.filling
+                stretches = padding.layout(across.passages, across.seconds, whole.start,
+                                           whole.end, filling is not None)
+                if not stretches:
+                    raise audiostitch.NotJoined("it has nothing in the film's scenes")
+                pieces, starts = padding.pieces(
+                    stretches, audiostitch.piece(path, stream),
+                    audiostitch.piece(movie, filling.stream) if filling else None,
+                    begins)
                 self._log("Cutting the library's %s to the film's scenes: %s"
                           % (_said(audio), movie))
                 made = audiostitch.plan(pieces)
@@ -388,6 +395,8 @@ class LibraryCarry:
                     wrong = audiostitch.verify(made, joined)
                 if wrong:
                     raise audiostitch.NotJoined("; ".join(wrong))
+                if filling is not None:
+                    padding.mark(joined, padding.said(stretches, filling.language))
             except (audiostitch.NotJoined, OSError) as why:
                 safety.remove_quietly(joined)
                 self._log("  WARNING: %s could not be cut to the film's scenes, not "
@@ -396,7 +405,6 @@ class LibraryCarry:
             finally:
                 if carried.encode:
                     safety.remove_quietly(self.lossless_for(self._ram_root, movie, audio))
-            starts = wanted[0].at + max(0.0, whole.start - wanted[0].start)
             inputs.append(Input(joined, 0, "%d" % round(starts * 1000), carried,
                                 size=os.path.getsize(joined)))
         return inputs

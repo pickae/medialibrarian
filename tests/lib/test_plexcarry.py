@@ -412,6 +412,60 @@ class TestFromAnotherCut:
         assert [name for _start, name in found.chapters.chapters] == list(NAMED.names)
         assert found.chapters.chapters[1][0] == pytest.approx(199.2 - 60)
 
+    def test_what_it_lacks_is_filled_where_that_is_asked_for(self):
+        found = self._found(self.LACKS, fill=True)
+        assert [(item.audio.name, item.filling) for item in found.audio] == [
+            ("With the director (Extended Cut, padded)", _profile().audio[0]),
+            ("(Extended Cut, padded)", _profile().audio[0])]
+        assert "with the film's own fre sound in 0:01:30 it lacks" in found.carried[0]
+
+    def test_what_lacks_nothing_is_not_called_filled(self):
+        found = self._found(self.COVERS, fill=True)
+        assert [item.audio.name for item in found.audio] == [
+            "With the director (Extended Cut)", "(Extended Cut)"]
+
+    def test_the_films_default_sound_fills_it(self):
+        spoken = _audio("fre", track=4)._replace(default=True)
+        found = _plan(_profile(audio=[_audio(), spoken]), self.OLD, None, "",
+                      across=self.LACKS, fill=True)
+        assert {item.filling for item in found.audio} == {spoken}
+
+    @pytest.mark.parametrize("missing,keep_audio,why", [
+        (4000.0, False, "too much to fill"), (90.0, True, "may need encoding")])
+    def test_what_is_not_filled(self, missing, keep_audio, why):
+        lacks = self.COVERS._replace(missing=(cutmap.Span(0, 1, 0.0, missing),))
+        found = self._found(lacks, fill=True, keep_audio=keep_audio)
+        assert found.audio == () and all(why in line for line in found.left)
+
+    def test_a_filled_track_is_not_taken_to_another_cut(self):
+        old = self.OLD._replace(audio=(_audio("ger")._replace(padded=True),),
+                                commentaries=(self.SPOKEN._replace(padded=True),))
+        assert not _plan(_profile(), old, None, "", across=self.COVERS,
+                         fill=True).audio
+
+    def test_a_complete_one_replaces_a_filled_one(self):
+        german = _audio("ger", track=5, name="(Extended Cut, padded)")._replace(
+            padded=True)
+        spoken = _audio(name="With the director (Extended Cut, padded)",
+                        track=6)._replace(padded=True)
+        new = _profile(audio=[_audio(), german], commentaries=[spoken])
+        for across, timing in ((self.COVERS, None), (None, STEADY)):
+            old = self.OLD if across else self.OLD._replace(edition="")
+            found = _plan(new, old, timing, "", across=across)
+            assert [(item.kind, item.over) for item in found.audio] == [
+                ("commentary", spoken), ("soundtrack", german)]
+        found = _plan(new, self.OLD, None, "", across=self.LACKS, fill=True)
+        assert found.audio == ()
+
+    def test_the_same_cuts_filled_track_goes_with_the_film(self):
+        filled = _audio("ger", track=3, name="(Extended Cut, padded)")._replace(
+            padded=True)
+        old = _profile(path="old.mkv", audio=[_audio(), filled])
+        assert [item.audio for item in _plan(_profile(), old, STEADY, "").audio] == [filled]
+        whole = _audio("ger", track=4)
+        both = old._replace(audio=(_audio(), filled, whole))
+        assert [item.audio for item in _plan(_profile(), both, STEADY, "").audio] == [whole]
+
     def test_with_keep_audio_a_lossless_one_is_left(self):
         found = self._found(self.COVERS, keep_audio=True)
         assert [item.kind for item in found.audio] == ["commentary"]

@@ -281,9 +281,10 @@ SETTINGS: tuple[Setting, ...] = (
             "has: `on`, `add` (beside the film's own, never in its place) or "
             "`off`", ("ingest-movies", "ingest-series"), "on"),
     Setting("carryAcrossCuts", "Whether a full ingest takes chapters and "
-            "soundtracks from another cut of the film in the library: `off`, or "
+            "soundtracks from another cut of the film in the library: `off`, "
             "`cutOnly`, the ones that only have to be cut, having a sound for "
-            "every scene of the film; both files are read whole to compare "
+            "every scene of the film, or `padding`, those too that lack some "
+            "scenes, filled with the film's own sound; both files are read whole to compare "
             "them, several minutes a film", ("ingest-movies",), "off"),
     Setting("mediaServerNaming", "The server the names are written for: "
             "`plex` or `jellyfin`. The id tag is written the way that server "

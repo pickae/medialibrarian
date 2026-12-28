@@ -11,7 +11,13 @@ import re
 
 from medialib.lib import aitrackrole, languages
 
-__all__ = ["audio_role", "refine_audio_role", "is_main"]
+__all__ = ["PADDED_TAG", "audio_role", "is_main", "is_padded", "refine_audio_role"]
+
+# The Matroska tag of a track that comes from another cut of its film and is filled
+# with the film's own sound where that lacks a scene (medialib.lib.padding): where,
+# and in what language.
+PADDED_TAG = "MEDIALIB_PADDED"
+_PADDED_NAME = re.compile(r"\([^()]*\bcut, padded\)$", re.IGNORECASE)
 
 # The words a track name says each role with, in the languages discs carry.
 #
@@ -25,6 +31,11 @@ _SCORE_NAME = re.compile(r"isolat|\bscore\b|\bmusi[ck]\b|\bmusique\b", re.IGNORE
 
 _NAMED = (("description", _DESCRIPTION_NAME), ("effects", _EFFECTS_NAME),
           ("score", _SCORE_NAME))
+
+
+def is_padded(name: str, tag: str = "") -> bool:
+    """Whether a track is such a filled one, by its name or its tag."""
+    return bool(tag.strip() or _PADDED_NAME.search(name.strip()))
 
 
 def audio_role(name: str, *, commentary: bool = False,

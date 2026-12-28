@@ -8,7 +8,6 @@ server is stood in for."""
 from __future__ import annotations
 
 import shutil
-import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -79,6 +78,13 @@ def _film(dest, scenes, others=(), chapters=""):
     return dest
 
 
+def _heard(movie, stream, start, seconds):
+    """A stretch of an audio track, at 8 kHz."""
+    return np.frombuffer(_run(
+        ["ffmpeg", "-v", "error", "-i", movie, "-ss", start, "-t", seconds, "-map",
+         "0:a:%d" % stream, "-ac", 1, "-ar", 8000, "-f", "f32le", "-"]), np.float32)
+
+
 @pytest.fixture(scope="module")
 def improved(tmp_path_factory):
     work = tmp_path_factory.mktemp("acrosscuts")
@@ -98,7 +104,7 @@ def improved(tmp_path_factory):
     state.carry = carry = carryphase.LibraryCarry(
         str(work / "in"), lambda: [str(movie)], None, said.append, str(work / "ram"),
         read_library=lambda _server: (), found_in=lambda *_asked: [copy],
-        across_cuts=True)
+        across_cuts="cutonly")
     carry.start()
     carry.settle(state.carry_keeps, state.carry_names, whisper=False)
     carry.finish()
@@ -125,11 +131,8 @@ def test_each_is_in_sync_on_both_sides_of_the_cut(improved, stream, source):
     for at in (5, 42, 46, 80):
         there = at if at < 45 else at + 15
         needle = SPOKEN[source][there * RATE:(there + 2) * RATE].reshape(-1, 6).mean(1)
-        haystack = np.frombuffer(subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", str(improved.movie), "-ss", str(at - 0.5),
-             "-t", "3", "-map", "0:a:%d" % stream, "-ac", "1", "-ar", "8000", "-f",
-             "f32le", "-"], capture_output=True, check=True).stdout, np.float32)
-        lag, score = plexcompare.best_lag(needle, haystack)
+        lag, score = plexcompare.best_lag(
+            needle, _heard(improved.movie, stream, at - 0.5, 3))
         assert score > 0.4 and abs(lag / 8000 - 0.5) < 0.03, at
 
 
