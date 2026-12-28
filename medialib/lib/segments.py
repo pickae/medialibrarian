@@ -1,7 +1,7 @@
 """Planning where a long file is cut into pieces that encode in parallel.
 
-Everything except the silence detection, which is an ffmpeg decode rather than
-a calculation.
+Everything except the silence detection itself, which is an ffmpeg decode rather
+than a calculation.
 
 What is here is the arithmetic either side of it: the per-source scratch paths
 that let the planner, the parallel encoders and the stitcher agree on a location
@@ -23,12 +23,14 @@ from medialib.lib.formatting import awk_number
 
 __all__ = [
     "MIN_CHUNK_VARIABLE",
+    "MOST_NUDGE_SECONDS",
     "SEEK_COPY_JOBS",
     "chunk_count",
     "chunk_dir_for",
     "plan_file_for",
     "seg_plan",
     "select_boundaries",
+    "silence_midpoints",
 ]
 
 # How many candidates' seek copies the planner makes at once. A copy is its
@@ -44,6 +46,12 @@ SEEK_COPY_JOBS = 4
 # long, and into fewer once it is not: a three-minute song cut thirty-two ways
 # is a join of six-second slivers for no gain.
 MIN_CHUNK_VARIABLE = "audioChunkMinSeconds"
+
+# The furthest a cut is moved to a silence, in seconds, however long the chunks
+# are. Speech pauses every few seconds, so a wider search only decodes more: with
+# half a chunk either side it would decode the whole file, which for a book of
+# 300 hours is minutes on every core before the first chunk is encoded.
+MOST_NUDGE_SECONDS = 300.0
 
 
 def _md5(text: str) -> str:
@@ -82,7 +90,13 @@ def seg_plan(duration: object, jobs: object) -> str | None:
     if count < 2:
         return None
     segment = awk_number(duration) / count
-    return f"{int(count)} {segment:.6f} {segment / 2:.6f}"
+    return f"{int(count)} {segment:.6f} {_nudge(segment):.6f}"
+
+
+def _nudge(segment: float) -> float:
+    """How far from where the arithmetic put it a cut may be moved: half a
+    segment, and never more than :data:`MOST_NUDGE_SECONDS`."""
+    return min(segment / 2, MOST_NUDGE_SECONDS)
 
 
 def chunk_count(duration: object, jobs: object, least: float) -> str:
@@ -108,13 +122,36 @@ def _first_field(line: str) -> str:
     return fields[0] if fields else ""
 
 
+def silence_midpoints(text: str) -> list[float]:
+    """The middle of every silence silencedetect printed, in seconds.
+
+    ffmpeg prints a silence's start and its end on two separate lines, so the
+    start is carried from one line to the next. A start with no end after it -
+    a silence still running when the window closed - gives nothing.
+    """
+    midpoints = []
+    start: float | None = None
+    for line in text.split("\n"):
+        fields = line.split()
+        for index, field in enumerate(fields):
+            if field == "silence_start:" and index + 1 < len(fields):
+                start = awk_number(fields[index + 1])
+            elif field == "silence_end:" and index + 1 < len(fields) \
+                    and start is not None:
+                end = awk_number(fields[index + 1])
+                midpoints.append((start + end) / 2)
+                start = None
+    return midpoints
+
+
 def select_boundaries(
     midpoints: Iterable[str], duration: object, jobs: object
 ) -> list[str]:
     """The interior cut points, ascending, for candidate silence ``midpoints``.
 
     One boundary is wanted every ``duration / jobs`` seconds. Each is moved to
-    the nearest candidate within half a segment of it, and stays where the
+    the nearest candidate within half a segment of it, at most
+    :data:`MOST_NUDGE_SECONDS` away, and stays where the
     arithmetic put it when no candidate is near enough - so a file with no
     detected silence is still cut, just not at a quiet moment.
 
@@ -137,7 +174,7 @@ def select_boundaries(
         return []
     total = awk_number(duration)
     segment = total / count
-    window = segment / 2
+    window = _nudge(segment)
 
     out: list[str] = []
     previous = 0.0

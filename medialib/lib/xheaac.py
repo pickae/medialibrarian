@@ -366,6 +366,29 @@ def encoder_timing(preset: str, rate: int, channels: int) -> tuple[int, int]:
     return answer
 
 
+def ffmpeg_aac_timing(rate: int, channels: int) -> tuple[int, int, int]:
+    """(rate, priming samples, frame samples) for what ffmpeg's own AAC encoder
+    makes of a source at ``rate``: it primes its decoder like exhale does, and
+    resamples a rate AAC does not have. (0, 0, 0) when it could not be asked."""
+    key = ("ffmpeg", rate, channels)
+    if key not in _TIMING:
+        answer = (0, 0, 0)
+        with tempfile.TemporaryDirectory(prefix="aacTiming.") as directory:
+            out = os.path.join(directory, "probe.m4a")
+            done = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "wav", "-i", "-",
+                 "-c:a", "aac", out], input=_silence_wave(rate, channels),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if done.returncode == 0:
+                written = mediaprobe.output(
+                    out, "-select_streams", "a:0", "-show_entries",
+                    "stream=sample_rate", "-of", "csv=p=0").strip()
+                if written.isdigit():
+                    answer = (int(written), *_first_packet(out))
+        _TIMING[key] = answer
+    return _TIMING[key]
+
+
 def _first_packet(path: str) -> tuple[int, int]:
     """The first packet's timestamp and duration, in samples."""
     return _parse_first_packet(mediaprobe.output(

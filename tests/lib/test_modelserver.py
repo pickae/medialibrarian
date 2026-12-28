@@ -9,6 +9,7 @@ used once it answers, and stopped once idle or at the end; with no room, it
 is not to be had.
 """
 
+import functools
 import os
 import socket
 import subprocess
@@ -51,23 +52,41 @@ http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 """
 
 
-# Each xdist worker's stand-ins listen in a block of ports of its own, below
+# The stand-ins listen in a block of ports that is this process's alone, below
 # the kernel's ephemeral range: a port taken from bind(0) and let go is free
-# for another worker to draw too until the stand-in binds it, and then one
-# worker's test stops the server another's is using.
+# for another process to draw too until the stand-in binds it, and then one
+# process's test stops the server another's is using. The block is held by a
+# socket bound to its first port for as long as the process lives, so a second
+# run of the suite on the machine takes other blocks. The xdist worker's number
+# is only where the search starts.
+_FIRST_PORT, _BLOCK, _BLOCKS = 10000, 200, 110
 _WORKER = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").lstrip("gw") or 0)
-_PORTS = iter(range(10000 + 200 * _WORKER, 10200 + 200 * _WORKER))
+
+
+@functools.cache
+def _ports() -> tuple:
+    """The socket that holds this process's block, and the block's ports."""
+    for step in range(_BLOCKS):
+        first = _FIRST_PORT + _BLOCK * ((_WORKER + step) % _BLOCKS)
+        guard = socket.socket()
+        try:
+            guard.bind(("127.0.0.1", first))
+        except OSError:
+            guard.close()
+            continue
+        return guard, iter(range(first + 1, first + _BLOCK))
+    raise RuntimeError("every block of ports is taken")
 
 
 def _port() -> int:
-    for port in _PORTS:
+    for port in _ports()[1]:
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))
             except OSError:
                 continue
             return port
-    raise RuntimeError("this worker has used up its ports")
+    raise RuntimeError("this process has used up its ports")
 
 
 @pytest.fixture()
@@ -187,25 +206,57 @@ class TestAServerNotRunning:
 
     def test_two_started_at_once_both_use_the_one_that_came_up(
             self, gpu, serve):
-        # Two workers of a run ask at the same moment: each starts the
-        # server, one of them cannot have the address and ends at once.
-        import threading
+        # Two that ask at the same moment: one starts the server, and the other
+        # waits for it. Two servers that listen on one address at the same
+        # instant can both be refused it.
         port = _port()
         url = "http://127.0.0.1:%d" % port
         first, second = (_server(url, serve(port, "0.3")) for _ in range(2))
         got: dict = {}
+        lines: list = []
         threads = [threading.Thread(target=lambda s=s: got.__setitem__(
-            s, s.acquire(print))) for s in (first, second)]
+            s, s.acquire(lines.append))) for s in (first, second)]
         try:
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
-            assert got == {first: True, second: True}
+            assert got == {first: True, second: True}, lines
+            assert first.started_here != second.started_here
+            assert len([line for line in lines if line.startswith(
+                "  Starting the model server for ")]) == 1
         finally:
             first.stop()
             second.stop()
         assert not modelserver.answering(url)
+
+    def test_one_whose_start_by_another_fails_is_started_here(
+            self, gpu, serve, tmp_path):
+        # The other's start ends without a server, once this one waits for it:
+        # this one then makes its own.
+        url = "http://127.0.0.1:%d" % (port := _port())
+        waited_for = tmp_path / "waited-for"
+        other = _server(url, "sh -c 'until [ -e \"%s\" ]; do sleep 0.05; done'"
+                        % waited_for)
+        waiting = _server(url, serve(port))
+        lines: list = []
+
+        def log(line):
+            lines.append(line)
+            waited_for.touch()
+        starting = threading.Thread(target=other.acquire, args=(print,))
+        try:
+            starting.start()
+            while not other.started_here:
+                time.sleep(0.01)
+            assert waiting.acquire(log)
+            assert waiting.started_here
+            assert "is being started by another process" in lines[0]
+        finally:
+            waited_for.touch()
+            starting.join()
+            other.stop()
+            waiting.stop()
 
     def test_one_that_ends_with_nothing_at_its_address_is_given_up_at_once(
             self, gpu, monkeypatch):

@@ -35,6 +35,7 @@ from medialib.lib import (
     redo,
     runlog,
     safety,
+    standin,
 )
 from medialib.lib.runlog import log
 
@@ -51,6 +52,7 @@ def probe(path: str, index: int = 0) -> discimages.Title:
     title it carries. Zeros where it cannot be read. A file holding several
     cuts is described by its default one."""
     item = discimages.Title(index, source=os.path.basename(path))
+    path = standin.source_of(path)
     try:
         item.size = os.path.getsize(path)
         done = filmrecord.output(["mkvmerge", "-J", path], path)
@@ -124,7 +126,9 @@ class AskedRecord:
 
     def add(self, entries: dict[str, str]) -> None:
         self.keys.update({key: where for key, where in entries.items() if key})
-        if not self.path:
+        # A dry run's answers are kept in its plan. Recorded here, a run
+        # without that plan would never ask for them.
+        if not self.path or standin.is_standing():
             return
         try:
             safety.write_text(self.path, "".join(
@@ -151,7 +155,7 @@ def asked_record(state: runstate.State, record_path: str) -> AskedRecord:
 def _asked_key(path: str) -> str:
     """What the record knows a file by: its content, and the instructions the
     model had. "" for one that cannot be read."""
-    key = discs.disc_key(Source(path))
+    key = discs.disc_key(Source(standin.source_of(path)))
     mark = instructions.mark(llmroster.DISC_EXTRAS)
     return "%s prompt:%s" % (key, mark) if key and mark else key
 
@@ -202,6 +206,7 @@ def ask_model(state: runstate.State, record_path: str, what: str, year: str, kin
     named = {}
     for key, name in answered.items():
         named[asked[key]] = name
+        standin.remark(asked[key], "named by the model")
         runlog.detail('  %s: "%s", by the model' % (asked[key], name))
     return named
 

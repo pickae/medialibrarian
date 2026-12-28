@@ -22,6 +22,7 @@ itself.
 """
 
 import os
+import re
 import signal
 import subprocess
 import time
@@ -119,11 +120,15 @@ class _Run:
         pausecontrol.init(str(tmp_path / "pause"))
         self.started = []
 
-    def start(self, name, own_group=False, cores=32):
+    def start(self, name, cores=32):
         """A conversion of one file, cut into chunks by a pool of workers.
 
         -j 32 so the 1080p fixture is cut into several chunks whatever the core
         count of the machine running the suite: the parallel case is the point.
+
+        In a process group of its own, so it can be stopped the way a console
+        stops one, and so the fixture's kill of what a failed case left running
+        does not take the suite down with it.
         """
         source = self.root / name
         source.mkdir()
@@ -139,7 +144,7 @@ class _Run:
             proc = blackbox.start("convert-video", "-p", "av1Fast", "-j", str(cores),
                                   source, out, cwd=self.root,
                                   env=dict(os.environ), stdout=fd,
-                                  new_session=own_group)
+                                  new_session=True)
         finally:
             os.close(fd)
         proc._log = log  # noqa: SLF001 - the test's own bookkeeping
@@ -160,15 +165,26 @@ class _Run:
         except FileNotFoundError:
             return []
 
+    def all_encoding(self, proc):
+        """Whether every chunk of the run's one file has an encoder a pause
+        reaches, each past its first report. Until then a worker may be about
+        to start one, which gets a report out before it stops itself."""
+        parts = re.search(r" into (\d+) parts", self.text(proc))
+        if parts is None:
+            return False
+        reporting = [size for size in self._progress_sizes() if size]
+        return (len(self.encoder_pids()) == len(reporting)
+                == int(parts.group(1)))
+
+    def _progress_sizes(self):
+        return [os.path.getsize(os.path.join(base, name))
+                for base, _dirs, files in os.walk(self.scratch)
+                for name in files if name.startswith("prog.")]
+
     def progress_bytes(self):
         """The encoders' own progress files, which are what the status row reads
         and so the honest answer to "is anything still being encoded"."""
-        total = 0
-        for base, _dirs, files in os.walk(self.scratch):
-            for name in files:
-                if name.startswith("prog."):
-                    total += os.path.getsize(os.path.join(base, name))
-        return total
+        return sum(self._progress_sizes())
 
     def scratch_left(self):
         return sorted(p.name for p in self.scratch.iterdir())
@@ -281,9 +297,10 @@ class TestPausingParallelEncoders:
     def test_a_pause_reaches_every_worker_and_a_resume_releases_them(self, run):
         proc = run.start("in")
         # Up to 60 s: the run has to get through its startup probes first.
-        assert _wait_for(lambda: len(run.encoder_pids()) >= 2), \
-            "the file is never encoded by several parallel workers"
+        assert _wait_for(lambda: run.all_encoding(proc)), \
+            "the file's chunks are never all encoded at once"
         encoders = run.encoder_pids()
+        assert len(encoders) >= 2, "the file is not cut into chunks"
 
         pausecontrol.pause_jobs(_now())
         assert _wait_for(lambda: all(_proc_state(p) == "T" for p in encoders),
@@ -323,15 +340,15 @@ class TestStoppingARunWhileItIsPaused:
     """
 
     def test_the_interrupt_takes_the_paused_encoders_down_with_it(self, run):
-        # Its own process group, so it can be stopped the way a console stops
-        # one - a signal to the whole group. The group and not the pid, because a
-        # PAUSED run acts on nothing else: it is blocked waiting on the pool, and
-        # the pool's workers are the processes the pause has stopped. A console's
-        # Ctrl+C reaches them too, which is what lets the run's handler run.
+        # Stopped the way a console stops one: a signal to the whole group. The
+        # group and not the pid, because a PAUSED run acts on nothing else: it is
+        # blocked waiting on the pool, and the pool's workers are the processes
+        # the pause has stopped. A console's Ctrl+C reaches them too, which is
+        # what lets the run's handler run.
         #
         # SIGTERM rather than SIGINT because both go through the same handler and
         # a test runner's own SIGINT handling is not in the way of it.
-        proc = run.start("in2", own_group=True)
+        proc = run.start("in2")
         assert _wait_for(lambda: len(run.encoder_pids()) >= 2), \
             "the run is never encoding in parallel"
         encoders = run.encoder_pids()
@@ -361,7 +378,7 @@ class TestStoppingARunWhileItIsPaused:
         nothing else has told them anything, and they are still holding their
         memory. Releasing them is then the run's job and nobody else's.
         """
-        proc = run.start("in3", own_group=True)
+        proc = run.start("in3")
         assert _wait_for(lambda: len(run.encoder_pids()) >= 2)
         encoders = run.encoder_pids()
 
@@ -388,7 +405,7 @@ class TestStoppingEncodersThatGoOnWorking:
     @pytest.mark.parametrize("cores, encoders", [(1, 1), (32, 2)])
     def test_none_outlives_the_run(self, run, monkeypatch, cores, encoders, paused):
         monkeypatch.setenv("ENCODE_DEAF", "1")
-        proc = run.start("in", own_group=True, cores=cores)
+        proc = run.start("in", cores=cores)
         # Writing progress, so past the point where it stops listening.
         assert _wait_for(lambda: len(run.encoder_pids()) >= encoders
                          and run.progress_bytes() > 0)

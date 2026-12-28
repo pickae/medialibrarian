@@ -102,9 +102,10 @@ def embed_transcript(target: str, transcript: str, tmp_dir: str,
         staged = os.path.join(tmp_dir, "transcript" + os.path.splitext(target)[1])
         safety.remove_quietly(staged)
         run(["ffmpeg", "-nostdin", "-hide_banner", *toolcapture.ffmpeg_loglevel(),
-             "-y", "-i", target, "-i", subtitles, "-map", "0:a", "-map", "1",
+             "-y", "-i", target, "-i", subtitles, "-map", "0:a", "-map", "0:v?",
+             "-map", "1", "-c:v", "copy",
              "-map_metadata", "0", "-map_chapters", "0", "-c:a", "copy",
-             "-c:s", "mov_text", staged])
+             "-c:s", "mov_text", *chapters.MP4_CLOCK, staged])
         if not os.path.isfile(staged) or os.path.getsize(staged) <= 0:
             safety.remove_quietly(staged)
             return 1

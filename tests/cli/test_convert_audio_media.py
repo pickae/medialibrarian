@@ -21,12 +21,14 @@ file and the "was this re-encoded?" assertions would prove very little.
 """
 
 import hashlib
+import os
 import shutil
 import subprocess
 
 import pytest
 
 from tests import blackbox
+from tests.cli.test_convert_audio_xheaac_media import CUT_EVERYTHING
 
 pytestmark = [
     pytest.mark.media,
@@ -162,3 +164,26 @@ class TestASoundtrackThatIsSmallButNotOpus:
     def test_and_is_the_whole_thirty_seconds(self, converted):
         _source, out, _before, _done, _made = converted
         assert 29 < _seconds(out / "aac.opus") < 31
+
+
+@pytest.mark.parametrize("rate", [22050, 48000, 192000])
+def test_a_joined_aac_is_as_long_as_its_source(rate, tmp_path):
+    """The encoder writes a frame ahead of every chunk, which the join plays:
+    without room left for it, each seam puts what follows 23 to 93 ms late."""
+    site, source = tmp_path / "site", tmp_path / "in"
+    site.mkdir()
+    source.mkdir()
+    (site / "sitecustomize.py").write_text(CUT_EVERYTHING)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "anoisesrc=d=20:c=pink:r=%d" % rate,
+                    str(source / "a.flac")], check=True)
+    done = blackbox.run("convert-audio", "-v", "-e", "aac", source,
+                        tmp_path / "out", cwd=tmp_path,
+                        env=dict(os.environ, PYTHONPATH=str(site),
+                                 audioChunkMinSeconds="0"), timeout=300)
+    assert "Joining " in done.stderr, done.stderr
+    length = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+         "csv=p=0", str(tmp_path / "out" / "a.m4a")],
+        capture_output=True, text=True).stdout
+    assert float(length) == pytest.approx(20, abs=0.03)

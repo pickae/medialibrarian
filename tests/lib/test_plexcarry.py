@@ -110,12 +110,31 @@ class TestCarriedAudio:
             "the two cannot be put in sync (the offset changes along the "
             "film)",)
 
-    def test_a_lossy_track_at_another_speed_is_left(self):
-        old = _profile(path="old.mkv", commentaries=[
-            _audio(channels=2, name="With the director", track=2)])
+    def test_a_lossy_soundtrack_at_another_speed_is_left(self):
+        old = _profile(path="old.mkv", audio=[_audio("ger", 6, track=2)])
         found = _plan(_profile(), old, timing=DRIFTING)
         assert found.audio == ()
         assert "a lossy track cannot be put to the new one's" in found.left[0]
+
+    def test_a_lossy_commentary_at_another_speed_is_put_to_it_in_opus(self):
+        old = _profile(path="old.mkv", commentaries=[
+            _audio(channels=2, name="With the director", track=2)])
+        found = _plan(_profile(), old, timing=DRIFTING, lossless_target="flac")
+        (item,) = found.audio
+        assert item.encode and item.stretch
+        assert "(to opus, put to the new file's speed)" in found.carried[0]
+
+    def test_a_lossy_commentary_in_step_goes_across_as_it_is(self):
+        old = _profile(path="old.mkv", commentaries=[
+            _audio(channels=2, name="With the director", track=2)])
+        (item,) = _plan(_profile(), old).audio
+        assert not item.encode and not item.stretch
+
+    def test_the_audio_part_leaves_a_lossy_commentary_at_another_speed(self):
+        old = _profile(path="old.mkv", commentaries=[
+            _audio(channels=2, name="With the director", track=2)])
+        found = _plan(_profile(), old, timing=DRIFTING, keep_audio=True)
+        assert found.audio == ()
 
     def test_a_lossless_track_at_another_speed_is_put_to_it_in_opus(self):
         old = _profile(path="old.mkv", commentaries=[

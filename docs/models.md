@@ -25,6 +25,8 @@ Several commands ask a language model for something:
     language;
   - a ChapterDB chapter set picked or translated for the library's language;
   - additions to hand-kept word and extension lists, from logged reasons.
+- **`ingest-series`**: which show, season and episode a video is, and which
+  show a folder is, where no rule can read the name.
 - **`ingest-movies`, `convert-video`**: a borderline subtitle or audio
   track's role, where the flags, title and measurements could not settle it.
 - **`transcribe-audio -d`, `ingest-movies`, `ingest-series`**: who the voices
@@ -320,6 +322,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `subtitle-ads` | - | - | light | - |
 | `curated-lists` | - | reasoning, local | balanced | - |
 | `episode-seam` (`ingest-series -A`, splitting a multi-episode file) | - | reasoning | balanced | - |
+| `episode-names` (episodes and shows whose names no rule can read, `ingest-series -A`) | - | web, reasoning | balanced | - |
 
 `error-triage` prefers a local model because error logs carry library paths,
 and is strictly advisory: it never retries commands, deletes files or changes
@@ -345,11 +348,10 @@ one model can serve them all:
 | --- | --- |
 | none - read or classify straight off | `chapters`, `chapter-titles`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names`, `episode-names` |
 
 Chapters stay at none because thinking made them slower and their titles
-worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
-in a strip was missed one time in two at none, never at low.
+worse ([generate-chapters](commands/generate-chapters.md)).
 
 Describe your models, not which tasks to give them: what each task needs is
 the task's to say. `tasks` is there for the exception, a model you want kept
@@ -532,8 +534,8 @@ Every task:
 | `ambiguous-editions` | one request per folder | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
-| `contents-search` | no | no | no | `concat-audio` |
-| `chapter-titles` | two requests per list | no | no | `concat-audio`, `convert-comics` |
+| `contents-search` | one request per work of a collection | no | no | `concat-audio`, `generate-chapters` |
+| `chapter-titles` | two requests per list, and one per 30 chapters that are only numbered in a recording | no | no | `concat-audio`, `convert-comics`, `generate-chapters` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |
 | `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
@@ -548,6 +550,7 @@ Every task:
 | `commentary-judge` | no | no | no | no |
 | `speaker-names` | no | no | no | `transcribe-audio`, `ingest-movies`, `ingest-series` |
 | `episode-seam` | no | no | no | no |
+| `episode-names` | no | no | no | no |
 
 Why some do not send parallel requests:
 
