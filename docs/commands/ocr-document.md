@@ -185,6 +185,11 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
 - For image folders and archives, ad pages are dropped before the pages are
   bound into a PDF. Set `documentAdsLlm=off` to skip the check.
 
+`-P "<text>"` says in your own words what is an ad and what is not, as in "keep the
+price list at the end"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). It can keep
+any page, and loses only what it names as unwanted itself. The rules above stay.
+
 ## Only the ad pages (`-O ads`)
 
     ocr-document -A -O ads <input> <outputDir>

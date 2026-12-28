@@ -19,6 +19,7 @@ from medialib.lib import (
     aicomicads,
     aicomicscan,
     llmclient,
+    llmroster,
     modelmeter,
     runcontext,
 )
@@ -160,7 +161,7 @@ def test_a_model_that_fails_is_no_ads(tmp_path):
         aicomicscan.Scan([None, None], None)
 
 
-def test_the_user_s_instructions_are_kept_from_the_ads(tmp_path):
+def test_the_user_s_instructions_may_save_a_page_and_not_lose_one(tmp_path):
     vision = _Vision({1: _answer("story"), 2: _answer("story")})
 
     def look():
@@ -172,4 +173,5 @@ def test_the_user_s_instructions_are_kept_from_the_ads(tmp_path):
     runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "Title them 'Issue 3'.")
     told = look()
     assert "Title them 'Issue 3'." in told
-    assert told.index("Title them") < told.index("Whether a page is an ad is")
+    assert told.index("Title them") < told.index("On ads, the user's instructions")
+    assert llmroster.COMIC_ADS.instructed in told

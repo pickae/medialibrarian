@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from medialib.lib import (
+    instructions,
     llmclient,
     llmpages,
     llmroster,
@@ -34,6 +35,7 @@ __all__ = [
     "COMMON_KEEP",
     "COMMON_POSITION",
     "COMMON_SAFETY",
+    "INSTRUCTED",
     "PAGE_KEEP",
     "PAGE_SAFETY",
     "Judged",
@@ -113,6 +115,16 @@ PAGE_SAFETY = (
     "of it that sells nothing: when a third of the page or more is content of "
     "this work, it is not an ad, whatever the rest of it sells",
 )
+
+# Told behind the user's instructions (-P): what is called an ad is thrown away, so
+# they may save anything, and only what they name themselves is lost by them.
+INSTRUCTED = (
+    "On ads, the user's instructions count for more in one direction than in the "
+    "other. Whatever they say to keep is not an ad, even where the guidance above "
+    "calls it one. They make something an ad only where they name that very thing as "
+    "unwanted; never conclude it from what they leave out, or from what they say "
+    "about something else. How sure you have to be stays the same, and the work's own "
+    "covers are never ads.")
 
 
 @dataclass(frozen=True)
@@ -302,7 +314,7 @@ def judge(
     if not (count and models and enabled(kind)):
         return Judged([None] * count, False)
     said = _labels(paths, name, labels)
-    system = system_prompt(kind)
+    system = instructions.after(system_prompt(kind), kind.task, INSTRUCTED)
     look = llmpages.ask(
         paths, models=models, system=system,
         group=group or (lambda numbers: group_prompt(

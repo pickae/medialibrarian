@@ -34,6 +34,7 @@ from medialib.lib import (
     aichapters,
     chapters,
     cuechapters,
+    instructions,
     llmclient,
     llmroster,
     modelmeter,
@@ -141,6 +142,13 @@ Rules:
    {"spans": [{"start": "00:05:10", "end": "00:06:30", "kind": "sponsor"}]}
    Return {"spans": []} when the episode has no ads, sponsor reads or
    self-promotion."""
+
+# Told behind the user's instructions (-P): what is found may be cut out.
+INSTRUCTED = (
+    "Whatever the user's instructions say to keep is not to be listed, even where the "
+    "rules above would list it. They add a stretch only where they name that very thing "
+    "as unwanted; never conclude it from what they leave out, or from what they say "
+    "about something else. A stretch still has to be clear and unambiguous.")
 
 
 @dataclass(frozen=True)
@@ -791,6 +799,7 @@ def detect_ads(
         return [], "no transcript"
 
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
+    system = instructions.after(SYSTEM, llmroster.PODCAST_ADS, INSTRUCTED)
     raw_spans: list[dict[str, object]] = []
     answered = False
     label = title or "episode"
@@ -803,7 +812,9 @@ def detect_ads(
             try:
                 with llm.serving(_detail) as bound:
                     windows = transcriptwindow.windows(
-                        lines, transcriptwindow.budget(bound.context_tokens), _cost)
+                        lines, transcriptwindow.budget(
+                            bound.context_tokens,
+                            instructions.tokens(llmroster.PODCAST_ADS)), _cost)
                     for index, window in enumerate(windows, 1):
                         if safety.abort_requested():
                             return [], "aborted"
@@ -812,7 +823,7 @@ def detect_ads(
                             window, duration_ms, title=title, part=part
                         )
                         with spans.timing():
-                            reply = bound.ask(SYSTEM, user_prompt, tally)
+                            reply = bound.ask(system, user_prompt, tally)
                         window_spans.extend(parse_spans(reply))
                 raw_spans = window_spans
                 answered = True

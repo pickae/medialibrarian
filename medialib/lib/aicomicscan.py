@@ -86,13 +86,6 @@ SYSTEM = "\n\n".join((
 ))
 
 
-# What the user's instructions, which are for the chapters, have no say in.
-_NOT_ADS = (
-    "The user's instructions are about where chapters start. Whether a page is "
-    "an ad is decided without them: a page is no ad because they leave it out, "
-    "and an ad stays one.")
-
-
 class Scan(NamedTuple):
     """What one look at a book's pages found: the verdict on each as an ad,
     and what each starts - None when a page went unanswered."""
@@ -150,7 +143,8 @@ def scan_pages(
         paths, models=models,
         system=instructions.after(
             SYSTEM, llmroster.COMIC_CHAPTERS,
-            _NOT_ADS + " " + aicomicchapters.AS_PRINTED),
+            aiads.INSTRUCTED + " On chapters: " + aicomicchapters.AS_PRINTED,
+            (llmroster.COMIC_ADS,)),
         group=lambda pages: group_prompt(pages, count, book_name),
         alone=lambda pages: [page_prompt(page, count, book_name)
                              for page in pages],

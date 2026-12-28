@@ -42,6 +42,7 @@ from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
     adequacy,
+    aiads,
     aibookimages,
     archives,
     booktext,
@@ -53,6 +54,7 @@ from medialib.lib import (
     imagecodecs,
     imagemagick,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     modelmeter,
@@ -86,13 +88,16 @@ t |  | Text mode: convert every recognized input to a raw .txt file,
           mirroring the input sub-folder layout, instead of the epub pipeline.
 z |  | Text mode only: also create a zpaq archive of the resulting folder
           (output folder, or input folder when no conversion was done).
+P | <text> | With -A and -d: your own instructions for which pictures are
+          ads, e.g. "keep the maps and the reading group questions". They
+          can keep any picture, and lose only what they name as unwanted.
 {redo}
 """.format(redo=redo.option(REDO_PARTS).replace(" " * 20, " " * 10))
 
 OPT_VARS = ("d:discardExtras c:runCleanFolderStructure k:keep t:textMode "
-            "z:zpaqArchive R:redo")
+            "z:zpaqArchive P:instructions R:redo")
 OPT_COLUMN = 10
-OPT_LONG = "h:help d:discard-extras c:clean-structure k:keep t:text z:zpaq R:redo"
+OPT_LONG = "h:help d:discard-extras c:clean-structure k:keep t:text z:zpaq P:prompt R:redo"
 
 # Images larger than this are downscaled to at most the tier's geometry; smaller
 # ones are left alone. An illustration inside an epub is read on a reader, not on
@@ -717,7 +722,9 @@ def main(argv: list, program: str = "ingest-books",
         return status
 
     parts = redo.typed(declaration, result, REDO_PARTS)
-    if parts is None:
+    if parts is None or clioptions.refuse_instructions(
+            declaration, result, {"A", "d"} <= set(result.given)
+            and "t" not in result.given, "needs -A and -d, without -t"):
         return 1
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
@@ -836,6 +843,8 @@ def main(argv: list, program: str = "ingest-books",
             runlog.say(discard_summary(discard_extras, image_resolution,
                                        has_pdf, has_reflowable) + "\n")
             runlog.say("\n")
+            if discard_extras and aiads.enabled(aibookimages.KIND):
+                instructions.announce([llmroster.BOOK_IMAGE_CHECK])
             # The model servers held here rather than in the workers: one a
             # worker started would stop with it, under every other worker.
             with llmclient.held_for_run(
