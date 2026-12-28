@@ -32,10 +32,10 @@ def _profile(audio=None, commentaries=(), others=(), chapters=0, named=False,
 
 def _plan(new, old, timing=STEADY, untimed="", keeps=lambda _a: True,
           transcripts=lambda _a: (), chapters=None, keep_audio=False,
-          keep_tracks=False, subtitle_timing=None, same=None):
+          keep_tracks=False, subtitle_timing=None, same=None, **more):
     return pcy.plan(new, old, timing, untimed, keeps, transcripts, chapters,
                     keep_audio, keep_tracks, subtitle_timing=subtitle_timing,
-                    same=lambda _mine, _theirs: same)
+                    same=lambda _mine, _theirs: same, **more)
 
 
 NAMED = chapterdb.Existing(5942.0, ("Prologue", "Opening credits", "Harbour"),
@@ -187,10 +187,9 @@ class TestCarriedAudio:
 
     @pytest.mark.parametrize("same, timing, said", [
         (True, STEADY, "worth having in its place, which is yours to do"),
-        (None, STEADY, "worth adding, which is yours to do"),
         (True, DRIFTING, "the existing file runs at another speed"),
-        (True, None, "the two cannot be put in sync")])
-    def test_a_better_soundtrack_in_a_shared_language_is_said(
+        (True, None, "the two cannot be put in sync ()")])
+    def test_one_worth_having_in_place_of_the_films_own_is_only_said(
             self, same, timing, said):
         old = _profile(path="old.mkv", audio=[_audio(channels=8)])
         found = _plan(_profile(), old, timing=timing, same=same)
@@ -200,12 +199,48 @@ class TestCarriedAudio:
 
     def test_one_in_a_language_the_improved_copy_drops_is_not(self):
         old = _profile(path="old.mkv", audio=[_audio(channels=8)])
-        assert _plan(_profile(), old, keeps=lambda _a: False).left == ()
+        found = _plan(_profile(), old, keeps=lambda _a: False)
+        assert (found.left, found.audio) == ((), ())
 
-    def test_the_tracks_part_only_ever_adds_one(self):
+    @pytest.mark.parametrize("more", [
+        {"same": None}, {"same": True, "keep_tracks": True},
+        {"same": True, "better_audio": "add"}])
+    def test_one_not_to_go_in_its_place_is_added(self, more):
+        better = _audio(channels=8, name="The library's")
+        (item,) = _plan(_profile(), _profile(path="old.mkv", audio=[better]),
+                        **more).audio
+        assert (item.kind, item.audio, item.encode) == (
+            "soundtrack", better, False)
+
+    def test_a_lossless_one_is_encoded_on_its_way(self):
+        old = _profile(path="old.mkv", audio=[_audio(channels=8, lossless=True)])
+        found = _plan(_profile(), old, timing=DRIFTING)
+        (item,) = found.audio
+        assert item.encode and item.stretch
+        assert "(to opus, put to the new file's speed)" in found.carried[0]
+
+    def test_with_the_setting_off_it_is_neither_measured_nor_said(self):
+        def asked(*_pair):
+            raise AssertionError("measured")
         old = _profile(path="old.mkv", audio=[_audio(channels=8)])
-        found = _plan(_profile(), old, keep_tracks=True, same=True)
-        assert "worth adding" in found.left[0]
+        found = pcy.plan(_profile(), old, STEADY, "", lambda _a: True,
+                         lambda _a: (), same=asked, in_step=asked,
+                         better_audio="off")
+        assert (found.audio, found.left) == ((), ())
+
+    def test_one_with_a_timing_of_its_own_goes_by_that(self):
+        old = _profile(path="old.mkv", audio=[_audio(channels=8)])
+        (item,) = _plan(_profile(), old,
+                        in_step=lambda _track, _timing: DRIFTING._replace(
+                            speed=1.0, start=3.0)).audio
+        assert item.timing == pc.Timing(3.0, 1.0)
+
+    def test_one_cut_differently_from_the_film_is_left(self):
+        old = _profile(path="old.mkv", audio=[_audio(channels=8)])
+        found = _plan(_profile(), old, in_step=lambda _track, _timing: None)
+        assert found.audio == ()
+        assert found.left[0].endswith(
+            "it does not follow the film's own from start to end")
 
     def test_bonus_audio_of_a_kind_the_new_copy_lacks(self):
         score = _audio("zxx", 2, "Isolated Score", track=3)

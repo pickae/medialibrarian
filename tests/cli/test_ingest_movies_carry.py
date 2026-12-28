@@ -8,6 +8,7 @@ files and the tools are stood in for here."""
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -16,7 +17,13 @@ from medialib.cli import ingest_movies_carry as carryphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
 from medialib.cli import ingest_movies_tracks as trackmodel
-from medialib.lib import chapterdb, plexcarry, plexcompare, plexserver
+from medialib.lib import (
+    chapterdb,
+    clioptions,
+    plexcarry,
+    plexcompare,
+    plexserver,
+)
 from medialib.lib.filmmatch import Film
 
 pytestmark = pytest.mark.fs
@@ -52,6 +59,70 @@ def _command(carried):
     job = {"wanted": False, "video_index": 0}
     return run.Run()._mkvmerge_command("/in/Film.mkv", _tracks(), [], job, "",
                                        (), carried)
+
+
+class TestABetterSoundtrack:
+    """One of the library's in a language the film has: how it is put in step."""
+
+    MINE, THEIRS = _audio(track=1), _audio(channels=6, track=2)
+    AT = (100.0, 1000.0, 2000.0, 3000.0, 4000.0)
+
+    def _sound(self, monkeypatch, *offsets):
+        """The soundtracks of two files, whose pairs measure as ``offsets``."""
+        waiting = list(offsets)
+        monkeypatch.setattr(
+            plexcompare, "measure_offset",
+            lambda *_args: plexcompare.Offset(self.AT, *waiting.pop(0)))
+        old = plexcompare.Profile("old.mkv", 5000.0, 1, 1, "SDR", (), (), (), 0,
+                                  False, "")
+        return carryphase.plexphase.Soundtracks(
+            old, old, carryphase.plexphase.Sync(TIMING)), waiting
+
+    def test_a_pair_is_measured_once(self, monkeypatch):
+        sound, waiting = self._sound(monkeypatch, ((5,) * 5, (True,) * 5))
+        assert sound.same(self.MINE, self.THEIRS) is True
+        assert sound.same(self.MINE, self.THEIRS) is True
+        assert waiting == []
+
+    @pytest.mark.parametrize("ms, waves, start", [
+        ((5000,) * 5, (True,) * 5, 5.0),
+        ((5012,) * 5, (True,) * 5, 5.012),
+        # Known by its loudness alone, which is less exact than the files' own.
+        ((5012,) * 5, (False,) * 5, 5.0),
+        ((5400,) * 5, (False,) * 5, 5.4),
+        ((None,) * 5, (False,) * 5, 5.0)])
+    def test_it_goes_by_its_own_pair(self, monkeypatch, ms, waves, start):
+        sound, _waiting = self._sound(monkeypatch, (ms, waves))
+        sound.same(self.MINE, self.THEIRS)
+        found = sound.in_step(self.THEIRS, plexcompare.Timing(5.0, 1.0))
+        assert found.start == pytest.approx(start)
+
+    def test_one_whose_pair_is_cut_differently_has_no_timing(self, monkeypatch):
+        sound, _waiting = self._sound(
+            monkeypatch, ((0, 0, 0, 9000, 9000), (True,) * 5))
+        sound.same(self.MINE, self.THEIRS)
+        assert sound.in_step(self.THEIRS, TIMING) is None
+
+    def test_an_input_is_put_in_step_by_the_tracks_own_timing(self):
+        carry = carryphase.LibraryCarry("", list, None, lambda _line: None)
+        own = plexcarry.Carried(self.THEIRS, "soundtrack", False, False,
+                                timing=plexcompare.Timing(3.0, 1.0))
+        plan = plexcarry.NOTHING._replace(
+            library=LIBRARY, timing=TIMING,
+            audio=(own, own._replace(timing=None)))
+        assert [item.sync for item in carry._inputs_of("/in/F/F.mkv", plan)] \
+            == ["3000", "7900"]
+
+    @pytest.mark.parametrize("value, found", [
+        ("", "on"), ("ON", "on"), ("add", "add"), ("off", "off")])
+    def test_the_setting(self, monkeypatch, value, found):
+        monkeypatch.setenv("carryBetterAudio", value)
+        assert trackmodel.better_audio() == found
+
+    def test_a_value_it_does_not_know_is_refused(self, monkeypatch):
+        monkeypatch.setenv("carryBetterAudio", "yes")
+        with pytest.raises(clioptions.UsageError):
+            trackmodel.better_audio()
 
 
 class TestTheRemuxCommand:
@@ -247,6 +318,16 @@ class TestSettling:
         assert carry.inputs_for(film["movie"]) == []
         assert carry.plan_for(film["movie"]).names == (
             (2, "With the director"),)
+
+    def test_without_numpy_names_and_chapters_are_carried_all_the_same(
+            self, film, monkeypatch):
+        monkeypatch.setitem(sys.modules, "numpy", None)
+        carry = film["carry"]
+        carry.start()
+        carry.settle(lambda _movie: (lambda _audio: True),
+                     lambda movie, names: "", whisper=False)
+        assert carry.plan_for(film["movie"]).names == ((2, "With the director"),)
+        assert len(film["written"]) == 1
 
     def test_the_plan_is_found_again_after_the_folder_is_renamed(self, film):
         carry = film["carry"]

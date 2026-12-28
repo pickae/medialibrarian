@@ -64,6 +64,13 @@ def test_another_recording_is_added(mine, theirs):
     assert _decided([mine], [theirs], same=False) == [(bs.ADD, theirs, None)]
 
 
+def test_another_recording_the_film_has_too_is_not_added_again():
+    """As after a run that added it, below the film's own."""
+    own, added = DTS, _audio("A_DTS", name="The other mix")
+    assert bs.decide((own, added), (added,),
+                     lambda mine, theirs: mine == theirs) == []
+
+
 def test_one_not_known_to_be_the_same_never_takes_the_place():
     assert _decided([AC3], [EAC3_ATMOS], same=None) == [
         (bs.ADD, EAC3_ATMOS, None)]

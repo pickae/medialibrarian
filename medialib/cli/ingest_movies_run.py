@@ -505,7 +505,8 @@ class Run(runstate.State):
         when the file has a soundtrack in it, "" otherwise."""
         # A film that is not Matroska yet is written into it by this copy.
         into_matroska = rules.needs_matroska_copy(movie)
-        scratch, on_disk = self._scratch_for(movie, job)
+        scratch, on_disk = self._scratch_for(
+            movie, job, sum(item.size for item in carried))
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
                 "untouched: " + movie)
@@ -555,7 +556,7 @@ class Run(runstate.State):
             # library rather than tmpfs that clears at reboot.
             ramscratch.release_exit_cleanup([scratch])
 
-    def _scratch_for(self, movie: str, job: dict) -> tuple:
+    def _scratch_for(self, movie: str, job: dict, added: int = 0) -> tuple:
         """Where this ONE film's two large intermediates go.
 
         Both are held at the same time - mkvmerge reads the prepared video stream
@@ -565,13 +566,14 @@ class Run(runstate.State):
         RAM for the ordinary film, a hidden directory beside the original for the
         one that would not fit - beside it because that file system already has
         to hold the result, which turns the final move into a rename.
+        ``added`` is what the tracks carried over make the copy larger by.
         """
         need = _scratch_need(rules._size_of(movie), job["wanted"],
                              job["stream_size"])
         # Room left over for whatever else is writing into the scratch while
         # this remux runs: the commentary extracts, while the transcription
         # still goes on beside the remux lane.
-        headroom = self.scratch_headroom
+        headroom = self.scratch_headroom + added
         if need and headroom:
             need = str(int(need) + headroom)
         path, on_disk, status = ramscratch.ram_scratch_dir_for(
@@ -1256,10 +1258,12 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    # The codec the lossless audio is converted to, settled here too: a value
-    # the run does not know is refused with the page, like a bad option.
+    # The codec the lossless audio is converted to and what is done about better
+    # sound in the library, settled here too: a value the run does not know is
+    # refused with the page, like a bad option.
     try:
         trackmodel.lossless_audio_target()
+        trackmodel.better_audio()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1

@@ -264,7 +264,7 @@ its season and episode, and compared with the copy there the way
 In a full ingest the same look-up starts as soon as the layout is done, and
 what the server's copy has that the new one lacks is carried into the improved
 copy, exactly as `ingest-movies` carries a film's: a soundtrack in a language
-the remux keeps, a commentary (with its transcript, or transcribed), the
+the remux keeps, a better one in a language the episode has, a commentary (with its transcript, or transcribed), the
 commentary names and the chapters (named over numbered over none, timed by
 the subtitles where the soundtracks cannot be). `-o plex` leaves both out.
 
@@ -299,7 +299,7 @@ gives the extras that have chapters new ones, as
 ## Settings
 
 `ingest-series` reads `ingest-movies`' settings - the logins, `spokenLanguages`,
-`keepLanguages`, `losslessAudioTarget`, `mediaServer`, `mediaServerNaming`,
+`keepLanguages`, `losslessAudioTarget`, `carryBetterAudio`, `mediaServer`, `mediaServerNaming`,
 `movieJunkExtensions` and the model switches it shares - plus its own:
 
 | Setting | What it is for |

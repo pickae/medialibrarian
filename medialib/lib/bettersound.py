@@ -90,6 +90,10 @@ def _weigh(track: Audio, own: list, same: Recording,
     rival = max(rivals, key=rank)
     recording = same(rival, track)
     if recording is False:
+        # Unless the film has that recording too, as one an earlier run added.
+        if any(rank(one) >= rank(track) and same(one, track)
+               for one in rivals if one is not rival):
+            return None
         return Better(track, ADD, None, "another recording than the film's")
     if _padded(rival) and recording:
         return Better(track, REPLACE, rival, "complete, where the film's is padded")
