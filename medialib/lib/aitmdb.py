@@ -19,6 +19,12 @@ other offered pick is left for review as a pre-filled suggestion row in the
 unmatched TSV, with its confidence and one-sentence reason in a comment.
 Setting :data:`SWITCH_VARIABLE` to ``suggest`` never accepts outright and
 always writes suggestions only; ``off`` never asks the model.
+
+Where nothing was offered there is nothing to pick from, and
+:func:`name_film` asks what the film is called instead. TMDb is then asked
+under that name by the ladder every folder goes through, and its answer is
+accepted by the same rules as a pick. What the search offered without settling
+is left for the pick.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 from medialib.lib import (
+    aiworkname,
     llmclient,
     llmladder,
     llmroster,
@@ -50,6 +57,7 @@ __all__ = [
     "parse",
     "evaluate",
     "identify_film",
+    "name_film",
 ]
 
 SWITCH_VARIABLE = "filmIdentifyLlm"
@@ -454,3 +462,74 @@ def identify_film(
         return Verdict()
     verdict = parse(given.text, offered)
     return evaluate(verdict, actual_seconds, actual_written, year)
+
+
+def name_film(
+    folder_path: str,
+    base: str,
+    names: Sequence[str],
+    offered: list,
+    notes: list,
+    *,
+    seconds: Callable[[], float],
+    written_year: Callable[[], str],
+    year: str = "",
+    imdb: str = "",
+    log: Callable[[str], None] = runlog.log,
+    meter: tuple[modelmeter.Spans, modelmeter.Tally] | None = None,
+) -> tuple[tmdbidentify.Match, Verdict]:
+    """The film a model names for a folder TMDb offered nothing for, where
+    TMDb then has it and :func:`evaluate` accepts it - an empty match
+    otherwise. The candidates the new name brings up are added to
+    ``offered``, and what was asked to ``notes``."""
+    nothing = (tmdbidentify.Match(), Verdict())
+    if not enabled() or not os.environ.get("tmdbApiKey") \
+            or not llmroster.optional(llmroster.FILM_IDENTIFY)[0]:
+        return nothing
+    known = ["Year from folder: %s" % (year or "(none)"),
+             "Runtime on disk: %s" % _format_duration(float(seconds() or 0)),
+             "Earliest mux/container year: %s" % (written_year() or "(unknown)")]
+    parents = _parent_names(folder_path)
+    if parents:
+        known.append("Parent folders: %s" % " / ".join(parents))
+    into = modelmeter.Usage()
+    named = aiworkname.name_work(
+        llmroster.FILM_IDENTIFY, PURPOSE, "film",
+        os.path.basename(os.path.normpath(folder_path)) or base,
+        sorted(names), known, log, into)
+    if meter is not None:
+        meter[0].merge(into.spans)
+        meter[1].merge(into.tally)
+    if named is None:
+        notes.append("model could not say which film it is")
+        return nothing
+
+    def look(title: str, dated: str) -> tmdbidentify.Match | None:
+        match = tmdbidentify.identify(
+            title, dated, seconds, notes, imdb=imdb, written=written_year,
+            offered=offered, verify_runtime=True)
+        return match if match.tag else None
+
+    said = 'model reads it as "%s"%s' % (
+        named.titles[0], " (%s)" % named.year if named.year else "")
+    match = aiworkname.confirmed(named, look)
+    if match is None:
+        notes.append(said + ", which TMDb does not settle")
+        log('  "%s": %s, which TMDb does not settle' % (base, said))
+        return nothing
+    offer = next((one for one in offered
+                  if (match.imdb and one.imdb == match.imdb)
+                  or (match.tmdb and one.tmdb == match.tmdb)), None)
+    verdict = evaluate(
+        Verdict(offer=offer, confidence="high", reason=named.reason, asked=True),
+        float(seconds() or 0), written_year(), year)
+    if verdict.accepted and offer is not None and year and not any(
+            tmdbidentify._near(one, year) for one in offer.years):
+        verdict = verdict._replace(
+            accepted=False, hold_reason="the folder is dated %s" % year)
+    if not verdict.accepted:
+        notes.append("%s, not taken: %s" % (said, verdict.hold_reason
+                                            or "TMDb gives no details of it"))
+        return nothing
+    return match._replace(
+        year=match.year or (offer.released if offer else "")), verdict

@@ -28,6 +28,8 @@ from the command's `-h`; read it before choosing options.
    sweeps are dry runs: docs/commands/ingest-movies.md#single-task-sweeps,
    docs/commands/ingest-series.md#single-task-sweeps--o). Summarise the renames
    and the lists they leave, then apply with `-w` only after the user approves.
+   `-O layout` leaves a plan the user can edit; carry out that file with `-w -i`:
+   docs/commands/ingest-movies.md#planning-the-layout--o-layout.
    How several cuts of one film differ is a report of its own, `-O multicut`; `-w`
    writes one more file that plays them all, which few players show as cuts:
    docs/commands/ingest-movies.md#several-cuts-of-one-film.

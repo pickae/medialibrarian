@@ -485,6 +485,26 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                               long_names=long_names)
                     continue
 
+            if not tag and not offered and runtime_fn and written_fn:
+                try:
+                    found, verdict = aitmdb.name_film(
+                        folder.path, base, names, offered, notes,
+                        seconds=runtime_fn, written_year=written_fn,
+                        year=year, imdb=imdb, log=log, meter=model_meter)
+                except webqueue.NoAnswer as error:
+                    _say_unanswered(log, base, error)
+                    continue
+                if found.tag:
+                    # No catalogue knows the folder's name, so it takes the
+                    # catalogue's.
+                    tag, model_match = found.tag, verdict
+                    title, year = found.title or title, year or found.year
+                    spelled = "%s (%s)" % (without_its_own_year(title, year),
+                                           year)
+                    if spelled != base:
+                        also += (base,)
+                        base = spelled
+
         if had_tag and without_its_own_year(title, year) != title:
             also += (base,)
             base = "%s (%s)" % (without_its_own_year(title, year), year)
@@ -565,6 +585,12 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                     unmatched, suggestions, near_misses, log)
                 continue
 
+        if dry_run and suggestions is not None and model_match is not None \
+                and model_match.offer is not None:
+            # For the id list, so the run that carries this out need not ask.
+            suggestions[plexnames.untagged_base(folder.name)[0]] = (
+                model_match.offer.id_text, model_match.confidence,
+                model_match.reason)
         _claim(tagged, tag, folder.path)
         wanted = plexnames.folder_name(base, tag)
         target = filmfolders._folder_spelling(
