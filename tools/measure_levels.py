@@ -23,7 +23,8 @@ Give the films of one kind at a time: a table is about the films it was given.
 They are only read, and called by number in what is printed and kept.
 
 Samples are encoded without film grain synthesis, which no score can judge.
-A result past the levels that were tried is not worked out but marked. The second
+Where the level that would be as good lies past the six, three more are tried on that
+side, up to three times; a result past those is not worked out but marked. The second
 column of levels is by SSIMULACRA2 instead of XPSNR: where the two point different
 ways, the measurement decides nothing.
 
@@ -63,6 +64,10 @@ REFERENCE = "av1BluRay"
 # How far from today's level the samples are encoded.
 STEPS = (-7, -4, -1, 2, 5, 8)
 
+# How far apart they are, how many more are tried at a time where the level looked for
+# lies past them, and how many times.
+APART, MORE, TIMES = 3, 3, 3
+
 # The sizes a film is scaled to, as the 16:9 frame it has to fit.
 SIZES = (("4320p", 7680, 4320), ("2160p", 3840, 2160), ("1440p", 2560, 1440),
          ("1080p", 1920, 1080), ("720p", 1280, 720), ("SD", 854, 480))
@@ -100,12 +105,19 @@ class Variant(NamedTuple):
     before: str = ""
     after: str = ""
     ffmpeg: str = "ffmpeg"
+    steps: tuple[int, ...] = STEPS
 
     def at(self, level: int) -> str:
         return _LEVEL.sub(lambda found: "%s %d" % (found[1], level), self.args, 1)
 
     def levels(self) -> list[int]:
-        return sorted({max(1, self.today + step) for step in STEPS})
+        return sorted({max(1, self.today + step) for step in self.steps})
+
+    def further(self, past: int) -> Variant:
+        """The same with more levels tried, below the lowest or above the highest."""
+        end = min(self.steps) if past < 0 else max(self.steps)
+        return self._replace(steps=tuple(sorted((*self.steps, *(
+            end + past * APART * more for more in range(1, MORE + 1))))))
 
 
 class Scored(NamedTuple):
@@ -371,6 +383,23 @@ class Measuring:
         return value
 
 
+def answer(measuring: Measuring, film: Film, reference: Variant, one: Variant,
+           found: dict[str, list[Scored]]) -> Found | None:
+    """What ``one`` says next to the ``reference``, both measured already as
+    ``found``, with more levels tried where the one looked for lies past them."""
+    told = None
+    for tried in range(TIMES + 1):
+        if not found[reference.name] or not found[one.name]:
+            return told
+        told = compared(found[reference.name], reference.today, found[one.name], one.today)
+        wider = one.further(told.past) if told.past else one
+        if tried == TIMES or wider.levels() == one.levels():
+            return told
+        one = wider
+        found = measuring.film(film, [reference, one])
+    return told
+
+
 def plan(args: argparse.Namespace) -> Callable[
         [Film], tuple[Variant | None, list[Variant]]]:
     """What is compared with what, for a film."""
@@ -443,9 +472,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("film %d: %dx%d, %s scores %.1f dB near today's level" % (
                 number, film.width, film.height, reference.name, middle), flush=True)
             for one in others:
-                if found[one.name]:
-                    results.setdefault(one.name, []).append(compared(
-                        base, reference.today, found[one.name], one.today))
+                told = answer(measuring, film, reference, one, found)
+                if told:
+                    results.setdefault(one.name, []).append(told)
                 else:
                     print("  %s: no sample could be scored" % one.name, flush=True)
             left = len(args.films) - number
