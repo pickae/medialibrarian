@@ -31,6 +31,7 @@ from medialib.cli import ingest_movies_extras as extrasnames
 from medialib.cli import ingest_movies_join as joinphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_layout as layoutphase
+from medialib.cli import ingest_movies_multicut as multicutphase
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_phases as phasemodes
 from medialib.cli import ingest_movies_plex as plexphase
@@ -48,6 +49,7 @@ from medialib.lib import (
     ailistproposals,
     aisubtitleads,
     aitmdb,
+    bettersound,
     chapterdb,
     chapters,
     cleannamesindividually,
@@ -505,7 +507,8 @@ class Run(runstate.State):
         when the file has a soundtrack in it, "" otherwise."""
         # A film that is not Matroska yet is written into it by this copy.
         into_matroska = rules.needs_matroska_copy(movie)
-        scratch, on_disk = self._scratch_for(movie, job)
+        scratch, on_disk = self._scratch_for(
+            movie, job, sum(item.size for item in carried))
         if scratch is None:
             log("  WARNING: no scratch directory could be created, left "
                 "untouched: " + movie)
@@ -555,7 +558,7 @@ class Run(runstate.State):
             # library rather than tmpfs that clears at reboot.
             ramscratch.release_exit_cleanup([scratch])
 
-    def _scratch_for(self, movie: str, job: dict) -> tuple:
+    def _scratch_for(self, movie: str, job: dict, added: int = 0) -> tuple:
         """Where this ONE film's two large intermediates go.
 
         Both are held at the same time - mkvmerge reads the prepared video stream
@@ -565,13 +568,14 @@ class Run(runstate.State):
         RAM for the ordinary film, a hidden directory beside the original for the
         one that would not fit - beside it because that file system already has
         to hold the result, which turns the final move into a rename.
+        ``added`` is what the tracks carried over make the copy larger by.
         """
         need = _scratch_need(rules._size_of(movie), job["wanted"],
                              job["stream_size"])
         # Room left over for whatever else is writing into the scratch while
         # this remux runs: the commentary extracts, while the transcription
         # still goes on beside the remux lane.
-        headroom = self.scratch_headroom
+        headroom = self.scratch_headroom + added
         if need and headroom:
             need = str(int(need) + headroom)
         path, on_disk, status = ramscratch.ram_scratch_dir_for(
@@ -617,13 +621,16 @@ class Run(runstate.State):
         return hevc if done else ""
 
     def _mkvmerge_carried_inputs(
-        self, carried: tuple | list, next_fid: int, original_flag
+        self, carried: tuple | list, next_fid: int, original_flag,
+        replaced: dict | None = None
     ) -> tuple[list, int, list, list]:
         """Build mkvmerge input arguments for carried-over audio and
-        transcripts from the library's existing copy."""
+        transcripts from the library's existing copy. ``replaced`` maps the
+        ``id`` of one that takes the place of a track to that track."""
         extra: list = []
         carried_audio: list = []
         carried_text: list = []
+        replaced = replaced or {}
         for item in carried:
             fid = next_fid
             next_fid += 1
@@ -648,17 +655,25 @@ class Run(runstate.State):
             extra += ["--language", "%d:%s" % (within, audio.language or "und"),
                       "--track-name", "%d:%s" % (within, audio.name),
                       "--default-track-flag", "%d:0" % within]
+            own = replaced.get(id(item))
+            if own is not None:
+                extra[-1] = "%d:%d" % (within, own.default == "true")
+                if own.forced == "true":
+                    extra += ["--forced-display-flag", "%d:1" % within]
             if item.carried.kind == "commentary":
                 extra += ["--commentary-flag", "%d:1" % within]
             extra += original_flag(str(within), trackmodel.Track(
                 type="audio", language=audio.language, language_ietf=audio.ietf,
                 name=audio.name, commentary="true"
-                if item.carried.kind == "commentary" else "false"))
-            if not item.path.lower().endswith((".opus", ".flac")):
+                if item.carried.kind == "commentary" else "false")) or (
+                    ["--original-flag", "%d:1" % within]
+                    if own is not None and own.original == "true" else [])
+            if not item.path.lower().endswith(rules.CONVERTED):
                 # Straight out of the library's copy: that one track of it,
                 # and nothing else it holds.
-                extra += ["-a", str(within), "-D", "-S", "-B", "-M", "-T",
-                          "--no-global-tags"]
+                extra += ["-a", str(within), "-D", "-S", "-B", "-M",
+                          # The mark of a filled one is a tag of the track.
+                          *([] if audio.padded else ["-T"]), "--no-global-tags"]
             extra += ["--no-chapters", item.path]
             carried_audio.append(("%d:%d" % (fid, within), item))
         return extra, next_fid, carried_audio, carried_text
@@ -666,14 +681,21 @@ class Run(runstate.State):
     def _mkvmerge_track_order(
         self, tracks: list, job: dict, video_fid: str, lossless_fid: dict,
         carried_audio: list, sub_fids: list, comm_fids: list,
-        carried_text: list
+        carried_text: list, replaced: dict
     ) -> list[str]:
         """Compute ``--track-order`` slots keeping original order, with
         commentary audio last among audio, downloaded subtitles before
-        commentary subtitles, and commentary transcripts at the end."""
+        commentary subtitles, and commentary transcripts at the end. A track
+        that takes another's place has its slot."""
         placed = []
+        taken = {id(replaced[id(item)]): slot for slot, item in carried_audio
+                 if id(item) in replaced}
+        carried_audio = [(slot, item) for slot, item in carried_audio
+                         if id(item) not in replaced]
         for position, track in enumerate(tracks):
-            if video_fid and position == job["video_index"]:
+            if id(track) in taken:
+                placed.append((track, taken[id(track)]))
+            elif video_fid and position == job["video_index"]:
                 placed.append((track, "%s:0" % video_fid))
             elif track.action == "keep":
                 placed.append((track, "0:" + track.id))
@@ -728,6 +750,7 @@ class Run(runstate.State):
         """
         extra, next_fid = [], 1
         video_fid = ""
+        replaced = _replace_tracks(tracks, carried)
 
         def original_flag(selector: str, track,
                           role: str = "") -> list:
@@ -794,7 +817,8 @@ class Run(runstate.State):
             extra += ["--no-chapters", srt]
 
         carried_extra, next_fid, carried_audio, carried_text = (
-            self._mkvmerge_carried_inputs(carried, next_fid, original_flag))
+            self._mkvmerge_carried_inputs(carried, next_fid, original_flag,
+                                          replaced))
         extra += carried_extra
 
         comm_fids = []
@@ -828,7 +852,7 @@ class Run(runstate.State):
 
         order = self._mkvmerge_track_order(
             tracks, job, video_fid, lossless_fid, carried_audio, sub_fids,
-            comm_fids, carried_text)
+            comm_fids, carried_text, replaced)
         return (selection + [movie] + extra, order,
                 dict(carried_audio + carried_text))
 
@@ -913,7 +937,7 @@ class Run(runstate.State):
                 log("  WARNING: the carried transcripts were not written "
                     "beside the film: " + failure.replace("\n", " | "))
         for item in carried:
-            if item.path.endswith((".opus", ".flac")) and not item.is_transcript:
+            if item.path.endswith(rules.CONVERTED) and not item.is_transcript:
                 safety.remove_quietly(item.path)
 
     def _dolby_vision_reject(self, out: str, job: dict, status: int) -> str:
@@ -981,9 +1005,39 @@ def _with_held_edits(movie: str, tracks: list, argv: list,
 
 def _carried_said(carried) -> str:
     """A carried track in words, for the remux's lines."""
-    audio = carried.audio
-    return "the %s %s" % (carried.kind, '"%s"' % audio.name if audio.name
-                          else "(%s)" % audio.language)
+    def named(audio) -> str:
+        return '"%s"' % audio.name if audio.name else "(%s)" % audio.language
+
+    said = "the %s %s" % (carried.kind, named(carried.audio))
+    if carried.over is not None:
+        said += ", %s, in place of the film's own %s, %s" % (
+            bettersound.describe(carried.audio), named(carried.over),
+            bettersound.describe(carried.over))
+    return said
+
+
+def _replace_tracks(tracks: list, carried) -> dict:
+    """The film's own tracks that something carried over takes the place of,
+    dropped: each by the ``id`` of the input that does."""
+    replaced: dict = {}
+    for item in carried:
+        over = None if item.is_transcript else item.carried.over
+        if over is None:
+            continue
+        own = next((track for track in tracks
+                    if track.is_audio and track.id == str(over.track)), None)
+        if own is not None and own.action == "drop":
+            # Of two alike the surround ladder may have kept the other.
+            own = next((track for track in tracks
+                        if track.is_audio and track.action != "drop"
+                        and not track.is_commentary
+                        and track.language == own.language
+                        and track.codec == own.codec
+                        and track.channels == own.channels), None)
+        if own is not None:
+            own.action = "drop"
+            replaced[id(item)] = own
+    return replaced
 
 
 def _commentary_audio_last(placed: list) -> list:
@@ -1256,10 +1310,14 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    # The codec the lossless audio is converted to, settled here too: a value
-    # the run does not know is refused with the page, like a bad option.
+    # The codec the lossless audio is converted to, and what is taken from the
+    # library's copy and done about several cuts, settled here too: a value the run
+    # does not know is refused with the page, like a bad option.
     try:
         trackmodel.lossless_audio_target()
+        trackmodel.better_audio()
+        trackmodel.across_cuts()
+        multicutphase.wanted()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -1272,7 +1330,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(
             declaration,
             "-w on its own does nothing to carry out: it is what turns the dry "
-            "run of the\ntagging, subtitles, names and backups phases of -O "
+            "run of the\nlayout, tagging, subtitles, names and backups phases of -O "
             "into the real thing, and none was\ngiven. Without one this is a "
             "FULL INGEST - converting, transcribing and remuxing -\nwhich -w "
             "has no part in.\n\nDid you mean -wO tagging?")
@@ -1382,7 +1440,10 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
             return 1
         return _commentary_only(program, script_dir, roots, fragments_file)
     if phase == "layout":
-        return _layout_only(program, script_dir, roots, fragments_file)
+        return _layout_only(program, script_dir, roots, names, fragments_file,
+                            result.values["again"],
+                            bool(result.values.get("writeTags")),
+                            str(result.values.get("idList") or ""))
     if phase == "roles":
         return phasemodes._roles_only(program, roots)
     if phase == "ocr":
@@ -1398,7 +1459,8 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
                                          (phasemodes.SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names,
-                               bool(result.values.get("writeTags")), wanted)
+                               bool(result.values.get("writeTags")), wanted,
+                               result.values["again"])
     if phase == "chapters":
         return phasemodes._chapters_only(program, roots,
                                          result.values["again"])
@@ -1409,6 +1471,15 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
         return plexphase.compare_roots(roots, log,
                                        keeps_for=Run(
                                            keep_languages=kept).carry_keeps)
+    if phase == "multicut":
+        if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge",
+                                            "mediainfo"]):
+            return 1
+        if not phasemodes._may_overwrite(script_dir, names, (multicutphase.LIST,)):
+            return 1
+        for root, name in zip(roots, names, strict=True):
+            multicutphase.report(root, name, script_dir, log)
+        return 0
     if phase == "backups":
         if not phasemodes._may_overwrite(script_dir, names,
                                          (phasemodes.BACKUPS_LIST,)):
@@ -1468,6 +1539,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
+        ingest_only.announce_full_ingest(omit_phases)
 
     subtitle_work = startup.settle_subtitle_work()
     # Only the subtitle work syncs anything, so with it off there is no
@@ -1621,37 +1693,49 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 
 
 def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
-                    write: bool, wanted: tuple | None = None) -> int:
+                    write: bool, wanted: tuple | None = None,
+                    again: redo.Redo = redo.NOTHING) -> int:
     """The subtitle phase on its own for films."""
     return ingest_only.subtitles_only(
         program, script_dir, roots, names, write, wanted,
         done_path=phasemodes.SUBTITLES_DONE,
-        list_pattern=phasemodes.SUBTITLES_LIST, log=log)
+        list_pattern=phasemodes.SUBTITLES_LIST, log=log, again=again)
 
 
-def _layout_only(program: str, script_dir: str, roots: list,
-                 fragments_file: str) -> int:
-    """The layout phase on its own for films."""
-    def run_root(state: "Run", root: str) -> None:
-        _lay_out(state, root)
+def _layout_only(program: str, script_dir: str, roots: list, names: list,
+                 fragments_file: str, again: redo.Redo = redo.NOTHING,
+                 write: bool = False, plan: str = "") -> int:
+    """The layout on its own for films: a dry run that leaves its plan, or
+    with ``write`` the layout itself - by ``plan``, where one is handed
+    back."""
+    def lay(state: "Run", root: str, names_only: bool = False) -> None:
+        _lay_out(state, root, names_only=names_only)
         with phaselog.Phase("moving and renaming pre-existing subtitles",
                             log=log):
             subtitlefiles.move_subs(root)
             subtitlefiles.rename_subs(root, state.skips)
         layoutphase.cleanup(root)
-        with phaselog.Phase("checking for folders without a movie", log=log):
-            check_folders(root)
+        if not names_only:
+            with phaselog.Phase("checking for folders without a movie",
+                                log=log):
+                check_folders(root)
 
-    return ingest_only.layout_only(
-        program, script_dir, roots, run_root, ram_prefix="ingestMovies",
-        fragments_file=fragments_file,
-        tools=[discphase.TOOL] if discphase.has_discs(roots) else [],
+    def finish(root: str) -> None:
+        muxphase.mkv_mux(root)
+        joinphase.join_split_films(root)
+
+    return ingest_only.layout_phase(
+        program, script_dir, roots, names, write=write, plan=plan,
+        listing=phasemodes.LAYOUT_LIST, lay=lay,
+        lay_names=lambda state, root: lay(state, root, names_only=True),
+        finish=finish, ram_prefix="ingestMovies",
+        fragments_file=fragments_file, disc_tool=discphase.TOOL,
         extra_state=lambda ram_root: {
             "bonus_meter": os.path.join(ram_root, "bonusCategoryMeter.jsonl"),
         },
         extra_footer=lambda state: _report_bonus_category_usage(
             state.bonus_meter),
-        log=log)
+        log=log, again=again)
 
 
 def _ocr_only(program: str, script_dir: str, roots: list,
@@ -2001,7 +2085,7 @@ def _report_shows(shows: list) -> None:
 
 
 def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
-            remux_ahead: bool = False) -> set:
+             remux_ahead: bool = False, names_only: bool = False) -> set:
     """The layout phases of a full ingest, which -O layout runs on their own:
     the junk gone, every video a Matroska file, each film in a folder of its
     own, the bonus material in the folders Plex reads, and the names cleaned.
@@ -2011,7 +2095,10 @@ def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
     ``remux_ahead`` is the full ingest, whose improve remux writes each main
     movie into Matroska as part of the one copy it makes: those are left as
     they are, and only the rest is muxed - once the layout has said which
-    files the main movies are."""
+    files the main movies are.
+
+    ``names_only`` is the dry run, on a stand-in with nothing in its files:
+    what reads or writes a video is left out."""
     if "junk" in omit:
         phaselog.omitted(startup.JUNK_PHASE, "-o junk", log)
     else:
@@ -2019,8 +2106,9 @@ def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
             layoutphase.cleanup(root)
     # Before anything looks for films: what a disc image holds is one once
     # it is ripped, and its extras are sorted with the rest below.
-    discphase.rip_discs(state, root)
-    if not remux_ahead:
+    if not names_only:
+        discphase.rip_discs(state, root)
+    if not remux_ahead and not names_only:
         with phaselog.Phase("muxing non-Matroska videos into Matroska",
                             log=log):
             muxphase.mkv_mux(root)
@@ -2057,7 +2145,8 @@ def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
     # Once the names have settled, so the parts are read by the names they
     # keep, and before anything works on a film: a split film is one film to
     # every phase after this.
-    joinphase.join_split_films(root)
+    if not names_only:
+        joinphase.join_split_films(root)
     if remux_ahead:
         mux_all_but_main(state, root)
     return named_remuxes
@@ -2107,7 +2196,8 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
     if startup.has_tool("curl") and "plex" not in omit:
         state.carry = carryphase.LibraryCarry(
             root, lambda: main_movies(root), state.film_tags, log,
-            state.ram_root, state.keep_parts)
+            state.ram_root, state.keep_parts,
+            across_cuts=trackmodel.across_cuts())
         state.carry.start()
 
     with phaselog.Phase("moving and renaming pre-existing subtitles",
@@ -2231,8 +2321,7 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         else:
             with phaselog.Phase(startup.DOWNLOAD_PHASE, log=log):
                 done_log = (
-                    donelog.DoneLog(commands.logs_file(
-                        state.script_dir, phasemodes.SUBTITLES_DONE))
+                    _subtitles_done(state)
                     if state.ffsubsync_quality != "no" and state.script_dir
                     else None)
                 extra_kw: dict = {}
@@ -2303,6 +2392,10 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         safety.exit_if_aborted()
     else:
         phaselog.not_opted_in(convertphase.PHASE, convertphase.OPTION, log)
+
+    if multicutphase.wanted():
+        multicutphase.report(root, name, state.script_dir, log)
+        safety.exit_if_aborted()
 
     if "junk" not in omit:
         layoutphase.cleanup(root)
@@ -2605,6 +2698,14 @@ def _lossless_jobs_beside_whisper() -> int:
     return max(1, (runlog.cpu_count() - CORES_PER_JOB) // CORES_PER_JOB)
 
 
+def _subtitles_done(state: "Run") -> donelog.RedoneLog:
+    """The films whose subtitles an earlier run was done with; none of them
+    under -R."""
+    return donelog.RedoneLog(
+        commands.logs_file(state.script_dir, phasemodes.SUBTITLES_DONE),
+        again=state.again, part=redo.SUBTITLES)
+
+
 def _start_subtitle_lane(state: "Run", root: str, subtitle_work: bool, locks,
                          row=None):
     """The subtitle lane started, or None when there is nothing it could
@@ -2619,10 +2720,13 @@ def _start_subtitle_lane(state: "Run", root: str, subtitle_work: bool, locks,
 
     untested = state.untested_subtitle_movies
     # The films an earlier run tested every wanted sidecar of, left alone.
-    done_log = (donelog.DoneLog(commands.logs_file(
-                    state.script_dir, phasemodes.SUBTITLES_DONE))
+    done_log = (_subtitles_done(state)
                 if check_existing and state.script_dir
                 else None)
+    if done_log is not None:
+        done_log.announce(subtitlefiles.subtitle_movies(root), tuple(
+            row.code2 for row in
+            state.subtitle_languages or languages.spoken_languages()))
 
     def download(films: list) -> list:
         return subtitlefiles.download_subs_for(

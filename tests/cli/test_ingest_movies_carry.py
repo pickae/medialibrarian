@@ -8,6 +8,7 @@ files and the tools are stood in for here."""
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -16,7 +17,13 @@ from medialib.cli import ingest_movies_carry as carryphase
 from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_run as run
 from medialib.cli import ingest_movies_tracks as trackmodel
-from medialib.lib import chapterdb, plexcarry, plexcompare, plexserver
+from medialib.lib import (
+    chapterdb,
+    clioptions,
+    plexcarry,
+    plexcompare,
+    plexserver,
+)
 from medialib.lib.filmmatch import Film
 
 pytestmark = pytest.mark.fs
@@ -52,6 +59,111 @@ def _command(carried):
     job = {"wanted": False, "video_index": 0}
     return run.Run()._mkvmerge_command("/in/Film.mkv", _tracks(), [], job, "",
                                        (), carried)
+
+
+class TestABetterSoundtrack:
+    """One of the library's in a language the film has: how it is put in step."""
+
+    MINE, THEIRS = _audio(track=1), _audio(channels=6, track=2)
+    AT = (100.0, 1000.0, 2000.0, 3000.0, 4000.0)
+
+    def _sound(self, monkeypatch, *offsets):
+        """The soundtracks of two files, whose pairs measure as ``offsets``."""
+        waiting = list(offsets)
+        monkeypatch.setattr(
+            plexcompare, "measure_offset",
+            lambda *_args: plexcompare.Offset(self.AT, *waiting.pop(0)))
+        old = plexcompare.Profile("old.mkv", 5000.0, 1, 1, "SDR", (), (), (), 0,
+                                  False, "")
+        return carryphase.plexphase.Soundtracks(
+            old, old, carryphase.plexphase.Sync(TIMING)), waiting
+
+    def test_a_pair_is_measured_once(self, monkeypatch):
+        sound, waiting = self._sound(monkeypatch, ((5,) * 5, (True,) * 5))
+        assert sound.same(self.MINE, self.THEIRS) is True
+        assert sound.same(self.MINE, self.THEIRS) is True
+        assert waiting == []
+
+    @pytest.mark.parametrize("ms, waves, start", [
+        ((5000,) * 5, (True,) * 5, 5.0),
+        ((5012,) * 5, (True,) * 5, 5.012),
+        # Known by its loudness alone, which is less exact than the files' own.
+        ((5012,) * 5, (False,) * 5, 5.0),
+        ((5400,) * 5, (False,) * 5, 5.4),
+        ((None,) * 5, (False,) * 5, 5.0)])
+    def test_it_goes_by_its_own_pair(self, monkeypatch, ms, waves, start):
+        sound, _waiting = self._sound(monkeypatch, (ms, waves))
+        sound.same(self.MINE, self.THEIRS)
+        found = sound.in_step(self.THEIRS, plexcompare.Timing(5.0, 1.0))
+        assert found.start == pytest.approx(start)
+
+    def test_one_whose_pair_is_cut_differently_has_no_timing(self, monkeypatch):
+        sound, _waiting = self._sound(
+            monkeypatch, ((0, 0, 0, 9000, 9000), (True,) * 5))
+        sound.same(self.MINE, self.THEIRS)
+        assert sound.in_step(self.THEIRS, TIMING) is None
+
+    def test_an_input_is_put_in_step_by_the_tracks_own_timing(self):
+        carry = carryphase.LibraryCarry("", list, None, lambda _line: None)
+        own = plexcarry.Carried(self.THEIRS, "soundtrack", False, False,
+                                timing=plexcompare.Timing(3.0, 1.0))
+        plan = plexcarry.NOTHING._replace(
+            library=LIBRARY, timing=TIMING,
+            audio=(own, own._replace(timing=None)))
+        assert [item.sync for item in carry._inputs_of("/in/F/F.mkv", plan)] \
+            == ["3000", "7900"]
+
+    @pytest.mark.parametrize("value, found", [
+        ("", "on"), ("ON", "on"), ("add", "add"), ("off", "off")])
+    def test_the_setting(self, monkeypatch, value, found):
+        monkeypatch.setenv("carryBetterAudio", value)
+        assert trackmodel.better_audio() == found
+
+    def test_a_value_it_does_not_know_is_refused(self, monkeypatch):
+        monkeypatch.setenv("carryBetterAudio", "yes")
+        with pytest.raises(clioptions.UsageError):
+            trackmodel.better_audio()
+
+
+class TestAnotherCut:
+    @pytest.mark.parametrize("value, taken", [
+        ("", ""), ("off", ""), ("cutOnly", "cutonly"), ("CUTONLY", "cutonly"),
+        ("padding", "padding")])
+    def test_the_setting(self, monkeypatch, value, taken):
+        monkeypatch.setenv("carryAcrossCuts", value)
+        assert trackmodel.across_cuts() == taken
+
+    def test_a_value_it_does_not_know_is_refused(self, monkeypatch):
+        monkeypatch.setenv("carryAcrossCuts", "all")
+        with pytest.raises(clioptions.UsageError, match="off, cutOnly or padding"):
+            trackmodel.across_cuts()
+
+    @pytest.mark.parametrize("timing, edition, spoken, mapped", [
+        (None, "Extended", True, True),
+        # One cut, whatever it is called.
+        (TIMING, "Extended", True, False),
+        # Nothing to take.
+        (None, "Extended", False, False),
+        # As long, and no sound to say it is cut differently.
+        (None, "", True, False)])
+    def test_only_another_cut_worth_it_is_read(self, monkeypatch, timing, edition,
+                                               spoken, mapped):
+        read = []
+
+        def no_map(new, old, audio):
+            read.append((new, old, audio))
+            raise carryphase.plexphase.cutmap.NoMapError("different speeds")
+
+        monkeypatch.setattr(carryphase.plexphase.cutmap, "cut_map", no_map)
+        new = plexcompare.Profile("new.mkv", 5000.0, 1, 1, "SDR", (_audio(track=1),),
+                                  (), (), 0, False, "")
+        old = new._replace(path="old.mkv", edition=edition, commentaries=(
+            _audio(name="With the director"),) if spoken else ())
+        said: list = []
+        assert carryphase.plexphase.across_of(
+            new, old, carryphase.plexphase.Sync(timing), said.append) is None
+        assert read == ([("new.mkv", "old.mkv", (0, 0))] if mapped else [])
+        assert ("different speeds" in "".join(said)) is mapped
 
 
 class TestTheRemuxCommand:
@@ -95,6 +207,65 @@ class TestTheRemuxCommand:
         assert order == ["0:0", "0:1", "2:0", "0:2", "1:2", "0:3", "3:0"]
         assert slots["1:2"].carried is COMMENTARY
         assert slots["3:0"].is_transcript
+
+
+class TestATrackThatReplacesOneOfTheFilms:
+
+    OVER = _audio("fre", 6, "Old", track=1)
+    ITEM = carryphase.Input(LIBRARY, 2, "0", plexcarry.Carried(
+        _audio("fre", 8, "New", track=2), "soundtrack", False, False, over=OVER))
+
+    def _made(self, tracks, original=""):
+        job = {"wanted": False, "video_index": 0}
+        return run.Run()._mkvmerge_command("/in/Film.mkv", tracks, [], job, "",
+                                           (), [self.ITEM], original)
+
+    def test_it_has_the_place_and_the_flags_of_the_one_it_replaces(self):
+        tracks = _tracks()
+        tracks[1].original = tracks[1].forced = "true"
+        argv, order, _slots = self._made(tracks)
+        assert order == ["0:0", "1:2", "0:2", "0:3"]
+        assert argv[argv.index("-a") + 1] == "2"
+        for flag in ("--default-track-flag", "--original-flag",
+                     "--forced-display-flag"):
+            assert argv[argv.index(flag) + 1] == "2:1"
+        assert argv[argv.index("--track-name") + 1] == "2:New"
+
+    def test_one_that_was_not_the_default_is_replaced_by_one_that_is_not(self):
+        tracks = _tracks()
+        tracks[1].default = "false"
+        argv, _order, _slots = self._made(tracks)
+        assert argv[argv.index("--default-track-flag") + 1] == "2:0"
+        assert "--original-flag" not in argv
+
+    def test_the_known_original_language_settles_its_flag(self):
+        tracks = _tracks()
+        tracks[1].original = "true"
+        argv, _order, _slots = self._made(tracks, original="de")
+        assert argv.count("--original-flag") == 3
+        assert "2:1" not in [argv[at + 1] for at, word in enumerate(argv)
+                             if word == "--original-flag"]
+
+    def test_a_converted_one_is_not_muxed_in(self):
+        tracks = _tracks()
+        tracks[1].action, tracks[1].lossless = "swap", "/ram/1.opus"
+        argv, order, _slots = self._made(tracks)
+        assert "/ram/1.opus" not in argv
+        assert order == ["0:0", "1:2", "0:2", "0:3"]
+
+    def test_where_the_ladder_kept_its_twin_that_one_goes(self):
+        tracks = _tracks()
+        twin = trackmodel.Track(id="4", type="audio", codec="A_OPUS",
+                                channels="6", language="fre")
+        tracks[1].action = "drop"
+        tracks.insert(2, twin)
+        _argv, order, _slots = self._made(tracks)
+        assert order == ["0:0", "1:2", "0:2", "0:3"]
+        assert twin.action == "drop"
+
+    def test_the_log_names_both(self):
+        assert run._carried_said(self.ITEM.carried) == (
+            'the soundtrack "New", 7.1, in place of the film\'s own "Old", 5.1')
 
 
 class TestAfterTheSwap:
@@ -208,7 +379,7 @@ class TestSettling:
                             lambda path, edition="": new_profile
                             if path == str(movie) else old_profile)
         monkeypatch.setattr(carryphase.plexphase, "timing_of",
-                            lambda new, old: (TIMING, ""))
+                            lambda new, old: carryphase.plexphase.Sync(TIMING))
         monkeypatch.setattr(carryphase.chapterdb, "existing_chapters",
                             lambda path: chapterdb.Existing(
                                 5942.0, ("Prologue", "Credits", "Harbour"),
@@ -247,6 +418,16 @@ class TestSettling:
         assert carry.inputs_for(film["movie"]) == []
         assert carry.plan_for(film["movie"]).names == (
             (2, "With the director"),)
+
+    def test_without_numpy_names_and_chapters_are_carried_all_the_same(
+            self, film, monkeypatch):
+        monkeypatch.setitem(sys.modules, "numpy", None)
+        carry = film["carry"]
+        carry.start()
+        carry.settle(lambda _movie: (lambda _audio: True),
+                     lambda movie, names: "", whisper=False)
+        assert carry.plan_for(film["movie"]).names == ((2, "With the director"),)
+        assert len(film["written"]) == 1
 
     def test_the_plan_is_found_again_after_the_folder_is_renamed(self, film):
         carry = film["carry"]

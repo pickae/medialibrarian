@@ -35,13 +35,15 @@ import subprocess
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from medialib.lib import (
     aitikz,
     booklanguage,
+    headinglook,
+    headings,
     imagemagick,
     latexbuild,
     latexsource,
@@ -51,6 +53,8 @@ from medialib.lib import (
     ocrengines,
     pdfocr,
     pdfprobe,
+    pdfstructure,
+    pdftextlayer,
     resolutionlimit,
     runcontext,
     runlog,
@@ -229,6 +233,8 @@ def missing_tools() -> list[str]:
 def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
              title: str = "",
              limit: resolutionlimit.Limit = resolutionlimit.NONE,
+             turned: Mapping[int, int] | None = None,
+             slanted: Collection[int] = (),
              log: Callable[[str], None] = runlog.log,
              tally: modelmeter.Tally | None = None, environ=None
              ) -> Outcome | None:
@@ -236,7 +242,10 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
     made; None - and no folder - where no model could read it. ``languages``
     are tesseract's names for the languages the text may be in; ``title`` the
     document's, where the pages name none. The figures are cut out no
-    finer than ``limit`` allows."""
+    finer than ``limit`` allows. ``turned`` is how far pages must be turned
+    clockwise to stand upright, by number, where that is known; the others are
+    looked at. ``slanted`` are the pages whose picture the PDF turns by a few
+    degrees."""
     environ = os.environ if environ is None else environ
     name = os.path.basename(src)
     tex, why = latexbuild.engine(tikz, environ)
@@ -254,7 +263,8 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
                         dir=os.path.dirname(folder) or ".") as scratch:
                     work = _Work(src, folder, scratch, served, tex, log,
                                  languages or pdfocr.languages_told(environ),
-                                 title, tally, limit)
+                                 title, tally, limit, turned,
+                                 slanted)
                     return work.done(tikz, environ)
         except llmclient.RunInterruptedError:
             raise
@@ -271,8 +281,12 @@ class _Work:
     def __init__(self, src: str, folder: str, scratch: str, llm: llmclient.Llm,
                  tex: latexbuild.Engine, log: Callable[[str], None], languages: str, title: str,
                  tally: modelmeter.Tally | None,
-                 limit: resolutionlimit.Limit = resolutionlimit.NONE) -> None:
+                 limit: resolutionlimit.Limit = resolutionlimit.NONE,
+                 turned: Mapping[int, int] | None = None,
+                 slanted: Collection[int] = ()) -> None:
         self.src = src
+        self.known = turned or {}
+        self.slanted = slanted
         self.limit = limit
         self.folder = folder
         self.scratch = scratch
@@ -345,7 +359,9 @@ class _Work:
         """Draw the page, for tesseract and for the model."""
         stem = os.path.join(self.scratch, "page%d" % page.number)
         with _CORES:
-            path, page.turned = pdfocr.draw_upright(self.src, page.number, stem)
+            path, page.turned = pdfocr.draw_upright(
+                self.src, page.number, stem, self.known.get(page.number),
+                page.number in self.slanted)
             try:
                 page.width, page.height, page.lines, _shown_ = pdfocr.lines_on(
                     path, self.languages)
@@ -550,11 +566,56 @@ class _Work:
 
     # --- the project
 
+    def _levelled(self, text: str) -> str:
+        """The text of a book with its headings without a number at the level
+        the printed contents give them, or else the one they have among the
+        others: each page was read alone."""
+        found = latexsource.outline(text)
+        if not any(level <= 1 for _title, level, _number in found) \
+                or all(number or level > 2 for _title, level, number in found):
+            return text
+        printed = pdfstructure.contents({page.number: pdftextlayer.Page(
+            page.width, page.height, pdfocr.DPI,
+            [pdftextlayer.Line(line.box, line.words) for line in page.lines if line.words])
+            for page in self.pages if page.lines}, len(self.pages))
+        top = min(level for _title, level, _number in found)
+        # Chapters are the first level of the contents, or the second under parts.
+        first = 0 if any((said := headings.numbered(entry.title))
+                         and said.named == headings.PART for entry in printed) else 1
+        shown = []
+        for title, level, number in found:
+            listed = [entry.level for entry in printed
+                      if pdfstructure.alike(entry.title, title)]
+            alone = len(listed) == 1 == sum(title == other for other, _level, _n in found)
+            if alone and not number:
+                level = min(first + listed[0] - 1, len(latexsource.LEVELS) - 1)
+            shown.append(headinglook.Shown(title, max(1, level - top + 1), 0,
+                                           number or alone))
+
+        def ask(prompt: str) -> str | None:
+            try:
+                return self._ask(prompt, [])
+            except llmclient.RunInterruptedError:
+                raise
+            except llmclient.LlmError as error:
+                runlog.detail("  %s: the headings stay as they are: %s" % (
+                    self.name, error))
+                return None
+
+        levels = [level + top - 1 for level in headinglook.levels(shown, ask)]
+        changed = sum(level != was for level, (_title, was, _n)
+                      in zip(levels, found, strict=True))
+        if changed:
+            runlog.detail("  %s: %d heading(s) moved to the level of their kind"
+                          % (self.name, changed))
+        return latexsource.relevelled(text, levels)
+
     def _assemble(self, shown: dict[str, str], drawings: bool, environ,
                   scale: float) -> bool:
         """Write the project's files and typeset it."""
         text = latexsource.joined([page.source for page in self.pages])
         text, front = latexsource.front_matter(text)
+        text = self._levelled(text)
         text, setup = latexsource.numbered(text)
         text = latexsource.referenced(text)
         text = latexsource.filled(text, shown)

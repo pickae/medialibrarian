@@ -37,6 +37,11 @@ Options:
                     allowed; 0 keeps and writes any cover. Default 0.25
     -n, --dry-run   Only list the files and albums that would be looked for;
                     nothing is searched or written.
+    -P, --prompt <text>
+                    With -A: your own instructions for which cover is
+                    preferred, e.g. "the original edition's". Under -j, one
+                    they rule out is unfit. A cover of another recording
+                    is never taken.
     -s, --sidecar   Write the cover found for a file that is no album track
                     beside it, as an image named after it (track.jpg),
                     rather than embedding it in a copy.
@@ -46,6 +51,9 @@ Options:
                     Leave alone a file smaller than this; an album is not
                     held to it, its tracks are under -t. A fraction is
                     allowed. Default 0, every size.
+    -R, --redo <parts>
+                    Do these again although they are there already: covers.
+                    Everything else stays as it is.
     -A, --ai        Let language models help (docs/models.md). Without -A no
                     step asks one; the commands this one starts are handed it.
     -v, --verbose   Also say why each item was handled the way it was, and on a

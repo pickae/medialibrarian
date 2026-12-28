@@ -55,7 +55,7 @@ INLINE_EXTRA_SUFFIXES = {
 
 # An episode name read back, either spelling: the series part, the token,
 # and what follows it.
-_INLINE_EXTRA = re.compile(
+INLINE_EXTRA = re.compile(
     r"-(behindthescenes|deleted|featurette|interview|scene|short|trailer|"
     r"other)([0-9]*)$", re.I)
 _PART = re.compile(r"(?:\s+-\s+|-)(?:pt|part|cd|disc|disk|dvd)([0-9]+)$", re.I)
@@ -79,6 +79,23 @@ class EpisodeName(NamedTuple):
 def style() -> mediaserver.SeriesNaming:
     """How the server the names are written for wants an episode named."""
     return mediaserver.naming().series
+
+
+def styles() -> list[mediaserver.SeriesNaming]:
+    """Every way medialib names episodes, :func:`style` first."""
+    return list(dict.fromkeys(
+        [style(), *(server.series for server in mediaserver.PROVIDERS.values())]))
+
+
+def style_of(stem: str) -> mediaserver.SeriesNaming:
+    """The style an episode is named in already, or :func:`style`."""
+    token = episodes.EPISODE.search(stem)
+    if token is not None:
+        for one in styles():
+            if stem[:token.start()].endswith(one.before) and token[0][0] == (
+                    "s" if one.token == "plex" else "S"):
+                return one
+    return style()
 
 
 def safe_title(title: str) -> str:
@@ -220,4 +237,4 @@ def inline_extra_name(episode_stem_: str, category: str, number: int,
 
 def is_inline_extra(name: str) -> bool:
     """Whether a file is an episode's own extra, named after it."""
-    return bool(_INLINE_EXTRA.search(os.path.splitext(name)[0]))
+    return bool(INLINE_EXTRA.search(os.path.splitext(name)[0]))

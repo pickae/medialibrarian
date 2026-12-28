@@ -40,12 +40,12 @@ def test_they_chain_in_the_order_typed(phases, tmp_path):
 def test_the_phases_are_named_in_only_phases():
     assert {"layout", "roles", "ocr", "extras-chapters"} <= set(
         rules.ONLY_PHASES)
-    assert not {"layout", "roles", "ocr", "extras-chapters"} & set(
-        rules.ONLY_WRITES)
+    assert "layout" in rules.ONLY_WRITES
+    assert not {"roles", "ocr", "extras-chapters"} & set(rules.ONLY_WRITES)
 
 
 def test_write_alone_with_them_is_refused(phases, tmp_path, capsys):
-    assert run.main(["-wO", "layout,roles,ocr", str(tmp_path)]) == 1
+    assert run.main(["-wO", "roles,ocr", str(tmp_path)]) == 1
     assert "Drop the -w" in capsys.readouterr().err
     assert phases == []
 
@@ -62,11 +62,38 @@ def test_extras_chapters_without_a_is_refused(phases, tmp_path, capsys):
     assert phases == []
 
 
-def test_instructions_are_refused_without_extras_chapters(phases, tmp_path,
-                                                          capsys):
-    assert run.main(["-O", "roles", "-P", "x", str(tmp_path)]) == 1
-    assert "needs extras-chapters among the phases" in capsys.readouterr().err
+@pytest.mark.parametrize("line", [
+    ["-A", "-O", "roles"], ["-O", "chapters"]])
+def test_instructions_are_refused_where_nothing_uses_them(
+        phases, tmp_path, capsys, line):
+    assert run.main([*line, "-P", "x", str(tmp_path)]) == 1
+    assert "needs -A, and layout, commentary, names" in capsys.readouterr().err
     assert phases == []
+
+
+def test_instructions_go_with_chapters(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("chapterDbLlm", "on")
+    monkeypatch.setattr(tooldeps, "require_tools", lambda *_a: 0)
+    assert run.main(["-A", "-O", "chapters", "-P", "keep song names",
+                     str(tmp_path)]) == 0
+    assert "Instructions (-P) are used for: which ChapterDB chapter set" in (
+        "".join(capsys.readouterr()))
+
+
+@pytest.mark.parametrize("phase,setting,said", [
+    ("layout", "discExtrasLlm", "the names of extras"),
+    ("names", "commentaryNamesLlm", "a numbered commentary track"),
+    ("commentary", "speakerNamesLlm", "the voices of a transcript")])
+def test_a_phase_that_names_things_says_what_they_are_for(
+        phases, tmp_path, monkeypatch, capsys, phase, setting, said):
+    monkeypatch.setenv("huggingFaceToken", "a token")
+    monkeypatch.setenv(setting, "off")
+    line = ["-A", "-O", phase, "-P", "in German", str(tmp_path)]
+    run.main(line)
+    assert "Instructions (-P)" not in "".join(capsys.readouterr())
+    monkeypatch.setenv(setting, "on")
+    run.main(line)
+    assert said in "".join(capsys.readouterr())
 
 
 def test_layout_deletes_junk_and_gives_a_loose_film_a_folder(
@@ -77,7 +104,7 @@ def test_layout_deletes_junk_and_gives_a_loose_film_a_folder(
     (library / "Some Film (2001).mkv").write_bytes(
         b"\x1a\x45\xdf\xa3" + b"\0" * (1100 * 1024))
     (library / "release.nfo").write_text("junk")
-    assert run.main(["-O", "layout", str(library)]) == 0
+    assert run.main(["-wO", "layout", str(library)]) == 0
     assert not (library / "release.nfo").exists()
     assert not (library / "Some Film (2001).mkv").exists()
     folders = [entry for entry in library.iterdir() if entry.is_dir()]

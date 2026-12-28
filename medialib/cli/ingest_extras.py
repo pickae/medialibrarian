@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from medialib import commands
 from medialib.cli import ingest_discs as discs
@@ -29,13 +29,18 @@ from medialib.lib import (
     discimages,
     editionchapters,
     filmrecord,
+    instructions,
+    llmroster,
     plexnames,
+    redo,
     runlog,
     safety,
+    standin,
 )
 from medialib.lib.runlog import log
 
-__all__ = ["probe", "kind_of", "AskedRecord", "asked_record", "ask_model",
+__all__ = ["probe", "kind_of", "AskedRecord", "asked_record",
+           "announce_again", "ask_model",
            "disc_names", "rename", "is_generic"]
 
 
@@ -47,6 +52,7 @@ def probe(path: str, index: int = 0) -> discimages.Title:
     title it carries. Zeros where it cannot be read. A file holding several
     cuts is described by its default one."""
     item = discimages.Title(index, source=os.path.basename(path))
+    path = standin.source_of(path)
     try:
         item.size = os.path.getsize(path)
         done = filmrecord.output(["mkvmerge", "-J", path], path)
@@ -120,7 +126,9 @@ class AskedRecord:
 
     def add(self, entries: dict[str, str]) -> None:
         self.keys.update({key: where for key, where in entries.items() if key})
-        if not self.path:
+        # A dry run's answers are kept in its plan. Recorded here, a run
+        # without that plan would never ask for them.
+        if not self.path or standin.is_standing():
             return
         try:
             safety.write_text(self.path, "".join(
@@ -144,6 +152,25 @@ def asked_record(state: runstate.State, record_path: str) -> AskedRecord:
     return record
 
 
+def _asked_key(path: str) -> str:
+    """What the record knows a file by: its content, and the instructions the
+    model had. "" for one that cannot be read."""
+    key = discs.disc_key(Source(standin.source_of(path)))
+    mark = instructions.mark(llmroster.DISC_EXTRAS)
+    return "%s prompt:%s" % (key, mark) if key and mark else key
+
+
+def announce_again(state: runstate.State, record_path: str,
+                   files: Iterable[str]) -> None:
+    """Under -R, say how many of ``files``, whose names say nothing, the model
+    was asked about before."""
+    if not state.again.wants(redo.NAMES):
+        return
+    record = asked_record(state, record_path)
+    state.again.announce(redo.NAMES, [
+        os.sep + key for key in map(_asked_key, files) if key in record])
+
+
 def ask_model(state: runstate.State, record_path: str, what: str, year: str, kind: str,
               names_of_discs: list[str], items: dict, listing: Sequence[str] = (),
               subject: str = "Film") -> dict:
@@ -151,11 +178,13 @@ def ask_model(state: runstate.State, record_path: str, what: str, year: str, kin
     file's path and what :func:`probe` read of it - by path, under ``-A``.
 
     A file the model was asked about before (:class:`AskedRecord`, by its
-    content) is not asked about again; the files are recorded only when a
-    model did answer, so a run with none to ask leaves them for one with."""
+    content) is not asked about again, unless the user's instructions (-P)
+    are others than then, or -R asks again; the files are recorded only when a model did answer,
+    so a run with none to ask leaves them for one with."""
     record = asked_record(state, record_path)
-    keys = {path: discs.disc_key(Source(path)) for path in items}
-    unasked = [path for path in items if keys[path] not in record]
+    keys = {path: _asked_key(path) for path in items}
+    unasked = [path for path in items if keys[path] not in record
+               or state.again.again(redo.NAMES, os.sep + keys[path])]
     if not unasked or not aidiscextras.enabled():
         return {}
     asked = {"f:%d" % number: path for number, path in enumerate(unasked, 1)}
@@ -171,9 +200,13 @@ def ask_model(state: runstate.State, record_path: str, what: str, year: str, kin
         subject=subject, on_answer=lambda: replied.append(True))
     if replied:
         record.add({keys[path]: path for path in unasked})
+        for path in unasked:
+            if keys[path]:
+                state.again.done(redo.NAMES, os.sep + keys[path])
     named = {}
     for key, name in answered.items():
         named[asked[key]] = name
+        standin.remark(asked[key], "named by the model")
         runlog.detail('  %s: "%s", by the model' % (asked[key], name))
     return named
 

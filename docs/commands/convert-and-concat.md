@@ -22,9 +22,14 @@ With no options, a run:
 - then joins one book per subfolder of the input (`-s` for one level deeper; `-c` skips the conversion)
 - unpacks archives into RAM ([below](#archives))
 - does not clean the input folders (`-i`), but the conversion does **lower-case the input's file extensions**
-- converts everything again on a rerun, but skips a book already in the output
+- converts everything again on a rerun, but skips a book already in the output, unless `-R output` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 - joins each book as soon as its last file is converted, and unpacks archives while others are converted, so no book waits for another
 - carries on when a book fails, and names it with the reason at the end (the run then exits non-zero); a book is never joined from only some of its files
+
+Under `-A`, `-P "<text>"` gives your own instructions for the chapter titles,
+the [tags](concat-audio.md#metadata-tags) and the cover of the books, as
+[`concat-audio -P`](concat-audio.md#chapters-and-cover) does
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Only the finished books are ever written to disk — which is why the output
 folder is given rather than derived: it usually lives on a different disk than

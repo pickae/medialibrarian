@@ -81,6 +81,32 @@ def lossless_audio_target() -> str:
     return target
 
 
+def better_audio() -> str:
+    """What is done about a soundtrack of the library's copy that is better than
+    the film's own in its language, read from the ``carryBetterAudio`` setting:
+    ``on``, ``add`` (never in place of the film's own) or ``off``."""
+    value = enums.shell_lower(os.environ.get("carryBetterAudio", "").strip()) \
+        or "on"
+    if value not in ("on", "add", "off"):
+        raise clioptions.UsageError(
+            'The carryBetterAudio setting says "%s". It is on, add or off.'
+            % value)
+    return value
+
+
+def across_cuts() -> str:
+    """What is taken from another cut of the film, read from the ``carryAcrossCuts``
+    setting: "" for ``off``, "cutonly" for the chapters and the tracks that only have
+    to be cut, "padding" for those too that lack some of the film's scenes."""
+    value = enums.shell_lower(os.environ.get("carryAcrossCuts", "").strip()) \
+        or "off"
+    if value not in ("off", "cutonly", "padding"):
+        raise clioptions.UsageError(
+            'The carryAcrossCuts setting says "%s". It is off, cutOnly '
+            'or padding.' % value)
+    return "" if value == "off" else value
+
+
 def language_allowed(language: str, primary: str,
                      kept: tuple = ("en",)) -> bool:
     """Is this track's language one the improved copy keeps?
@@ -252,7 +278,7 @@ class Track:
 
     FIELDS = ("id", "type", "codec", "channels", "language", "language_ietf",
               "name", "commentary", "default", "forced", "dimensions",
-              "visual_impaired", "hearing_impaired", "frames")
+              "visual_impaired", "hearing_impaired", "frames", "original")
 
     # FIELDS is what __init__ sets; these declare what it sets them TO. Every
     # one is text, and an absent field is the empty string rather than a
@@ -281,6 +307,8 @@ class Track:
     # How many packets the track holds, from mkvmerge's statistics tags: ""
     # where the file was written without them.
     frames: str
+    # Its original-language flag.
+    original: str
 
     def __init__(self, **fields) -> None:
         for field in self.FIELDS:

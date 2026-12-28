@@ -40,11 +40,12 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple, TypeVar
 
 from medialib import commands
 from medialib.lib import (
+    chapterimprove,
     chapterreview,
     chaptertitles,
     cuechapters,
@@ -55,6 +56,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    transcriptwindow,
 )
 from medialib.lib import instructions as run_instructions
 
@@ -85,14 +87,6 @@ DEFAULT_TYPICAL_MINUTES = 8
 # How many passages either side of a chapter start the refine pass reads,
 # line by line.
 REFINE_PASSAGES = 3
-
-# What a character costs in tokens, taken on the dear side: English runs near
-# four characters a token, most other languages fewer.
-CHARS_PER_TOKEN = 3
-
-# The share of the model's window the transcript may fill. The rest is the
-# instructions and the answer.
-WINDOW_SHARE = 0.7
 
 # The most times a transcript is summarised before the outline is drawn. Each
 # time cuts it to a small fraction, so this is never reached in practice; it
@@ -329,8 +323,9 @@ def _render(lines: Sequence[_Line], prefix: str = "P") -> str:
                      for line in lines)
 
 
-def _tokens(text: str) -> int:
-    return len(text) // CHARS_PER_TOKEN + 1
+def _cost(line: _Line) -> int:
+    """What a line costs in tokens, with its id and its time."""
+    return transcriptwindow.tokens(line.text) + 6
 
 
 def _passage_id(value, count: int) -> int | None:
@@ -365,25 +360,6 @@ def _ask_json(llm, prompt: str, wanted: str, log,
     return None
 
 
-def _budget(llm) -> int:
-    """How many tokens of transcript one request may carry."""
-    return max(int(llm.context_tokens * WINDOW_SHARE) - 1500, 1000)
-
-
-def _windows(lines: Sequence[_Line], budget: int) -> list[list[_Line]]:
-    """The lines cut into consecutive runs that each fit the budget."""
-    windows: list[list[_Line]] = [[]]
-    used = 0
-    for line in lines:
-        cost = _tokens(line.text) + 6
-        if windows[-1] and used + cost > budget:
-            windows.append([])
-            used = 0
-        windows[-1].append(line)
-        used += cost
-    return windows
-
-
 def _summarise(lines: Sequence[_Line], llm, duration: int, count: int,
                log, instructions: str = "",
                tally: llmclient.Tally | None = None) -> list[_Line]:
@@ -391,7 +367,8 @@ def _summarise(lines: Sequence[_Line], llm, duration: int, count: int,
     single topic. A window the model gives no usable answer for is kept as a
     single line holding the start of its text, so the outline still knows the
     stretch is there."""
-    windows = _windows(lines, _budget(llm))
+    windows = transcriptwindow.windows(
+        lines, transcriptwindow.budget(llm.context_tokens), _cost)
     per_window = max(2, round(count / len(windows) * 2))
     log("    the transcript is longer than the model's window: summarising it "
         "in %d parts first" % len(windows))
@@ -915,6 +892,52 @@ def too_short(duration: int, min_minutes: float | None = None) -> bool:
     return 0 < duration < 2 * _shortest(min_minutes) * _MS_PER_MINUTE
 
 
+# The longest recording divided at once, in milliseconds. The outline is one answer
+# that lists every chapter, and past a day of them it is longer than what a model
+# writes in one go.
+STRETCH_MS = 24 * 3600 * _MS_PER_SECOND
+
+# How far from an even share a stretch may end, to end in the longest pause.
+_STRETCH_SLACK_MS = 30 * _MS_PER_MINUTE
+
+
+def stretches(cues: Sequence[Cue]) -> list[list[Cue]]:
+    """The cues of a recording longer than :data:`STRETCH_MS` cut into even
+    stretches that are not, each ending in the longest pause near its share -
+    between two books of a collection, where there is one. Any other recording is
+    one stretch."""
+    duration = max(cue.end for cue in cues)
+    parts = -(-duration // STRETCH_MS)
+    cuts = [0]
+    for index in range(1, parts):
+        share = duration * index // parts
+        near = [at for at in range(cuts[-1] + 1, len(cues))
+                if abs(cues[at].start - share) <= _STRETCH_SLACK_MS]
+        if near:
+            cuts.append(max(near, key=lambda at: cues[at].start - cues[at - 1].end))
+    return [list(cues[first:last])
+            for first, last in zip(cuts, [*cuts[1:], len(cues)], strict=True)]
+
+
+def _in_stretches(parts: Sequence[Sequence[Cue]], chapter: Callable[
+        [Sequence[Cue]], list[tuple[int, str]]],
+        log: Callable[[str], None]) -> list[tuple[int, str]]:
+    """The chapters of every stretch, each divided as a recording of its own.
+    Empty when one of them has none: a list with hours missing would pass for
+    the whole."""
+    marks: list[tuple[int, str]] = []
+    for number, part in enumerate(parts, 1):
+        begin = part[0].start if number > 1 else 0
+        log("    part %d of %d, from %s" % (number, len(parts), time_label(begin)))
+        found = chapter([replace(cue, start=cue.start - begin, end=cue.end - begin)
+                         for cue in part])
+        if not found:
+            log("    no chapters for part %d, so none at all" % number)
+            return []
+        marks += [(start + begin, title) for start, title in found]
+    return marks
+
+
 def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
              typical_minutes: int = DEFAULT_TYPICAL_MINUTES,
              log: Callable[[str], None] = lambda line: None,
@@ -935,6 +958,8 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
     :data:`DEFAULT_MIN_MINUTES`, and :data:`OPENING_MINUTES` for what opens one
     of several episodes.
 
+    One longer than a day is divided a stretch at a time (:func:`stretches`).
+
     Empty when there is nothing to divide - a recording too short for two
     chapters, or one the model gave no usable outline for.
     """
@@ -944,6 +969,11 @@ def generate(cues: Sequence[Cue], llm, *, min_minutes: float | None = None,
     duration = max(cue.end for cue in cues)
     if too_short(duration, min_minutes):
         return []
+    parts = stretches(cues)
+    if len(parts) > 1:
+        return _in_stretches(parts, lambda part: generate(
+            part, llm, min_minutes=min_minutes, typical_minutes=typical_minutes,
+            log=log, meter=meter, raise_if_down=raise_if_down), log)
     found = passages(cues)
     count = max(2, round(duration / (typical_minutes * _MS_PER_MINUTE)))
     held = (llm.serving(log) if isinstance(llm, llmclient.Llm)
@@ -974,7 +1004,7 @@ def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
              for index, passage in enumerate(found)]
     summarised = False
     for _ in range(MAX_SUMMARY_LEVELS):
-        if sum(_tokens(line.text) + 6 for line in lines) <= _budget(llm):
+        if sum(map(_cost, lines)) <= transcriptwindow.budget(llm.context_tokens):
             break
         with meter.phase("summarise") as tally:
             shorter = _summarise(lines, llm, duration, count, log, instructions,
@@ -1003,8 +1033,26 @@ def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
         chosen = _refine(cues, found, marks, summary, llm, duration, log,
                          instructions, tally, said)
     with meter.phase("review") as tally:
-        return _review(_starts(cues, chosen, opening_ms), summary, llm, duration, min_ms, log,
-                       instructions, tally, said)
+        listed = _review(_starts(cues, chosen, opening_ms), summary, llm, duration, min_ms, log,
+                         instructions, tally, said)
+        return listed if instructions.strip() else _looked_over(
+            listed, summary, llm, log, tally)
+
+
+def _looked_over(marks: list[tuple[int, str]], summary: str, llm,
+                 log: Callable[[str], None],
+                 tally: llmclient.Tally) -> list[tuple[int, str]]:
+    """``marks`` with their titles made better the way every chapter list's are
+    (:mod:`medialib.lib.chapterimprove`), by the model that found them."""
+    def ask(system: str, question: str) -> str:
+        try:
+            return llm.ask(system, question, tally) or ""
+        except llmclient.LlmError as error:
+            log("    no look over the titles: %s" % error)
+            return ""
+    return [(at, title) for (at, _title), title in zip(
+        marks, chapterimprove.looked_over([title for _at, title in marks], summary,
+                                          ask=ask, log=log), strict=True)]
 
 
 _REVIEW_RULES = (

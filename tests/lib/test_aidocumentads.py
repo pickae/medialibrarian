@@ -89,41 +89,6 @@ def test_what_the_check_used_is_counted(tmp_path, monkeypatch):
 
 @pytest.mark.fs
 class TestFilters:
-    def test_filter_image_ads_drops_confirmed_and_guards_all_flagged(self):
-        pages = ["p1.jpg", "p2.jpg", "p3.jpg"]
-        kept, dropped = aidocumentads.filter_image_ads(
-            pages, doc_name="doc", check_ads=lambda *_a, **_k: _judged(False, True, False),
-        )
-        assert kept == ["p1.jpg", "p3.jpg"]
-        assert dropped == 1
-
-        # All flagged -> keep all
-        kept_all, dropped_all = aidocumentads.filter_image_ads(
-            pages, doc_name="doc", check_ads=lambda *_a, **_k: _judged(True, True, True),
-        )
-        assert kept_all == pages
-        assert dropped_all == 0
-
-        # The named cover stays, whatever the model took it for.
-        assert aidocumentads.filter_image_ads(
-            ["cover.jpg", "p2.jpg", "p3.jpg", "p4.jpg"], doc_name="doc",
-            check_ads=lambda *_a, **_k: _judged(True, True, False, False),
-        ) == (["cover.jpg", "p3.jpg", "p4.jpg"], 1)
-
-        # Most pages flagged -> a brochure, or a model that is wrong
-        assert aidocumentads.filter_image_ads(
-            pages, doc_name="doc",
-            check_ads=lambda *_a, **_k: _judged(True, True, False),
-        ) == (pages, 0)
-
-        # Single page -> never checked
-        called = []
-        kept_one, dropped_one = aidocumentads.filter_image_ads(
-            ["only.jpg"], doc_name="doc",
-            check_ads=lambda *_a, **_k: called.append(True) or [True],
-        )
-        assert kept_one == ["only.jpg"] and dropped_one == 0 and not called
-
     @pytest.fixture
     def book(self, tmp_path, monkeypatch):
         """A PDF of three pages, how many of them can be drawn, and what was
@@ -162,6 +127,23 @@ class TestFilters:
         assert self.kept == [[1, 3]]
         assert os.listdir(self.scratch) == ["trimmed.pdf"]
         assert len(self.said) == 1 and "PDF/A-2b" in self.said[0]
+
+    def test_most_pages_taken_for_ads_keeps_them_all(self, book):
+        # A brochure, or a model that is wrong.
+        assert self._checked(book, True, True, False) == (book, (), "", ())
+
+    def test_one_named_as_the_cover_stays(self, book):
+        self.pages = self.drawn = 5
+        shown = []
+
+        def check(paths, *, page_names, **_told):
+            shown.extend(page_names)
+            return _judged(True, False, True, False, False)
+        called = ["cover.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+        result = aidocumentads.filter_pdf_ads(
+            book, str(self.scratch), doc_name="book", check_ads=check,
+            page_names=lambda pages: called[:pages])
+        assert result.dropped == (3,) and shown == called
 
     def test_every_page_an_ad_keeps_them_all(self, book):
         assert self._checked(book, True, True, True) == (book, (), "", ())

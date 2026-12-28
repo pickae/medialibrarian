@@ -57,4 +57,5 @@ class TestIngestSeriesRefusals:
 
     def test_ids_belong_to_tagging(self, tmp_path, capsys):
         assert run.main(["-O", "layout", "-i", "x.tsv", str(tmp_path)]) == 1
-        assert "-i is the id list" in capsys.readouterr().err
+        assert "for tagging, which is not among" in " ".join(
+            capsys.readouterr().err.split())

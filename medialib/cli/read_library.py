@@ -26,6 +26,7 @@ import time
 from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
+    aicover,
     booklanguage,
     booknarration,
     bookpublishing,
@@ -38,12 +39,14 @@ from medialib.lib import (
     formatting,
     imagemagick,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     modelmeter,
     mutagentags,
     onlinecover,
     ramscratch,
+    redo,
     runcontext,
     runlog,
     safety,
@@ -69,6 +72,8 @@ USAGE_HEAD = """Usage:
                   refused if it lies inside inputDir.
 
 Options:"""
+
+REDO_PARTS = (redo.OUTPUT,)
 
 # The spec is DATA, and the page it renders is compared byte for byte against the
 # recorded contract under tests/data/cliContract.
@@ -103,10 +108,15 @@ l | <language> | Language of the books, ISO 639-3 (eng, deu, ita, ...). Given,
                     it is used for every book and nothing is detected. Omitted,
                     each book's own language is established from its metadata,
                     or from its text when the metadata says nothing.
-                    Default: detected per book"""
+                    Default: detected per book
+P | <text> | With -A: your own instructions for which cover an audiobook
+                    gets, e.g. "the original edition's". A cover of
+                    another book is never taken.
+""" + redo.option(REDO_PARTS)
 
 OPT_VARS = ("j:jobs V:voiceSample b:opusBitrate c:narrationCheckout "
-            "d:narrationDeviceArg e:narrationEngine l:languageArg")
+            "d:narrationDeviceArg e:narrationEngine l:languageArg "
+            "P:instructions R:redo")
 
 # -j left out is the device's own answer, which is why only a value somebody
 # typed is checked. -b takes 0 as "write no Opus at all", so zero belongs in its
@@ -119,7 +129,7 @@ b | nonNegInt | bitrate in kbps
 
 OPT_COLUMN = 20
 OPT_LONG = ("h:help j:jobs V:voice b:opus-bitrate o:opus-only c:checkout d:device "
-            "e:engine l:language")
+            "e:engine l:language P:prompt R:redo")
 
 # The listening copy and the archival one. 36 kbps of mono Opus is transparent
 # for one synthetic voice; 0 writes no Opus at all.
@@ -173,9 +183,11 @@ def output_path_for(out_path: str, relative: str, extension: str) -> str:
 
 
 def book_already_read(out_path: str, relative: str, resume_extensions: list,
-                      run_marker: str) -> bool:
+                      run_marker: str, again: redo.Redo = redo.NOTHING,
+                      source: str = "") -> bool:
     """Whether an EARLIER run finished this book, which is what makes a re-run
-    resume instead of reading everything again.
+    resume instead of reading everything again - unless ``source``, the book,
+    is to be read ``again``.
 
     Asked of the file published LAST, so a book interrupted between its two
     output files reads as unfinished and is done again rather than remembered as
@@ -185,23 +197,16 @@ def book_already_read(out_path: str, relative: str, resume_extensions: list,
     sibling emitted moments ago - so it must not be skipped here; the emit keeps
     both instead.
     """
-    try:
-        marker_at = os.stat(run_marker).st_mtime
-    except OSError:
-        marker_at = 0.0
-    for extension in resume_extensions:
-        destination = output_path_for(out_path, relative, extension)
-        try:
-            if os.stat(destination).st_mtime <= marker_at:
-                return True
-        except OSError:
-            continue
-    return False
+    return any(again.keeps(redo.OUTPUT, source,
+                           output_path_for(out_path, relative, extension),
+                           run_marker)
+               for extension in resume_extensions)
 
 
-def emit_output(source: str, target: str) -> bool:
+def emit_output(source: str, target: str, over: str = "") -> str:
     """Publish a finished audiobook, never clobbering: a collision keeps BOTH via
-    a " (N)" suffix.
+    a " (N)" suffix. ``over`` is an earlier output it takes the place of, whose
+    name this worker holds already. Returns where it is, or "".
 
     Two steps on purpose. The scratch is a tmpfs and the output is a disk, so the
     "move" out of RAM is really a COPY - and a copy straight onto the final name
@@ -215,7 +220,7 @@ def emit_output(source: str, target: str) -> bool:
     the two steps.
     """
     if not os.path.exists(source):
-        return False
+        return ""
     destination_dir = os.path.dirname(target)
     try:
         os.makedirs(destination_dir, exist_ok=True)
@@ -223,7 +228,7 @@ def emit_output(source: str, target: str) -> bool:
                                           dir=destination_dir)
         os.close(handle)
     except OSError:
-        return False
+        return ""
 
     try:
         os.replace(source, staged)
@@ -233,7 +238,15 @@ def emit_output(source: str, target: str) -> bool:
             shutil.move(source, staged)
         except (OSError, Exception):
             safety.remove_quietly(staged)
-            return False
+            return ""
+
+    if over:
+        try:
+            os.replace(staged, over)
+            return over
+        except OSError:
+            safety.remove_quietly(staged)
+            return ""
 
     # Several books are published at once, so another worker can take the same
     # name between choosing it and renaming - the rename must never overwrite, and
@@ -247,14 +260,14 @@ def emit_output(source: str, target: str) -> bool:
             os.link(staged, candidate)
         except OSError:
             if not os.path.exists(staged):
-                return True
+                return candidate
             continue
         # Published once the link exists. A staging name that will not go is
         # dotted litter, not a reason to link the book under another name.
         safety.remove_quietly(staged)
-        return True
+        return candidate
     safety.remove_quietly(staged)
-    return False
+    return ""
 
 
 class Counters:
@@ -379,6 +392,11 @@ class Run:
     narration_jobs: int
     resume_extensions: list[str]
     run_marker: str
+    # What -R asks for, the names earlier runs gave what is made of the books,
+    # by extension, and where a worker reserves one.
+    again: redo.Redo = redo.NOTHING
+    names: dict[str, dict[str, list[str]]]
+    claims_dir: str
     narration_language: str
     narration_engine: str
     language_meter: str
@@ -494,8 +512,7 @@ class Run:
         # the books that actually have to be read, which is also where they
         # belong: the first book of a run may be read alone to populate the
         # checkout, and a skip in that slot would install nothing.
-        if book_already_read(self.out_path, relative, self.resume_extensions,
-                             self.run_marker):
+        if self.is_read(relative):
             return 0, relative
 
         words = ""
@@ -517,6 +534,11 @@ class Run:
         return (int(words) if re.fullmatch(r"[0-9]+", words or "") else 0,
                 relative)
 
+    def is_read(self, relative: str) -> bool:
+        return book_already_read(
+            self.out_path, relative, self.resume_extensions, self.run_marker,
+            self.again, os.path.join(self.in_path, relative))
+
     # --- one book, all the way into the library -------------------------------
 
     def read_book(self, relative: str) -> None:
@@ -534,8 +556,7 @@ class Run:
         base = os.path.basename(relative)
         number = self.counters.claim_book_number()
 
-        if book_already_read(self.out_path, relative, self.resume_extensions,
-                             self.run_marker):
+        if self.is_read(relative):
             self.counters.report_progress(
                 "skipped", number, "Skip (already read): %s" % base)
             return
@@ -757,12 +778,23 @@ class Run:
                     opus_log, "encoded nothing", base, "convert-audio")))
             return
 
+        def emit(made: str, extension: str) -> str:
+            """One of the two files into the output, in place of an earlier
+            run's where the book is read again."""
+            target = output_path_for(self.out_path, relative, extension)
+            return emit_output(made, target, self.again.place(
+                redo.OUTPUT, source,
+                self.names.get(extension, {}).get(target, [target]),
+                self.run_marker, self.claims_dir)
+                if self.again.wants(redo.OUTPUT) else "")
+
+        source = os.path.join(self.in_path, relative)
+        landed = []
         written = ""
         if lossless:
             extension = lossless.rsplit(".", 1)[-1]
-            if not emit_output(lossless,
-                               output_path_for(self.out_path, relative,
-                                               extension)):
+            landed.append(emit(lossless, extension))
+            if not landed[-1]:
                 self.counters.report_progress(
                     "failed", number,
                     "FAILED (could not write the output): %s" % base)
@@ -770,14 +802,15 @@ class Run:
             written = extension
 
         if opus:
-            if not emit_output(opus, output_path_for(self.out_path, relative,
-                                                     "opus")):
+            landed.append(emit(opus, "opus"))
+            if not landed[-1]:
                 self.counters.report_progress(
                     "failed", number,
                     "FAILED (could not write the output): %s" % base)
                 return
             written = "%s + opus" % written if written else "opus"
 
+        self.again.done(redo.OUTPUT, source, *landed)
         self.counters.tally_duration(narrated_seconds)
         self.counters.report_progress("narrated", number,
                                       "Done (%s): %s" % (written, base))
@@ -891,6 +924,12 @@ def main(argv: list, program: str = "read-library",
     # it did not.
     resume_extensions = ["opus"] if opus_bitrate != 0 else ["flac", "m4b"]
 
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
         return 1
@@ -909,6 +948,8 @@ def main(argv: list, program: str = "read-library",
         return 1
 
     script_dir = script_dir or commands.script_dir()
+    result.values["again"] = redo.Redo(program, script_dir, parts,
+                                       (in_path, out_path))
 
     try:
         return _settle_and_read(result, program, script_dir, in_path, out_path,
@@ -1117,7 +1158,13 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
         opus_bitrate=opus_bitrate, keep_lossless=keep_lossless,
         opus_jobs=opus_jobs, narration_jobs=jobs,
         resume_extensions=resume_extensions,
-        run_marker=run_marker, narration_language=narration_language,
+        run_marker=run_marker, again=result.values["again"],
+        names={extension: redo.names_given(
+            output_path_for(out_path, relative, extension)
+            for _size, relative in scan)
+               for extension in ("opus", "flac", "m4b")},
+        claims_dir=os.path.join(counter_dir, "claims"),
+        narration_language=narration_language,
         narration_engine=narration_engine,
         language_meter=os.path.join(counter_dir, "language.meter"),
         cover_meter=os.path.join(counter_dir, "cover.meter"),
@@ -1132,6 +1179,9 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
     # written yet, and the footer reads a missing counter as zero.
     safety.set_run_footer(lambda: footer(state))
 
+    state.again.announce(redo.OUTPUT, [
+        os.path.join(in_path, relative) for _size, relative in scan
+        if book_already_read(out_path, relative, resume_extensions, run_marker)])
     books = _order_the_queue(state, scan, total)
     if safety.abort_requested():
         safety.exit_if_aborted()
@@ -1170,6 +1220,7 @@ def _read(result, program: str, script_dir: str, in_path: str, out_path: str,
     counters.console.hide()
     safety.exit_if_aborted()
 
+    state.again.finish()
     state.run_end = time.time()
     safety.print_run_footer()
     return workerpool.exit_status(1 if counters.read("failed") else 0)
@@ -1253,6 +1304,7 @@ def _announce(state: Run, jobs: int, jobs_from: str, device: str,
         runlog.say("Output: %d kbps mono Opus\n" % state.opus_bitrate)
     runlog.say("Covers: %s\n" % _covers_line(state.cover_catalogues,
                                                no_model_why))
+    instructions.announce(aicover.tasks())
     runlog.say("\n")
 
 

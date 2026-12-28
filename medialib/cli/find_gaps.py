@@ -5,10 +5,10 @@ file it mostly holds - video, audio, document and so on
 (:data:`enums.FILE_KINDS`): the covers, cue sheets and subtitles beside a run
 are not part of it. What that group is numbered by decides what is missing:
 
-* **episodes** - S01E01, s1e14, S02,E13, 1x05: every episode from 1 up to the
-  highest one a season has, and every season from 1 up to the highest - unless
-  the folder is itself named for its season ("Season 2"), whose parent then
-  says what is missing before it;
+* **episodes** - S01E01, s1e14, S02,E13, 1x05, Season 1 Episode 5: every
+  episode from 1 up to the highest one a season has, and every season from 1
+  up to the highest - unless the folder is itself named for its season
+  ("Season 2"), whose parent then says what is missing before it;
 * **dates** - a leading YYYYMMDD (or YYYY-MM-DD): the stretches with nothing in
   them that are conspicuous for how often the run otherwise comes - a week for a
   daily run, a month for a weekly one, two skipped months for a monthly one. The

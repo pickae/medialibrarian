@@ -107,6 +107,62 @@ class TestThePlan:
         assert targets == ["Moss Harbour (2005) S01E03 Low Water.mkv",
                            "Moss Harbour (2005) [tmdbid-123]"]
 
+    PLEX = ("Moss Harbour (2005) {tmdb-123}", (
+        "Moss Harbour (2005) - s01e01-e02 - Pilot.mkv",
+        "Moss Harbour (2005) - s01e03 - Low Water - pt1.mkv",
+        "Moss Harbour (2005) - s01e03 - Low Water - pt2.mkv",
+        "Moss Harbour (2005) - s01e03 - Low Water.en.srt"))
+    JELLYFIN = ("Moss Harbour (2005) [tmdbid-123]", (
+        "Moss Harbour (2005) S01E02 The Tide - Part One.mkv",
+        "Moss Harbour (2005) S01E02 The Tide - Part One - AV1.mkv",
+        "Moss Harbour (2005) S01E02 The Tide - Part One.en.srt"))
+
+    @pytest.mark.parametrize("server, named, folder", [
+        ("jellyfin", PLEX, None),
+        ("jellyfin", JELLYFIN, None),
+        ("plex", PLEX, None),
+        # Plex does not read the id of this folder.
+        ("plex", JELLYFIN, "Moss Harbour (2005) {tmdb-123}")])
+    def test_what_is_named_right_for_either_server_stays(
+            self, tmp_path, monkeypatch, server, named, folder):
+        monkeypatch.setenv("mediaServerNaming", server)
+        show = tmp_path / named[0]
+        _touch(show, *("Season 01/" + name for name in named[1]))
+        assert [os.path.basename(rename.target)
+                for rename in rules.plan_renames(str(show), SHOW)] \
+            == ([folder] if folder else [])
+
+    def test_copies_of_one_episode_are_named_alike(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("mediaServerNaming", "jellyfin")
+        show = tmp_path / "Moss Harbour (2005) {tmdb-123}"
+        _touch(show, "Season 01/Moss Harbour (2005) - s01e03 - Low Water.mkv",
+               "Season 01/Moss Harbour (2005) S01E03 Low Water - AV1.mkv")
+        (rename,) = rules.plan_renames(str(show), SHOW)
+        assert os.path.basename(rename.target) \
+            == "Moss Harbour (2005) S01E03 Low Water.mkv"
+
+    def test_a_converted_copy_is_renamed_with_its_episode(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("mediaServerNaming", "plex")
+        show = tmp_path / "Moss Harbour (2005) {tmdb-123}"
+        _touch(show, "Season 01/Moss Harbour - s01e03 - Low.mkv",
+               "Season 01/Moss Harbour - s01e03 - Low [AV1].mkv",
+               "Season 01/Moss Harbour - s01e03 - Low - old.mkv")
+        rules.carry_out(rules.plan_renames(str(show), SHOW), SkipLog(), lambda _: None)
+        assert _files(show) == ["Season 01/Moss Harbour (2005) - s01e03 - Low Water%s.mkv"
+                                % end for end in (" - old", " [AV1]", "")]
+
+    @pytest.mark.parametrize("server", ["plex", "jellyfin"])
+    def test_a_converted_copy_is_spelled_as_its_episode(self, tmp_path, monkeypatch,
+                                                        server):
+        monkeypatch.setenv("mediaServerNaming", server)
+        show = tmp_path / "Moss Harbour (2005) {tmdb-123}"
+        for stem, copy in (("Moss Harbour (2005) - s01e03 - Low Water", " [AV1]"),
+                           ("Moss Harbour (2005) S01E02 The Tide - Part One",
+                            " - AV1")):
+            assert run.converted_stem(stem) == stem + copy
+            _touch(show, "Season 01/%s.mkv" % stem, "Season 01/%s%s.mkv" % (stem, copy))
+        assert rules.plan_renames(str(show), SHOW) == []
+
     def test_a_tvdb_show_in_another_order_says_what_to_set(self):
         hint = rules.order_hint(SHOW._replace(source="tvdb", order="dvd"))
         assert "DVD order" in hint

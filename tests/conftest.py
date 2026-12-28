@@ -433,6 +433,8 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("zoteroDataDir", str(scratch / "no-zotero"))
     # Nor is a language model asked to settle an unmatched film folder.
     monkeypatch.setenv("filmIdentifyLlm", "off")
+    # Nor to read the episode names no rule can.
+    monkeypatch.setenv("episodeNamesLlm", "off")
     # Nor is a language model asked about ambiguous film folders or cuts.
     monkeypatch.setenv("ambiguousEditionsLlm", "off")
     # Nor for commentary naming or disc-page disambiguation.

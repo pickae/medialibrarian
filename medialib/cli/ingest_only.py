@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable, Iterable
 
 from medialib import commands
 from medialib.cli import convert_video_chapters as chapterwork
@@ -24,7 +25,12 @@ from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
+from medialib.cli import ingest_plan
 from medialib.lib import (
+    aichapterdb,
+    aicommentarynames,
+    aidiscextras,
+    aispeakernames,
     aisubtitleads,
     chapterdb,
     clioptions,
@@ -32,8 +38,10 @@ from medialib.lib import (
     donelog,
     ffmpegselect,
     filmrecord,
+    instructions,
     keepparts,
     languages,
+    llmroster,
     modelmeter,
     overwrite,
     phaselog,
@@ -41,6 +49,7 @@ from medialib.lib import (
     redo,
     runlog,
     safety,
+    settings,
     subtitlefiles,
     subtitleocr,
     tmdblookup,
@@ -67,24 +76,71 @@ _CHAPTER_VERDICTS = (("added", "given chapters"),
 
 
 def settle_redo(declaration, result, program: str, script_dir: str,
-                offered: tuple) -> bool:
+                offered: tuple, records_subtitles: bool = True) -> bool:
     """-R read off the command line, for the run that follows: its
-    :class:`redo.Redo` under the values' ``again``. False for one refused."""
+    :class:`redo.Redo` under the values' ``again``. False for one refused.
+    ``records_subtitles`` is whether a full ingest passes over the subtitles
+    recorded as done."""
     parts = redo.typed(declaration, result, offered)
     if parts is None:
         return False
-    if "O" not in result.given and redo.refuse(
-            declaration, parts, redo.CHAPTERS,
-            "A" in result.given or "chapters" not in (
-                result.values.get("omitPhases") or "chapters"
-                if "o" in result.given else "").split(","),
-            "has nothing to do: -o leaves the chapters out"):
+    if redo.refuse(declaration, parts, redo.NAMES, "A" in result.given,
+                   "needs -A: a model names the extras"):
         return False
+    if "O" not in result.given:
+        omitted = (result.values.get("omitPhases") or "chapters,subtitles"
+                   if "o" in result.given else "").split(",")
+        if redo.refuse(declaration, parts, redo.CHAPTERS,
+                       "A" in result.given or "chapters" not in omitted,
+                       "has nothing to do: -o leaves the chapters out") \
+                or redo.refuse(
+                    declaration, parts, redo.SUBTITLES, records_subtitles,
+                    "needs -O subtitles: a full ingest tests every\nsubtitle "
+                    "it finds") \
+                or redo.refuse(
+                    declaration, parts, redo.SUBTITLES,
+                    "subtitles" not in omitted,
+                    "has nothing to do: -o leaves the subtitles out"):
+            return False
     result.values["redoParts"] = parts
     result.values["again"] = redo.Redo(
         program, script_dir, parts,
-        (*result.positionals, result.values.get("onlyPhases") or ""))
+        (*result.positionals, result.values.get("onlyPhases") or "",
+         "w" if result.values.get("writeTags") else ""))
     return True
+
+
+def _speakers_named() -> bool:
+    return (aispeakernames.enabled()
+            and settings.switched_on(commentarytranscription.DIARIZE_VARIABLE)
+            and bool(whisper_lib.diarize_token()))
+
+
+# What the user's instructions (-P) steer in each phase, and whether its model
+# is asked at all. The extras' chapters are not here: the check of their model
+# says it for them.
+STEERED: dict[str, tuple[llmroster.Task, Callable[[], bool]]] = {
+    "layout": (llmroster.DISC_EXTRAS, aidiscextras.enabled),
+    "commentary": (llmroster.SPEAKER_NAMES, _speakers_named),
+    "names": (llmroster.COMMENTARY_NAMES, aicommentarynames.enabled),
+    "chapters": (llmroster.CHAPTERDB_CHOOSE, aichapterdb.enabled),
+}
+
+
+def announce_instructions(phases: Iterable[str]) -> None:
+    """Say, at the start of a run, what in ``phases`` its instructions are
+    used for."""
+    phases = set(phases)
+    instructions.announce(task for phase, (task, asked) in STEERED.items()
+                          if phase in phases and asked())
+
+
+def announce_full_ingest(omit: Iterable[str]) -> None:
+    """The same for a full ingest without the phases in ``omit``. What names
+    the commentaries goes with the phase that transcribes them."""
+    announce_instructions(
+        phase for phase in STEERED
+        if ("commentary" if phase == "names" else phase) not in omit)
 
 
 def only_phases(declaration, result, program: str, script_dir: str,
@@ -113,20 +169,32 @@ def only_phases(declaration, result, program: str, script_dir: str,
                 "only under -A." % phase)
             return 1
     if clioptions.refuse_instructions(
-            declaration, result, "extras-chapters" in phases,
-            "needs extras-chapters among the phases\nnamed in -O"):
+            declaration, result, "A" in result.given
+            and not {"extras-chapters", *STEERED}.isdisjoint(phases),
+            "needs -A, and layout, commentary, names,\nchapters or "
+            "extras-chapters among the phases named in -O"):
         return 1
     if redo.refuse(declaration, result.values.get("redoParts") or (),
                    redo.CHAPTERS,
                    "chapters" in phases or "extras-chapters" in phases,
                    "needs chapters or extras-chapters among the\nphases named "
-                   "in -O"):
+                   "in -O") \
+            or redo.refuse(declaration, result.values.get("redoParts") or (),
+                           redo.NAMES, "layout" in phases,
+                           "is about the extras' names, and needs layout\n"
+                           "among the phases named in -O") \
+            or redo.refuse(declaration, result.values.get("redoParts") or (),
+                           redo.SUBTITLES, "subtitles" in phases,
+                           "needs subtitles among the phases named in -O"):
         return 1
-    if result.values.get("idList") and "tagging" not in phases:
+    handed = result.values.get("idList")
+    reads = "layout" if handed and ingest_plan.is_plan(handed) else "tagging"
+    if handed and reads not in phases:
         clioptions.refuse_usage(
             declaration,
-            "-i is the id list the tagging phase reads back, and tagging is "
-            "not among the\nphases named in -O.")
+            "-i is a list a phase's dry run left, read back: the id list for "
+            "tagging or the\nplan for layout. This one is for %s, which is "
+            "not among the phases named in -O." % reads)
         return 1
     if result.values.get("writeTags") and not any(
             phase in phase_rules.ONLY_WRITES for phase in phases):
@@ -137,12 +205,15 @@ def only_phases(declaration, result, program: str, script_dir: str,
             "named in -O is one. Drop the -w."
             % (", ".join(writes[:-1]), writes[-1]))
         return 1
+    announce_instructions(phases)
     for number, phase in enumerate(phases, 1):
         if len(phases) > 1:
             log("-O phase %d/%d: %s" % (number, len(phases), phase))
         values = dict(result.values)
         if phase not in phase_rules.ONLY_WRITES:
             values["writeTags"] = False
+        if handed and phase != reads:
+            values["idList"] = ""
         status = main_one(declaration,
                           dataclasses.replace(result, values=values),
                           program, script_dir, phase)
@@ -252,7 +323,7 @@ def _in_apply_worker(target, item: tuple) -> None:
 def layout_only(program: str, script_dir: str, roots: list, run_root, *,
                 ram_prefix: str = "ingestMovies", fragments_file: str = "",
                 extra_state=None, extra_footer=None, log=runlog.log,
-                tools=()) -> int:
+                tools=(), again: redo.Redo = redo.NOTHING) -> int:
     """The layout phase on its own over each folder in ``roots``; ``tools``
     are what this run needs besides the ones every layout does."""
     if tooldeps.require_tools(program, ["ffprobe", "mkvmerge", "mediainfo",
@@ -269,7 +340,7 @@ def layout_only(program: str, script_dir: str, roots: list, run_root, *,
     from medialib.cli import ingest_movies_run as movierun
     state_kwargs = {"script_dir": script_dir, "ram_root": ram_root,
                     "skips": safety.RunSkipLog(),
-                    "fragments_file": fragments_file}
+                    "fragments_file": fragments_file, "again": again}
     if extra_state is not None:
         state_kwargs.update(extra_state(ram_root))
     state = movierun.Run(**state_kwargs)
@@ -289,6 +360,68 @@ def layout_only(program: str, script_dir: str, roots: list, run_root, *,
     finally:
         ramscratch.run_exit_cleanup()
     return 0
+
+
+def layout_phase(program: str, script_dir: str, roots: list, names: list, *,
+                 write: bool, plan: str, listing: str, lay, lay_names, finish,
+                 disc_tool, left=None, log=runlog.log, **settings) -> int:
+    """``-O layout``. Without ``-w`` a dry run: ``lay_names(state, root)`` on
+    a stand-in, and its plan written to ``listing``. With it ``lay(state,
+    root)``, the layout by the rules - or, where ``-i`` hands a ``plan`` back,
+    what it lists, and ``finish(root)`` for the work on the videos
+    themselves. ``settings`` are :func:`layout_only`'s."""
+    from medialib.cli import ingest_movies_discs as discphase
+    with_discs = discphase.has_discs(roots)
+    if plan:
+        read = ingest_plan.read(plan)
+        if read is None:
+            sys.stderr.write('"%s" is not a layout plan that can be read.\n'
+                             "Nothing was changed.\n" % plan)
+            return 1
+        roots = [root for root in roots
+                 if os.path.abspath(root) == os.path.abspath(read.root)]
+        if not roots:
+            sys.stderr.write('The plan in "%s" is of "%s", which is not among '
+                             "the folders given.\nNothing was changed.\n"
+                             % (plan, read.root))
+            return 1
+        for line in read.unread:
+            sys.stderr.write("ERROR: not an entry the plan can hold, passed "
+                             "over: %s\n" % line.strip())
+        if not write:
+            log("Dry run: the plan holds %d change(s) - pass -w to carry them "
+                "out" % len(read.changes))
+            return 0
+
+        def run_root(state, root: str) -> None:
+            with phaselog.Phase("carrying out the layout plan", log=log):
+                done = ingest_plan.carry_out(root, read, state.skips, log=log)
+            log("%d of %d change(s) made" % (done, len(read.changes)))
+            finish(root)
+            if with_discs:
+                log("Discs are not in a plan: -O layout -w without one rips "
+                    "them")
+    elif write:
+        run_root = lay
+    else:
+        if not may_overwrite(script_dir, names, (listing,)):
+            return 1
+        say = preview_log(False, log)
+        called = dict(zip(roots, names, strict=True))
+
+        def run_root(state, root: str) -> None:
+            ingest_plan.draw_up(
+                state, root, lay_names,
+                ingest_plan.list_for(script_dir, listing, called[root]),
+                program, left=left, say=say)
+            if with_discs:
+                say("Discs are not in the plan: -O layout -w without one rips "
+                    "them")
+
+    return layout_only(
+        program, script_dir, roots, run_root, log=log,
+        tools=[disc_tool] if with_discs and write and not plan else [],
+        **settings)
 
 
 def roles_only(program: str, roots: list, *, item_label: str = "films",
@@ -436,6 +569,9 @@ def drop_backups(program: str, script_dir: str, roots: list, names: list,
                 held.append((place, reason))
                 held_back += 1
             else:
+                for track in convertphase.replaced_soundtracks(movie, old, kept):
+                    say("  %s holds %s, which the improved copy has a better "
+                        "one in place of" % (place, track))
                 if write:
                     safety.remove_quietly(old)
                 say("  %s - %s" % (place, "dropped" if write
@@ -497,9 +633,10 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
                    write: bool, wanted: tuple | None, *, done_path: str,
                    list_pattern: str, done_key=None,
                    item_label: str = "films", item_singular: str = "film",
-                   log=runlog.log) -> int:
+                   log=runlog.log, again: redo.Redo = redo.NOTHING) -> int:
     """The subtitle phase on its own: test existing sidecars and, with ``-w``,
-    sync in-step ones, delete out-of-step ones and download missing ones."""
+    sync in-step ones, delete out-of-step ones and download missing ones.
+    ``again`` (-R) passes over none an earlier run did."""
     if wanted is None:
         wanted = languages.spoken_languages()
     say = preview_log(write, log)
@@ -523,8 +660,11 @@ def subtitles_only(program: str, script_dir: str, roots: list, names: list,
                "tested"))
     startup.warn_without_subcleaner()
     done_file = commands.logs_file(script_dir, done_path)
-    done = (donelog.DoneLog(done_file, key=done_key) if done_key is not None
-            else donelog.DoneLog(done_file))
+    done = donelog.RedoneLog(done_file, done_key, again=again,
+                             part=redo.SUBTITLES)
+    done.announce((movie for root in roots
+                   for movie in subtitlefiles.subtitle_movies(root)),
+                  tuple(row.code2 for row in wanted))
     totals = {"kept": 0, "discarded": 0, "untested": 0}
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as meter_dir:
         ads_meter = os.path.join(meter_dir, "subtitleAds.meter")

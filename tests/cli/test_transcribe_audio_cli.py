@@ -592,3 +592,26 @@ class TestSeveralFilesShareOneWhisper:
         for name in ("one.mp3", "two.mp3"):
             assert "failed: " + name in log, log
             assert ("ERROR: %s: whisper wrote no transcript" % name) in log, log
+
+
+def test_r_transcripts_writes_them_again(transcribe, tmp_path):
+    source, outputs = tmp_path / "in", tmp_path / "out"
+    for name in ("one.mp3", "two.mp3"):
+        (source / name).parent.mkdir(exist_ok=True)
+        (source / name).write_bytes(b"x")
+    transcribe.transcribe(source, outputs)
+    fresh = (outputs / "one.txt").read_text()
+    for name in ("one.txt", "two.txt"):
+        (outputs / name).write_text("corrected by hand")
+    transcribe.transcribe(source, outputs)
+    assert (outputs / "one.txt").read_text() == "corrected by hand"
+    log = transcribe.transcribe("-R", "transcripts", source, outputs)
+    assert (outputs / "one.txt").read_text() == fresh
+    assert "Transcripts made again (-R): 2." in log
+    # One whisper writes nothing for keeps the one it has.
+    (outputs / "one.txt").write_text("corrected by hand")
+    transcribe.with_tool("pipx", "exit 1")
+    transcribe.sandboxed = transcribe.run(
+        "transcribe-audio", "-R", "transcripts", source, outputs,
+        env=transcribe.environment)
+    assert (outputs / "one.txt").read_text() == "corrected by hand"

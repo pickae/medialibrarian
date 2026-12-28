@@ -74,3 +74,65 @@ class TestTheRun:
         run = self._run(tmp_path)
         (tmp_path / "logs/some-command/replaced").write_text("in the way")
         assert not run.keep("show.mp3", ["one"])
+
+    def test_what_was_done_is_counted_at_the_end(self, tmp_path, capsys):
+        run = self._run(tmp_path, ("chapters", "output"))
+        run.keep("a.mp3", ["one"])
+        run.done("output", "a", "out/a")
+        # A worker's own, of the same run.
+        self._run(tmp_path, ("chapters", "output")).done("output", "b", "out/b")
+        run.finish()
+        said = capsys.readouterr()
+        assert "Output made again (-R): 2." in said.out + said.err
+        assert "Chapters replaced (-R): 1 file(s)" in said.out + said.err
+
+
+@pytest.mark.fs
+class TestWhatIsThereAlready:
+    """An output of an earlier run is passed over, or replaced under -R; one
+    this run made, or the stopped one it goes on with, never is."""
+
+    @pytest.fixture
+    def out(self, tmp_path):
+        for name, at in (("old", 1), ("start", 2), ("new", 3)):
+            (tmp_path / name).touch()
+            os.utime(tmp_path / name, (at, at))
+        return tmp_path
+
+    def _run(self, out, *parts):
+        return redo.Redo("some-command", str(out / "home"), parts, ("in",))
+
+    def test_without_r(self, out):
+        run, start = self._run(out), str(out / "start")
+        assert run.keeps("output", "book", str(out / "old"), start)
+        assert not run.keeps("output", "book", str(out / "new"), start)
+        assert not run.keeps("output", "book", str(out / "none"), start)
+        assert not run.replaces("output", "book", str(out / "old"), start)
+
+    def test_under_r(self, out):
+        run, start = self._run(out, "output"), str(out / "start")
+        assert not run.keeps("output", "book", str(out / "old"), start)
+        assert run.replaces("output", "book", str(out / "old"), start)
+        assert not run.replaces("output", "book", str(out / "new"), start)
+
+    def test_what_the_stopped_run_made_is_kept(self, out):
+        self._run(out, "output").done("output", "book", str(out / "old"))
+        run = self._run(out, "output")
+        assert run.keeps("output", "book", str(out / "old"))
+        # Nor does another book of that name take its place.
+        assert not run.replaces("output", "sibling", str(out / "old"))
+
+    def test_two_workers_never_take_one_place(self, out):
+        run, claims = self._run(out, "output"), out / "claims"
+        claims.mkdir()
+        names = [str(out / "old"), str(out / "new")]
+        assert [run.place("output", "a%d" % number, names, "", str(claims))
+                for number in range(3)] == [*names, ""]
+
+
+@pytest.mark.pure
+def test_the_names_given_to_outputs_that_asked_for_one():
+    given = redo.names_given(["a/story.epub", "a/story.epub", "a/story (2).epub",
+                              "b/other.epub", "a/story.epub"])
+    assert given["a/story.epub"] == ["a/story.epub", "a/story (3).epub"]
+    assert given["b/other.epub"] == ["b/other.epub"]

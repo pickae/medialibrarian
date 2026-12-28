@@ -36,6 +36,7 @@ from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
     aipaper,
+    aiscansheets,
     clioptions,
     console,
     llmclient,
@@ -51,6 +52,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    scanprep,
     settings,
     statusline,
     tooldeps,
@@ -1066,7 +1068,8 @@ class Run:
 
     def ocr(self) -> int:
         """Add a searchable text layer to scanned PDFs in the library
-        (:mod:`medialib.lib.pdfocr`)."""
+        (:mod:`medialib.lib.pdfocr`), its crooked pages put straight
+        (:mod:`medialib.lib.scanprep`)."""
         candidates: list[tuple[Item, Attachment, str]] = []
         for item in self.library.items:
             if len(item.pdfs) != 1:
@@ -1097,12 +1100,20 @@ class Run:
                 continue
             with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
                 dest = os.path.join(folder, target)
-                engine = pdfocr.add_text_layer(path, dest, title=item.title)
+                scan, prepared = scanprep.prepare(
+                    path, folder,
+                    scanprep.steps_wanted(scanprep.PAPER_STEPS_VARIABLE),
+                    judge=aiscansheets.facing_pages)
+                engine = pdfocr.add_text_layer(scan, dest, title=item.title,
+                                               turned=prepared.turned,
+                                               slanted=prepared.straightened)
                 if not engine:
                     runlog.log('  "%s": no text could be read' % item.title)
                     continue
                 if self.change(
-                        '"%s": OCR %s, read by %s' % (item.title, target, engine),
+                        '"%s": OCR %s, read by %s%s' % (
+                            item.title, target, engine,
+                            ", %s" % prepared if str(prepared) else ""),
                         partial(self.store.attach, item, dest, target)):
                     count += 1
                     if attachment.annotated:

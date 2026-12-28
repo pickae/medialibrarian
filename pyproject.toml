@@ -54,9 +54,9 @@ ingest-music = "medialib.cli.ingest_music:cli"
 ingest-papers = "medialib.cli.ingest_papers:cli"
 ingest-series = "medialib.cli.ingest_series_run:cli"
 ocr-document = "medialib.cli.ocr_document:cli"
-plex-letterboxd-sync = "medialib.cli.plex_letterboxd_sync:cli"
 read-library = "medialib.cli.read_library:cli"
 transcribe-audio = "medialib.cli.transcribe_audio:cli"
+videoserver-sync = "medialib.cli.videoserver_sync:cli"
 ytdlp = "medialib.cli.ytdlp:cli"
 
 [build-system]

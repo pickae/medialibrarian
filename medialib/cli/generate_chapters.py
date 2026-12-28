@@ -27,15 +27,22 @@ read; convert-audio's -C writes the same chapters straight into what it encodes.
 import os
 import shutil
 import sys
+from collections.abc import Collection
 
 from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
     aichapters,
+    aicontents,
+    chapterimprove,
+    chapteropenings,
+    chapterphases,
     chapters,
     clioptions,
     enums,
+    instructions,
     llmclient,
+    llmroster,
     ramscratch,
     redo,
     runlog,
@@ -68,6 +75,12 @@ REDO_PARTS = (redo.CHAPTERS,)
 OPT_SPEC = """
 h |  | Print this help page.
 {redo}
+O | <phases> | With -A: only these, comma-separated. add-chapters gives
+                    chapters to the inputs that have none; improve-chapters
+                    takes the chapters of those that have some and makes their
+                    titles better: chapters that are only numbered get the
+                    names read out where they start. Without -O every
+                    input gets new chapters.
 m | <minutes> | The shortest chapter, in minutes; a fraction is allowed,
                     0.5 being thirty seconds. Without it the opening of one
                     of several episodes may be shorter.
@@ -92,9 +105,9 @@ m | posNum | shortest chapter
 l | posInt | chapter length
 """
 
-OPT_VARS = "R:redo m:minMinutes l:typicalMinutes w:embed P:instructions"
+OPT_VARS = "R:redo O:onlyPhases m:minMinutes l:typicalMinutes w:embed P:instructions"
 OPT_COLUMN = 20
-OPT_LONG = "h:help R:redo m:min-length l:length w:write-into P:prompt"
+OPT_LONG = "h:help R:redo O:only m:min-length l:length w:write-into P:prompt"
 
 # What a chapter file is called beside the transcript.
 CHAPTER_SUFFIX = chapters.SIDECAR_SUFFIX
@@ -146,6 +159,9 @@ def main(argv: list, program: str = "generate-chapters",
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None:
         return 1
+    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"])
+    if phases is None:
+        return 1
     given = result.values["minMinutes"]
     min_minutes = float(given) if given else None
     typical = int(result.values["typicalMinutes"] or aichapters.DEFAULT_TYPICAL_MINUTES)
@@ -153,14 +169,14 @@ def main(argv: list, program: str = "generate-chapters",
 
     try:
         return _run(program, script_dir or commands.script_dir(), input_dir,
-                    output_dir, parts, min_minutes, typical, embed)
+                    output_dir, parts, min_minutes, typical, embed, phases)
     finally:
         ramscratch.run_exit_cleanup()
 
 
 def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
          parts, min_minutes: float | None, typical: int,
-         embed: bool = False) -> int:
+         embed: bool = False, phases: Collection[str] = ()) -> int:
     inputs = _inputs(input_dir)
     if not inputs:
         return safety.fail_no_relevant_input(
@@ -176,6 +192,20 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
     if tooldeps.require_tools(program, ["ffprobe"]):
         return 1
 
+    better: list[str] = []
+    if phases:
+        having = {relative for relative in inputs if chapterphases.has_chapters(
+            os.path.join(input_dir, relative))}
+        for relative in inputs:
+            if (chapterphases.IMPROVE if relative in having
+                    else chapterphases.ADD) not in phases:
+                runlog.say("left alone, %s chapters: %s\n"
+                           % ("has" if relative in having else "has no", relative))
+        inputs = [relative for relative in inputs
+                  if (chapterphases.IMPROVE if relative in having
+                      else chapterphases.ADD) in phases]
+        better = [relative for relative in inputs if relative in having]
+
     def chapter_file(relative: str) -> str:
         return os.path.join(output_dir, os.path.splitext(relative)[0] + CHAPTER_SUFFIX)
 
@@ -188,11 +218,18 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
     todo = [relative for relative in inputs if relative not in there
             or again.again(redo.CHAPTERS, os.path.join(input_dir, relative))]
     # Only -w over chapter files already made needs no model at all.
-    llm = None
-    if todo:
+    llm = titler = None
+    better = [relative for relative in better if relative in todo]
+    missing = [relative for relative in todo if relative not in better]
+    if missing:
         llm = aichapters.model(program)
         if llm is None:
             return 1
+    if better:
+        titler = llmroster.require(program, llmroster.CHAPTER_TITLES)
+        if titler is None:
+            return 1
+        instructions.announce([llmroster.CHAPTER_TITLES])
     os.makedirs(output_dir, exist_ok=True)
     safety.init_abort_flag()
     safety.trap_run_abort()
@@ -202,13 +239,75 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
             runlog.say("already present: %s\n" % relative)
     again.announce(redo.CHAPTERS, [os.path.join(input_dir, relative)
                                    for relative in there])
-    failed = _chapter(program, script_dir, input_dir, output_dir, todo, llm,
-                      min_minutes, typical, chapter_file, again) if todo else 0
+    failed = _improve(script_dir, input_dir, output_dir, better, titler,
+                      chapter_file, again) \
+        if better else 0
+    if missing:
+        failed |= _chapter(program, script_dir, input_dir, output_dir, missing, llm,
+                           min_minutes, typical, chapter_file, again)
     again.finish()
     if embed:
         failed |= _write_into(input_dir, [relative for relative in inputs
                                           if has_chapter_file(relative)],
                               chapter_file)
+    return failed
+
+
+def _transcript(input_dir: str, output_dir: str, relative: str) -> str:
+    """The transcript an input has already, in the output or beside it, else ""."""
+    stem = os.path.splitext(relative)[0]
+    return (aichapters.find_transcript(os.path.join(output_dir, stem))
+            or aichapters.find_transcript(os.path.join(input_dir, stem)))
+
+
+def _improve(script_dir: str, input_dir: str, output_dir: str,
+             relatives: list[str], llm, chapter_file, again: redo.Redo) -> int:
+    """A chapter file for each of ``relatives`` with the chapters it holds,
+    their titles made better. 1 when any could not be written."""
+    failed = 0
+    changed = 0
+    audio = {e.lower() for e in (*enums.AUDIO_EXTENSIONS,
+                                 *enums.LOSSLESS_AUDIO_EXTENSIONS)}
+    openings: dict[str, dict[int, str]] = {}
+    for relative in relatives:
+        safety.exit_if_aborted()
+        if os.path.splitext(relative)[1].lstrip(".").lower() in audio:
+            source = os.path.join(input_dir, relative)
+            runlog.detail("%s\n" % relative)
+            openings[relative] = chapteropenings.listen(
+                chapters.rows_of(source), source,
+                _transcript(input_dir, output_dir, relative), script_dir)
+    with llm.serving(runlog.log) as served:
+        for number, relative in enumerate(relatives, 1):
+            safety.exit_if_aborted()
+            source = os.path.join(input_dir, relative)
+            runlog.say("[%d/%d] %s\n" % (number, len(relatives), relative))
+            stem, extension = os.path.splitext(relative)
+            name = os.path.basename(stem)
+            rows = chapters.rows_of(source)
+            made = rows
+            with llmclient.time_limit(llmroster.item_seconds()), \
+                    llmclient.guarded("the look over the chapter titles of %s"
+                                      % name, runlog.log):
+                if extension.lstrip(".").lower() in audio:
+                    made = chapteropenings.named_rows(
+                        made, openings.get(relative, {}), name, ask=served.ask)
+                    heard = [at for at, (old, new) in enumerate(zip(
+                        rows[1::2], made[1::2], strict=True)) if old != new]
+                    made = aicontents.book_titles(
+                        os.path.dirname(source), name, made, [source], source,
+                        heard=heard)
+                made = chapterimprove.improved_rows(made, name, models=[served])
+            target = chapter_file(relative)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if not again.keep(relative, _lines(target)):
+                failed = 1
+                continue
+            safety.write_text(target, "\n".join(made) + "\n")
+            again.done(redo.CHAPTERS, source)
+            changed += made != rows
+    runlog.say("Done: the chapter titles of %d of %d file(s) made better.\n"
+               % (changed, len(relatives)))
     return failed
 
 
@@ -312,9 +411,7 @@ def _chapter(program: str, script_dir: str, input_dir: str, output_dir: str,
     then a chapter file for each. 1 when any of them failed."""
 
     def transcript(relative: str) -> str:
-        stem = os.path.splitext(relative)[0]
-        return (aichapters.find_transcript(os.path.join(output_dir, stem))
-                or aichapters.find_transcript(os.path.join(input_dir, stem)))
+        return _transcript(input_dir, output_dir, relative)
 
     # Too short for two chapters of the shortest length: not transcribed only
     # to be turned down, and so not again on every rerun either.

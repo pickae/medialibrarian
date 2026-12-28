@@ -37,21 +37,27 @@ Usage:
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
     -R, --redo <parts>
-                  Do these again although they are there already: chapters.
+                  Do these again although they are there already: chapters, names, subtitles.
                   Everything else stays as it is.
     -P, --prompt <text>
-                  with -A: your own instructions for the extras' chapters:
-                  where they start and how they are titled, e.g. "a chapter
-                  per scene". The model then reasons at medium effort and may
-                  search the web where it can. Not used for any other step -A
-                  helps with. With -O, extras-chapters has to be among the
-                  phases.
-    -w, --write   with -O tagging, subtitles, names or backups: carry out what
-                  their dry run only prints. On its own it is refused.
+                  with -A: your own instructions for the chapters and for
+                  names. For the extras' chapters, where they start and how
+                  they are titled, e.g. "a chapter per scene"; the model then
+                  reasons at medium effort and may search the web where it
+                  can. For chapters from ChapterDB, which set an episode
+                  gets and how its titles are translated. For names, those
+                  of extras whose file names say nothing, of numbered
+                  commentaries, and of the speakers in their transcripts.
+                  They make no step ask a model that would not, and no other
+                  step is given them. With -O, one of layout, commentary,
+                  names, chapters and extras-chapters has to be named.
+    -w, --write   with -O layout, tagging, subtitles, names or backups: carry
+                  out what their dry run only lists. On its own it is refused.
     -i, --ids <file>
-                  with -O tagging: the unmatched list, filled in with ids, read
-                  back - a TMDb number, tvdb-<number> or an IMDb id. A dry
-                  run unless -w is given.
+                  a list a dry run left, read back: with -O tagging the
+                  unmatched list, filled in with ids - a TMDb number,
+                  tvdb-<number> or an IMDb id; with -O layout the layout
+                  plan, as you edited it. A dry run unless -w is given.
     -v, --verbose Also say why each item was handled the way it was, and on a
                   failure print the tool's whole output rather than its last
                   lines.
@@ -73,7 +79,8 @@ Usage:
                      folder) into its episodes and extras, keeping the disc;
                      remuxes into Matroska, sorts the episodes into Season
                      folders, the specials into Season 00 and the extras into
-                     the folders the servers read
+                     the folders the servers read; with -O a dry run that
+                     lists its moves, unless -w
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          names each show from TMDb, or TheTVDB (tmdbApiKey,

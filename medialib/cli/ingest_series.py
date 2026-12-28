@@ -15,9 +15,11 @@ it is renamed to; ``ingest_series_run`` carries them out.
 
 from __future__ import annotations
 
+import collections
 import os
 import re
 import sys
+from collections.abc import Mapping
 from typing import NamedTuple
 
 from medialib import commands
@@ -53,8 +55,10 @@ USAGE_HEAD = """Usage:
     Options
     -------"""
 
-# What -R does again: the chapters of the films or episodes and the extras.
-REDO_PARTS = (redo.CHAPTERS,)
+# What -R does again: the chapters of the films or episodes and the extras,
+# the names of the extras the model was asked about, and the subtitles recorded
+# as done.
+REDO_PARTS = (redo.CHAPTERS, redo.NAMES, redo.SUBTITLES)
 
 OPT_SPEC = """
 r |  | also convert the remuxes, last of all, with convert-video -k,
@@ -82,17 +86,23 @@ A |  | let language models help (docs/models.md): in a full ingest
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
 """ + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
-P | <text> | with -A: your own instructions for the extras' chapters:
-                  where they start and how they are titled, e.g. "a chapter
-                  per scene". The model then reasons at medium effort and may
-                  search the web where it can. Not used for any other step -A
-                  helps with. With -O, extras-chapters has to be among the
-                  phases.
-w |  | with -O tagging, subtitles, names or backups: carry out what
-                  their dry run only prints. On its own it is refused.
-i | <file> | with -O tagging: the unmatched list, filled in with ids, read
-                  back - a TMDb number, tvdb-<number> or an IMDb id. A dry
-                  run unless -w is given."""
+P | <text> | with -A: your own instructions for the chapters and for
+                  names. For the extras' chapters, where they start and how
+                  they are titled, e.g. "a chapter per scene"; the model then
+                  reasons at medium effort and may search the web where it
+                  can. For chapters from ChapterDB, which set an episode
+                  gets and how its titles are translated. For names, those
+                  of extras whose file names say nothing, of numbered
+                  commentaries, and of the speakers in their transcripts.
+                  They make no step ask a model that would not, and no other
+                  step is given them. With -O, one of layout, commentary,
+                  names, chapters and extras-chapters has to be named.
+w |  | with -O layout, tagging, subtitles, names or backups: carry
+                  out what their dry run only lists. On its own it is refused.
+i | <file> | a list a dry run left, read back: with -O tagging the
+                  unmatched list, filled in with ids - a TMDb number,
+                  tvdb-<number> or an IMDb id; with -O layout the layout
+                  plan, as you edited it. A dry run unless -w is given."""
 
 OPT_VARS = ("r:convertRemuxes P:instructions "
             "w:writeTags i:idList k:keepParts o:omitPhases "
@@ -107,7 +117,7 @@ ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
                "backups")
 
 # Of those, the ones whose dry run -w carries out.
-ONLY_WRITES = ("tagging", "subtitles", "names", "backups")
+ONLY_WRITES = ("layout", "tagging", "subtitles", "names", "backups")
 
 # Of those, the ones that ask a language model, and so need -A.
 ONLY_NEEDS_AI = ("extras-chapters", "split")
@@ -130,7 +140,8 @@ USAGE_TAIL = """
                      folder) into its episodes and extras, keeping the disc;
                      remuxes into Matroska, sorts the episodes into Season
                      folders, the specials into Season 00 and the extras into
-                     the folders the servers read
+                     the folders the servers read; with -O a dry run that
+                     lists its moves, unless -w
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          names each show from TMDb, or TheTVDB (tmdbApiKey,
@@ -196,7 +207,8 @@ def show_title_of(name: str) -> tuple[str, str]:
     stem = plexnames.ID_TAG_RE.sub(" ", stem)
     text = stem if " " in stem.strip() else stem.replace(".", " ")
     text = text.replace("_", " ")
-    cut = len(text)
+    span = episodes.episode_span(text)
+    cut = span[0] if span and span[0] else len(text)
     for pattern in (episodes.EPISODE, episodes.CROSS_EPISODE,
                     episodes.NAMES_SEASON, _RELEASE_WORDS):
         match = pattern.search(text)
@@ -250,8 +262,83 @@ def shows_in(root: str) -> list[str]:
     """The show folders a run works through under ``root``: ``root`` itself
     when it is one show, else every show directly under it."""
     if is_one_show(root):
-        return [root]
-    return seriesfolders.series_folders(root)
+        return [*nested_shows(root), root]
+    found = []
+    for name in sorted(movies._names_in(root)):
+        path = os.path.join(root, name)
+        if not name.startswith(".") and os.path.isdir(path) \
+                and not treewalk.is_held_out(path):
+            # Before the folder they are in, which a rename moves.
+            found += nested_shows(path)
+            if seriesfolders.looks_like_series(path):
+                found.append(path)
+    return found
+
+
+def nested_shows(folder: str) -> list[str]:
+    """The shows kept one level down: every show in a folder that is none
+    itself - a collection of a presenter's, a franchise's - and, in a show's
+    own folder, the ones its episodes are not of ("Show/Its Spin-off/1")."""
+    if plexnames.is_bonus_folder_name(os.path.basename(folder.rstrip("/\\"))):
+        return []
+    own = "" if not seriesfolders.looks_like_series(folder) \
+        else show_title_of(os.path.basename(folder.rstrip("/\\")))[0]
+    found = []
+    for name in sorted(movies._names_in(folder)):
+        path = os.path.join(folder, name)
+        if name.startswith(".") or not os.path.isdir(path) \
+                or plexnames.is_bonus_folder_name(name) \
+                or treewalk.is_held_out(path) \
+                or episodes.NAMES_SEASON.search(name) \
+                or seriesfolders.season_of(path) is not None \
+                or not seriesfolders.looks_like_series(path):
+            continue
+        title = title_its_files_give(path)[0]
+        if own and not seriesfolders.season_folders(path) \
+                and (not title or is_part_of(title, own, name)):
+            continue
+        found.append(path)
+    return found
+
+
+def is_part_of(title: str, show: str, folder: str) -> bool:
+    """Whether the episodes titled ``title`` in a sub-folder called
+    ``folder`` are the surrounding ``show``'s: under its title, or one that
+    only adds to it ("Show XL") where the folder does not name that show of
+    its own ("Show/Junior High" of "Show Junior High")."""
+    if titlematch.equivalent(title, show):
+        return True
+    theirs = titlematch.normalize_title(title).split()
+    ours = titlematch.normalize_title(show).split()
+    called = set(titlematch.normalize_title(folder).split())
+    return theirs[:len(ours)] == ours and not called & set(theirs[len(ours):])
+
+
+def title_its_files_give(show: str) -> tuple[str, str]:
+    """(title, year) of the show most of a folder's episodes are named for,
+    or ("", "") where no title is on most of them."""
+    named = [show_title_of(os.path.basename(path)) for path
+             in _episode_paths(show)
+             if episodes.has_episode_token(os.path.basename(path))
+             and not names_no_show(os.path.basename(path))]
+    if not named:
+        return "", ""
+    counted = collections.Counter(titlematch.normalize_title(title)
+                                  for title, _year in named)
+    spelled, times = counted.most_common(1)[0]
+    if not spelled or times * 2 <= len(named):
+        return "", ""
+    theirs = [one for one in named
+              if titlematch.normalize_title(one[0]) == spelled]
+    return collections.Counter(theirs).most_common(1)[0][0]
+
+
+def _episode_paths(show: str) -> list[str]:
+    """The episode videos in a show folder and its season folders."""
+    return [os.path.join(folder, name) for folder in
+            [show, *(path for _s, path in seriesfolders.season_folders(show))]
+            for name in seriesfolders.videos_in(folder)
+            if not seriesnames.is_inline_extra(name)]
 
 
 def not_shows_in(root: str) -> list[str]:
@@ -268,6 +355,7 @@ def not_shows_in(root: str) -> list[str]:
                 and not plexnames.is_bonus_folder_name(name) \
                 and not treewalk.is_held_out(path) \
                 and not seriesfolders.looks_like_series(path) \
+                and not nested_shows(path) \
                 and any(seriesfolders.is_video(file) for _parent, _dirs, files
                         in os.walk(path) for file in files):
             found.append(path)
@@ -450,22 +538,51 @@ def _rename_folder(source: str, target: str, skips) -> str:
     return target if _move(source, target, skips) else source
 
 
+def names_no_show(name: str) -> bool:
+    """Whether an episode's name starts at its episode token: "S01E02.mkv"."""
+    span = episodes.episode_span(name)
+    return span is not None \
+        and not any(letter.isalnum() for letter in name[:span[0]])
+
+
+def _same_show(named: tuple[str, str], shows: list) -> tuple[str, str] | None:
+    """The one of ``shows`` that ``named`` - (title, year) - is: the same
+    title however it is spelled, and the same year where both give one. None
+    where none is, or an undated name could be either of two."""
+    found = [show for show in shows if titlematch.equivalent(named[0], show[0])
+             and (named[1] == show[1] or not named[1] or not show[1])]
+    exact = [show for show in found if show[1] == named[1]]
+    if exact:
+        return exact[0]
+    return found[0] if len(found) == 1 else None
+
+
 def loose_episodes_into_shows(root: str, skips) -> int:
     """A loose episode file directly under a library folder - and its
     sidecars - put in a folder for its show, named for what its name says
-    the show is. Answers how many were moved."""
+    the show is. One whose name says no show ("S01E02.mkv") goes with the
+    others where they are all of one show, and stays where it is otherwise.
+    Answers how many were moved."""
     if is_one_show(root):
         return 0
+    loose = {name: ("", "") if names_no_show(name) else show_title_of(name)
+             for name in sorted(movies._names_in(root))
+             if os.path.isfile(os.path.join(root, name))
+             and seriesfolders.is_video(name)
+             and episodes.has_episode_token(name)}
+    shows: list[tuple[str, str]] = []
+    # The dated spellings first, for an undated one to be read as.
+    for named in sorted(loose.values(), key=lambda named: not named[1]):
+        if named[0] and _same_show(named, shows) is None:
+            shows.append(named)
     moved = 0
-    for name in sorted(movies._names_in(root)):
+    for name, named in loose.items():
         path = os.path.join(root, name)
-        if not os.path.isfile(path) or not seriesfolders.is_video(name) \
-                or not episodes.has_episode_token(name):
+        show = _same_show(named, shows) if named[0] \
+            else shows[0] if len(shows) == 1 else None
+        if show is None:
             continue
-        title, year = show_title_of(name)
-        if not title:
-            continue
-        folder = os.path.join(root, show_folder_name(title, year))
+        folder = os.path.join(root, show_folder_name(*show))
         if _move(path, os.path.join(folder, name), skips):
             moved += 1
             _move_sidecars(root, name, folder, skips)
@@ -744,56 +861,86 @@ def episode_numbers(path: str, show: seriesidentify.Show | None) \
     return None
 
 
+def keeps_its_name(name: str, show: seriesidentify.Show, season: int,
+                   numbers, beyond: Mapping) -> bool:
+    """Whether an episode is of a season holding more than the catalogue
+    lists, and its name does not bear the catalogue's title out: the two may
+    count the season differently, and the title written would be another
+    episode's."""
+    if not beyond.get(season):
+        return False
+    episode = show.episode(season, numbers[0])
+    title = titlematch.normalize_title(episode.title) if episode else ""
+    return not title or title not in titlematch.normalize_title(name)
+
+
 def plan_renames(show_path: str, show: seriesidentify.Show,
-                 naming=None, spelling: str = "") -> list[Rename]:
+                 spelling: str = "") -> list[Rename]:
     """Every rename that names a show folder for the catalogue's show: the
     episodes (with their sidecars) first, then the season folders, then the
     series folder itself - each episode named after the catalogue's title of
     its first episode. ``spelling`` is the title to write, where the
-    folder's own spelling of the show is one the catalogue knows."""
-    naming = naming or seriesnames.style()
+    folder's own spelling of the show is one the catalogue knows.
+
+    What is named right for the other server is left alone where this one reads
+    it: every episode, and a folder with its id in curly brackets."""
     provider, number = show.tag_provider()
     tag = plexnames.id_tag(provider, number)
     title = spelling or show.title
     base = seriesnames.safe_title(title) + (" (%s)" % show.year
                                             if show.year else "")
     renames: list[Rename] = []
+    beyond = seriesidentify.beyond(show.seasons, episodes_on_disk(show_path))
     for _season, folder in [(None, show_path)] \
             + seriesfolders.season_folders(show_path):
         names = sorted(movies._names_in(folder))
+        # The files of each episode, and what each is called in every style.
+        found: dict[tuple, dict[str, list[str]]] = {}
         for name in names:
             path = os.path.join(folder, name)
             # A converted copy is an episode of its own, a second version; a
             # kept original follows its episode as a sidecar.
-            old_copy = (plexnames.is_kept_copy(name)
-                        and not plexnames.is_converted_copy(name))
-            if not os.path.isfile(path) or not seriesfolders.is_video(name) \
-                    or old_copy or seriesnames.is_inline_extra(name):
+            if not os.path.isfile(path) or seriesnames.is_inline_extra(name) \
+                    or not (seriesfolders.is_video(name)
+                            or plexnames.is_converted_copy(name)):
                 continue
             numbers = episode_numbers(path, show)
             if numbers is None:
                 continue
             season, eps = numbers
+            if keeps_its_name(name, show, season, eps, beyond):
+                continue
             read = seriesnames.read_episode_name(name)
             version = read.version if read else ""
             part = read.part if read else ""
             episode = show.episode(season, eps[0])
             episode_title = episode.title if episode else ""
-            stem, extension = os.path.splitext(name)
-            wanted = seriesnames.episode_name(
-                base, season, eps, episode_title, extension.lower(), part,
-                version, naming)
-            wanted_stem = os.path.splitext(wanted)[0]
-            if wanted != name:
-                renames.append(Rename(path, os.path.join(folder, wanted)))
-                renames.extend(_sidecar_renames(folder, names, stem,
-                                                wanted_stem, name))
+            extension = os.path.splitext(name)[1].lower()
+            found.setdefault((season, tuple(eps)), {})[name] = [
+                seriesnames.episode_name(base, season, eps, episode_title,
+                                         extension, part, version, style)
+                for style in seriesnames.styles()]
+        for files in found.values():
+            # Copies of one episode are read as such where they are named alike.
+            if any(list(files) == list(alike)
+                   for alike in zip(*files.values(), strict=True)):
+                continue
+            for name, (wanted, *_others) in files.items():
+                if wanted == name:
+                    continue
+                renames.append(Rename(os.path.join(folder, name),
+                                      os.path.join(folder, wanted)))
+                renames.extend(_sidecar_renames(
+                    folder, names, os.path.splitext(name)[0],
+                    os.path.splitext(wanted)[0], name))
     for season, folder in seriesfolders.season_folders(show_path):
         wanted = seriesnames.season_folder_name(season)
         if os.path.basename(folder) != wanted:
             renames.append(Rename(folder, os.path.join(show_path, wanted)))
     folder_name = plexnames.folder_name(base, tag)
-    if os.path.basename(show_path.rstrip("/\\")) != folder_name:
+    # Both servers read an id in curly brackets.
+    if os.path.basename(show_path.rstrip("/\\")) not in (
+            folder_name, plexnames.folder_name(base, plexnames.canonical_id(tag))):
         renames.append(Rename(show_path, os.path.join(
             os.path.dirname(show_path.rstrip("/\\")), folder_name)))
     return renames
@@ -908,8 +1055,11 @@ def read_id_list(path: str, blank: list | None = None) -> dict | None:
 
 
 def write_id_list(path: str, names: list, ids: dict | None = None,
-                  program: str = "ingest-series") -> bool:
-    """The unmatched list: the ids filled in, then the shows still blank."""
+                  program: str = "ingest-series",
+                  modelled: dict | None = None) -> bool:
+    """The unmatched list: the ids filled in, then the shows still blank.
+    ``modelled`` are the shows a model named, {name: (id, what it read)},
+    each written with its id for the run that reads the list back."""
     lines = [
         "# Shows neither TMDb nor TheTVDB could identify on their own.",
         "# Put the id after the tab - a TMDb number, tvdb-<number> or an",
@@ -918,10 +1068,17 @@ def write_id_list(path: str, names: list, ids: dict | None = None,
         "# adding -w once the dry run reads right. Lines still blank are",
         "# simply the ones still to do.",
     ]
-    for name, (provider, number) in sorted((ids or {}).items()):
-        lines.append("%s\t%s" % (name, number if provider == "tmdb"
-                                 else "%s-%s" % (provider, number)
-                                 if provider == "tvdb" else number))
+    def written(provider: str, number: str) -> str:
+        return "%s-%s" % (provider, number) if provider == "tvdb" else number
+
+    if modelled:
+        lines.append("# Rows marked '# model' were named by one: keep the id "
+                     "to use it, or clear it.")
+    for name, (one, reason) in sorted((modelled or {}).items()):
+        lines.append("%s\t%s\t# model: %s" % (name, written(*one),
+                                              " ".join(reason.split())))
+    for name, one in sorted((ids or {}).items()):
+        lines.append("%s\t%s" % (name, written(*one)))
     for name in names:
         if name not in (ids or {}):
             lines.append(name + "\t")

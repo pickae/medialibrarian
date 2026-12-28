@@ -31,11 +31,14 @@ from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.cli import ingest_only
 from medialib.cli import ingest_series as rules
+from medialib.cli import ingest_series_counted as seriescounted
 from medialib.cli import ingest_series_discs as seriesdiscs
 from medialib.cli import ingest_series_extras as seriesextras
+from medialib.cli import ingest_series_names as seriesreading
 from medialib.launch import launch
 from medialib.lib import (
     aicommentarynames,
+    aiepisodes,
     aisubtitleads,
     chapterdb,
     clioptions,
@@ -64,7 +67,6 @@ from medialib.lib import (
     seriessplit,
     statusline,
     subtitlefiles,
-    titlematch,
     tmdbclient,
     tmdbidentify,
     tooldeps,
@@ -84,6 +86,7 @@ LOGS = "ingest-series"
 SPLIT_PHASE = "splitting the files holding several episodes"
 UNMATCHED_LIST = os.path.join(LOGS, "ingest-series-unmatched-%s.tsv")
 AMBIGUOUS_LIST = os.path.join(LOGS, "ingest-series-ambiguous-%s.txt")
+LAYOUT_LIST = os.path.join(LOGS, "ingest-series-layout-%s.txt")
 RENAMES_LIST = os.path.join(LOGS, "ingest-series-renames-%s.txt")
 NEAR_MISS_LIST = os.path.join(LOGS, "ingest-series-nearmisses-%s.txt")
 CONFLICTS_LIST = os.path.join(LOGS, "ingest-series-conflicts-%s.txt")
@@ -145,9 +148,11 @@ def _key(folder: str) -> str:
     return os.path.normcase(os.path.abspath(folder))
 
 
-def _show_for(folder: str, ids: dict | None = None, notes: list | None = None):
+def _show_for(folder: str, ids: dict | None = None, notes: list | None = None,
+              by_model: list | None = None):
     """The show a folder is: an id the list names, the tag it carries, or
-    the ladder - None where none settles it."""
+    the ladder - None where none settles it. What a model read it as, where
+    it took one, is added to ``by_model``."""
     name = os.path.basename(folder.rstrip("/\\"))
     on_disk = rules.episodes_on_disk(folder)
     if ids and name in ids:
@@ -165,11 +170,44 @@ def _show_for(folder: str, ids: dict | None = None, notes: list | None = None):
         # shows fit.
         measured = rules.episodes_on_disk(folder, movierules._running_time_of)
         result = seriesidentify.identify(read.title, read.year, measured)
+    if result.show is None:
+        # The folder is called what its owner calls the show; its files, what
+        # the release did.
+        theirs = rules.title_its_files_give(folder)
+        if theirs[0] and theirs != (read.title, read.year):
+            again = seriesidentify.identify(*theirs, on_disk)
+            result = again._replace(
+                notes=(*result.notes, *again.notes),
+                ambiguous=again.ambiguous or result.ambiguous)
     if notes is not None:
         notes.extend(result.notes)
         if result.ambiguous:
             notes.append("AMBIGUOUS")
+    if result.show is None and not result.ambiguous and on_disk.episodes:
+        return _show_a_model_names(name, folder, on_disk, notes, by_model)
     return result.show
+
+
+def _show_a_model_names(name: str, folder: str, on_disk, notes: list | None,
+                        by_model: list | None = None):
+    """Under -A, the show a model says a folder no catalogue knows by its
+    name is - where a catalogue has it, with the episodes on disk."""
+    named = aiepisodes.name_show(name, [
+        os.path.basename(path) for path in rules.all_episode_files(folder)])
+    if named is None:
+        return None
+    show = seriesreading.confirmed(named, on_disk)
+    line = '"%s": a model reads it as "%s"%s - %s' % (
+        name, named.titles[0], " (%s)" % named.year if named.year else "",
+        "confirmed by the catalogue" if show is not None
+        else "no catalogue confirms it")
+    log("  " + line)
+    if notes is not None:
+        notes.append("  " + line)
+    if show is not None and by_model is not None:
+        by_model.append('read as "%s"' % named.titles[0]
+                        + (": " + named.reason if named.reason else ""))
+    return show
 
 
 # --- the command ----------------------------------------------------------------
@@ -185,7 +223,7 @@ def main(argv: list, program: str = "ingest-series",
         return 1
     script_dir = script_dir or commands.script_dir()
     if not ingest_only.settle_redo(declaration, result, program, script_dir,
-                                   rules.REDO_PARTS):
+                                   rules.REDO_PARTS, records_subtitles=False):
         return 1
     if "O" in result.given:
         return ingest_only.only_phases(declaration, result, program,
@@ -208,6 +246,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
                        if "o" in result.given else frozenset())
         plexnames.naming_style()
         trackmodel.lossless_audio_target()
+        trackmodel.better_audio()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -216,7 +255,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(
             declaration,
             "-w on its own does nothing to carry out: it is what turns the dry "
-            "run of the\ntagging, subtitles, names and backups phases of -O "
+            "run of the\nlayout, tagging, subtitles, names and backups phases of -O "
             "into the real thing, and none was\ngiven. Without one this is a "
             "FULL INGEST.\n\nDid you mean -wO tagging?")
         return 1
@@ -280,7 +319,9 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                 phase: str) -> int:
     write = bool(result.values.get("writeTags"))
     if phase == "layout":
-        return _layout_only(program, script_dir, roots)
+        return _layout_only(program, script_dir, roots, names,
+                            result.values["again"], write,
+                            str(result.values.get("idList") or ""))
     if phase == "roles":
         return ingest_only.roles_only(program, roots, item_label="episodes",
                                       item_singular="episode", log=log)
@@ -306,7 +347,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         if not ingest_only.may_overwrite(script_dir, names, (SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names, write,
-                               wanted)
+                               wanted, result.values["again"])
     if phase == "names":
         if tooldeps.require_tools(program, ["mkvmerge", "mkvextract"]
                                   + (["mkvpropedit"] if write else [])):
@@ -347,7 +388,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 # --- the layout ------------------------------------------------------------------
 
 def _lay_out(state: movierun.Run, root: str, omit: frozenset = frozenset(),
-            remux_ahead: bool = False) -> set:
+             remux_ahead: bool = False, names_only: bool = False) -> set:
     """The layout phases: the junk gone, every video Matroska, each loose
     episode and season pack in its show's folder, every season in a
     ``Season NN``, the specials in ``Season 00``, the extras where the
@@ -356,14 +397,18 @@ def _lay_out(state: movierun.Run, root: str, omit: frozenset = frozenset(),
 
     ``remux_ahead`` is the full ingest, whose improve remux writes each
     episode into Matroska as part of the one copy it makes: the episodes are
-    left as they are, and only the rest is muxed, once the layout is done."""
+    left as they are, and only the rest is muxed, once the layout is done.
+
+    ``names_only`` is the dry run, on a stand-in with nothing in its files:
+    what reads or writes a video is left out."""
     if "junk" in omit:
         phaselog.omitted(startup.JUNK_PHASE, "-o junk", log)
     else:
         with phaselog.Phase(startup.JUNK_PHASE, log=log):
             layoutphase.cleanup(root)
-    seriesdiscs.rip_discs(state, root)
-    if not remux_ahead:
+    if not names_only:
+        seriesdiscs.rip_discs(state, root)
+    if not remux_ahead and not names_only:
         with phaselog.Phase("muxing non-Matroska videos into Matroska",
                             log=log):
             muxphase.mkv_mux(root)
@@ -375,11 +420,14 @@ def _lay_out(state: movierun.Run, root: str, omit: frozenset = frozenset(),
                         "shows", log=log):
         rules.loose_episodes_into_shows(root, state.skips)
         rules.season_packs_into_shows(root, state.skips)
+    with phaselog.Phase("reading episodes named by a bare number", log=log):
+        seriescounted.name_counted(root, state.skips)
+    seriesreading.read_names(root, state.skips)
+    with phaselog.Phase("sorting episodes into season folders", log=log):
         for path in rules.not_shows_in(root):
             log("WARNING: %s is not taken for a show - no season folder or "
                 "episode token it can read - and every show phase passes it "
                 "over" % os.path.basename(path))
-    with phaselog.Phase("sorting episodes into season folders", log=log):
         for show in rules.shows_in(root):
             rules.season_folders_named(show, state.skips)
             rules.episodes_into_seasons(show, state.skips)
@@ -397,14 +445,32 @@ def _lay_out(state: movierun.Run, root: str, omit: frozenset = frozenset(),
     return named
 
 
-def _layout_only(program: str, script_dir: str, roots: list) -> int:
-    def run_root(state: movierun.Run, root: str) -> None:
+def _layout_only(program: str, script_dir: str, roots: list, names: list,
+                 again: redo.Redo = redo.NOTHING, write: bool = False,
+                 plan: str = "") -> int:
+    """The layout on its own: a dry run that leaves its plan, or with
+    ``write`` the layout itself - by ``plan``, where one is handed back."""
+    def lay(state: movierun.Run, root: str) -> None:
         _lay_out(state, root)
         layoutphase.cleanup(root)
 
-    return ingest_only.layout_only(
-        program, script_dir, roots, run_root, ram_prefix="ingestSeries",
-        log=log, tools=[discs.TOOL] if discs.has_discs(roots) else [])
+    def lay_names(state: movierun.Run, root: str) -> None:
+        _lay_out(state, root, names_only=True)
+        layoutphase.cleanup(root)
+
+    def left(root: str) -> list[str]:
+        return ["%s - not taken for a show" % os.path.basename(path)
+                for path in rules.not_shows_in(root)] \
+            + ["%s - no season or episode read" % os.path.relpath(
+                os.path.join(group.folder, name), root)
+               for group in seriesreading.unread(root) if group.show
+               for name in group.names]
+
+    return ingest_only.layout_phase(
+        program, script_dir, roots, names, write=write, plan=plan,
+        listing=LAYOUT_LIST, lay=lay, lay_names=lay_names, left=left,
+        finish=muxphase.mkv_mux, ram_prefix="ingestSeries",
+        log=log, disc_tool=discs.TOOL, again=again)
 
 
 # --- the commentary ----------------------------------------------------------------
@@ -419,17 +485,6 @@ def _commentary_only(program: str, script_dir: str, roots: list) -> int:
 
 # --- the tagging -------------------------------------------------------------------
 
-def _spelling(show, folder_title: str) -> str:
-    """The catalogue title the show folder is named under: the first of the
-    show's own titles the folder's title meets - which keeps a show filed
-    under its own language's title - else the catalogue's main one."""
-    want = titlematch.title_keys(folder_title)
-    for title in show.titles:
-        if titlematch.title_keys(title) & want:
-            return title
-    return show.title
-
-
 def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
               shows: Shows | None = None, tagged: dict | None = None,
               seen: set | None = None) -> dict:
@@ -437,14 +492,15 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
     series folder, its seasons and every episode. Answers the run's lists:
     unmatched, ambiguous, near misses and the renames planned."""
     lists: dict = {"unmatched": [], "ambiguous": [], "near": [],
-                   "renames": [], "hints": []}
+                   "renames": [], "hints": [], "modelled": {}}
     for show_path in rules.shows_in(root):
         name = os.path.basename(show_path.rstrip("/\\"))
         if seen is not None:
             seen.add(name)
         notes: list = []
+        by_model: list = []
         try:
-            show = _show_for(show_path, ids, notes)
+            show = _show_for(show_path, ids, notes, by_model)
             if show is not None:
                 dated = any(episodes.date_of(os.path.basename(path))
                             and not episodes.has_episode_token(
@@ -470,11 +526,13 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
             shows.remember(show_path, show)
         read = seriesfolders.read_series_folder(name)
         provider, number = show.tag_provider()
+        if by_model:
+            lists["modelled"][name] = ((provider, number), by_model[0])
         if tagged is not None:
             tagged.setdefault("{%s-%s}" % (provider, number), []).append(
                 show_path)
         renames = rules.plan_renames(show_path, show,
-                                     spelling=_spelling(show, read.title))
+                                     spelling=seriesreading.spelling(show, read.title))
         for target, sources in rules.duplicate_targets(renames):
             say("  WARNING: %d files would all be named %s - left as they "
                 "are" % (len(sources), os.path.basename(target)))
@@ -482,6 +540,15 @@ def tag_shows(root: str, write: bool, say, skips, ids: dict | None = None,
                 skips.record(source, target)
             renames = [rename for rename in renames
                        if os.path.normcase(rename.target) != target]
+        unlisted = seriesidentify.beyond(
+            show.seasons, rules.episodes_on_disk(show_path))
+        if unlisted:
+            hint = "holds more than the catalogue lists in " + ", ".join(
+                "%s (%d more)" % (seriesnames.season_folder_name(season), more)
+                for season, more in sorted(unlisted.items())) \
+                + " - episodes there keep their names unless the titles agree"
+            lists["hints"].append("%s: %s" % (name, hint))
+            say("  NOTE: %s - %s" % (name, hint))
         hint = rules.order_hint(show)
         if hint:
             lists["hints"].append("%s: %s" % (name, hint))
@@ -582,8 +649,16 @@ def _write_tag_lists(script_dir: str, name: str, root: str, lists: dict,
             'listed in "%s"' % (len(held_back), root, path(CONFLICTS_LIST)))
     if id_list:
         return
+    # A run that named them has their ids on the folders.
+    modelled = {} if write else lists["modelled"]
+    if lists["unmatched"] or modelled:
+        rules.write_id_list(path(UNMATCHED_LIST), lists["unmatched"],
+                            modelled=modelled)
+    if modelled:
+        say('%d show(s) in "%s" a model named - kept in "%s", so -O tagging '
+            "-w -i with it asks no model again"
+            % (len(modelled), root, path(UNMATCHED_LIST)))
     if lists["unmatched"]:
-        rules.write_id_list(path(UNMATCHED_LIST), lists["unmatched"])
         say('%d show(s) in "%s" could not be identified - listed in "%s" to '
             "fill in by hand" % (len(lists["unmatched"]), root,
                                  path(UNMATCHED_LIST)))
@@ -606,7 +681,8 @@ def _write_tag_lists(script_dir: str, name: str, root: str, lists: dict,
 # --- the subtitles -----------------------------------------------------------------
 
 def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
-                    write: bool, wanted: tuple) -> int:
+                    write: bool, wanted: tuple,
+                    again: redo.Redo = redo.NOTHING) -> int:
     """The subtitles beside every episode tested, and with -w synced or
     thrown out and the missing ones downloaded - searched for by the show's
     IMDb id with the season and episode. A dry run unless -w."""
@@ -614,7 +690,7 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
         program, script_dir, roots, names, write, wanted,
         done_path=SUBTITLES_DONE, list_pattern=SUBTITLES_LIST,
         done_key=seriesnames.series_key, item_label="episodes",
-        item_singular="episode", log=log)
+        item_singular="episode", log=log, again=again)
 
 
 # --- the split -------------------------------------------------------------------
@@ -1363,8 +1439,8 @@ def _compare_episode(path: str, index: _EpisodeIndex, say,
 
 def converted_stem(stem: str) -> str:
     """The stem an episode's converted copy is written under: a second
-    version of the episode, named the way the server merges versions."""
-    naming = seriesnames.style()
+    version of the episode, named the way the episode is."""
+    naming = seriesnames.style_of(stem)
     if naming.version == "bracket":
         return "%s [%s]" % (stem, plexnames.CONVERTED_EDITION)
     return "%s - %s" % (stem, plexnames.CONVERTED_EDITION)
@@ -1390,6 +1466,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
+        ingest_only.announce_full_ingest(omit)
     subtitle_work = startup.settle_subtitle_work()
     quality = startup.settle_ffsubsync_quality() if subtitle_work else "no"
     if subtitle_work:

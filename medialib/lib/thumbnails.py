@@ -248,6 +248,8 @@ def extract_thumbnail(input_path: str, file_name: str, dpi: int,
     source_opus = _first_file(input_path, lambda b: _iname(b, "*.opus"))
     source_mp3 = _first_file(input_path, lambda b: _iname(b, "*.mp3"))
     source_flac = _first_file(input_path, lambda b: _iname(b, "*.flac"))
+    source_mp4 = _first_file(input_path, lambda b: b.lower().endswith(
+        mutagentags.MP4_SUFFIXES))
 
     if source_opus is not None:
         if have_mkvtoolnix:
@@ -268,19 +270,14 @@ def extract_thumbnail(input_path: str, file_name: str, dpi: int,
                  f"{file_name}.jpg"], may_fail=True)
         _say_embedded(source_opus, file_name, input_path)
         return 0
-    if source_mp3 is not None:
+    for source in (source_mp3, source_flac, source_mp4):
+        if source is None:
+            continue
         run(["ffmpeg", "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(),
-             "-i", source_mp3, "-an", "-vcodec", "copy",
+             "-i", source, "-an", "-vcodec", "copy",
              f"{file_name}.jpg"], may_fail=True)
-        _say_embedded(source_mp3, file_name, input_path)
-        return 0
-    if source_flac is not None:
-        run(["ffmpeg", "-nostdin", "-hide_banner",
-             *toolcapture.ffmpeg_loglevel(),
-             "-i", source_flac, "-an", "-vcodec", "copy",
-             f"{file_name}.jpg"], may_fail=True)
-        _say_embedded(source_flac, file_name, input_path)
+        _say_embedded(source, file_name, input_path)
         return 0
     return 0
 

@@ -58,7 +58,7 @@ While it runs:
 Options:"""
 
 # What -R does again: the chapters a video has.
-REDO_PARTS = (redo.CHAPTERS,)
+REDO_PARTS = (redo.CHAPTERS, redo.OUTPUT)
 
 OPT_SPEC = r"""
 h |  | Print this help page.
@@ -172,7 +172,8 @@ k |  | Keep every track but the video exactly as the source has it:
                   audio is re-encoded.
 A |  | Let language models help (docs/models.md): pick the profile
                   per file (-p auto) unless -p names one, and add chapters to
-                  every video that has none, worked out from what is said.
+                  every video that has none, worked out from what is said, or
+                  make the titles of those it has better.
                   The first text subtitle that is the film's dialogue - not a
                   commentary, SDH or forced one - is read for it; a video with
                   none is transcribed from its first soundtrack that is not a

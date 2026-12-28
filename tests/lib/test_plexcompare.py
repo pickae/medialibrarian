@@ -110,6 +110,13 @@ class TestVersions:
                            pc.Timing(0.0, 1.0))
         assert found.verdict == "different"
 
+    def test_a_scene_more_or_less_is_another_cut_whatever_the_lengths(self):
+        """A better picture does not make the shorter cut one that can go."""
+        found = pc.compare(_profile(seconds=6012, width=3840),
+                           _profile(seconds=6000), None, "cut differently")
+        assert found.verdict == "different"
+        assert found.versions == ["cut differently"]
+
     def test_a_pal_transfer_is_worth_measuring(self):
         assert pc.worth_measuring(_profile(seconds=6000 / pc.PAL_SPEEDUP),
                                   _profile(seconds=6000))
@@ -165,6 +172,35 @@ class TestTheOffset:
         assert pc.Offset((600.0, 1800.0, 3000.0, 4200.0, 5400.0),
                          (5000, 5000, 5000, 9000, 9000)).timing() is None
 
+    @pytest.mark.parametrize("ms, cut", [
+        ((5000, 5000, 5000, 9000, 9000), True),
+        ((5000, 5000, None, 9000, None), True),
+        ((5010, 5000, 5030, 5000, 5020), False),
+        ((0, None, None, None, 12000), True),
+        ((0, None, None, None, 30), False),
+        # 4800 seconds on, a film at 24 is 4.8 seconds from one at 23.976.
+        ((0, None, None, None, -4800), False),
+        ((None, None, 5000, None, None), False),
+        ((None,) * 5, False)])
+    def test_what_says_that_a_film_is_cut_inside(self, ms, cut):
+        offset = pc.Offset((600.0, 1800.0, 3000.0, 4200.0, 5400.0), ms)
+        assert offset.cut_inside is cut
+
+    @pytest.mark.parametrize("ms, waves, same", [
+        ((0, 1, 2, 3, 4), (True,) * 5, True),
+        ((0, 1, 2, None, 90), (True, True, True, False, False), True),
+        ((0, 1, 2000, 3, 4), (True,) * 5, None),
+        ((0, 1, 2, 3, 4), (True, True, False, False, False), None),
+        # As loud at the same moments: two mixes, or two dubs.
+        ((0, 10, 20, 0, 10), (False,) * 5, None),
+        ((None, None, None, 900, None), (False,) * 5, False),
+        ((None,) * 5, (False,) * 5, False),
+        # Not measured to that detail.
+        ((0, 1, 2, 3, 4), (), None)])
+    def test_what_says_that_two_tracks_are_one_recording(self, ms, waves, same):
+        offset = pc.Offset((600.0, 1800.0, 3000.0, 4200.0, 5400.0), ms, waves)
+        assert offset.same_recording is same
+
     def test_two_points_are_no_line(self):
         assert pc.Offset((1.0, 2.0, 3.0), (5000, 5000, None)).timing() is None
 
@@ -199,8 +235,25 @@ def test_a_logo_in_front_is_measured(tmp_path):
     offset = pc.measure_offset(_profile(seconds=153.5, path=str(new)),
                                _profile(seconds=150, path=str(old)),
                                (_audio(), _audio()))
-    assert offset.consistent
+    assert offset.consistent and offset.same_recording
     assert abs(offset.ms_median - 3500) <= 2
+
+
+@pytest.mark.media
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_another_recording_as_loud_at_the_same_moments(tmp_path):
+    pytest.importorskip("numpy")
+    for seed in (7, 8):
+        subprocess.run([
+            "ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+            "anoisesrc=d=150:c=pink:r=48000:seed=%d,volume="
+            "'0.2+0.8*abs(sin(t*1.3)*sin(t*t/90))':eval=frame" % seed,
+            "-c:a", "flac", str(tmp_path / ("%d.mka" % seed))],
+            check=True, stdin=subprocess.DEVNULL)
+    offset = pc.measure_offset(
+        _profile(seconds=150, path=str(tmp_path / "7.mka")),
+        _profile(seconds=150, path=str(tmp_path / "8.mka")), (_audio(), _audio()))
+    assert offset.consistent and offset.same_recording is None
 
 
 @pytest.mark.media

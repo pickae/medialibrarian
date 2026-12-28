@@ -1200,7 +1200,10 @@ class TestWritingForJellyfin:
             == "Film (2020) [imdbid-tt0120737] - Colorized"
         assert plexnames.plex_stem(
             "Film (2020)", "[imdbid-tt0120737]", "Colorized", "Part1") \
-            == "Film (2020) [imdbid-tt0120737] - Colorized Part1"
+            == "Film (2020) [imdbid-tt0120737] - Colorized - Part1"
+        assert plexnames.plex_stem(
+            "Film (2020)", "[imdbid-tt0120737]", "", "Part1") \
+            == "Film (2020) [imdbid-tt0120737] - Part1"
         assert plexnames.plex_stem("Film (2020)", "", "Colorized", "") \
             == "Film (2020) - Colorized"
 
@@ -1213,10 +1216,10 @@ class TestWritingForJellyfin:
             == "Film (2020) [imdbid-tt0120737] - Colorized AV1"
         assert plexnames.converted_stem(
             "Film (2020) [imdbid-tt0120737] - Colorized Part1") \
-            == "Film (2020) [imdbid-tt0120737] - Colorized AV1 Part1"
+            == "Film (2020) [imdbid-tt0120737] - Colorized AV1 - Part1"
         assert plexnames.converted_stem(
             "Film (2020) [imdbid-tt0120737] Part1") \
-            == "Film (2020) [imdbid-tt0120737] - AV1 Part1"
+            == "Film (2020) [imdbid-tt0120737] - AV1 - Part1"
 
     def test_the_mark_is_read_back_its_way(self, monkeypatch):
         monkeypatch.setenv("mediaServerNaming", "jellyfin")
@@ -1426,3 +1429,61 @@ class TestAFilmNotMatroskaYet:
             tag, ["The Movie (1999).webm", "The Movie (1999).en.srt"]) == [
             ("The Movie (1999).en.srt", "The Movie (1999) %s.en.srt" % tag),
             ("The Movie (1999).webm", "The Movie (1999) %s.webm" % tag)]
+
+
+class TestAPartHeldOffWithADash:
+    """" - Part1", as Jellyfin's versions need it, beside "Part1"."""
+
+    BASE = "Moss (1999)"
+    STEMS = [(edition, part) for edition in (
+        "", "Director's Cut", "AV1", "Director's Cut AV1")
+        for part in ("", "Part1", "cd2")]
+
+    @pytest.mark.parametrize("server,tag", [
+        ("plex", "{imdb-tt0000001}"), ("jellyfin", "[imdbid-tt0000001]")])
+    @pytest.mark.parametrize("edition,part", STEMS)
+    def test_what_is_written_is_read_back_and_written_the_same(
+            self, monkeypatch, server, tag, edition, part):
+        monkeypatch.setenv("mediaServerNaming", server)
+        stem = plexnames.plex_stem(self.BASE, tag, edition, part)
+        assert plexnames.read_stem(self.BASE, stem) == (edition, part)
+        assert plexnames.film_key(stem) == self.BASE
+        assert plexnames.folder_renames(self.BASE, tag, [stem + ".mkv"]) == []
+        bare = plexnames.plex_stem(self.BASE, "", edition, part)
+        assert plexnames.retag(bare, tag) == stem
+        assert plexnames.split_tags(stem) == (
+            self.BASE, stem[len(self.BASE) + 1:])
+        if "AV1" not in edition:
+            converted = plexnames.converted_stem(stem)
+            assert converted == plexnames.plex_stem(
+                self.BASE, tag, (edition + " AV1").strip(), part)
+            assert plexnames.is_converted_copy(converted + ".mkv")
+
+    @pytest.mark.parametrize("stem,key", [
+        ("Moss (1999) - Part1", "Moss (1999)"),
+        ("Moss (1999) - Part - 6", "Moss (1999)"),
+        ("Moss (1999) {imdb-tt0000001} - {edition-Director's Cut} - Part1",
+         "Moss (1999)"),
+        ("Moss (1999) - The Sequel - Part1", "Moss (1999) - The Sequel")])
+    def test_the_dash_is_no_part_of_the_film(self, stem, key):
+        assert plexnames.film_key(stem) == key
+
+    def test_a_folder_named_with_a_space_is_put_right(self, monkeypatch):
+        monkeypatch.setenv("mediaServerNaming", "jellyfin")
+        tag = "[imdbid-tt0000001]"
+        assert plexnames.folder_renames(self.BASE, tag, [
+            "Moss (1999) %s - Director's Cut Part1.mkv" % tag,
+            "Moss (1999) %s Part1.mkv" % tag,
+            "Moss (1999) %s Part1.en.srt" % tag]) == [
+            ("Moss (1999) %s - Director's Cut Part1.mkv" % tag,
+             "Moss (1999) %s - Director's Cut - Part1.mkv" % tag),
+            ("Moss (1999) %s Part1.en.srt" % tag,
+             "Moss (1999) %s - Part1.en.srt" % tag),
+            ("Moss (1999) %s Part1.mkv" % tag,
+             "Moss (1999) %s - Part1.mkv" % tag)]
+
+    def test_a_name_with_the_dash_is_the_folder_s_own(self, monkeypatch):
+        tag = "{imdb-tt0000001}"
+        assert plexnames.conform_to_folder(
+            self.BASE, tag, "Moss (1999) %s - Part1" % tag) \
+            == ("Moss (1999) %s Part1" % tag, False)

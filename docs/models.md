@@ -25,6 +25,8 @@ Several commands ask a language model for something:
     language;
   - a ChapterDB chapter set picked or translated for the library's language;
   - additions to hand-kept word and extension lists, from logged reasons.
+- **`ingest-series`**: which show, season and episode a video is, and which
+  show a folder is, where no rule can read the name.
 - **`ingest-movies`, `convert-video`**: a borderline subtitle or audio
   track's role, where the flags, title and measurements could not settle it.
 - **`transcribe-audio -d`, `ingest-movies`, `ingest-series`**: who the voices
@@ -33,13 +35,13 @@ Several commands ask a language model for something:
 - **`ingest-music`**: the MusicBrainz release of an album beets skipped.
 - **`find-fragment-candidates`**: recurring filename fragments, classified.
 - **`find-gaps`**: web-checked notes on numbered and dated runs.
-- **`plex-letterboxd-sync`**: match suggestions, report only, for unmatched
-  or ambiguous Letterboxd entries.
 - **`read-library`**:
   - an e-book's language where its metadata and text disagree, or neither
     is sure;
   - whether an audiobook's cover is fit to keep, and a cover where it has
     none or an unfit one.
+- **`videoserver-sync`**: match suggestions, report only, for unmatched
+  or ambiguous Letterboxd entries.
 - **`ingest-books -d`**: whether an e-book image is the book's or
   advertising.
 - **`ingest-papers`**:
@@ -276,32 +278,34 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | --- | --- | --- | --- | --- |
 | `chapters` | - | reasoning | balanced | the division of a recording into chapters, and their titles |
 | `chapters-instructed` (chapters with your `-P` instructions) | - | web, reasoning | precise | the division of a recording into chapters, and their titles |
-| `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced | - |
-| `cover-search` | web | reasoning | balanced | - |
-| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | - |
-| `contents-search` | web | reasoning | balanced | - |
+| `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced | which ChapterDB chapter set a film or episode gets, and how its titles are translated |
+| `cover-search` | web | reasoning | balanced | which edition or style of a recording's cover is preferred |
+| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | which edition or style of a recording's cover is preferred |
+| `contents-search` | web | reasoning | balanced | the titles of an audiobook's numbered chapters |
+| `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
 | `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | - |
 | `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
-| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | - |
+| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | which pages of a document are ads |
+| `scan-sheets` (whether a scanned sheet shows two pages, `ocr-document -A`) | vision | - | light | - |
 | `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light | - |
 | `music-search` | web | reasoning | balanced | - |
-| `podcast-ads` | - | reasoning | balanced | - |
+| `podcast-ads` | - | reasoning | balanced | which parts of a podcast episode are ads |
 | `fragment-classify` | - | reasoning, web | balanced | - |
 | `gaps-check` | web | reasoning | balanced | - |
 | `letterboxd-match` | - | reasoning, web | balanced | - |
 | `book-language` | - | - | light | - |
-| `book-image-check` | vision | - | light | - |
+| `book-image-check` | vision | - | light | which pictures in an e-book are ads |
 | `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced | - |
 | `comic-page-check` | vision | - | light | - |
-| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light | - |
+| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light | which pages of a comic are ads |
 | `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light | - |
 | `comic-pdf-judge` | vision | - | light | - |
-| `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | - |
-| `comic-contents` (what a long comic collects, researched to settle its chapters and titles) | web | reasoning | balanced | - |
-| `book-tags` | web | reasoning | balanced | - |
+| `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | which pages start a chapter of a comic, and the chapters' titles |
+| `comic-contents` (a long comic's chapters and titles settled as a whole, with what the web says it collects) | - | web, reasoning | balanced | which pages start a chapter of a comic, and the chapters' titles |
+| `book-tags` | web | reasoning | balanced | the tags of a joined audiobook or album |
 | `audio-content` | - | - | light | - |
 | `film-year` | web | reasoning | balanced | - |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light | - |
@@ -310,15 +314,16 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced | - |
 | `film-identify` | - | web, reasoning | precise | - |
 | `ambiguous-editions` | web | reasoning | balanced | - |
-| `commentary-names` | - | reasoning, web | balanced | - |
-| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | - |
-| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | - |
+| `commentary-names` | - | reasoning, web | balanced | what a numbered commentary track is called, from its speakers' introductions |
+| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | which people the voices of a transcript are, and how their names are written |
+| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | the names of extras whose file names say nothing |
 | `bonus-category` | - | - | light | - |
 | `track-role` | - | - | light | - |
 | `commentary-judge` | - | reasoning | balanced | - |
 | `subtitle-ads` | - | - | light | - |
 | `curated-lists` | - | reasoning, local | balanced | - |
 | `episode-seam` (`ingest-series -A`, splitting a multi-episode file) | - | reasoning | balanced | - |
+| `episode-names` (episodes and shows whose names no rule can read, `ingest-series -A`) | - | web, reasoning | balanced | - |
 
 `error-triage` prefers a local model because error logs carry library paths,
 and is strictly advisory: it never retries commands, deletes files or changes
@@ -342,9 +347,9 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
+| none - read or classify straight off | `chapters`, `chapter-titles`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
 | low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
-| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names` |
+| medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names`, `episode-names` |
 
 Chapters stay at none because thinking made them slower and their titles
 worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
@@ -394,6 +399,10 @@ whole run: "a chapter per speaker, titled with their name and topic".
   the rest. The run says at its start what the text is used for.
 - Where it differs from a task's built-in guidance, yours goes first. The form of
   the answer stays as it is.
+- On ads it counts for more in one direction, since what is called one is thrown
+  away: whatever it says to keep stays, and it loses only what it names as
+  unwanted itself, as in "the reading lists at the end can go". How sure the model
+  has to be stays the same, and a page named as the cover is kept.
 - The commands a run starts are handed it too. It switches nothing on: `-A` and
   each command's own options decide which models are asked, and `-P` without
   them is refused.
@@ -416,7 +425,7 @@ items share what the model has to work out first. Each has a
 | `pdf-ocr` | the printed lines of a scanned PDF's pages | `pdfOcrBatch` | 32 |
 | `pdf-structure` | the lines of a scanned PDF that could be headings | `pdfStructureBatch` | 60 |
 | `document-ads` | a document's pages, in reading order (`ocr-document -A`, any PDF with `-O ads`) | `documentAdsBatch` | 8 |
-| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`videoserver-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
 | `comic-ads` | a comic's pages, in reading order (`convert-comics -A`) | `comicAdsBatch` | 8 |
@@ -459,7 +468,7 @@ which run at once. It is told it may share a request's items out:
 | --- | --- | --- |
 | `cover-search` | the episodes of one series (`find-covers -A`) | 8 |
 | `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | 8 |
-| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | 8 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`videoserver-sync -A`) | 8 |
 | `fragment-classify` | recurring filename fragments (`find-fragment-candidates`) | 8 |
 | `commentary-names` | commentary tracks named from their opening introductions | 8 |
 
@@ -516,6 +525,7 @@ Every task:
 | `document-latex` | no: a page a request | yes | no | `ocr-document`, documents sharing the lanes |
 | `document-tikz` | no: a drawing a request | yes | no | `ocr-document`, documents sharing the lanes |
 | `document-ads` | yes | no: vision | no | `ocr-document` |
+| `scan-sheets` | no: a sheet a request, eight a document at most | yes | no | `ocr-document` |
 | `book-image-check` | yes | no: vision | no | `ingest-books` |
 | `comic-page-check` | yes | no: vision | no | `convert-comics` |
 | `comic-ads` | yes | no: vision | no | `convert-comics` |
@@ -527,7 +537,8 @@ Every task:
 | `ambiguous-editions` | one request per folder | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
-| `contents-search` | no | no | no | `concat-audio` |
+| `contents-search` | one request per work of a collection | no | no | `concat-audio`, `generate-chapters` |
+| `chapter-titles` | two requests per list, and one per 30 chapters that are only numbered in a recording | no | no | `concat-audio`, `convert-comics`, `generate-chapters` |
 | `book-tags` | no | no | no | `concat-audio` |
 | `music-search` | no | no | no | `concat-audio` |
 | `comic-pdf-judge` | no | no | no | `convert-comics`, `content-census` |
@@ -542,6 +553,7 @@ Every task:
 | `commentary-judge` | no | no | no | no |
 | `speaker-names` | no | no | no | `transcribe-audio`, `ingest-movies`, `ingest-series` |
 | `episode-seam` | no | no | no | no |
+| `episode-names` | no | no | no | no |
 
 Why some do not send parallel requests:
 

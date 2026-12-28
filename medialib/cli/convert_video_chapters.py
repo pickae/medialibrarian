@@ -1,5 +1,6 @@
 """convert-video's -A: chapters for a video that has none, worked out by a
-language model from what is said in it, and handed to the final mux.
+language model from what is said in it, or better titles for those it has, and
+handed to the final mux.
 
 What is said is read, where it can be, from a text subtitle that is the film's
 own dialogue - not a commentary's, not the one for the deaf and hard of hearing,
@@ -30,9 +31,12 @@ from typing import NamedTuple
 from medialib.lib import (
     aichapters,
     audiotracks,
+    chapterimprove,
     chapters,
     editionchapters,
     languages,
+    llmclient,
+    llmroster,
     mediaprobe,
     redo,
     runlog,
@@ -41,7 +45,8 @@ from medialib.lib import (
     toolcapture,
 )
 
-__all__ = ["Candidate", "Deferred", "LATER", "Outcome", "candidates", "chapter",
+__all__ = ["Candidate", "Deferred", "LATER", "Outcome", "better_titled", "candidates",
+           "chapter",
            "model", "rechapter", "TRANSCRIPT_TITLE"]
 
 # Where the work is done, under the file's own scratch folder, which the run
@@ -205,6 +210,38 @@ def _transcribe(source: str, candidate: Candidate, work: str, label: str,
     return aichapters.find_transcript(os.path.join(transcripts, stem))
 
 
+def _for_the_mux(work: str, rows: list[str], duration: int) -> tuple[str, str]:
+    """Chapter ``rows`` written into ``work`` as an ffmetadata file and as they
+    are, the two forms a mux takes."""
+    rows_file = os.path.join(work, "chapters.txt")
+    with open(rows_file, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(rows) + "\n")
+    ffmetadata = os.path.join(work, "chapters.ffmetadata")
+    with open(ffmetadata, "w", encoding="utf-8") as handle:
+        handle.write(chapters.ffmetadata_chapters(rows, "", duration))
+    return ffmetadata, rows_file
+
+
+def better_titled(source: str, directory: str, label: str,
+                  log: Callable[[str], None]) -> Outcome | None:
+    """The chapters ``source`` has with better titles
+    (:mod:`medialib.lib.chapterimprove`), for the mux; None when it has none,
+    holds several cuts, or its titles are good as they are."""
+    rows = [] if editionchapters.several(source) else chapters.rows_of(source)
+    if not rows:
+        return None
+    with llmclient.time_limit(llmroster.item_seconds()):
+        made = chapterimprove.improved_rows(
+            rows, os.path.splitext(os.path.basename(label))[0])
+    if made == rows:
+        return None
+    log("Chapter titles made better: " + label)
+    work = os.path.join(directory, SUBFOLDER)
+    os.makedirs(work, exist_ok=True)
+    return Outcome(*_for_the_mux(work, made, chapters.duration_ms(source)), "", "",
+                   0, tuple(chapters._row_chapters(made)))
+
+
 def rechapter(movie: str, name: str, directory: str, llm, script_dir: str,
               log: Callable[[str], None], again: redo.Redo) -> bool:
     """A finished video's chapters made again and written into it, the picture
@@ -310,13 +347,8 @@ def chapter(source: str, directory: str, llm, label: str, script_dir: str,
         "%s: %s" % (label, line.strip())))
     ffmetadata = rows_file = ""
     if marks:
-        rows = aichapters.chapter_rows(marks)
-        rows_file = os.path.join(work, "chapters.txt")
-        with open(rows_file, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(rows) + "\n")
-        ffmetadata = os.path.join(work, "chapters.ffmetadata")
-        with open(ffmetadata, "w", encoding="utf-8") as handle:
-            handle.write(chapters.ffmetadata_chapters(rows, "", duration))
+        ffmetadata, rows_file = _for_the_mux(
+            work, aichapters.chapter_rows(marks), duration)
         log("%d chapters: %s" % (len(marks), label))
     else:
         log("No chapters (the model gave no usable outline): " + label)

@@ -525,10 +525,11 @@ def mux_final(relative: str, directory: str, settings, output: str,
     several cuts, which ffmpeg would write as one mixed list of chapters.
 
     Input 0 is the encoded video, input 1 the original (for the parts only it
-    still has, and for passthrough audio), and any further inputs the encoded audio
-    in order. ``chaptered``, -A's :class:`convert_video_chapters.Outcome`, adds
-    the chapters worked out for a source that had none, and the transcript they
-    were worked out from as a subtitle after the source's own.
+    still has), and any further inputs the encoded audio in order, or the original
+    again for passthrough audio. ``chaptered``, -A's
+    :class:`convert_video_chapters.Outcome`, adds the chapters worked out for a
+    source that had none, and the transcript they were worked out from as a
+    subtitle after the source's own.
     """
     source = os.path.join(settings.input_dir, relative)
     if settings.keep_tracks:
@@ -550,7 +551,12 @@ def mux_final(relative: str, directory: str, settings, output: str,
     maps = ["-map", "0:v"]
     next_input = 2
     if "-c:a copy" in audio_args:
-        maps += ["-map", "1:a?"]
+        # The source once more, for its sound alone. Read beside a subtitle that
+        # stays quiet or an attachment, which ffmpeg reads ahead for, the sound
+        # is written long before its picture, and a player that seeks is silent.
+        argv += ["-i", source]
+        maps += ["-map", "%d:a?" % next_input]
+        next_input += 1
     else:
         for path in encoded_audio:
             argv += _placed_input(path)

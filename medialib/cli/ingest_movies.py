@@ -56,6 +56,7 @@ from medialib.lib import (
     runlog,
     safety,
     speakersubtitles,
+    standin,
     subtitleocr,
     subtitletracks,
     toolcapture,
@@ -74,8 +75,10 @@ USAGE_HEAD = """Usage:
     Options
     -------"""
 
-# What -R does again: the chapters of the films or episodes and the extras.
-REDO_PARTS = (redo.CHAPTERS,)
+# What -R does again: the chapters of the films or episodes and the extras,
+# the names of the extras the model was asked about, and the subtitles recorded
+# as done.
+REDO_PARTS = (redo.CHAPTERS, redo.NAMES, redo.SUBTITLES)
 
 OPT_SPEC = """
 f | <file> | read the name fragments to remove from <file> (one per line,
@@ -98,7 +101,7 @@ O | <phases> | do only these phases, each on its own, over the whole tree
                   below each folder given, in the order typed and stopping at
                   the first that fails: layout, roles, ocr, tagging,
                   subtitles, commentary, names, chapters, extras-chapters,
-                  plex and backups, comma-separated. Cannot be combined with
+                  plex, multicut and backups, comma-separated. Cannot be combined with
                   -r, -k or -o.
 A |  | let language models help (docs/models.md): in a full ingest
                   also chapter the extras that have no chapters, and in any
@@ -106,16 +109,23 @@ A |  | let language models help (docs/models.md): in a full ingest
                   and extras steps ask a model. Without -A none is asked,
                   and -O extras-chapters is refused.
 """ + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
-P | <text> | with -A: your own instructions for the extras' chapters:
-                  where they start and how they are titled, e.g. "a chapter
-                  per scene". The model then reasons at medium effort and may
-                  search the web where it can. Not used for any other step -A
-                  helps with. With -O, extras-chapters has to be among the
-                  phases.
-w |  | with -O tagging, subtitles, names or backups: carry out what
-                  their dry run only prints. On its own it is refused.
-i | <file> | with -O tagging: the unmatched list, filled in with ids, read
-                  back. A dry run unless -w is given."""
+P | <text> | with -A: your own instructions for the chapters and for
+                  names. For the extras' chapters, where they start and how
+                  they are titled, e.g. "a chapter per scene"; the model then
+                  reasons at medium effort and may search the web where it
+                  can. For chapters from ChapterDB, which set a film
+                  gets and how its titles are translated. For names, those
+                  of extras whose file names say nothing, of numbered
+                  commentaries, and of the speakers in their transcripts.
+                  They make no step ask a model that would not, and no other
+                  step is given them. With -O, one of layout, commentary,
+                  names, chapters and extras-chapters has to be named.
+w |  | with -O layout, tagging, subtitles, names or backups: carry
+                  out what their dry run only lists. On its own it is refused.
+i | <file> | a list a dry run left, read back: with -O tagging the
+                  unmatched list, filled in with ids; with -O layout the
+                  layout plan, as you edited it. A dry run unless -w is
+                  given."""
 
 OPT_VARS = ("f:fragmentsOverride "
             "r:convertRemuxes P:instructions "
@@ -129,10 +139,11 @@ OPT_LONG = ("f:fragments "
 # The single-phase sweeps -O names, in the order the page lists them. The
 # words are -o's where -o has the same phase.
 ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
-               "names", "chapters", "extras-chapters", "plex", "backups")
+               "names", "chapters", "extras-chapters", "plex", "multicut",
+               "backups")
 
 # Of those, the ones whose dry run -w carries out.
-ONLY_WRITES = ("tagging", "subtitles", "names", "backups")
+ONLY_WRITES = ("layout", "tagging", "subtitles", "names", "backups")
 
 # Of those, the ones that ask a language model, and so need -A.
 ONLY_NEEDS_AI = ("extras-chapters",)
@@ -146,17 +157,19 @@ USAGE_TAIL = """
 
     Phases
     ------
-    A full ingest runs all but backups (and extras-chapters without -A), one
-    level below each folder given, and remuxes each film once into an
-    improved copy, keeping the original as "<name> - old.mkv". A film that
-    is not Matroska is written into it by that same remux, and a DVD,
-    Blu-ray or 4K Blu-ray disc - an .iso, or a VIDEO_TS or BDMV folder - is
+    A full ingest runs all but backups (extras-chapters only with -A,
+    multicut only where the multiCut setting says so), one level below each
+    folder given, and remuxes each film once into an improved copy, keeping
+    the original as "<name> - old.mkv". A film that is not Matroska is
+    written into it by that same remux, and a DVD, Blu-ray or 4K Blu-ray
+    disc - an .iso, or a VIDEO_TS or BDMV folder - is
     first ripped into the film and its extras (makemkvcon), and kept. -O
     runs them one at a time over the whole tree.
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           rips discs, remuxes into Matroska, gives each film a
                      folder, sorts the extras, cleans the names and joins
-                     a split film's parts into one file (joinFilmParts)
+                     a split film's parts into one file (joinFilmParts);
+                     with -O a dry run that lists its moves, unless -w
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          writes the IMDb id and editions into the names (tmdbApiKey)
@@ -168,6 +181,8 @@ USAGE_TAIL = """
     extras-chapters  chapters the extras by the language model (-A)
     plex             compares each film with the Plex library's copy, and
                      carries over what it lacks
+    multicut         reports how the cuts of one film differ, and whether they
+                     could be one file
     backups          drops the (old) originals whose copies pass the checks
 
     Dependencies
@@ -466,6 +481,7 @@ def _identify(movie: str) -> list:
             dimensions=_as_text(properties.get("pixel_dimensions")),
             visual_impaired=_as_text(
                 properties.get("flag_visual_impaired")),
+            original=_as_text(properties.get("flag_original")),
             hearing_impaired=_as_text(
                 properties.get("flag_hearing_impaired")),
             frames=_as_text(properties.get("tag_number_of_frames") or "")))
@@ -576,6 +592,10 @@ def _is_matroska(path: str) -> bool | None:
         return None
 
 
+# What a converted or cut track in the RAM scratch is written as.
+CONVERTED = (".opus", ".flac", ".mka")
+
+
 def lossless_path(ram_root: str, movie: str, track_id) -> str:
     """Where a track's converted lossless audio waits for the improved copy:
     in the run's RAM scratch, under a mirror of the film's own path, so the
@@ -596,15 +616,17 @@ def forget_lossless(ram_root: str, movie: str) -> None:
     start = os.path.basename(first)[
         :-len("0." + trackmodel.lossless_audio_target())]
     for name in _names_in(directory):
-        if name.startswith(start) and name.endswith((".opus", ".flac")):
+        if name.startswith(start) and name.endswith(CONVERTED):
             safety.remove_quietly(os.path.join(directory, name))
 
 
 def opus_encoding(movie: str, index: int, channels: str,
-                  bitrate: str) -> tuple | str:
+                  bitrate: str, column: str = "normal") -> tuple | str:
     """How audio stream ``index`` of ``movie`` is encoded to opus: (the
     ffmpeg options that keep its layout, the channels and the bitrate it is
     encoded at) - or why it cannot be, "" where that is not worth a word.
+    ``column`` is the one of :mod:`medialib.lib.bitrates` that ``bitrate`` is
+    from.
 
     The layout is :func:`channellayout.opus`'s to settle; one it has no
     answer for is kept lossless."""
@@ -620,7 +642,7 @@ def opus_encoding(movie: str, index: int, channels: str,
                 % (channels, source_layout or "unknown"))
     if held.channels != int(channels):
         channels = str(held.channels)
-        padded = bitrates.audio_bitrate(channels, "normal")
+        padded = bitrates.audio_bitrate(channels, column)
         if not padded:
             return ""
         bitrate = padded
@@ -687,10 +709,11 @@ def check_audio_tracks(movie: str, root: str, ram_root: str) -> None:
                 # FLAC 1.0: barely worth it, and some TVs choke on opus mono, so
                 # the lossless stays.
                 continue
-            bitrate = bitrates.audio_bitrate(channels, "normal")
+            column = "comment" if track.is_commentary else "normal"
+            bitrate = bitrates.audio_bitrate(channels, column)
             if not bitrate:
                 continue
-            encoding = opus_encoding(movie, index, channels, bitrate)
+            encoding = opus_encoding(movie, index, channels, bitrate, column)
             if isinstance(encoding, str):
                 if encoding:
                     log("WARNING: audio track %d kept as it is, %s: %s"
@@ -1385,6 +1408,7 @@ def decide_actions(tracks: list, movie: str, ram_root: str,
 
 
 def _duration_of(path: str) -> int:
+    path = standin.source_of(path)
     text = _probe(["ffprobe", "-v", "quiet", "-show_entries",
                    "format=duration", "-of", "default=nk=1:nw=1", path])
     from medialib.lib import formatting
@@ -1394,6 +1418,7 @@ def _duration_of(path: str) -> int:
 def _running_time_of(path: str) -> int:
     """:func:`_duration_of` for a film held against a catalogue's runtime: the
     default cut's length, for a file that holds several."""
+    path = standin.source_of(path)
     return int(round(editionchapters.running_time(path, _duration_of(path))))
 
 

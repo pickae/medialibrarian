@@ -145,3 +145,44 @@ class TestWhatOpensAPart:
         found, _ = _look(starts, _kept((1, "A"), (3, "Other"), (4, "C")),
                          asked="Mine.")
         assert found == [(0, "A"), (400, "Other"), (430, "C")]
+
+
+@pytest.mark.parametrize("one,other,yes", [
+    ("1 | Salt", "SALT", True), ("Ro pe", "2. Rope", True),
+    ("Tide Tales 3: Salt", "Salt", True), ("", "Salt", True),
+    ("Salt", "Rope", False), ("Ash", "Splashes", False),
+    ("Chapter 1", "Chapter 2", False), ("1", "2", False)])
+def test_titles_that_can_name_the_same(one, other, yes):
+    assert chapterreview.alike(one, other) is yes
+
+
+def test_a_table_of_contents_and_the_titles_found():
+    assert chapterreview.matched(
+        ["Chapter 1 ... 9", "Chapter 10 ... 80", "Salt", "Rope"],
+        ["Chapter 1", "", "Chapter 10", "Rope, a tale", "Rope"]) == {
+            0: 0, 1: 2, 3: 4}
+
+
+def test_a_misread_title_is_found_between_its_neighbours():
+    assert chapterreview.matched(
+        ["Case 1: The salt road 9", "Case 2: Sand hunters 17", "Case 3: Low tide 33"],
+        ["Case 1: The salt road", "Case 2: Hand hunters", "Case 3: Low tide"]) == {
+            0: 0, 1: 1, 2: 2}
+    # Another number is another chapter, and so is a title out of order.
+    assert chapterreview.matched(
+        ["Case 1: The salt road", "Case 2: Sand hunters"],
+        ["Case 2: Hand hunters", "Case 1: The salt road", "Case 3: Hand hunters"]
+    ) == {0: 1}
+
+
+@pytest.mark.parametrize("lines,titles", [
+    (["1. Salt", "2. Rope", "A short one: Sand"],
+     ["Salt", "Rope", "A short one: Sand"]),
+    (["Salt ..... 9", "Rope 57"], ["Salt", "Rope"]),
+    (["1: Salt? 9", "2: Rope (part 10) 57", "3: Sand! ... 80"],
+     ["Salt?", "Rope (part 10)", "Sand!"]),
+    (["3 | Salt, 9", "4 | Rope, 57"], ["Salt", "Rope"]),
+    (["Chapter 1", "Chapter 2"], ["Chapter 1", "Chapter 2"]),
+    (["20 leagues", "Salt", "Rope"], ["20 leagues", "Salt", "Rope"])])
+def test_the_titles_in_a_table_of_contents(lines, titles):
+    assert chapterreview.unnumbered(lines) == titles

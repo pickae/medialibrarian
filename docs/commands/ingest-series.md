@@ -35,6 +35,11 @@ The names are written for the server the `mediaServerNaming` setting names
 | Two episodes in one file | `Show Title (2005) - s01e02-e03 - First Title.mkv` | `Show Title (2005) S01E02-E03 First Title.mkv` |
 | `-r` converted copy | `… - s01e02 - Episode Title [AV1].mkv` | `… S01E02 Episode Title - AV1.mkv` |
 
+- **A show already named for the other server is left as it is**, where this one
+  reads it: every episode, and a show folder with its id in curly brackets
+  (Jellyfin reads those from version 12 on). Plex does not read square brackets,
+  so a folder that has them is renamed for it. A converted copy follows the
+  spelling of its episode.
 - The id tag goes on the **show folder only**: both servers read it there.
 - The show's title stays in every episode name, so an episode copied out of
   its folder still says which show it is, and subtitle sites matching on the
@@ -57,7 +62,8 @@ With no options, a run goes through every phase over the folders given:
   ([below](#discs))
 - remuxes non-Matroska video into `.mkv`
 - **lays the shows out**: a loose episode goes into a folder for its show with
-  the subtitles and transcripts named after it, a
+  the subtitles and transcripts named after it
+  ([how names are read](#how-an-episodes-name-is-read)), a
   season pack (`Show.S02.1080p…`) becomes that show's `Season 02`; `S1`,
   `Staffel 1`, `Series 2` folders are renamed `Season 01`/`02` (merged where two
   name one season); loose episodes go into the season folder their token names
@@ -99,6 +105,47 @@ episode token - is left alone and listed in
 `logs/ingest-series/ingest-series-films-<folder>.txt`: it is
 `ingest-movies`' to ingest. The reverse holds too: `ingest-movies` passes over
 a folder that holds a show, says so, and lists it at the end of its run.
+
+## How an episode's name is read
+
+| Written | Read as |
+| --- | --- |
+| `S01E02`, `s1e2`, `S01E02-E03`, `1x02` | season 1, episode 2 (and 3) |
+| `Season 1 Episode 2`, `S1 Ep. 2`, `2nd Season Episode 3`, `Season Two Episode Five`, `Episode 6 of Season 24` | the season and episode it says |
+| `Staffel 2 Folge 3`, `Saison 2 Épisode 5`, `Temporada 3 Capítulo 4`, and the Dutch, Italian, Portuguese, Scandinavian, Finnish, Polish, Czech, Hungarian and Turkish words | the same |
+| `Episode 4`, `Folge 4` in a season folder | that season's episode 4 |
+| `01 - Title`, `Show - 01`, `EP-01` in a folder numbered so throughout | that episode of the folder's season, or of season 1 loose in the show's folder |
+| `301 Title` in season 3's folder | season 3, episode 1 |
+| `2011-11-15` | the episode that aired that day |
+
+**Counted episodes** are given their token by the layout (`01 - Title.mkv`
+becomes `s01e01 - Title.mkv`), where at least three files, and nearly all of a
+folder's, are numbered in the same place. Seasons counted straight through (1-13,
+then 14-26) start at 1 again. Left as they are: a count that begins later than
+its season, two files with one number, and specials.
+
+**Season folders** are also known by a bare number (`1`), a number and a name
+(`3 Winter`, holding 301, 302, …), a letter and a number (`R2`), or by all
+their episodes being of one season.
+
+**A show inside another folder** is a show of its own, and stays where it is: each
+one in a collection (`A Presenter/First Show`, `A Presenter/Second Show`), and a
+spin-off kept in its parent's folder.
+
+**Loose episodes** go into a folder for the show their names give, one folder
+however each spells it. A loose episode whose name gives no show
+(`S01E02.mkv`) goes with the others when they are all of one show, and stays
+where it is otherwise.
+
+**With `-A`, a language model reads the rest**: the `episode-names` task
+([models](../models.md)), turned off with `episodeNamesLlm=off`, is told the
+folder's name and the file names. It places episodes whose names no rule can
+read, loose ones whose show is unclear, and - in the tagging - a show folder no
+catalogue knows by its name, such as a translated or abbreviated title. Its
+answer counts only when it says it is sure and TMDb or TheTVDB has that show
+with that season and episode, and never against a season the name itself gives;
+everything else is left as it is, and said so.
+Without `tmdbApiKey` or `tvdbApiKey` no episode name is asked about.
 
 ## Discs
 
@@ -172,7 +219,7 @@ as `ingest-movies` does first: its listings are of a film's releases.
 
 The file is renamed in its folder with the sidecars that share its name, a
 name taken counted clear of it. One the model could not name keeps its name,
-and is not asked about again: what it was asked about is kept in
+and is not asked about again until `-P` says something else: what it was asked about is kept in
 `logs/ingest-series/ingest-series-extras-asked.txt`, by content. A run
 without `-A` asks nothing and records nothing.
 
@@ -183,13 +230,24 @@ without `-A` asks nothing and records nothing.
 2. A candidate needs a season for every season on disk, each with at least as
    many episodes as the highest episode number on disk.
 3. Where several still fit, the episodes' measured lengths are compared with
-   the catalogue's runtimes; a show is named only when exactly one fits.
+   the catalogue's runtimes, and then whether the disk holds all of just one of
+   them; a show is named only when exactly one is left.
 4. When TMDb names none that fits, **TheTVDB** is asked the same way
    (`tvdbApiKey`, and `tvdbPin` for a subscriber-supported key), its show tried
    in its aired, DVD and absolute orders. A show only TheTVDB names is tagged
    `{tvdb-…}`, and the run says which order the server must be set to read it
    in (Plex: the show's *Episode ordering*; Jellyfin: the TheTVDB plugin).
    Without `tvdbApiKey` this step is skipped, and said so.
+5. A folder whose own name finds nothing is looked up by the title most of its
+   files carry.
+6. Where no show holds every episode on disk, the only one of that title that
+   lists nearly all of them is taken (at most one in ten missing from it), or
+   the only one that holds them counted straight through its seasons. In a
+   season with more episodes than the catalogue lists, an episode keeps its own
+   name unless the catalogue's title is in it.
+7. With `-A`, a show still unnamed is
+   [put to a language model](#how-an-episodes-name-is-read), and the title it
+   gives is looked up the same way.
 
 **Episode numbers are never changed to fit a catalogue.** A show already
 tagged is looked up by its tag. An episode named by its air date
@@ -209,6 +267,17 @@ All under `logs/ingest-series/`, one set per folder given:
 | `ingest-series-conflicts-<folder>.txt` | renames held back, the name being taken |
 | `ingest-series-duplicates.txt` | shows kept in more than one folder |
 
+## Planning the layout (`-O layout`)
+
+    ingest-series -O layout Shows
+    ingest-series -wO layout -i logs/ingest-series/ingest-series-layout-Shows.txt Shows
+
+`-O layout` alone moves nothing. It lists every move and deletion the layout
+would make, for you to edit and hand back, exactly as
+[ingest-movies](ingest-movies.md#planning-the-layout--o-layout) does. A library
+kept by hand is best brought in this way: lay it out by the plan, then
+`-O tagging`.
+
 ## Feeding ids back (`-i`)
 
     ingest-series -O tagging -i logs/ingest-series/ingest-series-unmatched-Shows.tsv Shows
@@ -217,18 +286,22 @@ All under `logs/ingest-series/`, one set per folder given:
 The id after the tab is a TMDb number (`1234`), a TheTVDB one
 (`tvdb-81189`), or an IMDb id (`tt0000001`). A dry run unless `-w` is given.
 
+A show a model named in a dry run under `-A` is in the list with its id and a
+`# model` note, so the run that carries it out needs no `-A`.
+
 ## Single-task sweeps (`-O`)
 
 `-O` runs the named phases on their own, in the order typed: `layout`,
 `roles`, `ocr`, `tagging`, `subtitles`, `commentary`, `names`, `chapters`,
-`extras-chapters`, `split`, `plex` and `backups`. `tagging`, `subtitles`,
-`names` and `backups` are dry runs unless `-w` is given. `extras-chapters` and
+`extras-chapters`, `split`, `plex` and `backups`. `layout`, `tagging`,
+`subtitles`, `names` and `backups` are dry runs unless `-w` is given. `extras-chapters` and
 `split` need `-A`.
 
-`-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
-`-A` helps with is given them
+`-P "<text>"`, with `-A`, gives your own instructions for the extras' chapters,
+the choice among ChapterDB's chapter sets, and the names of extras, numbered
+commentaries and the speakers in their transcripts, each in the phase
+[`ingest-movies -P`](ingest-movies.md#your-own-instructions--p) lists. With `-O`,
+at least one of those phases has to be named
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Subtitles a `-wO subtitles` run has finished are recorded in
@@ -264,7 +337,7 @@ its season and episode, and compared with the copy there the way
 In a full ingest the same look-up starts as soon as the layout is done, and
 what the server's copy has that the new one lacks is carried into the improved
 copy, exactly as `ingest-movies` carries a film's: a soundtrack in a language
-the remux keeps, a commentary (with its transcript, or transcribed), the
+the remux keeps, a better one in a language the episode has, a commentary (with its transcript, or transcribed), the
 commentary names and the chapters (named over numbered over none, timed by
 the subtitles where the soundtracks cannot be). `-o plex` leaves both out.
 
@@ -289,17 +362,19 @@ about which episode a set is of.
 
 `-R chapters` looks up the episodes that have named chapters too, and under `-A`
 gives the extras that have chapters new ones, as
-[`ingest-movies`](ingest-movies.md#chapters) does.
+[`ingest-movies`](ingest-movies.md#chapters) does. `-R names` and, under
+`-O subtitles`, `-R subtitles` ask again about the extras a model could not name
+and go through the subtitles recorded as done.
 
 ## Not done for shows (yet)
 
 - commentary names from the disc database (see above);
-- a language model's help identifying a show or dating an undated folder.
+- a language model's help choosing between shows that fit equally well.
 
 ## Settings
 
 `ingest-series` reads `ingest-movies`' settings - the logins, `spokenLanguages`,
-`keepLanguages`, `losslessAudioTarget`, `mediaServer`, `mediaServerNaming`,
+`keepLanguages`, `losslessAudioTarget`, `carryBetterAudio`, `mediaServer`, `mediaServerNaming`,
 `movieJunkExtensions` and the model switches it shares - plus its own:
 
 | Setting | What it is for |

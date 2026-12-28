@@ -49,6 +49,7 @@ from medialib.lib import (
     imagemagick,
     pageink,
     ramscratch,
+    redo,
     resolutionlimit,
     runcontext,
     runlog,
@@ -114,6 +115,8 @@ def _spoken_list(words) -> str:
     return "%s or %s" % (", ".join(words[:-1]), words[-1])
 
 
+REDO_PARTS = (redo.OUTPUT,)
+
 OPT_SPEC = """
 h |  | Print this help page.
 c |  | Trim the plain margins off each image.
@@ -144,7 +147,9 @@ f | <fuzz> | With -c: how many percent a colour may differ from the margin
 k |  | Measure what the GPU encoder has to be asked for to
                     match the CPU, on crops of the images in <inputDir>, and
                     save it. Works in <outputDir>; converts nothing.
-""".format(formats=_spoken_list(enums.IMAGE_CODECS), default=DEFAULT_FORMAT,
+{redo}
+""".format(redo=redo.option(REDO_PARTS),
+           formats=_spoken_list(enums.IMAGE_CODECS), default=DEFAULT_FORMAT,
            speeds="0-%d" % MAX_SPEED, speed=DEFAULT_SPEED,
            chromas=" or ".join(CHROMAS), chroma=DEFAULT_CHROMA,
            grayscales=_spoken_list(GRAYSCALE_MODES),
@@ -172,10 +177,11 @@ MAX_RESOLUTION_VARIABLE = "imageMaxResolution"
 
 OPT_VARS = ("c:crop a:alwaysConvert r:reverse e:outputFormat u:chroma "
             "g:grayscale j:jobs Q:quality s:speedPreset m:maxRes f:fuzz "
-            "k:calibrate")
+            "k:calibrate R:redo")
 OPT_COLUMN = 20
 OPT_LONG = ("h:help c:crop a:always r:reverse e:encoding u:chroma g:grayscale "
-            "j:jobs Q:quality s:speed m:max-resolution f:fuzz k:calibrate")
+            "j:jobs Q:quality s:speed m:max-resolution f:fuzz k:calibrate "
+            "R:redo")
 
 # One conversion spans about this many threads, so the pool is the cores divided
 # by it.
@@ -694,6 +700,7 @@ class Run:
         self._grayscale_by_name: dict[str, bool] = {}
         self._identified: dict[str, dict] = {}
         self._shares: dict[str, float] = {}
+        self.again = redo.NOTHING
         # When the CPU's pool began, which is when the GPU's chunks ended.
         self.cpu_started = 0.0
 
@@ -741,6 +748,11 @@ class Run:
         except (OSError, ValueError):
             return 0
 
+    def is_done(self, out: str) -> bool:
+        """Whether the image <out> is made of stays as it is: its output is
+        there, and -R does not ask for it again."""
+        return os.path.isfile(out) and self.again.keeps(redo.OUTPUT, out, out)
+
     # --- the conversions --------------------------------------------------
     def _convert(self, arguments) -> int:
         # Replayed and kept when it fails: the image it was making is missing.
@@ -771,6 +783,7 @@ class Run:
             # output may carry.
             try:
                 os.replace(staged, out)
+                self.again.done(redo.OUTPUT, out)
                 self.record(category, label, relative, pixels=pixels)
                 return
             except OSError as error:
@@ -1095,7 +1108,7 @@ class Run:
                             files=[os.path.join(self.input_dir, relative)],
                             stack=False)
             return
-        if os.path.isfile(out):
+        if self.is_done(out):
             self.record("alreadyDone", "SKIP (already done)", relative,
                         stream=sys.stderr)
             return
@@ -1255,8 +1268,8 @@ class Run:
             return None
         if not os.path.isfile(relative):
             return None
-        if os.path.isfile(disambiguated_output(relative, self.options["format"],
-                                               self.input_dir, self.output_dir)):
+        if self.is_done(disambiguated_output(relative, self.options["format"],
+                                             self.input_dir, self.output_dir)):
             return None
         note = ""
         if self.options["skipStarved"]:
@@ -1279,7 +1292,7 @@ class Run:
         source too small to improve is exactly as unopenable as a large one."""
         out = disambiguated_output(relative, "jpg", self.input_dir,
                                    self.output_dir)
-        if os.path.isfile(out):
+        if self.is_done(out):
             self.record("alreadyDone", "SKIP (already done)", relative,
                         stream=sys.stderr)
             return
@@ -1445,6 +1458,7 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
             shutil.rmtree(workdir, ignore_errors=True)
         for index in written:
             relative = chunk[index]
+            state.again.done(redo.OUTPUT, items[index][1])
             state.record("converted", "CONV (GPU)", relative,
                          pixels=jobs_of[relative][0], road="gpu")
             done.add(relative)
@@ -1455,7 +1469,8 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
     return [relative for relative in work if relative not in done]
 
 
-def main(argv: list, program: str = "convert-images") -> int:
+def main(argv: list, program: str = "convert-images",
+         script_dir: str = "") -> int:
     declaration = spec(program)
     result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
@@ -1465,6 +1480,11 @@ def main(argv: list, program: str = "convert-images") -> int:
     if paths is None:
         return 1
 
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None or redo.refuse(declaration, parts, redo.OUTPUT,
+                                    "k" not in result.given,
+                                    "has nothing to do under -k"):
+        return 1
     input_dir, output_dir = paths
     if safety.require_separate_output(input_dir, output_dir):
         return 1
@@ -1582,6 +1602,13 @@ def main(argv: list, program: str = "convert-images") -> int:
                 handle.write("0")
 
         state = Run(input_dir, output_dir, counter_dir, options, total)
+        state.again = redo.Redo(program, script_dir, parts,
+                                (input_dir, output_dir, image_format))
+        state.again.announce(redo.OUTPUT, [
+            out for out in (disambiguated_output(
+                relative, "jpg" if reverse else image_format, input_dir,
+                output_dir) for relative in (work if parts else ()))
+            if os.path.isfile(out)])
         # The pool's RAM bound needs the input's largest image, known only now.
         if not result.values["jobs"]:
             jobs = _default_jobs(state, work, jobs,
@@ -1595,6 +1622,7 @@ def main(argv: list, program: str = "convert-images") -> int:
         workerpool.map(work, jobs, state.reverse_to_jpeg if reverse
                        else state.transcode)
         safety.exit_if_aborted()
+        state.again.finish()
         safety.print_run_footer()
         # An image that could not be converted is a run that did not do what
         # it was asked, and its caller has to know.
@@ -1817,7 +1845,7 @@ def _road_line(label: str, images: int, pixels: int, seconds: float) -> str:
 
 
 def cli(argv: list | None = None) -> int:
-    return launch(main, __spec__.name, argv, script_dir=False)
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":
