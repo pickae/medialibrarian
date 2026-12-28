@@ -822,6 +822,9 @@ def card_turn(job: str, need_mib: int | None,
                 # now.
                 if _both_fit(need_mib) or not _used_by_others():
                     clear_card(log, need_mib)
+                    if said and not _both_fit(need_mib):
+                        # What the others let go of shows a moment later.
+                        _await_memory()
                     yield
                     return
     finally:
