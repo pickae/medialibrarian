@@ -393,7 +393,7 @@ class TestWithTheRealTools:
             return [True]
         made = scanprep.prepare(self._sheet(tmp_path, 90), str(self.scratch),
                                 ("split",), judge=judge)
-        assert made.report.split == 1 and made.report.straightened == {}
+        assert made.report.split == (1,) and made.report.straightened == {}
         (wide, high), = asked
         assert wide > high
 
@@ -462,3 +462,13 @@ class TestWithTheRealTools:
         told = subprocess.run(["pdfimages", "-list", dest], check=True,
                               capture_output=True, text=True).stdout
         assert told.splitlines()[2].split()[12:14] == ["100", "100"]
+
+
+@pytest.mark.pure
+def test_the_report_goes_by_the_pages_there_are():
+    report = scanprep.Report({1: 1.5, 3: -2.0, 5: 0.5}, {2: 90, 5: 180}, (2, 3))
+    assert report.sheets(6) == [1, 2, 2, 3, 3, 4]
+    assert scanprep.Report().sheets(3) == [1, 2, 3]
+    left = report.without((2, 3))
+    assert left.straightened == {1: 1.5, 3: 0.5} and left.turned == {3: 180}
+    assert report.without(()) == report

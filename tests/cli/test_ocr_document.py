@@ -17,6 +17,7 @@ from medialib.lib import (
     imagepdf,
     latexbuild,
     llmroster,
+    pageorder,
     pdfocr,
     pdfpictures,
     resolutionlimit,
@@ -207,35 +208,43 @@ class TestSearchable:
         assert self._run(tmp_path) == 0
         assert self._held(tmp_path) == {"crooked.pdf": "read x"}
 
-    def test_ad_pages_dropped_from_images_and_pdfs(self, tmp_path, tools,
-                                                   monkeypatch, capsys):
-        _touch(tmp_path / "in", "scans/1.jpg", "scans/2.jpg", "book.pdf",
+    def test_ad_pages_go_once_sheets_are_apart(self, tmp_path, tools,
+                                               monkeypatch, capsys):
+        """The third page of four, which is the first half of the second sheet."""
+        _touch(tmp_path / "in", "scans/cover.jpg", "scans/2.jpg", "book.pdf",
                "digital.pdf")
-        (tmp_path / "in" / "scans" / "1.jpg").write_text("p1", encoding="utf-8")
-        (tmp_path / "in" / "scans" / "2.jpg").write_text("ad", encoding="utf-8")
+        told = {}
 
-        monkeypatch.setattr(
-            aidocumentads, "filter_image_ads",
-            lambda members, **_k: ([m for m in members if not m.endswith("2.jpg")], 1),
-        )
+        def prepare(src, _scratch, _steps, judge):
+            split = () if "digital" in src else (1, 2)
+            return scanprep.Prepared(src, scanprep.Report(
+                {1: 1.0, 3: 2.0, 4: 3.0}, {4: 90}, split))
 
-        def fake_pdf_filter(src, scratch, **_k):
-            trimmed = os.path.join(scratch, "trimmed-" + os.path.basename(src))
-            Path(trimmed).write_text("trimmed " + os.path.basename(src),
-                                     encoding="utf-8")
-            return aidocumentads.Checked(trimmed, (3, 4))
+        def check(src, scratch, *, doc_name, page_names, **_told):
+            told[doc_name] = page_names(4)
+            assert any(map(pageorder.is_cover_name, told[doc_name])) \
+                == (doc_name == "scans")
+            trimmed = os.path.join(scratch, "trimmed.pdf")
+            Path(trimmed).write_text("trimmed", encoding="utf-8")
+            return aidocumentads.Checked(trimmed, (3,))
 
-        monkeypatch.setattr(aidocumentads, "filter_pdf_ads", fake_pdf_filter)
+        def read(_src, dest, *, turned, slanted, **_told):
+            assert (slanted, turned) == ({1: 1.0, 3: 3.0}, {3: 90})
+            Path(dest).write_text("read", encoding="utf-8")
+            return "tesseract"
 
+        monkeypatch.setattr(scanprep, "prepare", prepare)
+        monkeypatch.setattr(aidocumentads, "filter_pdf_ads", check)
+        monkeypatch.setattr(pdfocr, "add_text_layer", read)
         assert self._run(tmp_path) == 0
-        assert self._held(tmp_path) == {
-            "scans.pdf": "read p1;",
-            "book.pdf": "read trimmed book.pdf",
-            "digital.pdf": "trimmed digital.pdf",
-        }
-        err = capsys.readouterr().err
-        assert "1 ad page(s) dropped" in err
-        assert "2 ad page(s) dropped" in err
+        assert set(self._held(tmp_path)) == {"scans.pdf", "book.pdf", "digital.pdf"}
+        assert told == {
+            "scans": ["cover.jpg (1 of 2)", "cover.jpg (2 of 2)", "2.jpg (1 of 2)",
+                      "2.jpg (2 of 2)"],
+            "book": ["page 1", "page 2", "page 3", "page 4"],
+            "digital": ["page 1", "page 2", "page 3", "page 4"]}
+        assert "2 sheet(s) split into 4 pages, 3 page(s) straightened, " \
+            "1 ad page(s) dropped" in capsys.readouterr().err
 
 
 def _verdicts(ads):
@@ -293,7 +302,7 @@ class TestOnlyAds:
         monkeypatch.setattr(aidocumentads, "filter_pdf_ads", check)
         monkeypatch.setattr(pdfocr, "is_signed", lambda path: "signed" in path)
         for module, name in ((pdfocr, "add_text_layer"), (pdfpictures, "shrink"),
-                             (aidocumentads, "filter_image_ads"), (imagepdf, "write")):
+                             (imagepdf, "write")):
             monkeypatch.setattr(module, name, never)
 
     def test_every_pdf_is_there_and_only_the_ads_are_gone(self, tmp_path, capsys):
