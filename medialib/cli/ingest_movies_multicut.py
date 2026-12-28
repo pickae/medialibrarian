@@ -33,6 +33,7 @@ from medialib.lib import (
     cutmap,
     cutresearch,
     diskturn,
+    durationcheck,
     dvdcompare,
     editionchapters,
     filmrecord,
@@ -136,6 +137,22 @@ def _edition(path: str) -> tuple[str, str]:
     return plexnames.read_stem(base, os.path.splitext(os.path.basename(path))[0])
 
 
+def _cut_name(path: str) -> str:
+    """The cut's name in a file's own, without the word of a converted copy."""
+    return " ".join(word for word in _edition(path)[0].split()
+                    if word != plexnames.CONVERTED_EDITION)
+
+
+def _converted(path: str) -> str:
+    """The finished converted copy of a film, "" where there is none."""
+    folder, name = os.path.split(path)
+    copy = os.path.join(folder, plexnames.converted_stem(os.path.splitext(name)[0]) + ".mkv")
+    if not os.path.isfile(copy):
+        return ""
+    length, own = (mediaprobe.seconds(one) for one in (copy, path))
+    return copy if own > 0 and durationcheck.length_matches(own, length) else ""
+
+
 def groups(movies: Iterable[str], in_library: Callable[[str], list] = lambda _movie: []
            ) -> list[list[str]]:
     """The films of ``movies`` there are several files of, each as its files: those
@@ -195,9 +212,10 @@ def _count(number: int, what: str, several: str = "") -> str:
 def _barred(backbone: Cut) -> str:
     """Why a longest cut cannot be the one file, "" where it can."""
     if backbone.interlaced:
-        return "is interlaced"
+        return "is interlaced, and has no converted copy (-r) to take its place"
     if backbone.codec == "vc1":
-        return "is VC-1, which nothing encodes"
+        return ("is VC-1, which nothing encodes, and has no converted copy (-r) to take "
+                "its place")
     return ""
 
 
@@ -311,7 +329,7 @@ class _Pair(NamedTuple):
 def _mapped(files: list[str], discs: Sequence[list[Clips]] = ()
             ) -> tuple[list[str], list[_Pair]]:
     """The report of one film, every other cut against the longest, and the maps."""
-    profiles = {path: plexcompare.read_profile(path, _edition(path)[0]) for path in files}
+    profiles = {path: plexcompare.read_profile(path, _cut_name(path)) for path in files}
     ranked = sorted((path for path in files if profiles[path] is not None),
                     key=lambda path: -(profiles[path].seconds))  # type: ignore[union-attr]
     said = ["could not be read: " + path for path in files if profiles[path] is None]
@@ -325,7 +343,7 @@ def _mapped(files: list[str], discs: Sequence[list[Clips]] = ()
             return said, pairs
         pair = plexcompare.audio_pair(profiles[longest], profiles[path])  # type: ignore[arg-type]
         audio = (pair[0].stream, pair[1].stream) if pair else (0, 0)
-        names = [Cut(longest, _edition(longest)[0]), Cut(path, _edition(path)[0])]
+        names = [Cut(longest, _cut_name(longest)), Cut(path, _cut_name(path))]
         try:
             cutmap.check_rates(longest, path, audio)
             shown, others_shown = cutmap.shapes(longest, path)
@@ -354,6 +372,17 @@ def _mapped(files: list[str], discs: Sequence[list[Clips]] = ()
                            others_shown if turned else shown,
                            audio[::-1] if turned else audio))
     return said, pairs
+
+
+def _stands_in(path: str, log: Callable[[str], None]) -> str:
+    """The file a cut is read from: its converted copy where its own picture is of a
+    kind that cannot be joined, itself otherwise."""
+    copy = _converted(path) if _barred(read_cut(path)) else ""
+    if not copy:
+        return path
+    log("  %s cannot be joined as it is: its converted copy takes its place"
+        % os.path.basename(path))
+    return copy
 
 
 # --- what is published about them ---------------------------------------------------------
@@ -989,7 +1018,8 @@ def report(root: str, name: str, script_dir: str, log: Callable[[str], None], *,
             film = plexnames.film_key(os.path.splitext(os.path.basename(files[0]))[0])
             log("%s: %s" % (film, _count(len(files), "file")))
             standing = _standing(files) if write else ""
-            said, pairs = ([], []) if standing else _mapped(files, ripped)
+            said, pairs = ([], []) if standing else _mapped(
+                [_stands_in(path, log) for path in files], ripped)
             contradicted = False
             if look_up and pairs:
                 pairs, found_out, contradicted = _looked_up(pairs, site, log)

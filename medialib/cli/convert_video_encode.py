@@ -98,6 +98,25 @@ def run_quiet_encode(argv: list, label: str = "",
     return status
 
 
+# How much before a join its keyframe is asked for, in seconds, so that a frame shown
+# there is not passed over for a rounding. Far less than a frame is shown for.
+_JOIN_EARLY = 0.002
+
+
+def _with_joins(args: str, relative: str, settings, start: float = 0.0,
+                stop: float = math.inf) -> str:
+    """``args`` with a keyframe at every place between <start> and <stop> that a player
+    playing one of the file's cuts jumps to; <start> is where the encode's own 0 is."""
+    joins = [at - start - _JOIN_EARLY for at in editionchapters.joins(editionchapters.several(
+        os.path.join(settings.input_dir, relative))) if start < at < stop]
+    if not joins:
+        return args
+    # The others would answer with a picture that a player cannot start at.
+    whole = "" if rules.encoder_of(args) == "libsvtav1" else " -forced-idr 1"
+    return "%s -force_key_frames %s%s" % (
+        args, ",".join("%.6f" % at for at in joins), whole)
+
+
 def encode_video_whole(relative: str, directory: str, settings) -> int:
     """The VIDEO of a whole file into a video-only Matroska intermediate.
 
@@ -110,6 +129,7 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
     args = rules.build_video_args(
         rules.profile_args(rules.video_profiles(), settings.video_profile),
         source, settings)
+    args = _with_joins(args, relative, settings, settings.first_frame or 0.0)
     out = os.path.join(directory, "video.mkv")
     progress = os.path.join(directory, "prog.0000")
     if settings.first_frame:
@@ -179,6 +199,12 @@ def encode_video_chunk(settings, token: str) -> int:
     args = rules.build_video_args(
         rules.profile_args(rules.video_profiles(), settings.video_profile),
         source, settings)
+    # The encoder counts from the chunk's first frame, as it has a whole number of
+    # ticks for each.
+    first = (settings.chunk_starts[int(index)] if settings.chunk_starts else None)
+    begins = formatting.awk_number(start) if first is None else first
+    args = _with_joins(args, relative, settings, begins,
+                       begins + formatting.awk_number(duration))
     progress = os.path.join(directory, "prog.%04d" % int(index))
     chunk_label = "%s (chunk %d of %s)" % (relative, int(index) + 1, total)
     if settings.upscale_size:

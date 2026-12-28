@@ -1478,7 +1478,9 @@ shorter cuts have scenes of their own.
 - **Running it again** does nothing while the cuts are unchanged. If one was changed,
   the file is written anew. A file of that name this command did not make is left alone,
   and nothing is written.
-- **Not written:** an interlaced or VC-1 longest cut; and, where the shorter cut has
+- **An interlaced or VC-1 cut** is joined by its converted copy, where
+  [`-r`](#remux-conversion--r) made one that is finished.
+- **Not written:** an interlaced or VC-1 longest cut without such a copy; and, where the shorter cut has
   scenes of its own, a longest cut in Dolby Vision or in a codec other than H.264, HEVC
   and AV1, unless the other is the same, and an interlaced shorter one.
 - **Room:** it is as large as the longest cut, and needs that much free space beside it.

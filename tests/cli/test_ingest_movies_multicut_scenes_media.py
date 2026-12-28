@@ -12,6 +12,7 @@ import pytest
 
 from medialib.cli import ingest_movies_multicut as phase
 from medialib.lib import editionchapters, ownscenes
+from tests.cli.test_convert_video_chunks_media import _convert
 from tests.cli.test_ingest_movies_multicut_media import FILM, FPS, RATE, A, B, C, _encoded, _scene
 from tests.cli.test_ingest_movies_multicut_write_media import _run, _state
 
@@ -130,3 +131,40 @@ def test_a_scene_that_cannot_be_encoded_leaves_everything_as_it_was(tmp_path, mo
                for line in said), said
     assert _state(folder) == before
     assert RATE and FPS
+
+
+def test_a_converted_copy_takes_the_place_of_an_interlaced_cut(tmp_path):
+    folder = _made_folder(tmp_path, H264, H264)
+    film = folder / FILM
+    copy = film / (FILM + " {edition-Extended AV1}.mkv")
+    os.replace(film / LONG, copy)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(copy), "-map", "0", "-c", "copy",
+         "-c:v", "mpeg2video", "-q:v", "3", "-flags", "+ildct+ilme", "-vf", "setfield=tff",
+         str(film / LONG)], check=True)
+    before = _state(folder)
+    said = _run(folder, tmp_path)[1]
+    assert "its converted copy takes its place" in said, said
+    assert "written: " + MADE in said, said
+    assert {name: kept for name, kept in _state(folder).items() if name != MADE} == before
+    assert [edition.name for edition in editionchapters.several(str(film / MADE))] \
+        == ["Extended", "Shorter cut"]
+
+
+@pytest.mark.parametrize("profile", ["x265Fast", "av1Fast"])
+def test_a_converted_file_still_plays_both_cuts(tmp_path, monkeypatch, profile):
+    folder = _made_folder(tmp_path, H264, H264)
+    film = folder / FILM
+    asked = []
+    wrong = phase._wrong
+    monkeypatch.setattr(phase, "_wrong", lambda *given: asked.append(given) or wrong(*given))
+    monkeypatch.setattr(phase.commands, "logs_file",
+                        lambda _dir, name: str(tmp_path / os.path.basename(name)))
+    said = []
+    phase.report(str(folder), "films", str(tmp_path), said.append, library=False, write=True)
+    assert asked, said
+    (tmp_path / "in").mkdir()
+    os.replace(film / MADE, tmp_path / "in" / "film.mkv")
+    _code, printed = _convert(tmp_path, "-k", "-p", profile)
+    assert "Files converted: 1" in " ".join(printed.split()), printed
+    assert wrong(str(tmp_path / "out" / "film.mkv"), *asked[0][1:]) == []

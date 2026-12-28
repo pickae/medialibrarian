@@ -25,6 +25,7 @@ index names are missed that way, so a command about to write asks
 
 from __future__ import annotations
 
+import itertools
 import os
 from collections.abc import Iterator, Sequence
 from typing import BinaryIO, NamedTuple
@@ -70,6 +71,9 @@ _MOST_INDEXES = 8
 _LONGEST_LOOK = 120
 
 _NANOSECONDS = 1e9
+
+# How far apart, in seconds, two chapters may be and still follow each other.
+_SAME_TIME = 0.001
 
 
 class Chapter(NamedTuple):
@@ -320,6 +324,15 @@ def several(path: str) -> tuple[Edition, ...]:
     if len(found) > 1 and any(edition.ordered for edition in found):
         return found
     return ()
+
+
+def joins(found: Sequence[Edition]) -> list[float]:
+    """The times in the file that a player playing one of ``found`` jumps to, in order:
+    where a chapter of an ordered cut does not start where the one before it ended."""
+    return sorted({chapter.start for edition in found if edition.ordered
+                   for before, chapter in itertools.pairwise(
+                       (Chapter(0.0, 0.0, ""), *edition.chapters))
+                   if abs(chapter.start - before.end) > _SAME_TIME})
 
 
 def _is_matroska(path: str) -> bool:

@@ -1308,6 +1308,8 @@ class Settings:
         self.upscale_fps = ""
         # When the video shows its first frame, or None when that was not read.
         self.first_frame: float | None = None
+        # The same of each chunk, None where it is not known.
+        self.chunk_starts: list[float | None] = []
         self.__dict__.update(values)
 
 

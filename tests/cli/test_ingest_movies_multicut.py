@@ -86,9 +86,12 @@ def test_the_report_of_a_scene_left_out():
     (False, {"codec": "mpeg2video"}, {}, [
         "could not be one file: the shorter cut has scenes of its own, which nothing "
         "encodes as mpeg2video"]),
-    (True, {"interlaced": True}, {}, ["could not be one file: the longer cut is interlaced"]),
+    (True, {"interlaced": True}, {}, [
+        "could not be one file: the longer cut is interlaced, and has no converted copy "
+        "(-r) to take its place"]),
     (True, {"codec": "vc1"}, {}, [
-        "could not be one file: the longer cut is VC-1, which nothing encodes"]),
+        "could not be one file: the longer cut is VC-1, which nothing encodes, and has "
+        "no converted copy (-r) to take its place"]),
     (True, {}, {"width": 3840, "height": 2160}, [
         "could be one file: the shorter cut is the longer one with scenes left out, so no "
         "picture has to be added",

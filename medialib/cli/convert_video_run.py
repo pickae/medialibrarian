@@ -897,6 +897,7 @@ class Run:
         starts = list(starts) or [None] * total
         lasts = list(lasts) or [None] * total
         settings.first_frame = starts[0]
+        settings.chunk_starts = starts
         cut_at = bounds
         if settings.upscale_size and starts[0]:
             # The upscaler numbers frames from the video's first one, not from
