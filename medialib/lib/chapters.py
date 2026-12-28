@@ -426,7 +426,11 @@ def _flat_entries(text: str) -> list[tuple[int, str, str]]:
     """The flat -show_chapters stream as (index, start, title) - the dotted
     chapter keys, the quotes off the values, in index order from the lowest
     index to the highest that carries a start time. An untitled chapter is
-    "Chapter nn", by its index."""
+    "Chapter nn", by its index.
+
+    An MP3's tag need not hold its chapters in the order they are played. Those
+    are put in it, and numbered by it. A list with a time that is repeated or no
+    number is a broken one, and stays as it is."""
     start: dict[int, str] = {}
     title: dict[int, str] = {}
     max_index = -1
@@ -446,9 +450,15 @@ def _flat_entries(text: str) -> list[tuple[int, str, str]]:
                 max_index = index
         elif parts[3] == "tags" and len(parts) > 4 and parts[4] == "title":
             title[index] = value
-    return [(index, start[index],
-             title.get(index, f"Chapter {index + 1:02d}"))
-            for index in range(max_index + 1) if index in start]
+    held = [index for index in range(max_index + 1) if index in start]
+    try:
+        times = {index: float(start[index]) for index in held}
+    except ValueError:
+        times = {}
+    played = sorted(held, key=times.__getitem__) \
+        if len(set(times.values())) == len(held) else held
+    return [(shown, start[index], title.get(index, f"Chapter {shown + 1:02d}"))
+            for shown, index in zip(held, played, strict=True)]
 
 
 def _chapters_from_flat(text: str) -> list[str]:
