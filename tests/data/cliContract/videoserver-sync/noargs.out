@@ -2,7 +2,9 @@ David Ernst
 
 Usage:
     videoserver-sync [options] --from <provider>[=<which>]
-                     --to <provider>[=<which>]
+                     --to <provider>[=<which>] [<path>...]
+Between two media servers, a <path>, a file or a folder, limits the run to the
+films and episodes in it.
 Providers:
     plex[=<number>]     The Plex server plexUrl and plexToken name. <number> is
                         another account's on it, listed at <plexUrl>/accounts,
@@ -20,7 +22,7 @@ Environment:
     plexToken           Its X-Plex-Token.
     jellyfinUrl         The Jellyfin server, e.g. http://192.168.1.10:8096
     jellyfinApiKey      An API key it made (Dashboard > API Keys).
-    jellyfinUser        The user whose films these are.
+    jellyfinUser        The user whose library this is.
     tmdbApiKey          Finds films the two sides have under other titles.
 Options:
     -f, --from <provider>
@@ -32,11 +34,12 @@ Options:
     -b, --both      Both ways: also bring --from up to date with --to.
     -O, --only <parts>
                     Only these, comma-separated: watched, ratings,
+                    progress (how far something begun was played),
                     watchlist. Default: all of them.
     -s, --sections <names>
-                    Only the servers' movie libraries with these titles,
+                    Only the servers' libraries with these titles,
                     comma-separated. Default: every one. A watchlist belongs to
-                    the account, and is not limited by it.
+                    the account, and is not limited by it, nor by a <path>.
     -o, --output <file>
                     Where a provider that takes a file gets it. Default:
                     logs/<provider>-import-<date>.csv in the medialib data
@@ -44,7 +47,7 @@ Options:
                     gets a number.
     -F, --full      Read everything rather than what changed since the last
                     run - which a run also does by itself once a week, to see
-                    films removed or marked unplayed.
+                    what was removed or marked unplayed.
     -S, --state <dir>
                     Remember what each provider had, and what it was told,
                     in <dir>. Default: data/videoserver-sync in the medialib

@@ -1,17 +1,22 @@
 """Jellyfin as a provider of a watch history.
 
-It keeps one day for a film, the last it was played on, and takes that day when
-it is told of one. Told of none it is given today, which is a stamp and never
-passed on.
+It keeps the last play of a film and how often it was played, and takes both when
+it is told. Told of no day, it may date the film itself, which is a stamp and
+never passed on.
+
+It has no watchlist. What a user marks as a favourite and has not watched yet
+stands for one.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from medialib.lib import jellyfinserver
 from medialib.lib.mediaserver import MediaServerError
 from medialib.lib.syncmediaserver import ServerSync
-from medialib.lib.syncproviders import ProviderError
-from medialib.lib.watchsync import Can
+from medialib.lib.syncproviders import ProviderError, Side
+from medialib.lib.watchsync import Can, State, listed
 
 __all__ = ["JellyfinSync", "open_provider"]
 
@@ -20,7 +25,25 @@ class JellyfinSync(ServerSync):
 
     server: jellyfinserver.Server
 
-    can = Can(plays="last", copies=True)
+    can = Can(kinds=frozenset({"movie", "episode"}), plays="last", counts=True,
+              progress=True, watchlist="all", listed_only=True, copies=True)
+
+    def __init__(self, server: jellyfinserver.Server) -> None:
+        super().__init__(server)
+        self._items: Sequence[State] = ()
+
+    def read(self, kept: dict | None, whole: bool = False) -> Side:
+        side = super().read(kept, whole)
+        self._items = side.items
+        return side
+
+    def _want(self, state: State) -> str:
+        found, _missing = listed([state], self._items)
+        if not found:
+            return "not in the library"
+        item = found[0][1]
+        self._add(item.show if state.kind == "show" else item.item.key, state)
+        return ""
 
     def account(self) -> str:
         try:

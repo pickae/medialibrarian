@@ -1,6 +1,8 @@
 """Tests for medialib.lib.watchsync - what one side of a watch history lacks of
 the other, for targets that take more and less of it."""
 
+import time
+
 import pytest
 
 from medialib.lib import watchsync
@@ -180,7 +182,7 @@ def test_a_wish_goes_where_it_is_neither_listed_sent_nor_watched():
     films = [Film(title, "2007") for title in
              ("Lantern", "Sandfall", "Hollow Night", "Copper Lamp")]
     source = [_state(film, watched=False) for film in films]
-    found = watchsync.wishes(source, [source[1]], [films[2]],
+    found = watchsync.wishes(source, [source[1]], [_state(films[2])],
                              Can(watchlist="films"), [source[3]])
     assert found == [source[0]]
 
@@ -190,3 +192,171 @@ def test_a_watchlist_takes_the_kinds_it_says():
     for takes, count in (("none", 0), ("films", 0), ("all", 1)):
         assert len(watchsync.wishes([show, show], [], [],
                                     Can(watchlist=takes))) == count
+
+
+def _wish(title, *show_ids, kind="show"):
+    return State(title, Film(title, "2011"), False, kind=kind, show_ids=show_ids)
+
+
+def test_a_show_is_known_by_an_id_and_a_title_alone_leaves_it_be():
+    able, tin = Can(watchlist="all"), _wish("Tin Whistle", ("tvdb", "77"))
+    for there in (_wish("Zinnpfeife", ("tvdb", "77")), _wish("Tin Whistle")):
+        assert watchsync.wishes([tin], [there], [], able) == []
+    assert watchsync.wishes([tin], [_wish("Copper Lamp")], [], able) == [tin]
+    # A film of the same title is something else.
+    assert watchsync.wishes([tin], [_wish("Tin Whistle", kind="movie")], [],
+                            able) == [tin]
+
+
+def test_a_show_is_watched_once_no_episode_of_it_is_left():
+    first, second = _episode(1), _episode(2)
+    assert [state.kind for state in watchsync.seen([first, second])] == ["show"]
+    assert watchsync.seen([first, second._replace(watched=False)]) == []
+
+
+def test_a_wish_is_the_item_of_the_library_or_missing_from_it():
+    tin, lamp = _wish("Tin Whistle", ("tvdb", "77")), _wish("Copper Lamp", kind="movie")
+    found, missing = watchsync.listed([tin, lamp], [_episode(1)])
+    assert [(wish, item.show) for wish, item in found] == [(tin, "s1")]
+    assert missing == [lamp]
+
+
+# --- files --------------------------------------------------------------------
+
+def _filed(key, *files, film=LANTERN, watched=False, **said):
+    return State(key, film, watched, files=files, **said)
+
+
+def _told(source, target, copies=True):
+    found = watchsync.groups(source, target, copies, True)
+    return [change.target.item for change in watchsync.diff(
+        watchsync.pairs(found), Can()).changes], found
+
+
+def test_the_same_file_is_the_same_film_whatever_it_is_called():
+    source = _filed("a", "/films/Lantern (2007)/Lantern.mkv", watched=True)
+    target = _filed("1", r"D:\Media\Lantern (2007)\Lantern.mkv",
+                    film=Film("Latarnia", "2008"))
+    assert _told([source], [target])[0] == ["1"]
+    # The name of the file alone says too little.
+    assert _told([source], [target._replace(files=("/x/Other/Lantern.mkv",))])[0] == []
+
+
+def test_a_name_two_films_have_settles_nothing():
+    source = _filed("a", "/a/Lantern/film.mkv", watched=True)
+    twins = [_filed("1", "/b/Lantern/film.mkv", film=Film("Sandfall", "2021")),
+             _filed("2", "/c/Lantern/film.mkv", film=Film("Copper Lamp", "1992"))]
+    assert _told([source], twins)[0] == []
+
+
+def test_of_several_cuts_the_one_with_the_file_is_told():
+    source = _filed("a", "/f/Lantern/Lantern - Long.mkv", watched=True)
+    cuts = [_filed("1", "/g/Lantern/Lantern - Long.mkv", edition="Long"),
+            _filed("2", "/g/Lantern/Lantern - Short.mkv", edition="Short")]
+    assert _told([source], cuts)[0] == ["1"]
+
+
+def test_which_of_several_cuts_was_watched_is_said_where_no_file_tells():
+    cuts = [_filed("1", "/g/Lantern/long.mkv", edition="Long"),
+            _filed("2", "/g/Lantern/short.mkv", edition="Short")]
+    told, found = _told([_filed("a", "/f/Lantern/other.mkv", watched=True)], cuts)
+    assert told == [] and found[0].how == "edition" and len(found[0].ambiguous) == 2
+    # A side without files never says which cut, so it is every one.
+    assert _told([_state()], cuts, copies=False)[0] == ["1", "2"]
+
+
+def test_every_cut_of_the_source_is_the_one_film_of_the_target():
+    cuts = [_filed("a", "/f/Lantern/long.mkv", edition="Long", position=5),
+            _filed("b", "/f/Lantern/short.mkv", edition="Short", watched=True, times=2)]
+    target = _filed("1", "/g/Lantern/long.mkv")
+    (source, have), = watchsync.pairs(watchsync.groups(cuts, [target], True, True))
+    assert have == target and (source.watched, source.times, source.position) == (
+        True, 2, 0)
+
+
+def test_files_are_known_by_their_folders_wherever_they_are():
+    names = watchsync.file_names(["/home/x/Films/Lantern (2007)/Lantern.mkv"])
+    assert watchsync.is_one_of(_filed("a", "/data/Lantern (2007)/Lantern.mkv"), names)
+    assert not watchsync.is_one_of(_filed("a", "/data/Sandfall/Lantern.mkv"), names)
+
+
+# --- episodes -----------------------------------------------------------------
+
+WHISTLE = Film("Tin Whistle", "2011")
+
+
+def _episode(number, last=0, season=1, watched=True, files=(), **said):
+    return State("e%d" % number, WHISTLE, watched, kind="episode",
+                 at=(season, number, last or number),
+                 show_ids=(("tvdb", "77"),), files=files, **{"show": "s1", **said})
+
+
+def _episodes(source, target):
+    found = watchsync.diff(watchsync.episodes(source, target),
+                           Can(kinds=SHOWS, progress=True, counts=True))
+    return [change.target.item for change in found.changes], found
+
+
+def test_an_episode_is_the_same_number_of_the_same_show():
+    there = [_episode(number, watched=False, show="x") for number in (1, 2, 3)]
+    assert _episodes([_episode(2), _episode(3, watched=False)], there)[0] == ["e2"]
+
+
+def test_an_episode_the_target_does_not_list_is_returned():
+    assert _episodes([_episode(9)], [_episode(1)])[1].absent == [_episode(9)]
+
+
+def test_two_shows_of_one_title_without_an_id_are_not_one():
+    bare = _episode(1, watched=False)._replace(show_ids=())
+    assert _episodes([_episode(1)], [bare])[0] == []
+
+
+def test_a_file_of_two_episodes_is_watched_once_both_are():
+    double = _episode(1, 2, watched=False)
+    assert _episodes([_episode(1), _episode(2)], [double])[0] == ["e1"]
+    assert _episodes([_episode(1), _episode(2, watched=False)], [double])[0] == []
+    assert _episodes([_episode(1)], [double])[0] == []
+
+
+def test_two_episodes_of_one_file_keep_their_own_days_where_both_sides_list_them():
+    path = ("/tv/Tin Whistle/Season 1/ab.mkv",)
+    both = [_episode(1, files=path, dates=("2023-01-01",)),
+            _episode(2, files=path, dates=("2024-02-02",))]
+    assert watchsync.episodes(both, both) == [(state, state) for state in both]
+
+
+def test_a_watched_file_of_two_episodes_is_both_of_them():
+    there = [_episode(1, watched=False), _episode(2, watched=False)]
+    assert _episodes([_episode(1, 2)], there)[0] == ["e1", "e2"]
+
+
+def test_how_far_a_file_of_two_was_played_is_no_place_in_one():
+    begun = _episode(1, 2, watched=False, position=90)
+    assert _episodes([begun], [_episode(1, watched=False)])[0] == []
+    assert _episodes([begun], [begun._replace(position=0)])[0] == ["e1"]
+
+
+def test_a_show_whose_files_have_other_numbers_is_matched_by_file_alone():
+    path = "/tv/Tin Whistle/Season 1/%s.mkv"
+    source = [_episode(1, files=(path % "a",)),
+              _episode(2, watched=False, files=(path % "b",)),
+              _episode(3, files=(path % "gone",))]
+    target = [_episode(1, watched=False, files=(path % "b",)),
+              _episode(2, watched=False, files=(path % "a",)),
+              _episode(3, watched=False, files=(path % "other",))]
+    told, found = _episodes(source, target)
+    assert told == ["e2"] and [state.item for state in found.absent] == ["e3"]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone cannot be set")
+def test_the_time_and_the_day_of_one_evening_are_one_play(monkeypatch):
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        moment = "2024-02-03T02:00:00+00:00"
+        assert watchsync.local_day(moment) == "2024-02-02"
+        source = _state(dates=("2024-02-02",), last=moment)
+        assert _one(source, _state(dates=("2024-02-02",)), DATED) is None
+    finally:
+        monkeypatch.undo()
+        time.tzset()

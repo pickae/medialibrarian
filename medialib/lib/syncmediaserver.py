@@ -7,16 +7,15 @@ from collections.abc import Sequence
 from typing import cast
 
 from medialib.lib import mediaserver
-from medialib.lib.mediaserver import MediaServerError, Movie
+from medialib.lib.mediaserver import MediaServerError, Movie, Told, Wanted
 from medialib.lib.syncproviders import Outcome, ProviderError, Side
-from medialib.lib.watchsync import Can, Change, State
+from medialib.lib.watchsync import Can, Change, State, local_day
 
 __all__ = ["ServerSync"]
 
 
 class ServerSync:
-    """The films of one server. A server without a watchlist says so in its
-    :class:`Can` and is never given one."""
+    """The films and episodes of one server."""
 
     can = Can(copies=True)
     read_only = ""
@@ -24,6 +23,7 @@ class ServerSync:
     def __init__(self, server: mediaserver.MediaServer) -> None:
         self.server = server
         self._keep: dict = {}
+        self._places: dict = {}
 
     def account(self) -> str:
         return ""
@@ -34,8 +34,10 @@ class ServerSync:
         except MediaServerError as error:
             raise ProviderError(str(error)) from error
         self._keep = library.cache
+        self._places = mediaserver.placed(self._keep)
         items = [_state(movie) for movie in library.movies]
-        wanted = [State(entry, entry.film) for entry in library.watchlist]
+        wanted = [State(entry, entry.film, kind=entry.kind,
+                        show_ids=entry.show_ids) for entry in library.watchlist]
         return Side(items, wanted, self._keep, library.whole, copy=True)
 
     def write(self, changes: Sequence[Change],
@@ -65,34 +67,41 @@ class ServerSync:
         return Outcome(done, 0, failed, left)
 
     def _tell(self, change: Change, movie: Movie) -> None:
-        if change.watched or change.last:
-            day = change.last[:10]
-            stamp = self.server.mark_played(movie, day)
-            if day and stamp == day:
-                # A real play, and no stamp: it may be told to others.
-                movie = movie._replace(film=movie.film._replace(
-                    dates=tuple(sorted({*movie.film.dates, day}))))
-                stamp = ""
-            movie = movie._replace(played=True)
-            mediaserver.updated(self._keep, movie, stamp)
-        if change.rating:
-            self.server.rate(movie, change.rating)
-            mediaserver.updated(self._keep, movie._replace(
-                film=movie.film._replace(rating=change.rating)))
+        told = Told(change.watched or bool(change.last), change.last,
+                    change.times, change.position, change.rating)
+        stamp = self.server.tell(movie, told)
+        film = movie.film
+        if told.last:
+            # A real play, and no stamp: it may be told to others.
+            film = film._replace(dates=tuple(sorted(
+                {*film.dates, local_day(told.last)})))
+        if told.rating:
+            film = film._replace(rating=told.rating)
+        movie = movie._replace(
+            film=film, played=movie.played or told.played,
+            last=max(movie.last, told.last) if "T" in told.last else movie.last,
+            times=max(movie.times, told.times, told.played),
+            position=0 if told.played else told.position or movie.position)
+        mediaserver.updated(self._keep, movie, stamp, self._places)
 
     def _want(self, state: State) -> str:
-        """Put a film on the watchlist: "" when it is, or why it has no place
-        there."""
-        key = self.server.catalogue_key(state.film)
+        """Put a film or show on the watchlist: "" when it is, or why it has no
+        place there."""
+        key = self.server.catalogue_key(state.film, state.kind, state.show_ids)
         if not key:
             return "not in the server's catalogue"
-        self.server.add_to_watchlist(key)
-        self._keep.setdefault("watchlist", []).insert(0, dict(
-            mediaserver.packed_film(state.film), key=key))
+        self._add(key, state)
         return ""
+
+    def _add(self, key: str, state: State) -> None:
+        self.server.add_to_watchlist(key)
+        self._keep.setdefault("watchlist", []).insert(0, mediaserver.packed_wanted(
+            Wanted(key, state.film, state.kind, state.show_ids)))
 
 
 def _state(movie: Movie) -> State:
     film = movie.film
     return State(movie, film, movie.played, tuple(film.dates), film.rating,
-                 library=movie.section)
+                 movie.kind, movie.at, movie.show, movie.show_ids, movie.edition,
+                 movie.section, movie.files, movie.last, movie.times,
+                 movie.position)

@@ -29,6 +29,7 @@ from medialib.lib.watchsync import Change, State
 pytestmark = pytest.mark.pure
 
 LANTERN = Film("Lantern", "2007", tmdb="3")
+WHISTLE = Film("Tin Whistle", "2011")
 TODAY = datetime.date.today().isoformat()
 
 
@@ -54,15 +55,18 @@ class _Plex:
             raise MediaServerError("gone")
         return self.movies[movie.key]
 
-    def mark_played(self, movie, day=""):
-        self.movies[movie.key] = self._known(movie)._replace(played=True)
+    def tell(self, movie, told):
+        one = self._known(movie)
+        if told.played:
+            one = one._replace(played=True, times=one.times + 1, position=0)
+        if told.position:
+            one = one._replace(position=told.position)
+        if told.rating:
+            one = one._replace(film=one.film._replace(rating=told.rating))
+        self.movies[movie.key] = one
         return ""
 
-    def rate(self, movie, rating):
-        one = self._known(movie)
-        self.movies[movie.key] = one._replace(film=one.film._replace(rating=rating))
-
-    def catalogue_key(self, film):
+    def catalogue_key(self, film, kind="movie", show_ids=()):
         return self.catalogue.get(film.tmdb, "")
 
     def add_to_watchlist(self, key):
@@ -70,25 +74,53 @@ class _Plex:
 
 
 class _Jellyfin(jellyfinserver.Server):
-    """The real client, asked over a table in place of the network."""
+    """The real client, asked over a table in place of the network. Told that an
+    item was played and not when, it dates it itself."""
 
     def __init__(self, *items):
         super().__init__("http://jellyfin", "k", "0" * 32)
-        self.items = {item["Id"]: item for item in items}
+        self.items = {item["Id"]: dict(item, UserData=dict(item["UserData"]))
+                      for item in items}
+        self.sent = []
 
     def _ask(self, path, params=(), method="GET", body=None):
         said = dict(params)
         if path == "/UserViews":
-            return {"Items": [{"Name": "Films", "Id": "lib",
-                               "CollectionType": "movies"}]}
+            return {"Items": [
+                {"Name": "Films", "Id": "lib", "CollectionType": "movies"},
+                {"Name": "Series", "Id": "tv", "CollectionType": "tvshows"}]}
         if path == "/Items":
-            return {"Items": list(self.items.values())}
+            kinds = said["IncludeItemTypes"].split(",")
+            return {"Items": [item for item in self.items.values()
+                              if item.get("Type", "Movie") in kinds
+                              and ("isFavorite" not in said
+                                   or item["UserData"].get("IsFavorite"))]}
         data = self.items[path.split("/")[2]]["UserData"]
-        if path.startswith("/UserPlayedItems/"):
-            data.update(Played=True, LastPlayedDate=said["datePlayed"])
+        self.sent.append((method, path, body))
+        if path.startswith("/UserFavoriteItems/"):
+            data["IsFavorite"] = True
         else:
             data.update(body)
-        return None
+            if data.get("Played") and not data.get("LastPlayedDate"):
+                data["LastPlayedDate"] = TODAY + "T12:00:00.0000000Z"
+        return data
+
+
+def _jellyfin_episode(number, played=False, day="", **data):
+    return {"Type": "Episode", "Id": "e%d" % number, "SeriesId": "s1", "Name": "x",
+            "ParentIndexNumber": 1, "IndexNumber": number, "ProviderIds": {},
+            "UserData": {"Played": played,
+                         "LastPlayedDate": day and day + "T12:00:00Z", **data}}
+
+
+def _plex_episode(number, played=False, days=(), **said):
+    return Movie("p%d" % number, WHISTLE._replace(dates=tuple(days)), played, "Series",
+                 "episode", (1, number, number), "50", (("tvdb", "77"),),
+                 **said)
+
+
+SERIES = {"Type": "Series", "Id": "s1", "Name": "Tin Whistle", "ProductionYear": 2011,
+          "ProviderIds": {"Tvdb": "77"}, "UserData": {}}
 
 
 def _item(key, film, played=False, day="", rating=0):
@@ -219,6 +251,81 @@ def test_a_server_that_cannot_be_read_is_a_provider_that_cannot():
         PlexSync(Down()).read(None)
 
 
+def _between(source, target):
+    """What a run from one opened provider to another writes."""
+    here, there = source.read(None), target.read(None)
+    films = [[state for state in side.items if state.kind == "movie"]
+             for side in (here, there)]
+    episodes = [[state for state in side.items if state.kind == "episode"]
+                for side in (here, there)]
+    found = watchsync.diff([
+        *watchsync.pairs(watchsync.groups(*films, True, target.can.copies)),
+        *watchsync.episodes(*episodes)], target.can)
+    return target.write(found.changes, []), found
+
+
+def test_an_episode_goes_to_jellyfin_with_its_plays_and_how_often():
+    server = _Jellyfin(SERIES, _jellyfin_episode(1), _jellyfin_episode(2),
+                       _jellyfin_episode(3))
+    came, _found = _between(PlexSync(_Plex(
+        _plex_episode(1, True, ("2023-01-01", "2024-02-02"), times=3),
+        _plex_episode(2, position=90000), _plex_episode(3))), JellyfinSync(server))
+    assert came.done == 2
+    data = {key: item["UserData"] for key, item in server.items.items()}
+    assert (data["e1"]["Played"], data["e1"]["PlayCount"]) == (True, 3)
+    assert data["e1"]["LastPlayedDate"].startswith("2024-02-02")
+    assert data["e2"]["PlaybackPositionTicks"] == 900000000
+    assert not data["e2"]["Played"] and not data["e3"]["Played"]
+
+
+def test_an_episode_goes_to_plex_marked_once_or_where_it_was_left():
+    server = _Plex(_plex_episode(1), _plex_episode(2))
+    came, _found = _between(JellyfinSync(_Jellyfin(
+        SERIES, _jellyfin_episode(1, True, "2024-02-02", PlayCount=5),
+        _jellyfin_episode(2, PlaybackPositionTicks=900000000))), PlexSync(server))
+    assert came.done == 2
+    assert (server.movies["p1"].played, server.movies["p1"].times) == (True, 1)
+    assert server.movies["p2"].position == 90000
+
+
+def test_no_episode_reaches_a_diary_s_file(monkeypatch, tmp_path):
+    _export(monkeypatch, [])
+    out = tmp_path / "import.csv"
+    _came, found = _between(
+        PlexSync(_Plex(_plex_episode(1, True, ("2024-02-02",)),
+                       Movie("1", LANTERN, True, "Films"))),
+        LetterboxdSync("export.zip", str(out)))
+    assert [state.kind for state in found.refused] == ["episode"]
+    text = out.read_text(encoding="utf-8")
+    assert "Lantern" in text and "Whistle" not in text
+
+
+def test_a_like_is_never_sent():
+    server = _Jellyfin(SERIES, _item("1", LANTERN), _jellyfin_episode(1))
+    _between(PlexSync(_Plex(
+        Movie("1", LANTERN._replace(rating=9), True, "Films", times=2),
+        _plex_episode(1, True))), JellyfinSync(server))
+    bodies = [body for _method, _path, body in server.sent if body]
+    assert len(bodies) == 2 and not any("Likes" in body for body in bodies)
+
+
+def test_a_wish_becomes_a_favourite_where_the_library_holds_it():
+    server = _Jellyfin(SERIES, _item("1", LANTERN), _jellyfin_episode(1))
+    jellyfin = JellyfinSync(server)
+    jellyfin.read(None)
+    came = jellyfin.write([], [
+        State(None, LANTERN), State(None, WHISTLE, kind="show",
+                                    show_ids=(("tvdb", "77"),)),
+        State(None, Film("Sandfall", "2021"))])
+    assert came.done == 2 and [state.film.title for state, _why in came.left] == [
+        "Sandfall"]
+    assert [path for _method, path, _body in server.sent] == [
+        "/UserFavoriteItems/1", "/UserFavoriteItems/s1"]
+    side = JellyfinSync(server).read(None)
+    assert [(state.film.title, state.kind) for state in side.wanted] == [
+        ("Tin Whistle", "show"), ("Lantern", "movie")]
+
+
 # --- Letterboxd ---------------------------------------------------------------
 
 def test_a_change_waits_until_an_export_shows_it(monkeypatch, tmp_path):
@@ -303,6 +410,20 @@ class _World:
             if logged:
                 self.site.append(film._replace(dates=diary, logged="2025-09-09"))
             self.watched[film.tmdb].update(days, diary, filter(None, (day,)))
+        # And a show, which only the servers have.
+        jellyfin.append(SERIES)
+        for number in range(1, 5):
+            days = tuple(sorted(rng.sample(("2023-01-01", "2024-02-02"),
+                                           rng.randrange(3))))
+            played = bool(days) or rng.random() < 0.3
+            plex.append(_plex_episode(
+                number, played, days, times=played * rng.randrange(1, 4),
+                position=0 if played else rng.choice((0, 60000))))
+            day = rng.choice(("", "2022-02-02", "2024-06-06"))
+            jellyfin.append(_jellyfin_episode(
+                number, bool(day), day, PlayCount=bool(day) * rng.randrange(1, 4),
+                PlaybackPositionTicks=0 if day else rng.choice((0, 300000000))))
+            self.watched["", number] = {*days, *filter(None, (day,))}
         self.plex, self.jellyfin = _Plex(*plex), _Jellyfin(*jellyfin)
         self.kept = {"plex": None, "jellyfin": None, "letterboxd": None}
 
@@ -318,9 +439,12 @@ class _World:
         """One run, and what it changed."""
         one, other = self._open(source), self._open(target)
         here, there = one.read(self.kept[source]), other.read(self.kept[target])
-        found = watchsync.diff(watchsync.pairs(watchsync.groups(
-            here.items, there.items, one.can.copies, other.can.copies,
-            there.sent)), other.can)
+        films, episodes = ([[state for state in side.items if state.kind == kind]
+                            for side in (here, there)]
+                           for kind in ("movie", "episode"))
+        found = watchsync.diff([*watchsync.pairs(watchsync.groups(
+            *films, one.can.copies, other.can.copies, there.sent)),
+            *watchsync.episodes(*episodes)], other.can)
         came = other.write(found.changes, [])
         assert not came.failed
         self.kept[source], self.kept[target] = here.keep, there.keep
@@ -355,4 +479,6 @@ def test_three_providers_settle_and_invent_no_day(seed, monkeypatch, tmp_path):
         assert set(film.dates) <= world.watched[film.tmdb]
     for name in ("plex", "jellyfin"):
         for state in world._open(name).read(world.kept[name]).items:
-            assert set(state.dates) <= world.watched[state.film.tmdb]
+            key = ("", state.at[1]) if state.at else state.film.tmdb
+            assert set(state.dates) <= world.watched[key]
+    assert not any(film.title == WHISTLE.title for film in world.site)

@@ -13,7 +13,7 @@ from the command's `-h`; read it before choosing options.
 | `content-census` | the user wants a file-by-file inventory of a library | docs/commands/content-census.md, `-h` |
 | `content-census-bi` | the census reports are to be explored as totals and breakdowns, in a database and a page | docs/commands/content-census-bi.md, `-h` |
 | `find-gaps` | the user wants to know what is missing from numbered or dated runs | docs/commands/find-gaps.md, `-h` |
-| `videoserver-sync` | watched history, ratings and watchlist are to be carried between Plex, Jellyfin and Letterboxd; changes the media server | docs/commands/videoserver-sync.md, `-h` |
+| `videoserver-sync` | watched films and episodes, what was begun, ratings and watchlist are to be carried between Plex, Jellyfin and Letterboxd; changes the media server | docs/commands/videoserver-sync.md, `-h` |
 
 ## Before a run
 
@@ -22,7 +22,8 @@ from the command's `-h`; read it before choosing options.
   with the user before you start.
 - `videoserver-sync`: dry run first, which is what it does without `-w`;
   summarise what would be marked, rated and added, and pass `-w` only after the
-  user approves. Its server address and token are settings the user sets themselves
+  user approves. Paths after the options limit it to those files and folders,
+  between two media servers (docs/commands/videoserver-sync.md). Its server address and token are settings the user sets themselves
   (docs/settings.md); never put one on a command line.
 
 ## Running commands
