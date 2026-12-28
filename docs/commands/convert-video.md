@@ -21,7 +21,7 @@ With no options, a run:
   `.mpeg`, `.wmv` and `.ts` files only, and writes every output as `.mkv`
 - encodes video with the `av1BluRay` preset: SVT-AV1, 10-bit, quality shifted by resolution (`-p`, `-Q`; [details](#quality-and-grain))
 - **measures each film's grain, denoises it out and synthesises it back** (`-g`)
-- **keeps the picture as it is**: no cropping, scaling or deinterlacing (`-c`, `-m`, `-u`)
+- **keeps the picture as it is**: no cropping, scaling or deinterlacing (`-c`, `-m`, `-u`, `-D`)
 - keeps the first video stream only, and drops data streams
 - **re-encodes every audio track to Opus, surround downmixed to stereo**, 120 kbps for stereo (`-a`, `-b`; `-d 7.1` keeps the source's channels, as in [`convert-audio`](convert-audio.md#channels-and-bitrate))
 - copies subtitles, attachments, chapters and metadata across
@@ -31,7 +31,7 @@ With no options, a run:
 **Contents:** [Default behavior](#default-behavior) · [Options that change the encode](#options-that-change-the-encode) ·
 [Hardware and parallelism](#hardware-and-parallelism) ·
 [Picture size](#picture-size--m-and--u) · [Setting up the upscaler](#setting-up-the-upscaler) ·
-[Cropping](#cropping--c) · [Quality and grain](#quality-and-grain) ·
+[Deinterlacing](#deinterlacing--d) · [Cropping](#cropping--c) · [Quality and grain](#quality-and-grain) ·
 [Only what has room to save](#only-what-has-room-to-save--t) ·
 [HDR and Dolby Vision](#hdr-and-dolby-vision) · [Which ffmpeg](#which-ffmpeg) ·
 [Failures and pausing](#failures-and-pausing)
@@ -47,6 +47,7 @@ measured.
 | `-p <profile>` | the video preset; `av1BluRay` is the default, `auto` picks per file with a vision model, a `*Nvenc` one encodes on the GPU | [Quality and grain](#quality-and-grain) |
 | `-m <tier>` | caps the resolution; never scales up | [Picture size](#picture-size--m-and--u) |
 | `-u <tier>` | upscales what is smaller, with a neural network on the GPU | [Picture size](#picture-size--m-and--u) |
+| `-D <auto\|tff\|bff>` | deinterlaces the files that are interlaced | [Deinterlacing](#deinterlacing--d) |
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
 | `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
@@ -151,11 +152,11 @@ than a tenth, is not touched.
 
 **Sources that are not corrected.** Interlaced and anamorphic sources are
 reported, not corrected — such a file gets a warning and is encoded exactly as it
-arrived. Deinterlace or un-squeeze upstream if you want that done.
+arrived. `-D` [deinterlaces](#deinterlacing--d); un-squeeze upstream if you want that done.
 
 | Source | Without `-u` | With `-u` |
 | --- | --- | --- |
-| interlaced | warned about, encoded as it arrived | **skipped, not upscaled** (below) |
+| interlaced | warned about, encoded as it arrived | **skipped, not upscaled** (below), unless `-D` deinterlaces it |
 | anamorphic | warned about, encoded as it arrived | comes out with square pixels |
 | HDR | — | **keeps its own size**: no upscaling network is trained on HDR |
 
@@ -163,8 +164,8 @@ A source whose fields are woven would have the combing enlarged into the
 picture, and a telecined film is combed in two frames of every five, which the
 ordinary interlace warning's majority verdict calls progressive. So `-u` asks
 for nearly every measured frame to be progressive. What fails it is left out of
-the run (not converted at all) so a later run that can deinterlace still gets to
-it.
+the run (not converted at all) so a later run with `-D` still gets to it. Telecined
+film is left out with `-D` as well.
 
 ### Setting up the upscaler
 
@@ -192,12 +193,32 @@ python3 -m venv ~/vapoursynth/venv
 ~/vapoursynth/venv/bin/vapoursynth config
 ```
 
+For `-u` together with `-D`, add `vapoursynth-bwdif` to the first `pip install`.
+
 then build vs-mlrt's `vstrt` plugin against that TensorRT (vs-mlrt publishes no
 Linux binary) into `~/vapoursynth/plugins/libvstrt.so`, and put the network's
 `.onnx` in `~/vapoursynth/models/`. VapourSynth stays at R79 because R80 dropped
 the plugin interface `vstrt` is written against, and bestsource 21 is the last
 release that accepts R79. The network is non-commercial (CC BY-NC-SA 4.0), which
 is why it is fetched rather than shipped.
+
+## Deinterlacing (`-D`)
+
+An interlaced video holds two moments in every frame, one in the even lines and one
+in the odd ones, and shows combs where something moves. `-D` makes one whole frame of
+each (ffmpeg's `bwdif`), so the frame rate and the number of frames stay.
+
+- **Only what is interlaced.** The first 500 frames of each file are measured, whatever
+  its container says, and a file is deinterlaced when most of them are interlaced.
+- **The field order**, which half comes first, is the one those frames show with
+  `-D auto`. With the wrong one a moving picture jerks back and forth: name the other
+  with `-D tff` (top field first) or `-D bff` (bottom field first). Naming one also
+  deinterlaces a file that could not be measured.
+- **Telecined film is left as it is**, with a warning. It is film at 24 frames a second
+  spread over 30, combed in two frames of five. Its original frames can be put back
+  together, which this does not do; deinterlacing would blur them instead.
+- **`-u` accepts an interlaced file with it**, deinterlaced before it is enlarged. That
+  needs `vapoursynth-bwdif` in the [upscaler's environment](#setting-up-the-upscaler).
 
 ## Cropping (`-c`)
 

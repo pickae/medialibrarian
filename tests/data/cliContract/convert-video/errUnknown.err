@@ -71,9 +71,17 @@ Options:
                   pixels. Tiers as for -m, and not above -m. Needs the
                   upscaler installed under $upscaleHome (default
                   ~/vapoursynth), and is refused up front without a working
-                  one. An interlaced or telecined source is skipped instead
-                  (it needs deinterlacing first, which this does not do), and
+                  one. An interlaced source is skipped unless -D
+                  deinterlaces it, a telecined one always, and
                   an HDR one is encoded at its own size. Default: off.
+    -D, --deinterlace <auto|tff|bff>
+                  Deinterlace the videos whose own frames measure as
+                  interlaced, one frame for each frame, so none are added.
+                  "auto" takes the field order those frames show, tff (top
+                  field first) or bff (bottom first) the one you name, for a
+                  picture that moves back and forth without it. Telecined film
+                  is left as it is: that needs its original frames put back
+                  together. Default: off, interlaced videos stay interlaced.
     -c, --crop    Crop the black bands off the picture. The source is measured
                   at moments spread across its whole running time, and only the
                   SMALLEST bands any of them found come off - so a film that

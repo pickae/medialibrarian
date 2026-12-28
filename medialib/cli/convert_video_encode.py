@@ -149,7 +149,8 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     values = {"source": source, "cache": settings.upscale_index,
               "fpsnum": fps_num, "fpsden": fps_den or "1",
               "start": str(start), "end": str(end),
-              "crop": settings.upscale_crop, "matrix": settings.upscale_matrix,
+              "crop": settings.upscale_crop,
+              "fields": settings.deinterlace or "none", "matrix": settings.upscale_matrix,
               "range": settings.upscale_range, "engine": settings.upscale_engine,
               "width": width, "height": height}
     status = run_quiet_encode(upscale.pipeline_argv(

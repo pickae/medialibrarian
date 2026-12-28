@@ -626,7 +626,7 @@ class TestWhetherAFileIsUpscaled:
 
         def run(fields=self.PROGRESSIVE, transfer="bt709", color_range="tv",
                 fps="30000/1001", engine=("/engines/720x480.engine", ""),
-                indexed=True):
+                indexed=True, deinterlace=""):
             monkeypatch.setattr(videosource, "video_color_space",
                                 lambda path: ("smpte170m", color_range,
                                               transfer))
@@ -639,10 +639,12 @@ class TestWhetherAFileIsUpscaled:
             settings = rules.Settings(input_dir=str(tmp_path / "in"),
                                       chunk_root=str(tmp_path / "chunks"),
                                       upscale_resolution="1080p",
-                                      crop="720:360:0:60")
+                                      crop="720:360:0:60",
+                                      deinterlace=deinterlace)
             plan = run_module.Plan("film.mkv", settings)
+            plan.fields = fields
             converted = run_module.Run(settings)._settle_upscale(
-                plan, "720", "480", "32:27", "720", "360", fields)
+                plan, "720", "480", "32:27", "720", "360")
             return converted, settings, lines
         return run
 
@@ -675,6 +677,10 @@ class TestWhetherAFileIsUpscaled:
         assert settings.upscale_crop == "0,0,60,60"
         assert settings.upscale_matrix == "170m"
         assert settings.upscale_range == "full"
+
+    def test_an_interlaced_one_that_is_deinterlaced_is_taken(self, settle):
+        converted, settings, _lines = settle(fields=(400, 0, 100), deinterlace="tff")
+        assert converted and settings.upscale_size == "1920x810"
 
     def test_a_limited_range_source_stays_limited(self, settle):
         assert settle()[1].upscale_range == "limited"

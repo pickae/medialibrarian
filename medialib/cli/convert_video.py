@@ -106,9 +106,16 @@ u | <tier> | Upscale: a video whose picture is SMALLER than this tier is
                   pixels. Tiers as for -m, and not above -m. Needs the
                   upscaler installed under $upscaleHome (default
                   ~/vapoursynth), and is refused up front without a working
-                  one. An interlaced or telecined source is skipped instead
-                  (it needs deinterlacing first, which this does not do), and
+                  one. An interlaced source is skipped unless -D
+                  deinterlaces it, a telecined one always, and
                   an HDR one is encoded at its own size. Default: off.
+D | <auto\|tff\|bff> | Deinterlace the videos whose own frames measure as
+                  interlaced, one frame for each frame, so none are added.
+                  "auto" takes the field order those frames show, tff (top
+                  field first) or bff (bottom first) the one you name, for a
+                  picture that moves back and forth without it. Telecined film
+                  is left as it is: that needs its original frames put back
+                  together. Default: off, interlaced videos stay interlaced.
 c |  | Crop the black bands off the picture. The source is measured
                   at moments spread across its whole running time, and only the
                   SMALLEST bands any of them found come off - so a film that
@@ -184,7 +191,7 @@ P | <text> | With -A: your own instructions for the chapters made from
 
 OPT_LONG = ("h:help j:cores p:profile a:audio-profile b:audio-bitrate "
             "d:downmix e:nvenc-engines Q:quality m:max-resolution "
-            "u:upscale c:crop F:svt-fork f:fast-decode g:grain t:test k:keep-tracks "
+            "u:upscale D:deinterlace c:crop F:svt-fork f:fast-decode g:grain t:test k:keep-tracks "
             "P:prompt R:redo")
 
 USAGE_TAIL = r"""
@@ -353,7 +360,7 @@ def spec(program: str) -> "clioptions.Spec":
         vars="j:CORES p:videoProfile a:audioProfile b:customAudioBitrate "
              "d:audioDownmix "
              "e:nvencEnginesOverride Q:videoQuality f:videoFastDecode "
-             "g:videoGrain m:maxVideoResolution u:upscaleResolution "
+             "g:videoGrain m:maxVideoResolution u:upscaleResolution D:fieldOrder "
              "P:instructions F:svtFork R:redo",
         flags="optionalArg:t:^[0-9]+$",
         checks="d | enum:%s | channel layout"
@@ -717,9 +724,17 @@ HDR10_COLOR_ARGS = (" -color_primaries bt2020 -color_trc smpte2084"
                     " -colorspace bt2020nc -color_range tv")
 
 
+def deinterlace_filter(order: str) -> str:
+    """The filter that makes one whole frame of each interlaced one, whose first
+    field is the ``order``'s: "tff" or "bff"; "" for no order. Every frame, since the
+    file's own flags are often wrong."""
+    return "bwdif=mode=send_frame:parity=%s:deint=all" % order if order else ""
+
+
 def video_filter_args(width, height, ceiling: str, crop: str = "",
-                      to_hdr10: bool = False) -> str:
+                      to_hdr10: bool = False, deinterlace: str = "") -> str:
     """``videoFilterArgs``: the filter chain a file is encoded through - the
+    deinterlacing for a field order, which a crop would turn around, then the
     measured crop, then the conversion of a Dolby Vision only picture to HDR10
     (``to_hdr10``), then the -m downscale - or nothing when it needs none.
 
@@ -729,7 +744,7 @@ def video_filter_args(width, height, ceiling: str, crop: str = "",
     numbers rather than left to a min(iw,1920) expression, so every chunk of one
     file encodes to the same size.
     """
-    chain = []
+    chain = [deinterlace_filter(deinterlace)] if deinterlace else []
     if crop:
         chain.append("crop=" + crop)
     if to_hdr10:
@@ -856,7 +871,7 @@ def warn_source_geometry(relative: str, verdict: str, sar: str, log=log) -> None
     """
     if verdict not in ("", "unknown", "N/A", "progressive"):
         log("WARNING: %s is interlaced (measured from its own frames) - "
-            "encoding it as-is, without deinterlacing." % relative)
+            "encoding it as-is, without deinterlacing (-D)." % relative)
     # 0:1 is ffprobe for "no pixel aspect recorded", which is not the same claim
     # as a non-square one and is not worth a warning.
     if sar not in ("", "unknown", "N/A", "0:1", "1:1"):
@@ -1030,7 +1045,8 @@ def build_video_args(base: str, path: str, settings) -> str:
                                    video_filter_args(width, height,
                                                      settings.max_resolution,
                                                      settings.crop,
-                                                     settings.dolby_vision_to_hdr10))
+                                                     settings.dolby_vision_to_hdr10,
+                                                     settings.deinterlace))
 
 
 # How far short of its source an encode may measure and still be the WHOLE of it.
@@ -1291,6 +1307,10 @@ class Settings:
         self.dolby_vision_to_hdr10 = False
         self.dolby_vision_source = ""
         self.crop = ""
+        # -D: what was asked for, and the field order this file is deinterlaced
+        # with, "" for one that is not.
+        self.deinterlace_wanted = ""
+        self.deinterlace = ""
         # -u: the tier to enlarge to and the upscaler proven to work, for the
         # run; and per file, the "WxH" this one is enlarged to ("" for a file
         # that is not), the engine for its frame size, its bestsource index, the

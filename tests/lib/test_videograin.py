@@ -141,7 +141,7 @@ def probe_with(sigmas, dims="1920 1080 progressive 1:1", duration="600",
     counter = itertools.count()
     canned = list(sigmas)
 
-    def fake(input, t, cols, rows, decode_accel_args=""):
+    def fake(input, t, cols, rows, decode_accel_args="", first=""):
         i = next(counter)
         return canned[i] if i < len(canned) else ""
 
@@ -206,7 +206,7 @@ class TestGrainProbeLevel:
         # three decimals - the layout the encode's seeks are built from.
         seen = []
 
-        def fake(input, t, cols, rows, decode_accel_args=""):
+        def fake(input, t, cols, rows, decode_accel_args="", first=""):
             seen.append(t)
             return "0.34"
 

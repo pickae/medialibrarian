@@ -390,6 +390,23 @@ def interlace_verdict_of(counts: tuple | None) -> str:
     return "unknown"
 
 
+def field_order_of(counts: tuple | None, wanted: str) -> str:
+    """The field order to deinterlace this source with, "tff" or "bff", or "" for
+    one that is to be left alone. ``wanted`` names it, or is "auto" for the one
+    most of the interlaced frames have.
+
+    Only a source most of whose frames are interlaced: a telecined film has two in
+    five, and deinterlacing would blur those and leave its uneven motion. One that
+    could not be measured is deinterlaced where the order is named.
+    """
+    named = wanted if wanted in ("tff", "bff") else ""
+    if not counts or not sum(counts):
+        return named
+    if interlace_verdict_of(counts) != "interlaced":
+        return ""
+    return named or ("tff" if counts[0] >= counts[1] else "bff")
+
+
 def upscale_blocked_by_fields(counts: tuple | None) -> str:
     """Why the fields of this source rule an upscale out, or "" when they do not.
 
