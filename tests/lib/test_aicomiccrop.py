@@ -120,7 +120,7 @@ class TestOnePage:
         # The review was shown the strips the crop cuts off, one per side.
         prompt, shown = model.asked[1]
         assert "Image 1 is the strip cut off the top edge" in prompt
-        assert len(shown) == 4
+        assert len(shown) == 1
 
     @pytest.mark.parametrize("before, after, change", [
         ((50, 50, 950, 1350), (60, 60, 940, 1340), "tighter"),
@@ -142,9 +142,9 @@ class TestOnePage:
         outcome = _review(page, _Model(['{"verdict": "marks"}',
                                         '{"lost": []}']))
         assert outcome.note == (
-            "990x1390 -> 924x1324: tighter - cropped to its ink without specks; "
-            "cut the marks at the top edge (taller); the trim found "
-            "970x1376+10+4 and kept 990x1390+0+0, the crop is 924x1324+38+46")
+            "990x1390 -> 990x1344: tighter - cut the marks at the top edge "
+            "(taller); the trim found 970x1376+10+4 and kept 990x1390+0+0, the "
+            "crop is 990x1344+0+46")
 
     def test_a_page_the_trim_kept_whole_says_so(self, monkeypatch, pictures):
         page = _hair_page(monkeypatch)
@@ -164,25 +164,25 @@ class TestOnePage:
         assert outcome.box[1] == 0
         assert "a title" in outcome.note
 
-    def test_a_side_a_band_moved_goes_back_to_the_ink_not_the_trim(
+    def test_a_page_the_trim_left_whole_is_reviewed_with_its_ink_s_crop(
             self, monkeypatch, pictures):
-        # The trim kept the whole page. The ink starts at the hair, 48 pixels
-        # down, and the content below it: the sides no band moved go back to
-        # the trim's.
-        page = Page("p.jpg", W, H, (0, 0, W, H), None, "white")
+        # The ink starts at a hair 48 pixels down. The side its band moved goes back
+        # to the ink, the one the ink moved back to the trim's.
+        page = Page("p.jpg", W, H, (0, 0, W, H), (48, 48, 952, 1380), "white", True)
         mask = _mask([(20, 12, 230, 14), (12, 24, 238, 345)])
         monkeypatch.setattr(pageink, "ink_mask", lambda *_a: mask)
         model = _Model(['{"verdict": "marks"}',
                         '{"lost": ["top", "left"], "why": "a title"}'])
         outcome = _review(page, model)
-        assert "cut the marks at the top edge" in outcome.note
+        assert "cropped to its ink without specks; cut the marks at the top edge" \
+            in outcome.note
         assert outcome.box == (0, 38, 962, 1390)
 
     def test_content_in_a_strip_is_kept(self, monkeypatch, pictures):
         page = _hair_page(monkeypatch)
-        model = _Model(['{"verdict": "content"}', '{"lost": []}'])
-        outcome = _review(page, model)
-        assert outcome.box is not None and outcome.box[1] == 0
+        model = _Model(['{"verdict": "content"}'])
+        assert _review(page, model).box is None
+        assert model.answers == []
 
     def test_an_unreadable_review_keeps_the_trim(self, monkeypatch, pictures):
         page = _hair_page(monkeypatch)
@@ -228,14 +228,14 @@ class TestABook:
         found = self._review_book(self._pages(), _Model([]), review)
         assert seen == ["odd.jpg"]
         assert found == aicomiccrop.Review(
-            {"odd.jpg": (40, 60, 960, 1340)}, looked_at=1, tighter=1)
+            {"odd.jpg": (40, 60, 960, 1340)}, ["odd.jpg"])
 
     def test_a_page_whose_crop_stands_was_looked_at_too(self):
         def review(path, page, frame, reason, fuzz, asker):
             return aicomiccrop.Outcome(page, None, "the trim's crop stands")
 
         assert self._review_book(self._pages(), _Model([]), review) == (
-            aicomiccrop.Review(looked_at=1))
+            aicomiccrop.Review(looked_at=["odd.jpg"]))
 
     def test_a_failing_model_keeps_every_crop(self):
         def review(path, page, frame, reason, fuzz, asker):
@@ -245,6 +245,32 @@ class TestABook:
 
 
 class TestConvertComics:
+    @pytest.fixture(autouse=True)
+    def any_book(self, monkeypatch):
+        """A book of one page has a frame too."""
+        monkeypatch.setattr(cc.pageframe, "MIN_GROUP", 1)
+
+    def test_without_a_model_a_page_left_whole_is_cropped_by_its_ink(
+            self, tmp_path, monkeypatch):
+        book = tmp_path / "book"
+        book.mkdir()
+        for number in range(6):
+            (book / ("p%d.jpg" % number)).write_bytes(b"x")
+        usual = Page("", W, H, (40, 60, 960, 1340), (50, 70, 950, 1330), "white", True)
+        monkeypatch.setattr(cc, "_crop_page", lambda path, root, fuzz: (path, Page(
+            os.path.basename(path), W, H, *(
+                ((0, 0, W, H), (48, 4, 952, 1396)) if path.endswith("p3.jpg")
+                else (usual.box, usual.trim)), "white", True)))
+        monkeypatch.setattr(aicomiccrop, "review_book",
+                            lambda *_a, **_k: pytest.fail("asked a model"))
+        state = cc.Run(counters=cc.Counters(str(tmp_path)), crop_review=False,
+                       keep_pages=False, fuzz=10)
+        crops = state._review_crops(str(book), "book.cbz")
+        assert json.loads(pathlib.Path(crops).read_text()) == {
+            "p3.jpg": [924, 1400, 38, 0]}
+        assert [state.counters.read(name) for name in (
+            "cropsLookedAt", "cropsTighter", "cropsLooser")] == [1, 1, 0]
+
     def test_the_changed_crops_are_handed_to_convert_images(self, tmp_path,
                                                             monkeypatch):
         book = tmp_path / "book"
@@ -255,7 +281,7 @@ class TestConvertComics:
         monkeypatch.setattr(aicomiccrop, "review_book",
                             lambda pages, **_k: aicomiccrop.Review(
                                 {"Page.JPG": (10, 20, 910, 1320)},
-                                looked_at=3, tighter=1))
+                                ["Page.JPG", "other.jpg"]))
         bumped = {}
         said = []
         counters = type("C", (), {"bump": lambda self, name, n=1:
@@ -269,7 +295,7 @@ class TestConvertComics:
                                       "(1 page(s) recropped)")]
         assert json.loads(pathlib.Path(crops).read_text()) == {
             "page.jpg": [900, 1300, 10, 20]}
-        assert bumped == {"pagesRecropped": 1, "cropsLookedAt": 3,
+        assert bumped == {"pagesRecropped": 1, "cropsLookedAt": 2,
                           "cropsTighter": 1, "cropsLooser": 0}
 
     def test_with_a_card_the_pages_it_reads_are_measured_there(self, tmp_path,
@@ -309,7 +335,7 @@ class TestConvertComics:
         assert sorted(on_cpu) == [str(book / "b.png"), str(book / "c.tif")]
         page = reviewed["pages"][str(book / "a.jpg")]
         assert page == Page("a.jpg", W, H, (40, 90, 960, 1410),
-                            (50, 100, 950, 1400), "srgb(255,255,255)")
+                            (50, 100, 950, 1400), "srgb(255,255,255)", True)
 
     @pytest.mark.parametrize("mode, measured", [
         ("auto", True), ("off", False), ("always", False)])
@@ -381,8 +407,12 @@ class TestConvertComics:
         assert cc._card_page("/b/x.jpg", "/b", {
             "width": W, "height": H, "trim": {"verdict": "blank"}}) is None
 
-    def test_without_the_review_nothing_is_measured(self, tmp_path,
-                                                    monkeypatch):
+    @pytest.mark.parametrize("pages,keep", [(4, False), (9, True)])
+    def test_a_short_book_and_a_kept_one_are_not_measured(self, tmp_path,
+                                                          monkeypatch, pages, keep):
+        monkeypatch.setattr(cc.pageframe, "MIN_GROUP", 5)
+        for number in range(pages):
+            (tmp_path / ("p%d.jpg" % number)).write_bytes(b"")
         monkeypatch.setattr(cc, "_crop_page", lambda *_a: pytest.fail("measured"))
-        state = cc.Run(crop_review=False, keep_pages=False)
+        state = cc.Run(crop_review=False, keep_pages=keep)
         assert state._review_crops(str(tmp_path), "book.cbz") == ""

@@ -63,10 +63,6 @@ MIN_CUT = 4
 # The longest a picture shown may be against its width, or the other way.
 MAX_ASPECT = 40
 
-# A crop whose area differs from the trim's by at most this share is the same
-# size: a few pixels on a side.
-SAME_SIZE = 0.003
-
 # The answer's room, with the reasoning the task's effort (llmroster) takes.
 ANSWER_TOKENS = 3000
 
@@ -99,27 +95,24 @@ _detail = runlog.detail
 
 @dataclass
 class Plan:
-    """What a page's crop becomes: <box>, and the bands that could still come
-    off it. <framed> when the box is the book's usual frame around content
-    smaller than it."""
+    """What a page's crop becomes: <box>, how that was found, and the bands that
+    could still come off it."""
 
     page: pageframe.Page
-    content: pageink.Box
     box: pageink.Box
-    framed: bool = False
+    how: str = ""
     bands: list[pageframe.Band] = field(default_factory=list)
 
 
-# The crop that brings a page in line with the frame, from its ink; None when
-# there is no ink.
+# The crop of a page that stands out from the frame; None when there is no ink.
 Planner = Callable[[pageframe.Page, pageframe.Frame, pageink.Mask],
                    "Plan | None"]
 
 
 @dataclass
 class Outcome:
-    """What the review made of one page: <box> when its crop changes (None
-    when the trim's stands), and the words for the log."""
+    """What the review made of one page: <box> where it decided its crop (None
+    where the one it had stands), and the words for the log."""
 
     page: pageframe.Page
     box: pageink.Box | None
@@ -127,26 +120,18 @@ class Outcome:
 
     @property
     def change(self) -> str:
-        """Whether the page's crop is "tighter" or "looser" than the trim's,
-        by its area, or the "same"."""
-        if self.box is None:
-            return "same"
-        share = _area(self.box) / _area(self.page.box)
-        if abs(share - 1) <= SAME_SIZE:
-            return "same"
-        return "looser" if share > 1 else "tighter"
+        """The crop against the trim's (:func:`pageframe.change`)."""
+        return ("same" if self.box is None
+                else pageframe.change(self.page.box, self.box))
 
 
 @dataclass
 class Review:
-    """What the review made of one book: the crops that change, by page name,
-    how many pages were looked at again, and how many of those came out
-    tighter and looser than the trim left them."""
+    """What the review made of one book: the crops it decided, by page name, and
+    the pages it looked at."""
 
     boxes: dict[str, pageink.Box] = field(default_factory=dict)
-    looked_at: int = 0
-    tighter: int = 0
-    looser: int = 0
+    looked_at: list[str] = field(default_factory=list)
 
 
 def enabled() -> bool:
@@ -249,31 +234,6 @@ def cut_regions(page: pageframe.Page, keep: pageink.Box
     return found
 
 
-def _size(box: pageink.Box) -> str:
-    return "%dx%d" % (box[2] - box[0], box[3] - box[1])
-
-
-def _area(box: pageink.Box) -> int:
-    return (box[2] - box[0]) * (box[3] - box[1])
-
-
-def _place(box: pageink.Box) -> str:
-    return "%s+%d+%d" % (_size(box), box[0], box[1])
-
-
-def _recropped(page: pageframe.Page, box: pageink.Box, steps: list[str],
-               reason: str) -> Outcome:
-    """<page> cropped to <box>, with every box it had and why in its note."""
-    outcome = Outcome(page, box, "")
-    whole = page.box == (0, 0, page.width, page.height)
-    outcome.note = (
-        "%s -> %s: %s - %s (%s); the trim found %s and kept %s, the crop is %s"
-        % (_size(page.box), _size(box), outcome.change, "; ".join(steps),
-           reason, _place(page.trim) if page.trim else "no box",
-           "the whole page" if whole else _place(page.box), _place(box)))
-    return outcome
-
-
 class _Asker:
     """One bound model, asked one picture at a time and counted."""
 
@@ -304,8 +264,7 @@ def _review_page(path: str, page: pageframe.Page,
     if found is None:
         return Outcome(page, None, "kept the trim's crop (no ink found)")
     box = found.box
-    steps = ["framed like the book's other pages" if found.framed
-             else "cropped to its ink without specks"]
+    steps = [found.how] if found.how else []
     before_strips = box
     for strip in found.bands:
         dest = "%s.strip-%s.jpg" % (path, strip.side)
@@ -353,9 +312,10 @@ def _review_page(path: str, page: pageframe.Page,
         steps.append("put back the %s side(s) the review found content on (%s)"
                      % (", ".join(sorted(lost)), why))
     if box == page.box:
-        return Outcome(page, None, "the trim's crop stands (%s)"
+        return Outcome(page, box, "the trim's crop stands (%s)"
                        % "; ".join(steps))
-    return _recropped(page, box, steps, reason)
+    return Outcome(page, box, pageframe.recropped(
+        page, box, "%s (%s)" % ("; ".join(steps), reason)))
 
 
 def restored(box: pageink.Box, original: pageink.Box,
@@ -426,13 +386,12 @@ def review_book(
                                            "(the model failed: %s)" % error)
 
                     outcomes = llmclient.at_once(odd, one, bound.lanes())
-                    found.looked_at = len(outcomes)
+                    found.looked_at = [outcome.page.name for outcome in outcomes]
                     for outcome in outcomes:
                         name = os.path.splitext(outcome.page.name)[0]
                         if outcome.box is not None:
                             found.boxes[outcome.page.name] = outcome.box
-                            found.tighter += outcome.change == "tighter"
-                            found.looser += outcome.change == "looser"
+                        if outcome.box not in (None, outcome.page.box):
                             _log("%s: %s recropped %s" % (label, name,
                                                           outcome.note))
                         else:
