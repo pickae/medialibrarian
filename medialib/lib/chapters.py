@@ -593,6 +593,12 @@ def _tell_unread(target: str, rows: Sequence[str]) -> None:
                     % (os.path.basename(target), unread, len(starts)))
 
 
+# The clock of an MP4, in ticks a second. Left to itself, ffmpeg can choose one so
+# fine for a file that also holds a transcript that a chapter of a few seconds no
+# longer fits it, and then only the first 255 chapters are kept.
+MP4_CLOCK = ["-movie_timescale", "1000"]
+
+
 def _is_mp4(path: str) -> bool:
     """Whether this target's chapters are a TRACK rather than a tag.
 
@@ -790,7 +796,8 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
                   # not take back as one.
                   *([] if book else ["-map", "-0:d"]),
                   "-map_metadata", "1" if book else "0", "-map_chapters", "1",
-                  "-c", "copy", staged])
+                  "-c", "copy", *(MP4_CLOCK if _is_mp4(target) else []),
+                  staged])
     safety.remove_quietly(metadata_file)
     if getattr(result, "returncode", 0) != 0 or not os.path.isfile(staged) \
             or os.path.getsize(staged) <= 0 \
