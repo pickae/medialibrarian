@@ -418,13 +418,15 @@ def _tracks(pairs: Sequence[_Pair], scratch: str, log: Callable[[str], None]
         elif differs and theirs.audio:
             own = next((track for track in theirs.audio if track.stream == pair.audio[1]),
                        theirs.audio[0])
-            log("  %s of the %s heard otherwise than in the longest cut, so its own "
-                "soundtrack is added: %s" % (
-                    _count(len(differs), "join"), pair.other.name,
+            called = pair.other.edition or "Shorter Cut"
+            log("  %s: at %s the sound is not the longest cut's, so its own soundtrack "
+                "is added: %s" % (
+                    called, _count(len(differs), "join"),
                     ", ".join(_clock(at) for at in differs[:5])
                     + (", ..." if len(differs) > 5 else "")))
-            wanted.append(("own", own._replace(name=padding.padded_name(
-                own.name, pair.other.edition or "Shorter Cut")), fill))
+            if all(track.stream != own.stream for _kind, track, _filling in wanted):
+                wanted.append(("own", own._replace(
+                    name=padding.padded_name(own.name, called)), fill))
         for kind, track, filling in wanted:
             key = (kind, track.language, "" if kind == "soundtrack"
                    else track.name.casefold())
@@ -450,10 +452,7 @@ def _plays(pairs: Sequence[_Pair]) -> list[multicut.Play]:
     names = multicut.edition_names([pairs[0].backbone.edition,
                                     *(pair.other.edition for pair in pairs)])
     marks = _marks(pairs)
-    begins = mediaprobe.document(pairs[0].backbone.path, "-show_entries",
-                                 "format=start_time").get("format") or {}
-    # The times read with ffmpeg count from the start of the file's first track.
-    late = max(0.0, float(begins.get("start_time") or 0))
+    late = multicut.begins(pairs[0].backbone.path)
 
     def play(name: str, frames: tuple[tuple[int, int], ...]) -> multicut.Play:
         ranges = [(multicut.edge(times, first) + (late if first else 0.0),

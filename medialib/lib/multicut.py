@@ -30,7 +30,7 @@ from xml.etree import ElementTree as ET
 from medialib.lib import cutmap, editionchapters, mediaprobe
 from medialib.lib.chapterdb import _stamp
 
-__all__ = ["TAG", "Atom", "Play", "atoms", "chapters_xml", "edition_names", "identity",
+__all__ = ["TAG", "Atom", "Play", "atoms", "begins", "chapters_xml", "edition_names", "identity",
            "made_from", "other_at_joins", "played", "tags_xml", "wrong"]
 
 TAG = "MEDIALIB_MULTICUT"
@@ -92,6 +92,16 @@ def played(found: cutmap.CutMap) -> tuple[tuple[int, int], ...]:
         else:
             ranges.append((first, end))
     return tuple(ranges)
+
+
+def begins(path: str) -> float:
+    """When the first track of a file starts, in seconds: what the times of a
+    :class:`cutmap.Film` count from, where chapters count from 0."""
+    found = mediaprobe.document(path, "-show_entries", "format=start_time")
+    try:
+        return max(0.0, float((found.get("format") or {}).get("start_time") or 0))
+    except ValueError:
+        return 0.0
 
 
 def edge(times, frame: int) -> float:
@@ -365,15 +375,17 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
     return ""
 
 
-def _sound_wrong(made: cutmap.Film, longest: cutmap.Film, found: cutmap.CutMap) -> str:
+def _sound_wrong(made: cutmap.Film, longest: cutmap.Film, found: cutmap.CutMap,
+                 later: float = 0.0) -> str:
     """Whether the sound after a join is not at its place, which is where the longest
-    cut's file has it."""
+    cut's file has it. That file starts ``later`` than the finished one, in seconds."""
     if made.loudness is None or longest.loudness is None:
         return ""
     for one in found.shared:
         by = _apart(longest.loudness, made.loudness, one._replace(other=one.backbone))
-        if by is not None and abs(by) > _IN_STEP:
-            return "its sound is %d ms off after %s" % (by * 10, _clock(one.other.start))
+        if by is not None and abs(by - _hop(later)) > _IN_STEP:
+            return "its sound is %d ms off after %s" % (
+                (by - _hop(later)) * 10, _clock(one.other.start))
     return ""
 
 
@@ -390,17 +402,22 @@ def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
             or [one.default for one in editions] != [not at for at in range(len(plays))]:
         return ["its editions are not those of the cuts"]
     said = []
+    starts = begins(path)
+    times = made.times + starts
+    later = begins(longest.path) - starts
     own: list[tuple[cutmap.CutMap | None, cutmap.Film]] = [(None, longest), *others]
     compared = [editions[at] for at in which] if which else editions
     for edition, (found, film) in zip(compared, own, strict=True):
-        shown = _shown(edition, made.times)
+        shown = _shown(edition, times)
         why = _picture_wrong(made, shown, film, found)
         frame = cutmap._middle_step(film.times)
         length = float(film.times[-1] - film.times[0]) + frame
+        if edition.chapters[0].start == 0:
+            length += float(times[0])
         if not why and abs(edition.seconds - length) > 2 * frame + 0.001 * len(plays):
             why = "it plays %s, not %s" % (_clock(edition.seconds), _clock(length))
         if not why and found is not None:
-            why = _sound_wrong(made, longest, found)
+            why = _sound_wrong(made, longest, found, later)
         if why:
             said.append("%s: %s" % (edition.name, why))
     return said

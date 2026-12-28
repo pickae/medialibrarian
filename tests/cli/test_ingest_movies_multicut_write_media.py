@@ -66,6 +66,11 @@ def sources(tmp_path_factory):
         at, seconds // 60, seconds % 60, at, name) for at, (seconds, name) in enumerate(
             ((0, "Harbour"), (50, "Storm"), (100, "Salt")), 1))
     (film / "marks.txt").write_text(marks)
+    # A film whose first frame and sound come a little after 0.
+    late = str(film / "late.mkv")
+    subprocess.run(["mkvmerge", "-q", "-o", late, "--sync", "0:125", "--sync", "1:125",
+                    str(film / LONG)], check=True)
+    os.replace(late, film / LONG)
     subprocess.run(["mkvpropedit", "-q", str(film / LONG), "--chapters",
                     str(film / "marks.txt")], check=True)
     os.remove(film / "marks.txt")
@@ -116,8 +121,8 @@ def test_one_file_plays_both_cuts(folder, tmp_path):
     made = str(folder / FILM / MADE)
     extended, shorter = editionchapters.editions(made)
     assert (extended.name, extended.default, shorter.name) == ("Extended", True, "Shorter cut")
-    assert extended.seconds == pytest.approx(170, abs=0.05)
-    assert shorter.seconds == pytest.approx(135, abs=0.05)
+    assert extended.seconds == pytest.approx(170.125, abs=0.05)
+    assert shorter.seconds == pytest.approx(135.125, abs=0.05)
     # The second chapter begins in the scene that was left out.
     assert [(round(at), name) for at, name in shorter.played_marks()] == [
         (0, "Harbour"), (45, "Storm"), (85, "Salt")]
