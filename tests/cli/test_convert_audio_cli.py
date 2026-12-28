@@ -126,9 +126,10 @@ class TestTheProgressCounter:
                 handle.truncate(20_000_000_000 if name.startswith("long")
                                 else 100_000)
         done = convert.run("convert-audio", "-j", 4, inputs, outputs)
+        assert done.returncode == 0, done.stdout + done.stderr
         return [(int(n), int(total) if total else None) for n, total in
                 re.findall(r"^\[(\d+)(?:/(\d+))?\] [^:\n]+:", done.stderr,
-                           re.M)]
+                           re.M)], done.stderr
 
     @pytest.mark.parametrize("names,jobs", [
         # three short files stay whole
@@ -140,8 +141,8 @@ class TestTheProgressCounter:
     ], ids=["nothing chunked", "mixed", "all chunked"])
     def test_every_line_counts_the_same_queue(self, convert, tmp_path, names,
                                               jobs):
-        lines = self._lines(convert, tmp_path, names)
-        assert len(lines) == jobs
+        lines, said = self._lines(convert, tmp_path, names)
+        assert len(lines) == jobs, said
         assert max(n for n, _total in lines) == jobs
         denominators = {total for _n, total in lines if total is not None}
         assert denominators <= {jobs}
