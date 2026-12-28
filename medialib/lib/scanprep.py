@@ -56,13 +56,15 @@ from medialib.lib import (
 )
 
 __all__ = ["PAPER_STEPS_VARIABLE", "STEPS", "STEPS_VARIABLE", "Judge", "Part",
-           "Prepared", "Report", "lean", "prepare", "steps_wanted"]
+           "Prepared", "Report", "crop_wanted", "lean", "prepare", "steps_wanted"]
 
 # What is done to the documents a user converts, and to the papers of a library,
 # whose page numbers others may refer to.
 STEPS_VARIABLE = "documentScanPrep"
 PAPER_STEPS_VARIABLE = "paperScanPrep"
 STEPS = ("clean", "split", "straighten")
+# Done as a document is written, by medialib.lib.scancrop.
+CROP = "crop"
 
 # Says of pictures of sheets, given a folder for its files, which of them show
 # two facing pages.
@@ -170,6 +172,12 @@ class _Look(NamedTuple):
     lean: float | None
     sheet: scansheets.Sheet | None
     specks: Sequence[pagedirt.Mark] = ()
+
+
+def crop_wanted() -> bool:
+    """Whether the setting for documents asks for their crop."""
+    return CROP in map(enums.shell_lower,
+                       settings.value(STEPS_VARIABLE).replace(",", " ").split())
 
 
 def steps_wanted(variable: str = STEPS_VARIABLE) -> tuple[str, ...]:

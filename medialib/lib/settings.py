@@ -191,8 +191,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("documentScanPrep", "What is done to the scanned pages of a "
             "document before they are read, any of `clean` (specks are covered "
             "with the colour of the paper), `split` (a sheet that shows "
-            "two facing pages becomes two pages) and `straighten` (crooked "
-            "pages are turned straight), or `none`", ("ocr-document",)),
+            "two facing pages becomes two pages), `straighten` (crooked "
+            "pages are turned straight) and `crop` (the paper around the print "
+            "is hidden, as with `-c`), or `none`", ("ocr-document",)),
     Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
             "papers of a library. Splitting changes the page numbers of a "
             "paper, which notes and citations may refer to",
