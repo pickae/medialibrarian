@@ -229,6 +229,9 @@ class MediaServer(Protocol):
 
     def add_to_watchlist(self, key: str) -> None: ...
 
+    # Has it scan a folder again.
+    def rescan(self, folder: str) -> None: ...
+
 
 PROVIDERS: dict[str, Provider] = {
     "plex": Provider(

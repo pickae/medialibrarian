@@ -8,6 +8,7 @@ Letterboxd, in any pair. Films go everywhere, episodes between media servers.
 
     videoserver-sync --from plex --to jellyfin
     videoserver-sync --from plex --to jellyfin -w "/tv/Moss Harbour (2005)"
+    videoserver-sync --from plex --to jellyfin -wr /films
     videoserver-sync --from letterboxd=export.zip --to plex -b
     videoserver-sync --from plex --to letterboxd -w
 
@@ -15,7 +16,7 @@ Letterboxd, in any pair. Films go everywhere, episodes between media servers.
 | --- | --- |
 | **Takes** | two providers, and the settings a server is reached with: `plexUrl` and `plexToken`, or `jellyfinUrl`, `jellyfinApiKey` and `jellyfinUser` |
 | **Writes** | nothing without `-w`; with it, what `--to` lacks, on the server or into a CSV for Letterboxd's importer |
-| **Input** | `--from` is only read, except with `-b`; no media file is touched |
+| **Input** | `--from` is only read, except with `-b`; media files are renamed only with `-r` and `-w`, and never changed |
 | **Network** | the servers named, plex.tv (Plex's watchlist), Letterboxd's RSS feed when given an account's name, TheMovieDB when `tmdbApiKey` is set, and, under `-A`, a configured language model when `letterboxdMatchLlm` is on |
 
 ## Default behavior
@@ -47,6 +48,50 @@ by its show's folder too. Any number of paths can be given. With Letterboxd,
 which keeps no files, a path is refused.
 
 A watchlist belongs to the account, so neither `-s` nor a path limits it.
+
+## Renaming for the other server (`-r`)
+
+`-r <path>...` also renames the films and shows in each path, where `--to` would
+misread their names. A path can be a library, a shelf, a film, a show or a file.
+Only what would be misread is renamed. Without `-w` the new names are listed and
+nothing is renamed.
+
+| For | What is renamed |
+| --- | --- |
+| **Jellyfin** (12 or later) | the versions of a film that has several, with their sidecars: `Your Film (2020) {imdb-…} {edition-Colorized}.mkv` becomes `Your Film (2020) {imdb-…} - Colorized.mkv`, parts become ` - Part1`, and `(old)` becomes ` - old`. The folder gets the id tag where only its files have it |
+| **Plex** | the id tag, `[imdbid-…]` to `{imdb-…}`, on a film's folder and files and on a show's folder; and the folders `extras`, `extra` and `clips`, to `Other` |
+
+- **Everything else is left alone.** Jellyfin 12 reads Plex's id tags, episodes and
+  films with one version as they are. An id tag is never turned into the form
+  with square brackets, which Plex does not read.
+- **For Plex, version labels stay** (` - Colorized`). `-E` writes them as
+  `{edition-Colorized}` where a film has several versions; a resolution, `AV1` and
+  `old` stay labels, and so does a name over 32 characters, Plex's limit.
+- **A folder is left as it is, and listed**, where a video in it is not named for
+  the folder, two files would get one name, or a name would be too long.
+- **A single file** is renamed with its sidecars. The run names what else in its
+  folder has to be renamed before the server reads it right.
+- Nothing is overwritten. A folder whose files could not all be renamed keeps its
+  name, and the run ends with an error.
+- Every rename is written to `logs/videoserver-sync-renames-<date>.tsv`, the old
+  path and the new one, as it is made.
+- The converted copy of a split episode is listed: Jellyfin takes its parts for
+  versions of their own, and no name changes that.
+
+**Then set `mediaServer`** ([settings](../settings.md)) to the new server. Otherwise
+the next `ingest-movies` or `ingest-series` that tags the library writes the old
+names back. The run reminds you of it.
+
+**Run it twice.** A server may take a renamed film for a new one that nobody has
+watched. So both servers are read first, and what they say of each renamed film
+or episode is kept. After the renames both are asked to scan the folders again,
+and the run says how many items wait for that. The same command, run once the
+servers have scanned, carries them over and renames nothing. If either server
+cannot be read, nothing is renamed.
+
+A renamed edition may lose its watched state on the `--from` server, and on Plex
+its edition name too. What is kept goes to `--to` only. A `--from` server that forgets a renamed film gets it
+back with `-b`.
 
 ## The providers
 
@@ -126,7 +171,8 @@ never uploaded, and it is offered again.
 
 `data/videoserver-sync/` (`-S`) holds one file for each provider and account,
 whichever other provider it was synced with: what it had, the days a run caused
-itself, the rows waiting to be uploaded, and the ids TheMovieDB gave.
+itself, the rows waiting to be uploaded, the ids TheMovieDB gave, and what it said
+of renamed files that the other side does not have yet.
 
 **Keep these files.** Without the one of a server, a day a run caused there
 would look like a day the film was watched. A file that is there and cannot be

@@ -236,6 +236,19 @@ def test_a_cache_from_another_server_is_not_read(curl):
     assert "2019-01-01" not in film.dates
 
 
+def test_a_folder_is_scanned_again_by_its_path(curl):
+    _server().rescan("/films/Lantern (2007)")
+    assert "/Library/Media/Updated" in curl[0] and 'request = "POST"' in curl[0]
+    assert _body(curl[0]) == {"Updates": [
+        {"Path": "/films/Lantern (2007)", "UpdateType": "Modified"}]}
+
+
+def test_the_server_says_its_version(curl, monkeypatch):
+    assert _server().version() == ""
+    monkeypatch.setitem(_ANSWERS, "/System/Info/Public", {"Version": "12.4.0"})
+    assert _server().version() == "12.4.0"
+
+
 def test_a_moment_is_read_as_its_local_day():
     assert jellyfinserver._day("") == ""
     assert jellyfinserver._day("not a date") == ""

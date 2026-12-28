@@ -4,7 +4,7 @@ Usage:
     videoserver-sync [options] --from <provider>[=<which>]
                      --to <provider>[=<which>] [<path>...]
 Between two media servers, a <path>, a file or a folder, limits the run to the
-films and episodes in it.
+films and episodes in it. With -r it says what is renamed.
 Providers:
     plex[=<number>]     The Plex server plexUrl and plexToken name. <number> is
                         another account's on it, listed at <plexUrl>/accounts,
@@ -40,6 +40,11 @@ Options:
                     Only the servers' libraries with these titles,
                     comma-separated. Default: every one. A watchlist belongs to
                     the account, and is not limited by it, nor by a <path>.
+    -r, --rename    Also rename the films and shows in each <path>, where
+                    they are named in a way --to would misread. With -w; without
+                    it the new names are only listed.
+    -E, --editions  With -r and --to plex: write the version labels of a
+                    film kept in several cuts as Plex's {edition-...}.
     -o, --output <file>
                     Where a provider that takes a file gets it. Default:
                     logs/<provider>-import-<date>.csv in the medialib data

@@ -20,6 +20,9 @@ from medialib.lib.watchsync import Can, State, listed
 
 __all__ = ["JellyfinSync", "open_provider"]
 
+# The first version that reads an id in curly brackets.
+_READS_PLEX_NAMES = 12
+
 
 class JellyfinSync(ServerSync):
 
@@ -36,6 +39,17 @@ class JellyfinSync(ServerSync):
         side = super().read(kept, whole)
         self._items = side.items
         return side
+
+    def misreads(self) -> str:
+        try:
+            version = self.server.version()
+        except MediaServerError as error:
+            raise ProviderError(str(error)) from error
+        major = version.partition(".")[0]
+        if major.isdigit() and int(major) >= _READS_PLEX_NAMES:
+            return ""
+        return ("Jellyfin reads ids as Plex has them written from version %d on, "
+                "and this is %s" % (_READS_PLEX_NAMES, version or "an unknown one"))
 
     def _want(self, state: State) -> str:
         found, _missing = listed([state], self._items)

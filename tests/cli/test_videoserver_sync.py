@@ -580,6 +580,195 @@ def test_a_copy_outside_the_path_is_left_out_where_one_is_inside():
         assert len(made.changes) == count
 
 
+# --- renaming ---------------------------------------------------------------------
+
+MOSS = Film("Moss", "1999", imdb="tt0000001")
+MOSS_NAME = "Moss (1999) {imdb-tt0000001}"
+AS_PLEX = (MOSS_NAME, MOSS_NAME + " {edition-DC}")
+AS_JELLYFIN = (MOSS_NAME, MOSS_NAME + " - DC")
+
+
+@pytest.fixture
+def cuts(world, monkeypatch, tmp_path):
+    """A film in two cuts, on this computer and on both servers: Plex has both
+    watched, the second twice. Each server lists what it saw at its last scan."""
+    folder = tmp_path / "films" / MOSS_NAME
+    folder.mkdir(parents=True)
+    for name in AS_PLEX:
+        (folder / (name + ".mkv")).write_text(name)
+    world.folder = folder
+    world.version, world.scanned = "12.4.0", []
+    world.played = {}
+
+    def listed(root):
+        return [("%s/%s/%s" % (root, MOSS_NAME, path.name), path.stem)
+                for path in sorted(folder.glob("*.mkv"))]
+
+    def scan_plex():
+        """What was renamed is a new film to Plex, which nobody has watched."""
+        old = {movie.files: movie for movie in world.plex.movies.values()}
+        world.plex.movies = {
+            path: old.get((path,)) or Movie(path, MOSS, False, "Films",
+                                            edition=stem[len(MOSS_NAME):], files=(path,))
+            for path, stem in listed("/data")}
+
+    def scan_jellyfin():
+        world.items = [{"Id": "j%d" % number, "Type": "Movie", "Name": "Moss",
+                        "ProductionYear": 1999, "ProviderIds": {"Imdb": "tt0000001"},
+                        "UserData": {}, "MediaSources": [{"Path": path}]}
+                       for number, (path, _stem) in enumerate(listed("/media"))]
+    scan_plex()
+    scan_jellyfin()
+    world.scan_plex, world.scan_jellyfin = scan_plex, scan_jellyfin
+    world.plex.movies = {
+        key: movie._replace(played=True, times=1 + bool(movie.edition))
+        for key, movie in world.plex.movies.items()}
+    world.plex.rescan = lambda path: world.scanned.append(("plex", path))
+    ask = _Jellyfin._ask
+
+    def asked(server, path, params=(), method="GET", body=None):
+        if path == "/System/Info/Public":
+            return {"Version": world.version}
+        if path == "/Library/Media/Updated":
+            world.scanned.append(("jellyfin", body["Updates"][0]["Path"]))
+            return None
+        if path == "/Items":
+            return {"Items": [] if "isFavorite" in dict(params) else world.items}
+        if path.startswith("/UserItems/"):
+            name = path.split("/")[2]
+            (item,) = [item for item in world.items if item["Id"] == name]
+            item["UserData"] = {**item["UserData"], **body}
+            world.played[item["MediaSources"][0]["Path"].rsplit("/", 1)[1]] = body
+            return item["UserData"]
+        return ask(server, path, params, method, body)
+    monkeypatch.setattr(_Jellyfin, "_ask", asked)
+    monkeypatch.setattr(sync.commands, "logs_file",
+                        lambda _script_dir, name: str(tmp_path / name))
+    return world
+
+
+def _names(world):
+    return tuple(sorted((path.stem for path in world.folder.glob("*.mkv")), key=len))
+
+
+def _renames_said(world):
+    return [line for path in world.dir.glob("videoserver-sync-renames-*.tsv")
+            for line in path.read_text().splitlines()]
+
+
+def test_a_dry_run_says_the_new_names_and_changes_nothing(cuts, capsys):
+    assert cuts.run("plex", "jellyfin", "-r", str(cuts.folder)) == 0
+    said = capsys.readouterr().err
+    assert '-> "%s.mkv"' % AS_JELLYFIN[1] in said and "Add -w" in said
+    assert _names(cuts) == AS_PLEX and not cuts.scanned and not cuts.played
+    assert not _renames_said(cuts) and not cuts.kept("plex")["moved"]
+
+
+def test_what_plex_forgets_of_a_renamed_film_reaches_jellyfin(cuts, capsys):
+    path = str(cuts.dir / "films")
+    assert cuts.run("plex", "jellyfin", "-wr", path) == 0
+    assert _names(cuts) == AS_JELLYFIN and len(_renames_said(cuts)) == 1
+    assert cuts.scanned == [("plex", "/data/" + MOSS_NAME),
+                            ("jellyfin", "/media/" + MOSS_NAME)]
+    # The one that kept its name is told at once, the other once it is scanned.
+    assert set(cuts.played) == {AS_PLEX[0] + ".mkv"}
+    said = capsys.readouterr().err
+    assert "1 renamed item(s) wait" in said and "Set mediaServer to jellyfin" in said
+
+    cuts.scan_plex()
+    assert not cuts.plex.movies["/data/%s/%s.mkv" % (MOSS_NAME, AS_JELLYFIN[1])].played
+    assert cuts.run("plex", "jellyfin", "-w") == 0
+    assert "1 renamed item(s) wait" in capsys.readouterr().err
+
+    cuts.scan_jellyfin()
+    assert cuts.run("plex", "jellyfin", "-wr", path) == 0
+    assert cuts.played[AS_JELLYFIN[1] + ".mkv"]["Played"]
+    assert cuts.played[AS_JELLYFIN[1] + ".mkv"]["PlayCount"] == 2
+    said = capsys.readouterr().err
+    assert "Nothing to rename" in said and "wait" not in said
+    assert len(_renames_said(cuts)) == 1 and cuts.kept("plex")["moved"] == []
+
+    # What Plex says of it counts again from now on.
+    cuts.played.clear()
+    assert cuts.run("plex", "jellyfin", "-w") == 0
+    assert cuts.played == {}
+
+
+def test_what_the_target_forgets_of_a_renamed_film_is_told_to_it_again(cuts):
+    cuts.run("plex", "jellyfin", "-wr", str(cuts.folder))
+    cuts.scan_jellyfin()
+    cuts.run("plex", "jellyfin", "-w")
+    # And back, to a Plex that has to see it as another cut.
+    assert cuts.run("jellyfin", "plex", "-wrE", str(cuts.folder)) == 0
+    assert _names(cuts) == AS_PLEX
+    cuts.scan_plex()
+    cuts.items = []
+    assert cuts.run("jellyfin", "plex", "-w") == 0
+    assert cuts.plex.movies["/data/%s/%s.mkv" % (MOSS_NAME, AS_PLEX[1])].played
+
+
+def test_a_part_not_carried_yet_keeps_what_is_known(cuts):
+    cuts.run("plex", "jellyfin", "-wr", str(cuts.folder))
+    cuts.scan_plex()
+    cuts.scan_jellyfin()
+    assert cuts.run("plex", "jellyfin", "-w", "-O", "ratings") == 0
+    assert len(cuts.kept("plex")["moved"]) == 1
+    assert cuts.run("plex", "jellyfin", "-w") == 0
+    assert cuts.played[AS_JELLYFIN[1] + ".mkv"]["Played"]
+    assert cuts.kept("plex")["moved"] == []
+
+
+@pytest.mark.parametrize("broken", ["plex", "jellyfin"])
+def test_a_server_that_cannot_be_read_leaves_every_name(cuts, monkeypatch, capsys,
+                                                        broken):
+    def library(*_args):
+        raise MediaServerError("no answer")
+    monkeypatch.setattr({"plex": _Plex, "jellyfin": _Jellyfin}[broken], "library",
+                        library)
+    assert cuts.run("plex", "jellyfin", "-wr", str(cuts.folder)) == 1
+    assert _names(cuts) == AS_PLEX and "no answer" in capsys.readouterr().err
+
+
+def test_what_is_known_is_kept_before_anything_is_renamed(cuts, monkeypatch):
+    def stopped(*_args):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(sync.serverrename, "carry_out", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        cuts.run("plex", "jellyfin", "-wr", str(cuts.folder))
+    (kept,) = cuts.kept("plex")["moved"]
+    assert kept["watched"] and kept["files"] == [
+        "/data/%s/%s.mkv" % (MOSS_NAME, AS_JELLYFIN[1])]
+
+
+def test_a_rename_that_is_refused_fails_the_run_and_the_rest_goes_on(cuts, monkeypatch,
+                                                                     capsys):
+    monkeypatch.setattr(sync.serverrename.safety, "safe_rename",
+                        lambda *_args: False)
+    assert cuts.run("plex", "jellyfin", "-wr", str(cuts.folder)) == 1
+    assert "could not be renamed" in capsys.readouterr().err
+    assert len(cuts.played) == 2 and cuts.kept("plex")["moved"] == []
+
+
+def test_a_jellyfin_that_does_not_read_the_names_is_refused(cuts, capsys):
+    cuts.version = "10.11.0"
+    assert cuts.run("plex", "jellyfin", "-wr", str(cuts.folder)) == 1
+    assert "10.11.0" in capsys.readouterr().err and _names(cuts) == AS_PLEX
+    # Without renaming, any version will do.
+    assert cuts.run("plex", "jellyfin", "-w", str(cuts.folder)) == 0
+
+
+@pytest.mark.parametrize("source, target, options, message", [
+    ("plex", "jellyfin", ["-r"], "needs the <path>"),
+    ("plex", "EXPORT", ["-r"], "Letterboxd keeps none"),
+    ("plex", "jellyfin", ["-E"], "-E needs -r"),
+    ("plex", "jellyfin", ["-rE", "PATH"], "Jellyfin does not have")])
+def test_a_renaming_that_cannot_be_done_is_refused(cuts, capsys, source, target,
+                                                   options, message):
+    options = [str(cuts.folder) if option == "PATH" else option for option in options]
+    assert cuts.run(source, target, "-w", *options) == 1
+    assert message in capsys.readouterr().err and _names(cuts) == AS_PLEX
+
+
 # --- a provider nobody knows ----------------------------------------------------
 
 class _Shelf:
