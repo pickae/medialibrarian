@@ -81,6 +81,23 @@ def style() -> mediaserver.SeriesNaming:
     return mediaserver.naming().series
 
 
+def styles() -> list[mediaserver.SeriesNaming]:
+    """Every way medialib names episodes, :func:`style` first."""
+    return list(dict.fromkeys(
+        [style(), *(server.series for server in mediaserver.PROVIDERS.values())]))
+
+
+def style_of(stem: str) -> mediaserver.SeriesNaming:
+    """The style an episode is named in already, or :func:`style`."""
+    span = episodes.episode_span(stem)
+    if span is not None:
+        for one in styles():
+            if stem[:span[0]].endswith(one.before) and stem[span[0]] == (
+                    "s" if one.token == "plex" else "S"):
+                return one
+    return style()
+
+
 def safe_title(title: str) -> str:
     """A catalogue's title as a file name may carry it."""
     for character, written in _UNSAFE:

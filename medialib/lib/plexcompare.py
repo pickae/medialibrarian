@@ -11,8 +11,10 @@ the audio decides: :func:`measure_offset` cross-correlates the two soundtracks
 at several points of the film, and where the offsets found lie on one straight
 line (:meth:`Offset.timing`) the two are one cut - a logo more or less in front
 is the line's start, and a copy running at another speed (24 against 23.976
-frames a second, or PAL's 25) is its slope. Only without that measurement do
-the lengths decide, a minute or more apart being two versions.
+frames a second, or PAL's 25) is its slope. Where they do not
+(:attr:`Offset.cut_inside`) they are two versions, however close their lengths.
+Only without that measurement do the lengths decide, a minute or more apart
+being two versions.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import json
 import subprocess
 from typing import NamedTuple
 
-from medialib.lib import audiotracks, chapterdb, filmrecord
+from medialib.lib import audiotracks, chapterdb, filmrecord, objectaudio
 
 __all__ = ["Audio", "Profile", "Comparison", "Offset", "Timing",
            "read_profile", "compare", "different_versions",
@@ -55,6 +57,8 @@ _POINTS = (0.1, 0.3, 0.5, 0.7, 0.9)
 # How far either side of where the new window starts the old one is searched,
 # beyond the length difference itself.
 _REACH = 30.0
+# How much earlier than wanted a window is read from, in seconds.
+_RUN_UP = 2.0
 # The envelope's step, in samples: a hundredth of a second.
 _HOP = _RATE // 100
 # How far either side of the envelope's match the waveform is searched.
@@ -77,7 +81,9 @@ class Audio(NamedTuple):
     (what ffmpeg's ``-map 0:a:N`` takes), and what it is. ``track`` is its id
     in the file (what mkvmerge's ``-a`` takes), ``ietf`` its BCP 47 tag and
     ``rate`` its sample rate - all three what carrying it into another file
-    needs."""
+    needs. ``codec`` is its Matroska codec id, ``ex`` whether it is Dolby
+    Surround EX, ``default`` its flag, and ``padded`` whether it is another cut's,
+    filled with the film's own sound (:mod:`medialib.lib.padding`)."""
 
     stream: int
     language: str
@@ -88,6 +94,10 @@ class Audio(NamedTuple):
     track: int = -1
     ietf: str = ""
     rate: int = 0
+    codec: str = ""
+    ex: bool = False
+    default: bool = False
+    padded: bool = False
 
 
 class Profile(NamedTuple):
@@ -119,10 +129,12 @@ class Comparison(NamedTuple):
 class Offset(NamedTuple):
     """The delay to give the old file's tracks when muxing them into the new
     one, in milliseconds - one per point measured, None where nothing
-    matched."""
+    matched. ``waves`` says of each point whether the waveforms matched too, not
+    just how loud the two are."""
 
     at: tuple
     ms: tuple
+    waves: tuple = ()
 
     @property
     def measured(self) -> list:
@@ -137,6 +149,21 @@ class Offset(NamedTuple):
     def ms_median(self) -> int:
         found = sorted(self.measured)
         return found[len(found) // 2]
+
+    @property
+    def cut_inside(self) -> bool:
+        """Whether the offsets measured say that something was cut or added
+        inside the film: that they lie on no line. Of two alone, that they are
+        neither one offset nor as far apart as another speed puts them."""
+        if self.timing() is not None or len(self.measured) < 2:
+            return False
+        if len(self.measured) > 2:
+            return True
+        (at, ms), (later, other) = (
+            point for point in zip(self.at, self.ms, strict=True)
+            if point[1] is not None)
+        drift = (other - ms) / 1000.0 / (later - at)
+        return not self.consistent and not _rates(1.0 / (1.0 - drift))
 
     def timing(self, tolerance_ms: int = CONSISTENT_MS) -> Timing | None:
         """Where the old file's moments fall in the new one, when the offsets
@@ -166,6 +193,23 @@ class Offset(NamedTuple):
         drift = slope / 1000.0
         speed = 1.0 / (1.0 - drift)
         return Timing(start / 1000.0 * speed, speed)
+
+
+    @property
+    def same_recording(self) -> bool | None:
+        """Whether the two tracks measured are one recording, by whichever mix
+        or codec: at three points or more their waveforms match, on one line.
+        False where not even their loudness matches at more than one of as many.
+        None in between: two mixes of one recording can be as loud at the same
+        moments and no closer, and so can two dubs."""
+        close = [(at, ms) for at, ms, wave in zip(
+            self.at, self.ms, self.waves, strict=False)
+            if wave and ms is not None]
+        if len(close) >= 3:
+            at, ms = zip(*close, strict=True)
+            return True if Offset(at, ms).timing() is not None else None
+        heard = sum(ms is not None for ms in self.ms)
+        return False if len(self.waves) >= 3 and heard <= 1 else None
 
 
 class Timing(NamedTuple):
@@ -279,7 +323,13 @@ def read_profile(path: str, edition: str = "") -> Profile | None:
             or bool(_number((row.get("extra") or {}).get("NumberOfDynamicObjects"))),
             name, _number(track.get("id"), int),
             str(properties.get("language_ietf") or ""),
-            _number(properties.get("audio_sampling_frequency")))
+            _number(properties.get("audio_sampling_frequency")),
+            str(properties.get("codec_id") or ""),
+            bool(objectaudio.audio_ex_flag(
+                str(row.get("Format_Settings_Mode") or ""), name)),
+            bool(properties.get("default_track")),
+            audiotracks.is_padded(name, str(
+                (row.get("extra") or {}).get(audiotracks.PADDED_TAG) or "")))
         index += 1
         role = audiotracks.audio_role(
             name, commentary=bool(properties.get("flag_commentary")),
@@ -368,16 +418,19 @@ def worth_measuring(new: Profile, old: Profile) -> bool:
 
 
 def different_versions(new: Profile, old: Profile,
-                       timing: Timing | None = None) -> list:
+                       timing: Timing | None = None,
+                       cut_inside: str = "") -> list:
     """Why the two are not one cut - nothing, where they are. ``timing``, the
     measurement that the two soundtracks line up, settles it whatever the
-    lengths say."""
+    lengths say, and so does ``cut_inside``, how they were found not to."""
     reasons = []
     edition = editions_differ(new, old)
     if edition:
         reasons.append(edition)
     if timing is not None:
         return reasons
+    if cut_inside:
+        reasons.append(cut_inside)
     if new.seconds and old.seconds:
         gap = new.seconds - old.seconds
         ratio = max(new.seconds, old.seconds) / min(new.seconds, old.seconds)
@@ -405,8 +458,10 @@ def needs_edition_names(new: Profile, old: Profile,
     return abs(new.seconds - old.seconds) >= VERSION_GAP
 
 
-def compare(new: Profile, old: Profile,
-            timing: Timing | None = None) -> Comparison:
+def compare(new: Profile, old: Profile, timing: Timing | None = None,
+            cut_inside: str = "") -> Comparison:
+    """The two weighed against each other, ``timing`` and ``cut_inside`` as
+    :func:`different_versions` takes them."""
     new_better: list = []
     old_better: list = []
 
@@ -453,7 +508,7 @@ def compare(new: Profile, old: Profile,
           (old.chapters > 0, old.named_chapters),
           _chapters(new), _chapters(old))
 
-    versions = different_versions(new, old, timing)
+    versions = different_versions(new, old, timing, cut_inside)
     if versions:
         verdict = "different"
     elif new_better and old_better:
@@ -495,14 +550,28 @@ def audio_pair(new: Profile, old: Profile) -> tuple | None:
 
 
 def _pcm(path: str, index: int, start: float, length: float):
+    """The track from ``start`` on, as mono samples. A decoder may leave out the
+    first frame after a seek, and a track may start after the film does: read
+    from a little earlier, with what is missing at the front filled in, neither
+    moves the samples."""
     import numpy as np
 
+    start = max(0.0, start)
+    early = max(0.0, start - _RUN_UP)
     done = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.3f" % max(0.0, start),
-         "-i", path, "-map", "0:a:%d" % index, "-t", "%.3f" % length,
+        ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.3f" % early,
+         "-i", path, "-map", "0:a:%d" % index, "-ss", "%.3f" % (start - early),
+         "-t", "%.3f" % length, "-af", "aresample=async=1:first_pts=0",
          "-ac", "1", "-ar", str(_RATE), "-f", "f32le", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return np.frombuffer(done.stdout, dtype=np.float32).astype(np.float64)
+
+
+def _begins(path: str) -> float:
+    """The first timestamp of a file, in seconds: seldom anything but zero."""
+    said = _run_json(["ffprobe", "-v", "error", "-show_entries",
+                      "format=start_time", "-of", "json", path])
+    return _number((said.get("format") or {}).get("start_time"), float)
 
 
 def best_lag(needle, haystack) -> tuple:
@@ -536,19 +605,20 @@ def _envelope(samples):
     return loudness - loudness.mean()
 
 
-def _lag_seconds(needle, haystack) -> float | None:
+def _lag_seconds(needle, haystack) -> tuple:
     """Where the needle starts in the haystack, in seconds: found on the two
     loudness envelopes, then placed to the sample on the waveforms where
-    those match closely enough to say."""
+    those match closely enough to say, and whether they did. None where not even
+    the envelopes match."""
     lag, score = best_lag(_envelope(needle), _envelope(haystack))
     if score < _TRUSTED_ENVELOPE:
-        return None
+        return None, False
     coarse = lag * _HOP
     near = max(0, coarse - _REFINE)
     fine, fine_score = best_lag(needle, haystack[near:coarse + _REFINE + len(needle)])
     if fine_score >= _TRUSTED_WAVEFORM:
-        return (near + fine) / _RATE
-    return coarse / _RATE
+        return (near + fine) / _RATE, True
+    return coarse / _RATE, False
 
 
 def measure_offset(new: Profile, old: Profile, pair: tuple) -> Offset:
@@ -558,15 +628,19 @@ def measure_offset(new: Profile, old: Profile, pair: tuple) -> Offset:
     enough to reach past the whole length difference."""
     new_audio, old_audio = pair
     reach = max(_REACH, abs(new.seconds - old.seconds) + _REACH)
-    at, found = [], []
+    # ffmpeg counts from a file's first timestamp, mkvmerge from zero.
+    begins = _begins(new.path) - _begins(old.path)
+    at, found, waves = [], [], []
     for point in _POINTS:
         start = new.seconds * point
         needle = _pcm(new.path, new_audio.stream, start, _WINDOW)
         old_start = max(0.0, start - reach)
         haystack = _pcm(old.path, old_audio.stream, old_start,
                         _WINDOW + 2 * reach)
-        lag = _lag_seconds(needle, haystack) if len(needle) >= _RATE else None
+        lag, wave = _lag_seconds(needle, haystack) \
+            if len(needle) >= _RATE else (None, False)
         at.append(start)
         found.append(None if lag is None
-                     else round((start - (old_start + lag)) * 1000))
-    return Offset(tuple(at), tuple(found))
+                     else round((begins + start - (old_start + lag)) * 1000))
+        waves.append(wave)
+    return Offset(tuple(at), tuple(found), tuple(waves))

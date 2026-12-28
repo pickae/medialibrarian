@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from medialib.lib import aiads, llmclient, llmroster
+from medialib.lib import aiads, llmclient, llmroster, runcontext
 
 pytestmark = pytest.mark.pure
 
@@ -158,3 +158,21 @@ def test_what_goes(kind, said, dropped):
 def test_a_protected_page_stays_and_does_not_hide_a_misjudged_work():
     assert _drop(PAGES, SURE, SURE, KEPT, protected=[0]) == {1}
     assert _drop(PAGES, SURE, SURE, protected=[0]) == set()
+
+
+def test_the_user_s_instructions_may_save_a_page_and_not_lose_one(pages):
+    told = []
+
+    class Listening(_Model):
+        def ask(self, system, *args, **options):
+            told.append(system)
+            return super().ask(system, *args, **options)
+
+    model = Listening("one", lambda shown: [BOOK] * len(shown))
+    _judge(pages, model)
+    runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "Keep the maps.")
+    _judge(pages, model)
+    plain, steered = told
+    assert plain == aiads.system_prompt(PAGES)
+    assert steered.startswith(plain) and steered.endswith(aiads.INSTRUCTED)
+    assert "Keep the maps." in steered

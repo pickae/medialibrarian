@@ -5,11 +5,12 @@ stood in for."""
 from __future__ import annotations
 
 import os
+import shutil
 
 import pytest
 
 from medialib.cli import ingest_papers
-from medialib.lib import paperpdf, papers, runcontext, zoterosql
+from medialib.lib import paperpdf, papers, runcontext, scanprep, zoterosql
 from medialib.lib.aipaper import Reading
 from medialib.lib.paperpdf import Facts
 from medialib.lib.papers import Creator, Edition, Kind, Paper
@@ -779,12 +780,21 @@ class TestReferenceListAndNewPhases:
                                                              monkeypatch):
         titles = []
 
-        def fake_ocr(_src, dest, title):
+        def fake_prepare(src, folder, steps, judge):
+            assert steps == ("straighten",)
+            straight = os.path.join(folder, "straight.pdf")
+            shutil.copyfile(src, straight)
+            return scanprep.Prepared(straight, scanprep.Report({1: 2.0}, {1: 90}))
+
+        def fake_ocr(src, dest, title, turned, slanted):
+            assert os.path.basename(src) == "straight.pdf" and turned == {1: 90}
+            assert list(slanted) == [1]
             titles.append(title)
             with open(dest, "wb") as handle:
                 handle.write(b"%PDF-1.7\nocr\n")
             return "tesseract"
 
+        monkeypatch.setattr(ingest_papers.scanprep, "prepare", fake_prepare)
         monkeypatch.setattr(ingest_papers.pdfocr, "missing_tools", list)
         monkeypatch.setattr(ingest_papers.pdfocr, "add_text_layer", fake_ocr)
         _item_with_pdf(world, world.holds(b"raw", kind=Kind.SCAN,

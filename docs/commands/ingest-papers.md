@@ -158,7 +158,13 @@ which one it replaced, as Zotero's own merge does.
 
 A scan gets its text laid over its pages unseen, each word where it is
 printed, so it can be searched, selected and copied from. Pages scanned
-sideways or upside down are turned (this needs tesseract's `osd` data). Pages
+sideways or upside down are turned (this needs tesseract's `osd` data), and
+[crooked ones](ocr-document.md#crooked-pages) are turned straight where
+ImageMagick is installed (`paperScanPrep=none` leaves them). Two facing pages on
+one sheet stay so, as splitting changes the page numbers that notes and
+citations refer to; `paperScanPrep="split straighten"`
+[splits them](ocr-document.md#two-pages-on-one-sheet). The word `clean` in it
+[covers specks](ocr-document.md#specks). Pages
 that have text already are left alone, and so is a PDF with a digital
 signature, which any change would break.
 [`ocr-document`](ocr-document.md) does the same for scans outside Zotero.
@@ -199,14 +205,19 @@ wanted, or `none`:
 
 | Extra | What it does |
 | --- | --- |
-| `bookmarks` | an outline of the headings, for the reader's side panel |
+| `bookmarks` | an outline for the reader's side panel: the printed table of contents, where there is one, with its parts, chapters and sections nested, and the headings it leaves out |
 | `links` | a printed table of contents, DOIs, web and mail addresses can be clicked |
 | `pagenumbers` | the reader shows the printed page numbers, so "go to page 117" finds it |
 | `tags` | headings, paragraphs and figures are marked for screen readers, and running heads as decoration |
 | `archive` | the PDF says it keeps to PDF/A-2b and PDF/UA-1, only where [`verapdf`](https://verapdf.org) is installed and confirms both; a publisher's cover page without its fonts is enough to fail |
 
+An entry of the printed contents leads to the line its title stands on, in print
+of any size. Where its page number was misread or its title was not found, it
+leads to a page between the entries around it.
+
 Under `-A` the model also picks the headings and describes the figures (the
-`pdf-structure` task). Without it, numbered, usual ("Abstract", "References")
+`pdf-structure` task). In a document too long for one request, it then sees the
+upper headings once more together, and puts those of one kind on one level. Without it, numbered, usual ("Abstract", "References")
 and large-print headings are found by rule. veraPDF checks what a machine can;
 whether the reading order and the descriptions make sense, it cannot.
 

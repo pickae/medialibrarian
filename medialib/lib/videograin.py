@@ -19,6 +19,7 @@ what guards against reading low.
 import concurrent.futures
 import math
 import shlex
+import statistics
 import struct
 import subprocess
 import sys
@@ -37,6 +38,7 @@ __all__ = [
     "grain_default_for",
     "grain_probe_sample",
     "grain_probe_level",
+    "grain_level_of",
     "grain_level_for",
     "source_grain_for",
 ]
@@ -248,24 +250,21 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
                 sigmas.append(sigma)
     if not sigmas:
         return "0"
-    values = sorted(float(s) for s in sigmas)
-    count = len(values)
-    if count % 2:
-        median = values[count // 2]
-    else:
-        median = (values[count // 2 - 1] + values[count // 2]) / 2
+    median = statistics.median(float(s) for s in sigmas)
     if median <= 0:
         return "0"
-    level = 20 + GRAIN_PROBE_SLOPE * math.log(median / GRAIN_PROBE_MID) / math.log(2)
+    return "{} {:.4f}".format(grain_level_of(median), median)
+
+
+def grain_level_of(sigma: float) -> int:
+    """The libsvtav1 film-grain level, 0 to 50, a measured ``sigma`` justifies."""
+    if sigma <= 0:
+        return 0
+    level = 20 + GRAIN_PROBE_SLOPE * math.log(sigma / GRAIN_PROBE_MID) / math.log(2)
     # Rounded UP rather than to nearest: where the reading is uncertain the
     # cheaper mistake is synthesising slightly too much grain, since what is
     # denoised away at encode time cannot be recovered afterwards.
-    level = int(level) if level == int(level) else int(level) + 1
-    if level < 0:
-        level = 0
-    if level > 50:
-        level = 50
-    return "{} {:.4f}".format(level, median)
+    return min(50, max(0, math.ceil(level)))
 
 
 def grain_level_for(input: str, label, media_duration, video_dimensions,

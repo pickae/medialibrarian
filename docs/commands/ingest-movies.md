@@ -69,8 +69,11 @@ These are read from the environment:
 | `mediaServerNaming` | the server the names are written for, where it is not `mediaServer` | `mediaServer`; the names are then written and read the way that server spells them |
 | `subtitleOcrEngines` | the engines a picture subtitle is read with, in the order to try them | the order below |
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
+| `multiCut` | what a full ingest does about a film kept in [several cuts](#several-cuts-of-one-film): `off`, or `report` how they differ | `off` |
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
+| `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
+| `carryAcrossCuts` | taking chapters and tracks from [another cut](#from-another-cut-of-the-film) of the film in the library: `off`, `cutOnly` for what only has to be cut, or `padding` for tracks that lack some scenes too | `off` |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
 | `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the [extras whose file names say nothing](#extras-whose-names-say-nothing) - a disc's rips and files alike - that dvdcompare.net's listing does not: it is told the film, the names of the discs kept beside it, each extra's length, chapters, size, file name and languages, and the listing | `on`; set to `off` to leave those extras as they are named |
 | `trackRoleLlm` | asking a light language model to classify a borderline subtitle or audio track from sampled cues, a short transcript, and its title/language (`on`/`off`) | `on`; skipped when no model is configured, or set to `off` to keep the deterministic rules alone |
@@ -101,6 +104,7 @@ pointed at a library.
 | [`-O chapters`](#chapters) | chapters from the ChapterDB archive | writes as it goes | left off | — | `-wO tagging` |
 | [`-O extras-chapters`](#chaptering-the-extras--a) | chapters for the extras, worked out by the language model; needs `-A` (`-P` adds instructions) | writes as it goes | left off | — | — |
 | [`-O plex`](#plex-comparison) | comparing with the Plex library | changes nothing | left off | — | `-wO tagging` |
+| [`-O multicut`](#several-cuts-of-one-film) | reporting how the cuts of one film differ | changes nothing | left off | `logs/ingest-movies/ingest-movies-multicut-<folder>.txt` | — |
 | [`-O backups`](#dropping-the-old-backups) | dropping the `(old)` originals the checks passed | dry run: says which would be dropped and which would stay, with the reason | tags the copies and drops the originals | `logs/ingest-movies/ingest-movies-backups-<folder>.txt` | `-wO tagging` |
 
 `-O subtitles`, `-O commentary`, `-O names` and `-O chapters` take the films in name order and open each with
@@ -111,8 +115,8 @@ that finishes later names its own film.
 
 **`-w` on its own is refused.** Without `-O` naming `tagging`, `subtitles`, `names` or `backups` there is
 no dry run to carry out, and the run it would otherwise start is a full ingest.
-Named with `layout`, `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters` or `plex` only, it is refused as well: the
-layout, the transcription and the chapter lookups are not dry runs and the comparison changes
+Named with `layout`, `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters`, `plex` or `multicut` only, it is refused as well: the
+layout, the transcription and the chapter lookups are not dry runs and the comparisons change
 nothing, so there is nothing for `-w` to carry out. Beside a phase that has a dry
 run it is left off those.
 
@@ -226,10 +230,14 @@ over a finished one does no work:
   it. A disc whose titles are all in place is not even read again; one that
   got only some of them has only the rest ripped, under the names the first
   run would have given them. The disc itself is never changed. To have one
-  ripped again, delete its line *and* what was ripped from it.
+  ripped again, delete its line *and* what was ripped from it. The line also
+  keeps which clips of the disc each title plays, which `-O multicut` checks
+  its result against.
 - **An extra is asked about once.** The extras the model was asked to
   name are kept in `logs/ingest-movies/ingest-movies-extras-asked.txt`, by
-  content, so one it could not name is not asked about again; one it named
+  content, so one it could not name is not asked about again, unless `-R names`
+  is given (with `-A`; with `-O`, the `layout` phase does it) or your
+  [instructions](#your-own-instructions--p) have changed; one it named
   no longer has a name that says nothing. A run without `-A` asks nothing
   and records nothing.
 - **Nothing is overwritten.** A rip, a rename or a folder move whose name is
@@ -329,7 +337,8 @@ sorting that follows, which every run does over `Featurettes`, places it by
 its new name. One an earlier run had already sorted into another bonus
 folder by the name that said nothing goes back into `Featurettes` when its
 new name's keywords say another folder, to be sorted again. One nothing names
-keeps its name, and the model is not asked about it again
+keeps its name, and the model is not asked about it again until `-P` says
+something else or `-R names` is given
 ([reruns](#running-it-again-changes-nothing)).
 
 ## What a full ingest does
@@ -666,7 +675,9 @@ The `mediaServerNaming` setting names the server the names are written for —
 `plex` (the default) or `jellyfin`. For Jellyfin the id tag is written
 `[imdbid-ttXXXXXXX]` or `[tmdbid-XXXXXXX]`, and an edition as a version label
 after the whole name instead of a tag: `Your Film (2020) [imdbid-tt0000000]
-- Colorized.mkv`. A name written either way is read back the same, so a library
+- Colorized.mkv`. The parts of a split film follow a dash there too,
+`… - Colorized - Part1.mkv` beside `… - Part1.mkv`: without it Jellyfin takes
+the two versions for two films. A name written either way is read back the same, so a library
 may be switched to the other server and the run still tells every film apart:
 the id is read off both spellings, and the record a run keeps across runs
 answers a film under either of its names.
@@ -1022,7 +1033,8 @@ saying how many it skipped. A run that is stopped halfway keeps every film it
 finished. A film is known by its `{imdb-…}` or `{tmdb-…}` tag, plus its
 edition and part when it has them, so moving or renaming it does not undo the
 record. Each line also records the languages its run got through, and a later
-run skips a film only when that list holds every language it wants — a
+run skips a film only when that list holds every language it wants, and none
+under `-R subtitles`, which goes through them all again — a
 language added to the `spokenLanguages` setting is fetched for a film once,
 the first run after the change, and never again. These films are never recorded:
 
@@ -1218,6 +1230,10 @@ Timestamps and chapter counts are never altered; on any invalid answer,
 choice stands. When the deterministic winner already clearly matches your
 primary language, no model is called.
 
+`-P "<text>"` reaches this choice too: which set a film gets, and how its titles
+are translated, such as "keep the names of songs in the original language". It
+does not make a model look at a film it would not be asked about.
+
 **Looked up again with `-R chapters`.** Films that have named chapters are then
 looked up like the others, and the extras that have chapters are given new ones
 under `-A`. A film no set fits, and an extra the model finds none for, keeps what
@@ -1254,9 +1270,34 @@ it has none — moved to its timing, and the
 audio it lacks — a soundtrack in a language it keeps, the commentaries with
 their transcripts, an isolated score or an audio description — at the
 measured offset. A lossless track goes to the target codec, put to the film's
-speed where the two differ; a lossy one at another speed is left. The picture,
-the subtitles and a better soundtrack in a language the film already has are
-never carried: those are left for you to decide. `-o plex` carries nothing.
+speed where the two differ; a lossy one at another speed is left. The picture
+and the subtitles are never carried. `-o plex` carries nothing.
+
+**A better soundtrack in a language the film has is taken too**, under the name
+it has in the library: beside the film's own, or in place of it. The two are
+weighed as they will be in the improved copy, and only against their own kind:
+
+- **AC-3 and E-AC-3 from 5.1 up**, by the order the improved copy itself picks
+  the best of them.
+- **Everything else**: more channels, then a lossless source over a lossy one.
+  Converted, a lossless track loses its Atmos or DTS:X objects, so an E-AC-3
+  track that has them is worth adding beside it.
+
+One of a kind the film lacks is added, and so is surround sound beside mono or
+stereo, which may be the original mix. One that is not even as loud at the same
+moments as the film's own is another recording, and added too. An added track
+comes below the film's own and is never the default one.
+
+In place of the film's own goes only a better one whose sound matches it at
+three of the five points or more. It takes over the position and the default and
+original flags. The run names both tracks, the replaced one stays in the
+`- old` original, and `-O backups` names it again before that is dropped.
+
+An added track is put in step by the soundtracks of its own language, where
+those can be measured. One that they show to be cut differently from the film
+stays where it is. The `carryBetterAudio` setting `add` adds the ones that
+would go in place of the film's own as well, as `-k tracks` does, and `off`
+adds none.
 
 A film not in the library says so. One that is gets the library's file printed,
 so you do not have to search for it, and a verdict. The closing count lists
@@ -1268,7 +1309,7 @@ every such film again with its library copy beside it, MIXED first.
 | the existing file is better | the other way round |
 | equivalent | neither wins on anything |
 | **MIXED** | each has something the other lacks — these want you, and the run lists them first at its end, with what could not be carried over and why |
-| **different version** | the edition tags differ, or the lengths differ by a minute or more (a 4% difference is called out as a PAL speed-up) |
+| **different version** | the edition tags differ, the soundtracks show that the two are cut differently inside, or, where they do not say, the lengths differ by a minute or more (a 4% difference is called out as a PAL speed-up) |
 
 What is weighed: the resolution (2160p, 1080p, 720p, SD — by width as much as
 height, so a scope film's 1920×800 is 1080p), the HDR (Dolby Vision over HDR10+
@@ -1282,15 +1323,16 @@ compared by its default one, the cut a player starts with: its length and its
 chapters. The one holding more cuts wins on that, so it is never called
 replaceable. Chapters are never carried into such a file.
 
-**A few seconds apart is the same cut.** A length difference under a minute is
-most often a studio logo more or less in front of the film. The offset the
+**A few seconds apart is mostly the same cut.** A length difference under a
+minute is most often a studio logo more or less in front of the film. The offset the
 library file's tracks then need is measured on one soundtrack both share, at
 five points of the film: the loudness of the two is matched first, which
 survives a different mix or codec, and then the waveform places it to the
 millisecond. Offsets that lie on one straight line, to within 40 ms, are one
 cut — a logo more or less in front, or another speed (24 against 23.976
-frames a second, or PAL) — whatever the lengths; ones that do not mean the
-cuts differ inside the film, and are printed as a warning. The offset is measured whenever
+frames a second, or PAL) — whatever the lengths. Ones that do not mean the
+cuts differ inside the film: the two are different versions, however close
+their lengths, and neither can go for the other. The offset is measured whenever
 the existing file has something worth carrying over, or the lengths differ by
 half a second or more. Needs `curl`, `mkvmerge`, `mediainfo`, `ffprobe`,
 `ffmpeg`, and numpy for the offset.
@@ -1304,6 +1346,80 @@ on must lie on one line to within 300 ms: loose for audio, close enough for a
 chapter. The audio is never carried on that timing.
 
 `-O plex` changes nothing, on disk or on the server.
+
+### From another cut of the film
+
+With the `carryAcrossCuts` setting at `cutOnly` or `padding`, a full ingest takes from a
+library copy that is another cut, such as the extended one of a film that comes in
+as its theatrical cut:
+
+- **Chapters**, under the same rules as above, each moved to where its scene is. One
+  that starts in a scene the film has not starts where the film goes on.
+- **Tracks the film lacks**: a soundtrack in a language it keeps, commentaries with
+  their transcripts, isolated scores and audio descriptions. The scenes the film has
+  not are cut out of them. The name says where a track is from, as in
+  `Commentary with the director (Extended Cut)`, and it is never the default one.
+
+With `cutOnly`, only a track with a sound for every scene of the film is taken.
+Where the film has a scene of its own, as a longer cut has beside a shorter one, the
+library's tracks stay where they are and the run says how much they lack.
+
+With `padding`, those tracks are taken too. In a scene they have no sound for, the
+film's default soundtrack is heard:
+
+- A dub changes language there, which is why a carried track is never the default one.
+- The name says so, as in `German (Theatrical Cut, padded)`, and so does a
+  `MEDIALIB_PADDED` tag on the track, with the places and the language.
+- The library's cut must have at least 70% of the film.
+- A complete track replaces a padded one when the film is ingested again and the
+  library has one. A padded track is never taken to another cut.
+
+AC-3, E-AC-3, AAC, MP3 and Opus are cut
+without encoding them again; a lossless track goes to the target codec, and other
+formats become Opus. So does a padded track whose filling has more channels, such as
+a stereo AC-3 commentary in a film with 5.1 sound. With `-k audio` lossless tracks
+and those that need padding stay behind.
+
+Both files are read and compared frame by frame first, as for
+[`-O multicut`](#several-cuts-of-one-film), which takes minutes a film. It is only
+done where the library's cut has something the film might take. `-O plex` says what
+would be taken. Better soundtracks and commentary names are not taken from another
+cut.
+
+## Several cuts of one film
+
+**`-O multicut` says how the cuts of a film differ, to the frame**: which stretches
+they share, which scenes only one of them has, and whether one Matroska file could
+play both. It reads the files and changes nothing.
+
+It looks at every film there are several files of: in one folder, named as one film
+in several editions, or one here and one in the media server's library. The copies
+`-r` converted and the parts of a split film are left out. The longest cut is held
+against each of the others.
+
+```
+longer:  Your Film (2020) {imdb-tt0000000} {edition-Extended}.mkv (Extended)
+shorter: Your Film (2020) {imdb-tt0000000}.mkv (no edition name)
+shared: 1:52:10.250 in 3 stretches, by sound and picture
+only in the longer cut: 2 scenes, 0:08:41.312
+  0:31:07.115 - 0:35:20.700  (6080 frames)
+  1:20:44.090 - 1:25:11.817  (6419 frames)
+could be one file: the shorter cut is the longer one with scenes left out, so no picture has to be added
+```
+
+- **How it measures.** The sound shows where the two run together, then every frame
+  of both is compared as a small grey copy. Other black bars, grading, grain or
+  resolution do not matter, and neither does another language. A wide picture and a
+  full one are compared by the part both show. Two cuts ripped from one disc are
+  also checked against the disc's own lists of clips.
+- **What it cannot map.** Two cuts at different speeds, such as a PAL disc beside a
+  film-speed one, and two that share less than 70% of the shorter one. The report
+  says which it was.
+- **What it costs.** Both files are read and decoded whole, which takes minutes a
+  film.
+
+A full ingest does this last of all where the `multiCut` setting says `report`. It is
+`off` by default.
 
 ## Chaptering the extras (`-A`)
 
@@ -1346,11 +1462,22 @@ it as `chapters`. The model is asked for up front, so a run whose model is not
 set up is refused before any ingesting. Needs the settings `llm*` and,
 for a transcribed extra, the same whisper set-up as the commentaries.
 
-`-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
-`-A` helps with is given them
-([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+## Your own instructions (`-P`)
+
+`-P "<text>"`, with `-A`, gives your own instructions for these steps
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). With
+`-O`, at least one of their phases has to be named:
+
+| `-O` phase | What the text steers |
+| --- | --- |
+| `extras-chapters` | the [extras' chapters](#chaptering-the-extras--a), as [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does |
+| `chapters` | the [choice among ChapterDB's chapter sets](#chapters) |
+| `layout` | the names of [extras whose names say nothing](#extras-whose-names-say-nothing) |
+| `commentary` | the speakers' names in the [commentaries' transcripts](#commentary-transcripts) |
+| `names` | what a [numbered commentary](#commentary-names) is called, where a model tells it from how its speakers introduce themselves |
+
+No other step `-A` helps with is given the text. Matching commentaries to a disc's
+listing and choosing the listing are such steps: the names there are the listing's.
 
 ## Remux conversion (`-r`)
 
@@ -1464,7 +1591,7 @@ downstream effect: the later phases then see untagged folders.
 **`-O <phases>` runs single-task sweeps by name**, in the order typed, as if each
 had been typed as its own command on the same folders. The phases are
 `layout`, `roles`, `ocr`, `tagging`, `subtitles`, `commentary`, `names`,
-`chapters`, `extras-chapters`, `plex` and `backups`, comma-separated like `-o` and
+`chapters`, `extras-chapters`, `plex`, `multicut` and `backups`, comma-separated like `-o` and
 `-k`; the [sweeps table](#single-task-sweeps) says what each does:
 
 ```bash

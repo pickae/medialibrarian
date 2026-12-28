@@ -89,13 +89,15 @@ def thinking(effort: str) -> float:
     return EFFORT_THINKING.get((effort or "").strip().lower(), 1.0)
 
 
-def fit(batching: Batching, context_tokens: int, effort: str = "") -> int:
+def fit(batching: Batching, context_tokens: int, effort: str = "",
+        extra_tokens: int = 0) -> int:
     """How many items fit in one request to a model with a window of
     ``context_tokens``, reasoning at ``effort``: as many as leave room in the
     window for their answers, and whose answers fit in the output limit.
+    ``extra_tokens`` is what every request carries beyond the usual.
     At least one."""
     answer = batching.answer_tokens * thinking(effort)
-    room = context_tokens - batching.base_tokens
+    room = context_tokens - batching.base_tokens - extra_tokens
     if room <= 0:
         return 1
     in_window = int(room // (batching.item_tokens + answer))
@@ -112,16 +114,17 @@ def effort_of(llm) -> str:
     return effort
 
 
-def size(batching: Batching, llm=None) -> int:
+def size(batching: Batching, llm=None, extra_tokens: int = 0) -> int:
     """How many items one request to ``llm`` (an
     :class:`medialib.lib.llmclient.Llm`, or None where it is not known)
     asks about: the task's setting, lowered to what fits the model's window
-    at its effort."""
+    at its effort, ``extra_tokens`` of it taken (:func:`fit`)."""
     count = most(batching)
     context = getattr(llm, "context_tokens", None)
     if not isinstance(context, int) or isinstance(context, bool):
         return count
-    return max(1, min(count, fit(batching, context, effort_of(llm))))
+    return max(1, min(count, fit(batching, context, effort_of(llm),
+                              extra_tokens)))
 
 
 def split(items: Sequence[T], count: int) -> list[Sequence[T]]:

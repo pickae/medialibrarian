@@ -46,6 +46,91 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
+## Specks
+
+Before a document is read, the dust and specks on its scanned pages are covered
+with the colour of the paper around them. The run says how many:
+`212 speck(s) removed from 3 page(s)`, and `-v` says it page by page.
+
+- **No pixel changes.** Small patches are drawn over the scan's picture, which
+  stays in the file as it was. So this is no way to black something out either.
+- **Tiny specks** go wherever they lie; beside print only on a dusty page, as
+  elsewhere they are the dots of thin letters and crumbs of broken ones.
+- **Larger ones**, up to the size of a letter, go only where there is no print
+  nearby, and only on a page with five or more of them.
+- **What stays** is whatever is arranged as print is: faint lines, dotted
+  leaders, an ellipsis, a stamp, the pieces of a minus or a fraction's bar. On a
+  scan in greys or colour, so does what belongs to a longer faint stroke, such
+  as pencil or an engraving's hatching.
+- **Tesseract guards the words.** Each page with specks is read before and
+  after. Specks on a word that is read worse without them stay, and all of them
+  do where the page as a whole is.
+- Left alone are very dark sheets, pages full of screened photos, black edges,
+  hairs and smudges, and what the other steps leave alone: pages that have their
+  text already, pages with notes, links or form fields laid over them, and a
+  signed PDF.
+
+A single dot in pencil or beside handwriting can be taken for a speck. It takes
+10 to 25 seconds of one core a page and needs ImageMagick.
+`documentScanPrep="split straighten"` switches it off. `ingest-papers` does not
+clean unless `paperScanPrep` says so.
+
+## Two pages on one sheet
+
+A scan of an open book has two pages on each sheet. Before a document is read,
+for a searchable PDF as for `-l`, such sheets become two pages each, the left
+one first - or the right one, where the PDF says it is read from right to left.
+The run says how many: `35 sheet(s) split into 70 pages`.
+
+A sheet is wider than high and has a band without print near its middle. That
+is true of some landscape pages too, so it is split only where
+
+- the fold between the pages shows in the same place on several sheets,
+- page numbers that follow one another are printed on both sides, or
+- under `-A`, a vision model says so, if neither of these tells (the
+  `scan-sheets` task in [language models](../models.md)).
+
+Once that is known, the document's sheets of the same shape with a blank side
+are split too. **What is not sure stays whole**, and `-v` says how many could
+have been two pages.
+
+- **No pixel changes** and the picture is stored once: each page shows its half
+  of it. The other half is hidden, but still in the file.
+- Bookmarks and links lead to the half they led to. Both pages keep the label
+  their sheet had.
+- Pages with notes, links or form fields laid over them, and tagged ones, are
+  not split. Neither is an open book photographed at an angle, whose fold is
+  not upright.
+- The cut is upright too, so print that comes close to a leaning fold can lose
+  a letter to the other page.
+
+It needs ImageMagick. `documentScanPrep="clean straighten"` switches it off.
+`ingest-papers` does not split unless `paperScanPrep` says so.
+
+## Crooked pages
+
+Before a document is read, and after its sheets were split, its crooked pages
+are turned straight. The run says how many: `3 page(s) straightened`.
+
+- **No pixel changes.** The page is told to draw its picture at an angle, so the
+  picture is not coded again and the file grows by a few hundred bytes a page.
+  The page keeps its size. The corners that come free get the colour of its edge, and what the turn
+  moves past the edge of the page is hidden, though still in the file.
+- **What is turned** leans by 0.3 to 10 degrees, all over the page, has print
+  on it that tesseract can tell the right way up of (its `osd` data), and
+  measures straighter afterwards.
+- **What stays as it is:** drawings, pencil notes and nearly empty pages, a
+  straight page with a crooked stamp, two facing pages that lean differently and
+  were not split, pages that have their text already, pages with notes, links or
+  form fields laid over them, and a signed PDF. Handwriting in even lines can be
+  turned as print is.
+- A page with little or faint print can stay crooked, as tesseract is not sure
+  of it. Lines that curve, as in a thick book, are not made straight; the page
+  is turned to suit most of them.
+
+It adds one to two seconds of one core a page, and needs ImageMagick.
+`documentScanPrep="clean split"` switches it off, and `none` all three.
+
 ## Limiting the resolution (`-m`)
 
 Scans finer than 300 dpi are scaled down to that, and none is ever scaled up.
@@ -69,14 +154,17 @@ the `documentMaxResolution` setting applies, shipped as `300dpi`. An A4 page is
 Documents already in the output are skipped with another `-m` too;
 `-R output` makes them again. Each takes the place of the old one once it is
 complete, and one that fails leaves the old one there. A run that was stopped
-goes on where it was when it is started again with the same options.
+goes on where it was when it is started again with the same options
+([more on `-R`](generate-chapters.md#making-them-again--r)).
 
 ## Ad-page check
 
 Under `-A`, when a vision model is configured and `documentAdsLlm` is on (the
 `document-ads` task in [language models](../models.md), needing `vision` and
 leaning `light`), every multi-page document's pages are checked in reading order
-in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
+in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation. That
+is after [two pages on one sheet](#two-pages-on-one-sheet) were split, so an ad
+that faces a page of the document can go without it:
 
 - Each batch is shown to the model as small rendered JPEGs (up to 1024×1024)
   alongside the 1-based page range out of the document's total page count.
@@ -91,13 +179,19 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
   half of the pages are flagged as ads are left untouched.
 - A PDF that cannot be opened, or with a page that cannot be drawn, is not
   checked and keeps all its pages. The run says so and goes on.
-- For PDFs, confirmed ad pages are removed with `qpdf` while preserving the
-  rest of the PDF. What pointed at them goes too: links, bookmarks, and tags. A
+- Confirmed ad pages are removed with `qpdf` while preserving the rest of the
+  PDF. What pointed at them goes too: links, bookmarks, and tags. A
   bookmark over others that stay leads to the first of those. A PDF that says it
   keeps to PDF/A or PDF/UA goes on saying so only if `veraPDF` finds that it
   still does.
-- For image folders and archives, ad pages are dropped before the pages are
-  bound into a PDF. Set `documentAdsLlm=off` to skip the check.
+- An ad that shared its sheet with a page that stays is hidden, but still in the
+  file with the rest of the sheet's picture.
+- Set `documentAdsLlm=off` to skip the check.
+
+`-P "<text>"` says in your own words what is an ad and what is not, as in "keep the
+price list at the end"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). It can keep
+any page, and loses only what it names as unwanted itself. The rules above stay.
 
 ## Only the ad pages (`-O ads`)
 
@@ -117,6 +211,7 @@ one above.
 
 - The input stays as it is, so a wrongly dropped page is still there.
 - A page no model gave a readable verdict on is kept and named.
+- A sheet with two pages stays whole, so it goes only if both are ads.
 - Page images are left out, with a line that says how many documents they are.
 - Needs `-A` and a vision model. With `documentAdsLlm=off` it does nothing.
 - Cannot be combined with `-l`, `-t` or `-m`.
@@ -137,7 +232,9 @@ Needs `-A` with a vision model, and a TeX. Each document becomes a folder:
 | `.latexmkrc` | the engine it was made with, so `latexmk` in the folder builds it again |
 
 Text, formulas, tables, lists, footnotes, theorems, references and the
-bibliography are source you can edit. Headings, figures and equations keep the
+bibliography are source you can edit. A book has a file for each
+chapter; which headings are chapters is settled over the whole book, by its
+printed contents where it has them. Headings, figures and equations keep the
 numbers that are printed, and references to them are links. Running heads and
 page numbers are left out. The look is plain and current: New Computer Modern,
 microtype, booktabs, tables and figures where LaTeX puts them best, at 10 pt

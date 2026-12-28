@@ -1,11 +1,13 @@
 """-R chapters on real files: convert-audio and convert-video give a file that
 has chapters new ones, the old ones kept as text, and touch nothing else. The
 model and whisper are stood in for; the encoders and the containers are real.
+-R output encodes a finished file again, over the one that is there.
 """
 
 from __future__ import annotations
 
 import os
+import pathlib
 import shutil
 import subprocess
 import types
@@ -205,3 +207,57 @@ def test_a_video_encoded_now_gets_new_ones(tmp_path, model, film, monkeypatch,
     assert chapters.carries_chapters(made, NEW if found else OLD)
     assert _replaced(home) == ([OLD] if found else [])
     assert chapters.rows_of(str(film)) == OLD
+
+
+def _again(sandbox, command, source, out, *options, expect=0):
+    done = sandbox.run(command, *options, source, out, timeout=600)
+    assert done.returncode == expect, done.stdout + done.stderr
+    return done.stdout + done.stderr
+
+
+def _left(folder):
+    return sorted(path.name for path in folder.iterdir())
+
+
+def test_r_output_encodes_a_finished_audio_file_again(tmp_path, sandbox):
+    """Over the one that is there, whose own chapters are written down."""
+    source, out = tmp_path / "in", tmp_path / "out"
+    source.mkdir()
+    _ffmpeg("-f", "lavfi", "-i", "anoisesrc=d=40:c=pink:r=48000", "-c:a",
+            "flac", source / "show.flac")
+    _again(sandbox, "convert-audio", source, out)
+    made = out / "show.opus"
+    _ffmpeg("-i", made, "-i", _old_marks(tmp_path), "-map", "0:a",
+            "-map_chapters", "1", "-c", "copy", tmp_path / "marked.opus")
+    shutil.copy(tmp_path / "marked.opus", made)
+    before = made.read_bytes()
+    _again(sandbox, "convert-audio", source, out)
+    assert made.read_bytes() == before
+    log = _again(sandbox, "convert-audio", source, out, "-R", "output")
+    assert "Output made again (-R): 1." in log
+    assert _left(out) == ["show.opus"]
+    assert chapters.rows_of(str(made)) == []
+    assert _replaced(pathlib.Path(os.environ["CLI_SCRIPT_DIR"])) == [OLD]
+    # A source that cannot be read any more takes nothing away.
+    before = made.read_bytes()
+    (source / "show.flac").write_bytes(b"not audio")
+    sandbox.run("convert-audio", "-R", "output", source, out, timeout=600)
+    assert made.read_bytes() == before and _left(out) == ["show.opus"]
+
+
+def test_r_output_encodes_a_finished_video_again(tmp_path, sandbox, film):
+    out = tmp_path / "out"
+    options = ("-p", "x265Fast")
+    _again(sandbox, "convert-video", film.parent, out, *options)
+    made = out / "film.mkv"
+    subprocess.run(["mkvpropedit", "-q", made, "--edit", "info", "--set",
+                    "title=The earlier one"], check=True)
+    before = made.read_bytes()
+    _again(sandbox, "convert-video", film.parent, out, *options)
+    assert made.read_bytes() == before
+    log = _again(sandbox, "convert-video", film.parent, out, *options, "-R",
+                 "output")
+    assert "Output made again (-R): 1." in log
+    assert _left(out) == ["film.mkv"]
+    assert b"The earlier one" not in made.read_bytes()
+    assert chapters.rows_of(str(made)) == OLD

@@ -25,7 +25,7 @@ With no options, a run:
 - judges each audiobook's cover, and looks online for one where it has none
   or an unfit one ([below](#the-cover))
 - reads as many books at once as the free VRAM holds, longest first (`-j`)
-- skips a book that is already in the library
+- skips a book that is already in the library, unless `-R output` reads it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 
 `<in>/Fiction/Author/Title.epub` becomes `<out>/opus/Fiction/Author/Title.opus`
 **and** `<out>/flac/Fiction/Author/Title.flac`. The narration is the checkout's;
@@ -81,6 +81,10 @@ in the cover catalogues without `-A`, and under `-A` by a model that
 searches the web straight away, where one can search and one can look.
 It is looked for as an audiobook, by the e-book's file name, the title and
 author the engine tagged it with, and the folders it lies in.
+
+`-P "<text>"`, with `-A`, gives your own instructions for which cover is
+preferred, for the look at the engine's cover as for the search
+([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 | What it had | What was found | What it gets |
 | --- | --- | --- |

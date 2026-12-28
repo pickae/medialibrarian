@@ -712,3 +712,24 @@ class TestTheCueSheetAndCoverItSays:
         assert done.returncode == 0, done.stdout + done.stderr
         assert ('No cover found online either (other - a length of 2:03, '
                 'looked for "Some Book")' in done.stdout + done.stderr)
+
+
+class TestABookJoinedAgain:
+    """-R output: the book there is replaced by a whole one, and kept when
+    joining fails."""
+
+    @pytest.mark.parametrize("works", [True, False])
+    def test_it_is_replaced_by_a_whole_one_only(self, concat, works):
+        _tree(concat.inputs, "Book/01 - part.mp3", "Book/02 - part.mp3")
+        (concat.outputs / "Book.mp3").write_text("an earlier run's book")
+        if not works:
+            concat.with_tool("ffmpeg", "exit 1")
+        done = concat.run("concat-audio", "-R", "output", concat.inputs,
+                          concat.outputs)
+        log = done.stdout + done.stderr
+        assert (done.returncode == 0) == works, log
+        assert "Doing the output of 1 file(s) again (-R)." in log
+        assert "Output made again (-R): %d." % works in log
+        assert _names(concat.outputs, ".mp3") == ["Book.mp3"]
+        assert ((concat.outputs / "Book.mp3").read_text()
+                == "an earlier run's book") != works

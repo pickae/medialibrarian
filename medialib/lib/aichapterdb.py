@@ -37,6 +37,7 @@ from typing import NamedTuple
 from medialib.lib import (
     chapterdb,
     formatting,
+    instructions,
     languages,
     llmclient,
     llmladder,
@@ -312,7 +313,9 @@ def choose(candidates: Sequence[chapterdb.ChapterSet],
         log("  Chapter choice not asked of %s: %s" % (name, error))
 
     with llmladder.metered(PURPOSE, log, meter_file, indent="  ") as used:
-        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
+        given = llmladder.ask(
+            models, instructions.after(SYSTEM, llmroster.CHAPTERDB_CHOOSE),
+            request, used, PURPOSE, failed)
     answer, answered_by = given.text, given.served_by
 
     if not answer:

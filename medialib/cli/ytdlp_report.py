@@ -67,7 +67,7 @@ def _announce(state, tables, feed_count, ingest, native_output) -> None:
             log("Chapters for the episodes with none; YouTube transcripts in "
                 "%s, else en" % ",".join(state.spoken))
             if state.options.get("instructions"):
-                log("Chapter instructions: " + state.options["instructions"])
+                log("Instructions: " + state.options["instructions"])
             if aipodcastads.enabled():
                 mode = ("cut out (%s=on)" % aipodcastads.CUT_VARIABLE
                         if aipodcastads.cut_enabled()

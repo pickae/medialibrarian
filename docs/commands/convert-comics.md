@@ -12,8 +12,8 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 | **Takes** | a tree of `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and comic PDFs |
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
-| **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; their web research, `comicContentsLlm=off`) |
+| **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books (`-R output` converts them again) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
 
 ## Default behavior
 
@@ -319,40 +319,53 @@ in two steps:
 1. **Read.** Every page is shown, small, to a vision model (the
    `comic-chapters` task, `comicChapterLlm`), a batch at a time
    (`comicChapterBatch`): does the page start a new book (a cover, the title
-   page of a separate story), a chapter, or neither - and what title is
-   printed on it. Where the book is checked for ads as well, one request asks
-   both at the ad check's picture size: is the page an ad, the start of a book
-   or chapter, or neither. It holds no more pages than the smaller of
+   page of a separate story), a chapter, an introduction, or none of these -
+   and what title is printed on it. The lines of a printed table of contents
+   are read too. Where the book is checked for ads as well, one request asks
+   both at the ad check's picture size. It holds no more pages than the smaller of
    `comicAdsBatch` and `comicChapterBatch`, and is counted with the ad check
    in the closing report. Either way a book's requests go out side by side, as
    many as its share of `llmJobs`.
-2. **Research.** The starts it read, sure or not, with their titles and how
-   many pages each runs, go to a model that can search the web (the
-   `comic-contents` task, `comicContentsLlm`), together with what is known of
+2. **Settle.** The starts it read, sure or not, with their titles and how
+   many pages each runs, go to a model that looks at the list as a whole (the
+   `comic-contents` task, `comicContentsLlm`), together with the table of
+   contents and what is known of
    the book: its file name and size, the folders it is in, the comics beside
    it and their sizes, the metadata in its `ComicInfo.xml` (series, issue,
    volume, writer, publisher, year, summary) or a PDF's document info (title,
    author, subject, keywords, date), its page count and the name it is
    written out under - as the audio commands tell their own web lookups about
-   a book. The model is given all of it and can only search the web: it has
-   no access to the disk.
-   It finds out what the file collects and answers with the starts that are
-   real and their published titles. It can only choose among the pages it
+   a book. The model is given all of it and has no access to the disk.
+   It answers with the starts that are real and their titles, which it puts
+   into one form: a chapter whose lettering was misread, cut off or not read
+   at all is named like the others. One that can
+   search the web looks up what the file collects first, and takes the
+   published titles. It can only choose among the pages it
    was given: a start can be wrongly kept or dropped, but never put on a page
    nobody looked at. A local model's lookup takes minutes, so it is given
    three times `llmItemSeconds` (15 minutes by default).
 
-The pages before the first chapter - a cover, a foreword - are part of it when
-they are fewer than 4. Four or more get an entry of their own at page 1,
+   A book with a printed table of contents skips this step where every line of
+   it was found among the sure starts and says the same there: those are its chapters, with an
+   introduction before them, and the titles are the ones in the table.
+
+At the end misread titles are put right and what all of them announce, such as
+"Chapter Three:", is cut off
+([how](generate-chapters.md#better-titles)).
+
+An introduction, foreword or editorial before the first story has a chapter of
+its own, and the cover belongs to it. Without one, the pages before the first chapter are
+part of it when they are fewer than 4. Four or more get an entry of their own at page 1,
 named with the title read off the first page, or `Opening pages`, so the
 chapter's title stays where the chapter starts.
 
-Without a model that can search, or without a usable answer, the read step's
-own sure starts are written. When the book holds several books, only those
-are kept, not every chapter of each. A start within 4 pages of the one before
-counts as the same start (a cover, then the title page behind it). A book
-where any page got no answer, or where fewer than two chapters are found, is
-packaged without chapters.
+Without a usable answer the read step's own sure starts are written. What a
+printed table of contents lists stays. When the book holds several books of about one length, only those and the introduction
+are kept, not every chapter of each. Of two starts less than 4 pages apart, the
+second counts as the same start where it has no title or says the same, and a
+title page right behind a cover always does. A page that got no answer is asked
+about once more. A book where any page still has none, or where fewer than two
+chapters are found, is packaged without chapters.
 
 The chapters are written in the ways `comicChapterStyle` lists, both by
 default:
@@ -380,6 +393,30 @@ out with the same chapters. The other fields of its `ComicInfo.xml` (series,
 writer, summary and so on) are carried into the one the chapters are written
 to; a book that gets no such file loses them.
 
+### Your own instructions (`-P`)
+
+    convert-comics -A -P "one chapter per issue, titled 'Issue 3: <story title>'" in/ out/
+
+`-P "<text>"` says in your own words which pages start a chapter and how the
+chapters are titled
+([what `-P` does](../models.md#your-own-instructions--p)). The first step goes by
+it for the starts and the second, which sees the whole list, for the titles as
+well, so the second is taken also where a printed table of contents would have
+settled the chapters. Where it gives no usable answer, the titles are the ones
+printed on the pages.
+
+It also says which pages are ads, as in "keep the letters pages". It can keep any
+page, and loses only what it names as unwanted itself.
+
+- Books of 100 pages or fewer are not searched. `-x comicChapterMinPages=40`
+  lowers that.
+- A book that brings chapters along keeps them, with
+  [better titles](generate-chapters.md#better-titles), unless `-R chapters` is
+  given.
+- A book already in the output is skipped.
+- It needs `-A`, and `ads`, `add-chapters` or `improve-chapters` among the phases
+  of an `-O`.
+
 ### New chapters for a book that has them (`-R`)
 
 `-R chapters`, with `-A`, looks for the chapters of a book that brought its own
@@ -387,15 +424,25 @@ as well, its folders and its bookmarks alike. The pages stay in their order.
 Books converted earlier are given new chapters without being encoded again by
 
 ```
-convert-comics -A -O chapters -R chapters Comics/ Fixed/
+convert-comics -A -O add-chapters -R chapters Comics/ Fixed/
 ```
 
 which writes them into `Fixed/` and leaves `Comics/` as it is. A book in which no
 chapters are found keeps its own. The chapters replaced are kept as text, page
 and title, under `logs/convert-comics/replaced/`; the rest is as
 [`generate-chapters -R`](generate-chapters.md#making-them-again--r) has it. A
-`.cbz` that is in the output already is skipped as ever. With `-O`, `chapters`
-has to be among the phases.
+`.cbz` that is in the output already is skipped as ever, unless `-R` names
+`output` too. With `-O`,
+`add-chapters` has to be among the phases.
+
+### Converting finished books again (`-R output`)
+
+`-R output` converts the books that are in the output already once more, for
+instance with another quality. Each keeps the name its `.cbz` has there, also
+where that was changed since: a `.cbz` records the archive it was made from. It
+is replaced once the new one is complete, and stays where the archive can no
+longer be unpacked whole or a page cannot be encoded. The two can be combined
+as `-R chapters,output`. Not with `-O`, which does not convert.
 
 ## Plain archives
 
@@ -450,7 +497,7 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
 - Books are processed in parallel through the same per-book pipeline as a full
   run: `names` settles collective names up front, then each book is unpacked
   once into RAM and its selected per-book phases run in dependency waves
-  (`ads` and `chapters` selected together look at each page of a long book
+  (`ads` and `add-chapters` selected together look at each page of a long book
   once, for both).
 - A book they change (or rename, or under `repack` turn from another container
   into a stored `.cbz`) is written atomically as a stored `.cbz` into its
@@ -472,7 +519,8 @@ re-encoding any page image. Like a full run it reads `<input>` and writes
 | `repack` | strips `__MACOSX`/`._` and non-image junk, flattens stray non-chapter folders, drops alternate-format duplicate pages, numbers pages, writes existing chapters in `comicChapterStyle` and stores members at zip level 0; skips archives that are already clean | no |
 | `empty` | drops blank/empty pages (`< 10 KiB`, or `< 40 KiB` judged by `comic-page-check` under `-A`), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | optional |
 | `ads` | drops advertisement and promotional pages judged by `comic-ads` (with page-range and chapter-overlap context), keeping existing chapters aligned with the surviving pages; leaves archives with no dropped pages untouched | yes |
-| `chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and, without `-R chapters`, books that already carry chapters | yes |
+| `add-chapters` | finds and writes chapters (`comicChapterStyle`) for unchaptered books over `comicChapterMinPages` pages; skips shorter books and, without `-R chapters`, books that already carry chapters. `chapters` is another word for it | yes |
+| `improve-chapters` | gives the chapters a book already carries [better titles](generate-chapters.md#better-titles), whatever its length; leaves books without chapters alone | yes |
 
 Every archive write builds the `.cbz` in RAM scratch, preserves or records
 the zip comment (provenance), and replaces the file atomically. `-O` cannot be

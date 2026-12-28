@@ -4,13 +4,14 @@ and what is sent to curl to ask and to change it.
 The server is not asked: curl is stood in for, answering each path with JSON
 shaped the way a Jellyfin 12 server answered it."""
 
+import datetime
 import json
 import urllib.parse
 
 import pytest
 
 from medialib.lib import jellyfinserver, mediaserver, webfetch
-from medialib.lib.mediaserver import Movie
+from medialib.lib.mediaserver import Movie, Told
 
 pytestmark = pytest.mark.pure
 
@@ -22,6 +23,18 @@ _ANSWERS = {
         {"Name": "Films", "Id": "lib1", "CollectionType": "movies"},
         {"Name": "Series", "Id": "lib2", "CollectionType": "tvshows"}]},
     "/Items": {"Items": [
+        {"Type": "Series", "Name": "Tin Whistle", "Id": "s1", "ProductionYear": 2011,
+         "ProviderIds": {"Tmdb": "7", "Tvdb": "77"}, "UserData": {"Played": False}},
+        {"Type": "Episode", "Name": "Reeds", "Id": "e2", "SeriesId": "s1",
+         "ParentIndexNumber": 1, "IndexNumber": 2, "ProviderIds": {},
+         "UserData": {"Played": True, "PlayCount": 3,
+                      "LastPlayedDate": "2024-05-01T12:00:00.0000000Z"},
+         "MediaSources": [{"Path": "/tv/Tin Whistle/Season 01/e02.mkv"}]},
+        {"Type": "Episode", "Name": "Keys", "Id": "e3", "SeriesId": "s1",
+         "ParentIndexNumber": 1, "IndexNumber": 3, "IndexNumberEnd": 4,
+         "ProviderIds": {}, "UserData": {
+             "Played": False, "PlaybackPositionTicks": 900000000,
+             "LastPlayedDate": "2024-05-02T12:00:00.0000000Z"}},
         {"Name": "Watch Out, the Boss Is Back!", "OriginalTitle": "Achtung, der Chef",
          "Id": "a1", "ProductionYear": 1991,
          "ProviderIds": {"Imdb": "tt0101000", "Tmdb": "4242"},
@@ -63,6 +76,11 @@ def curl(monkeypatch):
         address = config.split("\n", 1)[0].split('"')[1]
         path = urllib.parse.urlsplit(address).path
         answer = _ANSWERS.get(path)
+        kinds = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(address).query)
+                     ).get("IncludeItemTypes", "").split(",")
+        if path == "/Items":
+            answer = {"Items": [item for item in answer["Items"]
+                                if item.get("Type", "Movie") in kinds]}
         return Done(json.dumps(answer).encode() if answer is not None else b"")
 
     monkeypatch.setattr(webfetch.subprocess, "run", run)
@@ -116,31 +134,74 @@ def test_every_version_with_its_label_and_every_part(curl):
                            "/films/Lantern (2007)/Lantern (2007) Part2.mkv")
 
 
-def test_a_film_is_marked_played_on_its_day(curl):
+_LANTERN = Movie("a1", None, False, "Films")
+
+
+def _body(config):
+    line = next(line for line in config.splitlines() if line.startswith("data-binary"))
+    return json.loads(json.loads(line.partition(" = ")[2]))
+
+
+def test_everything_is_told_in_one_call(curl):
     server = _server()
-    movie = Movie("a1", None, False, "Films")
-    assert server.mark_played(movie, "2020-07-08") == "2020-07-08"
-    query = _query(curl[-1])
-    assert "/UserPlayedItems/a1" in curl[-1] and 'request = "POST"' in curl[-1]
-    assert query["datePlayed"] == "2020-07-08T12:00:00.000Z"
+    server.user_id()
+    curl.clear()
+    assert server.tell(_LANTERN, Told(True, "2020-07-08", 3, 0, 8)) == ""
+    assert len(curl) == 1 and 'request = "POST"' in curl[0]
+    assert "/UserItems/a1/UserData" in curl[0] and _query(curl[0])["userId"] == _USER
+    assert _body(curl[0]) == {"Played": True, "PlayCount": 3, "Rating": 8,
+                              "LastPlayedDate": "2020-07-08T12:00:00.000Z"}
 
 
-def test_a_film_marked_with_no_day_is_stamped_today(curl):
-    day = _server().mark_played(Movie("a1", None, False, "Films"))
-    assert day and _query(curl[-1])["datePlayed"].startswith(day)
+@pytest.mark.parametrize("told, body", [
+    (Told(rating=8), {"Rating": 8}),
+    (Told(position=90000), {"PlaybackPositionTicks": 900000000}),
+    (Told(times=4), {"PlayCount": 4}),
+    (Told(True), {"Played": True, "PlayCount": 1}),
+    (Told(True, "2024-02-02T20:15:00+00:00"), {
+        "Played": True, "PlayCount": 1, "LastPlayedDate": "2024-02-02T20:15:00.000Z"}),
+])
+def test_only_what_changes_is_told_and_never_a_like(curl, told, body):
+    _server().tell(_LANTERN, told)
+    assert _body(curl[-1]) == body
 
 
-def test_a_rating_is_posted_as_the_user_s_own(curl):
-    _server().rate(Movie("a1", None, False, "Films"), 8)
-    assert "/UserItems/a1/UserData" in curl[-1]
-    assert 'data-binary = "{\\"Rating\\": 8}"' in curl[-1]
+def test_what_was_begun_is_begun_no_more_once_it_is_played(curl):
+    _server().tell(_LANTERN._replace(position=90000, times=2), Told(True))
+    assert _body(curl[-1]) == {"Played": True, "PlayCount": 2,
+                               "PlaybackPositionTicks": 0}
 
 
-def test_there_is_no_watchlist(curl):
+def test_the_day_the_server_gives_a_mark_itself_is_answered(curl, monkeypatch):
+    monkeypatch.setitem(_ANSWERS, "/UserItems/a1/UserData",
+                        {"LastPlayedDate": "2024-05-01T12:00:00.0000000Z"})
+    assert _server().tell(_LANTERN, Told(True)) == "2024-05-01"
+    monkeypatch.setitem(_ANSWERS, "/UserItems/a1/UserData", {"Played": True})
+    assert _server().tell(_LANTERN, Told(True)) == ""
+    # Of a server that says nothing, the day has to be taken for one.
+    monkeypatch.delitem(_ANSWERS, "/UserItems/a1/UserData")
+    assert _server().tell(_LANTERN, Told(True)) == datetime.date.today().isoformat()
+
+
+def test_an_episode_carries_its_show_and_a_file_of_two_both_numbers(curl):
+    one, two = _server().episodes()
+    assert (one.kind, one.at, one.show, one.section) == ("episode", (1, 2, 2), "s1",
+                                                         "Series")
+    assert (one.film.title, one.film.year, one.film.tmdb) == ("Tin Whistle", "2011", "7")
+    assert one.show_ids == (("tmdb", "7"), ("tvdb", "77"))
+    assert (one.played, one.times, one.position) == (True, 3, 0)
+    assert two.at == (1, 3, 4) and two.position == 90000
+    # When a thing was put down is no day it was played.
+    assert two.last == "" and two.film.dates == ()
+
+
+def test_the_favourites_still_to_be_watched_are_the_watchlist(curl):
     server = _server()
-    assert server.watchlist() == [] and server.catalogue_key(None) == ""
-    with pytest.raises(jellyfinserver.JellyfinError):
-        server.add_to_watchlist("x")
+    assert [(one.key, one.kind) for one in server.watchlist()] == [
+        ("s1", "show"), ("b2", "movie")]
+    assert _query(curl[-1])["isFavorite"] == "true"
+    server.add_to_watchlist("b2")
+    assert "/UserFavoriteItems/b2" in curl[-1] and 'request = "POST"' in curl[-1]
 
 
 def test_the_library_keeps_every_day_a_film_was_seen_played(curl):
@@ -173,6 +234,19 @@ def test_a_cache_from_another_server_is_not_read(curl):
     other["provider"] = "plex"
     film = next(m for m in server.library(other).movies if m.key == "a1").film
     assert "2019-01-01" not in film.dates
+
+
+def test_a_folder_is_scanned_again_by_its_path(curl):
+    _server().rescan("/films/Lantern (2007)")
+    assert "/Library/Media/Updated" in curl[0] and 'request = "POST"' in curl[0]
+    assert _body(curl[0]) == {"Updates": [
+        {"Path": "/films/Lantern (2007)", "UpdateType": "Modified"}]}
+
+
+def test_the_server_says_its_version(curl, monkeypatch):
+    assert _server().version() == ""
+    monkeypatch.setitem(_ANSWERS, "/System/Info/Public", {"Version": "12.4.0"})
+    assert _server().version() == "12.4.0"
 
 
 def test_a_moment_is_read_as_its_local_day():

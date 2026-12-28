@@ -35,6 +35,11 @@ The names are written for the server the `mediaServerNaming` setting names
 | Two episodes in one file | `Show Title (2005) - s01e02-e03 - First Title.mkv` | `Show Title (2005) S01E02-E03 First Title.mkv` |
 | `-r` converted copy | `… - s01e02 - Episode Title [AV1].mkv` | `… S01E02 Episode Title - AV1.mkv` |
 
+- **A show already named for the other server is left as it is**, where this one
+  reads it: every episode, and a show folder with its id in curly brackets
+  (Jellyfin reads those from version 12 on). Plex does not read square brackets,
+  so a folder that has them is renamed for it. A converted copy follows the
+  spelling of its episode.
 - The id tag goes on the **show folder only**: both servers read it there.
 - The show's title stays in every episode name, so an episode copied out of
   its folder still says which show it is, and subtitle sites matching on the
@@ -172,7 +177,7 @@ as `ingest-movies` does first: its listings are of a film's releases.
 
 The file is renamed in its folder with the sidecars that share its name, a
 name taken counted clear of it. One the model could not name keeps its name,
-and is not asked about again: what it was asked about is kept in
+and is not asked about again until `-P` says something else: what it was asked about is kept in
 `logs/ingest-series/ingest-series-extras-asked.txt`, by content. A run
 without `-A` asks nothing and records nothing.
 
@@ -225,10 +230,11 @@ The id after the tab is a TMDb number (`1234`), a TheTVDB one
 `names` and `backups` are dry runs unless `-w` is given. `extras-chapters` and
 `split` need `-A`.
 
-`-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
-`-A` helps with is given them
+`-P "<text>"`, with `-A`, gives your own instructions for the extras' chapters,
+the choice among ChapterDB's chapter sets, and the names of extras, numbered
+commentaries and the speakers in their transcripts, each in the phase
+[`ingest-movies -P`](ingest-movies.md#your-own-instructions--p) lists. With `-O`,
+at least one of those phases has to be named
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Subtitles a `-wO subtitles` run has finished are recorded in
@@ -264,7 +270,7 @@ its season and episode, and compared with the copy there the way
 In a full ingest the same look-up starts as soon as the layout is done, and
 what the server's copy has that the new one lacks is carried into the improved
 copy, exactly as `ingest-movies` carries a film's: a soundtrack in a language
-the remux keeps, a commentary (with its transcript, or transcribed), the
+the remux keeps, a better one in a language the episode has, a commentary (with its transcript, or transcribed), the
 commentary names and the chapters (named over numbered over none, timed by
 the subtitles where the soundtracks cannot be). `-o plex` leaves both out.
 
@@ -289,7 +295,9 @@ about which episode a set is of.
 
 `-R chapters` looks up the episodes that have named chapters too, and under `-A`
 gives the extras that have chapters new ones, as
-[`ingest-movies`](ingest-movies.md#chapters) does.
+[`ingest-movies`](ingest-movies.md#chapters) does. `-R names` and, under
+`-O subtitles`, `-R subtitles` ask again about the extras a model could not name
+and go through the subtitles recorded as done.
 
 ## Not done for shows (yet)
 
@@ -299,7 +307,7 @@ gives the extras that have chapters new ones, as
 ## Settings
 
 `ingest-series` reads `ingest-movies`' settings - the logins, `spokenLanguages`,
-`keepLanguages`, `losslessAudioTarget`, `mediaServer`, `mediaServerNaming`,
+`keepLanguages`, `losslessAudioTarget`, `carryBetterAudio`, `mediaServer`, `mediaServerNaming`,
 `movieJunkExtensions` and the model switches it shares - plus its own:
 
 | Setting | What it is for |

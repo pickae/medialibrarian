@@ -15,7 +15,14 @@ import threading
 
 import pytest
 
-from medialib.lib import aicomicads, aicomicscan, llmclient, modelmeter
+from medialib.lib import (
+    aicomicads,
+    aicomicscan,
+    llmclient,
+    llmroster,
+    modelmeter,
+    runcontext,
+)
 from medialib.lib.aicomicchapters import PageRead
 
 pytestmark = pytest.mark.pure
@@ -49,7 +56,8 @@ class _Vision:
 
     def ask_pictures(self, system, group, alone, images, tally, *,
                      objects=False):
-        assert system == aicomicscan.SYSTEM and objects
+        assert system.startswith(aicomicscan.SYSTEM) and objects
+        self.told = system
         assert len(alone) == len(images)
         self.asked.append(group)
         tally.requests += 1
@@ -151,3 +159,19 @@ def test_a_model_that_fails_is_no_ads(tmp_path):
 
     assert _scan(_pages(tmp_path, 2), _Broken({})) == \
         aicomicscan.Scan([None, None], None)
+
+
+def test_the_user_s_instructions_may_save_a_page_and_not_lose_one(tmp_path):
+    vision = _Vision({1: _answer("story"), 2: _answer("story")})
+
+    def look():
+        aicomicscan.scan_pages(_pages(tmp_path, 2), models=[vision],
+                               prepare=lambda path, _dest: path)
+        return vision.told
+
+    assert look() == aicomicscan.SYSTEM
+    runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "Title them 'Issue 3'.")
+    told = look()
+    assert "Title them 'Issue 3'." in told
+    assert told.index("Title them") < told.index("On ads, the user's instructions")
+    assert llmroster.COMIC_ADS.instructed in told

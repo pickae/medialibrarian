@@ -17,7 +17,14 @@ import time
 
 import pytest
 
-from medialib.lib import aicover, llmclient, llmroster, modelmeter, onlinecover
+from medialib.lib import (
+    aicover,
+    llmclient,
+    llmroster,
+    modelmeter,
+    onlinecover,
+    runcontext,
+)
 
 pytestmark = pytest.mark.pure
 
@@ -726,3 +733,56 @@ class TestJudgingACoverThereIs:
         meter = tmp_path / "meter"
         self._judge(tmp_path, '{"choice": 1}', meter_file=str(meter))
         assert modelmeter.gathered(str(meter))[1].requests == 1
+
+
+class TestTheUsersInstructions:
+    """What -P says reaches every question about a cover, and nothing does
+    without it."""
+
+    SAID = "the original edition's, 100% of {them}"
+
+    @pytest.fixture(autouse=True)
+    def _look(self, monkeypatch):
+        monkeypatch.setenv(aicover.LOOK_SWITCH_VARIABLE, "on")
+
+    def _asked(self, tmp_path):
+        """What a model was told: in a search, its look, a look at a cover
+        there is, and a look at a folder's images."""
+        model = _Model(_THREE, sees=True, look='{"choice": 1}')
+        track = _episode(tmp_path, "20240101 Part 1.opus")
+        tags = _episode_tags(str(track))
+        subject = onlinecover.track_subject(str(track), 45 * 60, tags=tags,
+                                            classifiers=[])
+        aicover.track_cover(
+            str(track), 45 * 60, str(tmp_path / "found"), searchers=[model],
+            lookers=[model], probe=_episode_tags, download=_all(),
+            prepare=_as_is)
+        pictures = []
+        for name in ("a.jpg", "b.jpg"):
+            (tmp_path / name).write_bytes(_JPEG)
+            pictures.append(str(tmp_path / name))
+        aicover.judge_cover(pictures[0], "Part 1", subject, lookers=[model],
+                            prepare=_as_is)
+        aicover.choose_folder_cover(str(tmp_path), pictures, lookers=[model],
+                                    prepare=_as_is)
+        return [system for system, _prompt in model.asked] + [
+            prompt for prompt, _pictures in model.shown]
+
+    def test_each_question_carries_them(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(runcontext.INSTRUCTIONS_VARIABLE, self.SAID)
+        said = self._asked(tmp_path)
+        assert len(said) == 4
+        assert all(text.count(self.SAID) == 1 for text in said)
+
+    def test_none_does_without_them(self, tmp_path):
+        said = self._asked(tmp_path)
+        assert len(said) == 4
+        assert not any("<<<" in text for text in said)
+
+    def test_the_tasks_are_those_the_settings_leave_on(self, monkeypatch):
+        search, look = llmroster.COVER_SEARCH, llmroster.COVER_LOOK
+        assert aicover.tasks() == [search, look]
+        monkeypatch.setenv(aicover.SWITCH_VARIABLE, "off")
+        assert aicover.tasks() == [look]
+        monkeypatch.setenv(aicover.LOOK_SWITCH_VARIABLE, "off")
+        assert aicover.tasks() == []

@@ -21,31 +21,25 @@ against its source with SSIMULACRA2, and from the curves that gives:
 `convert-images --calibrate` runs the measurement and saves what it finds
 (:func:`save`); a run reads it back (:func:`active`), and :data:`DEFAULT` -
 measured on the machine this was written on - stands in until then. A new
-build of either encoder is a reason to measure again.
-
-Sizes are compared the way the codec literature does (BD-rate): the mean of
-the log size ratio at equal score, over the score range both curves share.
+build of either encoder is a reason to measure again. The curves are
+:mod:`medialib.lib.ratecurves`'s.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import os
-from collections import defaultdict
 from dataclasses import dataclass, field
 
 from medialib.lib import av1gpu, safety, settings
+from medialib.lib.ratecurves import bd_rate, interpolate, level_for_score
 
 __all__ = [
     "GPU_PRESETS",
     "REFERENCE_SPEED",
     "GPU_ANCHOR",
-    "Point",
     "Calibration",
     "DEFAULT",
-    "curves",
-    "bd_rate",
     "derive",
     "report",
     "path",
@@ -67,16 +61,6 @@ GPU_ANCHOR = "turbo"
 FILE_NAME = "av1gpu-calibration.json"
 
 
-@dataclass(frozen=True)
-class Point:
-    """One setting's mean over the crops: its quality number, the bits per
-    pixel it wrote, and the score its pictures got."""
-
-    quality: float
-    bpp: float
-    score: float
-
-
 @dataclass
 class Calibration:
     """For each CPU -s, the av1gpu preset and the (CPU -l, av1gpu quality)
@@ -96,7 +80,7 @@ class Calibration:
         av1gpu's 0-100."""
         known = self._nearest(speed)
         pairs = sorted(self.qualities[known])
-        matched = _interpolate([p[0] for p in pairs], [p[1] for p in pairs],
+        matched = interpolate([p[0] for p in pairs], [p[1] for p in pairs],
                                quality)
         return self.presets[known], max(0, min(100, round(matched)))
 
@@ -144,70 +128,6 @@ DEFAULT = Calibration(
         9: [(30, 29.7), (40, 38.7), (50, 47.0), (60, 58.6),
             (70, 68.9), (80, 80.8), (90, 95.9)],
     })
-
-
-def _interpolate(xs, ys, x: float) -> float:
-    """Piecewise linear through (xs, ys), xs ascending, carried on past either
-    end along the nearest step."""
-    if len(xs) < 2:
-        return ys[0]
-    i = 0
-    while i < len(xs) - 2 and x > xs[i + 1]:
-        i += 1
-    x0, x1, y0, y1 = xs[i], xs[i + 1], ys[i], ys[i + 1]
-    if x1 == x0:
-        return y0
-    return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
-
-
-def curves(rows) -> dict:
-    """``(road, setting) -> [Point]``, ordered by quality, from the scored
-    encodes: each row ``(road, setting, quality, bits, pixels, score)``. The
-    bits are summed over the crops before dividing, so a large crop weighs
-    what it costs; the score is the plain mean."""
-    sums: dict = defaultdict(lambda: [0, 0, 0.0, 0])
-    for road, setting, quality, bits, pixels, score in rows:
-        total = sums[(road, setting, quality)]
-        total[0] += bits
-        total[1] += pixels
-        total[2] += score
-        total[3] += 1
-    found: dict = defaultdict(list)
-    for (road, setting, quality), (bits, pixels, score, n) in sums.items():
-        if pixels:
-            found[(road, setting)].append(Point(quality, bits / pixels,
-                                                score / n))
-    return {key: sorted(points, key=lambda p: p.quality)
-            for key, points in found.items()}
-
-
-def _by_score(points):
-    ordered = sorted(points, key=lambda p: p.score)
-    return [p.score for p in ordered], [math.log(p.bpp) for p in ordered]
-
-
-def bd_rate(test, reference, steps: int = 200) -> float | None:
-    """How much larger <test>'s files are than <reference>'s at equal score,
-    as a fraction (0.05 is 5 % larger), over the scores both reach - or None
-    when they share no range to compare over."""
-    test_scores, test_sizes = _by_score(test)
-    ref_scores, ref_sizes = _by_score(reference)
-    low = max(test_scores[0], ref_scores[0])
-    high = min(test_scores[-1], ref_scores[-1])
-    if high <= low:
-        return None
-    total = 0.0
-    for k in range(steps + 1):
-        score = low + (high - low) * k / steps
-        total += (_interpolate(test_scores, test_sizes, score)
-                  - _interpolate(ref_scores, ref_sizes, score))
-    return math.exp(total / (steps + 1)) - 1
-
-
-def _quality_for_score(points, score: float) -> float:
-    ordered = sorted(points, key=lambda p: p.score)
-    return _interpolate([p.score for p in ordered],
-                        [p.quality for p in ordered], score)
 
 
 def _place(value: float, low: float, high: float) -> float:
@@ -273,7 +193,7 @@ def derive(found: dict) -> Calibration:
         calibration.presets[speed] = preset
         calibration.qualities[speed] = [
             (point.quality,
-             round(_quality_for_score(found[("gpu", preset)], point.score), 1))
+             round(level_for_score(found[("gpu", preset)], point.score), 1))
             for point in found[("cpu", str(speed))]]
     return calibration
 

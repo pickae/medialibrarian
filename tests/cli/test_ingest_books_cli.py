@@ -707,3 +707,29 @@ class TestTheEpubVersion:
         assert any("maths.docx" in line and line.endswith("--epub-version 3")
                    for line in made), made
         _counts_each_book_once(log, 2)
+
+
+class TestABookMadeAgain:
+    """-R output replaces every book under the name it has."""
+
+    def test_the_books_there_are_replaced(self, books):
+        books.ingest()
+        before = blackbox.tree_of(books.outputs)
+        made = [path for path in books.outputs.rglob("*") if path.is_file()]
+        for path in made:
+            path.write_text("an earlier run's book")
+        books.ingest()
+        assert {path.read_text() for path in made} == {"an earlier run's book"}
+        log = books.ingest("-R", "output")
+        assert blackbox.tree_of(books.outputs) == before
+        assert not [path for path in made
+                    if path.read_bytes() == b"an earlier run's book"]
+        assert "Output made again (-R): %d." % len(made) in log, log
+
+    def test_one_that_cannot_be_made_stays(self, books):
+        books.ingest()
+        novel = books.outputs / "fiction" / "novel.epub"
+        novel.write_text("an earlier run's book")
+        books.with_tool("ebook-convert", "exit 1")
+        books.ingest("-R", "output", expect=1)
+        assert novel.read_text() == "an earlier run's book"

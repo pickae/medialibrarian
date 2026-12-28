@@ -46,6 +46,8 @@ class Switcher:
         self.load_seconds = 0.0
         # Called with each request before it is answered.
         self.on_request = lambda: None
+        # What it answers every request with.
+        self.answer = _ANSWER
         self._switching = threading.Lock()
         self.current = holds
         outer = self
@@ -77,7 +79,7 @@ class Switcher:
                             time.sleep(outer.load_seconds)
                         outer.current = asked["model"]
                     outer.on_request()
-                    self._say({"choices": [{"message": {"content": _ANSWER},
+                    self._say({"choices": [{"message": {"content": outer.answer},
                                             "finish_reason": "stop"}]})
                     return
                 with outer._switching:

@@ -115,6 +115,43 @@ class TestTranscribed:
         assert len(llm.asked) == 2
 
 
+@pytest.mark.pure
+class TestTheLevelsOfHeadings:
+    """Each page was read alone, so one may call a chapter a section."""
+
+    _BOOK = "\\chapter{Mud}\nOne.\n\\section{Sand}\nTwo.\n\\chapter{Silt}\nThree.\n"
+
+    def _levelled(self, tmp_path, text, said="", contents=()):
+        llm = _Reader(lambda _prompt: said)
+        work = _work(tmp_path, llm)
+        work.pages = [
+            _page(*(_line(line, 100 + 40 * at) for at, line in enumerate(contents)),
+                  number=1),
+            *(_page(_line(title, 200), _line(str(number), 960), number=number)
+              for number, title in ((2, "Mud"), (3, "Sand"), (4, "Silt")))]
+        return work._levelled(text), llm.asked
+
+    def test_the_model_sees_them_together(self, tmp_path):
+        text, asked = self._levelled(tmp_path, self._BOOK, "2|1")
+        assert text == self._BOOK.replace("section", "chapter")
+        assert "2|0|2?|Sand" in asked[0]
+
+    def test_the_printed_contents_say_without_a_model(self, tmp_path):
+        text, asked = self._levelled(
+            tmp_path, self._BOOK, contents=["Contents", "Mud 2", "Sand 3", "Silt 4"])
+        assert text == self._BOOK.replace("section", "chapter") and asked == []
+
+    @pytest.mark.parametrize("text", [
+        "\\section{Mud}\nOne.\n\\section{Sand}\nTwo.\n",
+        "\\chapter{1 Mud}\nOne.\n\\section{1.1 Sand}\nTwo.\n"])
+    def test_an_article_and_a_numbered_book_need_no_look(self, tmp_path, text):
+        assert self._levelled(tmp_path, text) == (text, [])
+
+    def test_no_answer_leaves_them(self, tmp_path):
+        assert self._levelled(tmp_path, self._BOOK,
+                              llmclient.LlmError("gone"))[0] == self._BOOK
+
+
 @pytest.mark.fs
 class TestPutRight:
     """What LaTeX stops at; here at every ``\\mudd``."""

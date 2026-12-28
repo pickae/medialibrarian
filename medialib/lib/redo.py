@@ -16,20 +16,29 @@ down to the commands that run starts.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from medialib import commands
 from medialib.lib import clioptions, instructions, keepparts, runlog, safety
 
-__all__ = ["CHAPTERS", "NOTHING", "OUTPUT", "Redo", "option", "parse",
-           "refuse", "typed"]
+__all__ = ["CHAPTERS", "COVERS", "NAMES", "NOTHING", "OUTPUT", "SUBTITLES",
+           "TRANSCRIPTS", "Redo", "from_earlier_run", "names_given", "option",
+           "parse", "refuse", "typed"]
 
 CHAPTERS = "chapters"
+COVERS = "covers"
+NAMES = "names"
 OUTPUT = "output"
+SUBTITLES = "subtitles"
+TRANSCRIPTS = "transcripts"
+
+# How the record names a file that was made, beside the parts done.
+_MADE = "made"
 
 
 def option(offered: Sequence[str]) -> str:
@@ -72,6 +81,32 @@ def parse(value: str, offered: tuple[str, ...]) -> frozenset[str]:
     return keepparts.parse(value, offered, "-R")
 
 
+def from_earlier_run(path: str, run_marker: str = "") -> bool:
+    """Whether an output is there that this run did not make: one no newer
+    than ``run_marker``, a file made as the run started. Without a marker, any
+    that is there."""
+    try:
+        made = os.stat(path).st_mtime_ns
+        return not run_marker or made <= os.stat(run_marker).st_mtime_ns
+    except OSError:
+        return False
+
+
+def names_given(outputs: Iterable[str]) -> dict[str, list[str]]:
+    """The names an earlier run gave the ``outputs``, by the name each asked
+    for: that one, and as many with a number as more than one asked for it.
+    None that another asks for itself."""
+    asked = collections.Counter(outputs)
+    given = {}
+    for output, count in asked.items():
+        stem, extension = os.path.splitext(output)
+        numbered = ["%s (%d)%s" % (stem, number, extension)
+                    for number in range(2, count + 1)]
+        given[output] = [output, *(name for name in numbered
+                                   if name not in asked)]
+    return given
+
+
 class Redo:
     """One run's -R, handed to its workers with the rest of the run.
 
@@ -84,7 +119,6 @@ class Redo:
         self.parts = frozenset(parts)
         self._replaced = self._record = ""
         self._before: frozenset[str] = frozenset()
-        self._made = 0
         if not self.parts:
             return
         named = hashlib.sha256(json.dumps(
@@ -108,8 +142,32 @@ class Redo:
     def again(self, part: str, item: str) -> bool:
         """Whether ``part`` is to be done again for ``item``: asked for, and
         not done yet by a run like this one that was stopped."""
-        return part in self.parts \
-            and json.dumps([part, os.path.abspath(item)]) not in self._before
+        return part in self.parts and _line(part, item) not in self._before
+
+    def keeps(self, part: str, item: str, output: str,
+              run_marker: str = "") -> bool:
+        """Whether ``item`` is passed over: an earlier run made ``output`` of
+        it, and ``part`` is not to be done again for it."""
+        return from_earlier_run(output, run_marker) \
+            and not self.again(part, item)
+
+    def replaces(self, part: str, item: str, output: str,
+                 run_marker: str = "") -> bool:
+        """Whether what is made of ``item`` takes the place of ``output``: one
+        an earlier run made, and not the stopped one this run goes on with."""
+        return self.again(part, item) \
+            and from_earlier_run(output, run_marker) \
+            and _line(_MADE, output) not in self._before
+
+    def place(self, part: str, item: str, names: Sequence[str],
+              run_marker: str, claims_dir: str) -> str:
+        """The first of ``names`` that what is made of ``item`` is to replace,
+        reserved for this worker (:func:`safety.claim_name`), or ""."""
+        for name in names:
+            if self.replaces(part, item, name, run_marker) \
+                    and safety.claim_name(claims_dir, name):
+                return name
+        return ""
 
     def announce(self, part: str, items: Sequence[str]) -> None:
         """Say at the start how many of ``items`` are to be replaced."""
@@ -149,33 +207,58 @@ class Redo:
         runlog.detail("Replaced chapters kept in %s" % target)
         return True
 
-    def done(self, part: str, item: str) -> None:
-        """Record that ``part`` was done again for ``item``."""
+    def done(self, part: str, item: str, *made: str) -> None:
+        """Record that ``part`` was done again for ``item``, and which files
+        were ``made``, where that is not the item itself."""
         if part not in self.parts:
             return
-        self._made += 1
+        lines = [_line(part, item),
+                 *(_line(_MADE, one) for one in made or (item,))]
         try:
             # One short write at the end of the file, so that workers can share it.
             with open(self._record, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps([part, os.path.abspath(item)]) + "\n")
+                handle.write("".join(line + "\n" for line in lines))
         except OSError as error:
             runlog.detail("not recorded as done again: %s" % error)
 
-    def finish(self) -> None:
-        """The run came to its end: say what was replaced, and let the next
-        one like it start anew. Nothing of a run that is being stopped."""
+    def finish(self, say: bool = True) -> None:
+        """The run came to its end: ``say`` what was replaced, and let the
+        next one like it start anew. Nothing of a run that is being stopped."""
         if not self.parts or safety.abort_requested():
             return
+        made = self._made()
         safety.remove_quietly(self._record)
+        if not say:
+            return
         # Counted on the disk, where every worker of the run left its own.
-        replaced = sum(len(names) for _folder, _dirs, names
-                       in os.walk(self._replaced))
+        kept = sum(len(names) for _folder, _dirs, names
+                   in os.walk(self._replaced))
+        for part in sorted(self.parts - {CHAPTERS}):
+            runlog.say("%s made again (-R): %d.\n"
+                       % (part.capitalize(), made[part]))
         if CHAPTERS in self.parts:
             runlog.say("Chapters replaced (-R): %d file(s)%s.\n" % (
-                replaced, ', the old ones kept in "%s"' % self._replaced
-                if replaced else ""))
-        if OUTPUT in self.parts:
-            runlog.say("Made again (-R): %d file(s).\n" % self._made)
+                kept, ', the old ones kept in "%s"' % self._replaced
+                if kept else ""))
+        elif kept:
+            runlog.say('The chapters %d of them had are kept in "%s".\n'
+                       % (kept, self._replaced))
+
+    def _made(self) -> collections.Counter[str]:
+        """How often each part was done, read from the record: every worker
+        of the run wrote its own there."""
+        try:
+            with open(self._record, encoding="utf-8") as handle:
+                lines = {line.rstrip("\n") for line in handle} - self._before
+        except (OSError, ValueError):
+            return collections.Counter()
+        return collections.Counter(json.loads(line)[0] for line in lines
+                                   if line.endswith("]"))
+
+
+def _line(part: str, item: str) -> str:
+    """How the record writes that ``part`` was done for ``item``."""
+    return json.dumps([part, os.path.abspath(item)])
 
 
 # A run without -R.

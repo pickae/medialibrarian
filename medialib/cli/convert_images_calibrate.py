@@ -25,6 +25,7 @@ from medialib.lib import (
     encodercalibration,
     imagecodecs,
     imagemagick,
+    ratecurves,
     runlog,
     safety,
     tooldeps,
@@ -121,7 +122,7 @@ def _calibrate(declaration, program, result, input_dir, output_dir) -> int:
         for row in rows:
             handle.write("%s,%s,%s,%d,%d,%.4f\n" % row)
 
-    found = encodercalibration.curves(rows)
+    found = ratecurves.curves(rows)
     try:
         calibration = encodercalibration.derive(found)
     except (KeyError, StopIteration):

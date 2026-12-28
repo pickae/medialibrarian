@@ -12,7 +12,8 @@ with the book's own chapter titles, one a chapter, in order. Only an answer
 with exactly as many titles as the book has chapters is taken: another count
 means the files are not cut where the book's chapters are, and titles laid
 on them anyway would name the wrong stretch. Otherwise the numbered names
-stand.
+stand. The user's own instructions (-P) go with the question: they can say what
+the titles are to be, never where a chapter starts.
 
 The task is the roster's :data:`llmroster.CONTENTS_SEARCH`, which needs web
 search: a model that cannot look the book up could only make titles up. The
@@ -31,12 +32,14 @@ from medialib.lib import (
     chapters,
     chaptertitles,
     formatting,
+    instructions,
     llmclient,
     llmladder,
     llmroster,
     onlinecover,
     runlog,
     settings,
+    titlematch,
 )
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "says_nothing", "numbered",
@@ -73,7 +76,7 @@ _PIECE_WORDS = frozenset((
 ))
 
 # A roman numeral, as written: "iv", "xii" - but not "mid" or "civil".
-_ROMAN = re.compile(r"m{0,4}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})")
+_ROMAN = re.compile(titlematch.ROMAN)
 
 # A run of letters or a run of digits: "CD1" is "cd" and "1".
 _WORD = re.compile(r"[^\W\d_]+|\d+")
@@ -235,8 +238,9 @@ def book_titles(input_path: str, output_name: str,
                                            probe)
     request = prompt(input_path, output_name, tracks, subject, rows, seconds,
                      probe)
-    answer = ask_searching(searchers, PURPOSE, SYSTEM, request,
-                           meter_file=meter_file,
+    answer = ask_searching(searchers, PURPOSE,
+                           instructions.after(SYSTEM, llmroster.CONTENTS_SEARCH),
+                           request, meter_file=meter_file,
                            failed="    No chapter names from %s: %s")
     if not answer:
         return list(chapter_lines)

@@ -10,23 +10,28 @@ the one the encoder would have placed there anyway; cut on black, it costs next 
 nothing. Either way a change between the two chunks hides behind a change of
 picture.
 
-Only the neighbourhood of each even cut is looked at, never the whole file: there
-are a handful of cuts, and a film averages a shot change every few seconds, so a
-window of seconds either side nearly always holds one. The decode is of a small
-grey copy of the picture, which is all a scene-change score and a black test
-need. The chunks come out a few seconds uneven at most, which is nothing against
-lengths measured in minutes.
+For a handful of chunks only the neighbourhood of each even cut is looked at: a
+film averages a shot change every few seconds, so a window of seconds either side
+nearly always holds one, and the chunks come out a few seconds uneven at most,
+which is nothing against lengths measured in minutes. What needs every change of a
+film reads the whole of it (:func:`film_frames`). Either way the decode is of a
+small grey copy of the picture, which is all a scene-change score and a black test
+need.
 
 A cut with nothing near it goes to the nearest frame, and every cut of a source
 this cannot read stays where the arithmetic put it.
 """
 
+import collections
+import concurrent.futures
 import itertools
+import math
 import shlex
 import subprocess
+from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
-from medialib.lib import formatting, safety
+from medialib.lib import formatting, pausecontrol, safety
 
 __all__ = [
     "SCENE_WINDOW",
@@ -34,11 +39,18 @@ __all__ = [
     "BLACK_AMOUNT",
     "BLACK_PIXEL",
     "SEEK_LEAD",
+    "CHANGE_SCORE",
+    "CHANGE_CONTRAST",
+    "FILM_SPAN",
+    "SPAN_LEAD",
+    "SPAN_CORES",
     "Frame",
     "Cut",
     "Aligned",
     "seek_args",
     "window_frames",
+    "film_frames",
+    "changes",
     "pick_cut",
     "seek_point",
     "first_frame",
@@ -68,6 +80,34 @@ BLACK_PIXEL = 32
 # and the source's millisecond rounding tips stretches of them a frame late. A
 # quarter is clear of that edge and, at 60 fps, still 4 ms clear of the frame.
 SEEK_LEAD = 0.25
+
+# What makes a change of picture where every one of a film is wanted: a score this
+# high, and this many times that of each of the three frames before. A cut in HDR
+# scores far lower than one in SDR - 4 to 15 in two films, where SCENE_SCORE would
+# have found one in five - but still stands out, while motion scores alike from
+# frame to frame.
+CHANGE_SCORE = 3.0
+CHANGE_CONTRAST = 2.5
+_CHANGE_FRAMES = 3
+
+# How much of a film one ffmpeg scores when the whole of it is read. Nothing is known
+# of a span before all of it is read, so a short one is what lets the first answers
+# come soon. It has to stay well under the 1000 seconds from which on ffmpeg's six
+# digits no longer tell one frame from the next.
+FILM_SPAN = 60.0
+
+# How much earlier than its own start a span is read: its first frame has nothing
+# before it to be compared with.
+SPAN_LEAD = 0.5
+
+# The cores one of the spans read side by side keeps busy. Left to itself ffmpeg
+# starts a thread for every core in each decoder and each filter, which for the
+# same scores took up to twice the CPU time with ten of them running.
+SPAN_CORES = 3
+
+# The flags a span is read with. Deblocking is left out: it moved no score by more
+# than 0.2 on real films, and is a tenth of the decoding.
+_SPAN_FLAGS = "-threads %d -filter_threads 1 -skip_loop_filter all" % SPAN_CORES
 
 # How wide the copy that is analysed is. A scene change is a change of the whole
 # picture, and it shows at any size.
@@ -178,6 +218,57 @@ def window_frames(source: str, start: float, span: float,
     return [frame for frame in
             _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
             if frame.time <= start + span]
+
+
+def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
+                lanes: int, decode_accel_args: str = "", span: float = FILM_SPAN,
+                frames_of=window_frames) -> Iterator[list]:
+    """Every frame of ``source`` up to ``end``, scored: a list for each span, in
+    film order, with each frame in one of them.
+
+    ``lanes`` spans are read at once in ``pool``, and no more are begun than
+    that ahead of the one that is asked for. A span that cannot be read comes
+    back empty, and after an interrupt nothing more does.
+    """
+    def read(start: float) -> list:
+        pausecontrol.wait_while_paused()
+        if safety.abort_requested():
+            return []
+        early = max(0.0, start - SPAN_LEAD)
+        return frames_of(source, early, min(start + span, end) - early,
+                         ("%s %s" % (decode_accel_args, _SPAN_FLAGS)).strip())
+
+    starts = iter(range(max(1, math.ceil(end / span))))
+    waiting = collections.deque(pool.submit(read, at * span)
+                                for at in itertools.islice(starts, max(1, lanes)))
+    last = float("-inf")
+    try:
+        while waiting:
+            frames = waiting.popleft().result()
+            waiting.extend(pool.submit(read, at * span)
+                           for at in itertools.islice(starts, 1))
+            if safety.abort_requested():
+                return
+            # Two spans read the frame they meet at a rounding apart, so it is
+            # told by the time between frames and not by where the span starts.
+            step = min((after.time - frame.time for frame, after
+                        in itertools.pairwise(frames)), default=0.0)
+            frames = [frame for frame in frames if frame.time > last + step / 2]
+            if frames:
+                last = frames[-1].time
+            yield frames
+    finally:
+        for one in waiting:
+            one.cancel()
+
+
+def changes(frames: Iterable[Frame]) -> Iterator[tuple]:
+    """Each frame with whether the picture changes there (:data:`CHANGE_SCORE`)."""
+    before: collections.deque = collections.deque(maxlen=_CHANGE_FRAMES)
+    for frame in frames:
+        yield frame, frame.score >= max(
+            CHANGE_SCORE, CHANGE_CONTRAST * max(before, default=0.0))
+        before.append(frame.score)
 
 
 def pick_cut(frames: list, target: float) -> Cut | None:

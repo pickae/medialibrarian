@@ -392,3 +392,27 @@ class TestConvertComicsWritesChapters:
         monkeypatch.setenv(comicchapters.STYLE_VARIABLE, "off")
         self._never_asked(monkeypatch)
         assert self._chapters(_book(tmp_path, 6), "Omnibus.cbz") == ("off", 0)
+
+
+@pytest.mark.parametrize("info,folders,wanted", [
+    (True, False, [(0, "One"), (2, "Two")]),
+    (False, True, [(0, "One"), (2, "Two")]), (False, False, [])])
+def test_the_chapters_of_a_packed_book_are_read_from_it(tmp_path, info, folders,
+                                                        wanted):
+    book = tmp_path / "book.cbz"
+    with zipfile.ZipFile(book, "w") as packed:
+        for at in range(3):
+            folder = ("01 One/", "02 Two/")[at // 2] if folders else ""
+            packed.writestr("%s%d.avif" % (folder, at + 1), "page")
+        if info:
+            packed.writestr("ComicInfo.xml", '<ComicInfo><Pages>'
+                            '<Page Image="0" Bookmark="One"/>'
+                            '<Page Image="2" Bookmark="Two"/>'
+                            '</Pages></ComicInfo>')
+    assert [tuple(one) for one in comicchapters.packaged_chapters(str(book))
+            ] == wanted
+
+
+def test_a_packed_book_that_cannot_be_read_has_none(tmp_path):
+    (tmp_path / "book.cbz").write_bytes(b"PK no zip")
+    assert comicchapters.packaged_chapters(str(tmp_path / "book.cbz")) == []

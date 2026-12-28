@@ -18,13 +18,14 @@ What is pinned:
 from __future__ import annotations
 
 import contextlib
+import json
 import zipfile
 
 import pytest
 
-from medialib.cli import plex_letterboxd_sync as sync
-from medialib.lib import ailetterboxd, letterboxd, llmclient, modelmeter
-from medialib.lib.filmmatch import Film
+from medialib.cli import videoserver_sync as sync
+from medialib.lib import ailetterboxd, llmclient, modelmeter, syncplex
+from medialib.lib.filmmatch import Film, Found
 from medialib.lib.plexserver import Library, Movie
 
 pytestmark = pytest.mark.pure
@@ -167,8 +168,8 @@ class TestPromptAndCandidates:
             Film("Matched Already", "2020"),
             Film("Not In Library", "1952"),
         ]
-        plan = sync.plan(movies, films, [])
-        entries = ailetterboxd.collect_entries(movies, films, plan.ambiguous)
+        entries = ailetterboxd.collect_entries(movies, films, [
+            (movies[0].film, Found(None, tuple(films[:2]), "title"))])
         assert len(entries) == 2
         assert entries[0].status == "ambiguous"
         assert entries[0].direction == "letterboxd"
@@ -518,6 +519,8 @@ class TestBatching:
 # --- report formatting & report-only guarantee in full sync ------------------
 
 class _Server:
+    account = "1"
+
     def __init__(self, *movies: Movie):
         self._movies = list(movies)
         self.marked: list[str] = []
@@ -583,6 +586,14 @@ def test_format_suggestions_covers_every_decision_kind():
     assert "rejected: invented candidate index 9" in lines[4]
 
 
+def test_without_a_model_the_library_is_not_searched_for_candidates(monkeypatch):
+    monkeypatch.setattr(ailetterboxd.llmroster, "optional",
+                        lambda task: ([], "no -A"))
+    monkeypatch.setattr(ailetterboxd, "collect_entries", lambda *a, **k: 1 / 0)
+    assert ailetterboxd.suggest_for_sync(
+        [_movie("1", "Lantern", "2007")], [Film("Lanterns", "2007")]) == []
+
+
 def test_sync_reports_model_suggestions_without_ever_mutating_plex_or_state(
         monkeypatch, tmp_path, capsys):
     # Export has Spirited Away (2001) rated 4.5 stars, which does NOT match
@@ -608,19 +619,15 @@ def test_sync_reports_model_suggestions_without_ever_mutating_plex_or_state(
         '"reason": "Sen to Chihiro no Kamikakushi is Spirited Away."}',
         name="stub-reasoner",
     )
-    monkeypatch.setattr(sync.plexserver, "from_environment", lambda _account: server)
+    monkeypatch.setattr(syncplex.plexserver, "from_environment",
+                        lambda _account: server)
     monkeypatch.setattr(sync.tooldeps, "require_tools", lambda *a, **k: 0)
     monkeypatch.delenv("tmdbApiKey", raising=False)
     monkeypatch.setattr(
         ailetterboxd.llmroster, "optional", lambda task: ([model], ""))
 
-    state_path = tmp_path / "state.json"
-    out_path = tmp_path / "import.csv"
-    code = sync.main(
-        [str(export), "-S", str(state_path), "-o", str(out_path)],
-        script_dir=str(tmp_path),
-    )
-    assert code == 0
+    assert sync.main(["-w", "--from", "letterboxd=%s" % export, "--to", "plex",
+                      "-S", str(tmp_path)]) == 0
 
     # CRITICAL GUARD: Plex was NEVER marked, rated, or added to watchlist.
     assert server.marked == []
@@ -628,10 +635,10 @@ def test_sync_reports_model_suggestions_without_ever_mutating_plex_or_state(
     assert server.watchlist_added == []
 
     # State keeps Spirited Away with NO model-injected TMDb id.
-    saved = letterboxd.read_state(str(state_path))
-    assert len(saved.films) == 1
-    assert saved.films[0].title == "Spirited Away"
-    assert saved.films[0].tmdb == ""
+    kept = json.loads((tmp_path / "letterboxd.json").read_text())
+    assert [(film["title"], film["tmdb"]) for film in kept["read"]["films"]] == [
+        ("Spirited Away", "")]
+    assert kept["ids"] == {}
 
     # Suggestion and modelmeter rate line appear in the run output.
     output = capsys.readouterr().err

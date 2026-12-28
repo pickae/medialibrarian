@@ -1,9 +1,9 @@
 """Dropping the advertisement pages of a document, for
-:mod:`medialib.cli.ocr_document`: a PDF, or a document that is page images.
+:mod:`medialib.cli.ocr_document`.
 
 The pages are judged by :mod:`medialib.lib.aiads`; here is what is particular to
-a document. One that has a single page is not checked, nor is a PDF that is
-digitally signed, or that cannot be opened or drawn whole.
+a document, which is a PDF. One that has a single page is not checked, nor is
+one that is digitally signed, or that cannot be opened or drawn whole.
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ __all__ = [
     "SWITCH_VARIABLE",
     "TOOLS",
     "Checked",
-    "filter_image_ads",
     "filter_pdf_ads",
     "verdicts",
 ]
@@ -97,29 +96,6 @@ def verdicts(
 Check = Callable[..., Sequence["aiads.Verdict | None"]]
 
 
-def filter_image_ads(
-    members: Sequence[str],
-    *,
-    doc_name: str = "",
-    models: Sequence[llmclient.Llm] | None = None,
-    tally: modelmeter.Tally | None = None,
-    check_ads: Check | None = None,
-) -> tuple[list[str], int]:
-    """The page images ``members`` without the advertisement pages, and how many
-    went. A page named as the document's cover stays."""
-    pages = list(members)
-    if len(pages) <= 1:
-        return pages, 0
-    found = (check_ads or verdicts)(pages, doc_name=doc_name, models=models,
-                                    tally=tally)
-    dropped = aiads.to_drop(
-        found, KIND, paths=pages, name=doc_name,
-        protected=[at for at, page in enumerate(pages)
-                   if pageorder.is_cover_name(page)])
-    return ([page for at, page in enumerate(pages) if at not in dropped],
-            len(dropped))
-
-
 class Checked(NamedTuple):
     """What became of a PDF: where it is now, which of its pages, numbered from
     1, were dropped, and why it may still have ads where nothing of it was
@@ -137,12 +113,16 @@ def filter_pdf_ads(
     scratch: str,
     *,
     doc_name: str = "",
+    page_names: Callable[[int], Sequence[str]] | None = None,
     models: Sequence[llmclient.Llm] | None = None,
     tally: modelmeter.Tally | None = None,
     check_ads: Check | None = None,
 ) -> Checked:
     """Drop confirmed advertisement pages from PDF ``src`` into a new PDF in
-    ``scratch``. ``src`` itself is the result where none is dropped."""
+    ``scratch``. ``src`` itself is the result where none is dropped.
+
+    ``page_names`` gives what to call the pages, told how many there are. One
+    named as the document's cover stays."""
     name = doc_name or os.path.basename(src)
     if check_ads is None:
         models = aiads.models_for(KIND) if models is None else models
@@ -170,9 +150,10 @@ def filter_pdf_ads(
         if len(rendered) != count:
             return unchecked("only %d of its %d pages can be drawn"
                              % (len(rendered), count))
-        page_names = ["page %d" % i for i in range(1, count + 1)]
+        names = page_names(count) if page_names \
+            else ["page %d" % i for i in range(1, count + 1)]
         found = (check_ads or verdicts)(
-            rendered, doc_name=doc_name, page_names=page_names, models=models,
+            rendered, doc_name=doc_name, page_names=names, models=models,
             tally=tally, prepare=lambda path, _dest: path)
     finally:
         shutil.rmtree(render_dir, ignore_errors=True)
@@ -181,7 +162,9 @@ def filter_pdf_ads(
     if len(unjudged) == count:
         return unchecked("no model gave a verdict")
     dropped = tuple(sorted(at + 1 for at in aiads.to_drop(
-        found, KIND, paths=rendered, name=name, labels=page_names)))
+        found, KIND, paths=rendered, name=name, labels=names,
+        protected=[at for at, page in enumerate(names)
+                   if pageorder.is_cover_name(page)])))
     if not dropped:
         return Checked(src, unjudged=unjudged)
     trimmed = os.path.join(scratch, "trimmed.pdf")

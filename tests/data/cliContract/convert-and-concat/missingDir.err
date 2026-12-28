@@ -43,12 +43,19 @@ Usage:
     -k, --keep-names
             Keep the output names as they are, handed to concat-audio -k;
             by default they are made safe for Android and iOS.
+    -P, --prompt <text>
+            With -A: your own instructions for the chapter titles, the
+            tags and the cover of the books, as concat-audio -P takes
+            them.
     -e, --encoding <codec>
             output encoding of the transcoding phase, handed to
             convert-audio: opus or aac or xheaac. aac and xheaac are written as .m4a,
             which the concatenating phase joins into an .m4b; xheaac
             needs an external encoder.
             Default opus
+    -R, --redo <parts>
+            Do these again although they are there already: output.
+            Everything else stays as it is.
     -A, --ai
             Let language models help (docs/models.md). Without -A no step asks
             one; the commands this one starts are handed it.
