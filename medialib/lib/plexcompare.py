@@ -11,8 +11,10 @@ the audio decides: :func:`measure_offset` cross-correlates the two soundtracks
 at several points of the film, and where the offsets found lie on one straight
 line (:meth:`Offset.timing`) the two are one cut - a logo more or less in front
 is the line's start, and a copy running at another speed (24 against 23.976
-frames a second, or PAL's 25) is its slope. Only without that measurement do
-the lengths decide, a minute or more apart being two versions.
+frames a second, or PAL's 25) is its slope. Where they do not
+(:attr:`Offset.cut_inside`) they are two versions, however close their lengths.
+Only without that measurement do the lengths decide, a minute or more apart
+being two versions.
 """
 
 from __future__ import annotations
@@ -137,6 +139,21 @@ class Offset(NamedTuple):
     def ms_median(self) -> int:
         found = sorted(self.measured)
         return found[len(found) // 2]
+
+    @property
+    def cut_inside(self) -> bool:
+        """Whether the offsets measured say that something was cut or added
+        inside the film: that they lie on no line. Of two alone, that they are
+        neither one offset nor as far apart as another speed puts them."""
+        if self.timing() is not None or len(self.measured) < 2:
+            return False
+        if len(self.measured) > 2:
+            return True
+        (at, ms), (later, other) = (
+            point for point in zip(self.at, self.ms, strict=True)
+            if point[1] is not None)
+        drift = (other - ms) / 1000.0 / (later - at)
+        return not self.consistent and not _rates(1.0 / (1.0 - drift))
 
     def timing(self, tolerance_ms: int = CONSISTENT_MS) -> Timing | None:
         """Where the old file's moments fall in the new one, when the offsets
@@ -368,16 +385,19 @@ def worth_measuring(new: Profile, old: Profile) -> bool:
 
 
 def different_versions(new: Profile, old: Profile,
-                       timing: Timing | None = None) -> list:
+                       timing: Timing | None = None,
+                       cut_inside: str = "") -> list:
     """Why the two are not one cut - nothing, where they are. ``timing``, the
     measurement that the two soundtracks line up, settles it whatever the
-    lengths say."""
+    lengths say, and so does ``cut_inside``, how they were found not to."""
     reasons = []
     edition = editions_differ(new, old)
     if edition:
         reasons.append(edition)
     if timing is not None:
         return reasons
+    if cut_inside:
+        reasons.append(cut_inside)
     if new.seconds and old.seconds:
         gap = new.seconds - old.seconds
         ratio = max(new.seconds, old.seconds) / min(new.seconds, old.seconds)
@@ -405,8 +425,10 @@ def needs_edition_names(new: Profile, old: Profile,
     return abs(new.seconds - old.seconds) >= VERSION_GAP
 
 
-def compare(new: Profile, old: Profile,
-            timing: Timing | None = None) -> Comparison:
+def compare(new: Profile, old: Profile, timing: Timing | None = None,
+            cut_inside: str = "") -> Comparison:
+    """The two weighed against each other, ``timing`` and ``cut_inside`` as
+    :func:`different_versions` takes them."""
     new_better: list = []
     old_better: list = []
 
@@ -453,7 +475,7 @@ def compare(new: Profile, old: Profile,
           (old.chapters > 0, old.named_chapters),
           _chapters(new), _chapters(old))
 
-    versions = different_versions(new, old, timing)
+    versions = different_versions(new, old, timing, cut_inside)
     if versions:
         verdict = "different"
     elif new_better and old_better:

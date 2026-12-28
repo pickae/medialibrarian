@@ -178,8 +178,8 @@ class LibraryCarry:
             if old is None:
                 continue
             with diskturn.turn(copy.files[0]):
-                timing, untimed = plexphase.timing_of(new, old)
-            results.append(_Found(old, timing, untimed))
+                sync = plexphase.timing_of(new, old)
+            results.append(_Found(old, sync.timing, sync.untimed))
         with self._guard:
             self._found[self._key(movie)] = results
 

@@ -1268,7 +1268,7 @@ every such film again with its library copy beside it, MIXED first.
 | the existing file is better | the other way round |
 | equivalent | neither wins on anything |
 | **MIXED** | each has something the other lacks — these want you, and the run lists them first at its end, with what could not be carried over and why |
-| **different version** | the edition tags differ, or the lengths differ by a minute or more (a 4% difference is called out as a PAL speed-up) |
+| **different version** | the edition tags differ, the soundtracks show that the two are cut differently inside, or, where they do not say, the lengths differ by a minute or more (a 4% difference is called out as a PAL speed-up) |
 
 What is weighed: the resolution (2160p, 1080p, 720p, SD — by width as much as
 height, so a scope film's 1920×800 is 1080p), the HDR (Dolby Vision over HDR10+
@@ -1282,15 +1282,16 @@ compared by its default one, the cut a player starts with: its length and its
 chapters. The one holding more cuts wins on that, so it is never called
 replaceable. Chapters are never carried into such a file.
 
-**A few seconds apart is the same cut.** A length difference under a minute is
-most often a studio logo more or less in front of the film. The offset the
+**A few seconds apart is mostly the same cut.** A length difference under a
+minute is most often a studio logo more or less in front of the film. The offset the
 library file's tracks then need is measured on one soundtrack both share, at
 five points of the film: the loudness of the two is matched first, which
 survives a different mix or codec, and then the waveform places it to the
 millisecond. Offsets that lie on one straight line, to within 40 ms, are one
 cut — a logo more or less in front, or another speed (24 against 23.976
-frames a second, or PAL) — whatever the lengths; ones that do not mean the
-cuts differ inside the film, and are printed as a warning. The offset is measured whenever
+frames a second, or PAL) — whatever the lengths. Ones that do not mean the
+cuts differ inside the film: the two are different versions, however close
+their lengths, and neither can go for the other. The offset is measured whenever
 the existing file has something worth carrying over, or the lengths differ by
 half a second or more. Needs `curl`, `mkvmerge`, `mediainfo`, `ffprobe`,
 `ffmpeg`, and numpy for the offset.
