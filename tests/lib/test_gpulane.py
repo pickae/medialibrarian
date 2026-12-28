@@ -675,7 +675,7 @@ def test_the_card_takes_no_chunk_while_the_model_is_asked(tmp_path):
 
 def test_the_card_s_own_measuring_goes_to_the_cpu_while_the_model_has_it(
         tmp_path):
-    """The crop review's measuring is part of the card's turn: it never waits
+    """The measuring of a book's crops is part of the card's turn: it never waits
     for the model, it measures on the CPU instead - and the model waits for
     it to finish."""
     lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
@@ -708,7 +708,7 @@ def test_the_card_s_own_measuring_goes_to_the_cpu_while_the_model_has_it(
 
 
 def test_a_call_takes_every_waiting_page_of_its_kind_not_just_a_run(tmp_path):
-    """The pages the crop review recropped are not trimmed on the card; with
+    """The pages whose crop is given are not trimmed on the card; with
     them scattered through the queue, a call that stopped at each made calls
     of a page or two, each paying the encoder's start-up."""
     lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
@@ -733,10 +733,7 @@ def test_a_call_takes_every_waiting_page_of_its_kind_not_just_a_run(tmp_path):
         _close(lane)
 
 
-def test_the_model_s_turn_lasts_while_a_book_for_it_is_prepared(tmp_path):
-    """A crop review still to come joins the model's turn: the card waits
-    for it, and books are unpacked as far as RAM allows meanwhile, not just
-    until the card has its queue's worth."""
+def test_books_are_unpacked_as_ram_allows_while_the_model_has_the_card(tmp_path):
     lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
                         lambda item: None, 1, lambda line: None)
     try:
@@ -744,43 +741,12 @@ def test_the_model_s_turn_lasts_while_a_book_for_it_is_prepared(tmp_path):
         lane._ram_free = lambda: gpulane.RAM_RESERVE + 1
         lane.pending_pixels = gpulane.QUEUED_CHUNKS * lane.budget
         assert not lane.has_room()
-        lane.preparing()
-        lane.measured()
-        with lane.model_turn():
-            assert lane.model_phase and lane.has_room()
-        assert lane.model_phase          # the book being prepared will ask
-        with lane.card_turn() as free:
-            assert not free
-        with lane.model_turn():          # its review: no wait
-            pass
-        lane.prepared()
-        assert not lane.model_phase and not lane.has_room()
+        lane.model_phase = True
+        assert lane.has_room()
+        lane.model_phase = False
+        assert not lane.has_room()
     finally:
         lane.pending_pixels = 0
-        lane.broken = True
-        _close(lane)
-
-
-def test_the_model_waits_until_every_book_handed_over_is_measured(tmp_path):
-    """A book measured once the model has the card is measured on the CPU,
-    so the model's turn waits for the books still being measured."""
-    lane = gpulane.Lane("", str(tmp_path), 60, "turbo", "444",
-                        lambda item: None, 1, lambda line: None)
-    try:
-        lane.broken = False
-        lane.preparing()
-        got_in, entered, leave, thread = _entered_within(lane.model_turn, 0.5)
-        assert not got_in
-        with lane.card_turn() as free:
-            assert free                  # measured on the card meanwhile
-        lane.measured()
-        assert entered.wait(5)
-        leave.set()
-        thread.join(5)
-        assert lane.model_phase          # its review is still to come
-        lane.prepared()
-        assert not lane.model_phase
-    finally:
         lane.broken = True
         _close(lane)
 

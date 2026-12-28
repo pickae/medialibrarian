@@ -13,7 +13,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books (`-R output` converts them again) |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
 
 ## Default behavior
 
@@ -75,7 +75,6 @@ The steps overlap, so each counts its books on its own:
 | Line | Said |
 | --- | --- |
 | `[3/101] Unpacking: …` | when the book's unpacking starts, with the path it is going to |
-| `[3/101] Crops reviewed: …` | when the model has looked at its crops (`-A`, [below](#crop-review)) |
 | `[3/101] Encoded: …` | when its last page is encoded |
 | `Looking for chapters (312 pages): …` | when the chapter search of a long book starts (`-A`, [below](#chapters-of-long-books)); not counted, since most books have none |
 | `[3/101] Packaged: …` | when its `.cbz` is written |
@@ -103,13 +102,9 @@ With no card every page is encoded on the CPU.
 When the language model runs on the same card (`-A`, and the empty-page
 check), the model and the encoder take the card in turns over many books
 rather than per book: the model's questions wait until the card has run out
-of pages, and once it has the card it keeps it while more books are unpacked
-and reviewed - as many as RAM holds, keeping the same reserve free as the
-encoding does. Their pages are then encoded together. On a machine with RAM
-to spare the model is loaded about twice for a whole run instead of twice per
-book; with less, twice per batch that fits. The books are measured for the
-crop review on the card before the model takes it; one that comes while the
-model has the card is measured on the CPU.
+of pages, and once it has the card it keeps it while more books are unpacked,
+as many as RAM holds, keeping the same reserve free as the encoding does.
+Their pages are then encoded together.
 Where the model runs on another machine, or `llmVramGB` says it fits on the
 card beside the encoder (about 6 GB), no turns are taken: both work at once.
 
@@ -168,8 +163,8 @@ colour fringes around the print count as colour, and `always` saves about 4% on
 them.
 
 With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
-the GPU encodes on the GPU: together with the crop review's measuring under `-A`,
-otherwise in calls that take pages from several books. Pages the GPU cannot
+the GPU encodes on the GPU: together with the measuring for their crops,
+or in calls that take pages from several books. Pages the GPU cannot
 read or does not answer for are measured on the CPU, as every page is without
 that option.
 
@@ -269,12 +264,13 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
 - A long book whose chapters are looked for too has each page shown once, for
   both ([Chapters of long books](#chapters-of-long-books)).
 
-## Crop review
+## Pages the trim leaves whole
 
 Each page's margins are trimmed on its own, and a page is left whole where that would
 take more than 20% of it, or next to nothing in one direction. So a page holding one
 small picture, or one whose art runs off an edge, comes out cropped differently from
-the rest of its book. Such pages are looked at again before the book is encoded:
+the rest of its book. Such pages are looked at again before the book is encoded, and `-v` names each one
+that is cropped, with what the trim found and kept and the new crop:
 
 - The size most pages come out at is taken as the book's frame, separately for
   single pages and spreads. A book needs five pages of a kind to have one.
@@ -285,31 +281,8 @@ the rest of its book. Such pages are looked at again before the book is encoded:
   around it. A change of less than 1% of the page is left out.
 - Pages with dark margins are never touched: their edge is part of the picture.
 
-This needs no model. It takes a card a few seconds a book. Without one, every page is
+No model is asked. It takes a card a few seconds a book. Without one, every page is
 decoded once more for it. `-k pages` keeps the pages as they are.
-
-Under `-A`, when a vision model is configured and `comicCropReviewLlm` is on
-(the `comic-crop-review` task in [language models](../models.md), needing
-`vision` and leaning `light`), the pages whose crop is off the book's frame by more
-than the book's own spread are shown to the model, a few a book:
-
-- A mark in the margin too big to be a speck (a hair, a scanner's edge) stops the
-  trim on that side. Such a band at an edge, set apart from the rest by plain paper,
-  is shown to the model enlarged, and cut off only if it is marks rather than content
-  (a page number, a signature).
-- The model then sees what the new crop cuts off, one strip per side. Each side
-  where it finds content goes back to where it was.
-- A page the model cannot be asked about, or does not answer for, keeps the crop it
-  had without it.
-
-Each page whose crop the model changes is named, the others under `-v`, and whether it is `tighter` or `looser`
-than the trim's by its area, or the `same` (within 0.3%); then what was done and
-why, the box the trim found, what the trim kept of the page and the new crop. The
-closing report adds them up, a page of the same size as one that is as it was:
-
-```
-Crops: 14 page(s) looked at again, 9 tighter, 0 looser, 5 as they were; 6 model request(s)
-```
 
 ## Chapters of long books
 

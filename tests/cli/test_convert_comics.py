@@ -489,8 +489,7 @@ class TestTheClosingReport:
     """What the footer says follows what the run did: books an earlier run
     packaged are counted apart, and a single repackaged book is one book."""
 
-    def _footer(self, tmp_path, capsys, monkeypatch, crop_meter="",
-                stats="", **counts):
+    def _footer(self, tmp_path, capsys, monkeypatch, stats="", **counts):
         monkeypatch.setattr(cc.safety, "report_safety_skips", lambda: None)
         counters = tmp_path / "counters"
         counters.mkdir()
@@ -501,7 +500,7 @@ class TestTheClosingReport:
         state = cc.Run(counters=cc.Counters(str(counters)),
                        out_path=str(tmp_path / "absent"), total=4,
                        stats_file=str(stats_file), phase_start=0.0,
-                       phase_end=8.0, crop_meter=crop_meter)
+                       phase_end=8.0)
         cc.footer(state)
         return capsys.readouterr().err
 
@@ -515,21 +514,6 @@ class TestTheClosingReport:
             "80% of each was" in out
         assert out.rstrip().endswith(
             "2 already packaged by an earlier run, skipped")
-
-    def test_what_the_crop_review_changed_is_added_up(
-            self, tmp_path, capsys, monkeypatch):
-        monkeypatch.setattr(
-            cc.modelmeter, "gathered",
-            lambda _path: (cc.modelmeter.Spans(), cc.modelmeter.Tally(6)))
-        out = self._footer(tmp_path, capsys, monkeypatch, crop_meter="meter",
-                           cropsLookedAt=14, cropsTighter=9)
-        assert ("Crops: 14 page(s) looked at again, 9 tighter, 0 looser, 5 as "
-                "they were; 6 model request(s)\n") in out
-
-    def test_a_run_whose_crops_were_not_looked_at_does_not_mention_them(
-            self, tmp_path, capsys, monkeypatch):
-        assert "Crops:" not in self._footer(tmp_path, capsys, monkeypatch,
-                                            packaged=4)
 
     def test_the_pages_in_greys_and_in_colour_are_added_up(
             self, tmp_path, capsys, monkeypatch):

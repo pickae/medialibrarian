@@ -47,10 +47,8 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import (
-    FIRST_COMPLETED,
     Future,
     ThreadPoolExecutor,
-    wait,
 )
 from dataclasses import dataclass
 
@@ -89,7 +87,6 @@ from medialib.lib import (
     aiads,
     aicomicads,
     aicomicchapters,
-    aicomiccrop,
     aicomicpage,
     aicomicpdf,
     aicomicscan,
@@ -134,7 +131,6 @@ from medialib.lib.runlog import log
 # The uses of a model a comic may make, whose servers the run holds for its
 # workers.
 _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_ADS,
-              llmroster.COMIC_CROP_REVIEW,
               llmroster.COMIC_PDF_JUDGE, llmroster.COMIC_CHAPTERS,
               llmroster.COMIC_CONTENTS, llmroster.CHAPTER_TITLES)
 
@@ -324,22 +320,13 @@ BOOKS_BUFFERED_PER_WORKER = 1
 # faster than it unpacks.
 PREPARE_THREADS = 8
 
-# Threads a book's pages are measured on for the crop review, beside the other
+# Threads a book's pages are measured on for their crops, beside the other
 # books' encodes.
 CROP_MEASURE_THREADS = 4
 
 # Books prepared at once. A .cbr is unpacked by unrar on one core - 1.5 s for
 # a 100-page album - and the next books' unpacking and probing overlap it.
 PREPARE_BOOKS = 3
-
-# Books whose crop review is asked at once, under the lane: the model's server
-# answers several requests at a time, and a review waiting for the model's turn
-# holds its thread.
-REVIEW_BOOKS = 8
-
-# How often the producer looks again for room to unpack another book while
-# the oldest is still being reviewed, in seconds.
-_HAND_OVER_POLL = 0.5
 
 # How far the input reader runs ahead of the unpacking, in bytes of archives
 # read into RAM and not yet unpacked. The input is often a mechanical drive, so
@@ -459,11 +446,10 @@ def containers_held(root: str) -> set:
 
 
 # The steps a book goes through, each the name of its own counter. They overlap
-# - under the lane's crop review every book is unpacked before the first is
-# encoded - so one count for all of them would be through with the first step
+# - several books are unpacked before the first is encoded -
+# so one count for all of them would be through with the first step
 # while the work was still to come.
 UNPACKING = "unpacking"
-REVIEWED = "reviewed"
 ENCODED = "encoded"
 PACKAGED = "done"
 
@@ -670,22 +656,17 @@ class Run:
     # Where each archive is read into RAM before it is unpacked; "" reads it
     # where it is.
     read_path: str = ""
-    # The lane's av1gpu, "" for none: the crop review measures the pages it
-    # reads on the card (--identify) rather than decoding each on the CPU.
+    # The lane's av1gpu, "" for none: a book's pages are measured for their crops
+    # on the card (--identify) rather than decoding each on the CPU.
     card: str = ""
     # Where the empty-page and ad-check vision models' usage is recorded
     # across workers.
     model_meter: str = ""
     ads_meter: str = ""
-    # Whether the pages cropped out of line with their book are looked at
-    # again before they are encoded (aicomiccrop), and where that model's
-    # usage is recorded.
-    crop_review: bool = False
-    crop_meter: str = ""
-    # Under the lane the crop review is made in the run's process, as the book
-    # is prepared, so that it can take its turn with the card's encodes
-    # (gpulane.Lane.model_turn); the worker then only reads what it decided.
-    reviews_ahead: bool = False
+    # Whether a book's crops are measured in the run's process, as the book is
+    # prepared, so that the card is not asked while the model has it
+    # (gpulane.Lane.card_turn); the worker then only reads what was decided.
+    crops_ahead: bool = False
     # Where the chapter search's two steps record their model usage
     # (aicomicchapters): reading the pages, and researching what was read.
     chapter_meter: str = ""
@@ -762,7 +743,7 @@ class Run:
             self.counters.note("Skip (no pages): %s"
                                % os.path.basename(partial_path), failed=True)
             self.counters.bump("failedBooks")
-            self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
+            self.counters.pass_over(ENCODED, PACKAGED)
             return None
         if unpacked is not None and ran_out_of_space(unpacked):
             # The pages are missing because of this machine, not the archive:
@@ -774,7 +755,7 @@ class Run:
             self.counters.note("Not packaged (no space left to unpack it): %s"
                                % os.path.basename(partial_path), failed=True)
             self.counters.bump("failedBooks")
-            self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
+            self.counters.pass_over(ENCODED, PACKAGED)
             return None
         if unpacked is not None and not unpacked.ok:
             # Pages came out, but the unpacker did not finish cleanly. Status 1
@@ -795,7 +776,7 @@ class Run:
                         "whole): %s" % os.path.basename(partial_path),
                         failed=True)
                     self.counters.bump("failedBooks")
-                    self.counters.pass_over(REVIEWED, ENCODED, PACKAGED)
+                    self.counters.pass_over(ENCODED, PACKAGED)
                     return None
         self.counters.bump("pagesFound")
 
@@ -832,18 +813,18 @@ class Run:
         file_name = os.path.basename(partial_path)
 
         if book_is_starved(starved, measured):
-            self.counters.pass_over(REVIEWED, ENCODED)
+            self.counters.pass_over(ENCODED)
             self._repackage_book(book_temp, out_rel, partial_path, file_name,
                                  starved, measured)
             shutil.rmtree(book_temp, ignore_errors=True)
             return
 
         os.makedirs(os.path.dirname(book_avif) or self.avif_path, exist_ok=True)
-        if self.reviews_ahead:
+        if self.crops_ahead:
             crops = _crops_file(book_temp)
             crops = crops if os.path.exists(crops) else ""
         else:
-            crops = self._review_crops(book_temp, file_name)
+            crops = self._settle_crops(book_temp, file_name)
         try:
             if not self._convert_pages(book_temp, book_avif, file_name,
                                        lane_folder, crops):
@@ -1060,38 +1041,27 @@ class Run:
             self.counters.bump("booksChaptered")
             runlog.detail("%s: %d chapter(s) written" % (file_name, count))
 
-    def _review_crops(self, book_temp: str, file_name: str) -> str:
-        """The second look at the crops of one book's pages, before they are
-        encoded: the file of those it changed, for convert-images
-        (:data:`CROP_BOXES_VARIABLE`), or "" when it changed none - under -k pages
-        included, since that keeps the trim out. A book of so few pages that none can
-        stand out is not measured."""
-        if self.keep_pages:
-            return ""
-        if len(_files_matching(book_temp, enums.IMAGE_EXTENSIONS)) < pageframe.MIN_GROUP:
-            if self.crop_review:
-                self.counters.pass_over(REVIEWED)
+    def _settle_crops(self, book_temp: str, file_name: str) -> str:
+        """The crops of one book's pages that become others than the trim's: the file
+        of them, for convert-images (:data:`CROP_BOXES_VARIABLE`), or "" when there
+        are none - under -k pages included, since that keeps the trim out. A book of
+        so few pages that it has no usual frame is not measured."""
+        if self.keep_pages or len(_files_matching(
+                book_temp, enums.IMAGE_EXTENSIONS)) < pageframe.MIN_GROUP:
             return ""
         return self._decide_crops(book_temp, file_name,
                                   self._measure_crops(book_temp))
 
-    def measure_book(self, record: str) -> list:
-        """What the crop review is told of a prepared book's pages, measured
-        in the run's process ahead of the review (:attr:`reviews_ahead`)."""
-        with self._about(record):
-            return self._measure_crops(
-                os.path.join(self.temp_path, record.partition(UNIT)[0]))
-
-    def review_measured(self, record: str, pages: list) -> None:
-        """The crop review of a book measured by :meth:`measure_book`: the
-        crops it changed are left where the book's worker reads them."""
+    def settle_crops_ahead(self, record: str) -> None:
+        """The crops of a prepared book, left where its worker reads them
+        (:attr:`crops_ahead`)."""
         partial_path = record.partition(UNIT)[0]
         with self._about(record):
-            self._decide_crops(os.path.join(self.temp_path, partial_path),
-                               os.path.basename(partial_path), pages)
+            self._settle_crops(os.path.join(self.temp_path, partial_path),
+                               os.path.basename(partial_path))
 
     def _measure_crops(self, book_temp: str) -> list:
-        """The book's pages as the crop review sees them, measured on the
+        """The size, trim and margin of the book's pages, measured on the
         card where it can, the rest on the CPU. Under -g auto the card's call
         measures their colour too, left for convert-images
         (:data:`GRAY_PAGES_VARIABLE`)."""
@@ -1127,9 +1097,8 @@ class Run:
 
     def _decide_crops(self, book_temp: str, file_name: str,
                       pages: list) -> str:
-        """The pages the trim left whole cropped by their ink, and under -A those that
-        stand out reviewed by the model: the file of the crops that change, or ""
-        when none does."""
+        """The pages the trim left whole cropped by their ink: the file of those
+        crops, or "" when there are none."""
         before = {page.name: page for _path, page in pages}
         frames = pageframe.survey(list(before.values()))
         crops = {}
@@ -1141,37 +1110,14 @@ class Run:
                     runlog.detail("%s: %s recropped %s" % (
                         file_name, os.path.splitext(name)[0],
                         pageframe.recropped(page, box, how)))
-        looked_at = set(crops)
-        if self.crop_review:
-            review = aicomiccrop.Review()
-            with self._model_turn(llmroster.item_seconds()), \
-                    llmclient.guarded("the crop review of %s" % file_name, log):
-                review = aicomiccrop.review_book(
-                    pages, plan=crop_plan, least=SPECK_CELLS,
-                    fuzz="%s%%" % self.fuzz, book_name=file_name,
-                    meter_file=self.crop_meter)
-            crops.update(review.boxes)
-            looked_at.update(review.looked_at)
-        changed = {name: box for name, box in crops.items() if box != before[name].box}
-        if looked_at:
-            became = [pageframe.change(before[name].box, box)
-                      for name, box in changed.items()]
-            with contextlib.suppress(OSError):
-                self.counters.bump("cropsLookedAt", len(looked_at))
-                self.counters.bump("cropsTighter", became.count("tighter"))
-                self.counters.bump("cropsLooser", became.count("looser"))
-        if self.crop_review and not safety.abort_requested():
-            self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
-                file_name, " (%d page(s) recropped)" % len(changed)
-                if changed else ""))
-        if not changed:
+        if not crops:
             return ""
-        self.counters.bump("pagesRecropped", len(changed))
+        self.counters.bump("pagesRecropped", len(crops))
         decided = _crops_file(book_temp)
         with open(decided, "w", encoding="utf-8") as handle:
             json.dump({name.lower(): [box[2] - box[0], box[3] - box[1],
                                       box[0], box[1]]
-                       for name, box in changed.items()}, handle)
+                       for name, box in crops.items()}, handle)
         return decided
 
     @contextlib.contextmanager
@@ -1294,7 +1240,7 @@ class Run:
 
 
 def _card_page(path: str, book_temp: str, entry: dict):
-    """``(path, page)`` for the crop review, from what the card measured of
+    """``(path, page)``, from what the card measured of
     the page (:func:`av1gpu.identify`): the page as its trim leaves it, specks
     left out, named as convert-images will know it - None for a page it found
     blank or answered for in a way this cannot read."""
@@ -1313,10 +1259,8 @@ def _card_page(path: str, book_temp: str, entry: dict):
         return None
     if output is None or len(corners) != 4:
         return None
-    colour, lightness = max(corners, key=lambda corner: corner[1])
     return path, pageframe.Page(
         os.path.relpath(path, book_temp), width, height, output, box,
-        colour if lightness >= LIGHTNESS_THRESHOLD else "",
         sorted(corners, key=lambda corner: corner[1])[1][1] >= LIGHTNESS_THRESHOLD)
 
 
@@ -1333,7 +1277,7 @@ def _geometry_box(text: str):
 
 
 def _crop_page(path: str, book_temp: str, fuzz):
-    """``(path, page)`` for the crop review: the page as the -c trim would
+    """``(path, page)``: the page as the -c trim would
     leave it (:func:`trim_verdict`, with the margin given back as the lane
     gives it, and the specks in a paper margin left out as the trim leaves
     them out), named as convert-images will know it - None for a page that
@@ -1358,10 +1302,8 @@ def _crop_page(path: str, book_temp: str, fuzz):
     if verdict == "trimmed" and box is not None:
         output = (max(0, box[0] - border), max(0, box[1] - border),
                   min(width, box[2] + border), min(height, box[3] + border))
-    colour, lightness = max(corners, key=lambda corner: corner[1])
     return path, pageframe.Page(
         os.path.relpath(path, book_temp), width, height, output, box,
-        colour if lightness >= LIGHTNESS_THRESHOLD else "",
         margin[1] >= LIGHTNESS_THRESHOLD)
 
 
@@ -1399,39 +1341,13 @@ def _margin(page: pageframe.Page) -> int:
                page.height * MIN_TRIM_PERCENT // 100)
 
 
-def crop_plan(page: pageframe.Page, frame: pageframe.Frame,
-              mask: pageink.Mask) -> aicomiccrop.Plan | None:
-    """The crop of a page that stands out from its book's <frame>, never looser than
-    the one it has: :func:`ink_crop`, and the bands of its speck-free <mask> at the
-    edges where it is still larger than the frame, for judging. None when the mask
-    holds no ink."""
-    cells = mask.bounds()
-    if cells is None:
-        return None
-    content = mask.to_page(cells)
-    if page.trim is not None:
-        content = (max(content[0], page.trim[0]), max(content[1], page.trim[1]),
-                   min(content[2], page.trim[2]), min(content[3], page.trim[3]))
-        if content[0] >= content[2] or content[1] >= content[3]:
-            return None
-    box, how = ink_crop(page, frame)
-    width, height = page.share(box)
-    sides: list[str] = []
-    if width - frame.width > frame.tolerance_w:
-        sides += ["left", "right"]
-    if height - frame.height > frame.tolerance_h:
-        sides += ["top", "bottom"]
-    return aicomiccrop.Plan(page, box, how,
-                            pageframe.bands(mask, content, _margin(page), sides))
-
-
 def _crops_file(book_temp: str) -> str:
-    """Where the crop review leaves the crops it changed in a book."""
+    """Where the crops of a book that are not the trim's are left."""
     return book_temp.rstrip(os.sep) + ".crops.json"
 
 
 def _gray_file(book_temp: str) -> str:
-    """Where the crop review's measuring leaves which pages are greyscale."""
+    """Where the measuring for the crops leaves which pages are greyscale."""
     return book_temp.rstrip(os.sep) + ".gray.json"
 
 
@@ -1581,31 +1497,6 @@ def report_ads_model(meter_file: str) -> None:
     if tally.requests:
         runlog.say("Ad-check model: %s\n"
                    % modelmeter.rate_line("all", spans.seconds, tally))
-
-
-def report_crop_model(meter_file: str) -> None:
-    """What the crop review asked its model over the run, said only when at
-    least one request was made."""
-    if not meter_file:
-        return
-    spans, tally = modelmeter.gathered(meter_file)
-    if tally.requests:
-        runlog.say("Crop-review model: %s\n"
-                   % modelmeter.rate_line("all", spans.seconds, tally))
-
-
-def report_crops(counters: Counters, meter_file: str) -> None:
-    """What the crop review changed over the run, said only when it looked at
-    a page again."""
-    looked_at = counters.read("cropsLookedAt")
-    if not looked_at:
-        return
-    tighter, looser = counters.read("cropsTighter"), counters.read("cropsLooser")
-    requests = modelmeter.gathered(meter_file)[1].requests if meter_file else 0
-    runlog.say("Crops: %d page(s) looked at again, %d tighter, %d looser, %d "
-               "as they were; %d model request(s)\n"
-               % (looked_at, tighter, looser, looked_at - tighter - looser,
-                  requests))
 
 
 def report_chapter_model(meter_file: str, contents_file: str = "") -> None:
@@ -2115,22 +2006,13 @@ def _prepared_books(state: Run, book_list: list):
     others start once it has. Their archives are read by the one reader, which
     goes on reading while they unpack.
 
-    Under the lane's crop review a prepared book is also measured, on the
-    card, and then reviewed by the model on threads of their own
-    (REVIEW_BOOKS), so the unpacking goes on while the reviews wait for the
-    model's turn: books are unpacked and measured as far as RAM allows, and
-    the model then reviews them all in one turn (gpulane.Lane.model_turn)."""
+    Where the model takes turns with the card, a prepared book is also measured for
+    its crops here (:attr:`Run.crops_ahead`)."""
     ordered = collections.deque(enumerate(book_list))
     preparing: collections.deque = collections.deque()
     unpacking: set = set()
     reader = _Reader([os.path.join(state.in_path, record.partition(UNIT)[0])
                       for record in book_list], state.read_path)
-    # A book whose crop review will ask the model is counted by the lane from
-    # when it is handed over: until it is measured, the model's turn waits
-    # for it; until it is reviewed, the turn lasts (gpulane.Lane.preparing).
-    reviewed = (state.lane if state.reviews_ahead and state.crop_review
-                and not state.keep_pages else None)
-
     def unpack(index: int, record: str):
         staged, size = reader.take(index)
         try:
@@ -2141,72 +2023,22 @@ def _prepared_books(state: Run, book_list: list):
             reader.release(size)
 
     def prepare(index: int, record: str):
-        try:
-            return unpack(index, record)
-        finally:
-            if reviewed is not None:
-                reviewed.prepared()
-
-    def measure(index: int, record: str):
-        assert reviewed is not None
-        try:
-            prepared = unpack(index, record)
-            pages = None
-            if prepared is not None and not safety.abort_requested() \
-                    and not book_is_starved(*prepared[0][1:]):
-                pages = state.measure_book(record)
-            return prepared, pages
-        finally:
-            reviewed.measured()
-
-    def review(measuring: Future, done: Future) -> None:
-        assert reviewed is not None
-        try:
-            prepared, pages = measuring.result()
-            if pages is not None:
-                state.review_measured(prepared[0][0], pages)
-            done.set_result(prepared)
-        except BaseException as error:
-            done.set_exception(error)
-        finally:
-            reviewed.prepared()
+        prepared = unpack(index, record)
+        if state.crops_ahead and prepared is not None \
+                and not safety.abort_requested() \
+                and not book_is_starved(*prepared[0][1:]):
+            state.settle_crops_ahead(record)
+        return prepared
 
     def hand_over(index: int, record: str) -> Future:
-        if reviewed is None:
-            future = pool.submit(prepare, index, record)
-            unpacking.add(future)
-            return future
-        reviewed.preparing()
-        measuring = pool.submit(measure, index, record)
-        unpacking.add(measuring)
-        done: Future = Future()
-
-        def measured(finished: Future) -> None:
-            # A book the run's ending cancelled before its measuring or its
-            # review began is still counted out, or the lane would wait for
-            # it.
-            if finished.cancelled():
-                reviewed.measured()
-                reviewed.prepared()
-                done.cancel()
-                return
-            reviews.submit(review, finished, done).add_done_callback(
-                cancelled_review)
-
-        def cancelled_review(ran: Future) -> None:
-            if ran.cancelled():
-                reviewed.prepared()
-                done.cancel()
-
-        measuring.add_done_callback(measured)
-        return done
+        future = pool.submit(prepare, index, record)
+        unpacking.add(future)
+        return future
 
     def may_hand_over() -> bool:
         busy = {future for future in unpacking if not future.done()}
         unpacking.intersection_update(busy)
-        if len(busy) >= PREPARE_BOOKS:
-            return False
-        if reviewed is None and len(preparing) >= PREPARE_BOOKS:
+        if len(busy) >= PREPARE_BOOKS or len(preparing) >= PREPARE_BOOKS:
             return False
         if state.lane is not None:
             if not preparing:
@@ -2216,20 +2048,12 @@ def _prepared_books(state: Run, book_list: list):
         return True
 
     pool = ThreadPoolExecutor(PREPARE_BOOKS, thread_name_prefix="prepare")
-    reviews = ThreadPoolExecutor(REVIEW_BOOKS, thread_name_prefix="review")
     try:
         while ordered or preparing:
             while ordered and may_hand_over():
                 if safety.abort_requested():
                     return
                 preparing.append(hand_over(*ordered.popleft()))
-            if reviewed is not None and ordered:
-                # The oldest is waited for, but no longer than it takes an
-                # unpacking to end or the lane to have room for another.
-                wait([preparing[0], *unpacking], timeout=_HAND_OVER_POLL,
-                     return_when=FIRST_COMPLETED)
-                if not preparing[0].done():
-                    continue
             prepared = preparing.popleft().result()
             if prepared is None or safety.abort_requested():
                 continue
@@ -2243,7 +2067,6 @@ def _prepared_books(state: Run, book_list: list):
     finally:
         reader.stop()
         pool.shutdown(wait=True, cancel_futures=True)
-        reviews.shutdown(wait=True, cancel_futures=True)
 
 
 def _megapixels_per_second(pixels: int, busy: float) -> str:
@@ -2333,8 +2156,6 @@ def footer(state: Run) -> None:
                                                  lane.cpu_busy)))
         report_empty_page_model(state.model_meter)
         report_ads_model(state.ads_meter)
-        report_crops(counters, state.crop_meter)
-        report_crop_model(state.crop_meter)
         report_chapter_model(state.chapter_meter, state.contents_meter)
         kept_chapters = counters.read("booksChaptersKept")
         if kept_chapters > 0:
@@ -2390,7 +2211,7 @@ def footer(state: Run) -> None:
                              counters.read("pagesAds"), page_total)
             _print_page_stat("of those failed, missing",
                              counters.read("pagesMissing"), page_total)
-            _print_page_stat("of those recropped by the crop review",
+            _print_page_stat("of those cropped by their ink",
                              counters.read("pagesRecropped"), page_total)
             _print_page_stat("of those written in greys",
                              counters.read("pagesInGreys"), page_total)
@@ -2725,9 +2546,6 @@ def _run(result, declaration, program: str, script_dir: str,
         read_path=read_path,
         model_meter=os.path.join(counter_dir, "emptyPageModel.meter"),
         ads_meter=os.path.join(counter_dir, "adsModel.meter"),
-        crop_review=("pages" not in keep_parts
-                     and bool(aicomiccrop.resolve_models())),
-        crop_meter=os.path.join(counter_dir, "cropModel.meter"),
         chapter_meter=os.path.join(counter_dir, "chapterModel.meter"),
         contents_meter=os.path.join(counter_dir, "contentsModel.meter"),
         again=again,
@@ -2868,8 +2686,6 @@ def _steps_line(state: Run, books: int) -> str:
     """What the conversion phase opens with: the steps its books go through,
     in the words their lines use."""
     steps = ["unpacked"]
-    if state.crop_review and not state.keep_pages:
-        steps.append("crop-reviewed by the model")
     steps.append("encoded on the %s"
                  % ("GPU" if state.lane is not None else "CPU"))
     return ("%d book(s), each %s and packaged. The steps overlap, and each "
@@ -2897,7 +2713,7 @@ def _open_converting(state, counter_dir: str, out_path: str, packaged: list,
                      converting: bool) -> None:
     """The conversion phase's counters zeroed, the books already packaged
     said, and the page statistics file and the output folder made."""
-    for name in (UNPACKING, REVIEWED, ENCODED, PACKAGED, "pagesFound",
+    for name in (UNPACKING, ENCODED, PACKAGED, "pagesFound",
                  "pagesEmpty", "pagesSmallKept", "pagesAds", "pagesMissing",
                  "failedBooks"):
         with open(os.path.join(counter_dir, name), "w") as handle:
@@ -3038,9 +2854,7 @@ def _start_gpu_lane(state, speed: int, quality, chroma: str,
                 name_of=lambda item: os.path.basename(
                     item[0].partition(UNIT)[0]),
                 turns=turns)
-            # Made ahead, in the run's process, only to take its turn there;
-            # otherwise each worker makes its own as before.
-            state.reviews_ahead = turns
+            state.crops_ahead = turns
 
 
 def _missing_pdf_tools() -> str:

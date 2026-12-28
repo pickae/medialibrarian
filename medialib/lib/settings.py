@@ -960,14 +960,6 @@ SETTINGS: tuple[Setting, ...] = (
             "are never modified. When `off` or with no vision model, no "
             "pages are dropped as ads: `on` or `off`",
             ("ocr-document",), "on"),
-    Setting("comicCropReviewLlm", "Whether the pages of a comic whose crop "
-            "stands out from the rest of the book are cropped again from their "
-            "ink without specks, and shown to a vision model to judge bands at "
-            "their edges and review the new crop (the `comic-crop-review` "
-            "task, see docs/models.md): the strips of each such page that a "
-            "crop would cut off are sent to the model. When `off` or with "
-            "no vision model, every page keeps the trim's own crop: `on` or "
-            "`off`", ("convert-comics",), "on"),
     Setting("comicChapterLlm", "Whether, under -A, every page of a comic "
             "longer than `comicChapterMinPages` is shown to a vision model to "
             "find where the books it holds (an omnibus or anthology) or its "
