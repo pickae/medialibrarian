@@ -103,6 +103,23 @@ class TestTheSoundAtAJoin:
     def test_the_same_at_another_level(self):
         assert multicut.other_at_joins(self.FOUND, *self._films()) == []
 
+    def test_the_same_a_little_later_all_the_way_through(self):
+        np = pytest.importorskip("numpy")
+        long, short = self._films()
+        later = short._replace(loudness=np.concatenate([np.zeros(21), short.loudness]))
+        assert multicut.other_at_joins(self.FOUND, long, later) == []
+
+    def test_later_after_the_join_only(self):
+        np = pytest.importorskip("numpy")
+        found = _map(((0, 1440), (0, 1440)), ((1920, 2400), (1440, 1920)),
+                     ((2400, 3360), (1920, 2880)))
+        long, short = self._films()
+        sound = short.loudness
+        later = np.concatenate([sound[:6000], sound[5990:8000], sound[8010:]])
+        assert multicut.other_at_joins(found, long, short) == []
+        assert multicut.other_at_joins(
+            found, long, short._replace(loudness=later)) == [60.0]
+
     def test_music_that_runs_on_over_the_scene(self):
         def change(short, rng):
             short[6000:6500] = rng.normal(0, 1, 50).repeat(10)

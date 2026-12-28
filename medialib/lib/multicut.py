@@ -48,6 +48,11 @@ _WINDOW = 200
 _WINDOWS = 2
 _BESIDE = 15
 
+# How far apart the sounds of two copies are looked for, in hundredths of a second, and
+# how alike they have to be there.
+_REACH = 60
+_FOUND = 0.8
+
 # A window whose loudness hardly moves says nothing by how it moves, and is compared
 # by how loud it is, on the log scale loudness is measured on.
 _STEADY = 0.1
@@ -229,12 +234,6 @@ def _hop(seconds: float) -> int:
     return round(seconds * cutmap.SOUND_RATE)
 
 
-def _joins(found: cutmap.CutMap) -> list[tuple[cutmap.Shared, cutmap.Shared]]:
-    return [(before, after) for before, after in
-            zip(found.shared, found.shared[1:], strict=False)
-            if before.backbone.end != after.backbone.first]
-
-
 def _windows(shared: cutmap.Shared, from_end: bool) -> list[tuple[int, int]]:
     """Where to listen beside a join, in the longest cut and in the other: the last
     windows of a stretch, or its first ones."""
@@ -248,26 +247,54 @@ def _windows(shared: cutmap.Shared, from_end: bool) -> list[tuple[int, int]]:
     return [(_hop(ours.start) + at, _hop(theirs.start) + at) for at in offsets]
 
 
+def _apart(one, other, shared: cutmap.Shared) -> int | None:
+    """How many hundredths of a second later the sound of a stretch comes in the
+    ``other`` cut than in the longest, next to the picture. None where neither says."""
+    length = _hop(shared.other.seconds)
+    window = 3 * _WINDOW
+    found = []
+    for at in range(_BESIDE, length - window, max(window, length // 12)):
+        start, there = _hop(shared.backbone.start) + at, _hop(shared.other.start) + at
+        heard = one[start:start + window]
+        if there < _REACH or len(heard) < window or heard.std() < _STEADY \
+                or there + window + _REACH > len(other):
+            continue
+        scores = [_correlation(heard, other[there + lag:there + lag + window])
+                  for lag in range(-_REACH, _REACH + 1)]
+        best = max(scores)
+        if best >= _FOUND:
+            found.append(scores.index(best) - _REACH)
+    return sorted(found)[len(found) // 2] if found else None
+
+
 def other_at_joins(found: cutmap.CutMap, longest: cutmap.Film, other: cutmap.Film
                    ) -> list[float] | None:
     """The joins, by where they are in the ``other`` cut in seconds, at which its sound
-    is not what the longest cut's sound gives there. None where the two sounds are too
+    is not what the longest cut's sound gives there: another sound, or the same at
+    another moment. Two copies of a film may have their sound a little apart all the way
+    through, which is no matter of the joins. None where the two sounds are too
     different everywhere to say, as two languages are."""
     import numpy as np
 
     one, two = longest.loudness, other.loudness
     if one is None or two is None:
         return None
+    measured = [_apart(one, two, shared) for shared in found.shared]
+    known = sorted(by for by in measured if by is not None)
+    if not known:
+        return None
+    middle = known[len(known) // 2]
+    lags = [middle if by is None else by for by in measured]
 
-    def cut(at: int, there: int):
-        return one[at:at + _WINDOW], two[there:there + _WINDOW]
+    def cut(at: int, there: int, lag: int):
+        return one[at:at + _WINDOW], two[max(0, there + lag):there + lag + _WINDOW]
 
     usual, apart = [], []
-    for shared in found.shared:
+    for shared, lag in zip(found.shared, lags, strict=True):
         length = _hop(shared.other.seconds)
         for at in range(_WINDOW * 5, length - _WINDOW * 5, _WINDOW * 2):
             mine, theirs = cut(_hop(shared.backbone.start) + at,
-                               _hop(shared.other.start) + at)
+                               _hop(shared.other.start) + at, lag)
             if len(mine) == len(theirs) == _WINDOW:
                 apart.append(float(mine.mean() - theirs.mean()))
                 if min(mine.std(), theirs.std()) >= _STEADY:
@@ -277,34 +304,17 @@ def other_at_joins(found: cutmap.CutMap, longest: cutmap.Film, other: cutmap.Fil
     least = min(cutmap.ALIKE, float(np.percentile(usual, 0.5)))
     louder = float(np.median(apart))
     differs = []
-    for before, after in _joins(found):
-        for at, there in _windows(before, True) + _windows(after, False):
-            mine, theirs = cut(at, there)
-            if len(mine) == len(theirs) == _WINDOW \
-                    and not _same_sound(mine, theirs, least, louder):
-                differs.append(after.other.start)
-                break
-    return differs
-
-
-def _moved(mine, theirs, at: int, there: int) -> int | None:
-    """How many hundredths of a second later the sound of the stretch that begins
-    ``at`` comes than in the other cut, which has it ``there``. None where neither
-    says."""
-    reach = 30
-    found = []
-    for number in range(6):
-        start, over = at + _BESIDE + number * 3 * _WINDOW, there + _BESIDE + number * 3 * _WINDOW
-        window = theirs[over:over + 3 * _WINDOW]
-        if start < reach or len(window) < 3 * _WINDOW \
-                or start + len(window) + reach > len(mine) or window.std() < _STEADY:
+    for at, (before, after) in enumerate(zip(found.shared, found.shared[1:], strict=False)):
+        if before.backbone.end == after.backbone.first:
             continue
-        scores = [_correlation(mine[start + lag:start + lag + len(window)], window)
-                  for lag in range(-reach, reach + 1)]
-        best = max(scores)
-        if best >= 0.8:
-            found.append(scores.index(best) - reach)
-    return sorted(found)[len(found) // 2] if found else None
+        windows = [(*place, lags[at]) for place in _windows(before, True)] \
+            + [(*place, lags[at + 1]) for place in _windows(after, False)]
+        pairs = [cut(*window) for window in windows]
+        if abs(lags[at + 1] - middle) > _IN_STEP or not all(
+                _same_sound(mine, theirs, least, louder) for mine, theirs in pairs
+                if len(mine) == len(theirs) == _WINDOW):
+            differs.append(after.other.start)
+    return differs
 
 
 # --- the check ----------------------------------------------------------------------------
@@ -355,22 +365,15 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
     return ""
 
 
-def _sound_wrong(made: cutmap.Film, own: cutmap.Film, found: cutmap.CutMap) -> str:
-    """Whether the sound moves against the picture at a join. The two masters may lie
-    apart by a little everywhere, which is no matter of the joins, and two different
-    mixes by more here and less there, which says nothing."""
-    if other_at_joins(found, made, own) is None:
+def _sound_wrong(made: cutmap.Film, longest: cutmap.Film, found: cutmap.CutMap) -> str:
+    """Whether the sound after a join is not at its place, which is where the longest
+    cut's file has it."""
+    if made.loudness is None or longest.loudness is None:
         return ""
-    moved = [(one.other.start, _moved(made.loudness, own.loudness,
-                                      _hop(one.backbone.start), _hop(one.other.start)))
-             for one in found.shared]
-    known = sorted(by for _at, by in moved if by is not None)
-    if not known:
-        return ""
-    usual = known[len(known) // 2]
-    for at, by in moved:
-        if by is not None and abs(by - usual) > _IN_STEP:
-            return "its sound is %d ms off after %s" % ((by - usual) * 10, _clock(at))
+    for one in found.shared:
+        by = _apart(longest.loudness, made.loudness, one._replace(other=one.backbone))
+        if by is not None and abs(by) > _IN_STEP:
+            return "its sound is %d ms off after %s" % (by * 10, _clock(one.other.start))
     return ""
 
 
@@ -397,7 +400,7 @@ def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
         if not why and abs(edition.seconds - length) > 2 * frame + 0.001 * len(plays):
             why = "it plays %s, not %s" % (_clock(edition.seconds), _clock(length))
         if not why and found is not None:
-            why = _sound_wrong(made, film, found)
+            why = _sound_wrong(made, longest, found)
         if why:
             said.append("%s: %s" % (edition.name, why))
     return said
