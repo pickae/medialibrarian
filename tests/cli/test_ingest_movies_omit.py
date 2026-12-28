@@ -202,6 +202,7 @@ class TestTheOmittedPhase:
             run, "_films_in_lanes",
             lambda *a, **k: lane_calls.append(k))
         monkeypatch.setattr(run.plexphase, "compare_roots", note("plex"))
+        monkeypatch.setattr(run.multicutphase, "report", note("multicut"))
         monkeypatch.setattr(startup, "has_tool", lambda _name: False)
         monkeypatch.delenv("tmdbApiKey", raising=False)
         # Under -v, where a phase left out is named.
@@ -242,6 +243,14 @@ class TestTheOmittedPhase:
             "installed)" in " ".join(lines)
         assert lane_calls and lane_calls[0]["commentary_work"] is True
         assert "OMITTED" not in " ".join(lines)
+
+    @pytest.mark.parametrize("value,compared", [("off", 0), ("report", 1)])
+    def test_the_cuts_are_compared_only_where_the_setting_says_so(
+            self, monkeypatch, value, compared):
+        monkeypatch.setenv("multiCut", value)
+        seen, lines, _lane, _research = self._ingested(monkeypatch)
+        assert seen.count("multicut") == compared
+        assert "cuts" not in " ".join(lines)
 
     def test_without_v_an_omitted_phase_is_not_named(self, monkeypatch):
         def normal(monkeypatch_):

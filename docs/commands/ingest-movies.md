@@ -69,6 +69,7 @@ These are read from the environment:
 | `mediaServerNaming` | the server the names are written for, where it is not `mediaServer` | `mediaServer`; the names are then written and read the way that server spells them |
 | `subtitleOcrEngines` | the engines a picture subtitle is read with, in the order to try them | the order below |
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
+| `multiCut` | what a full ingest does about a film kept in [several cuts](#several-cuts-of-one-film): `off`, or `report` how they differ | `off` |
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
@@ -102,6 +103,7 @@ pointed at a library.
 | [`-O chapters`](#chapters) | chapters from the ChapterDB archive | writes as it goes | left off | — | `-wO tagging` |
 | [`-O extras-chapters`](#chaptering-the-extras--a) | chapters for the extras, worked out by the language model; needs `-A` (`-P` adds instructions) | writes as it goes | left off | — | — |
 | [`-O plex`](#plex-comparison) | comparing with the Plex library | changes nothing | left off | — | `-wO tagging` |
+| [`-O multicut`](#several-cuts-of-one-film) | reporting how the cuts of one film differ | changes nothing | left off | `logs/ingest-movies/ingest-movies-multicut-<folder>.txt` | — |
 | [`-O backups`](#dropping-the-old-backups) | dropping the `(old)` originals the checks passed | dry run: says which would be dropped and which would stay, with the reason | tags the copies and drops the originals | `logs/ingest-movies/ingest-movies-backups-<folder>.txt` | `-wO tagging` |
 
 `-O subtitles`, `-O commentary`, `-O names` and `-O chapters` take the films in name order and open each with
@@ -112,8 +114,8 @@ that finishes later names its own film.
 
 **`-w` on its own is refused.** Without `-O` naming `tagging`, `subtitles`, `names` or `backups` there is
 no dry run to carry out, and the run it would otherwise start is a full ingest.
-Named with `layout`, `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters` or `plex` only, it is refused as well: the
-layout, the transcription and the chapter lookups are not dry runs and the comparison changes
+Named with `layout`, `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters`, `plex` or `multicut` only, it is refused as well: the
+layout, the transcription and the chapter lookups are not dry runs and the comparisons change
 nothing, so there is nothing for `-w` to carry out. Beside a phase that has a dry
 run it is left off those.
 
@@ -227,7 +229,9 @@ over a finished one does no work:
   it. A disc whose titles are all in place is not even read again; one that
   got only some of them has only the rest ripped, under the names the first
   run would have given them. The disc itself is never changed. To have one
-  ripped again, delete its line *and* what was ripped from it.
+  ripped again, delete its line *and* what was ripped from it. The line also
+  keeps which clips of the disc each title plays, which `-O multicut` checks
+  its result against.
 - **An extra is asked about once.** The extras the model was asked to
   name are kept in `logs/ingest-movies/ingest-movies-extras-asked.txt`, by
   content, so one it could not name is not asked about again; one it named
@@ -1332,6 +1336,41 @@ chapter. The audio is never carried on that timing.
 
 `-O plex` changes nothing, on disk or on the server.
 
+## Several cuts of one film
+
+**`-O multicut` says how the cuts of a film differ, to the frame**: which stretches
+they share, which scenes only one of them has, and whether one Matroska file could
+play both. It reads the files and changes nothing.
+
+It looks at every film there are several files of: in one folder, named as one film
+in several editions, or one here and one in the media server's library. The copies
+`-r` converted and the parts of a split film are left out. The longest cut is held
+against each of the others.
+
+```
+longer:  Your Film (2020) {imdb-tt0000000} {edition-Extended}.mkv (Extended)
+shorter: Your Film (2020) {imdb-tt0000000}.mkv (no edition name)
+shared: 1:52:10.250 in 3 stretches, by sound and picture
+only in the longer cut: 2 scenes, 0:08:41.312
+  0:31:07.115 - 0:35:20.700  (6080 frames)
+  1:20:44.090 - 1:25:11.817  (6419 frames)
+could be one file: the shorter cut is the longer one with scenes left out, so no picture has to be added
+```
+
+- **How it measures.** The sound shows where the two run together, then every frame
+  of both is compared as a small grey copy. Other black bars, grading, grain or
+  resolution do not matter, and neither does another language. A wide picture and a
+  full one are compared by the part both show. Two cuts ripped from one disc are
+  also checked against the disc's own lists of clips.
+- **What it cannot map.** Two cuts at different speeds, such as a PAL disc beside a
+  film-speed one, and two that share less than 70% of the shorter one. The report
+  says which it was.
+- **What it costs.** Both files are read and decoded whole, which takes minutes a
+  film.
+
+A full ingest does this last of all where the `multiCut` setting says `report`. It is
+`off` by default.
+
 ## Chaptering the extras (`-A`)
 
 **`-A` adds the extras to a full ingest.** Every bonus video — anything under
@@ -1491,7 +1530,7 @@ downstream effect: the later phases then see untagged folders.
 **`-O <phases>` runs single-task sweeps by name**, in the order typed, as if each
 had been typed as its own command on the same folders. The phases are
 `layout`, `roles`, `ocr`, `tagging`, `subtitles`, `commentary`, `names`,
-`chapters`, `extras-chapters`, `plex` and `backups`, comma-separated like `-o` and
+`chapters`, `extras-chapters`, `plex`, `multicut` and `backups`, comma-separated like `-o` and
 `-k`; the [sweeps table](#single-task-sweeps) says what each does:
 
 ```bash

@@ -98,7 +98,7 @@ O | <phases> | do only these phases, each on its own, over the whole tree
                   below each folder given, in the order typed and stopping at
                   the first that fails: layout, roles, ocr, tagging,
                   subtitles, commentary, names, chapters, extras-chapters,
-                  plex and backups, comma-separated. Cannot be combined with
+                  plex, multicut and backups, comma-separated. Cannot be combined with
                   -r, -k or -o.
 A |  | let language models help (docs/models.md): in a full ingest
                   also chapter the extras that have no chapters, and in any
@@ -129,7 +129,8 @@ OPT_LONG = ("f:fragments "
 # The single-phase sweeps -O names, in the order the page lists them. The
 # words are -o's where -o has the same phase.
 ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
-               "names", "chapters", "extras-chapters", "plex", "backups")
+               "names", "chapters", "extras-chapters", "plex", "multicut",
+               "backups")
 
 # Of those, the ones whose dry run -w carries out.
 ONLY_WRITES = ("tagging", "subtitles", "names", "backups")
@@ -146,11 +147,12 @@ USAGE_TAIL = """
 
     Phases
     ------
-    A full ingest runs all but backups (and extras-chapters without -A), one
-    level below each folder given, and remuxes each film once into an
-    improved copy, keeping the original as "<name> - old.mkv". A film that
-    is not Matroska is written into it by that same remux, and a DVD,
-    Blu-ray or 4K Blu-ray disc - an .iso, or a VIDEO_TS or BDMV folder - is
+    A full ingest runs all but backups (extras-chapters only with -A,
+    multicut only where the multiCut setting says so), one level below each
+    folder given, and remuxes each film once into an improved copy, keeping
+    the original as "<name> - old.mkv". A film that is not Matroska is
+    written into it by that same remux, and a DVD, Blu-ray or 4K Blu-ray
+    disc - an .iso, or a VIDEO_TS or BDMV folder - is
     first ripped into the film and its extras (makemkvcon), and kept. -O
     runs them one at a time over the whole tree.
     junk             deletes release junk (movieJunkExtensions) and samples
@@ -168,6 +170,8 @@ USAGE_TAIL = """
     extras-chapters  chapters the extras by the language model (-A)
     plex             compares each film with the Plex library's copy, and
                      carries over what it lacks
+    multicut         reports how the cuts of one film differ, and whether they
+                     could be one file
     backups          drops the (old) originals whose copies pass the checks
 
     Dependencies

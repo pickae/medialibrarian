@@ -291,6 +291,11 @@ SETTINGS: tuple[Setting, ...] = (
             "from a release as junk, space-separated; empty deletes none - the "
             "sample clips, the tiny .mkv files and the .unwanted folders go "
             "whatever it says", ("ingest-movies", "ingest-series"), "txt nfo exe doc sfv"),
+    Setting("multiCut", "What a full ingest does about a film kept in several "
+            "cuts: `off`, nothing, or `report`, which compares them frame by frame "
+            "and writes how they differ, as `-O multicut` does by hand; it "
+            "reads both files whole, several minutes a film",
+            ("ingest-movies",), "off"),
     Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
             "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "
             "Matroska file with mkvmerge's append, keeping each part as "
