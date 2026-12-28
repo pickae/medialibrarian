@@ -1419,6 +1419,18 @@ could be one file: the shorter cut is the longer one with scenes left out, so no
 - **What it costs.** Both files are read and decoded whole, which takes minutes a
   film.
 
+**With `-A` the cuts are looked up as well.** A cut whose file has no edition name is
+named by dvdcompare.net where it lists one of that length, or else by a web-capable
+language model (the `ambiguous-editions` task in [language models](../models.md)). The
+model also looks for the published length of the differences, and the report compares it:
+
+    measured: 3 scenes, 11 min 48 s; documented: 3 scenes, about 12 min 00 s; agrees
+
+Where the two clearly contradict each other, a full ingest writes no
+[multi-cut file](#one-file-that-plays-every-cut--wo-multicut) of that film; `-wO multicut`
+still does. What is published never changes where a scene starts or ends, and no file is
+renamed. `multiCutLlm=off` in [settings](../settings.md) looks nothing up.
+
 A full ingest does this last of all where the `multiCut` setting says `report`,
 `insert` or `all`. It is `off` by default.
 

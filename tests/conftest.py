@@ -435,6 +435,7 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("filmIdentifyLlm", "off")
     # Nor is a language model asked about ambiguous film folders or cuts.
     monkeypatch.setenv("ambiguousEditionsLlm", "off")
+    monkeypatch.setenv("multiCutLlm", "off")
     # Nor for commentary naming or disc-page disambiguation.
     monkeypatch.setenv("commentaryNamesLlm", "off")
     # Nor is a language model asked to sort unmatched movie extras.

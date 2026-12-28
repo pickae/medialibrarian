@@ -20,16 +20,20 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
 
 from medialib import commands
+from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli.ingest_discs import Clips, DoneRecord
 from medialib.cli.ingest_movies_discs import DONE_RECORD
 from medialib.lib import (
     acrosscuts,
+    aieditions,
     audiostitch,
     chapterdb,
     clioptions,
     cutmap,
+    cutresearch,
     diskturn,
+    dvdcompare,
     editionchapters,
     filmrecord,
     mediaprobe,
@@ -42,16 +46,22 @@ from medialib.lib import (
     plexcompare,
     plexnames,
     ramscratch,
+    runcontext,
     safety,
     settings,
     subtitletracks,
+    tmdbidentify,
     toolcapture,
+    tooldeps,
 )
 
 __all__ = ["LIST", "PHASE", "Cut", "adds_scenes", "groups", "how_joined", "lines",
            "report", "wanted", "writes"]
 
 CHOICES = ("off", "report", "insert", "all")
+
+# The setting that switches looking the cuts up off.
+RESEARCH_VARIABLE = "multiCutLlm"
 
 PHASE = "comparing the cuts of one film"
 
@@ -344,6 +354,74 @@ def _mapped(files: list[str], discs: Sequence[list[Clips]] = ()
                            others_shown if turned else shown,
                            audio[::-1] if turned else audio))
     return said, pairs
+
+
+# --- what is published about them ---------------------------------------------------------
+
+
+def _disc_kind(cut: Cut) -> str:
+    return ("uhd" if cut.width > 1920 or cut.height > 1080
+            else "bluray" if cut.width > 1024 or cut.height > 576 else "dvd")
+
+
+def _looked_up(pairs: Sequence[_Pair], site: dvdcompare.Site | None,
+               log: Callable[[str], None]) -> tuple[list[_Pair], list[str], bool]:
+    """The pairs with their unnamed cuts named, what was found out about them, and
+    whether it contradicts what was measured. A name a file already has stays."""
+    cuts = {cut.path: (cut, film) for pair in pairs
+            for cut, film in ((pair.backbone, pair.longest), (pair.other, pair.film))}
+    longest = pairs[0].backbone.path
+    folder = os.path.dirname(longest)
+    _base, tag = plexnames.untagged_base(os.path.basename(folder))
+    title, year = rules._film_title_year(folder)
+    if not title:
+        return list(pairs), [], False
+    lengths = {path: float(film.times[-1] - film.times[0])
+               for path, (_cut, film) in cuts.items()}
+    names, said = {}, []
+    listed = (site.cuts(title, year, _disc_kind(cuts[longest][0])) or []
+              if site and year else [])
+    for path, (cut, _film) in cuts.items():
+        if name := aieditions.sanitize_edition(
+                cutresearch.name_by_length(lengths[path], listed)):
+            said.append("dvdcompare lists a cut of this length as %s: %s" % (
+                name, os.path.basename(path)))
+            names[path] = cut.edition or name
+
+    contradicted = False
+    info = tmdbidentify.film_info(title, year, tag)
+    found = {proposal.file: proposal for proposal in aieditions.research_cuts(
+        title, year, [aieditions.CutInfo(os.path.basename(path), lengths[path],
+                                         names.get(path, cut.edition), "")
+                      for path, (cut, _film) in cuts.items()],
+        tmdb=info.tmdb, imdb=info.imdb, log=log)}
+    for path, (cut, _film) in cuts.items():
+        proposal = found.get(os.path.basename(path))
+        if proposal is None:
+            continue
+        said.append(aieditions.format_cut_proposal(proposal))
+        if proposal.edition:
+            names.setdefault(path, cut.edition or proposal.edition)
+    for pair in pairs:
+        proposal = found.get(os.path.basename(pair.other.path))
+        if proposal is None or pair.backbone.path != longest:
+            continue
+        spans = (*pair.found.only_backbone, *pair.found.only_other)
+        line, against = cutresearch.agreement(
+            (len(spans), sum(span.seconds for span in spans)),
+            (proposal.scenes, proposal.seconds))
+        contradicted |= against
+        said += ["%s (%s)" % (line, proposal.source)] if line else []
+
+    # Two cuts under one name could not be told apart in a player's list.
+    called = [names.get(path, cut.edition).casefold() for path, (cut, _film) in cuts.items()]
+    if len(set(called)) < len(called):
+        names = {}
+    return [pair._replace(
+        backbone=pair.backbone._replace(edition=names.get(pair.backbone.path,
+                                                          pair.backbone.edition)),
+        other=pair.other._replace(edition=names.get(pair.other.path, pair.other.edition)))
+        for pair in pairs], said, contradicted
 
 
 # --- writing the one file ---------------------------------------------------------------
@@ -890,10 +968,17 @@ def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None],
 
 
 def report(root: str, name: str, script_dir: str, log: Callable[[str], None], *,
-           library: bool = True, write: bool = False, own_scenes: bool = True) -> int:
+           library: bool = True, write: bool = False, own_scenes: bool = True,
+           asked_for: bool = True) -> int:
     """The films under ``root`` that there are several cuts of, mapped and written to
     this folder's list and the screen, and with ``write`` as one file each, those with
-    ``own_scenes`` in a shorter cut only where that says so; how many there are."""
+    ``own_scenes`` in a shorter cut only where that says so; how many there are. One
+    whose published differences contradict the map is written only where the user
+    ``asked_for`` the files themselves."""
+    look_up = settings.switched_on(RESEARCH_VARIABLE) and bool(
+        runcontext.get(runcontext.AI_VARIABLE))
+    site = (dvdcompare.Site(dvdcompare.directory(script_dir), log)
+            if look_up and tooldeps.tool_present("curl") else None)
     named = _library(log) if library else lambda _movie: []
     several = groups(plexphase.films(root), named)
     written: list[str] = []
@@ -905,10 +990,19 @@ def report(root: str, name: str, script_dir: str, log: Callable[[str], None], *,
             log("%s: %s" % (film, _count(len(files), "file")))
             standing = _standing(files) if write else ""
             said, pairs = ([], []) if standing else _mapped(files, ripped)
+            contradicted = False
+            if look_up and pairs:
+                pairs, found_out, contradicted = _looked_up(pairs, site, log)
+                said += found_out
             for line in said:
                 log("  " + line)
-            end = standing or (_write(files, pairs, log, own_scenes) if write
-                               else "")
+            if standing or not write:
+                end = standing
+            elif contradicted and not asked_for:
+                end = ("not written: what is published about these cuts contradicts what "
+                       "was measured. -wO multicut writes it all the same")
+            else:
+                end = _write(files, pairs, log, own_scenes)
             if end:
                 log("  " + end)
                 said.append(end)

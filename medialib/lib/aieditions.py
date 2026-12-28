@@ -64,6 +64,7 @@ __all__ = [
     "cuts_prompt",
     "parse_cuts",
     "identify_cuts",
+    "research_cuts",
     "format_stray_proposal",
     "format_cut_proposal",
     "format_stray_report_lines",
@@ -88,6 +89,9 @@ MAX_LISTED_FILES = 200
 # Bounds on sanitized edition labels and explanations.
 MAX_EDITION_CHARS = 80
 MAX_REASON_CHARS = 300
+
+# The most scenes, or seconds of them, two cuts are believed to differ by.
+MAX_FIGURE = 36000
 
 # Words a model may emit in an edition field to mean "no edition known".
 _UNSURE_WORDS = frozenset({"unsure", "unknown", "none", "n/a", "na", "null"})
@@ -145,6 +149,19 @@ Reply with JSON only, no prose around it:
            "edition": "<short edition name or unsure>",
            "reason": "<one concise sentence citing the matched runtime or why unsure>"}]}"""
 
+# Added to the above where the files are the cuts of one film, and how much they
+# differ by is wanted as well.
+DIFFERENCES_SYSTEM = CUTS_SYSTEM + """
+
+The files are cuts of the same film. For every file but the longest, also look up
+what is published about how it differs from the longest one's cut, and add to its
+object:
+  "scenes": <how many scenes differ, 0 if nothing says>,
+  "seconds": <how long the differing scenes are together, in seconds, 0 if nothing says>,
+  "source": "<the address of the page that says so, or empty>"
+Give only what a source says. Never work it out from the runtimes above, and give
+0 where the source describes other cuts than these."""
+
 
 @dataclass(frozen=True)
 class StrayProposal:
@@ -168,12 +185,17 @@ class CutInfo:
 
 @dataclass(frozen=True)
 class CutProposal:
-    """One cut's suggested edition name, or unsure."""
+    """One cut's suggested edition name, or unsure. ``scenes`` and ``seconds`` are how
+    much it is published to differ from the longest cut, 0 where nothing says, and
+    ``source`` the page that says so."""
 
     file: str
     edition: str = ""
     unsure: bool = False
     reason: str = ""
+    scenes: int = 0
+    seconds: float = 0.0
+    source: str = ""
 
 
 def enabled() -> bool:
@@ -415,20 +437,29 @@ def parse_cuts(answer: str,
             continue
         if "edition" not in item and item.get("unsure") is not True:
             continue
-        reason = _clean_reason(item.get("reason"))
-        if item.get("unsure") is True:
-            by_file[name] = CutProposal(
-                file=name, edition="", unsure=True, reason=reason)
-            continue
-        edition = sanitize_edition(item.get("edition"))
-        if edition:
-            by_file[name] = CutProposal(
-                file=name, edition=edition, unsure=False, reason=reason)
-        else:
-            by_file[name] = CutProposal(
-                file=name, edition="", unsure=True, reason=reason)
+        edition = ("" if item.get("unsure") is True
+                   else sanitize_edition(item.get("edition")))
+        source = _source(item.get("source"))
+        by_file[name] = CutProposal(
+            file=name, edition=edition, unsure=not edition,
+            reason=_clean_reason(item.get("reason")), source=source,
+            # A figure without the page it is from is a guess.
+            scenes=int(_figure(item.get("scenes"))) if source else 0,
+            seconds=_figure(item.get("seconds")) if source else 0.0)
 
     return [by_file[name] for name in allowed_files if name in by_file]
+
+
+def _figure(value: object) -> float:
+    """A count or a length a model gave, 0 for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if 0 < value < MAX_FIGURE else 0.0
+
+
+def _source(value: object) -> str:
+    text = _clean_reason(value)
+    return text if re.fullmatch(r"https?://\S+", text) else ""
 
 
 def format_stray_proposal(proposal: StrayProposal) -> str:
@@ -485,10 +516,6 @@ def _ask(system: str, request: str, *,
          spans: modelmeter.Spans | None = None) -> str:
     """Send one request through the web-capable ladder, metering and recording
     usage."""
-    if not enabled():
-        _detail("    No model asked for ambiguous editions: the %s setting "
-                "is off" % SWITCH_VARIABLE)
-        return ""
     ladder = _resolve_searchers(searchers)
     if not ladder:
         return ""
@@ -576,6 +603,18 @@ def identify_cuts(title: str, year: str, cuts: Sequence[CutInfo], *,
     else:
         log("    Model gave no valid cut/edition suggestions")
     return proposals
+
+
+def research_cuts(title: str, year: str, cuts: Sequence[CutInfo], *,
+                  tmdb: str = "", imdb: str = "",
+                  searchers: Sequence[llmclient.Llm] | None = None,
+                  log: Callable[[str], None] = runlog.log) -> list[CutProposal]:
+    """What the files, cuts of one film, are called, and how much each is published to
+    differ from the longest of them. Asked whatever :data:`SWITCH_VARIABLE` says: the
+    caller has a switch of its own."""
+    answer = _ask(DIFFERENCES_SYSTEM, cuts_prompt(title, year, cuts, tmdb=tmdb, imdb=imdb),
+                  searchers=searchers, log=log)
+    return parse_cuts(answer, [cut.file for cut in cuts]) if answer else []
 
 
 def _probe_runtimes(folder_path: str,

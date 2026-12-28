@@ -305,6 +305,13 @@ SETTINGS: tuple[Setting, ...] = (
             "scenes left out; or `all`, which writes that file too where they have "
             "scenes of their own. It reads the files whole, several minutes a film",
             ("ingest-movies",), "off"),
+    Setting("multiCutLlm", "Whether, under `-A`, the cuts of a film that were "
+            "compared are also looked up: named by dvdcompare.net's lengths, and by a "
+            "language model that can search (the `ambiguous-editions` task, see "
+            "docs/models.md), which also gives the published length of their "
+            "differences. It is told the film's title, year, TMDb/IMDb id, file names "
+            "and runtimes: `on` or `off`",
+            ("ingest-movies",), "on"),
     Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
             "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "
             "Matroska file with mkvmerge's append, keeping each part as "
