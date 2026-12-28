@@ -37,6 +37,7 @@ from medialib.lib import (
     onlinecover,
     runlog,
     settings,
+    titlematch,
 )
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "says_nothing", "numbered",
@@ -73,7 +74,7 @@ _PIECE_WORDS = frozenset((
 ))
 
 # A roman numeral, as written: "iv", "xii" - but not "mid" or "civil".
-_ROMAN = re.compile(r"m{0,4}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})")
+_ROMAN = re.compile(titlematch.ROMAN)
 
 # A run of letters or a run of digits: "CD1" is "cd" and "1".
 _WORD = re.compile(r"[^\W\d_]+|\d+")

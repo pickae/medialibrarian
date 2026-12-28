@@ -205,11 +205,15 @@ wanted, or `none`:
 
 | Extra | What it does |
 | --- | --- |
-| `bookmarks` | an outline of the headings, for the reader's side panel |
+| `bookmarks` | an outline for the reader's side panel: the printed table of contents, where there is one, with its parts, chapters and sections nested, and the headings it leaves out |
 | `links` | a printed table of contents, DOIs, web and mail addresses can be clicked |
 | `pagenumbers` | the reader shows the printed page numbers, so "go to page 117" finds it |
 | `tags` | headings, paragraphs and figures are marked for screen readers, and running heads as decoration |
 | `archive` | the PDF says it keeps to PDF/A-2b and PDF/UA-1, only where [`verapdf`](https://verapdf.org) is installed and confirms both; a publisher's cover page without its fonts is enough to fail |
+
+An entry of the printed contents leads to the line its title stands on, in print
+of any size. Where its page number was misread or its title was not found, it
+leads to a page between the entries around it.
 
 Under `-A` the model also picks the headings and describes the figures (the
 `pdf-structure` task). Without it, numbered, usual ("Abstract", "References")
