@@ -94,6 +94,13 @@ def test_a_freed_slot_is_refilled_while_the_slow_worker_still_runs(tmp_path):
     assert (tmp_path / "slow.end").exists()
 
 
+def test_the_run_uses_no_cpu_while_the_last_workers_work():
+    """Everything is prepared, so only the workers' ends are left to wait for."""
+    before = time.process_time()
+    _run(iter([("a", 0), ("b", 0)]), 2, time.sleep, lambda _item: (3,))
+    assert time.process_time() - before < 1
+
+
 def _append(directory: str, name: str) -> None:
     with open(os.path.join(directory, "dispatched"), "a") as handle:
         handle.write(name + "\n")

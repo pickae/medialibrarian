@@ -36,7 +36,8 @@ A chapter list is a division of the whole recording, so it is made in three pass
   seconds, and divides all of it. It writes a short summary too. A transcript too
   long for the model's window (`llmContext`) is first summarised part by
   part, and the outline is drawn from those summaries. That way it still sees the
-  whole recording, at a coarser grain.
+  whole recording, at a coarser grain. One longer than a day is divided a stretch
+  at a time, each ending in the longest pause near its share.
 - **The second look** takes each chapter start again, line by line, in the few
   minutes around it, with the whole outline and the summary beside it. It moves
   the start to the line where the new topic really begins, corrects a title that

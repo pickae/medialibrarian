@@ -14,7 +14,7 @@ import subprocess
 
 import pytest
 
-from medialib.lib import chapters
+from medialib.lib import chapters, mutagentags
 from tests import multicut
 
 pytestmark = pytest.mark.stubbed
@@ -879,3 +879,45 @@ def test_chapters_held_out_of_order_are_read_in_the_order_they_are_played():
         "CHAPTER01=00:00:00.000", "CHAPTER01NAME=Opening",
         "CHAPTER02=00:00:30.500", "CHAPTER02NAME=The Ferry",
         "CHAPTER03=00:01:30.000", "CHAPTER03NAME=The Pier"]
+
+
+# --- the chapters of a very long file's tags ------------------------------------
+
+def test_tagged_chapters_past_100_hours_and_the_999th_are_read(monkeypatch):
+    tags = [("chapter1000", "266:05:20.360"), ("CHAPTER1000NAME", "Closing"),
+            ("CHAPTER001", "00:00:00.000"), ("CHAPTER001NAME", "Opening"),
+            ("CHAPTER002", "99:59:59.000"), ("CHAPTERS", "3"),
+            ("CHAPTER003", "soon")]
+    monkeypatch.setattr(mutagentags, "chapter_tags", lambda _path: tags)
+    assert chapters.tagged_chapters("/x/book.opus") == [
+        (0.0, "Opening"), (359999.0, ""), (957920.36, "Closing")]
+    assert chapters.rows_of("/x/book.opus")[-2:] == [
+        "CHAPTER03=266:05:20.360", "CHAPTER03NAME=Closing"]
+    assert chapters.tagged_chapters("/x/book.m4b") == []
+
+
+def test_chapters_ffmpeg_leaves_out_are_said_once(tmp_path, tags, capfd):
+    book = tmp_path / "book.opus"
+    book.write_bytes(b"x")
+    rows = ["CHAPTER01=00:00:00.000", "CHAPTER01NAME=A",
+            "CHAPTER02=99:59:59.000", "CHAPTER02NAME=B"]
+    assert chapters.write_chapters(str(book), rows, str(tmp_path)) == 0
+    assert "will not show" not in "".join(capfd.readouterr())
+    rows += ["CHAPTER03=100:00:00.000", "CHAPTER03NAME=C"]
+    assert chapters.write_chapters(str(book), rows, str(tmp_path)) == 0
+    assert "will not show 1 of its 3 chapters" in "".join(capfd.readouterr())
+
+
+@pytest.mark.parametrize("title", ['He said "no"', '"Yes"', "back\\slash", "5 $ `x`",
+                                   "ends in \\", "plain"])
+def test_a_title_reads_back_as_it_was_written(title):
+    """ffprobe escapes these, and a title that reads back otherwise has every
+    chapter of the book taken for badly written."""
+    flat = chapters._flat_of([(0.0, title)])
+    assert chapters._flat_entries(flat) == [(0, "0.000000", title)]
+
+
+def test_a_line_break_in_a_probed_title_is_a_space():
+    flat = 'chapters.chapter.0.start_time="0.0"\n' \
+           'chapters.chapter.0.tags.title="Part 1\\nThe sea"'
+    assert chapters._flat_entries(flat)[0][2] == "Part 1 The sea"

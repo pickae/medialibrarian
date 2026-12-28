@@ -148,6 +148,14 @@ ffmpeg can write, so lyrics are how a transcript fits in an Opus file without
 switching it to Matroska. An `.m4a` takes it as a subtitle track. An output
 that carries a transcript already is left as it is.
 
+## Chapters of very long files
+
+An Opus or FLAC file holds any number of chapters at any time, but players built
+on ffmpeg read only the first 999, and none that starts at 100 hours or later.
+Where an output has such chapters, the run says how many. They are in the file,
+and every command here reads them. `-e aac` writes an `.m4a`, where such players
+show them all.
+
 ## A chapter file beside a source
 
 A chapter file beside a source, named after it (`<name>.chapters.txt`, the OGM

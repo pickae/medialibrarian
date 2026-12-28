@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from medialib.lib import chapters
+from medialib.lib import chapters, transcripttags
 
 pytestmark = [
     pytest.mark.media,
@@ -63,3 +63,36 @@ def test_a_container_without_chapters_is_left_as_it_was(tmp_path, extension):
                                    str(scratch)) == chapters.CANNOT_HOLD
     assert target.read_bytes() == before
     assert list(scratch.glob("generated.%s" % extension)) == []
+
+
+@pytest.mark.parametrize("extension", ["opus", "flac"])
+def test_an_mp4_gets_the_chapters_ffmpeg_does_not_read(tmp_path, extension):
+    source, target = _encode(tmp_path, extension), _encode(tmp_path, "m4a")
+    rows = []
+    for number in range(1, 1201):
+        ms = (number - 1) * 4
+        rows += ["CHAPTER%02d=00:00:0%d.%03d" % (number, *divmod(ms, 1000)),
+                 'CHAPTER%02dNAME=Part "%d"' % (number, number)]
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    assert chapters.write_chapters(str(source), rows, str(scratch)) == 0
+    assert chapters.attach_chapters(str(source), str(target), str(scratch), "") == 0
+    assert chapters.carries_chapters(str(target), rows)
+
+
+def test_a_transcript_beside_more_than_255_chapters_costs_none(tmp_path):
+    target = _encode(tmp_path, "m4a")
+    rows = []
+    for number in range(1, 301):
+        rows += ["CHAPTER%02d=%02d:%02d:00.000" % (number, *divmod(number - 1, 60)),
+                 "CHAPTER%02dNAME=Part %d" % (number, number)]
+    scratch, spoken = tmp_path / "scratch", tmp_path / "spoken.srt"
+    scratch.mkdir()
+    spoken.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello\n", encoding="utf-8")
+    assert chapters.write_chapters(str(target), rows, str(scratch)) == 0
+    assert transcripttags.embed_transcript(str(target), str(spoken), str(scratch)) == 0
+    assert chapters.carries_chapters(str(target), rows)
+    renamed = [row.replace("Part", "Chapter") for row in rows]
+    assert chapters.write_chapters(str(target), renamed, str(scratch)) == 0
+    assert chapters.carries_chapters(str(target), renamed)
+    assert transcripttags.has_transcript(str(target))
