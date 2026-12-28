@@ -80,6 +80,11 @@ model, so use one you trust with them. A book's checks share one time limit,
 `llmItemSeconds` (five minutes by default); a check that runs out of time or
 fails keeps every image, and the book is still written.
 
+`-P "<text>"`, with `-A` and `-d`, says in your own words which pictures are ads, as in
+"keep the maps" ([what `-P` does and does not
+do](../models.md#your-own-instructions--p)). It can keep any picture, and loses only
+what it names as unwanted itself.
+
 An illustration has to be worth downscaling on *both* counts before `-d` touches
 it: over the size threshold, and not already starved. Scaling a picture that has
 been compressed past what its format and size need, and re-compressing it at a

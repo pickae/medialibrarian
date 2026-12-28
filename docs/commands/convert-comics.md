@@ -363,7 +363,10 @@ chapters are titled
 it for the starts and the second, which sees the whole list, for the titles as
 well, so the second is taken also where a printed table of contents would have
 settled the chapters. Where it gives no usable answer, the titles are the ones
-printed on the pages. Which pages are ads is decided without the text.
+printed on the pages.
+
+It also says which pages are ads, as in "keep the letters pages". It can keep any
+page, and loses only what it names as unwanted itself.
 
 - Books of 100 pages or fewer are not searched. `-x comicChapterMinPages=40`
   lowers that.
@@ -371,7 +374,8 @@ printed on the pages. Which pages are ads is decided without the text.
   [better titles](generate-chapters.md#better-titles), unless `-R chapters` is
   given.
 - A book already in the output is skipped.
-- It needs `-A`, and `add-chapters` among the phases of an `-O`.
+- It needs `-A`, and `ads`, `add-chapters` or `improve-chapters` among the phases
+  of an `-O`.
 
 ### New chapters for a book that has them (`-R`)
 

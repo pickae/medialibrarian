@@ -34,7 +34,7 @@ ODD = 'Name\n\n100% of "them" {title} %s \'é\' — 東京'
 TAKES = ("generate_chapters", "convert_audio", "convert_video", "ytdlp",
          "ingest_movies", "ingest_series", "convert_comics", "concat_audio",
          "convert_and_concat", "transcribe_audio", "find_covers",
-         "read_library")
+         "read_library", "ocr_document", "ingest_books")
 
 
 def _spec(module):
@@ -78,7 +78,7 @@ class TestTheText:
 def _worker(answer: str) -> None:
     Path(answer).write_text(
         instructions.section(llmroster.CHAPTERS_INSTRUCTED) + "|"
-        + instructions.section(llmroster.COMIC_ADS), encoding="utf-8")
+        + instructions.section(llmroster.COMIC_PAGE_CHECK), encoding="utf-8")
 
 
 @pytest.mark.fs
@@ -127,14 +127,22 @@ class TestTheParagraph:
         assert (instructions.after("100% {of} it", task)
                 == "100% {of} it\n\n" + instructions.section(task))
 
+    def test_one_request_that_does_two_things_is_told_of_both(self):
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, ODD)
+        said = instructions.after("Look.", llmroster.COMIC_CHAPTERS, "Mind this.",
+                                  (llmroster.COMIC_ADS,))
+        assert "%s and %s" % (llmroster.COMIC_CHAPTERS.instructed,
+                              llmroster.COMIC_ADS.instructed) in said
+        assert said.startswith("Look.") and said.endswith("Mind this.")
+
     def test_the_start_of_a_run_says_what_they_are_used_for(self):
         said = []
         tasks = [llmroster.CHAPTERS, llmroster.CHAPTERS_INSTRUCTED,
-                 llmroster.COMIC_ADS]
+                 llmroster.COMIC_PAGE_CHECK]
         instructions.announce(tasks, said.append)
         assert said == []
         runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, ODD)
-        instructions.announce([llmroster.COMIC_ADS], said.append)
+        instructions.announce([llmroster.COMIC_PAGE_CHECK], said.append)
         assert said == []
         instructions.announce(tasks, said.append)
         assert said == ["Instructions (-P) are used for: "
@@ -208,6 +216,7 @@ class TestWhatIsWritten:
         lines = clioptions.render_options(_spec(module)).split("-P, --prompt")
         help_text = " ".join(lines[1].split("\n  -")[0].split())
         assert {"transcribe_audio": "speakers", "find_covers": "cover",
-                "read_library": "cover"}.get(module, "hapter") in help_text
+                "read_library": "cover", "ocr_document": "which pages are ads",
+                "ingest_books": "which pictures are ads"}.get(module, "hapter") in help_text
         assert "every request" not in help_text
         assert ("with -a" in help_text.lower()) == (module != "generate_chapters")

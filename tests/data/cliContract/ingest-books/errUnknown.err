@@ -22,6 +22,10 @@ Options:
     -z, --zpaq
           Text mode only: also create a zpaq archive of the resulting folder
           (output folder, or input folder when no conversion was done).
+    -P, --prompt <text>
+          With -A and -d: your own instructions for which pictures are
+          ads, e.g. "keep the maps and the reading group questions". They
+          can keep any picture, and lose only what they name as unwanted.
     -R, --redo <parts>
           Do these again although they are there already: output.
           Everything else stays as it is.

@@ -234,7 +234,8 @@ DOCUMENT_ADS = Task(
     batching=llmbatch.Batching(DOCUMENT_ADS_BATCH_VARIABLE,
                                item_tokens=_PICTURE_TOKENS,
                                answer_tokens=50,
-                               base_tokens=900), effort="none")
+                               base_tokens=900), effort="none",
+    instructed="which pages of a document are ads")
 SCAN_SHEETS = Task(
     "scan-sheets", "tell two facing pages on one scanned sheet from a landscape "
     "page", requires=("vision",), lean="light", effort="none")
@@ -247,7 +248,8 @@ MUSIC_SEARCH = Task("music-search",
                     requires=("web",), prefers=("reasoning",), effort="medium")
 PODCAST_ADS = Task("podcast-ads", "find sponsor reads, ads and self-promotion "
                    "in a podcast episode's transcript", prefers=("reasoning",),
-                   lean="balanced", effort="low")
+                   lean="balanced", effort="low",
+                   instructed="which parts of a podcast episode are ads")
 FRAGMENT_CLASSIFY = Task(
     "fragment-classify",
     "classify recurring filename fragments and propose additions to data/fragments.txt",
@@ -280,7 +282,8 @@ BOOK_IMAGE_CHECK = Task("book-image-check", "tell whether an image inside an "
                         batching=llmbatch.Batching(BOOK_IMAGE_CHECK_BATCH_VARIABLE,
                                                    item_tokens=_PICTURE_TOKENS,
                                                    answer_tokens=40,
-                                                   base_tokens=800), effort="none")
+                                                   base_tokens=800), effort="none",
+                        instructed="which pictures in an e-book are ads")
 ERROR_TRIAGE = Task("error-triage", "suggest a likely cause and next step for "
                     "unexplained errors in the error log",
                     prefers=("reasoning", "local"), lean="balanced", effort="low")
@@ -299,7 +302,8 @@ COMIC_ADS = Task("comic-ads", "detect advertisement and promotional pages in "
                  batching=llmbatch.Batching(COMIC_ADS_BATCH_VARIABLE,
                                             item_tokens=_PICTURE_TOKENS,
                                             answer_tokens=50,
-                                            base_tokens=1300), effort="none")
+                                            base_tokens=1300), effort="none",
+                 instructed="which pages of a comic are ads")
 COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          "cropped out of line with the rest of their book",
                          requires=("vision",), lean="light",

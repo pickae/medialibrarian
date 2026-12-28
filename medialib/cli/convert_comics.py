@@ -213,10 +213,12 @@ O | <phases> | do only these lossless phases on <input>, comma-separated, in
                     Cannot be combined with -k, -Q, -u, -g, -s, -m or -f.
 P | <text> | With -A: your own instructions for the chapters of a long
                     book: which pages start one and how they are titled, e.g.
-                    "one chapter per issue, titled 'Issue 3: <story title>'".
-                    Not used for dropping ads or blank pages, nor for the
-                    crop. With -O, add-chapters or improve-chapters
-                    has to be among the phases.
+                    "one chapter per issue, titled 'Issue 3: <story title>'";
+                    and for which pages are ads, e.g. "keep the letters
+                    pages". They can keep any page, and lose only what they
+                    name as unwanted. Not used for blank pages or the crop.
+                    With -O, ads, add-chapters or improve-chapters has to be
+                    among the phases.
 {redo}
 c |  | with -O, copy the books the phases left as they were from <input>
                     into <outputDir> verbatim too
@@ -2454,9 +2456,10 @@ def main(argv: list, program: str = "convert-comics",
                 "needs add-chapters among the phases named in -O") \
                 or clioptions.refuse_instructions(
                     declaration, result,
-                    bool({"chapters", chapterphases.IMPROVE} & set(only_plan[0])),
-                    "needs add-chapters or improve-chapters among the phases "
-                    "named in -O") \
+                    bool({"ads", "chapters", chapterphases.IMPROVE}
+                         & set(only_plan[0])),
+                    "needs ads, add-chapters or improve-chapters among the "
+                    "phases named in -O") \
                 or redo.refuse(declaration, parts, redo.OUTPUT, False,
                                "converts the books anew, which -O does not"):
             return 1
@@ -2464,9 +2467,13 @@ def main(argv: list, program: str = "convert-comics",
             only_plan[0], has_pdfs=only_mod.has_pdf_inputs([only_plan[1]]))
     else:
         tasks = _LLM_TASKS
-    if (comicchapters.styles() and aicomicchapters.enabled()
-            and llmroster.optional(llmroster.COMIC_CHAPTERS)[0]):
-        instructions.announce(tasks)
+    chaptered = bool(comicchapters.styles() and aicomicchapters.enabled()
+                     and llmroster.optional(llmroster.COMIC_CHAPTERS)[0])
+    ads_checked = bool(aiads.enabled(aicomicads.KIND)
+                       and llmroster.optional(llmroster.COMIC_ADS)[0])
+    instructions.announce([
+        task for task in tasks
+        if (ads_checked if task is llmroster.COMIC_ADS else chaptered)])
     again = redo.Redo(program, script_dir, parts,
                       (*result.positionals, result.values["onlyPhases"] or ""))
 
