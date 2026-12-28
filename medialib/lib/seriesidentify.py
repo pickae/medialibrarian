@@ -25,6 +25,9 @@ of its episode groups too - a show released in "parts" that TMDb folds into
 fewer seasons fits its "Parts" group. The disk's numbering is kept, and the
 group is what an episode's title and runtime are looked up through.
 
+Where no catalogue holds every episode on disk, the one show of the title that
+holds nearly all of them is it.
+
 A show TMDb names keeps TMDb's aired numbering, and its TheTVDB id comes from
 TMDb's own external ids without asking TheTVDB. Episode numbers on disk are
 never changed to fit a catalogue.
@@ -55,6 +58,12 @@ __all__ = ["Episode", "Show", "OnDisk", "Result", "identify", "by_tag",
 # minutes against a disc's.
 RUNTIME_TOLERANCE = 0.25
 RUNTIME_SLACK_MINUTES = 4
+
+# The share of the episodes on disk a catalogue may be missing and still be
+# taken for the show, where nothing fits whole - and from how many on disk
+# one alone may be.
+NEARLY = 0.1
+ONE_OVER_FROM = 5
 
 # How many search results of each query are looked at in detail.
 MAX_CANDIDATES = 6
@@ -178,6 +187,64 @@ def fits(seasons: Mapping, on_disk: OnDisk) -> bool:
         if seasons.get(season, 0) < max(numbers):
             return False
     return True
+
+
+def beyond(seasons: Mapping, on_disk: OnDisk) -> dict:
+    """{season: how many of its episodes on disk the catalogue does not
+    list}, for the seasons with any. Specials count only for a catalogue
+    that keeps specials."""
+    found = {}
+    for season, numbers in on_disk.episodes.items():
+        if season == 0 and 0 not in seasons:
+            continue
+        over = sum(1 for number in numbers if number > seasons.get(season, 0))
+        if over:
+            found[season] = over
+    return found
+
+
+def nearly_fits(seasons: Mapping, on_disk: OnDisk) -> bool:
+    """Whether a catalogue has every season on disk and all but a few of its
+    episodes: a double episode kept in two files, or a special counted in,
+    is no other show. The specials do not count, which every catalogue
+    numbers its own way."""
+    held = sum(len(numbers) for season, numbers in on_disk.episodes.items()
+               if season)
+    return (held > 0
+            and all(season in seasons for season, numbers
+                    in on_disk.episodes.items() if season and numbers)
+            and sum(over for season, over
+                    in beyond(seasons, on_disk).items() if season)
+            <= max(held * NEARLY, 1 if held >= ONE_OVER_FROM else 0))
+
+
+def _whole(show: Show, on_disk: OnDisk) -> bool:
+    """Whether what is on disk is all of a show: every season it has, each
+    with every episode."""
+    return {season: len(numbers) for season, numbers
+            in on_disk.episodes.items() if season and numbers} \
+        == {season: count for season, count in show.seasons.items() if season}
+
+
+def counted_through(show: Show, on_disk: OnDisk) -> Show | None:
+    """``show`` with its episodes counted straight through instead of by
+    season, where that is how the disk has them: everything in one first
+    season longer than the show's own, and no longer than all of them. None
+    otherwise."""
+    held = [season for season, numbers in on_disk.episodes.items()
+            if season and numbers]
+    seasons = sorted(season for season in show.seasons if season > 0)
+    if held != [1] or len(seasons) < 2:
+        return None
+    own = [(season, number) for season in seasons
+           for number in range(1, show.seasons[season] + 1)]
+    if max(on_disk.episodes[1]) > len(own):
+        return None
+    return show._replace(
+        group="counted straight through",
+        seasons=MappingProxyType({0: show.seasons.get(0, 0), 1: len(own)}),
+        numbering=MappingProxyType(
+            {(1, place): numbers for place, numbers in enumerate(own, 1)}))
 
 
 def _runtime_fits(show: Show, on_disk: OnDisk) -> bool | None:
@@ -508,6 +575,11 @@ def _settle(shows: list[Show], on_disk: OnDisk, notes: list) -> Result:
     left = measured or [show for _verdict, show in by_runtime]
     if len(left) == 1:
         return Result(left[0], tuple(notes))
+    whole = [show for show in left if _whole(show, on_disk)]
+    if len(whole) == 1:
+        notes.append("    %s - the only one the disk holds all of"
+                     % _says(whole[0]))
+        return Result(whole[0], tuple(notes))
     notes.append("    %d shows fit, and nothing on disk tells them apart"
                  % len(left))
     return Result(None, tuple(notes), tuple(left))
@@ -525,14 +597,16 @@ def identify(title: str, year: str, on_disk: OnDisk,
     asked = [reading for reading in asked if reading[2]]
     if not asked:
         return Result(None, tuple(notes + ["  no title to ask by"]))
+    titled: dict[str, Show] = {}
     if os.environ.get("tmdbApiKey"):
         for one, dated, want in asked:
             shows = _tmdb_candidates(one, dated, want, notes)
+            titled.update((show.id, show) for show in shows)
             result = _settle(shows, on_disk, notes)
             if result.show is not None or result.ambiguous:
                 return result
     if not tvdb or not tvdbclient.available():
-        return Result(None, tuple(notes))
+        return _nearest(titled, year, on_disk, notes)
     tried: set = set()
     for one, dated, want in asked:
         for tvdb_id in _tvdb_candidates(one, dated, want, notes):
@@ -542,7 +616,29 @@ def identify(title: str, year: str, on_disk: OnDisk,
             show = _tvdb_in_an_order(tvdb_id, on_disk, notes)
             if show is not None:
                 return Result(show, tuple(notes))
-    return Result(None, tuple(notes))
+    return _nearest(titled, year, on_disk, notes)
+
+
+def _nearest(titled: Mapping, year: str, on_disk: OnDisk,
+             notes: list) -> Result:
+    """The one show of the title that has nearly every episode on disk,
+    asked once nothing has them all."""
+    through = [found for show in titled.values()
+               for found in [counted_through(show, on_disk)] if found]
+    if len(through) == 1:
+        notes.append("    %s - holds the episodes on disk counted straight "
+                     "through its seasons" % _says(through[0]))
+        return Result(with_episodes(through[0], on_disk.episodes),
+                      tuple(notes))
+    near = [show for show in titled.values()
+            if nearly_fits(show.seasons, on_disk)]
+    if len(near) > 1:
+        near = [show for show in near if year and show.year == year]
+    if len(near) != 1:
+        return Result(None, tuple(notes))
+    notes.append("    %s - the only one of the title with nearly every "
+                 "episode on disk" % _says(near[0]))
+    return Result(near[0], tuple(notes))
 
 
 def _tvdb_in_an_order(tvdb_id: str, on_disk: OnDisk,
@@ -582,7 +678,8 @@ def by_tag(provider: str, number: str, on_disk: OnDisk | None = None) -> Show | 
         show = tmdb_show(tmdb_id, seasons)
         if show is not None and on_disk is not None:
             if not fits(show.seasons, on_disk):
-                return in_a_group(show, on_disk.measured()) or show
+                return in_a_group(show, on_disk.measured()) \
+                    or counted_through(show, on_disk) or show
             return numbered(show, on_disk)
         return show
     if provider == "tvdb" and number.isdigit():

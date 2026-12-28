@@ -73,7 +73,7 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "COMIC_PAGE_CHECK", "COMIC_ADS", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "PAPER_COLLECTION",
-           "PAPER_DATE", "FILM_IDENTIFY",
+           "PAPER_DATE", "FILM_IDENTIFY", "EPISODE_NAMES",
            "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "SPEAKER_NAMES", "DISC_EXTRAS",
            "BONUS_CATEGORY", "TRACK_ROLE",
@@ -356,7 +356,8 @@ PAPER_DATE = Task(
     "date (year, month and day)",
     requires=("web",), prefers=("reasoning",), effort="medium")
 FILM_IDENTIFY = Task(
-    "film-identify", "pick which offered film matches an unmatched folder",
+    "film-identify", "pick which offered film matches an unmatched folder, "
+    "or name the film where none was offered",
     prefers=("web", "reasoning"), lean="precise", effort="medium")
 AMBIGUOUS_EDITIONS = Task(
     "ambiguous-editions", "classify stray movie files and identify film "
@@ -406,6 +407,10 @@ SUBTITLE_ADS = Task("subtitle-ads", "spot advert cues in a subtitle",
                     batching=llmbatch.Batching(SUBTITLE_ADS_BATCH_VARIABLE,
                                                item_tokens=1500, answer_tokens=150,
                                                base_tokens=1500), effort="none")
+EPISODE_NAMES = Task(
+    "episode-names", "read which show, season and episode a video is where "
+    "its name cannot be read by rule", prefers=("web", "reasoning"),
+    effort="medium")
 EPISODE_SEAM = Task("episode-seam", "confirm where one episode ends and the "
                     "next begins in a file holding several",
                     prefers=("reasoning",), effort="low")
@@ -437,7 +442,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       DISC_EXTRAS, BONUS_CATEGORY,
                                       TRACK_ROLE, COMMENTARY_JUDGE,
                                       SUBTITLE_ADS, CURATED_LISTS,
-                                      EPISODE_SEAM)}
+                                      EPISODE_SEAM, EPISODE_NAMES)}
 
 
 def chapters_task(instructions: str) -> Task:

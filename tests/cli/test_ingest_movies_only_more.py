@@ -40,12 +40,12 @@ def test_they_chain_in_the_order_typed(phases, tmp_path):
 def test_the_phases_are_named_in_only_phases():
     assert {"layout", "roles", "ocr", "extras-chapters"} <= set(
         rules.ONLY_PHASES)
-    assert not {"layout", "roles", "ocr", "extras-chapters"} & set(
-        rules.ONLY_WRITES)
+    assert "layout" in rules.ONLY_WRITES
+    assert not {"roles", "ocr", "extras-chapters"} & set(rules.ONLY_WRITES)
 
 
 def test_write_alone_with_them_is_refused(phases, tmp_path, capsys):
-    assert run.main(["-wO", "layout,roles,ocr", str(tmp_path)]) == 1
+    assert run.main(["-wO", "roles,ocr", str(tmp_path)]) == 1
     assert "Drop the -w" in capsys.readouterr().err
     assert phases == []
 
@@ -104,7 +104,7 @@ def test_layout_deletes_junk_and_gives_a_loose_film_a_folder(
     (library / "Some Film (2001).mkv").write_bytes(
         b"\x1a\x45\xdf\xa3" + b"\0" * (1100 * 1024))
     (library / "release.nfo").write_text("junk")
-    assert run.main(["-O", "layout", str(library)]) == 0
+    assert run.main(["-wO", "layout", str(library)]) == 0
     assert not (library / "release.nfo").exists()
     assert not (library / "Some Film (2001).mkv").exists()
     folders = [entry for entry in library.iterdir() if entry.is_dir()]

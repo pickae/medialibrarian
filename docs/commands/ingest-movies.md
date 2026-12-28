@@ -21,10 +21,11 @@ With no options, a run goes through every phase in one pass over the folders
 given (one level deep, not the whole tree):
 
 - **rips discs** - a DVD's, a Blu-ray's or a 4K Blu-ray's `.iso`, or its `VIDEO_TS` or `BDMV` folder - into the film and its extras, keeping the disc, naming the extras from the disc, dvdcompare.net's listing or, with `-A`, a web search ([details](#disc-images))
-- **deletes release junk**: files with the `movieJunkExtensions` suffixes (`txt nfo exe doc sfv` by default - an empty setting deletes none), samples, `.mkv`s under 1000 KiB, folders named `.unwanted` (qBittorrent's skipped files), and folders left empty
+- **deletes release junk**: files with the `movieJunkExtensions` suffixes (`txt nfo exe doc sfv` by default - an empty setting deletes none), samples, `.mkv`s under 1000 KiB outside an extras folder, folders named `.unwanted` (qBittorrent's skipped files), and folders left empty
 - **remuxes non-Matroska video** (avi, mp4, mov, …) into `.mkv`, deleting the source
 - sorts loose films into a folder each, their subtitles and transcripts going with them, with extras where Plex looks for them (by keyword first, and optionally by a light language model for unmatched extras — `bonusCategoryLlm=off` skips the model)
-- cleans folder, film and subtitle names
+- cleans folder, film and subtitle names; one already tagged with its year and id
+  keeps its title as it is
 - **joins a split film's parts**: `Your Film (2020) Part1.mkv` and `… Part2.mkv` become one `Your Film (2020).mkv` ([details](#split-films))
 - **transcodes lossless audio to Opus** — or FLAC, the `losslessAudioTarget` setting — leaving lossy tracks as they are
 - **finds forced and SDH subtitles the file does not flag**, and puts their flags right ([details](#subtitles-the-file-flags-wrong))
@@ -93,7 +94,8 @@ pointed at a library.
 
 | Phase | Does only | By default | With `-w` | Leaves behind | Run it after |
 | --- | --- | --- | --- | --- | --- |
-| `-O layout` | the layout: junk deleted, discs ripped, videos remuxed into Matroska, a folder per film, extras sorted, names cleaned, split films joined, subtitles moved beside their film | not a dry run | left off | — | — |
+| `-O layout` | the layout: junk deleted, discs ripped, videos remuxed into Matroska, a folder per film, extras sorted, names cleaned, split films joined, subtitles moved beside their film | dry run: lists every move and deletion | carries the layout out | [the plan](#planning-the-layout--o-layout), `logs/ingest-movies/ingest-movies-layout-<folder>.txt` | — |
+| [`-O layout -i <file>`](#planning-the-layout--o-layout) | the moves and deletions in the plan you edited, then the remuxing and joining | dry run: counts them | carries them out | — | `-O layout` |
 | [`-O roles`](#subtitles-the-file-flags-wrong) | measuring the subtitles for forced and SDH, and fixing those flags | writes as it goes | left off | — | — |
 | [`-O ocr`](#picture-subtitles-read-into-text) | reading picture subtitles into `.srt` sidecars | writes as it goes | left off | sidecars beside the films | — |
 | [`-O tagging`](#naming-films) | the server naming: IMDb id, editions, stacking token | dry run: prints every rename | carries the renames out | [lists](#the-lists-tagging-writes) in `logs/ingest-movies/` | — |
@@ -113,10 +115,10 @@ shows up. What is said about that film follows, indented under it. For `-O comme
 that is one line per commentary track. A transcription or a chapter write
 that finishes later names its own film.
 
-**`-w` on its own is refused.** Without `-O` naming `tagging`, `subtitles`, `names`, `multicut` or `backups` there is
-no dry run to carry out, and the run it would otherwise start is a full ingest.
-Named with `layout`, `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters` or `plex` only, it is refused as well: the
-layout, the transcription and the chapter lookups are not dry runs and the comparison changes
+**`-w` on its own is refused.** Without `-O` naming `layout`, `tagging`, `subtitles`, `names`, `multicut` or `backups`
+there is no dry run to carry out, and the run it would otherwise start is a full ingest.
+Named with `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters` or `plex` only, it is refused as well:
+the transcription and the chapter lookups are not dry runs and the comparison changes
 nothing, so there is nothing for `-w` to carry out. Beside a phase that has a dry
 run it is left off those.
 
@@ -918,6 +920,14 @@ invented id is ignored and noted. Controlled by the `filmIdentifyLlm`
   suggestion row for review.
 - **`off`**: never asks a model.
 
+**Where nothing was offered**, because no catalogue knows the film by the
+folder's name - a translated, abbreviated or garbled title - the model is asked
+what the film is called instead. TMDb is asked again under the titles it gives,
+by the same rules as any folder. The film is accepted only with `on`, when the
+model is sure, the running time fits, and the folder's own year, if it has one,
+is within a year of the film's; the folder then takes the catalogue's title.
+Otherwise the candidates that lookup brought up go through the pick above.
+
 Every model decision is printed in the run's output and recorded in the reports
 (`ingest-movies-renames-<folder>.txt`, `ingest-movies-unmatched-<folder>.tsv`
 and `ingest-movies-nearmisses-<folder>.txt`), so a dry run (`-O tagging`) shows
@@ -964,6 +974,41 @@ folders given (two disks, say). That is nearly always one film kept twice by acc
 keep is left to you. The several files inside one folder are its versions and
 are never counted.
 
+## Planning the layout (`-O layout`)
+
+`-O layout` without `-w` moves nothing. It writes what the layout would do to
+`logs/ingest-movies/ingest-movies-layout-<folder>.txt`:
+
+```
+Your Film (1975).mkv
+    -> Your Film (1975)/Your Film (1975).mkv
+Your Film (1975)/Extras/
+    -> Your Film (1975)/Featurettes/
+release.nfo
+    -> (delete)
+```
+
+Change a target, take an entry out to leave that file alone, or add one of your
+own, then hand the file back:
+
+```bash
+ingest-movies -O layout ~/Films
+ingest-movies -wO layout -i logs/ingest-movies/ingest-movies-layout-Films.txt ~/Films
+```
+
+- **The plan is carried out as it stands.** The rules are not applied again and no
+  model is asked, so run the dry run with `-A` once and `-w -i` without it: what
+  the models answered is in the plan, marked with a `#` note.
+- An entry ending in `/` is a folder, with every file in it that has no entry of
+  its own.
+- A name already taken is never overwritten, a folder is never deleted, and a
+  path that leads out of the folder is refused.
+- What could not be placed is listed at the end of the file.
+- The remuxing into Matroska and the joining of split films follow the moves.
+  **Discs are not in a plan**: `-wO layout` without `-i` rips them.
+
+`-wO layout` alone lays the folder out by the rules, without a plan.
+
 ## Feeding ids back (`-i`)
 
 A line of the unmatched list, filled in:
@@ -974,7 +1019,9 @@ Your Film (1975)	tt0000002
 
 Rows pre-filled by a language model carry a third-column `# model (...): ...`
 comment after the id; `-i` reads the id column and ignores the comment, so you
-can keep the id as suggested, edit it, or clear it to leave the row blank.
+can keep the id as suggested, edit it, or clear it to leave the row blank. A film
+the model named outright in a dry run is in the list too, so carrying it out
+with `-w -i` asks no model again.
 
 An id is read however you have it to hand (`tt0000002`, `imdb-tt0000002`, a bare
 TMDb number), answers before the network is asked, and stays in the file so the
@@ -1649,13 +1696,14 @@ had been typed as its own command on the same folders. The phases are
 ingest-movies -O tagging ~/Films
 ingest-movies -wO tagging,subtitles ~/Films       # tag, then the subtitles
 ingest-movies -O commentary,names,chapters ~/Films
-ingest-movies -O layout,ocr,roles ~/Films
+ingest-movies -wO layout,ocr,roles ~/Films
 ingest-movies -A -O extras-chapters -P "a chapter per scene" ~/Films
 ```
 
 Nothing is reordered or checked for sense, so the order is the one the
 [sweeps table](#single-task-sweeps) gives. A phase that fails stops the chain.
-`-i <file>` is the id list the `tagging` phase reads back.
+`-i <file>` is a list a dry run left: the id list for `tagging`, or the plan for
+`layout`.
 `-O` is refused with `-r`, `-k` and `-o`, which belong to a full ingest. `-O extras-chapters` needs `-A`.
 
 ## Several folders
