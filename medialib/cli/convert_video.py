@@ -21,7 +21,6 @@ fast-decode level and Dolby Vision mode all come from the run or the file.
 
 import os
 import re
-from typing import NamedTuple
 
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
@@ -145,13 +144,6 @@ g | <level\|0\|off> | How much film grain to synthesise, in libsvtav1's 0-50 sca
                   Only valid for the AV1 software profiles. Note this is lossy: the
                   encoder denoises before encoding, so the source's real grain is
                   not in the output either way.
-S | <grain\|off> | Encode a film scene by scene. With "grain" each stretch
-                  of scenes with about the same grain is measured and gets a
-                  level of its own, where one level for the whole film, or the
-                  encoder's own estimate, is used otherwise. The whole film is
-                  read once more for it, beside the encode. Only for the AV1
-                  software profiles that synthesise grain, and not with -u or a
-                  -g level. Default: off.
 t | [percent] | Test each source before encoding it, and convert only the ones
                   with room to save. A file is measured against the bitrate its
                   codec, frame size, frame rate and grain make ADEQUATE: one below
@@ -192,8 +184,7 @@ P | <text> | With -A: your own instructions for the chapters made from
 
 OPT_LONG = ("h:help j:cores p:profile a:audio-profile b:audio-bitrate "
             "d:downmix e:nvenc-engines Q:quality m:max-resolution "
-            "u:upscale c:crop F:svt-fork f:fast-decode g:grain S:per-scene t:test "
-            "k:keep-tracks "
+            "u:upscale c:crop F:svt-fork f:fast-decode g:grain t:test k:keep-tracks "
             "P:prompt R:redo")
 
 USAGE_TAIL = r"""
@@ -347,37 +338,8 @@ SVT_AV1_WORKER_GIB = {
 }
 SVT_AV1_RAM_HEADROOM = 0.80
 
-# How many encoders share a film encoded scene by scene on a REFERENCE_CORES
-# machine, where that is not the tier's CHUNK_COUNT_TABLE row.
-SCENE_ENCODERS = {"2160p": 3}
-
-# Whether a file whose grain is estimated gets a level per scene without -S being
-# asked, by whether its SVT-AV1 build estimates the grain itself.
-GRAIN_PER_SCENE = {True: False, False: False}
-
-# What -S can name.
-SCENE_PARTS = ("grain", "off")
-
-
-class Chunk(NamedTuple):
-    """One time-range of a source for one encoder, ``number`` from 0: ``span`` seconds from
-    ``start``, and to the end of the stream for the ``final`` one. ``total`` is
-    how many there are, 0 where that is not known yet, and ``args`` the video
-    arguments where they are the chunk's own."""
-
-    relative: str
-    number: int
-    start: str
-    span: str
-    final: bool
-    total: int = 0
-    args: str = ""
-
-    @property
-    def label(self) -> str:
-        return "%s (chunk %d%s)" % (self.relative, self.number + 1,
-                                    " of %d" % self.total if self.total else "")
-
+# The field separator the chunk queue joins on.
+UNIT = "\x1f"
 
 _ENCODER = re.compile(r"-c:v\s+(\S+)")
 _LEVEL = re.compile(r"(-crf|-cq)\s+([0-9]+)")
@@ -391,7 +353,7 @@ def spec(program: str) -> "clioptions.Spec":
         vars="j:CORES p:videoProfile a:audioProfile b:customAudioBitrate "
              "d:audioDownmix "
              "e:nvencEnginesOverride Q:videoQuality f:videoFastDecode "
-             "g:videoGrain S:perScene m:maxVideoResolution u:upscaleResolution "
+             "g:videoGrain m:maxVideoResolution u:upscaleResolution "
              "P:instructions F:svtFork R:redo",
         flags="optionalArg:t:^[0-9]+$",
         checks="d | enum:%s | channel layout"
@@ -652,26 +614,6 @@ def chunk_count_for(width, height, cores: int) -> int:
     if base is None:
         return 1
     return max(1, int(base * cores / REFERENCE_CORES + 0.5))
-
-
-def encoder_count_for(width, height, cores: int,
-                      available_bytes: int | None = None) -> int:
-    """How many encoders share a film of this pixel size that is encoded scene by
-    scene: what fills the cores, and no more than the free RAM holds."""
-    tier = resolutions.tier_of(width, height)
-    count = (max(1, int(SCENE_ENCODERS[tier] * cores / REFERENCE_CORES + 0.5))
-             if tier in SCENE_ENCODERS else chunk_count_for(width, height, cores))
-    available = (hostmem.available_ram_bytes()
-                 if available_bytes is None else available_bytes)
-    if available > 0:
-        count = min(count, int(available * SVT_AV1_RAM_HEADROOM
-                               / _svt_av1_worker_bytes(tier)))
-    return max(1, count)
-
-
-def _svt_av1_worker_bytes(tier: str) -> float:
-    return SVT_AV1_WORKER_GIB.get(
-        tier, SVT_AV1_WORKER_GIB[resolutions.UNKNOWN_TIER]) * 1024 ** 3
 
 
 def equal_boundaries(duration, count: int) -> list:
@@ -960,9 +902,8 @@ def svt_av1_essential_args(args: str, grain_tune: bool = False) -> str:
 
 
 def svt_av1_low_memory_needed(width, height, cores: int,
-                              available_bytes: int | None = None,
-                              workers: int = 0) -> bool:
-    """Whether the parallel SVT-AV1 workers (``workers``, or the chunk count) at ``width`` x ``height`` would exceed
+                              available_bytes: int | None = None) -> bool:
+    """Whether parallel SVT-AV1 workers at ``width`` x ``height`` would exceed
     the safe share of truly available host RAM, warranting ``low-memory=1``.
 
     Returns False when available RAM cannot be probed (``0``), so an unreadable
@@ -973,8 +914,10 @@ def svt_av1_low_memory_needed(width, height, cores: int,
     if available <= 0:
         return False
     tier = resolutions.tier_of(width, height)
-    workers = workers or chunk_count_for(width, height, cores)
-    needed = workers * _svt_av1_worker_bytes(tier)
+    per_worker = SVT_AV1_WORKER_GIB.get(
+        tier, SVT_AV1_WORKER_GIB[resolutions.UNKNOWN_TIER])
+    workers = chunk_count_for(width, height, cores)
+    needed = workers * per_worker * (1024 ** 3)
     return needed > available * SVT_AV1_RAM_HEADROOM
 
 
@@ -982,24 +925,6 @@ def video_ffmpeg(settings) -> str:
     """The ffmpeg a file's video encode runs: the SVT-AV1 build chosen for
     that file, or the run's own, reached by name on PATH."""
     return settings.svt_ffmpeg or "ffmpeg"
-
-
-def _grain_params(level: int, settings) -> str:
-    """The libsvtav1 keys that synthesise grain at ``level``, each with its colon:
-    -1 for the build's own estimate, and no keys at all for 0."""
-    if not level:
-        return ""
-    # film-grain-denoise accompanies it: asking for synthesis without the denoise
-    # would store the source's grain AND re-generate more on top of it.
-    return "film-grain=%d:film-grain-denoise=1:%s" % (
-        level, "fgs-seed=-1:" if settings.svt_av1_auto_grain else "")
-
-
-def with_grain(args: str, level: int, settings) -> str:
-    """``args`` that ask for no grain, asking for ``level``."""
-    params = _grain_params(level, settings)
-    return merge_param(args, "-svtav1-params", params.rstrip(":")) \
-        if params else args
 
 
 def build_video_args(base: str, path: str, settings) -> str:
@@ -1043,14 +968,23 @@ def build_video_args(base: str, path: str, settings) -> str:
     # in here rather than written into the row so the row cannot carry a stale
     # value that would duplicate the injected key.
     if encoder == "libsvtav1":
-        extra = _grain_params(-1 if settings.grain_auto
-                              else int(settings.grain_level or 0), settings)
+        extra = ""
+        # film-grain-accompanies-denoise: asking for synthesis without the denoise
+        # would store the source's grain AND re-generate more on top of it.
+        synthesising = False
+        if settings.grain_auto:
+            extra += "film-grain=-1:film-grain-denoise=1:"
+            synthesising = True
+        elif int(settings.grain_level or 0) > 0:
+            extra += "film-grain=%s:film-grain-denoise=1:" % settings.grain_level
+            synthesising = True
+        if synthesising and settings.svt_av1_auto_grain:
+            extra += "fgs-seed=-1:"
         if settings.fast_decode:
             extra += "fast-decode=%s:" % settings.fast_decode
         if (settings.svt_av1_essential
                 and svt_av1_low_memory_needed(enc_width, enc_height,
-                                              settings.cores,
-                                              workers=settings.encoders)):
+                                              settings.cores)):
             extra += "low-memory=1:"
         if extra:
             base = merge_param(base, "-svtav1-params", extra.rstrip(":"))
@@ -1313,12 +1247,6 @@ class Settings:
         self.grain_level = "0"
         self.grain_probe_wanted = False
         self.grain_auto = False
-        # -S: what is settled scene by scene, or None where that was not said;
-        # and per file, whether its grain is, and how many encoders share it (0:
-        # as many as it has chunks).
-        self.per_scene: frozenset | None = None
-        self.scene_grain = False
-        self.encoders = 0
         self.required_saving = DEFAULT_BITRATE_SAVING
         self.test_source_bitrate = False
         # -k: the audio left alone, and every track but the video taken from

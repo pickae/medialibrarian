@@ -240,8 +240,8 @@ class TestTheArgumentsOfOneChunk:
                                   chunk_root=str(tmp_path / "chunks"))
 
         def run(index, total, start, span):
-            encode.encode_video_chunk(settings, rules.Chunk(
-                "film.mkv", index, start, span, index == total - 1, total))
+            encode.encode_video_chunk(settings, rules.UNIT.join(
+                ["film.mkv", str(index), str(total), start, span]))
             return seen[-1]
         return run
 
@@ -1075,7 +1075,7 @@ class TestTheChunksOfALateVideo:
                             .SimpleNamespace(show=lambda *a, **k: None))
         monkeypatch.setattr(run_module, "_run_chunk_pool",
                             lambda settings, tokens, width: seen.extend(
-                                token.start for token in tokens))
+                                token.split(rules.UNIT)[3] for token in tokens))
         monkeypatch.setattr(encode, "reconcat_video_only",
                             lambda *a, **k: 0)
         settings = rules.Settings(**settings_kwargs)

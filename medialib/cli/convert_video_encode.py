@@ -160,7 +160,7 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     return status
 
 
-def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
+def encode_video_chunk(settings, token: str) -> int:
     """One time-range of a source into a video-only Matroska chunk: a single
     parallel job.
 
@@ -168,18 +168,19 @@ def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
     keyframe-aligned, stream-copy-compatible piece.
     """
     safety.trap_worker_abort()
-    relative, index, start, span = chunk[:4]
+    relative, index, total, start, duration = token.split(rules.UNIT)
 
     source = rules.video_source_for(relative, settings.input_dir,
                                     settings.dolby_vision_source)
     directory = segments.chunk_dir_for(settings.chunk_root, relative)
     os.makedirs(directory, exist_ok=True)
-    out = os.path.join(directory, "%04d.mkv" % index)
+    out = os.path.join(directory, "%04d.mkv" % int(index))
 
-    args = chunk.args or rules.build_video_args(
+    args = rules.build_video_args(
         rules.profile_args(rules.video_profiles(), settings.video_profile),
         source, settings)
-    progress = os.path.join(directory, "prog.%04d" % index)
+    progress = os.path.join(directory, "prog.%04d" % int(index))
+    chunk_label = "%s (chunk %d of %s)" % (relative, int(index) + 1, total)
     if settings.upscale_size:
         # The same boundaries in frames: each chunk ends at the frame the next
         # one starts at, and the last one runs to the end of the stream. The end
@@ -188,21 +189,19 @@ def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
         # sum a hair either side of a half frame would round the other way.
         first = upscale.frame_at(start, settings.upscale_fps)
         end = "%.3f" % (formatting.awk_number(start)
-                        + formatting.awk_number(span))
+                        + formatting.awk_number(duration))
         last = (upscale.frame_at(end, settings.upscale_fps)
-                if not chunk.final else -1)
+                if int(index) < int(total) - 1 else -1)
         return _mark_finished(out, run_upscaled_encode(
-            settings, source, args, progress, out, first, last,
-            chunk.label))
+            settings, source, args, progress, out, first, last, chunk_label))
     # The last chunk runs to the end of the stream rather than to the container's
     # duration, so a final frame past that rounded figure is not lost.
-    if chunk.final:
-        span = ""
+    span = duration if int(index) < int(total) - 1 else ""
     ahead = ""
     if videosource.is_mpeg_stream(source):
         start, span, ahead = _seek_ahead(start, span,
                                          videosource.start_shift(source))
-    if not index and settings.first_frame is not None:
+    if not int(index) and settings.first_frame is not None:
         args = rules.with_first_filter(args, FROM_FIRST_FRAME)
     args = rules.with_chunk_end(args, span, ahead)
     argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
@@ -212,7 +211,7 @@ def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
             + scenecuts.seek_args(formatting.awk_number(start))
             + ["-i", source, "-an", "-sn",
                "-map", "0:v:0"] + args.split() + ["-f", "matroska", out])
-    return _mark_finished(out, run_quiet_encode(argv, chunk.label,
+    return _mark_finished(out, run_quiet_encode(argv, chunk_label,
                                                 card=card_job(settings, args)))
 
 
