@@ -35,7 +35,7 @@ import re
 import statistics
 import subprocess
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple, TypeVar
 
 from medialib.lib import (
@@ -114,14 +114,14 @@ class Part(NamedTuple):
 
 @dataclass(frozen=True)
 class Report:
-    """What was done: how many specks were covered on how many pages, how many
+    """What was done: how many specks were covered on how many pages, which
     sheets were split in two and, by the number the page has now, how far each
     was straightened, clockwise in degrees, and how far each that was looked at
     still has to be turned clockwise to stand upright."""
 
     straightened: Mapping[int, float] = field(default_factory=dict)
     turned: Mapping[int, int] = field(default_factory=dict)
-    split: int = 0
+    split: tuple[int, ...] = ()
     specks: int = 0
     cleaned: int = 0
 
@@ -132,10 +132,25 @@ class Report:
                         % (self.specks, self.cleaned))
         if self.split:
             said.append("%d sheet(s) split into %d pages"
-                        % (self.split, 2 * self.split))
+                        % (len(self.split), 2 * len(self.split)))
         if self.straightened:
             said.append("%d page(s) straightened" % len(self.straightened))
         return ", ".join(said)
+
+    def sheets(self, pages: int) -> list[int]:
+        """The number of the sheet that each of the ``pages`` there are now came
+        from."""
+        return [sheet for sheet in range(1, pages - len(self.split) + 1)
+                for _half in range(2 if sheet in self.split else 1)]
+
+    def without(self, gone: Collection[int]) -> Report:
+        """The same once the pages ``gone`` are taken out, by the numbers the
+        others then have."""
+        def left(told: Mapping[int, R]) -> dict[int, R]:
+            return {number - sum(one < number for one in gone): value
+                    for number, value in told.items() if number not in gone}
+        return replace(self, straightened=left(self.straightened),
+                       turned=left(self.turned))
 
 
 class Prepared(NamedTuple):
@@ -236,7 +251,7 @@ class _Preparing:
             number: look.lean for number, look in looks.items() if look.lean}
             if "straighten" in self.steps else {})
         return Prepared(self.dest if turns else self.src,
-                        Report(turns, self.facing, len(cuts),
+                        Report(turns, self.facing, tuple(sorted(cuts)),
                                sum(len(look.specks) for look in dirty.values()),
                                len(dirty)))
 

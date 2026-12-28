@@ -9,7 +9,8 @@ document from there on. A searchable PDF is medialib/lib/pdfocr.py's, with the
 engines, extras and picture storage its settings name; a LaTeX project is
 medialib/lib/ailatex.py's, which a vision model reads for, so only under -A.
 For both, medialib/lib/scanprep.py first covers the specks, makes two pages of a
-sheet that shows two, and puts crooked ones straight.
+sheet that shows two, and puts crooked ones straight; then, under -A, the ad
+pages go.
 
 Several documents are worked on at once: a short one does not keep a model or
 the cores busy by itself. Each is made in a scratch folder and moved into the
@@ -428,17 +429,24 @@ class _Run:
     def _make(self, document: Document, scratch: str) -> str:
         """The document made and put in its place: what to say of it, "" where
         it failed."""
-        source, ads_dropped = self._as_pdf(document, scratch)
+        source, named = self._as_pdf(document, scratch)
         if not source:
             self._fail(document, "it could not be unpacked")
             return ""
-        notes = ", %d ad page(s) dropped" % ads_dropped if ads_dropped else ""
         source, prepared = scanprep.prepare(
             source, scratch, scanprep.steps_wanted(),
             judge=lambda sheets, folder: aiscansheets.facing_pages(
                 sheets, folder, self.tally))
-        if str(prepared):
-            notes += ", %s" % prepared
+        # Once two pages on one sheet are apart, an ad that faces a page of the
+        # document can go alone.
+        checked = aidocumentads.filter_pdf_ads(
+            source, scratch, doc_name=document.target, tally=self.tally,
+            page_names=lambda pages: _called(prepared.sheets(pages), named))
+        source, ads_dropped = checked.path, len(checked.dropped)
+        notes = "".join(", " + note for note in (
+            str(prepared),
+            "%d ad page(s) dropped" % ads_dropped if ads_dropped else "") if note)
+        prepared = prepared.without(checked.dropped)
         place = os.path.join(self.output_dir, document.target)
         title = "" if document.members else os.path.basename(document.target)
         if self.latex:
@@ -543,28 +551,18 @@ class _Run:
             return None
         return [os.path.join(folder, name) for name in document.members]
 
-    def _as_pdf(self, document: Document, scratch: str) -> tuple[str, int]:
-        """The document as a PDF (with any confirmed ad pages dropped under
-        ``-A``), and how many ad pages were dropped; ``("", 0)`` where its
-        archive does not unpack."""
+    def _as_pdf(self, document: Document, scratch: str) -> tuple[str, list[str]]:
+        """The document as a PDF, and what its page images are called;
+        ``("", [])`` where its archive does not unpack."""
         members = self._unpacked(document, scratch)
         if members is None:
-            return "", 0
+            return "", []
         if _is_pdf(document):
-            return self._without_ads(document, (members or [document.source])[0],
-                                     scratch)
-        members, ads_dropped = aidocumentads.filter_image_ads(
-            members, doc_name=document.target, tally=self.tally)
+            return (members or [document.source])[0], []
         bound = os.path.join(
             scratch, os.path.basename(document.target) + ".pdf")
         imagepdf.write(members, bound, scratch)
-        return bound, ads_dropped
-
-    def _without_ads(self, document: Document, pdf: str,
-                     scratch: str) -> tuple[str, int]:
-        checked = aidocumentads.filter_pdf_ads(
-            pdf, scratch, doc_name=document.target, tally=self.tally)
-        return checked.path, len(checked.dropped)
+        return bound, list(map(os.path.basename, members))
 
     def report(self) -> int:
         runlog.say("Finished: %d of %d document(s) made%s%s.\n" % (
@@ -579,6 +577,17 @@ class _Run:
         for name in sorted(self.failed):
             runlog.say("  failed: %s\n" % name)
         return 1 if self.failed else 0
+
+
+def _called(sheets: Sequence[int], named: Sequence[str]) -> list[str]:
+    """What to call the pages that came from ``sheets``, whose images are
+    ``named``, if they were images."""
+    if not named:
+        return ["page %d" % number for number in range(1, len(sheets) + 1)]
+    return [named[sheet - 1] + (
+        "" if sheets.count(sheet) == 1 else
+        " (2 of 2)" if at and sheets[at - 1] == sheet else " (1 of 2)")
+        for at, sheet in enumerate(sheets)]
 
 
 def _said(outcome: ailatex.Outcome) -> str:

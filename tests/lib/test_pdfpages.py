@@ -286,6 +286,13 @@ class TestSplit:
         assert subprocess.run(["qpdf", "--check", str(halves)],
                               capture_output=True).returncode == 0
 
+    def test_one_half_can_go_without_the_other(self, halves, tmp_path):
+        dest = str(tmp_path / "out.pdf")
+        pdfpages.keep(str(halves), dest, [1, 2, 3, 5, 6, 7])
+        document = pdfobjects.Document(dest)
+        assert len(document.pages) == 6 and not _lost(document)
+        assert document.pages[3].crop == (306, 0, 612, 792)
+
     def test_what_points_at_it_leads_to_the_right_one(self, halves):
         def flat(marks):
             for title, page, under in marks:

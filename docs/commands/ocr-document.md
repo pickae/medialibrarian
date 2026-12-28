@@ -161,7 +161,9 @@ goes on where it was when it is started again with the same options.
 Under `-A`, when a vision model is configured and `documentAdsLlm` is on (the
 `document-ads` task in [language models](../models.md), needing `vision` and
 leaning `light`), every multi-page document's pages are checked in reading order
-in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
+in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation. That
+is after [two pages on one sheet](#two-pages-on-one-sheet) were split, so an ad
+that faces a page of the document can go without it:
 
 - Each batch is shown to the model as small rendered JPEGs (up to 1024×1024)
   alongside the 1-based page range out of the document's total page count.
@@ -176,13 +178,14 @@ in batches of up to `documentAdsBatch` pages before OCR or LaTeX recreation:
   half of the pages are flagged as ads are left untouched.
 - A PDF that cannot be opened, or with a page that cannot be drawn, is not
   checked and keeps all its pages. The run says so and goes on.
-- For PDFs, confirmed ad pages are removed with `qpdf` while preserving the
-  rest of the PDF. What pointed at them goes too: links, bookmarks, and tags. A
+- Confirmed ad pages are removed with `qpdf` while preserving the rest of the
+  PDF. What pointed at them goes too: links, bookmarks, and tags. A
   bookmark over others that stay leads to the first of those. A PDF that says it
   keeps to PDF/A or PDF/UA goes on saying so only if `veraPDF` finds that it
   still does.
-- For image folders and archives, ad pages are dropped before the pages are
-  bound into a PDF. Set `documentAdsLlm=off` to skip the check.
+- An ad that shared its sheet with a page that stays is hidden, but still in the
+  file with the rest of the sheet's picture.
+- Set `documentAdsLlm=off` to skip the check.
 
 ## Only the ad pages (`-O ads`)
 
@@ -202,6 +205,7 @@ one above.
 
 - The input stays as it is, so a wrongly dropped page is still there.
 - A page no model gave a readable verdict on is kept and named.
+- A sheet with two pages stays whole, so it goes only if both are ads.
 - Page images are left out, with a line that says how many documents they are.
 - Needs `-A` and a vision model. With `documentAdsLlm=off` it does nothing.
 - Cannot be combined with `-l`, `-t` or `-m`.
