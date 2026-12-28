@@ -164,6 +164,34 @@ def test_a_mux_that_fails_with_the_generated_chapters_is_done_without(
     assert Path(written).read_text() == "muxed"
 
 
+def test_a_gap_in_the_finished_file_is_told_and_the_file_stays(
+        tree, tmp_path, monkeypatch):
+    directory = tmp_path / "chunks"
+    directory.mkdir()
+    (directory / "video.mkv").write_text("video")
+    monkeypatch.delenv(run_module.durationcheck.SKIP_VARIABLE, raising=False)
+    monkeypatch.setattr(rules, "video_intermediate_complete", lambda *a, **k: True)
+    monkeypatch.setattr(run_module.durationcheck, "verify", lambda *a, **k: True)
+    monkeypatch.setattr(dolbyvision, "normalise_config_level", lambda *a, **k: None)
+    monkeypatch.setattr(encode, "mux_final", lambda _relative, _directory, _settings,
+                        output, _chaptered=None: Path(output).write_text("muxed") and 0)
+    asked, told, kept = [], [], []
+    monkeypatch.setattr(run_module.packetgaps, "added", lambda *pair: asked.append(pair)
+                        or [run_module.packetgaps.Gap("missing", "audio", 1, 61.0, 4.0)])
+    monkeypatch.setattr(run_module.runlog, "warn", lambda *said: told.append(said[0]))
+    monkeypatch.setattr(run_module.errorlog, "record",
+                        lambda kind, said, files: kept.append((kind, said, files)))
+
+    assert run_module.Run(tree).finish(
+        "Films/film.mkv", str(directory), 600.0, 0) == 0
+    written = os.path.join(tree.output_dir, "Films", "film.mkv")
+    assert Path(written).read_text() == "muxed"
+    assert asked == [(written, os.path.join(tree.input_dir, "Films/film.mkv"))]
+    assert told == ["the output has a gap that its source does not: audio track 2 "
+                    "has nothing for 4.0 s at 0:01:01: Films/film.mkv"]
+    assert kept == [("output-check", told[0], [written])]
+
+
 class TestAFinishThatFailsAfterTheVideoKeepsTheEncode:
     """Once the video is complete, a cheaper step that fails afterwards still
     writes the encode out on its own. The file at the output path is the one
