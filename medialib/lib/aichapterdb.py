@@ -52,7 +52,6 @@ __all__ = [
     "MAX_TITLE_CHARS",
     "SYSTEM",
     "Decision",
-    "announce_instructions",
     "enabled",
     "target_languages",
     "needs_model",
@@ -118,12 +117,6 @@ class Decision(NamedTuple):
 def enabled() -> bool:
     """Whether a run asks the model at all: on unless the setting says off."""
     return settings.switched_on(SWITCH_VARIABLE)
-
-
-def announce_instructions() -> None:
-    """Say, at the start of a run, that its instructions reach this choice."""
-    if enabled():
-        instructions.announce([llmroster.CHAPTERDB_CHOOSE])
 
 
 def target_languages() -> tuple[languages.Language, ...]:

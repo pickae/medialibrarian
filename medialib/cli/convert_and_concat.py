@@ -26,15 +26,13 @@ import os
 import sys
 
 from medialib import commands
-from medialib.cli import convert_audio_books
+from medialib.cli import concat_audio, convert_audio_books
 from medialib.launch import launch
 from medialib.lib import (
     archives,
-    chapterimprove,
     clioptions,
     enums,
     ffmpegselect,
-    instructions,
     mobilenames,
     onlinecover,
     ramscratch,
@@ -95,8 +93,8 @@ b | <bitrate> | The conversion's bitrate, handed to convert-audio -b.
 i |  | Clean the names in the input folders first.
 k |  | Keep the output names as they are, handed to concat-audio -k;
             by default they are made safe for Android and iOS.
-P | <text> | With -A: your own instructions for the chapter titles, as
-            concat-audio -P takes them.
+P | <text> | With -A: your own instructions for the chapter titles and the
+            tags of the books, as concat-audio -P takes them.
 e | <codec> | output encoding of the transcoding phase, handed to
             convert-audio: {codecs}. aac and xheaac are written as .m4a,
             which the concatenating phase joins into an .m4b; xheaac
@@ -359,7 +357,7 @@ def main(argv: list, program: str = "convert-and-concat",
     if clioptions.refuse_instructions(declaration, result,
                                       "A" in result.given, "needs -A"):
         return 1
-    instructions.announce(chapterimprove.book_tasks())
+    concat_audio.announce_instructions()
 
     # The load other processes put on the machine, read before this run's own
     # phases add to it - the unpacking can keep every core busy - and handed

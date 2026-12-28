@@ -32,6 +32,10 @@ Options:
                     output, with its transcript embedded as lyrics.
     -d, --diarize   Start every line with who says it: tell the speakers apart, and
                     under -A name them. Needs huggingFaceToken.
+    -P, --prompt <text>
+                    With -A and -d: your own instructions for naming the
+                    speakers, e.g. "first names only". Only a name the
+                    model is sure of is used, whatever they say.
     -j, --jobs <jobs>
                     Run up to <jobs> transcriptions in parallel.
                     Default: what the card can hold, or one per

@@ -61,6 +61,12 @@ every voice without `-A` or with `speakerNamesLlm=off`. A transcript that comes
 out with a single name — one voice heard, or every voice named the same
 person — has no names on its lines: they would say nothing.
 
+`-P "<text>"`, with `-A` and `-d`, gives your own instructions for these names,
+such as "first names only" or "the host is called Oriel Pask"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). Only a
+name the model is sure of is used, whatever they say. Transcripts that have their
+names already are left as they are.
+
 | | |
 | --- | --- |
 | **Needs** | the `huggingFaceToken` setting ([requirements](../requirements.md#telling-speakers-apart)); without it `-d` is refused before anything is made |

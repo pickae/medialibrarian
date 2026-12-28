@@ -27,9 +27,12 @@ Usage:
             with the new ones.
     -P, --prompt <text>
             With -A: your own instructions for the chapter titles, e.g.
-            "leave out the subtitles". Which file starts a chapter stays
-            as it is, and where a book's files only number them, only an
-            answer with one title for every chapter is taken.
+            "leave out the subtitles", and for the tags looked up for
+            the joined file, e.g. "the year of the first edition".
+            Which file starts a chapter stays as it is, and so does a
+            tag that is already filled. Where a book's files only
+            number its chapters, only an answer with one title for
+            every chapter is taken.
     -h, --help
             print this help page.
     -A, --ai

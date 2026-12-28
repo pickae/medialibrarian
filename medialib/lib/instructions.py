@@ -9,11 +9,12 @@ are given it is said by the task itself (``llmroster.Task.instructed``).
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Iterable
 
 from medialib.lib import llmroster, runcontext, runlog
 
-__all__ = ["given", "section", "after", "announce"]
+__all__ = ["given", "section", "after", "tokens", "mark", "announce"]
 
 
 def given() -> str:
@@ -45,6 +46,20 @@ def after(system: str, task: llmroster.Task, limit: str = "") -> str:
     said = section(task)
     return "\n\n".join(part for part in (system, said, limit if said else "")
                        if part)
+
+
+def tokens(task: llmroster.Task) -> int:
+    """About how many tokens the instructions add to a request of ``task``:
+    counted high, at one for two characters."""
+    return len(section(task)) // 2
+
+
+def mark(task: llmroster.Task) -> str:
+    """A short mark that differs from one text to another, "" when ``task`` is
+    given none. For the key of a record of what a model was asked: another
+    text is another question."""
+    text = given() if task.instructed else ""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12] if text else ""
 
 
 def announce(tasks: Iterable[llmroster.Task],

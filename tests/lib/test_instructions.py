@@ -33,7 +33,7 @@ ODD = 'Name\n\n100% of "them" {title} %s \'é\' — 東京'
 # The commands that take -P, by the module that declares it.
 TAKES = ("generate_chapters", "convert_audio", "convert_video", "ytdlp",
          "ingest_movies", "ingest_series", "convert_comics", "concat_audio",
-         "convert_and_concat")
+         "convert_and_concat", "transcribe_audio")
 
 
 def _spec(module):
@@ -170,6 +170,18 @@ def test_a_join_refuses_them_without_a_model(module, tmp_path, capsys):
     assert not out.exists()
 
 
+@pytest.mark.fs
+@pytest.mark.parametrize("typed", [["-A"], ["-d"], []])
+def test_naming_speakers_needs_a_model_and_speakers(typed, tmp_path, capsys,
+                                                    monkeypatch):
+    command = importlib.import_module("medialib.cli.transcribe_audio")
+    monkeypatch.setattr(command.whisper, "diarize_token", lambda: "a token")
+    out = tmp_path / "out"
+    assert command.main([*typed, "-P", "x", str(tmp_path), str(out)]) == 1
+    assert "needs -A and -d" in capsys.readouterr().err
+    assert not out.exists()
+
+
 @pytest.mark.pure
 class TestWhatIsWritten:
     def test_the_table_of_tasks_has_what_they_steer(self):
@@ -190,9 +202,10 @@ class TestWhatIsWritten:
             encoding="utf-8")
 
     @pytest.mark.parametrize("module", TAKES)
-    def test_the_help_says_they_are_for_chapters(self, module):
+    def test_the_help_says_what_they_are_for(self, module):
         lines = clioptions.render_options(_spec(module)).split("-P, --prompt")
         help_text = " ".join(lines[1].split("\n  -")[0].split())
-        assert "hapter" in help_text
+        assert ("speakers" if module == "transcribe_audio"
+                else "hapter") in help_text
         assert "every request" not in help_text
         assert ("with -a" in help_text.lower()) == (module != "generate_chapters")

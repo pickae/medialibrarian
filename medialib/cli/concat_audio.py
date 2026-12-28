@@ -95,9 +95,12 @@ O | <phases> | with -A: join nothing, and only work on the chapters of
             a book whose chapters change is copied into <outputDir>
             with the new ones.
 P | <text> | With -A: your own instructions for the chapter titles, e.g.
-            "leave out the subtitles". Which file starts a chapter stays
-            as it is, and where a book's files only number them, only an
-            answer with one title for every chapter is taken.
+            "leave out the subtitles", and for the tags looked up for
+            the joined file, e.g. "the year of the first edition".
+            Which file starts a chapter stays as it is, and so does a
+            tag that is already filled. Where a book's files only
+            number its chapters, only an answer with one title for
+            every chapter is taken.
 h |  | print this help page.
 """
 
@@ -1113,6 +1116,13 @@ def _has_audio_subfolder(input_dir: str) -> bool:
     return False
 
 
+def announce_instructions() -> None:
+    """Say what the user's instructions (-P) are used for in joining books."""
+    instructions.announce(
+        chapterimprove.book_tasks()
+        + ([llmroster.BOOK_TAGS] if aibooktags.enabled() else []))
+
+
 def main(argv: list, program: str = "concat-audio",
          script_dir: str = "") -> int:
     declaration = spec(program)
@@ -1156,7 +1166,7 @@ def main(argv: list, program: str = "concat-audio",
     # Said by the command they were typed for, not again for each of its books;
     # the chapter work on its own says its own.
     if "P" in result.given and not phases:
-        instructions.announce(chapterimprove.book_tasks())
+        announce_instructions()
 
     try:
         if phases:

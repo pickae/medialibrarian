@@ -29,6 +29,8 @@ from medialib.lib import (
     discimages,
     editionchapters,
     filmrecord,
+    instructions,
+    llmroster,
     plexnames,
     runlog,
     safety,
@@ -151,10 +153,15 @@ def ask_model(state: runstate.State, record_path: str, what: str, year: str, kin
     file's path and what :func:`probe` read of it - by path, under ``-A``.
 
     A file the model was asked about before (:class:`AskedRecord`, by its
-    content) is not asked about again; the files are recorded only when a
-    model did answer, so a run with none to ask leaves them for one with."""
+    content) is not asked about again, unless the user's instructions (-P)
+    are others than then; the files are recorded only when a model did answer,
+    so a run with none to ask leaves them for one with."""
     record = asked_record(state, record_path)
-    keys = {path: discs.disc_key(Source(path)) for path in items}
+    mark = instructions.mark(llmroster.DISC_EXTRAS)
+    keys = {}
+    for path in items:
+        key = discs.disc_key(Source(path))
+        keys[path] = "%s prompt:%s" % (key, mark) if key and mark else key
     unasked = [path for path in items if keys[path] not in record]
     if not unasked or not aidiscextras.enabled():
         return {}
