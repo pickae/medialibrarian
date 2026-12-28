@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from medialib.cli import ingest_movies_carry as carryphase
+from medialib.cli import ingest_movies_convert as convertphase
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_run as run
 from medialib.lib import bettersound, plexcompare
@@ -52,7 +53,8 @@ def _recording(seed):
 
 def _film(dest, sounds):
     """A film with a picture and ``sounds``: (samples, silence in front in
-    seconds, codec, channels, language, name)."""
+    seconds, codec, channels, language, name). The German one is the default
+    and flagged original."""
     dest.parent.mkdir(parents=True)
     argv = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
             "color=size=64x36:rate=5:duration=%d" % SECONDS]
@@ -66,7 +68,9 @@ def _film(dest, sounds):
         maps += ["-map", "%d:a" % (index + 1), "-c:a:%d" % index, codec,
                  "-ac:a:%d" % index, channels,
                  "-metadata:s:a:%d" % index, "language=" + language,
-                 "-metadata:s:a:%d" % index, "title=" + name]
+                 "-metadata:s:a:%d" % index, "title=" + name,
+                 "-disposition:a:%d" % index,
+                 "default+original" if language == "ger" else "0"]
     _run(argv + maps + [dest])
     for raw in dest.parent.glob("*.raw"):
         raw.unlink()
@@ -76,13 +80,15 @@ def _film(dest, sounds):
 @pytest.fixture(scope="module")
 def improved(tmp_path_factory):
     work = tmp_path_factory.mktemp("bettersound")
-    english, french = _recording(1), _recording(2)
+    english, french, german = _recording(1), _recording(2), _recording(4)
     movie = _film(work / "in" / "Film (2006)" / "Film (2006).mkv", [
         (english, 0, "aac", 2, "eng", "Stereo"),
+        (german, 0, "ac3", 6, "ger", "German"),
         (french, 0, "ac3", 6, "fre", "French"),
         (_recording(3), 0, "ac3", 2, "eng", "Commentary with the director")])
     library = _film(work / "lib" / "Film (2006)" / "Film (2006).mkv", [
         (english, LOGO, "eac3", 6, "eng", "Surround"),
+        (german, LOGO, "eac3", 6, "ger", "German, better"),
         # Behind the rest of its own file.
         (french, LOGO + 0.3, "aac", 6, "fre", "French 5.1")])
     # As some files do, the library's starts later than at zero.
@@ -92,7 +98,7 @@ def improved(tmp_path_factory):
     before = library.read_bytes()
     (work / "ram").mkdir()
     said: list = []
-    state = run.Run(ram_root=str(work / "ram"), keep_languages=("en", "fr"))
+    state = run.Run(ram_root=str(work / "ram"), keep_languages=("en", "fr", "de"))
     copy = SimpleNamespace(files=(str(library),), edition="")
     state.carry = carry = carryphase.LibraryCarry(
         str(work / "in"), lambda: [str(movie)], None, said.append,
@@ -114,13 +120,32 @@ def _audio_tracks(path):
 def test_the_better_tracks_are_beside_the_films_own(improved):
     tracks = _audio_tracks(improved.movie)
     assert [(track["track_name"], track["language"]) for track in tracks] == [
-        ("Stereo", "eng"), ("French", "fre"), ("Surround", "eng"),
-        ("French 5.1", "fre"), ("Commentary with the director", "eng")], \
-        improved.said
-    assert [track["default_track"] for track in tracks[2:4]] == [False, False]
+        ("Stereo", "eng"), ("German, better", "ger"), ("French", "fre"),
+        ("Surround", "eng"), ("French 5.1", "fre"),
+        ("Commentary with the director", "eng")], improved.said
+    assert [track["default_track"] for track in tracks] == [
+        False, True, False, False, False, False]
+    assert [bool(track.get("flag_original")) for track in tracks] == [
+        False, True, False, False, False, False]
+    assert tracks[1]["codec_id"] == "A_EAC3"
 
 
-@pytest.mark.parametrize("own, added", [(0, 2), (1, 3)])
+def test_the_replaced_track_is_named_before_the_original_goes(improved):
+    assert convertphase.replaced_soundtracks(
+        improved.movie, improved.movie.replace(".mkv", " - old.mkv"),
+        ("en", "fr", "de")) == ['the ger soundtrack "German" (AC3, 6 channels)']
+
+
+def test_the_track_in_its_place_is_in_sync_with_the_one_it_replaced(improved):
+    old, new = (plexcompare.read_profile(improved.movie.replace(".mkv", end))
+                for end in (" - old.mkv", ".mkv"))
+    assert old is not None and new is not None
+    offset = plexcompare.measure_offset(old, new, (old.audio[1], new.audio[1]))
+    assert offset.same_recording
+    assert max(abs(ms) for ms in offset.measured) < 30
+
+
+@pytest.mark.parametrize("own, added", [(0, 3), (2, 4)])
 def test_an_added_track_is_in_sync_with_the_films_own(improved, own, added):
     """By its own language's soundtracks: the French one is further behind than
     the English one the two files are put in step by."""

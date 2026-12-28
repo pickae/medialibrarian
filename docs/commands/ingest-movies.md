@@ -1258,11 +1258,9 @@ measured offset. A lossless track goes to the target codec, put to the film's
 speed where the two differ; a lossy one at another speed is left. The picture
 and the subtitles are never carried. `-o plex` carries nothing.
 
-**A better soundtrack in a language the film has is added** beside the film's
-own, under the name it has in the library and never as the default track. One
-that is worth having in place of the film's own is only said: that is left for
-you to decide. The two are weighed as they will be in the improved copy, and
-only against their own kind:
+**A better soundtrack in a language the film has is taken too**, under the name
+it has in the library: beside the film's own, or in place of it. The two are
+weighed as they will be in the improved copy, and only against their own kind:
 
 - **AC-3 and E-AC-3 from 5.1 up**, by the order the improved copy itself picks
   the best of them.
@@ -1272,9 +1270,13 @@ only against their own kind:
 
 One of a kind the film lacks is added, and so is surround sound beside mono or
 stereo, which may be the original mix. One that is not even as loud at the same
-moments as the film's own is another recording, and added too. Worth having in
-place of the film's own is only one whose sound matches it at three of the five
-points or more.
+moments as the film's own is another recording, and added too. An added track
+comes below the film's own and is never the default one.
+
+In place of the film's own goes only a better one whose sound matches it at
+three of the five points or more. It takes over the position and the default and
+original flags. The run names both tracks, the replaced one stays in the
+`- old` original, and `-O backups` names it again before that is dropped.
 
 An added track is put in step by the soundtracks of its own language, where
 those can be measured. One that they show to be cut differently from the film

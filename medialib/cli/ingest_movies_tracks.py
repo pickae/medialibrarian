@@ -265,7 +265,7 @@ class Track:
 
     FIELDS = ("id", "type", "codec", "channels", "language", "language_ietf",
               "name", "commentary", "default", "forced", "dimensions",
-              "visual_impaired", "hearing_impaired", "frames")
+              "visual_impaired", "hearing_impaired", "frames", "original")
 
     # FIELDS is what __init__ sets; these declare what it sets them TO. Every
     # one is text, and an absent field is the empty string rather than a
@@ -294,6 +294,8 @@ class Track:
     # How many packets the track holds, from mkvmerge's statistics tags: ""
     # where the file was written without them.
     frames: str
+    # Its original-language flag.
+    original: str
 
     def __init__(self, **fields) -> None:
         for field in self.FIELDS:
