@@ -1471,12 +1471,13 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
                                            keep_languages=kept).carry_keeps)
     if phase == "multicut":
         if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge",
-                                            "mediainfo"]):
+                                            "mkvpropedit", "mediainfo"]):
             return 1
         if not phasemodes._may_overwrite(script_dir, names, (multicutphase.LIST,)):
             return 1
         for root, name in zip(roots, names, strict=True):
-            multicutphase.report(root, name, script_dir, log)
+            multicutphase.report(root, name, script_dir, log,
+                                 write=bool(result.values.get("writeTags")))
         return 0
     if phase == "backups":
         if not phasemodes._may_overwrite(script_dir, names,
@@ -2377,7 +2378,8 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         phaselog.not_opted_in(convertphase.PHASE, convertphase.OPTION, log)
 
     if multicutphase.wanted():
-        multicutphase.report(root, name, state.script_dir, log)
+        multicutphase.report(root, name, state.script_dir, log,
+                             write=multicutphase.writes())
         safety.exit_if_aborted()
 
     if "junk" not in omit:

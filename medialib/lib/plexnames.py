@@ -253,6 +253,12 @@ _CONVERTED = re.compile(
     r"|\s+-\s+(?:\S+ )*AV1(?=\s|\.|$)"
     r"|\s+\[" + CONVERTED_EDITION + r"\](?=\s|\.|$)")
 
+# The edition the one file with every cut of a film is written under by ingest-movies
+# (medialib/lib/multicut.py), beside the cuts it was made from.
+MULTI_CUT_EDITION = "Multi-Cut"
+_MULTI_CUT = re.compile(r"\{edition-" + MULTI_CUT_EDITION + r"\}"
+                        r"|\s+-\s+" + MULTI_CUT_EDITION + r"(?=\s|\.|$)")
+
 # The wrappers a hand-written version name tends to arrive in.
 _WRAPPERS = (("(", ")"), ("[", "]"))
 
@@ -422,16 +428,34 @@ def _fits_or_crops(name: str, wanted: str, tail: str,
 
 
 def is_kept_copy(path: str) -> bool:
-    """Whether ``path`` is the original an improved remux kept, or the
-    converted copy of a remux, rather than a film to work on: a copy is
-    finished, and anything asked of it would redo what its living sibling has
-    already had done.
+    """Whether ``path`` is the original an improved remux kept, the converted
+    copy of a remux or the one file with every cut of a film, rather than a
+    film to work on: a copy is finished, and anything asked of it would redo
+    what its living sibling has already had done.
 
     The suffix comes last, after every tag, so a copy made from an
     already-tagged film answers yes as readily as one made before the tagging.
     """
     return (bool(kept_copy_stem(os.path.basename(path)))
-            or is_converted_copy(path))
+            or is_converted_copy(path) or is_multi_cut(path))
+
+
+def is_multi_cut(path: str) -> bool:
+    """Whether ``path`` is the one file with every cut of a film, by the edition
+    :func:`multi_cut_stem` gave it."""
+    name = os.path.basename(path)
+    return name.lower().endswith(".mkv") and bool(_MULTI_CUT.search(name))
+
+
+def multi_cut_stem(stem: str) -> str:
+    """The stem the one file with every cut of the film ``stem`` is written under:
+    its name with :data:`MULTI_CUT_EDITION` in place of the edition it has."""
+    span = _edition_span(stem)
+    if span:
+        stem = " ".join((stem[:span[0]].rstrip().removesuffix(" -")
+                         + stem[span[1]:]).split())
+    return "%s %s" % (stem, "- " + MULTI_CUT_EDITION if _labels_editions()
+                      else "{edition-%s}" % MULTI_CUT_EDITION)
 
 
 def is_converted_copy(path: str) -> bool:

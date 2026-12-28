@@ -298,9 +298,11 @@ SETTINGS: tuple[Setting, ...] = (
             "sample clips, the tiny .mkv files and the .unwanted folders go "
             "whatever it says", ("ingest-movies", "ingest-series"), "txt nfo exe doc sfv"),
     Setting("multiCut", "What a full ingest does about a film kept in several "
-            "cuts: `off`, nothing, or `report`, which compares them frame by frame "
-            "and writes how they differ, as `-O multicut` does by hand; it "
-            "reads both files whole, several minutes a film",
+            "cuts: `off`, nothing; `report`, which compares them frame by frame "
+            "and writes how they differ, as `-O multicut` does by hand; or "
+            "`insert`, which also writes one more file that plays every cut, as "
+            "`-wO multicut` does, where the shorter ones are the longest with "
+            "scenes left out. It reads the files whole, several minutes a film",
             ("ingest-movies",), "off"),
     Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
             "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "

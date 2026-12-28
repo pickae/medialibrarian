@@ -119,7 +119,7 @@ P | <text> | with -A: your own instructions for the chapters and for
                   They make no step ask a model that would not, and no other
                   step is given them. With -O, one of layout, commentary,
                   names, chapters and extras-chapters has to be named.
-w |  | with -O tagging, subtitles, names or backups: carry out what
+w |  | with -O tagging, subtitles, names, multicut or backups: carry out what
                   their dry run only prints. On its own it is refused.
 i | <file> | with -O tagging: the unmatched list, filled in with ids, read
                   back. A dry run unless -w is given."""
@@ -140,7 +140,7 @@ ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
                "backups")
 
 # Of those, the ones whose dry run -w carries out.
-ONLY_WRITES = ("tagging", "subtitles", "names", "backups")
+ONLY_WRITES = ("tagging", "subtitles", "names", "multicut", "backups")
 
 # Of those, the ones that ask a language model, and so need -A.
 ONLY_NEEDS_AI = ("extras-chapters",)
@@ -177,8 +177,9 @@ USAGE_TAIL = """
     extras-chapters  chapters the extras by the language model (-A)
     plex             compares each film with the Plex library's copy, and
                      carries over what it lacks
-    multicut         reports how the cuts of one film differ, and whether they
-                     could be one file
+    multicut         reports how the cuts of one film differ, and with -w
+                     writes one file that plays them all, where the shorter
+                     ones are the longest with scenes left out
     backups          drops the (old) originals whose copies pass the checks
 
     Dependencies

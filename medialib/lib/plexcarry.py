@@ -56,7 +56,7 @@ from medialib.lib.plexcompare import (
     editions_differ,
 )
 
-__all__ = ["Carried", "Plan", "plan", "NOTHING", "worth_mapping"]
+__all__ = ["Carried", "Plan", "plan", "NOTHING", "filling", "worth_mapping"]
 
 
 class Carried(NamedTuple):
@@ -198,15 +198,15 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
         assert across is not None
         lacks = "%s: it has no sound for %s of the new file, scenes only this cut has" % (
             what, _clock(across.missing_seconds))
-        filling = None
+        filled_with = None
         if not across.covered:
-            filling = _filling(new)
+            filled_with = filling(new)
             why = ("" if not fill else
                    "which is too much to fill"
                    if padding.covers(across, new.seconds) < padding.LEAST else
                    "and filling them may need encoding it again" if keep_audio else
                    "and there is no complete soundtrack to fill them with"
-                   if filling is None else
+                   if filled_with is None else
                    "and it would take a filled track's place" if over else None)
             if why is not None:
                 left.append(", ".join(filter(None, (lacks, why))))
@@ -216,13 +216,13 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
                         "again" % what)
             return
         name = "%s (%s)" % (track.name, acrosscuts.cut_name(old.edition)) \
-            if filling is None else padding.padded_name(track.name, old.edition)
+            if filled_with is None else padding.padded_name(track.name, old.edition)
         audio.append(Carried(track._replace(name=name.strip()), kind, track.lossless,
-                             False, found, over=over, filling=filling))
+                             False, found, over=over, filling=filled_with))
         carried.append("%s, cut to the new file's scenes%s%s" % (
-            what, "" if filling is None else
+            what, "" if filled_with is None else
             ", with the film's own %s sound in %s it lacks" % (
-                filling.language, _clock(across.missing_seconds)),
+                filled_with.language, _clock(across.missing_seconds)),
             " (to %s)" % lossless_target if track.lossless else ""))
 
     # Another cut's commentary need not be the one that is only numbered here.
@@ -360,7 +360,7 @@ def _filled_of(track: Audio, own: tuple, by_name: bool = False) -> Audio | None:
                 None)
 
 
-def _filling(new: Profile) -> Audio | None:
+def filling(new: Profile) -> Audio | None:
     """The new copy's sound to fill a track of another cut with: its default one."""
     whole = [track for track in new.audio if not track.padded]
     return next((track for track in whole if track.default),
