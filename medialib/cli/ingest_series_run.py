@@ -1364,8 +1364,8 @@ def _compare_episode(path: str, index: _EpisodeIndex, say,
 
 def converted_stem(stem: str) -> str:
     """The stem an episode's converted copy is written under: a second
-    version of the episode, named the way the server merges versions."""
-    naming = seriesnames.style()
+    version of the episode, named the way the episode is."""
+    naming = seriesnames.style_of(stem)
     if naming.version == "bracket":
         return "%s [%s]" % (stem, plexnames.CONVERTED_EDITION)
     return "%s - %s" % (stem, plexnames.CONVERTED_EDITION)

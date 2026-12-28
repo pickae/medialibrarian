@@ -290,7 +290,8 @@ SETTINGS: tuple[Setting, ...] = (
             "reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as its "
             "tag, or its version label after the name; names written either "
             "way are read back whatever it says, so a library can be "
-            "switched", ("ingest-movies", "ingest-series"),
+            "switched, and episodes already named for the other keep their "
+            "names", ("ingest-movies", "ingest-series"),
             "`mediaServer`"),
     Setting("movieJunkExtensions", "The file suffixes ingest-movies deletes "
             "from a release as junk, space-separated; empty deletes none - the "
