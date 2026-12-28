@@ -39,6 +39,13 @@ Options:
           -w is given.
     -w, --write
           With -O: carry out what the dry run only prints.
+    -P, --prompt <text>
+          With -A: your own instructions for which of your existing
+          collections a paper is filed in, e.g. "surveys go into Reading
+          list only", and for which headings of a scanned paper become
+          bookmarks. Not used for finding out which paper a PDF is, its
+          date or its text. With -O, folders or ocr has to be among the
+          phases.
     -A, --ai
           Let language models help (docs/models.md). Without -A no step asks
           one; the commands this one starts are handed it.

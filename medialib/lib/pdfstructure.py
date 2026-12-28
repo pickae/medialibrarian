@@ -174,6 +174,8 @@ def study(pages: Mapping[int, Page], count: int,
           choose: Callable[[Sequence[Candidate]], Mapping[int, int] | None]
           | None = None,
           look: Callable[[Sequence[headinglook.Shown]], Sequence[int]]
+          | None = None,
+          steer: Callable[[Sequence[headinglook.Shown]], Sequence[int]]
           | None = None) -> Structure:
     """The structure of a document of ``count`` pages, of which ``pages``
     were read.
@@ -181,7 +183,9 @@ def study(pages: Mapping[int, Page], count: int,
     ``choose`` is asked which of the lines that could be headings are: the
     level of each, by its place in what it is given, or None where it cannot
     say. ``look`` is shown the headings that were chosen once more, all
-    together, and says the level of each."""
+    together, and says the level of each. ``steer`` is shown the finished
+    bookmarks and says the level of each, 0 for one that is to go; the headings
+    themselves stay, for those who have the document read to them."""
     found = Structure()
     _find_edges(pages, count, found)
     for number, page in pages.items():
@@ -196,6 +200,11 @@ def study(pages: Mapping[int, Page], count: int,
     if told and look:
         _look_over(found, look)
     _find_bookmarks(found)
+    if steer and found.bookmarks:
+        levels = steer([headinglook.Shown(mark.text, mark.level, mark.page, True)
+                        for mark in found.bookmarks])
+        found.bookmarks = [mark._replace(level=level) for mark, level
+                           in zip(found.bookmarks, levels, strict=True) if level]
     return found
 
 
