@@ -13,6 +13,7 @@ complete track in its place replaces it.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Sequence
 from typing import NamedTuple
@@ -20,7 +21,7 @@ from xml.sax.saxutils import escape
 
 from medialib.lib import acrosscuts, audiostitch, audiotracks, toolcapture
 
-__all__ = ["LEAST", "Stretch", "covers", "layout", "mark",
+__all__ = ["LEAST", "Stretch", "build", "covers", "layout", "mark",
            "padded_name", "pieces", "said"]
 
 # How much of the receiving film a track must have its own sound for.
@@ -134,6 +135,29 @@ def pieces(stretches: Sequence[Stretch], track: audiostitch.Piece,
         elif number == 0:
             starts = stretches[1].at
     return done, starts
+
+
+def build(across: acrosscuts.Across, whole: audiostitch.Piece, track: audiostitch.Piece,
+          begins: float, filling: audiostitch.Piece | None, language: str,
+          dest: str) -> float:
+    """Write to ``dest`` the sound ``track`` of another cut in the time of the film,
+    filled from ``filling``, whose ``language`` that is, where there is one; and where
+    in the film it starts. ``whole`` is the track in its own file, and ``begins`` as
+    :func:`pieces` takes it. NotJoined where it cannot be made or is not right."""
+    stretches = layout(across.passages, across.seconds, whole.start, whole.end,
+                       filling is not None)
+    if not stretches:
+        raise audiostitch.NotJoined("it has nothing in the film's scenes")
+    parts, starts = pieces(stretches, track, filling, begins)
+    made = audiostitch.plan(parts)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    audiostitch.build(made, dest, os.path.dirname(dest))
+    wrong = audiostitch.verify(made, dest)
+    if wrong:
+        raise audiostitch.NotJoined("; ".join(wrong))
+    if filling is not None:
+        mark(dest, said(stretches, language))
+    return starts
 
 
 # --- the mark -----------------------------------------------------------------------

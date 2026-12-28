@@ -377,26 +377,14 @@ class LibraryCarry:
                         raise audiostitch.NotJoined("it could not be encoded")
                     # The converted track starts at 0 wherever its source did.
                     begins = whole.start - audiostitch.piece(path).start
-                filling = carried.filling
-                stretches = padding.layout(across.passages, across.seconds, whole.start,
-                                           whole.end, filling is not None)
-                if not stretches:
-                    raise audiostitch.NotJoined("it has nothing in the film's scenes")
-                pieces, starts = padding.pieces(
-                    stretches, audiostitch.piece(path, stream),
-                    audiostitch.piece(movie, filling.stream) if filling else None,
-                    begins)
                 self._log("Cutting the library's %s to the film's scenes: %s"
                           % (_said(audio), movie))
-                made = audiostitch.plan(pieces)
+                filling = carried.filling
                 with diskturn.turn(plan.library):
-                    os.makedirs(os.path.dirname(joined), exist_ok=True)
-                    audiostitch.build(made, joined, os.path.dirname(joined))
-                    wrong = audiostitch.verify(made, joined)
-                if wrong:
-                    raise audiostitch.NotJoined("; ".join(wrong))
-                if filling is not None:
-                    padding.mark(joined, padding.said(stretches, filling.language))
+                    starts = padding.build(
+                        across, whole, audiostitch.piece(path, stream), begins,
+                        audiostitch.piece(movie, filling.stream) if filling else None,
+                        filling.language if filling else "", joined)
             except (audiostitch.NotJoined, OSError) as why:
                 safety.remove_quietly(joined)
                 self._log("  WARNING: %s could not be cut to the film's scenes, not "
