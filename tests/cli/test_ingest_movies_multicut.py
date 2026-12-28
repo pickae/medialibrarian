@@ -80,6 +80,11 @@ def test_the_report_of_a_scene_left_out():
     (False, {"dolby_vision": True}, {}, [
         "could not be one file: the longer cut is Dolby Vision, and the shorter one has "
         "scenes of its own"]),
+    (False, {}, {"interlaced": True}, [
+        "could not be one file: the shorter cut is interlaced, and has scenes of its own"]),
+    (False, {"codec": "mpeg2video"}, {}, [
+        "could not be one file: the shorter cut has scenes of its own, which nothing "
+        "encodes as mpeg2video"]),
     (True, {"interlaced": True}, {}, ["could not be one file: the longer cut is interlaced"]),
     (True, {"codec": "vc1"}, {}, [
         "could not be one file: the longer cut is VC-1, which nothing encodes"]),
@@ -126,7 +131,13 @@ class TestTheSetting:
         monkeypatch.setenv("multiCut", value)
         assert phase.wanted() is on
 
+    @pytest.mark.parametrize("value,writes,scenes", [
+        ("report", False, False), ("insert", True, False), ("all", True, True)])
+    def test_what_is_written(self, monkeypatch, value, writes, scenes):
+        monkeypatch.setenv("multiCut", value)
+        assert (phase.writes(), phase.adds_scenes()) == (writes, scenes)
+
     def test_another_value_is_refused(self, monkeypatch):
         monkeypatch.setenv("multiCut", "everything")
-        with pytest.raises(clioptions.UsageError, match="off, report or insert"):
+        with pytest.raises(clioptions.UsageError, match="off, report, insert or all"):
             phase.wanted()

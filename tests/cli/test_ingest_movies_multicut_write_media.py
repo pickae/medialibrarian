@@ -160,8 +160,8 @@ def test_a_file_that_is_not_right_is_not_kept(folder, tmp_path, monkeypatch):
     before = _state(folder)
     plays = phase._plays
 
-    def late(pairs):
-        whole, other = plays(pairs)
+    def late(pairs, added=None):
+        whole, other = plays(pairs, added)
         atoms = [atom._replace(start=atom.start + 1, end=atom.end + 1)
                  if at == 1 else atom for at, atom in enumerate(other.atoms)]
         return [whole, other._replace(atoms=tuple(atoms))]

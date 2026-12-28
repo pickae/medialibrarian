@@ -26,6 +26,21 @@ def test_ranges_that_follow_each_other_are_one():
                                 ((300, 400), (200, 300)))) == ((0, 200), (300, 400))
 
 
+def test_scenes_of_its_own_are_played_where_the_file_has_them():
+    found = _map(((0, 100), (0, 100)), ((150, 300), (120, 270)))._replace(
+        only_other=(_span(100, 120), _span(270, 280)))
+    places = ((310, 330), (330, 340))
+    assert multicut.played(found, places) == ((0, 100), (310, 330), (150, 300), (330, 340))
+
+
+def test_no_range_reaches_into_what_is_stored_behind_it():
+    np = pytest.importorskip("numpy")
+    times = np.array([0.0, 0.04, 0.08, 0.12, 9.0, 9.04, 9.08])
+    first, own = multicut.ranges(times, ((0, 4), (4, 7)))
+    assert first == (0.0, pytest.approx(0.16))
+    assert own == (pytest.approx(8.96), pytest.approx(9.12))
+
+
 def test_a_range_starts_between_two_frames():
     times = [0.0, 0.042, 0.083, 0.125]
     assert multicut.edge(times, 0) == 0
@@ -53,6 +68,10 @@ class TestAtoms:
     def test_a_chapter_left_out_whole_is_not_listed(self):
         assert multicut.atoms([(0.0, 30.0), (60.0, 90.0)], self.MARKS) == (
             Atom(0, 30, "Harbour"), Atom(60, 90, "Salt"))
+
+    def test_a_scene_behind_the_film_goes_on_with_the_chapter_before_it(self):
+        assert multicut.atoms([(0.0, 25.0), (90.0, 95.0), (40.0, 90.0)], self.MARKS, 90.0)[:3] == (
+            Atom(0, 25, "Harbour"), Atom(90, 95, "Harbour", True), Atom(40, 60, "Storm"))
 
     def test_a_film_without_chapters(self):
         assert multicut.atoms([(0.0, 30.0), (60.0, 90.0)], ()) == (

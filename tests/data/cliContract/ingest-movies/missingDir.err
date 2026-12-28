@@ -97,8 +97,7 @@ Usage:
     plex             compares each film with the Plex library's copy, and
                      carries over what it lacks
     multicut         reports how the cuts of one film differ, and with -w
-                     writes one file that plays them all, where the shorter
-                     ones are the longest with scenes left out
+                     writes one file that plays them all
     backups          drops the (old) originals whose copies pass the checks
 
     Dependencies
