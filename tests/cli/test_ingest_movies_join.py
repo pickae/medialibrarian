@@ -48,6 +48,8 @@ class TestJoinedStem:
         (FILM + " - Part 2", (FILM, "part", 2)),
         (FILM + " {imdb-tt0000001} {edition-Long Cut} Part2",
          (FILM + " {imdb-tt0000001} {edition-Long Cut}", "part", 2)),
+        (FILM + " [imdbid-tt0000001] - Long Cut - Part1",
+         (FILM + " [imdbid-tt0000001] - Long Cut", "part", 1)),
         (FILM + " [imdbid-tt0000001] - Long Cut Part1",
          (FILM + " [imdbid-tt0000001] - Long Cut", "part", 1)),
     ])
