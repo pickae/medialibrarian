@@ -289,3 +289,34 @@ def test_no_more_spans_are_begun_than_lanes_ahead():
         next(found)
         found.close()
     assert len(asked) <= 3
+
+
+class TestAQualityLevelForEach:
+
+    @staticmethod
+    def _block(at, change=0, grain=8):
+        return encoderuns.Block(None if at == 0 else at - 0.04, float(at), at + 19.96,
+                                at + 20.0, (float(at),), grain=grain, change=change)
+
+    def test_blocks_are_settled_in_film_order(self):
+        class Film:
+            def __init__(self):
+                self.seen = []
+
+            def settle(self, looks, seconds):
+                self.seen.append((looks, seconds))
+                return len(self.seen)
+        film = Film()
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            found = list(encoderuns.levelled(
+                [self._block(0), self._block(20)],
+                lambda block, at: None if at < 10 else block.start, film, pool, 3))
+        assert [block.change for block in found] == [1, 2]
+        assert film.seen == [([0.0, 0.0], 20.0), ([20.0] * 3, 20.0)]
+
+    def test_neighbours_join_while_both_settings_are_close(self):
+        runs = list(encoderuns.merged([
+            self._block(0, -3), self._block(20, -2), self._block(40, 0),
+            self._block(60, 0, grain=30), self._block(80, 1, grain=30)], 1000))
+        assert [(run.start, run.grain, run.change) for run in runs] == [
+            (0.0, 8, -2), (40.0, 8, 0), (60.0, 30, 0)]

@@ -63,6 +63,51 @@ class TestWhatIsRefused:
 
 
 @pytest.mark.pure
+class TestAQualityLevelForEach:
+
+    QUALITY = frozenset({"quality"})
+
+    @pytest.mark.parametrize("video_args, settings, said", [
+        ("-c:v libx265 -crf 20", {}, "AV1 software"),
+        (AV1, {"upscale_resolution": "1080p"}, "-u"),
+        ("-c:v libsvtav1 -b:v 4M", {}, "bitrate"),
+    ])
+    def test_what_is_refused(self, video_args, settings, said):
+        refused = scenes.refusal(rules.Settings(per_scene=self.QUALITY, **settings),
+                                 video_args)
+        assert "-S quality" in refused and said in refused
+
+    def test_a_film_without_grain_can_have_it(self):
+        settings = rules.Settings(per_scene=self.QUALITY, grain_option="off")
+        assert scenes.refusal(settings, AV1) == ""
+        assert scenes.quality_wanted(settings) and not scenes.grain_wanted(settings)
+
+    def test_the_level_stays_inside_the_scale(self):
+        assert [rules.quality_level(rules.with_quality(AV1, by))
+                for by in (0, -3, 5, 99, -99)] == [24, 21, 29, 63, 1]
+
+    def test_what_is_scored_is_encoded_fast(self):
+        args, filters = rules.scoring_args(
+            "-c:v libsvtav1 -crf 24 -preset 5 -svtav1-params tune=0 -vf crop=8:8")
+        assert "-preset 10 " in args and "lp=2" in args and "-vf" not in args
+        assert filters == "crop=8:8"
+        assert "-preset 12" in rules.scoring_args(
+            "-c:v libsvtav1 -preset 12 -svtav1-params tune=0")[0]
+
+    def test_each_run_has_its_own(self, monkeypatch):
+        monkeypatch.setattr(rules, "build_video_args", lambda *_a: AV1)
+        monkeypatch.setattr(scenes.videosource, "start_shift", lambda _p: 0.0)
+        settings = rules.Settings(scene_quality=True, grain_level="7")
+        cuts = scenes.Cuts()
+        runs = [run._replace(change=by)
+                for run, by in zip(RUNS, (-2, 0, 5), strict=True)]
+        made = [chunk.args for chunk, _size in scenes.chunks(
+            "film.mkv", "/in/film.mkv", 100.0, runs, settings, cuts)]
+        assert made == [AV1.replace("24", str(level)) for level in (22, 24, 29)]
+        assert cuts.described(1) == "3 runs, quality 22-29, +1 for size"
+
+
+@pytest.mark.pure
 class TestWhichFilesGetIt:
 
     @pytest.mark.parametrize("estimated", [{"grain_auto": True},
@@ -142,7 +187,8 @@ class TestTheChunksOfTheRuns:
         monkeypatch.setattr(rules, "build_video_args", args)
         monkeypatch.setattr(scenes.videosource, "start_shift", lambda _p: 0.01)
         cuts = scenes.Cuts()
-        settings = rules.Settings(grain_auto=True, grain_level="7")
+        settings = rules.Settings(grain_auto=True, grain_level="7",
+                                  scene_grain=True)
         chunks = list(scenes.chunks("film.mkv", "/in/film.mkv", 100.02, RUNS,
                                     settings, cuts))
         # The source is asked once, and what every run shares names no grain.

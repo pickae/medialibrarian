@@ -1,16 +1,19 @@
 """The runs a film is encoded in: consecutive whole scenes with one amount of
-grain, each a stretch one encoder is given.
+grain and one quality level, each a stretch one encoder is given.
 
-Three steps, each a generator over the one before, so that the first runs are
+Up to four steps, each a generator over the one before, so that the first runs are
 known while the rest of the film is still being measured:
 
 1. :func:`blocks` collects the scenes of a film (:mod:`medialib.lib.scenecuts`)
    until there is enough of them to be worth measuring;
 2. :func:`graded` measures the grain of each block (:mod:`medialib.lib.videograin`);
-3. :func:`merged` joins neighbours with about the same grain, as every run costs
+3. :func:`levelled` finds the quality level that brings each block to what the rest of
+   the film looks like (:mod:`medialib.lib.scenequality`);
+4. :func:`merged` joins neighbours with about the same settings, as every run costs
    an encoder start and a keyframe.
 
-:func:`runs` is the three together, reading several stretches of the film at once.
+:func:`runs` is those that are asked for together, reading several stretches of the film
+at once.
 
 A scene change found where there is none costs nothing, as most of them lie inside
 a block; one that was missed makes two scenes share a setting.
@@ -26,12 +29,21 @@ import statistics
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import NamedTuple
 
-from medialib.lib import pausecontrol, runlog, safety, scenecuts, videograin
+from medialib.lib import (
+    encodescore,
+    pausecontrol,
+    runlog,
+    safety,
+    scenecuts,
+    scenequality,
+    videograin,
+)
 from medialib.lib.scenecuts import Frame
 
 __all__ = [
     "SHORTEST",
     "CLOSE_LEVELS",
+    "CLOSE_CHANGES",
     "RUNS_PER_WORKER",
     "SAMPLES",
     "ACCEL_LANES",
@@ -40,6 +52,7 @@ __all__ = [
     "longest_for",
     "blocks",
     "graded",
+    "levelled",
     "merged",
     "runs",
 ]
@@ -50,11 +63,14 @@ SHORTEST = 20.0
 # Neighbours whose grain levels are less than this apart are one run.
 CLOSE_LEVELS = 3
 
+# The same for their quality levels.
+CLOSE_CHANGES = 2
+
 # How many runs each encoder gets at the least, so that all of them stay busy to
 # the end of the film.
 RUNS_PER_WORKER = 4
 
-# How many moments of a block its grain is measured at; their median decides.
+# How many moments of a block it is measured at; their median decides.
 SAMPLES = 3
 
 # How many stretches are read at once where the hardware decodes. It is one decoder
@@ -62,6 +78,11 @@ SAMPLES = 3
 # The disk sets no limit of its own: a spinning one with nothing else to do kept up
 # with ten readers of a 2160p film as a solid one did.
 ACCEL_LANES = 4
+
+# The cores that go to one encode made to be scored, and how many of those run at once
+# at the most: the encoders of the film run beside them, and at 2160p each takes 2 GB.
+_SCORE_CORES = 4
+_SCORE_LANES = 4
 
 # The flags a moment's grain is measured with: the threads of a span of film, for
 # the same reason. The picture itself is decoded in full.
@@ -80,6 +101,7 @@ class Block(NamedTuple):
     scenes: tuple               # when each scene in it starts
     fixed: bool = False         # it must begin a run
     grain: int | None = None    # None while not measured, or not measurable
+    change: int = 0             # of the quality level, in steps of the CRF
 
     @property
     def seconds(self) -> float:
@@ -96,6 +118,7 @@ class Run(NamedTuple):
     scenes: tuple
     grain: int
     final: bool                 # the last of the film
+    change: int = 0
 
     @property
     def seek(self) -> float:
@@ -204,14 +227,9 @@ def graded(found: Iterable[Block], measure: Callable[[float], float | None],
     """Each block with its grain level, in order. ``measure`` gives the sigma of
     one moment, or None. A block with none that can be measured has the level of
     the one before it, and those before the first that can have its level."""
-    waiting: collections.deque = collections.deque()
     unknown: list[Block] = []
     level: int | None = None
-
-    def settled(block: Block, futures: list) -> Iterator[Block]:
-        nonlocal level
-        sigmas = [sigma for sigma in (one.result() for one in futures)
-                  if sigma is not None]
+    for block, sigmas in _looked_at(found, lambda _block, at: measure(at), pool, lanes):
         if sigmas:
             level = videograin.grain_level_of(statistics.median(sigmas))
         unknown.append(block)
@@ -219,17 +237,29 @@ def graded(found: Iterable[Block], measure: Callable[[float], float | None],
             for one in unknown:
                 yield one._replace(grain=level)
             unknown.clear()
+    yield from (block._replace(grain=0) for block in unknown)
+
+
+def _looked_at(found: Iterable[Block], look: Callable, pool: concurrent.futures.Executor,
+               lanes: int) -> Iterator[tuple]:
+    """Each block, in order, with what ``look`` says of its moments, those it has
+    nothing to say of left out. The blocks after it are worked on meanwhile."""
+    waiting: collections.deque = collections.deque()
+
+    def next_one() -> tuple:
+        block, futures = waiting.popleft()
+        return block, [said for said in (one.result() for one in futures)
+                       if said is not None]
 
     try:
         for block in found:
-            waiting.append((block, [pool.submit(measure, at)
+            waiting.append((block, [pool.submit(look, block, at)
                                     for at in _moments(block)]))
             while waiting and (len(waiting) * SAMPLES > lanes
                                or all(one.done() for one in waiting[0][1])):
-                yield from settled(*waiting.popleft())
+                yield next_one()
         while waiting:
-            yield from settled(*waiting.popleft())
-        yield from (block._replace(grain=0) for block in unknown)
+            yield next_one()
     finally:
         for _block, futures in waiting:
             for one in futures:
@@ -242,15 +272,44 @@ def _moments(block: Block) -> list:
             for at in range(SAMPLES)]
 
 
+# --- quality ------------------------------------------------------------------
+
+def levelled(found: Iterable[Block], look: Callable, film: scenequality.Film,
+             pool: concurrent.futures.Executor, lanes: int) -> Iterator[Block]:
+    """Each block with its change of quality, in order. ``look`` gives a block's
+    :class:`scenequality.Look` at one moment, or None."""
+    for block, looks in _looked_at(found, look, pool, lanes):
+        yield block._replace(change=film.settle(looks, block.seconds))
+
+
+def _film(scorer: scenequality.Scorer, seconds: float, level_at: Callable[[float], int],
+          pool: concurrent.futures.Executor) -> scenequality.Film | None:
+    """What the blocks of a film are held against: moments spread over it."""
+    def both(at: float) -> tuple | None:
+        grain = level_at(at)
+        plain = scorer.look(at, grain)
+        harder = scorer.look(at, grain, scenequality.HARDER) if plain else None
+        return (plain, harder) if harder else None
+
+    looks = [pair for pair in pool.map(both, (
+        stretch.start for stretch in encodescore.samples(
+            seconds, scorer.frames / scorer.seconds, length=scorer.seconds)))
+        if pair is not None]
+    return scenequality.Film(looks) if looks else None
+
+
 # --- runs ---------------------------------------------------------------------
 
 def merged(found: Iterable[Block], longest: float) -> Iterator[Run]:
     """The runs: neighbouring blocks joined while all of them are less than
-    :data:`CLOSE_LEVELS` apart and together no longer than ``longest``."""
+    :data:`CLOSE_LEVELS` and :data:`CLOSE_CHANGES` apart, and together no longer
+    than ``longest``."""
     held: list[Block] = []
     for block in found:
         levels = [one.grain or 0 for one in (*held, block)]
+        changes = [one.change for one in (*held, block)]
         if held and (block.fixed or max(levels) - min(levels) >= CLOSE_LEVELS
+                     or max(changes) - min(changes) >= CLOSE_CHANGES
                      or block.end - held[0].start > longest):
             yield _run(held, final=False)
             held = []
@@ -261,23 +320,30 @@ def merged(found: Iterable[Block], longest: float) -> Iterator[Run]:
 
 def _run(held: Sequence[Block], final: bool) -> Run:
     first, last = held[0], held[-1]
+    seconds = sum(one.seconds for one in held) or 1
     # By length, and rounded up as a measured level is.
-    grain = sum((one.grain or 0) * one.seconds for one in held) \
-        / (sum(one.seconds for one in held) or 1)
+    grain = sum((one.grain or 0) * one.seconds for one in held) / seconds
+    change = sum(one.change * one.seconds for one in held) / seconds
     return Run(first.before, first.start, last.last, last.end,
                tuple(at for one in held for at in one.scenes),
-               math.ceil(round(grain, 6)), final)
+               math.ceil(round(grain, 6)), final, round(change))
 
 
 def runs(source: str, seconds: float, size: tuple, workers: int,
          named: Sequence[float] = (), decode_accel_args: str = "",
-         lanes: int = 0) -> Iterator[Run]:
+         lanes: int = 0, *, grain: bool = True, grainy: bool = True,
+         scorer: scenequality.Scorer | None = None) -> Iterator[Run]:
     """The runs of ``source`` in film order, each as soon as it is known.
 
     ``seconds`` is how long it is, ``size`` the width and height it is coded at,
     ``workers`` how many encoders share it and ``named`` the times a run must
     begin at. ``lanes`` stretches are read at once; where it is 0, as many as the
-    cores allow, or :data:`ACCEL_LANES` where the hardware decodes. Nothing comes
+    cores allow, or :data:`ACCEL_LANES` where the hardware decodes.
+
+    With ``grain`` each run has the level it was measured at, and with a ``scorer`` a
+    change of quality; ``grainy`` says whether the encode takes grain out, which the
+    scorer then does too. A film of which nothing can be scored keeps one quality
+    level, and with no ``grain`` to settle either has no runs. Nothing comes
     back for a film that cannot be read, and nothing more after an interrupt.
     """
     if not lanes:
@@ -296,15 +362,46 @@ def runs(source: str, seconds: float, size: tuple, workers: int,
             ("%s %s" % (decode_accel_args, _PROBE_FLAGS)).strip())
         return float(said) if said else None
 
+    def level_at(at: float) -> int:
+        found = sigma(at) if grainy else None
+        return videograin.grain_level_of(found) if found is not None else 0
+
+    def look(block: Block, at: float) -> scenequality.Look | None:
+        pausecontrol.wait_while_paused()
+        if scorer is None or safety.abort_requested():
+            return None
+        return scorer.look(at, block.grain or 0)
+
     pool = concurrent.futures.ThreadPoolExecutor(lanes)
+    score_lanes = min(_SCORE_LANES, runlog.jobs_per_core(_SCORE_CORES))
+    scoring = concurrent.futures.ThreadPoolExecutor(score_lanes)
     try:
+        film = None
+        if scorer is not None:
+            film = _film(scorer, seconds, level_at, scoring)
+            if safety.abort_requested():
+                return
+            if film is None:
+                runlog.log("Scenes: none could be scored, so the film keeps one "
+                           "quality level: " + source)
+                if not grain:
+                    return
+            else:
+                scorer.film = film
         frames = itertools.chain.from_iterable(scenecuts.film_frames(
             source, seconds, pool, lanes, decode_accel_args))
-        for run in merged(graded(blocks(frames, seconds, longest, named), sigma,
-                                 pool, lanes), longest):
+        found: Iterator[Block] = blocks(frames, seconds, longest, named)
+        if grain or (grainy and film is not None):
+            found = graded(found, sigma, pool, lanes)
+        if film is not None:
+            found = levelled(found, look, film, scoring, score_lanes)
+        if not grain:
+            found = (block._replace(grain=None) for block in found)
+        for run in merged(found, longest):
             # What was not read any more looks like the end of the film.
             if safety.abort_requested():
                 return
             yield run
     finally:
+        scoring.shutdown(cancel_futures=True)
         pool.shutdown(cancel_futures=True)

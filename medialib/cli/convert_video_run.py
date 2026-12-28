@@ -17,6 +17,7 @@ written to disk on its own and marked " (video only)".
 import os
 import shutil
 import sys
+import tempfile
 import threading
 import time
 
@@ -302,6 +303,7 @@ class Run:
         # never had and a grainy one gets as much as it actually has.
         source_grain = ""
         settings.scene_grain = scenes.grain_wanted(settings)
+        settings.scene_quality = scenes.quality_wanted(settings)
         if "grain" in (settings.per_scene or ()) and not settings.scene_grain:
             log("Scenes: %s synthesises no grain for this file, so there is none "
                 "to set per scene: %s" % (settings.video_profile, relative))
@@ -455,7 +457,7 @@ class Run:
                           % (relative, count,
                              resolutions.tier_of(enc_width, enc_height),
                              settings.cores))
-        if settings.scene_grain:
+        if settings.scene_grain or settings.scene_quality:
             if safety.abort_requested():
                 raise _NotConverted()
             settings.encoders = rules.encoder_count_for(enc_width, enc_height,
@@ -921,8 +923,10 @@ class Run:
         if first is None:
             log("Scenes: none could be measured, so the film gets one setting: "
                 + relative)
-            settings.scene_grain, settings.encoders = False, 0
-            if settings.grain_probe_wanted:
+            measured = settings.scene_grain
+            settings.scene_grain = settings.scene_quality = False
+            settings.encoders = 0
+            if measured and settings.grain_probe_wanted:
                 self._settle_grain_level(plan)
             try:
                 self._settle_chunks(plan)
@@ -945,7 +949,7 @@ class Run:
             lambda chunk: (settings, chunk), prepared=True, start_after=1)
         if safety.abort_requested():
             return True
-        log("Scenes: %s: %s" % (cuts.described(), relative))
+        log("Scenes: %s: %s" % (cuts.described(plan.measuring.step), relative))
         encode.reconcat_video_only(relative, cuts.bounds, cuts.starts, cuts.lasts,
                                    plan.video_duration, settings)
         return True
@@ -1424,6 +1428,14 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
         return safety.fail_no_relevant_input(
             settings.input_dir, "videos (%s)"
             % enums.extension_list(list(enums.VIDEO_EXTENSIONS)))
+    if "quality" in (settings.per_scene or ()):
+        with tempfile.TemporaryDirectory() as folder:
+            if not scenes.can_score(rules.video_ffmpeg(settings), folder):
+                sys.stderr.write(
+                    "%s: -S quality needs an ffmpeg with the xpsnr filter and an AV1 "
+                    "decoder, and %s cannot score an encode.\n"
+                    % (program, rules.video_ffmpeg(settings)))
+                return 1
     os.makedirs(settings.output_dir, exist_ok=True)
     ramscratch.init_ram_base()
 

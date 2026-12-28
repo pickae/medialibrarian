@@ -12,6 +12,7 @@ import sys
 import pytest
 
 from medialib.cli import convert_video_probes as probes
+from medialib.cli import convert_video_scenes as scenes
 from tests import grainfilm
 
 pytestmark = [
@@ -103,3 +104,22 @@ def test_off_encodes_the_film_with_one_level(film, tmp_path):
     assert status == 0, said
     assert "source measured" in said and "Scenes:" not in said
     assert len(_frames(output)) == len(_frames(film))
+
+
+def test_a_quality_level_for_each_part_keeps_every_frame(film, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not scenes.can_score(ffmpeg, str(tmp_path)):
+        pytest.skip("needs an ffmpeg with xpsnr and an AV1 decoder")
+    status, said, output = _convert(tmp_path, film, "-S", "grain,quality")
+    assert status == 0, said
+    assert re.search(r"Scenes: \d+ runs, grain \d+-\d+, quality [\d-]+", said), said
+    assert _frames(output) == pytest.approx(_frames(film), abs=0.002)
+
+
+def test_an_ffmpeg_that_cannot_score_is_refused_first(film, tmp_path):
+    (tmp_path / "bin").mkdir()
+    stub = tmp_path / "bin" / "ffmpeg"
+    stub.write_text('#!/usr/bin/env bash\ncase "$*" in *xpsnr*) exit 1 ;; esac\n'
+                    'exec %s "$@"\n' % shutil.which("ffmpeg"))
+    stub.chmod(0o755)
+    assert not scenes.can_score(str(stub), str(tmp_path))

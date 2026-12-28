@@ -50,7 +50,7 @@ measured.
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
 | `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
-| `-S <grain\|off>` | encodes a film scene by scene, with a grain level for each stretch of it; off by default | [Scene by scene](#scene-by-scene--s) |
+| `-S <parts\|off>` | encodes a film scene by scene, with a `grain` level, a `quality` level or both (`grain,quality`) for each stretch of it; off by default | [Scene by scene](#scene-by-scene--s) |
 | `-F <tritium\|hdr\|essential\|mainline>` | pins every file to one SVT-AV1 build instead of choosing per file | [Which ffmpeg build](#which-ffmpeg) |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
 | `-k` | keeps every track except the video as the source has it (below) | — |
@@ -291,8 +291,26 @@ of it is too much for its clean scenes and too little for its grainy ones.
   place of that analysis. The encoder does that analysis on a single thread, which
   holds a 2160p encode back.
 
-It is for the AV1 software presets while the grain is measured or estimated, and is
-refused beside a `-g` level, `-g off` or `-u`. A file for which `-p auto` picks a
+`-S quality` moves the quality level of each part of a film, so that its hardest scenes
+come closer to the rest. It goes with `-S grain` (`-S grain,quality`) or alone.
+
+- Three moments of two seconds of each run are encoded with a fast preset and scored
+  against the source. A run that scores below the film's middle gets a level up to 3
+  better, one above it a level up to 5 lower.
+- **The film stays about as large as with one level.** Hard scenes gain more than easy
+  ones give back, so the whole film moves up by the step that makes up for it, and the
+  sizes to expect are kept account of along the way. The log names the step: `Scenes: 184
+  runs, grain 8-31, quality 22-29, +1 for size`.
+- The level it starts from is the profile's, or that of `-Q`.
+- Encoding starts about a minute later, as moments of the whole film are scored first.
+- It needs an ffmpeg with the `xpsnr` filter and an AV1 decoder, and the run is refused
+  without. A film that cannot be scored keeps one level; the log says so.
+
+Expect little of it: scenes come out more alike by one measure (XPSNR) and not by another
+(SSIMULACRA2).
+
+Both are for the AV1 software presets and are refused beside `-u`. `-S grain` works while
+the grain is measured or estimated, and is refused beside a `-g` level or `-g off`. A file for which `-p auto` picks a
 preset without synthesised grain, and one that keeps its real grain (`av1Grain` on
 SVT-AV1-HDR), is encoded as without it. So is a film whose scenes cannot be
 measured; the log says so.

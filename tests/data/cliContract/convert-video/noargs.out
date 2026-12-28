@@ -112,14 +112,20 @@ Options:
                   Only valid for the AV1 software profiles. Note this is lossy: the
                   encoder denoises before encoding, so the source's real grain is
                   not in the output either way.
-    -S, --per-scene <grain|off>
-                  Encode a film scene by scene. With "grain" each stretch
-                  of scenes with about the same grain is measured and gets a
-                  level of its own, where one level for the whole film, or the
-                  encoder's own estimate, is used otherwise. The whole film is
-                  read once more for it, beside the encode. Only for the AV1
-                  software profiles that synthesise grain, and not with -u or a
-                  -g level. Default: off.
+    -S, --per-scene <parts|off>
+                  Encode a film scene by scene, with settings of their own
+                  for stretches of scenes: "grain", "quality" or
+                  "grain,quality". The whole film is read once more for it,
+                  beside the encode. Only for the AV1 software profiles, and not
+                  with -u. Default: off.
+                  grain: each stretch gets the film grain level measured in it,
+                  where one level for the whole film, or the encoder's own
+                  estimate, is used otherwise. Not with a -g level, nor with a
+                  profile that synthesises no grain.
+                  quality: short fast encodes show which stretches come out
+                  worse than the rest of the film and which better. The first
+                  get a better quality level and the others a lower one, about
+                  as large in all as with one level.
     -t, --test [percent]
                   Test each source before encoding it, and convert only the ones
                   with room to save. A file is measured against the bitrate its

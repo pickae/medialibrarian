@@ -145,13 +145,19 @@ g | <level\|0\|off> | How much film grain to synthesise, in libsvtav1's 0-50 sca
                   Only valid for the AV1 software profiles. Note this is lossy: the
                   encoder denoises before encoding, so the source's real grain is
                   not in the output either way.
-S | <grain\|off> | Encode a film scene by scene. With "grain" each stretch
-                  of scenes with about the same grain is measured and gets a
-                  level of its own, where one level for the whole film, or the
-                  encoder's own estimate, is used otherwise. The whole film is
-                  read once more for it, beside the encode. Only for the AV1
-                  software profiles that synthesise grain, and not with -u or a
-                  -g level. Default: off.
+S | <parts\|off> | Encode a film scene by scene, with settings of their own
+                  for stretches of scenes: "grain", "quality" or
+                  "grain,quality". The whole film is read once more for it,
+                  beside the encode. Only for the AV1 software profiles, and not
+                  with -u. Default: off.
+                  grain: each stretch gets the film grain level measured in it,
+                  where one level for the whole film, or the encoder's own
+                  estimate, is used otherwise. Not with a -g level, nor with a
+                  profile that synthesises no grain.
+                  quality: short fast encodes show which stretches come out
+                  worse than the rest of the film and which better. The first
+                  get a better quality level and the others a lower one, about
+                  as large in all as with one level.
 t | [percent] | Test each source before encoding it, and convert only the ones
                   with room to save. A file is measured against the bitrate its
                   codec, frame size, frame rate and grain make ADEQUATE: one below
@@ -356,7 +362,10 @@ SCENE_ENCODERS = {"2160p": 3}
 GRAIN_PER_SCENE = {True: False, False: False}
 
 # What -S can name.
-SCENE_PARTS = ("grain", "off")
+SCENE_PARTS = ("grain", "quality", "off")
+
+# The fastest preset that still shows which scenes of a film are hard to encode.
+SCORING_PRESET = 10
 
 
 class Chunk(NamedTuple):
@@ -1002,6 +1011,33 @@ def with_grain(args: str, level: int, settings) -> str:
         if params else args
 
 
+def with_quality(args: str, change: int) -> str:
+    """``args`` with their quality level moved by ``change``, inside what the encoder
+    takes."""
+    if not change:
+        return args
+    limit = video_quality_max(args)
+    return _LEVEL.sub(lambda found: "%s %d" % (
+        found[1], min(limit, max(1, int(found[2]) + change))), args, count=1)
+
+
+def quality_level(args: str) -> int:
+    """The quality level ``args`` ask for."""
+    found = _LEVEL.search(args)
+    assert found is not None
+    return int(found[2])
+
+
+def scoring_args(args: str) -> tuple[str, str]:
+    """``args`` for a fast encode that is made to be scored, and their filter chain on
+    its own."""
+    args, _, filters = args.partition(" -vf ")
+    args = re.sub(r"-preset\s+(\d+)", lambda found: "-preset %d" % max(
+        SCORING_PRESET, int(found[1])), args)
+    # It shares the machine with the encoders: two threads, and the memory for that.
+    return merge_param(args, "-svtav1-params", "lp=2"), filters.strip()
+
+
 def build_video_args(base: str, path: str, settings) -> str:
     """``buildVideoArgs``: the COMPLETE video output-argument string for a file.
 
@@ -1314,10 +1350,11 @@ class Settings:
         self.grain_probe_wanted = False
         self.grain_auto = False
         # -S: what is settled scene by scene, or None where that was not said;
-        # and per file, whether its grain is, and how many encoders share it (0:
-        # as many as it has chunks).
+        # and per file, whether its grain and its quality level are, and how many
+        # encoders share it (0: as many as it has chunks).
         self.per_scene: frozenset | None = None
         self.scene_grain = False
+        self.scene_quality = False
         self.encoders = 0
         self.required_saving = DEFAULT_BITRATE_SAVING
         self.test_source_bitrate = False
