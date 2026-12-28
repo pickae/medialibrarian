@@ -671,8 +671,9 @@ class Run(runstate.State):
             if not item.path.lower().endswith(rules.CONVERTED):
                 # Straight out of the library's copy: that one track of it,
                 # and nothing else it holds.
-                extra += ["-a", str(within), "-D", "-S", "-B", "-M", "-T",
-                          "--no-global-tags"]
+                extra += ["-a", str(within), "-D", "-S", "-B", "-M",
+                          # The mark of a filled one is a tag of the track.
+                          *([] if audio.padded else ["-T"]), "--no-global-tags"]
             extra += ["--no-chapters", item.path]
             carried_audio.append(("%d:%d" % (fid, within), item))
         return extra, next_fid, carried_audio, carried_text

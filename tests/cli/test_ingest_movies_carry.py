@@ -126,15 +126,16 @@ class TestABetterSoundtrack:
 
 
 class TestAnotherCut:
-    @pytest.mark.parametrize("value, on", [
-        ("", False), ("off", False), ("cutOnly", True), ("CUTONLY", True)])
-    def test_the_setting(self, monkeypatch, value, on):
+    @pytest.mark.parametrize("value, taken", [
+        ("", ""), ("off", ""), ("cutOnly", "cutonly"), ("CUTONLY", "cutonly"),
+        ("padding", "padding")])
+    def test_the_setting(self, monkeypatch, value, taken):
         monkeypatch.setenv("carryAcrossCuts", value)
-        assert trackmodel.across_cuts() is on
+        assert trackmodel.across_cuts() == taken
 
     def test_a_value_it_does_not_know_is_refused(self, monkeypatch):
-        monkeypatch.setenv("carryAcrossCuts", "padding")
-        with pytest.raises(clioptions.UsageError, match="off or cutOnly"):
+        monkeypatch.setenv("carryAcrossCuts", "all")
+        with pytest.raises(clioptions.UsageError, match="off, cutOnly or padding"):
             trackmodel.across_cuts()
 
     @pytest.mark.parametrize("timing, edition, spoken, mapped", [

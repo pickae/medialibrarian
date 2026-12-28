@@ -73,7 +73,7 @@ These are read from the environment:
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
-| `carryAcrossCuts` | taking chapters and tracks from [another cut](#from-another-cut-of-the-film) of the film in the library: `off`, or `cutOnly` for what only has to be cut | `off` |
+| `carryAcrossCuts` | taking chapters and tracks from [another cut](#from-another-cut-of-the-film) of the film in the library: `off`, `cutOnly` for what only has to be cut, or `padding` for tracks that lack some scenes too | `off` |
 | `bonusCategoryLlm` | sorting extras whose file name matched no keyword with a light language model (`bonus-category` task, see [docs/models.md](../models.md)): sends the extra's name, film title/year and any cached dvdcompare extras listing | on by default when a model is set up; `off` leaves unmatched extras in `Featurettes` |
 | `discExtrasLlm` | asking a web-searching language model (the `disc-extras` task in [docs/models.md](../models.md)) to name the [extras whose file names say nothing](#extras-whose-names-say-nothing) - a disc's rips and files alike - that dvdcompare.net's listing does not: it is told the film, the names of the discs kept beside it, each extra's length, chapters, size, file name and languages, and the listing | `on`; set to `off` to leave those extras as they are named |
 | `trackRoleLlm` | asking a light language model to classify a borderline subtitle or audio track from sampled cues, a short transcript, and its title/language (`on`/`off`) | `on`; skipped when no model is configured, or set to `off` to keep the deterministic rules alone |
@@ -1339,7 +1339,7 @@ chapter. The audio is never carried on that timing.
 
 ### From another cut of the film
 
-With the `carryAcrossCuts` setting at `cutOnly`, a full ingest also takes from a
+With the `carryAcrossCuts` setting at `cutOnly` or `padding`, a full ingest takes from a
 library copy that is another cut, such as the extended one of a film that comes in
 as its theatrical cut:
 
@@ -1350,11 +1350,25 @@ as its theatrical cut:
   not are cut out of them. The name says where a track is from, as in
   `Commentary with the director (Extended Cut)`, and it is never the default one.
 
-Only a track with a sound for every scene of the film is taken. Where the film has a
-scene of its own, as a longer cut has beside a shorter one, its tracks stay where
-they are and the run says how much they lack. AC-3, E-AC-3, AAC, MP3 and Opus are cut
+With `cutOnly`, only a track with a sound for every scene of the film is taken.
+Where the film has a scene of its own, as a longer cut has beside a shorter one, the
+library's tracks stay where they are and the run says how much they lack.
+
+With `padding`, those tracks are taken too. In a scene they have no sound for, the
+film's default soundtrack is heard:
+
+- A dub changes language there, which is why a carried track is never the default one.
+- The name says so, as in `German (Theatrical Cut, padded)`, and so does a
+  `MEDIALIB_PADDED` tag on the track, with the places and the language.
+- The library's cut must have at least 70% of the film.
+- A complete track replaces a padded one when the film is ingested again and the
+  library has one. A padded track is never taken to another cut.
+
+AC-3, E-AC-3, AAC, MP3 and Opus are cut
 without encoding them again; a lossless track goes to the target codec, and other
-formats become Opus. With `-k audio` lossless tracks stay behind.
+formats become Opus. So does a padded track whose filling has more channels, such as
+a stereo AC-3 commentary in a film with 5.1 sound. With `-k audio` lossless tracks
+and those that need padding stay behind.
 
 Both files are read and compared frame by frame first, as for
 [`-O multicut`](#several-cuts-of-one-film), which takes minutes a film. It is only

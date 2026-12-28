@@ -94,16 +94,17 @@ def better_audio() -> str:
     return value
 
 
-def across_cuts() -> bool:
-    """Whether chapters and tracks are taken from another cut of the film, read from
-    the ``carryAcrossCuts`` setting: ``off``, or ``cutOnly`` for what only has to be
-    cut."""
+def across_cuts() -> str:
+    """What is taken from another cut of the film, read from the ``carryAcrossCuts``
+    setting: "" for ``off``, "cutonly" for the chapters and the tracks that only have
+    to be cut, "padding" for those too that lack some of the film's scenes."""
     value = enums.shell_lower(os.environ.get("carryAcrossCuts", "").strip()) \
         or "off"
-    if value not in ("off", "cutonly"):
+    if value not in ("off", "cutonly", "padding"):
         raise clioptions.UsageError(
-            'The carryAcrossCuts setting says "%s". It is off or cutOnly.' % value)
-    return value == "cutonly"
+            'The carryAcrossCuts setting says "%s". It is off, cutOnly '
+            'or padding.' % value)
+    return "" if value == "off" else value
 
 
 def language_allowed(language: str, primary: str,

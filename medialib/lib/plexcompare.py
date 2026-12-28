@@ -81,8 +81,9 @@ class Audio(NamedTuple):
     (what ffmpeg's ``-map 0:a:N`` takes), and what it is. ``track`` is its id
     in the file (what mkvmerge's ``-a`` takes), ``ietf`` its BCP 47 tag and
     ``rate`` its sample rate - all three what carrying it into another file
-    needs. ``codec`` is its Matroska codec id and ``ex`` whether it is Dolby
-    Surround EX."""
+    needs. ``codec`` is its Matroska codec id, ``ex`` whether it is Dolby
+    Surround EX, ``default`` its flag, and ``padded`` whether it is another cut's,
+    filled with the film's own sound (:mod:`medialib.lib.padding`)."""
 
     stream: int
     language: str
@@ -95,6 +96,8 @@ class Audio(NamedTuple):
     rate: int = 0
     codec: str = ""
     ex: bool = False
+    default: bool = False
+    padded: bool = False
 
 
 class Profile(NamedTuple):
@@ -323,7 +326,10 @@ def read_profile(path: str, edition: str = "") -> Profile | None:
             _number(properties.get("audio_sampling_frequency")),
             str(properties.get("codec_id") or ""),
             bool(objectaudio.audio_ex_flag(
-                str(row.get("Format_Settings_Mode") or ""), name)))
+                str(row.get("Format_Settings_Mode") or ""), name)),
+            bool(properties.get("default_track")),
+            audiotracks.is_padded(name, str(
+                (row.get("extra") or {}).get(audiotracks.PADDED_TAG) or "")))
         index += 1
         role = audiotracks.audio_role(
             name, commentary=bool(properties.get("flag_commentary")),
