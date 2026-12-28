@@ -23,6 +23,10 @@ can take from it:
   place of it (:mod:`medialib.lib.bettersound`), in step by that language's own
   pair of soundtracks.
 
+From another cut of the film (:mod:`medialib.lib.acrosscuts`) only its chapters
+and the audio the new copy lacks, and of that only what has a sound for every
+scene of the new copy, so that it just has to be cut.
+
 Never the picture, and never the subtitles.
 """
 
@@ -31,7 +35,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import NamedTuple
 
-from medialib.lib import bettersound, chapterdb, commentarynames, languages
+from medialib.lib import acrosscuts, bettersound, chapterdb, commentarynames, languages
 from medialib.lib.plexcompare import (
     Audio,
     Profile,
@@ -42,7 +46,7 @@ from medialib.lib.plexcompare import (
     editions_differ,
 )
 
-__all__ = ["Carried", "Plan", "plan", "NOTHING"]
+__all__ = ["Carried", "Plan", "plan", "NOTHING", "worth_mapping"]
 
 
 class Carried(NamedTuple):
@@ -72,7 +76,8 @@ class Plan(NamedTuple):
     tracks (:class:`Carried`), the ``names`` the new copy's numbered
     commentaries are given, as ``(their track id, name)``, and the ``chapters``
     in the new copy's time. ``carried`` and ``left`` are said in words: what
-    is taken, and what the library's copy has that is not, with why."""
+    is taken, and what the library's copy has that is not, with why. ``across``
+    is how the library's copy goes into the new one where it is another cut."""
 
     library: str
     timing: Timing | None
@@ -81,6 +86,7 @@ class Plan(NamedTuple):
     chapters: chapterdb.ChapterSet | None
     carried: tuple
     left: tuple
+    across: acrosscuts.Across | None = None
 
     @property
     def anything(self) -> bool:
@@ -115,7 +121,8 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
          subtitle_timing: Callable[[], tuple] | None = None,
          same: bettersound.Recording = lambda _mine, _theirs: None,
          in_step: InStep = lambda _theirs, timing: timing,
-         better_audio: str = "on") -> Plan:
+         better_audio: str = "on",
+         across: acrosscuts.Across | None = None) -> Plan:
     """What the new copy takes from ``old``. ``timing`` is the measured line
     between the two, None with ``untimed`` saying why there is none; ``keeps``
     says whether the improved copy keeps a soundtrack's language;
@@ -130,9 +137,10 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
     the chapters, and only where ``timing`` is None. ``same`` says whether two
     soundtracks in one language are one recording, and ``in_step`` times one of
     them by its own language's pair. ``better_audio`` is the
-    ``carryBetterAudio`` setting."""
+    ``carryBetterAudio`` setting. ``across`` is how another cut goes into the
+    new copy, None where the two are one cut or are not to be mapped."""
     edition = editions_differ(new, old)
-    if edition:
+    if edition and across is None:
         return NOTHING._replace(library=old.path, left=(
             "nothing: a different edition (%s), kept beside it" % edition,))
     audio: list = []
@@ -148,6 +156,9 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
 
     def take(track: Audio, kind: str, what: str, found=(),
              own: Timing | None = None, over: Audio | None = None) -> None:
+        if across is not None:
+            cut(track, kind, what, found)
+            return
         if timing is None:
             needs_sync(what)
             return
@@ -166,7 +177,25 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
             "" if steady else ", put to the new file's speed")
             if encode else ""))
 
-    names = _names(new, old)
+    def cut(track: Audio, kind: str, what: str, found) -> None:
+        """A track of another cut, taken where it only has to be cut."""
+        assert across is not None
+        if not across.covered:
+            left.append("%s: it has no sound for %s of the new file, scenes only "
+                        "this cut has" % (what, _clock(across.missing_seconds)))
+            return
+        if track.lossless and keep_audio:
+            left.append("%s: a lossless track cannot be cut without encoding it "
+                        "again" % what)
+            return
+        name = "%s (%s)" % (track.name, acrosscuts.cut_name(old.edition))
+        audio.append(Carried(track._replace(name=name.strip()), kind, track.lossless,
+                             False, found))
+        carried.append("%s, cut to the new file's scenes%s" % (
+            what, " (to %s)" % lossless_target if track.lossless else ""))
+
+    # Another cut's commentary need not be the one that is only numbered here.
+    names = _names(new, old) if across is None else []
     for track_id, name in names:
         carried.append('commentary name: track %d "%s" -> "%s"' % (
             track_id, next(mine.name for mine in new.commentaries
@@ -187,7 +216,7 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
             left.append("%s: not a language the improved copy keeps" % what)
             continue
         take(track, "soundtrack", what)
-    if better_audio != "off":
+    if better_audio != "off" and across is None:
         # Out of sync there is nothing to do about them, and nothing to measure.
         for better in bettersound.decide(
                 new.audio, tuple(track for track in old.audio if keeps(track)),
@@ -230,6 +259,9 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
     if wanted and new.editions > 1:
         left.append("%s: the new file holds several cuts, each with chapters "
                     "of its own" % wanted)
+    elif wanted and old_chapters is not None and across is not None:
+        chapters = acrosscuts.chapters(old_chapters, across.passages, new.seconds)
+        carried.append("%s, to the new file's scenes" % wanted)
     elif wanted and old_chapters is not None:
         chapter_timing, by_subtitles, why = timing, False, untimed
         if chapter_timing is None and subtitle_timing is not None:
@@ -246,7 +278,22 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
                 wanted, " (timed by their subtitles)" if by_subtitles else ""))
 
     return Plan(old.path, timing, tuple(audio), tuple(names), chapters,
-                tuple(carried), tuple(left))
+                tuple(carried), tuple(left), across)
+
+
+def worth_mapping(new: Profile, old: Profile) -> bool:
+    """Whether another cut has anything the new copy might take, before the two are
+    read whole to be mapped: the new copy's commentaries may not be known yet."""
+    mine = {_language(track) for track in new.audio}
+    return bool(old.commentaries or old.others
+                or (old.chapters and old.named_chapters and not new.named_chapters)
+                or (old.chapters and not new.chapters)
+                or any(_language(track) not in mine for track in old.audio))
+
+
+def _clock(seconds: float) -> str:
+    whole = round(seconds)
+    return "%d:%02d:%02d" % (whole // 3600, whole % 3600 // 60, whole % 60)
 
 
 def _numbered(track: Audio) -> bool:
@@ -281,7 +328,8 @@ def _commentaries_to_carry(new: Profile, old: Profile, left: list) -> list:
                     "numbered: which of them it lacks cannot be told"
                     % (len(old.commentaries), len(new.commentaries)))
         return []
-    have = {track.name.casefold().strip() for track in new.commentaries}
+    have = {acrosscuts.plain_name(track.name).casefold().strip()
+            for track in new.commentaries}
     return [track for track in old.commentaries
             if track.name.casefold().strip() not in have]
 

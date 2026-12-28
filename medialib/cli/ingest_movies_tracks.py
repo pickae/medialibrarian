@@ -94,6 +94,18 @@ def better_audio() -> str:
     return value
 
 
+def across_cuts() -> bool:
+    """Whether chapters and tracks are taken from another cut of the film, read from
+    the ``carryAcrossCuts`` setting: ``off``, or ``cutOnly`` for what only has to be
+    cut."""
+    value = enums.shell_lower(os.environ.get("carryAcrossCuts", "").strip()) \
+        or "off"
+    if value not in ("off", "cutonly"):
+        raise clioptions.UsageError(
+            'The carryAcrossCuts setting says "%s". It is off or cutOnly.' % value)
+    return value == "cutonly"
+
+
 def language_allowed(language: str, primary: str,
                      kept: tuple = ("en",)) -> bool:
     """Is this track's language one the improved copy keeps?

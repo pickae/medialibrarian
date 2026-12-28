@@ -38,6 +38,8 @@ from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_plex as plexphase
 from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
+    acrosscuts,
+    audiostitch,
     bettersound,
     bitrates,
     chapterdb,
@@ -85,6 +87,7 @@ class _Found(NamedTuple):
     timing: plexcompare.Timing | None
     untimed: str
     sound: plexphase.Soundtracks
+    across: acrosscuts.Across | None = None
 
 
 class LibraryCarry:
@@ -98,13 +101,15 @@ class LibraryCarry:
     answers what ``found_in`` looks a file up in; ``found_in(movie,
     library, tag)`` the library's copies of it; ``key`` what a file's
     carry-over is kept under across the run's renames; ``edition`` a file's
-    (edition, part).
+    (edition, part). ``across_cuts`` is whether another cut of the film is
+    taken from too.
     """
 
     def __init__(self, root: str, films, film_tags, log,
                  ram_root: str = "", keep_parts: frozenset = frozenset(), *,
                  read_library=None, found_in=None, key=None,
-                 edition=None) -> None:
+                 edition=None, across_cuts: bool = False) -> None:
+        self._across_cuts = across_cuts
         self._root = root
         self._read_library = read_library or _read_films
         self._found_in = found_in or _found_film
@@ -194,7 +199,9 @@ class LibraryCarry:
                     # Measured here, where nothing waits for it.
                     bettersound.decide(new.audio, old.audio, sound.same,
                                        "audio" in self._keep_parts)
-            results.append(_Found(old, sync.timing, sync.untimed, sound))
+                across = plexphase.across_of(new, old, sync, self._said.append) \
+                    if self._across_cuts else None
+            results.append(_Found(old, sync.timing, sync.untimed, sound, across))
         with self._guard:
             self._found[self._key(movie)] = results
 
@@ -277,7 +284,7 @@ class LibraryCarry:
                 subtitle_timing=functools.partial(
                     subtiming.timing_between, new, item.old),
                 same=item.sound.same, in_step=item.sound.in_step,
-                better_audio=trackmodel.better_audio())
+                better_audio=trackmodel.better_audio(), across=item.across)
             if best is None or len(plan.carried) > len(best.carried):
                 best = plan
         return best
@@ -318,6 +325,8 @@ class LibraryCarry:
     def _inputs_of(self, movie: str, plan: plexcarry.Plan) -> list:
         """A film's carried tracks as remux inputs, each lossless one encoded
         to the run's lossless audio target in the RAM scratch on the way."""
+        if plan.across is not None:
+            return self._cut_inputs(movie, plan, plan.across)
         if plan.timing is None:
             return []
         inputs = []
@@ -346,6 +355,50 @@ class LibraryCarry:
                 plan.library, audio.track, "%d" % delay, carried,
                 size=int(seconds * (_LOSSLESS_RATE if audio.lossless
                                     else _LOSSY_RATE))))
+        return inputs
+
+    def _cut_inputs(self, movie: str, plan: plexcarry.Plan,
+                    across: acrosscuts.Across) -> list:
+        """The tracks of another cut, each cut to the film's scenes in the RAM
+        scratch: a lossless one encoded to the run's target first."""
+        inputs = []
+        for carried in plan.audio:
+            audio = carried.audio
+            joined = self.lossless_for(self._ram_root, movie, audio) + ".cut.mka"
+            try:
+                whole = audiostitch.piece(plan.library, audio.stream)
+                path, stream, begins = plan.library, audio.stream, 0.0
+                if carried.encode:
+                    path, stream = self.lossless_for(self._ram_root, movie, audio), 0
+                    if not self._encode(plan.library, audio, path, False, 1.0):
+                        raise audiostitch.NotJoined("it could not be encoded")
+                    # The converted track starts at 0 wherever its source did.
+                    begins = whole.start - audiostitch.piece(path).start
+                wanted = [passage for passage in across.passages
+                          if passage.stop > whole.start and passage.start < whole.end]
+                pieces = [audiostitch.piece(
+                    path, stream, max(passage.start, whole.start) - begins,
+                    min(passage.stop, whole.end) - begins) for passage in wanted]
+                self._log("Cutting the library's %s to the film's scenes: %s"
+                          % (_said(audio), movie))
+                made = audiostitch.plan(pieces)
+                with diskturn.turn(plan.library):
+                    os.makedirs(os.path.dirname(joined), exist_ok=True)
+                    audiostitch.build(made, joined, os.path.dirname(joined))
+                    wrong = audiostitch.verify(made, joined)
+                if wrong:
+                    raise audiostitch.NotJoined("; ".join(wrong))
+            except (audiostitch.NotJoined, OSError) as why:
+                safety.remove_quietly(joined)
+                self._log("  WARNING: %s could not be cut to the film's scenes, not "
+                          "carried: %s: %s" % (_said(audio), movie, why))
+                continue
+            finally:
+                if carried.encode:
+                    safety.remove_quietly(self.lossless_for(self._ram_root, movie, audio))
+            starts = wanted[0].at + max(0.0, whole.start - wanted[0].start)
+            inputs.append(Input(joined, 0, "%d" % round(starts * 1000), carried,
+                                size=os.path.getsize(joined)))
         return inputs
 
     @staticmethod
@@ -505,9 +558,14 @@ class LibraryCarry:
         film = lanes.key(movie)
         inputs = list(self._inputs.get(film, ()))
         plan = self.plans.get(self._key(movie))
-        if not inputs or plan is None or plan.timing is None:
+        if not inputs or plan is None:
             return inputs
-        sync = "%d,%.9f" % (round(plan.timing.start * 1000), plan.timing.speed)
+        if plan.across is not None:
+            sync = "0"
+        elif plan.timing is not None:
+            sync = "%d,%.9f" % (round(plan.timing.start * 1000), plan.timing.speed)
+        else:
+            return inputs
         for item in list(inputs):
             carried = item.carried
             if carried.kind != "commentary":
@@ -519,8 +577,24 @@ class LibraryCarry:
                     (path, os.path.splitext(path)[0].rpartition(".")[2])
                     for path in _srts_beginning(staged))
             for srt, language in found:
+                if plan.across is not None:
+                    srt = self._moved(srt, plan.across, movie, carried.audio,
+                                      ram_root or self._ram_root)
                 inputs.append(Input(srt, 0, sync, carried, language))
         return inputs
+
+    def _moved(self, srt: str, across: acrosscuts.Across, movie: str,
+               audio: plexcompare.Audio, ram_root: str) -> str:
+        """A transcript in the time of the film, in the scratch."""
+        with open(srt, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        folder = self.staged_for(ram_root, movie, audio) + ".moved"
+        os.makedirs(folder, exist_ok=True)
+        moved = os.path.join(folder, os.path.basename(srt))
+        with open(moved, "w", encoding="utf-8") as out:
+            out.write(acrosscuts.moved_transcript(
+                text, across.passages, speakersubtitles.form_of_path(srt)))
+        return moved
 
     def plan_for(self, movie: str):
         return self.plans.get(self._key(movie))

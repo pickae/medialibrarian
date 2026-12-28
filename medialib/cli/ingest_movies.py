@@ -581,6 +581,10 @@ def _is_matroska(path: str) -> bool | None:
         return None
 
 
+# What a converted or cut track in the RAM scratch is written as.
+CONVERTED = (".opus", ".flac", ".mka")
+
+
 def lossless_path(ram_root: str, movie: str, track_id) -> str:
     """Where a track's converted lossless audio waits for the improved copy:
     in the run's RAM scratch, under a mirror of the film's own path, so the
@@ -601,7 +605,7 @@ def forget_lossless(ram_root: str, movie: str) -> None:
     start = os.path.basename(first)[
         :-len("0." + trackmodel.lossless_audio_target())]
     for name in _names_in(directory):
-        if name.startswith(start) and name.endswith((".opus", ".flac")):
+        if name.startswith(start) and name.endswith(CONVERTED):
             safety.remove_quietly(os.path.join(directory, name))
 
 

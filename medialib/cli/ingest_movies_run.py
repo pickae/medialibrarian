@@ -668,7 +668,7 @@ class Run(runstate.State):
                 if item.carried.kind == "commentary" else "false")) or (
                     ["--original-flag", "%d:1" % within]
                     if own is not None and own.original == "true" else [])
-            if not item.path.lower().endswith((".opus", ".flac")):
+            if not item.path.lower().endswith(rules.CONVERTED):
                 # Straight out of the library's copy: that one track of it,
                 # and nothing else it holds.
                 extra += ["-a", str(within), "-D", "-S", "-B", "-M", "-T",
@@ -936,7 +936,7 @@ class Run(runstate.State):
                 log("  WARNING: the carried transcripts were not written "
                     "beside the film: " + failure.replace("\n", " | "))
         for item in carried:
-            if item.path.endswith((".opus", ".flac")) and not item.is_transcript:
+            if item.path.endswith(rules.CONVERTED) and not item.is_transcript:
                 safety.remove_quietly(item.path)
 
     def _dolby_vision_reject(self, out: str, job: dict, status: int) -> str:
@@ -1309,12 +1309,13 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(declaration, error.message)
         return 1
 
-    # The codec the lossless audio is converted to, and what is done about better
-    # sound in the library and about several cuts, settled here too: a value the run
+    # The codec the lossless audio is converted to, and what is taken from the
+    # library's copy and done about several cuts, settled here too: a value the run
     # does not know is refused with the page, like a bad option.
     try:
         trackmodel.lossless_audio_target()
         trackmodel.better_audio()
+        trackmodel.across_cuts()
         multicutphase.wanted()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
@@ -2172,7 +2173,8 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
     if startup.has_tool("curl") and "plex" not in omit:
         state.carry = carryphase.LibraryCarry(
             root, lambda: main_movies(root), state.film_tags, log,
-            state.ram_root, state.keep_parts)
+            state.ram_root, state.keep_parts,
+            across_cuts=trackmodel.across_cuts())
         state.carry.start()
 
     with phaselog.Phase("moving and renaming pre-existing subtitles",

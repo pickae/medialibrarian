@@ -6,7 +6,7 @@ tests/lib/test_plexcompare.py."""
 
 import pytest
 
-from medialib.lib import chapterdb
+from medialib.lib import acrosscuts, chapterdb, cutmap
 from medialib.lib import plexcarry as pcy
 from medialib.lib import plexcompare as pc
 
@@ -379,3 +379,64 @@ def test_chapters_are_not_carried_into_a_file_holding_several_cuts():
     assert found.left == (
         "the 3 named chapters: the new file holds several cuts, each with "
         "chapters of its own",)
+
+
+class TestFromAnotherCut:
+    """The library's copy is another cut of the film, and mapped."""
+
+    COVERS = acrosscuts.Across((acrosscuts.Passage(0, 100, 0),
+                                acrosscuts.Passage(160, 6000, 100)), ())
+    LACKS = COVERS._replace(missing=(cutmap.Span(0, 2160, 0.0, 90.0),))
+    SPOKEN = _audio(channels=2, name="With the director", track=2)
+    OLD = _profile(path="old.mkv", edition="Extended", commentaries=[SPOKEN],
+                   audio=[_audio(), _audio("ger", track=3, lossless=True)])
+
+    def _found(self, across, **more):
+        return _plan(_profile(), self.OLD, None, "cut differently inside",
+                     across=across, **more)
+
+    def test_without_a_map_nothing_is_taken(self):
+        assert not self._found(None, chapters=NAMED).anything
+
+    def test_tracks_that_only_have_to_be_cut_are_named_after_it(self):
+        found = self._found(self.COVERS)
+        assert [(item.audio.name, item.kind, item.encode) for item in found.audio] == [
+            ("With the director (Extended Cut)", "commentary", False),
+            ("(Extended Cut)", "soundtrack", True)]
+        assert found.across is self.COVERS and not found.left
+
+    def test_one_that_lacks_a_scene_is_left_and_the_chapters_are_not(self):
+        found = self._found(self.LACKS, chapters=NAMED)
+        assert found.audio == ()
+        assert all("no sound for 0:01:30 of the new file" in line for line in found.left)
+        assert [name for _start, name in found.chapters.chapters] == list(NAMED.names)
+        assert found.chapters.chapters[1][0] == pytest.approx(199.2 - 60)
+
+    def test_with_keep_audio_a_lossless_one_is_left(self):
+        found = self._found(self.COVERS, keep_audio=True)
+        assert [item.kind for item in found.audio] == ["commentary"]
+        assert "cannot be cut without encoding" in found.left[0]
+
+    def test_names_and_better_soundtracks_are_not_taken(self):
+        new = _profile(audio=[_audio(channels=2)], commentaries=[
+            _audio(channels=2, name="Commentary 1", track=2)])
+        old = self.OLD._replace(audio=(_audio(),))
+        found = _plan(new, old, None, "", across=self.COVERS)
+        assert found.names == () and found.audio == ()
+
+    def test_a_second_run_finds_it_already_there(self):
+        new = _profile(audio=self.OLD.audio, commentaries=[
+            _audio(channels=2, name="With the director (Extended Cut)", track=2)])
+        old = self.OLD._replace(commentaries=(self.SPOKEN, _audio(
+            channels=2, name="With the cast", track=4)))
+        found = _plan(new, old, None, "", across=self.COVERS)
+        assert [item.audio.name for item in found.audio] == ["With the cast (Extended Cut)"]
+
+
+@pytest.mark.parametrize("old,worth", [
+    (_profile(), False),
+    (_profile(audio=[_audio("ger")]), True),
+    (_profile(commentaries=[_audio(name="With the director")]), True),
+    (_profile(chapters=3, named=True), True)])
+def test_what_makes_it_worth_mapping_another_cut(old, worth):
+    assert pcy.worth_mapping(_profile(), old) is worth

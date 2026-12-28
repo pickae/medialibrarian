@@ -125,6 +125,46 @@ class TestABetterSoundtrack:
             trackmodel.better_audio()
 
 
+class TestAnotherCut:
+    @pytest.mark.parametrize("value, on", [
+        ("", False), ("off", False), ("cutOnly", True), ("CUTONLY", True)])
+    def test_the_setting(self, monkeypatch, value, on):
+        monkeypatch.setenv("carryAcrossCuts", value)
+        assert trackmodel.across_cuts() is on
+
+    def test_a_value_it_does_not_know_is_refused(self, monkeypatch):
+        monkeypatch.setenv("carryAcrossCuts", "padding")
+        with pytest.raises(clioptions.UsageError, match="off or cutOnly"):
+            trackmodel.across_cuts()
+
+    @pytest.mark.parametrize("timing, edition, spoken, mapped", [
+        (None, "Extended", True, True),
+        # One cut, whatever it is called.
+        (TIMING, "Extended", True, False),
+        # Nothing to take.
+        (None, "Extended", False, False),
+        # As long, and no sound to say it is cut differently.
+        (None, "", True, False)])
+    def test_only_another_cut_worth_it_is_read(self, monkeypatch, timing, edition,
+                                               spoken, mapped):
+        read = []
+
+        def no_map(new, old, audio):
+            read.append((new, old, audio))
+            raise carryphase.plexphase.cutmap.NoMapError("different speeds")
+
+        monkeypatch.setattr(carryphase.plexphase.cutmap, "cut_map", no_map)
+        new = plexcompare.Profile("new.mkv", 5000.0, 1, 1, "SDR", (_audio(track=1),),
+                                  (), (), 0, False, "")
+        old = new._replace(path="old.mkv", edition=edition, commentaries=(
+            _audio(name="With the director"),) if spoken else ())
+        said: list = []
+        assert carryphase.plexphase.across_of(
+            new, old, carryphase.plexphase.Sync(timing), said.append) is None
+        assert read == ([("new.mkv", "old.mkv", (0, 0))] if mapped else [])
+        assert ("different speeds" in "".join(said)) is mapped
+
+
 class TestTheRemuxCommand:
 
     INPUTS = [
