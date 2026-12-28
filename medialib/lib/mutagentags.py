@@ -498,6 +498,17 @@ def _chapter_keys(handle) -> list[str]:
     return [key for key in keys if key.upper().startswith("CHAPTER")]
 
 
+def chapter_tags(audio: str) -> list[tuple[str, str]]:
+    """The chapter tags a Vorbis-comment file holds, as (name, value) pairs;
+    empty for a file that cannot be read."""
+    try:
+        handle = _open(audio)
+        return [(key, str(handle[key][0])) for key in _chapter_keys(handle)
+                if handle[key]]
+    except Exception:
+        return []
+
+
 def _chapter_fields(chapter_file: str) -> list[tuple[str, str]]:
     fields = []
     with open(chapter_file, encoding="utf-8", errors="replace") as handle:

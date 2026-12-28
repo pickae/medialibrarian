@@ -46,6 +46,7 @@ __all__ = [
     "CANNOT_HOLD",
     "SEVERAL_EDITIONS",
     "rows_of",
+    "tagged_chapters",
     "SIDECAR_SUFFIX",
     "read_sidecar",
     "MATROSKA_SUFFIXES",
@@ -400,8 +401,24 @@ def ffmetadata_chapters(chapter_lines: Sequence[str], title: str,
     return "\n".join(out) + "\n"
 
 
+# What ffprobe's flat form puts a backslash before inside a quoted value, a line
+# break being written as the letter for it.
+_FLAT_ESCAPED = re.compile(r"\\(.)")
+_FLAT_BREAKS = {"n": " ", "r": " "}
+
+
+def _flat_quote(text: str) -> str:
+    """A text as a quoted value of ffprobe's flat form."""
+    return '"%s"' % re.sub(r'([\\"`$])', r"\\\1", " ".join(text.splitlines()))
+
+
 def _unquote(value: str) -> str:
-    """One leading quote and one trailing quote off."""
+    """One leading quote and one trailing quote off, and what a value between
+    two of them has escaped as it was, a line break as a space."""
+    if len(value) > 1 and value.startswith('"') and value.endswith('"'):
+        return _FLAT_ESCAPED.sub(
+            lambda found: _FLAT_BREAKS.get(found.group(1), found.group(1)),
+            value[1:-1])
     if value.startswith('"'):
         value = value[1:]
     if value.endswith('"'):
@@ -462,25 +479,62 @@ def _chapters_from_flat(text: str) -> list[str]:
     return lines
 
 
+def tagged_chapters(path: str) -> list[tuple[float, str]]:
+    """The chapters an Opus, Vorbis or FLAC file's tags hold, as (start in
+    seconds, title), a title being "" where there is none. Empty for any other
+    format, and for a file without any.
+
+    Read from the tags rather than with ffprobe, which leaves out every chapter
+    past 99:59:59 and past the 999th.
+    """
+    if not path.lower().endswith(mutagentags.VORBIS_SUFFIXES):
+        return []
+    starts: dict[int, float] = {}
+    titles: dict[int, str] = {}
+    for key, value in mutagentags.chapter_tags(path):
+        found = _CHAPTER_KEY.fullmatch(key)
+        if found is None:
+            continue
+        number = int(found.group(1))
+        if found.group(2):
+            titles[number] = value
+        elif _STAMP.fullmatch(value.strip()):
+            starts[number] = _ogm_milliseconds(value.strip()) / _MS_PER_SECOND
+    return [(start, titles.get(number, ""))
+            for number, start in sorted(starts.items(),
+                                        key=lambda mark: (mark[1], mark[0]))]
+
+
+_CHAPTER_KEY = re.compile(r"CHAPTER(\d+)(NAME)?", re.IGNORECASE)
+_STAMP = re.compile(r"\d+:\d+:\d+(?:\.\d*)?")
+
+
+def _flat_of(marks: Sequence[tuple[float, str]]) -> str:
+    """Chapters in the form of ffprobe's flat stream. One without a title is
+    named by its number, as ffprobe's are."""
+    lines = []
+    for index, (start, name) in enumerate(marks):
+        lines.append('chapters.chapter.%d.start_time="%.6f"' % (index, start))
+        if name:
+            lines.append("chapters.chapter.%d.tags.title=%s"
+                         % (index, _flat_quote(name)))
+    return "\n".join(lines)
+
+
 def _flat_chapters(src: str) -> str:
-    """The source's flat chapter stream: ffprobe, stderr to /dev/null. A
-    source the probe cannot read answers nothing.
+    """The source's chapters as ffprobe's flat stream: from its tags where that
+    is where they are, by ffprobe otherwise. A source that cannot be read
+    answers nothing.
 
     For a file holding several cuts it is the default one's chapters in the
     same form, at their places in the file: ffprobe runs the chapters of every
     cut together."""
     editions = editionchapters.several(src)
     if editions:
-        marks = editionchapters.default_edition(editions).file_marks()
-        lines = []
-        for index, (start, name) in enumerate(marks):
-            lines.append('chapters.chapter.%d.start_time="%.6f"'
-                         % (index, start))
-            # One without a title is named by its number, as ffprobe's are.
-            if name:
-                lines.append('chapters.chapter.%d.tags.title="%s"'
-                             % (index, " ".join(name.splitlines())))
-        return "\n".join(lines)
+        return _flat_of(editionchapters.default_edition(editions).file_marks())
+    tagged = tagged_chapters(src)
+    if tagged:
+        return _flat_of(tagged)
     return mediaprobe.output(src, "-show_chapters", "-of", "flat")
 
 
@@ -514,8 +568,29 @@ def attach_chapters(src: str, target: str, tmp_dir: str, script_dir: str,
         return attach_mp4_chapters(src, target, tmp_dir, run)
     chapters = f"{tmp_dir}/chapters.ogm"
     if extract_chapters(src, chapters, probe) == 0:
+        with open(chapters, encoding="utf-8") as handle:
+            _tell_unread(target, handle.read().splitlines())
         mutagentags.embed_chapters(target, chapters, force=True)
     return 0
+
+
+# The last chapter ffmpeg reads from the tags of an Opus, Vorbis or FLAC file:
+# two digits for the hours, three for the number.
+_FFMPEG_LAST_MS = 100 * _MS_PER_HOUR
+_FFMPEG_MOST = 999
+
+
+def _tell_unread(target: str, rows: Sequence[str]) -> None:
+    """Say how many of the chapters written into a file's tags a player built
+    on ffmpeg leaves out."""
+    starts = [start for start, _name in _row_chapters(rows)]
+    unread = sum(1 for number, start in enumerate(starts, 1)
+                 if start >= _FFMPEG_LAST_MS or number > _FFMPEG_MOST)
+    if unread:
+        runlog.warn("%s: players built on ffmpeg will not show %d of its %d "
+                    "chapters, the ones past 100 hours or past the 999th. An "
+                    ".m4a or .m4b shows them all."
+                    % (os.path.basename(target), unread, len(starts)))
 
 
 def _is_mp4(path: str) -> bool:
@@ -686,6 +761,7 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
         handle.write("\n".join(chapter_lines) + "\n")
     lower = target.lower()
     if lower.endswith(mutagentags.VORBIS_SUFFIXES):
+        _tell_unread(target, chapter_lines)
         status = mutagentags.embed_chapters(target, rows, book_title or "",
                                             force=True)
         safety.remove_quietly(rows)
