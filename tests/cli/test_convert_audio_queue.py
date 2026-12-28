@@ -51,7 +51,11 @@ def _note(folder, job):
         _SEPARATOR)[1 if _SEPARATOR in job else 0]
     began = time.time()
     if name == "3":
-        time.sleep(2)
+        # Until the file is put together, or for as long as it would never be.
+        until = time.monotonic() + 30
+        while (not os.path.exists(os.path.join(folder, "join"))
+               and time.monotonic() < until):
+            time.sleep(0.05)
     with open(os.path.join(folder, name), "w") as handle:
         handle.write("%f %f" % (began, time.time()))
     if name == "1":

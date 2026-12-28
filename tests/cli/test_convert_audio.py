@@ -544,7 +544,8 @@ class TestTheChunkingDecision:
         state = self._run(tmp_path, {"a.m4a": 20, "book.m4b": 30})
         assert ca._decide_chunking(state, 32) == frozenset({"book.m4b"})
         said = capsys.readouterr().err
-        assert "Splitting 1 long file(s)" in said
+        assert "Splitting 1 long file into chunks" in said
+        assert "(without splitting: " in said
         assert "0:01:00" in said and "0:10:00" in said
 
     def test_the_probe_asks_about_the_track_at_that_position(self, tmp_path,
