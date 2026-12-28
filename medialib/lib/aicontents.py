@@ -15,6 +15,11 @@ on them anyway would name the wrong stretch. Otherwise the numbered names
 stand. The user's own instructions (-P) go with the question: they can say what
 the titles are to be, never where a chapter starts.
 
+Where some of the names are known, such as those heard in the recording
+(:mod:`medialib.lib.chapteropenings`), the model gives the table of contents as it
+is printed instead, and :func:`lined_up` finds by those names which entry belongs to
+which chapter.
+
 The task is the roster's :data:`llmroster.CONTENTS_SEARCH`, which needs web
 search: a model that cannot look the book up could only make titles up. The
 :data:`SWITCH_VARIABLE` setting turns it off. What the model was asked is
@@ -24,8 +29,11 @@ for the run's total.
 
 from __future__ import annotations
 
+import difflib
+import itertools
 import re
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Sequence
 
 from medialib.lib import (
     aicover,
@@ -42,8 +50,10 @@ from medialib.lib import (
     titlematch,
 )
 
-__all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "says_nothing", "numbered",
-           "prompt", "titles", "renamed", "ask_searching", "book_titles"]
+__all__ = ["SWITCH_VARIABLE", "PURPOSE", "SYSTEM", "SYSTEM_FILLING",
+           "MOST_CHAPTERS", "enabled", "says_nothing", "bare", "numbered",
+           "lined_up", "filled", "works", "prompt", "titles", "renamed",
+           "ask_searching", "book_titles"]
 
 # Whether the model is asked at all: on unless set to off.
 SWITCH_VARIABLE = "contentsSearchLlm"
@@ -62,6 +72,9 @@ MIN_CHAPTERS = 2
 # The longest title taken; anything longer is a paragraph, not a title.
 MAX_TITLE_CHARS = 200
 
+# With more chapters a recording is a collection, looked up one work at a time.
+MOST_CHAPTERS = 300
+
 # Words that only say which piece of the book a file is, in the languages the
 # library's books come in, so "Track 03" or "CD2 Teil 4" says nothing more than
 # "03" does.
@@ -74,6 +87,20 @@ _PIECE_WORDS = frozenset((
     "no", "nr", "num", "number", "nummer", "numero", "número", "of", "von", "van",
     "sur",
 ))
+
+_LAST_PART = re.compile(r"[:–—]|\s-\s")
+
+# How much of two names is the same where they are one, and how many of the names a
+# recording has must stand in a table of contents that is its own, of 1.
+_ALIKE = 0.7
+_AGREEING = 0.8
+
+# What it is told of one work out of a collection.
+_ONE_WORK = """
+This list is only entries %d to %d of a collection of several works; what is said \
+above is about the whole collection. Find out which one work, or which part of one, \
+these entries are, and answer with the table of contents of that one alone.
+"""
 
 # A roman numeral, as written: "iv", "xii" - but not "mid" or "civil".
 _ROMAN = re.compile(titlematch.ROMAN)
@@ -103,6 +130,28 @@ Answer with JSON only, in this form:
 "why": "one sentence on why these are this recording's chapters"}
 {"chapters": []} when you found nothing you are sure of."""
 
+# The system prompt where some of the names are known.
+SYSTEM_FILLING = """You find the table of contents of a work whose recording is in a \
+personal audio library. You can search the web and read pages. You are given what \
+is known about the recording and its chapters in order. Some have names, heard by \
+speech recognition or written in the file; others have only a number.
+
+The names, which can be misspelt, and the places they stand in tell you which work \
+this is. Search for that work's whole table of contents, never for single chapters. \
+Take one in the language of the recording, and of the same translation if it is \
+one: its names must be those that were heard.
+
+Answer with the table of contents as it is printed: every entry in its order, each \
+with its name in full. It need not have as many entries as the recording has \
+chapters, which can have credits or a preface as well; leave the lining up to the \
+one who asks, and make up no entry for them. Leave the word "chapter" and the \
+number out.
+
+Answer with JSON only, in this form:
+{"chapters": ["the first entry's name", "the second's", "..."], \
+"source": "the page you found the table of contents on"}
+{"chapters": []} when you did not find it, or when the work names no chapters."""
+
 _log = runlog.log
 _detail = runlog.detail
 
@@ -129,9 +178,11 @@ def numbered(names: Sequence[str]) -> bool:
 def prompt(input_path: str, output_name: str, tracks: Sequence[str],
            subject: onlinecover.Subject, rows: Sequence[tuple[int, str]],
            seconds: float,
-           probe: Callable[[str], dict] = onlinecover.probe_tags) -> str:
+           probe: Callable[[str], dict] = onlinecover.probe_tags,
+           fill: bool = False) -> str:
     """What the model is told about the book joined from ``input_path`` and
-    its chapters, ``rows`` of (start in milliseconds, name)."""
+    its chapters, ``rows`` of (start in milliseconds, name) - with ``fill`` for
+    :data:`SYSTEM_FILLING`."""
     ends = [start for start, _ in rows[1:]] + [int(seconds * 1000)]
     listed = []
     for number, ((start, name), end) in enumerate(zip(rows, ends, strict=True), 1):
@@ -140,9 +191,14 @@ def prompt(input_path: str, output_name: str, tracks: Sequence[str],
         listed.append("%d. at %s%s: %s" % (
             number, formatting.fmt_clock(str(start / 1000)), length,
             name or "(no name)"))
+    account = aicover.account(input_path, output_name, tracks, subject, probe)
+    if fill:
+        return "\n\n".join([
+            "Find this work's table of contents.", *account,
+            "## The recording's %d chapters\n\n%s" % (len(rows), "\n".join(listed))]) + "\n"
     sections = [
         "Name this book's chapters from its table of contents.",
-        *aicover.account(input_path, output_name, tracks, subject, probe),
+        *account,
         "## Its chapters as they stand\n\nThe book has %d chapters, one where "
         "each file began, named from the file names:\n%s\n\nAnswer with "
         "exactly %d titles, or none." % (len(rows), "\n".join(listed), len(rows)),
@@ -150,9 +206,10 @@ def prompt(input_path: str, output_name: str, tracks: Sequence[str],
     return "\n\n".join(sections) + "\n"
 
 
-def titles(answer: str, count: int) -> tuple[list[str] | None, str]:
+def titles(answer: str, count: int | None = None) -> tuple[list[str] | None, str]:
     """The titles the model answered with when there are exactly ``count``
-    of them, each a line of text - else None - and why or where from."""
+    of them, or any number without it, each a line of text - else None - and why
+    or where from."""
     found = llmclient.longest_json(answer)
     why = ""
     if isinstance(found, dict):
@@ -161,11 +218,108 @@ def titles(answer: str, count: int) -> tuple[list[str] | None, str]:
     if not isinstance(found, list) or not found:
         return None, "it found no table of contents it was sure of"
     names = [chaptertitles.clean(item, MAX_TITLE_CHARS) for item in found]
-    if len(names) != count:
+    if count is not None and len(names) != count:
         return None, "it gave %d titles for %d chapters" % (len(names), count)
-    if not all(names):
+    if not (all(names) if count is not None else any(names)):
         return None, "not every one of its titles is a title"
     return names, why
+
+
+def _own(name: str) -> str:
+    """A title without the number, and what that belongs to, in front of its name."""
+    parts = name.split(": ")
+    last = max((at for at, part in enumerate(parts) if part and says_nothing(part)),
+               default=-1)
+    return ": ".join(parts[last + 1:])
+
+
+def _alike(name: str, other: str) -> float:
+    """How much of two names is the same, of 1, whatever their numbers."""
+    one, two = ("".join(_WORD.findall(_own(text).casefold())) for text in (name, other))
+    return difflib.SequenceMatcher(None, one, two, False).ratio()
+
+
+def bare(title: str) -> bool:
+    """Whether a title gives only a number, on its own or after what it belongs to,
+    as in "Harbour Tales: Part Two: Chapter 5"."""
+    last = _LAST_PART.split(title)[-1]
+    return any(map(str.isalnum, last)) and says_nothing(last)
+
+
+def _missing(name: str) -> bool:
+    return says_nothing(name) or bare(name)
+
+
+def lined_up(held: Sequence[str], found: Sequence[str]) -> dict[int, int]:
+    """The place in ``found``, a table of contents, of each entry of ``held``, the
+    names of a recording's chapters, of which some are missing. Empty where they are
+    not of the same work.
+
+    The names there are go to the same names there, in order. A chapter without one
+    goes between them where both have as many entries in between."""
+    known = [index for index, name in enumerate(held) if not _missing(name)]
+    # The longest run of names that stand in the same order in both.
+    best: list[tuple[int, list[tuple[int, int]]]] = []
+    for index in known:
+        for place, other in enumerate(found):
+            if _alike(held[index], other) >= _ALIKE:
+                before = max((run for end, run in best
+                              if end < place and run[-1][0] < index),
+                             key=len, default=[])
+                best.append((place, [*before, (index, place)]))
+    pairs = max((run for _end, run in best), key=len, default=[])
+    if not pairs or len(pairs) < _AGREEING * len(known):
+        return {}
+    places = dict(pairs)
+    edges = [None, *pairs, None]
+    for left, right in itertools.pairwise(edges):
+        first = left[0] + 1 if left else 0
+        last = right[0] if right else len(held)
+        if left and right and right[0] - left[0] != right[1] - left[1]:
+            continue
+        shift = left[1] - left[0] if left else right[1] - right[0] if right else 0
+        for index in range(first, last):
+            if _missing(held[index]) and 0 <= index + shift < len(found):
+                places[index] = index + shift
+    return places
+
+
+def filled(held: Sequence[str], found: Sequence[str],
+           heard: Collection[int]) -> list[str]:
+    """The names ``held`` with the missing ones taken from ``found``, a table of
+    contents that is :func:`lined_up` with them, and those at ``heard``, which are
+    spelt by ear, spelt as there. The number in front stays."""
+    made = list(held)
+    for index, place in lined_up(held, found).items():
+        name, own, new = held[index], _own(held[index]), _own(found[place])
+        if not new:
+            continue
+        if _missing(name):
+            # What all titles announce is cut off later, or stays on all.
+            made[index] = "%s: %s" % (name, new) if name else new
+        elif index in heard:
+            made[index] = name[:len(name) - len(own)] + new
+    return made
+
+
+def works(names: Sequence[str]) -> list[range]:
+    """The entries of each work in a collection: one begins where the titles start
+    with the name of another, or where the numbers begin again. What stands before
+    the first number, such as the work's name and a preface, belongs to it."""
+    shared = Counter(name.split(": ")[0] for name in names if ": " in name)
+    starts, opening, work, last = [0], 0, "", 0
+    for index, name in enumerate(names):
+        first = name.split(": ")[0]
+        of = first if shared[first] >= MIN_CHAPTERS and not says_nothing(first) else ""
+        digits = re.search(r"\d+", first) if says_nothing(first) else None
+        number = int(digits.group()) if digits else 0
+        if not of and not number:
+            continue
+        if of != work or number and number <= last:
+            starts.append(opening)
+        work, last, opening = of, number, index + 1
+    return [range(start, end) for start, end in itertools.pairwise(
+        [*sorted(set(starts)), len(names)])]
 
 
 def renamed(chapter_lines: Sequence[str], names: Sequence[str]) -> list[str]:
@@ -208,18 +362,33 @@ def book_titles(input_path: str, output_name: str,
                 searchers: Sequence[llmclient.Llm] | None = None,
                 meter_file: str = "",
                 probe: Callable[[str], dict] = onlinecover.probe_tags,
-                ) -> list[str]:
+                heard: Collection[int] | None = None) -> list[str]:
     """The chapter rows of the book joined from ``input_path`` into
     ``joined``, named from the book's table of contents where its names are
     numbers and a model found titles for every one of them - else the rows
     as they were.
+
+    With ``heard``, the places of the names that were taken from the recording,
+    chapters without a name are named however few they are, from a table of contents
+    that agrees with the names there are (:func:`lined_up`). The names at ``heard``
+    take its spelling. A collection is looked up one work at a time.
 
     ``searchers`` are the models that may search, best first, the roster's
     ladder unless given; ``seconds`` and ``subject`` are read off ``joined``
     and the tracks unless given. What the model was asked is said under the
     book and, with ``meter_file``, recorded there for the run."""
     rows = chapters._row_chapters(chapter_lines)
-    if not numbered([name for _, name in rows]):
+    held = [name for _, name in rows]
+    missing = [_missing(name) for name in held]
+    fill = heard is not None and any(missing) and not all(missing)
+    if fill:
+        parts = [range(len(held))] if len(held) <= MOST_CHAPTERS else works(held)
+        parts = [part for part in parts if MIN_CHAPTERS <= len(part) <= MOST_CHAPTERS
+                 and any(missing[at] for at in part)
+                 and not all(missing[at] for at in part)]
+    else:
+        parts = [range(len(held))] if numbered(held) and len(held) <= MOST_CHAPTERS else []
+    if not parts:
         return list(chapter_lines)
     if not enabled():
         _detail("    No model asked for the chapter names: the %s setting is off"
@@ -236,18 +405,34 @@ def book_titles(input_path: str, output_name: str,
         stereo = bool(joined) and onlinecover.media_channels(joined) >= 2
         subject = onlinecover.book_subject(input_path, tracks, seconds, stereo,
                                            probe)
-    request = prompt(input_path, output_name, tracks, subject, rows, seconds,
-                     probe)
-    answer = ask_searching(searchers, PURPOSE,
-                           instructions.after(SYSTEM, llmroster.CONTENTS_SEARCH),
-                           request, meter_file=meter_file,
-                           failed="    No chapter names from %s: %s")
-    if not answer:
-        return list(chapter_lines)
-    names, why = titles(answer, len(rows))
-    if names is None:
-        _log("    Chapters keep their numbers: %s" % why)
-        return list(chapter_lines)
-    _log("    Chapter names from the book's table of contents%s"
-         % (": " + why if why else ""))
-    return renamed(chapter_lines, names)
+    made = list(held)
+    for part in parts:
+        whole = len(part) == len(held)
+        end = rows[part.stop][0] / 1000 if part.stop < len(rows) else seconds
+        request = prompt(input_path, output_name, tracks, subject,
+                         rows[part.start:part.stop], end, probe, fill)
+        if not whole:
+            request += _ONE_WORK % (part.start + 1, part.stop)
+        where = "" if whole else " %d to %d" % (part.start + 1, part.stop)
+        answer = ask_searching(searchers, PURPOSE,
+                               instructions.after(SYSTEM_FILLING if fill else SYSTEM,
+                                                  llmroster.CONTENTS_SEARCH),
+                               request, meter_file=meter_file,
+                               failed="    No chapter names from %s: %s")
+        if not answer:
+            continue
+        names, why = titles(answer, None if fill else len(part))
+        if names is None:
+            _log("    Chapters%s keep their numbers: %s" % (where, why))
+            continue
+        if fill:
+            known = held[part.start:part.stop]
+            names = filled(known, names, {at - part.start for at in heard or ()})
+            if names == known:
+                _log("    Chapters%s stay as they are: the table of contents found "
+                     "has nothing for them" % where)
+                continue
+        _log("    Chapter names%s from the book's table of contents%s"
+             % (where, ": " + why if why else ""))
+        made[part.start:part.stop] = names
+    return renamed(chapter_lines, made) if made != held else list(chapter_lines)

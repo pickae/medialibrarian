@@ -869,6 +869,18 @@ def test_a_chapter_of_a_film_of_several_cuts_is_named_as_ffprobe_has_it(
         "CHAPTER02=00:00:04.000", "CHAPTER02NAME=Harbour"]
 
 
+def test_chapters_held_out_of_order_are_read_in_the_order_they_are_played():
+    flat = "\n".join(
+        'chapters.chapter.%d.%s' % line for line in (
+            (0, 'start_time="0.000000"'), (0, 'tags.title="Opening"'),
+            (1, 'start_time="90.000000"'), (1, 'tags.title="The Pier"'),
+            (2, 'start_time="30.500000"'), (2, 'tags.title="The Ferry"')))
+    assert chapters._chapters_from_flat(flat) == [
+        "CHAPTER01=00:00:00.000", "CHAPTER01NAME=Opening",
+        "CHAPTER02=00:00:30.500", "CHAPTER02NAME=The Ferry",
+        "CHAPTER03=00:01:30.000", "CHAPTER03NAME=The Pier"]
+
+
 # --- the chapters of a very long file's tags ------------------------------------
 
 def test_tagged_chapters_past_100_hours_and_the_999th_are_read(monkeypatch):

@@ -151,10 +151,25 @@ holds already decides:
     generate-chapters -A -w -O add-chapters,improve-chapters talks/ chapters/
 
 One chapter for the whole of a recording counts as none. `improve-chapters`
-needs no transcript, so it takes seconds a file. It never moves a start, and
-where a recording's chapters are only numbers it looks for the book's table of
-contents first, as [`concat-audio`](concat-audio.md#chapters-and-cover) does.
-`-P` says how you want the titles.
+never moves a start. `-P` says how you want the titles.
+
+**Chapters that are only numbered**, such as "Chapter 12", get the names that are
+read out in the recording. Half a minute around the start of each is transcribed,
+or taken from a transcript that is there already, and a model picks out the name:
+"Chapter twelve. The Ferry. It was late when ..." gives "The Ferry". Only words that were
+really heard are taken, so a chapter whose name is not read out keeps its number.
+This takes about a second a chapter on a fast graphics card. Files without
+such chapters are not transcribed, and neither are videos.
+
+What still has no name after that is looked up on the web, as
+[`concat-audio`](concat-audio.md#chapters-and-cover) does. The model gets the whole
+list with the names that were heard, finds out from it which work it is, and
+searches for that work's table of contents. The heard names show which entry belongs
+to which chapter, so credits that the book does not list do no harm: they keep their
+number. The heard names take the spelling of the table of contents. A table
+of contents that does not agree with the heard names is not used. A collection of
+more than 300 chapters is looked up one work at a time. `contentsSearchLlm=off`
+turns the search off, and `chapterTitlesLlm=off` all of this.
 
 The same two words work in [`concat-audio`](concat-audio.md#books-that-are-joined-already--o)
 and [`convert-comics`](convert-comics.md#single-phase-sweeps--o).
