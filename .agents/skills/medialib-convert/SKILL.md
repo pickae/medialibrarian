@@ -16,7 +16,7 @@ from the command's `-h`; read it before choosing options.
 | `convert-and-concat` | both of the above in one go, from folders or archives | docs/commands/convert-and-concat.md, `-h` |
 | `convert-images` | images are to be converted to AVIF, WebP, JPEG XL or JPEG | docs/commands/convert-images.md, `-h` |
 | `convert-comics` | comic archives and comic PDFs are to be recompressed, or comics packed/updated losslessly with `-O` | docs/commands/convert-comics.md, `-h` |
-| `ocr-document` | scanned PDFs, page images or archives of them are to become searchable PDFs or LaTeX projects; or ad pages are to be taken out of PDFs (`-A -O ads`) | docs/commands/ocr-document.md, `-h` |
+| `ocr-document` | scanned PDFs, page images or archives of them are to become searchable PDFs or LaTeX projects, specks removed, two pages on one sheet split and crooked ones turned straight; or ad pages are to be taken out of PDFs (`-A -O ads`) | docs/commands/ocr-document.md, `-h` |
 | `read-library` | e-books are to be read aloud into audiobooks | docs/commands/read-library.md, `-h` |
 
 ## Before a run
@@ -30,6 +30,9 @@ from the command's `-h`; read it before choosing options.
 
 ## Running commands
 
+- What is in the output already is skipped. To have it made again and replaced,
+  ask the user, then pass `-R output`
+  (docs/commands/generate-chapters.md#making-them-again--r).
 - Pass `-A` only when the user asks for language-model help
   (docs/models.md#asking-for-it--a).
 - A run can take minutes to hours, longer with `-A` or on a large tree. Start

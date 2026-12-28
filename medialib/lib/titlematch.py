@@ -72,6 +72,7 @@ __all__ = [
     "one_slip_apart",
     "titles_written_together",
     "leading_segment",
+    "ROMAN",
     "roman_value",
     "search_titles",
     "strip_duplicate_marker",
@@ -517,8 +518,8 @@ SPELLED_OUT = (
 # extra key on a title nobody else has - a film called "Mix" would have to meet
 # a film called "1009" for it to matter, and the certainty rule answers a
 # meeting of two candidates by naming neither.
-_ROMAN = re.compile(
-    r"^m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$")
+ROMAN = r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ROMAN = re.compile("^%s$" % ROMAN)
 _ROMAN_VALUES = (("m", 1000), ("cm", 900), ("d", 500), ("cd", 400),
                  ("c", 100), ("xc", 90), ("l", 50), ("xl", 40),
                  ("x", 10), ("ix", 9), ("v", 5), ("iv", 4), ("i", 1))

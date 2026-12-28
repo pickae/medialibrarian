@@ -489,3 +489,30 @@ class TestAQuietRun:
         for progress in ("PHASE ", "Input:", "Unpacked:", "Done.", "Stats"):
             assert progress not in log, log
         assert _counted(log, "Alpha") == 0, log
+
+
+class TestABookMadeAgain:
+    """-R output makes the books anew, by either road, and only then."""
+
+    @pytest.mark.parametrize("road", [(), ("-c",)])
+    def test_the_book_there_is_replaced(self, wrapper, tmp_path, road):
+        source, outputs = tmp_path / "in", tmp_path / "out"
+        _book(source / "Harbour House", "mp3")
+        _pack_with_folder(source / "Lamp Row.zip",
+                          _book(wrapper.packs / "Lamp Row", "mp3"))
+        wrapper.wrapper(*road, source, outputs)
+        made = _names(outputs)
+        assert len(made) == 2
+        for name in made:
+            (outputs / name).write_text("an earlier run's book")
+        wrapper.wrapper(*road, source, outputs)
+        assert {(outputs / name).read_text() for name in made} == {
+            "an earlier run's book"}
+        log = wrapper.wrapper(*road, "-R", "output", source, outputs)
+        assert _names(outputs) == made
+        assert "an earlier run's book" not in {
+            (outputs / name).read_text() for name in made}
+        # -c joins the folders and the archives apart, each with its count.
+        assert sum(map(int, re.findall(r"Output made again \(-R\): (\d+)\.",
+                                       log))) == 2, log
+        _assert_no_leak(wrapper)

@@ -99,7 +99,7 @@ _AI_CHAPTERS = ("concat-audio", "content-census", "convert-and-concat",
                 "find-covers", "find-fragment-candidates", "find-gaps",
                 "generate-chapters", "ingest-books", "ingest-movies",
                 "ingest-music", "ingest-papers", "ingest-series",
-                "ocr-document", "plex-letterboxd-sync", "read-library",
+                "ocr-document", "read-library", "videoserver-sync",
                 "ytdlp")
 
 # Every command in the repository (info logs and error logs).
@@ -109,8 +109,8 @@ _ALL_COMMANDS = (
     "convert-audio", "convert-comics", "convert-images", "convert-video",
     "cue-to-chapters", "find-covers", "find-fragment-candidates", "find-gaps",
     "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
-    "ingest-papers", "ingest-series", "ocr-document", "plex-letterboxd-sync",
-    "read-library", "transcribe-audio", "ytdlp",
+    "ingest-papers", "ingest-series", "ocr-document", "read-library",
+    "transcribe-audio", "videoserver-sync", "ytdlp",
 )
 
 SETTINGS: tuple[Setting, ...] = (
@@ -118,7 +118,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("tmdbApiKey", "TheMovieDB API key, for naming films - and tagging their "
             "folders with an id, or matching them to Letterboxd's; without it the "
             "lookup is skipped",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), secret=True),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), secret=True),
     Setting("tvdbApiKey", "TheTVDB project API key (v4), for naming a show "
             "TMDb cannot name, or can only name in an order the episodes on "
             "disk do not fit; without it ingest-series asks TMDb alone",
@@ -127,24 +127,23 @@ SETTINGS: tuple[Setting, ...] = (
             "is exchanged with; most keys need none",
             ("ingest-series",), secret=True),
     Setting("plexUrl", "The Plex server, e.g. `http://192.168.1.10:32400`",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"),
+            ("ingest-movies", "ingest-series", "videoserver-sync"),
             "unset - ingest-movies then asks `http://localhost:32400`"),
     Setting("plexToken", "That server's X-Plex-Token",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), secret=True),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), secret=True),
     Setting("mediaServer", "The media server the library is kept for: `plex` "
-            "or `jellyfin`. plex-letterboxd-sync and ingest-movies' library "
-            "comparison talk to it, and the names are written for it unless "
-            "`mediaServerNaming` says otherwise. Jellyfin keeps no watchlist "
-            "and no play history beyond the last play, and its player does not "
-            "show the rating a sync gives a film",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), "plex"),
+            "or `jellyfin`. ingest-movies' library comparison talks to it, and "
+            "the names are written for it unless `mediaServerNaming` says "
+            "otherwise. videoserver-sync does not read it: its --from and --to "
+            "name the servers",
+            ("ingest-movies", "ingest-series"), "plex"),
     Setting("jellyfinUrl", "The Jellyfin server, e.g. `http://192.168.1.10:8096`",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), "`http://localhost:8096`"),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), "`http://localhost:8096`"),
     Setting("jellyfinApiKey", "An API key that Jellyfin server made "
             "(Dashboard > API Keys)",
-            ("ingest-movies", "ingest-series", "plex-letterboxd-sync"), secret=True),
+            ("ingest-movies", "ingest-series", "videoserver-sync"), secret=True),
     Setting("jellyfinUser", "The Jellyfin user whose plays and ratings are read "
-            "and written, by name", ("ingest-movies", "ingest-series", "plex-letterboxd-sync"),
+            "and written, by name", ("ingest-movies", "ingest-series", "videoserver-sync"),
             "unset - the server's one user, where it has only one"),
     Setting("openSubtitlesUser", "OpenSubtitles.org login; with "
             "`openSubtitlesPassword`, subtitles are looked for there first",
@@ -189,6 +188,15 @@ SETTINGS: tuple[Setting, ...] = (
             "`-A`) and `archive` (the claim to PDF/A and PDF/UA, made where "
             "`verapdf` is installed and confirms it), or `none`",
             ("ingest-papers", "ocr-document"), "all of them"),
+    Setting("documentScanPrep", "What is done to the scanned pages of a "
+            "document before they are read, any of `clean` (specks are covered "
+            "with the colour of the paper), `split` (a sheet that shows "
+            "two facing pages becomes two pages) and `straighten` (crooked "
+            "pages are turned straight), or `none`", ("ocr-document",)),
+    Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
+            "papers of a library. Splitting changes the page numbers of a "
+            "paper, which notes and citations may refer to",
+            ("ingest-papers",)),
     Setting("pdfOcrPictures", "How the pages of a scanned PDF are stored when "
             "it is given its text: `keep` them as they are, `lossless` "
             "(smaller, every pixel the same), `jpeg2000` (about half the size "
@@ -267,17 +275,33 @@ SETTINGS: tuple[Setting, ...] = (
             "per-channel target bitrate) or `flac`, which takes the channels "
             "as they are, up to eight of them",
             ("ingest-movies", "ingest-series"), "opus"),
+    Setting("carryBetterAudio", "Whether a full ingest takes a better "
+            "soundtrack from the library's copy in a language the film already "
+            "has: `on`, `add` (beside the film's own, never in its place) or "
+            "`off`", ("ingest-movies", "ingest-series"), "on"),
+    Setting("carryAcrossCuts", "Whether a full ingest takes chapters and "
+            "soundtracks from another cut of the film in the library: `off`, "
+            "`cutOnly`, the ones that only have to be cut, having a sound for "
+            "every scene of the film, or `padding`, those too that lack some "
+            "scenes, filled with the film's own sound; both files are read whole to compare "
+            "them, several minutes a film", ("ingest-movies",), "off"),
     Setting("mediaServerNaming", "The server the names are written for: "
             "`plex` or `jellyfin`. The id tag is written the way that server "
             "reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as its "
             "tag, or its version label after the name; names written either "
             "way are read back whatever it says, so a library can be "
-            "switched", ("ingest-movies", "ingest-series"),
+            "switched, and episodes already named for the other keep their "
+            "names", ("ingest-movies", "ingest-series"),
             "`mediaServer`"),
     Setting("movieJunkExtensions", "The file suffixes ingest-movies deletes "
             "from a release as junk, space-separated; empty deletes none - the "
             "sample clips, the tiny .mkv files and the .unwanted folders go "
             "whatever it says", ("ingest-movies", "ingest-series"), "txt nfo exe doc sfv"),
+    Setting("multiCut", "What a full ingest does about a film kept in several "
+            "cuts: `off`, nothing, or `report`, which compares them frame by frame "
+            "and writes how they differ, as `-O multicut` does by hand; it "
+            "reads both files whole, several minutes a film",
+            ("ingest-movies",), "off"),
     Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
             "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "
             "Matroska file with mkvmerge's append, keeping each part as "
@@ -423,7 +447,7 @@ SETTINGS: tuple[Setting, ...] = (
             "sources - by its path",
             ("concat-audio", "convert-and-concat", "convert-audio",
              "find-covers", "ingest-movies", "ingest-papers", "ingest-series",
-             "plex-letterboxd-sync", "read-library", "ytdlp"),
+             "read-library", "videoserver-sync", "ytdlp"),
             "the shipped `medialib/config/sitepaces.tsv`"),
     Setting("contentKindLlm", "Whether a language model classifies a recording "
             "as podcast, audio drama, audiobook, music or classical music "
@@ -462,6 +486,14 @@ SETTINGS: tuple[Setting, ...] = (
             "the model, and when none looks like a cover or no vision model "
             "is set up, the first image is taken: `on` or `off`",
             ("concat-audio", "convert-and-concat"), "on"),
+    Setting("chapterTitlesLlm", "Whether the chapter titles of a joined book, a "
+            "long comic or a recording are shown to a language model to put "
+            "right misread ones and cut off what all of them announce, such as "
+            "`Chapter Three:` (the `chapter-titles` task, see "
+            "docs/models.md): `on` or `off`",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "convert-comics", "convert-video", "generate-chapters",
+             "ingest-movies", "ingest-series", "ytdlp"), "on"),
     Setting("contentsSearchLlm", "Whether a book whose chapters its file names "
             "only number is handed to a language model to search the web for "
             "its table of contents (the `contents-search` task, see "
@@ -582,7 +614,7 @@ SETTINGS: tuple[Setting, ...] = (
             "docs/models.md): Letterboxd entry titles and years and candidate "
             "Plex film titles, years and ids are sent to the model, and nothing "
             "in Plex is changed from its answer: `on` or `off`",
-            ("plex-letterboxd-sync",), "on"),
+            ("videoserver-sync",), "on"),
     Setting("bookJunkImagesLlm", "Whether ingest-books -d asks a vision model "
             "to tell book illustrations from advertising and publisher promos "
             "(the `book-image-check` task, see docs/models.md): candidate "
@@ -790,7 +822,7 @@ SETTINGS: tuple[Setting, ...] = (
             "Letterboxd entries one language-model request suggests matches "
             "for (the `letterboxd-match` task); fewer for a model with a "
             "smaller context window or a higher reasoning effort "
-            "(docs/models.md, Batching)", ("plex-letterboxd-sync",)),
+            "(docs/models.md, Batching)", ("videoserver-sync",)),
     Setting("bookJunkImagesBatch", "The most e-book images one vision request "
             "judges (the `book-image-check` task); fewer for a model with a "
             "smaller context window (docs/models.md, Batching)",
@@ -945,14 +977,15 @@ SETTINGS: tuple[Setting, ...] = (
             "`comicChapterStyle` says: `on` or `off`", ("convert-comics",), "on"),
     Setting("comicContentsLlm", "Whether the chapter starts and titles the "
             "`comicChapterLlm` vision step read off a long comic's pages are "
-            "handed to a model that can search the web (the `comic-contents` "
-            "task, see docs/models.md), to find out what the book collects and "
-            "settle its chapters and their published titles: the book's file "
+            "handed to a model that looks at them as a whole (the "
+            "`comic-contents` task, see docs/models.md), to settle the book's "
+            "chapters and their titles, with what the web says it collects "
+            "where the model can search it: the book's file "
             "name, the names of the folders it is in and of the comics beside "
             "it, the metadata in its ComicInfo.xml, and the titles read are "
-            "sent to the model. When `off` or "
-            "with no model that can search, the vision step's confident starts "
-            "are written as they are: `on` or `off`", ("convert-comics",), "on"),
+            "sent to the model. When `off` or without an answer, the vision "
+            "step's confident starts are written as they are: `on` or `off`",
+            ("convert-comics",), "on"),
     Setting("comicChapterMinPages", "The page count a comic has to be over "
             "for convert-comics -A to look for its chapters "
             "(`comicChapterLlm`): a single issue has none worth finding",

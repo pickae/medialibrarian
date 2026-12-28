@@ -15,9 +15,11 @@ line, or the file, has the film or every film done again.
 
 from __future__ import annotations
 
+import os
 import threading
+from collections.abc import Iterable
 
-from medialib.lib import languages, plexnames, safety
+from medialib.lib import languages, plexnames, redo, safety
 
 
 def _ordered(codes: set | tuple) -> tuple:
@@ -105,3 +107,35 @@ class DoneLog:
     def _write(self) -> None:
         """The lines back to the file, one film per line as read."""
         safety.write_text(self.path, "".join(self._lines))
+
+
+class RedoneLog(DoneLog):
+    """The record under -R: a film is done only when it was done again, by
+    this run's stopped forerunner, and one done in this run is recorded for
+    ``again`` too, as ``part``, by its key."""
+
+    def __init__(self, path: str, key=None, *, again: redo.Redo,
+                 part: str) -> None:
+        super().__init__(path, key)
+        self._again = again
+        self._part = part
+
+    def _item(self, movie: str) -> str:
+        return os.sep + self._key(movie)
+
+    def announce(self, movies: Iterable[str], codes: tuple = ()) -> None:
+        """Say how many of ``movies`` an earlier run had done."""
+        if self._again.wants(self._part):
+            self._again.announce(self._part, [
+                self._item(movie) for movie in movies
+                if DoneLog.has(self, movie, codes)])
+
+    def has(self, movie: str, wanted: tuple = ()) -> bool:
+        return super().has(movie, wanted) \
+            and not self._again.again(self._part, self._item(movie))
+
+    def add(self, movie: str, codes: tuple = ()) -> bool:
+        added = super().add(movie, codes)
+        if added:
+            self._again.done(self._part, self._item(movie))
+        return added

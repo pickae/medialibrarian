@@ -222,7 +222,9 @@ before anything is fetched.
 
 `-P "<text>"` gives your own instructions for these chapters, as
 [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
-needs `-A` and `-i`. Finding ads and covers is not given them
+needs `-A` and `-i`. The search for a cover an episode lacks and the
+[search for ads](#ad-reads-in-rss-and-site-podcasts) are given them too: on ads they
+can keep any part, and lose only what they name as unwanted themselves
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Where the transcript comes from depends on the feed:

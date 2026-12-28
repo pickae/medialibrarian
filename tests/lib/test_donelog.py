@@ -3,7 +3,7 @@ kept across runs by id."""
 
 import pytest
 
-from medialib.lib import donelog
+from medialib.lib import donelog, redo
 
 pytestmark = pytest.mark.fs
 
@@ -114,3 +114,22 @@ def test_a_record_follows_the_film_across_a_server_switch(tmp_path):
                      "The Movie (1999) [imdbid-tt0000001].mkv")
     assert not later.has("Films/The Movie (1999) [imdbid-tt0000001]/"
                          "The Movie (1999) [imdbid-tt0000001] - Colorized.mkv")
+
+
+def test_under_r_a_film_is_done_only_once_done_again(tmp_path):
+    film, other = "/in/A Film {imdb-tt0000001}.mkv", "/in/B {imdb-tt0000002}.mkv"
+    path = str(tmp_path / "done.txt")
+    for one in (film, other):
+        donelog.DoneLog(path).add(one, ("en",))
+
+    def again():
+        return donelog.RedoneLog(path, again=redo.Redo(
+            "ingest-movies", str(tmp_path), ["subtitles"]), part="subtitles")
+
+    log = again()
+    assert not log.has(film, ("en",))
+    assert log.add(film, ("en", "de"))
+    # Stopped here: the next one goes on with the other film.
+    log = again()
+    assert log.has(film, ("en",)) and not log.has(other, ("en",))
+    assert donelog.DoneLog(path).has(film, ("de",))

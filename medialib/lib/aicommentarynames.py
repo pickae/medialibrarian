@@ -47,6 +47,7 @@ from typing import NamedTuple
 from medialib.lib import (
     commentarynames,
     dvdcompare,
+    instructions,
     llmbatch,
     llmclient,
     llmladder,
@@ -567,8 +568,9 @@ def name_from_intro(
         return "", ""
     request = intro_prompt(opening, title=title, year=year,
                            track_name=track_name)
-    given = _ask(models, INTRO_SYSTEM, request,
-                 usage=usage, meter_file=meter_file, log=log)
+    given = _ask(models, instructions.after(INTRO_SYSTEM,
+                                            llmroster.COMMENTARY_NAMES),
+                 request, usage=usage, meter_file=meter_file, log=log)
     answer, answered_by = given.text, given.model
     if not answer:
         return "", ""
@@ -704,7 +706,9 @@ def names_from_intros(
     # that can search, which is asked first, or else the first.
     first = next(filter(None, (llm.searching(PURPOSE) for llm in models)),
                  None) or models[0]
-    count = llmroster.batch_size(llmroster.COMMENTARY_NAMES, first)
+    count = llmroster.batch_size(
+        llmroster.COMMENTARY_NAMES, first,
+        extra_tokens=instructions.tokens(llmroster.COMMENTARY_NAMES))
     lanes = first.lanes()
 
     def ask(batch: Sequence[int]) -> None:
@@ -716,8 +720,9 @@ def names_from_intros(
         request = intros_prompt([intros[index] for index in batch],
                                 [openings[index] for index in batch],
                                 title=title, year=year)
-        given = _ask(models, INTROS_SYSTEM, request, usage=usage,
-                     meter_file=meter_file, log=log)
+        given = _ask(models, instructions.after(INTROS_SYSTEM,
+                                                llmroster.COMMENTARY_NAMES),
+                     request, usage=usage, meter_file=meter_file, log=log)
         if given.not_now:
             return
         answer, answered_by = given.text, given.model

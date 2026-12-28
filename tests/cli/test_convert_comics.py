@@ -615,7 +615,7 @@ class TestTheQueueIsFedOnlyUnfinishedBooks:
         out = tmp_path / "out"
         (out / "Series").mkdir(parents=True)
         (out / "Series" / "Old.cbz").write_bytes(b"")
-        state = cc.Run(out_path=str(out), converted=set(converted))
+        state = cc.Run(out_path=str(out), converted=dict(converted))
         records = [source + cc.UNIT + name for source, name in (
             ("Series/old name.cbr", "Series/Old.cbz"),
             ("Renamed.cbz", "Clean.cbz"),
@@ -630,7 +630,7 @@ class TestTheQueueIsFedOnlyUnfinishedBooks:
 
     def test_a_book_recorded_as_a_cbzs_source_is_set_apart(self, tmp_path):
         """Whatever it would be called this time."""
-        pending, packaged = self._split(tmp_path, converted={"Renamed.cbz"})
+        pending, packaged = self._split(tmp_path, converted={"Renamed.cbz": "Other.cbz"})
         assert [r.partition(cc.UNIT)[0] for r in packaged] == [
             "Series/old name.cbr", "Renamed.cbz"]
         assert [r.partition(cc.UNIT)[0] for r in pending] == ["New.cbz"]

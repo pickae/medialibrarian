@@ -356,3 +356,19 @@ def test_without_it_every_page_is_settled_here(run, tmp_path):
     lane.mkdir()
     run("-c", imageGpuLane=str(lane))
     assert "cpuGray" not in (lane / "manifest").read_text()
+
+
+def test_r_output_makes_every_image_again(run, tmp_path):
+    before, *_ = run()
+    written, called, output = run("-R", "output")
+    assert written == before and called == 1
+    assert "already done" not in output
+    assert "Output made again (-R): 8." in output
+
+
+def test_r_output_has_nothing_to_do_under_k(sandbox, tmp_path):
+    (tmp_path / "in").mkdir()
+    done = sandbox.run("convert-images", "-k", "-R", "output", tmp_path / "in",
+                       tmp_path / "out")
+    assert done.returncode == 1
+    assert "has nothing to do under -k" in done.stderr

@@ -34,6 +34,7 @@ from medialib.lib import (
     editionchapters,
     filmrecord,
     phaselog,
+    plexcompare,
     plexnames,
     ramscratch,
     resolutions,
@@ -43,7 +44,7 @@ from medialib.lib import (
 
 __all__ = ["backup_is_whole", "convert_remuxes", "drop_candidates",
            "has_ingested_tag", "kept_original", "mark_ingested",
-           "named_remuxes", "remux_reason"]
+           "named_remuxes", "remux_reason", "replaced_soundtracks"]
 
 # The tag the drop-backups sweep writes onto a film whose "(old)" original has
 # been verified and deleted, so the "already remuxed" check still answers yes
@@ -328,6 +329,42 @@ def backup_is_whole(movie: str, old: str, kept: tuple = ("en",)) -> str:
         return ("the copy has %d subtitle track%s where the rules keep %d"
                 % (subtitles, "s" if subtitles != 1 else "", kept_subtitles))
     return ""
+
+
+def replaced_soundtracks(movie: str, old: str, kept: tuple = ("en",)) -> list:
+    """The soundtracks of the original ``old`` that the improved copy ``movie``
+    has a better one in place of, in words: the ones the rules keep that it has
+    not, in a language it has another in."""
+    original = rules._identify(old)
+    rules._object_flags(old, original)
+    rules.decide_actions(original, movie, "", original="", spoken=(), kept=kept)
+    rules.drop_audio_descriptions(original)
+    rules.apply_surround_ladder(original)
+    left = [track for track in rules._identify(movie)
+            if track.is_audio and not track.is_commentary]
+    profile = plexcompare.read_profile(old)
+    lossless = {str(audio.track) for audio in profile.audio
+                if audio.lossless} if profile else set()
+    gone = []
+    for track in original:
+        if not track.is_audio or track.is_commentary or track.action == "drop":
+            continue
+        converted = track.id in lossless
+        codecs = (track.codec,) + (("A_OPUS", "A_FLAC") if converted else ())
+        # Converted, only the usual layouts are sure to keep their channels.
+        any_layout = converted and track.channels not in ("1", "2", "6", "8")
+        same = next((one for one in left if one.language == track.language
+                     and one.codec in codecs
+                     and (any_layout or one.channels == track.channels)), None)
+        if same is None:
+            gone.append(track)
+        else:
+            left.remove(same)
+    return ["the %s soundtrack %s (%s, %s channels)" % (
+        track.language, '"%s"' % track.name
+        if track.name not in ("", "null") else "on track " + track.id,
+        track.codec.removeprefix("A_"), track.channels) for track in gone
+        if any(one.language == track.language for one in left)]
 
 
 def has_ingested_tag(movie: str) -> bool:

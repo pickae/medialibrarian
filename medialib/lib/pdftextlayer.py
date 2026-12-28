@@ -101,17 +101,11 @@ def lay(document: pdfobjects.Document, pages: Mapping[int, Page],
         fonts = dict(document.resolved(held.get("/Resources")) or {})
         fonts["/Font"] = {**(document.resolved(fonts.get("/Font")) or {}),
                           _FONT: font}
-        shown = document.resolved(held.get("/Contents"))
-        before = shown if isinstance(shown, list) else [
-            held["/Contents"]] if held.get("/Contents") else []
         marked = number in (tagged or {})
-        document.update(sheet.ref, {
-            "/Resources": fonts,
-            "/Contents": [
-                document.add_stream(b"/Artifact BMC q\n" if marked else b"q\n"),
-                *before,
-                document.add_stream((b"\nQ EMC\n" if marked else b"\nQ\n")
-                                    + content)]})
+        document.update(sheet.ref, {"/Resources": fonts})
+        document.enclose(
+            sheet, b"/Artifact BMC q\n" if marked else b"q\n",
+            (b"\nQ EMC\n" if marked else b"\nQ\n") + content)
 
 
 def _content(page: Page, sheet: pdfobjects.Page, codes: dict[str, int],

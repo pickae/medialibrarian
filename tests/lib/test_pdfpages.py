@@ -252,3 +252,98 @@ class TestClaims:
     def test_without_verapdf_none_is_kept_to(self, monkeypatch, book):
         monkeypatch.setattr(tooldeps, "tool_present", lambda _tool: False)
         assert not pdfarchive.keeps_to(book, "2b")
+
+
+class TestSplit:
+    """A sheet that becomes two pages, and what points at it."""
+
+    @pytest.fixture
+    def halves(self, book, tmp_path):
+        """The book with page 4 cut in two, and with places on either half."""
+        document = pdfobjects.Document(str(book))
+        fourth = document.pages[3].ref
+        document.update(fourth, {"/Annots": [], "/StructParents": None, "/B": []})
+        document.update("35 0 R", {"/P": document.pages[0].ref})
+        document.update("27 0 R", {"/Dest": [3, "/XYZ", 400, 700, None]})
+        document.update("30 0 R", {
+            "/Names": ["u:five", [document.pages[4].ref, "/Fit"], "u:four",
+                       {"/D": [fourth, "/FitR", 306, 0, 612, 700]}]})
+        document.update("31 0 R", {"/A": {"/S": "/GoTo", "/D": [
+            fourth, "/XYZ", 30, 700, None]}})
+        assert pdfpages.can_split(document, 4)
+        assert not pdfpages.can_split(document, 1)
+        pdfpages.split(document, {4: pdfpages.Cut(0.5)})
+        dest = tmp_path / "halves.pdf"
+        document.write(str(dest))
+        return dest
+
+    def test_the_halves_stand_in_its_place(self, halves):
+        document = pdfobjects.Document(str(halves))
+        assert [page.crop for page in document.pages[3:5]] == [
+            (0, 0, 306, 792), (306, 0, 612, 792)]
+        assert len(document.pages) == 7 and not _lost(document)
+        assert document.resolved("2 0 R") is not None
+        assert subprocess.run(["qpdf", "--check", str(halves)],
+                              capture_output=True).returncode == 0
+
+    def test_one_half_can_go_without_the_other(self, halves, tmp_path):
+        dest = str(tmp_path / "out.pdf")
+        pdfpages.keep(str(halves), dest, [1, 2, 3, 5, 6, 7])
+        document = pdfobjects.Document(dest)
+        assert len(document.pages) == 6 and not _lost(document)
+        assert document.pages[3].crop == (306, 0, 612, 792)
+
+    def test_what_points_at_it_leads_to_the_right_one(self, halves):
+        def flat(marks):
+            for title, page, under in marks:
+                yield title, page
+                yield from flat(under)
+        assert dict(flat(_bookmarks(pdfobjects.Document(str(halves))))) == {
+            "First": 1, "Fourth": 5, "Over others": 4, "Fourth inside": 4,
+            "Fifth": 6, "Heading": None, "Fourth alone": 5}
+        document = pdfobjects.Document(str(halves))
+        links = [document.resolved(note) for note in document.resolved(
+            document.page_values(document.pages[0])["/Annots"])]
+        pages = [page.ref for page in document.pages]
+        assert pages.index(links[0]["/A"]["/D"][0]) == 3
+        # One that gives the number of a page behind it.
+        assert pages.index(links[1]["/Dest"][0]) == 6
+
+    def test_the_other_pages_keep_their_labels(self, halves):
+        document = pdfobjects.Document(str(halves))
+        labels = document.resolved(document.catalogue()["/PageLabels"])["/Nums"]
+        assert dict(zip(labels[::2], labels[1::2], strict=True)) == {
+            0: {"/S": "/r", "/St": 1}, 2: {"/S": "/D", "/St": 1},
+            4: {"/S": "/D", "/St": 2}, 5: {"/S": "/D", "/St": 3}}
+
+    @pytest.mark.parametrize("rotated,turned,first", [
+        (0, 0, (0, 0, 200, 792)), (0, 180, (412, 0, 612, 792)),
+        (90, 0, (0, 0, 612, 258.824)), (0, 270, (0, 533.176, 612, 792)),
+        (90, 270, (0, 0, 200, 792))])
+    def test_however_the_page_lies(self, tmp_path, rotated, turned, first):
+        path = str(tmp_path / "in.pdf")
+        pdfs.printed(path, b"BT ET", b"BT ET", more=b"/Rotate %d" % rotated)
+        document = pdfobjects.Document(path)
+        pdfpages.split(document, {2: pdfpages.Cut(200 / 612, turned)})
+        dest = str(tmp_path / "out.pdf")
+        document.write(dest)
+        made = pdfobjects.Document(dest).pages
+        assert len(made) == 3 and made[1].crop == pytest.approx(first, abs=0.01)
+        assert [page.turned for page in made] == [rotated] * 3
+
+    def test_pages_in_branches_are_counted_in_each(self, tmp_path):
+        path = tmp_path / "in.pdf"
+        path.write_bytes(pdfobjects.file_of([
+            b"<< /Type /Catalog /Pages 2 0 R /ViewerPreferences "
+            b"<< /Direction /R2L >> >>",
+            b"<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] "
+            b"/MediaBox [0 0 200 100] >>",
+            b"<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [4 0 R] >>",
+            b"<< /Type /Page /Parent 3 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R >>"]))
+        document = pdfobjects.Document(str(path))
+        pdfpages.split(document, {1: pdfpages.Cut(0.5), 2: pdfpages.Cut(0.4)})
+        assert document.resolved("2 0 R")["/Count"] == 4
+        assert document.resolved("3 0 R")["/Count"] == 2
+        # Read from right to left.
+        assert [page.crop[0] for page in document.pages] == [100, 0, 80, 0]

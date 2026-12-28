@@ -51,6 +51,36 @@ A chapter list is a division of the whole recording, so it is made in three pass
   them. It cannot move or add a chapter, or drop one that is long enough, and a
   title it does not name stays as it was. It is one short request, skipped for
   fewer than three chapters.
+- **The titles** are then [made better](#better-titles) as those of any chapter
+  list are. Your own instructions switch this off, as the review has followed
+  them already.
+
+### Better titles
+
+Every command that writes chapters under `-A` has a model look over their titles
+at the end, in the same way wherever they come from: a recording, file names, a
+cue sheet or the pages of a comic. This is the `chapter-titles` task. No start is
+moved, and no title is made up:
+
+1. **Repairs.** A title that the rest of the list shows to be misread, cut off or
+   in another form is put right: "Kapitl Zwei" among "Kapitel Eins" and "Kapitel
+   Drei", "Chapter 3 - Sand" among "Chapter 2: Rope" and "Chapter 4: Ice". A
+   correction is taken only if every word it puts in stands in another title too
+   and all figures stay. If the model wants to change more than half of the
+   titles, none is changed.
+2. **What all titles announce** is cut off: "Chapter Three: The Ferry" and
+   "Drittes Kapitel Die Fähre" become "The Ferry" and "Die Fähre". That goes for
+   any word for what the entries are - chapter, episode, book, part -, for a
+   series' name with a number, and for bare numbers, in any language. The model
+   only marks the words; they go where
+
+   - most titles have them, and a name of their own beside them. "Chapter
+     Three" alone stays;
+   - they all announce the same kind of thing. Titles that show what belongs to
+     what, such as series with their episodes, stay as they are.
+
+With your own instructions (`-P`) the model words the titles as you ask instead,
+and nothing is cut off. `chapterTitlesLlm=off` skips all of this.
 
 **A recording made of parts**, such as several episodes in a row each with its
 own segments, comes out as one flat list in which every part is divided the same
@@ -106,6 +136,28 @@ through.
 A transcript does not say who is speaking, so the model works speakers out from
 what they say: introductions, names, how they address each other.
 
+## Only adding, or only improving (`-O`)
+
+Without `-O` every input gets new chapters. With it, and `-A`, what an input
+holds already decides:
+
+| Phase | Inputs with chapters | Inputs without |
+| --- | --- | --- |
+| `add-chapters` | left alone | given chapters, as above |
+| `improve-chapters` | their own chapters with [better titles](#better-titles) | left alone |
+| both, separated by a comma | better titles | given chapters |
+
+    generate-chapters -A -w -O add-chapters,improve-chapters talks/ chapters/
+
+One chapter for the whole of a recording counts as none. `improve-chapters`
+needs no transcript, so it takes seconds a file. It never moves a start, and
+where a recording's chapters are only numbers it looks for the book's table of
+contents first, as [`concat-audio`](concat-audio.md#chapters-and-cover) does.
+`-P` says how you want the titles.
+
+The same two words work in [`concat-audio`](concat-audio.md#books-that-are-joined-already--o)
+and [`convert-comics`](convert-comics.md#single-phase-sweeps--o).
+
 ## Making them again (`-R`)
 
 `-R chapters` makes the chapter files again that are there already, for
@@ -123,10 +175,22 @@ transcript that is there is used again, not made again.
 
 The run says at the start how many files it is about, and at the end how many
 had their chapters replaced. `-R` always needs the word, is not a setting, and
-is not handed on to other commands. `convert-audio`, `convert-video`,
-`convert-comics`, `ingest-movies` and `ingest-series` take `-R chapters` too, by
-the same rules, each with its own folder under `logs/`; `ocr-document` takes
-`-R output`.
+is not handed on to other commands. Other commands take it too, by the same
+rules, each with its own folder under `logs/`:
+
+| Command | `-R` takes |
+| --- | --- |
+| `convert-audio`, `convert-comics`, `convert-video` | `chapters`, `output` |
+| `ingest-movies`, `ingest-series` | `chapters`, `names`, `subtitles` |
+| `concat-audio`, `convert-and-concat`, `convert-images`, `ingest-books`, `ocr-document`, `read-library` | `output` |
+| `transcribe-audio` | `transcripts` |
+| `find-covers` | `covers` |
+
+**`-R output` makes the whole file anew** from its source and the options given,
+and puts it in the place of the one that is there. What the old one had and the
+source does not, such as chapters a model made, is not carried over: give `-A`
+to have a model make them again. The chapters of a file replaced so are kept
+under `replaced/` as well.
 
 ## Into the files themselves (`-w`)
 

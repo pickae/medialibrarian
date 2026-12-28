@@ -16,7 +16,9 @@ Three conventions live in one file name, and they do not commute:
   into one playable item.
 
 The stacking suffix is matched at the END of the name, so it has to stay last:
-an id or edition tag appended after it stops the parts stacking at all.
+an id or edition tag appended after it stops the parts stacking at all. Jellyfin
+takes a folder's files for versions of one film only where a " - " follows the
+name they share, so its parts are written " - Part1" there. Both are read.
 
 Everything in this module is a pure string operation over one folder's listing;
 the caller does the renaming. It is written to be idempotent - feeding it names
@@ -449,26 +451,18 @@ def converted_stem(stem: str) -> str:
     if match:
         return "%s{edition-%s %s}%s" % (stem[:match.start()], match.group(1),
                                         CONVERTED_EDITION, stem[match.end():])
-    _edition, part, eaten = _markers(stem)
+    at = _part_start(stem)
+    head, part = stem[:at].rstrip(), stem[at:].strip()
     span = _edition_span(stem)
+    if not span and not _labels_editions():
+        return "%s {edition-%s}%s" % (head, CONVERTED_EDITION,
+                                      " " + part if part else "")
+    label = CONVERTED_EDITION
     if span:
-        start, _end, label = span
-        words = label.split()
-        head = " ".join(words[:len(words) - eaten])
-        tail = " ".join(words[len(words) - eaten:])
-        return "%s - %s %s%s" % (stem[:start].rstrip(), head, CONVERTED_EDITION,
-                                 " " + tail if tail else "")
-    if part:
-        words = stem.split()
-        head = " ".join(words[:len(words) - eaten])
-        if _labels_editions():
-            return "%s - %s %s" % (head, CONVERTED_EDITION,
-                                   " ".join(words[len(words) - eaten:]))
-        return "%s {edition-%s} %s" % (head, CONVERTED_EDITION,
-                                       " ".join(words[len(words) - eaten:]))
-    if _labels_editions():
-        return "%s - %s" % (stem, CONVERTED_EDITION)
-    return "%s {edition-%s}" % (stem, CONVERTED_EDITION)
+        head = stem[:span[0]].rstrip()
+        label = "%s %s" % (" ".join(span[2].split()), CONVERTED_EDITION)
+    part = part.lstrip("- ")
+    return "%s - %s%s" % (head, label, " - " + part if part else "")
 
 
 def film_key(stem: str) -> str:
@@ -483,17 +477,12 @@ def film_key(stem: str) -> str:
     with no tag on either side is the release's own writing of itself, and
     stays.
     """
-    _edition, part, eaten = _markers(stem)
-    words = stem.split()
-    if eaten:
-        words = words[:len(words) - eaten]
-    text = " ".join(words)
-    if ID_TAG_RE.search(text):
-        span = _edition_span(text)
-        if span:
-            text = text[:span[0]] + text[span[1]:]
-    words = ID_TAG_RE.sub(" ", EDITION_RE.sub(" ", text)).split()
-    return " ".join(words)
+    text = stem[:_part_start(stem)]
+    span = _edition_span(text)
+    if span and (ID_TAG_RE.search(text) or EDITION_RE.search(text)):
+        # With the dash some names hold the tag off with.
+        text = text[:span[0]].rstrip().removesuffix(" -") + text[span[1]:]
+    return " ".join(ID_TAG_RE.sub(" ", EDITION_RE.sub(" ", text)).split())
 
 
 def _markers(stem: str) -> tuple:
@@ -517,6 +506,22 @@ def _markers(stem: str) -> tuple:
         if loose:
             return edition, loose.group(1) + words[-1], len(words) - index
     return edition, "", 0
+
+
+def _part_start(stem: str) -> int:
+    """Where the stacking token at the end of ``stem`` begins, the dash that
+    holds it off the name included; the end of a stem that has none there."""
+    _edition, part, eaten = _markers(stem)
+    if not part:
+        return len(stem)
+    start = _word_start(stem, eaten)
+    if _markers(stem[start:])[1] != part:
+        # A tag stands after it.
+        return len(stem)
+    head = stem[:start].rstrip()
+    if head.endswith(" -"):
+        head = head[:-2].rstrip()
+    return len(head)
 
 
 def read_stem(base: str, stem: str) -> tuple:
@@ -575,14 +580,15 @@ def _edition_span(stem: str) -> tuple:
     text), or () where it is written nowhere.
 
     The Plex tag is found by :data:`EDITION_RE`. The Jellyfin label is the
-    name's last " - …", searched only after its last tag and its last year:
-    the label is the last thing in the name, and a dash earlier in it is the
-    name's own. A part token standing just before the dash names the part's
+    name's last " - …" before its stacking token, searched only after its last
+    tag and its last year: nothing else follows the label, and a dash earlier
+    in the name is the name's own. A part token standing just before the dash names the part's
     own edition - "Part 1 - The Escape" - and is not one.
     """
     match = EDITION_RE.search(stem)
     if match:
         return match.start(), match.end(), match.group(1)
+    stem = stem[:_part_start(stem)]
     last = 0
     for match in ID_TAG_RE.finditer(stem):
         last = max(last, match.end())
@@ -601,7 +607,8 @@ def plex_stem(base: str, tag: str, edition: str, part: str) -> str:
     """The name the server wants, assembled in the one order that works: the
     film, its id, its edition, and the stacking token last. The edition is
     written the way the mediaServerNaming setting writes editions - the
-    server's own tag, or its version label after the name."""
+    server's own tag, or its version label after the name. A server that reads
+    labels takes the part for the end of one, and is given the same dash."""
     stem = base + " " + tag if tag else base
     if edition:
         if _labels_editions():
@@ -609,7 +616,7 @@ def plex_stem(base: str, tag: str, edition: str, part: str) -> str:
         else:
             stem += " {edition-" + edition + "}"
     if part:
-        stem += " " + part
+        stem += (" - " if _labels_editions() else " ") + part
     return stem
 
 
@@ -1180,6 +1187,8 @@ def conform_to_folder(base: str, tag: str, stem: str) -> tuple:
         if loose is not None:
             part = loose.group(1) + words[-1]
             del words[-2:]
+    if part and words and words[-1] == "-":
+        words.pop()
 
     have = _word_counter(words)
     folder = _word_counter(base.split())
@@ -1287,10 +1296,8 @@ def retag(stem: str, tag: str) -> str:
     span = _edition_span(stem)
     if span:
         cuts.append(span[0])
-    _edition, part, eaten = _markers(stem)
-    if part:
-        cuts.append(_word_start(stem, eaten))
-    cut = min(cuts) if cuts else len(stem)
+    cuts.append(_part_start(stem))
+    cut = min(cuts)
     head = stem[:cut].rstrip()
     tail = stem[cut:].strip()
     return head + " " + tag + (" " + tail if tail else "")

@@ -53,8 +53,10 @@ USAGE_HEAD = """Usage:
     Options
     -------"""
 
-# What -R does again: the chapters of the films or episodes and the extras.
-REDO_PARTS = (redo.CHAPTERS,)
+# What -R does again: the chapters of the films or episodes and the extras,
+# the names of the extras the model was asked about, and the subtitles recorded
+# as done.
+REDO_PARTS = (redo.CHAPTERS, redo.NAMES, redo.SUBTITLES)
 
 OPT_SPEC = """
 r |  | also convert the remuxes, last of all, with convert-video -k,
@@ -82,12 +84,17 @@ A |  | let language models help (docs/models.md): in a full ingest
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
 """ + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
-P | <text> | with -A: your own instructions for the extras' chapters:
-                  where they start and how they are titled, e.g. "a chapter
-                  per scene". The model then reasons at medium effort and may
-                  search the web where it can. Not used for any other step -A
-                  helps with. With -O, extras-chapters has to be among the
-                  phases.
+P | <text> | with -A: your own instructions for the chapters and for
+                  names. For the extras' chapters, where they start and how
+                  they are titled, e.g. "a chapter per scene"; the model then
+                  reasons at medium effort and may search the web where it
+                  can. For chapters from ChapterDB, which set an episode
+                  gets and how its titles are translated. For names, those
+                  of extras whose file names say nothing, of numbered
+                  commentaries, and of the speakers in their transcripts.
+                  They make no step ask a model that would not, and no other
+                  step is given them. With -O, one of layout, commentary,
+                  names, chapters and extras-chapters has to be named.
 w |  | with -O tagging, subtitles, names or backups: carry out what
                   their dry run only prints. On its own it is refused.
 i | <file> | with -O tagging: the unmatched list, filled in with ids, read
@@ -745,13 +752,15 @@ def episode_numbers(path: str, show: seriesidentify.Show | None) \
 
 
 def plan_renames(show_path: str, show: seriesidentify.Show,
-                 naming=None, spelling: str = "") -> list[Rename]:
+                 spelling: str = "") -> list[Rename]:
     """Every rename that names a show folder for the catalogue's show: the
     episodes (with their sidecars) first, then the season folders, then the
     series folder itself - each episode named after the catalogue's title of
     its first episode. ``spelling`` is the title to write, where the
-    folder's own spelling of the show is one the catalogue knows."""
-    naming = naming or seriesnames.style()
+    folder's own spelling of the show is one the catalogue knows.
+
+    What is named right for the other server is left alone where this one reads
+    it: every episode, and a folder with its id in curly brackets."""
     provider, number = show.tag_provider()
     tag = plexnames.id_tag(provider, number)
     title = spelling or show.title
@@ -761,14 +770,15 @@ def plan_renames(show_path: str, show: seriesidentify.Show,
     for _season, folder in [(None, show_path)] \
             + seriesfolders.season_folders(show_path):
         names = sorted(movies._names_in(folder))
+        # The files of each episode, and what each is called in every style.
+        found: dict[tuple, dict[str, list[str]]] = {}
         for name in names:
             path = os.path.join(folder, name)
             # A converted copy is an episode of its own, a second version; a
             # kept original follows its episode as a sidecar.
-            old_copy = (plexnames.is_kept_copy(name)
-                        and not plexnames.is_converted_copy(name))
-            if not os.path.isfile(path) or not seriesfolders.is_video(name) \
-                    or old_copy or seriesnames.is_inline_extra(name):
+            if not os.path.isfile(path) or seriesnames.is_inline_extra(name) \
+                    or not (seriesfolders.is_video(name)
+                            or plexnames.is_converted_copy(name)):
                 continue
             numbers = episode_numbers(path, show)
             if numbers is None:
@@ -779,21 +789,32 @@ def plan_renames(show_path: str, show: seriesidentify.Show,
             part = read.part if read else ""
             episode = show.episode(season, eps[0])
             episode_title = episode.title if episode else ""
-            stem, extension = os.path.splitext(name)
-            wanted = seriesnames.episode_name(
-                base, season, eps, episode_title, extension.lower(), part,
-                version, naming)
-            wanted_stem = os.path.splitext(wanted)[0]
-            if wanted != name:
-                renames.append(Rename(path, os.path.join(folder, wanted)))
-                renames.extend(_sidecar_renames(folder, names, stem,
-                                                wanted_stem, name))
+            extension = os.path.splitext(name)[1].lower()
+            found.setdefault((season, tuple(eps)), {})[name] = [
+                seriesnames.episode_name(base, season, eps, episode_title,
+                                         extension, part, version, style)
+                for style in seriesnames.styles()]
+        for files in found.values():
+            # Copies of one episode are read as such where they are named alike.
+            if any(list(files) == list(alike)
+                   for alike in zip(*files.values(), strict=True)):
+                continue
+            for name, (wanted, *_others) in files.items():
+                if wanted == name:
+                    continue
+                renames.append(Rename(os.path.join(folder, name),
+                                      os.path.join(folder, wanted)))
+                renames.extend(_sidecar_renames(
+                    folder, names, os.path.splitext(name)[0],
+                    os.path.splitext(wanted)[0], name))
     for season, folder in seriesfolders.season_folders(show_path):
         wanted = seriesnames.season_folder_name(season)
         if os.path.basename(folder) != wanted:
             renames.append(Rename(folder, os.path.join(show_path, wanted)))
     folder_name = plexnames.folder_name(base, tag)
-    if os.path.basename(show_path.rstrip("/\\")) != folder_name:
+    # Both servers read an id in curly brackets.
+    if os.path.basename(show_path.rstrip("/\\")) not in (
+            folder_name, plexnames.folder_name(base, plexnames.canonical_id(tag))):
         renames.append(Rename(show_path, os.path.join(
             os.path.dirname(show_path.rstrip("/\\")), folder_name)))
     return renames

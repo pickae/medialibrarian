@@ -21,10 +21,13 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from medialib.cli import ingest_movies as rules
+from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
+    acrosscuts,
     aieditions,
     chapterdb,
     commentarytranscription,
+    cutmap,
     filmfolders,
     librarymatch,
     llmclient,
@@ -40,7 +43,8 @@ from medialib.lib import (
     subtiming,
 )
 
-__all__ = ["compare_roots", "folder_key", "timing_of", "transcripts_beside"]
+__all__ = ["Sync", "across_of", "compare_roots", "folder_key", "timing_of",
+           "transcripts_beside"]
 
 # How each verdict is said, and counted at the end.
 _VERDICTS = {
@@ -608,10 +612,12 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             "mounted?): not compared")
         return "unread"
     if made is not None and made.timing is not None:
-        timing, untimed = made.timing, ""
+        sync = Sync(made.timing)
     else:
-        timing, untimed = timing_of(new, old)
-    comparison = plexcompare.compare(new, old, timing)
+        sync = timing_of(new, old)
+    timing = sync.timing
+    comparison = plexcompare.compare(new, old, timing,
+                                     sync.untimed if sync.cut_inside else "")
     log("  " + _VERDICTS[comparison.verdict][0])
     for reason in comparison.versions:
         log("    " + reason)
@@ -624,21 +630,27 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             log("    %s has %s" % (said, _the(point)))
     if timing is not None:
         log("    " + timing.describe(new.seconds))
-    elif untimed and comparison.verdict != "different":
-        log("    not in sync: " + untimed)
+    elif sync.untimed and comparison.verdict != "different":
+        log("    not in sync: " + sync.untimed)
     if made is not None:
         for line in made.carried:
             log("    carried from it: " + line)
         for line in made.left:
             log("    not carried: " + line)
-    elif comparison.verdict in ("mixed", "old"):
+        return comparison.verdict
+    across = across_of(new, old, sync, log) if trackmodel.across_cuts() else None
+    if across is not None or comparison.verdict != "different":
+        sound = Soundtracks(new, old, sync)
         would = plexcarry.plan(
-            new, old, timing, untimed,
+            new, old, timing, sync.untimed,
             keeps_for(movie) if keeps_for is not None else lambda _audio: True,
             transcripts_beside(old.path), chapterdb.existing_chapters(old.path),
             keep_audio="audio" in keep_parts,
             keep_tracks="tracks" in keep_parts,
-            subtitle_timing=lambda: subtiming.timing_between(new, old))
+            subtitle_timing=lambda: subtiming.timing_between(new, old),
+            same=sound.same, in_step=sound.in_step,
+            better_audio=trackmodel.better_audio(), across=across,
+            fill=trackmodel.across_cuts() == "padding")
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:
@@ -646,29 +658,102 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
     return comparison.verdict
 
 
-def timing_of(new, old) -> tuple:
-    """Where the old file's moments fall in the new one, and "" - or None,
-    and why the two cannot be put in sync."""
+class Sync(NamedTuple):
+    """Where the old file's moments fall in the new one, or None and why the
+    two cannot be put in sync; ``cut_inside`` where that is because they were
+    found to be cut differently. ``pair`` are the soundtracks it was measured
+    on, and ``offset`` what was measured."""
+
+    timing: plexcompare.Timing | None
+    untimed: str = ""
+    cut_inside: bool = False
+    pair: tuple = ()
+    offset: plexcompare.Offset | None = None
+
+
+class Soundtracks:
+    """How the soundtracks of two files relate, each pair measured once."""
+
+    def __init__(self, new, old, sync: Sync) -> None:
+        self.new, self._old = new, old
+        self._offsets: dict = {}
+        if sync.offset is not None:
+            mine, theirs = sync.pair
+            self._offsets[mine.track, theirs.track] = sync.offset
+
+    def same(self, mine, theirs) -> bool | None:
+        """Whether a soundtrack of each file are one recording - None where it
+        cannot be said, as without numpy to measure it."""
+        pair = mine.track, theirs.track
+        if pair not in self._offsets:
+            try:
+                self._offsets[pair] = plexcompare.measure_offset(
+                    self.new, self._old, (mine, theirs))
+            except ImportError:
+                return None
+        return self._offsets[pair].same_recording
+
+    def in_step(self, theirs, timing: plexcompare.Timing):
+        """The timing of the old file's soundtrack ``theirs``: ``timing``, the
+        files' own, unless the pairs measured with it say otherwise. None where
+        they show it to be cut differently."""
+        offsets = [offset for (_mine, track), offset in self._offsets.items()
+                   if track == theirs.track]
+        offsets.sort(key=lambda offset: offset.same_recording is not True)
+        for offset in offsets:
+            own = offset.timing()
+            if own is not None:
+                apart = max(abs(own.to_new(at) - timing.to_new(at))
+                            for at in (0.0, self._old.seconds))
+                close = apart * 1000 <= plexcompare.CONSISTENT_MS
+                return timing if close and not offset.same_recording else own
+        return None if any(offset.cut_inside for offset in offsets) else timing
+
+
+def timing_of(new, old) -> Sync:
+    """What the two soundtracks say of how the two files line up."""
     if not plexcompare.worth_measuring(new, old):
-        return None, (plexcompare.editions_differ(new, old)
-                      or "their lengths are a version apart")
+        return Sync(None, plexcompare.editions_differ(new, old)
+                    or "their lengths are a version apart")
     pair = plexcompare.audio_pair(new, old)
     if pair is None:
-        return None, "one of them has no soundtrack"
+        return Sync(None, "one of them has no soundtrack")
     try:
         offset = plexcompare.measure_offset(new, old, pair)
     except ImportError:
-        return None, "numpy is not installed to measure it"
+        return Sync(None, "numpy is not installed to measure it")
     if not offset.measured:
-        return None, "no stretch of the two soundtracks matched"
+        return Sync(None, "no stretch of the two soundtracks matched")
     timing = offset.timing()
-    if timing is None:
-        return None, ("the offset changes along the film (%s): cut "
-                      "differently inside it" % ", ".join(
-                          "%s at %s" % ("%+d ms" % ms if ms is not None
-                                        else "no match", _clock(at))
-                          for at, ms in zip(offset.at, offset.ms, strict=True)))
-    return timing, ""
+    if timing is not None:
+        return Sync(timing, pair=pair, offset=offset)
+    points = ", ".join(
+        "%s at %s" % ("%+d ms" % ms if ms is not None else "no match", _clock(at))
+        for at, ms in zip(offset.at, offset.ms, strict=True))
+    if offset.cut_inside:
+        return Sync(None, "the offset changes along the film (%s): cut "
+                    "differently inside it" % points, cut_inside=True)
+    return Sync(None, "too few stretches of the two soundtracks matched (%s)"
+                % points)
+
+
+def across_of(new, old, sync: Sync, log) -> acrosscuts.Across | None:
+    """How the old file goes into the new one where it is another cut of the film,
+    from every frame of both; None where there is no need, or no map."""
+    if sync.timing is not None or not (
+            sync.cut_inside or plexcompare.editions_differ(new, old)
+            or not plexcompare.worth_measuring(new, old)) \
+            or not plexcarry.worth_mapping(new, old):
+        return None
+    pair = plexcompare.audio_pair(new, old)
+    log("  Comparing with the library's cut, frame by frame: " + old.path)
+    try:
+        return acrosscuts.across(cutmap.cut_map(
+            new.path, old.path,
+            (pair[0].stream, pair[1].stream) if pair else (0, 0)), old.path)
+    except (cutmap.NoMapError, ImportError) as why:
+        log("  WARNING: nothing can be taken from the library's cut: %s" % why)
+        return None
 
 
 def transcripts_beside(library: str):

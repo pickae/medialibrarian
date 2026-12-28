@@ -13,7 +13,7 @@ import zlib
 
 import pytest
 
-from medialib.lib import llmclient, llmroster, ocrengines, pdfobjects, pdfocr
+from medialib.lib import headinglook, llmclient, llmroster, ocrengines, pdfobjects, pdfocr
 from medialib.lib.pdftextlayer import Box, Line, Word
 from tests import pdfs
 
@@ -513,3 +513,24 @@ def test_a_scan_can_be_searched(tmp_path, monkeypatch):
         document.page_values(document.pages[0])["/Annots"])[0]
     assert document.resolved(annotation)["/A"]["/URI"] == \
         "u:https://www.example.org/tides"
+
+
+@pytest.mark.pure
+@pytest.mark.parametrize("size,requests", [(60, 1), (1, 3)])
+def test_headings_seen_in_one_request_are_not_looked_at_again(
+        monkeypatch, size, requests):
+    asked = []
+
+    def ask(_model, _system, prompt, *_args, **_kwargs):
+        asked.append(prompt)
+        return "2|1" if "level|heading" in prompt else "1|1\n2|2"
+    monkeypatch.setattr(_Model, "ask", ask)
+    monkeypatch.setattr(_Model, "serving", lambda model, *_a, **_k:
+                        contextlib.nullcontext(model))
+    monkeypatch.setattr(pdfocr.llmroster, "batch_size", lambda *_args: size)
+    told = pdfocr._Headings([_Model()])
+    told.choose([pdfocr.pdfstructure.Candidate((page, 0), 2.0, "Mud")
+                 for page in (1, 2)])
+    look = told.look([headinglook.Shown("1 Mud", 1, 1, True),
+                      headinglook.Shown("Sand", 2, 2, False)])
+    assert len(asked) == requests and look == ([1, 1] if requests > 1 else [1, 2])

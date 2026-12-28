@@ -27,9 +27,10 @@ import hashlib
 import os
 import re
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from medialib import commands
 from medialib.cli import ingest_movies as rules
@@ -46,7 +47,7 @@ from medialib.lib import (
 )
 from medialib.lib.runlog import log
 
-__all__ = ["TOOL", "EXTRAS_FOLDER", "Source", "Job", "DoneRecord",
+__all__ = ["Clips", "TOOL", "EXTRAS_FOLDER", "Source", "Job", "DoneRecord",
            "find_discs", "has_discs", "disc_key", "record_for", "read_disc",
            "read_discs", "rip_title", "rip_jobs", "rip_scratch", "length_fits",
            "keep_discs", "within",
@@ -191,18 +192,39 @@ def disc_key(source: Source) -> str:
         return ""
 
 
+class Clips(NamedTuple):
+    """What a title of a disc is made of: how long it runs and the disc's clips it
+    plays, in order. Two cuts on one disc share most of them."""
+
+    seconds: int
+    clips: tuple[int, ...]
+
+
+def _clips_said(text: str) -> dict[int, Clips]:
+    said = {}
+    for part in text.split(";"):
+        title, _colon, rest = part.partition(":")
+        seconds, _colon, clips = rest.partition(":")
+        numbers = clips.split(",")
+        if title.isdigit() and seconds.isdigit() and all(n.isdigit() for n in numbers):
+            said[int(title)] = Clips(int(seconds), tuple(map(int, numbers)))
+    return said
+
+
 class DoneRecord:
     """Which titles of which disc are in place, kept in ``path``: one disc
     per line - its key, a tab, the titles in place, a tab, ``complete``
-    once every title it was planned for is, and the path it was last seen
-    under, for whoever reads the file. Deleting a line has that disc ripped
-    again."""
+    once every title it was planned for is, the path it was last seen
+    under, for whoever reads the file, and what each title in place is made
+    of: its number, its seconds and its clips. Deleting a line has that disc
+    ripped again."""
 
     def __init__(self, path: str) -> None:
         self.path = path
         self._done: dict[str, set[int]] = {}
         self._complete: set[str] = set()
         self._where: dict[str, str] = {}
+        self._clips: dict[str, dict[int, Clips]] = {}
         if not path:
             return
         try:
@@ -221,6 +243,7 @@ class DoneRecord:
             if len(fields) > 2 and fields[2] == "complete":
                 self._complete.add(key)
             self._where[key] = fields[3] if len(fields) > 3 else ""
+            self._clips[key] = _clips_said(fields[4]) if len(fields) > 4 else {}
 
     def done(self, key: str) -> set[int]:
         return set(self._done.get(key, ())) if key else set()
@@ -228,10 +251,17 @@ class DoneRecord:
     def complete(self, key: str) -> bool:
         return bool(key) and key in self._complete
 
+    def clips(self) -> list[list[Clips]]:
+        """The clip lists of the titles in place, those of one disc together."""
+        return [list(titles.values()) for titles in self._clips.values() if titles]
+
     def record(self, key: str, titles: set[int], complete: bool,
-               where: str) -> None:
+               where: str, made_of: Iterable[discimages.Title] = ()) -> None:
         if not key:
             return
+        self._clips.setdefault(key, {}).update(
+            (title.index, Clips(title.seconds, title.segments))
+            for title in made_of if title.index in titles and title.segments)
         self._done[key] = set(titles)
         if complete:
             self._complete.add(key)
@@ -240,10 +270,12 @@ class DoneRecord:
         self._where[key] = where
         if not self.path:
             return
-        lines = ["%s\t%s\t%s\t%s" % (
+        lines = ["%s\t%s\t%s\t%s\t%s" % (
             disc, ",".join(str(index) for index in sorted(indexes)),
             "complete" if disc in self._complete else "partial",
-            self._where.get(disc, ""))
+            self._where.get(disc, ""),
+            ";".join("%d:%d:%s" % (title, made.seconds, ",".join(map(str, made.clips)))
+                     for title, made in sorted(self._clips.get(disc, {}).items())))
             for disc, indexes in sorted(self._done.items())]
         try:
             safety.write_text(self.path, "\n".join(lines) + "\n")
@@ -489,7 +521,7 @@ def rip_plan(state: runstate.State, root: str, folder: str, sources: list[Source
         for index, key in enumerate(keys):
             wanted = {pick.title for pick in picks if pick.disc == index}
             record.record(key, done[index], wanted <= done[index],
-                          sources[index].path)
+                          sources[index].path, discs[index].titles)
 
     jobs = []
     for pick in picks:

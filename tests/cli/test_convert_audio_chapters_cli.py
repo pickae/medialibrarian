@@ -57,6 +57,8 @@ def convert(sandbox, tmp_path):
         os.environ, WHISPERLOG=str(tmp_path / "whisper.calls"),
         MODELLOG=str(tmp_path / "model.calls"),
         llmUrl="http://model.test/v1", llmModel="stub")
+    # The tests allow models everywhere; here only -A does.
+    sandbox.environment.pop("AI_ALLOWED", None)
     inputs = tmp_path / "in"
     inputs.mkdir()
     for name in ("plain.m4a", "chaptered.m4a"):
@@ -128,8 +130,11 @@ def test_p_puts_the_instructions_into_every_request(convert, tmp_path):
     said = _run(convert, tmp_path, "-A", "-P", "Name each speaker.")
     assert "reasoning at medium effort" in said
     requests = (tmp_path / "model.calls").read_text().splitlines()
-    assert len(requests) == 2
-    assert all(line.endswith("effort=medium asked=True") for line in requests)
+    # The one more is about the titles the other source brought along.
+    made = [line for line in requests if not line.startswith("The work: chaptered")]
+    assert len(made) == 2 and len(requests) == 3
+    assert all(line.endswith("effort=medium asked=True") for line in made)
+    assert all(line.endswith("asked=True") for line in requests)
 
 
 def test_a_parent_s_instructions_are_followed_and_switch_nothing_on(

@@ -24,9 +24,10 @@ that holds none is refused before the run spends itself on it.
 
 import os
 import sys
+import time
 
 from medialib import commands
-from medialib.cli import convert_audio_books
+from medialib.cli import concat_audio, convert_audio_books
 from medialib.launch import launch
 from medialib.lib import (
     archives,
@@ -36,6 +37,7 @@ from medialib.lib import (
     mobilenames,
     onlinecover,
     ramscratch,
+    redo,
     runcontext,
     runlog,
     safety,
@@ -84,6 +86,8 @@ USAGE_HEAD = """Usage:
     OPTIONS
     ======="""
 
+REDO_PARTS = (redo.OUTPUT,)
+
 OPT_SPEC = """
 d | <layout> | The widest channel layout of a book, handed to convert-audio:
             {downmixes}. Default {downmix}
@@ -93,20 +97,26 @@ b | <bitrate> | The conversion's bitrate, handed to convert-audio -b.
 i |  | Clean the names in the input folders first.
 k |  | Keep the output names as they are, handed to concat-audio -k;
             by default they are made safe for Android and iOS.
+P | <text> | With -A: your own instructions for the chapter titles, the
+            tags and the cover of the books, as concat-audio -P takes
+            them.
 e | <codec> | output encoding of the transcoding phase, handed to
             convert-audio: {codecs}. aac and xheaac are written as .m4a,
             which the concatenating phase joins into an .m4b; xheaac
             needs an external encoder.
             Default {codec}
-""".format(codecs=" or ".join(enums.AUDIO_CODECS), codec=DEFAULT_CODEC,
+{redo}
+""".format(redo=redo.option(REDO_PARTS).replace(" " * 20, " " * 12),
+           codecs=" or ".join(enums.AUDIO_CODECS), codec=DEFAULT_CODEC,
            downmixes=", ".join(enums.AUDIO_DOWNMIXES),
            downmix=enums.DEFAULT_AUDIO_DOWNMIX)
 
 OPT_VARS = ("d:downmix s:subFolders c:onlyConcat b:bitrate i:inputClean "
-            "e:outputCodec k:keepNames")
+            "e:outputCodec k:keepNames P:instructions "
+            "R:redo")
 OPT_COLUMN = 12
 OPT_LONG = ("d:downmix s:sub-folders c:only-concat b:bitrate i:clean-input "
-            "e:encoding k:keep-names")
+            "e:encoding k:keep-names P:prompt R:redo")
 
 # Checked here and not left to the child: the transcode comes last, so
 # a typo would surface only after the cleaning and unpacking have run.
@@ -351,6 +361,15 @@ def main(argv: list, program: str = "convert-and-concat",
     if paths is None:
         return 1
 
+    # The instructions are for the model -A asks; without it there is none.
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
+    concat_audio.announce_instructions()
+
     # The load other processes put on the machine, read before this run's own
     # phases add to it - the unpacking can keep every core busy - and handed
     # to the transcoding phase, whose chunk decision weighs it.
@@ -378,6 +397,7 @@ def main(argv: list, program: str = "convert-and-concat",
     if not os.path.isdir(in_path):
         clioptions.refuse_missing_dir(declaration, result.positionals[0])
         return 1
+    again = (program, script_dir, sorted(parts), (in_path, out_path))
 
     # The concatenating phase writes the same kind of file the transcoding one
     # reads, so an output inside the input would hand the next run its own books.
@@ -434,14 +454,15 @@ def main(argv: list, program: str = "convert-and-concat",
             stage = _unpack_phase(in_path, archive_types, archive_depth)
             _stop_if_interrupted()
             failed = _concat_phase(in_path, out_path, stage, sub_folders,
-                                   script_dir, keep_names) > 0
+                                   script_dir, keep_names,
+                                   redo.Redo(*again)) > 0
         else:
             progress("PHASE 2/2: converting to %s, and joining each book as "
                      "soon as its files are done" % codec)
             failed = not _convert_and_join(
                 in_path, out_path, temp_path, archive_types, archive_depth,
                 _transcode_options(downmix, bitrate, codec, sub_folders),
-                keep_names, script_dir)
+                keep_names, script_dir, again)
 
         if not only_concat or stage:
             progress("Cleaning up RAM temp folder")
@@ -676,7 +697,8 @@ def _shelf_target(out_path: str, name: str, keep_names: bool) -> str:
 
 def _convert_and_join(in_path: str, out_path: str, temp_path: str,
                       archive_types, depth: int, options: list,
-                      keep_names: bool, script_dir: str) -> bool:
+                      keep_names: bool, script_dir: str,
+                      again: tuple = ()) -> bool:
     """Everything converted and joined by one run of the transcoder, whose
     queue unpacks the archives and joins each book too, as soon as each can be.
     Whether every book was made."""
@@ -712,7 +734,8 @@ def _convert_and_join(in_path: str, out_path: str, temp_path: str,
         raise SystemExit(safety.no_scratch())
     ramscratch.add_exit_cleanup([plan_dir])
     plan = os.path.join(plan_dir, "books.json")
-    convert_audio_books.write_plan(plan, shelves, claimed, stage, keep_names)
+    convert_audio_books.write_plan(plan, shelves, claimed, stage, keep_names,
+                                   again)
     runcontext.settle(convert_audio_books.PLAN_VARIABLE, plan)
     try:
         done = commands.run_command("convert-audio",
@@ -733,7 +756,7 @@ def _refuse_without_groups(in_path: str) -> None:
 
 
 def _concat_phase(in_path, out_path, stage, sub_folders, script_dir,
-                  keep_names=False) -> int:
+                  keep_names=False, again: redo.Redo = redo.NOTHING) -> int:
     """Every book concatenated as it lies, for -c; returns how many of the
     concat-audio runs failed one or more of theirs."""
     os.chdir(in_path)
@@ -741,6 +764,7 @@ def _concat_phase(in_path, out_path, stage, sub_folders, script_dir,
     # target disk.
     os.makedirs(out_path, exist_ok=True)
     progress("PHASE 3/3: concatenating audio")
+    runcontext.settle(concat_audio.SINCE_VARIABLE, str(time.time_ns()))
 
     # The input, and what came out of its archives.
     roots = [in_path]
@@ -767,8 +791,9 @@ def _concat_phase(in_path, out_path, stage, sub_folders, script_dir,
             progress("Concatenating subfolder %d/%d: %s -> %s"
                      % (index, len(sub_dirs), name, os.path.basename(target)))
             os.makedirs(target, exist_ok=True)
-            if not _concat_one(sub_dir, target, script_dir, keep_names):
+            if not _concat_one(sub_dir, target, script_dir, keep_names, again):
                 failed.append(name)
+        again.finish(say=False)
         return _failed_concatenations(failed, len(sub_dirs))
 
     unit_roots = [root for root in roots if holds_concat_unit(root)]
@@ -781,14 +806,21 @@ def _concat_phase(in_path, out_path, stage, sub_folders, script_dir,
     failed = []
     for root in unit_roots:
         progress("Concatenating single output folder: " + root)
-        if not _concat_one(root, out_path, script_dir, keep_names):
+        # The archives' folder is another one in every run.
+        if not _concat_one(root, out_path, script_dir, keep_names, again,
+                           os.path.join(out_path, "input" if root == in_path
+                                        else "archives")):
             failed.append(root)
+    again.finish(say=False)
     return _failed_concatenations(failed, len(unit_roots))
 
 
 def _concat_one(source: str, target: str, script_dir: str,
-                keep_names: bool = False) -> bool:
-    """One concat-audio run; whether it made every book it was handed.
+                keep_names: bool = False,
+                again: redo.Redo = redo.NOTHING, item: str = "") -> bool:
+    """One concat-audio run; whether it made every book it was handed. The
+    books there already are made ``again``, but for the ``item`` - by default
+    its folder of books - a run that was stopped came to the end of.
 
     Unlike the other phases, a concatenation that ends non-zero does not end
     this run: it has already said which of its books failed, and the trees
@@ -796,11 +828,14 @@ def _concat_one(source: str, target: str, script_dir: str,
     """
     done = commands.run_command("concat-audio",
                                 (["-k"] if keep_names else [])
+                                + (["-R", redo.OUTPUT] if again.again(
+                                    redo.OUTPUT, item or target) else [])
                                 + [source, target],
                                 script_dir=script_dir).returncode == 0
     # A concatenation shares this run's abort flag, so an interrupt ends it
     # non-zero too - and that is this run being stopped, not a failed book.
     _stop_if_interrupted()
+    again.done(redo.OUTPUT, item or target)
     return done
 
 

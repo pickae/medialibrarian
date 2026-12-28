@@ -722,3 +722,41 @@ class TestTheMkvtoolnixWarning:
     def test_a_matroska_narration_with_an_opus_copy_is(self, settle):
         assert any("mkvtoolnix not found" in line
                    for line in settle(True, "mka"))
+
+
+class TestABookReadAgain:
+    """-R output replaces what an earlier run made of a book, each of two of
+    one name in its own place, and only by a whole one."""
+
+    @pytest.fixture
+    def read(self, library, tmp_path):
+        source, outputs = tmp_path / "siblings", tmp_path / "out"
+        source.mkdir()
+        (source / "story.epub").write_text("one two three")
+        (source / "story.pdf").write_text("one two three four")
+
+        def read(*options, **switches):
+            return library.read("-l", "deu", *options, source, outputs,
+                                STUB_WRITES_MASTER="1", **switches)
+
+        read()
+        made = [path for path in outputs.rglob("*") if path.is_file()]
+        assert len(made) == 4
+        for path in made:
+            path.write_text("an earlier run's")
+        return read, outputs, made
+
+    def test_each_takes_the_place_of_its_own(self, read):
+        again, outputs, made = read
+        before = blackbox.tree_of(outputs)
+        log = again("-R", "output")
+        assert blackbox.tree_of(outputs) == before
+        assert "an earlier run's" not in {path.read_text() for path in made}
+        assert "Output made again (-R): 2." in log, log
+
+    def test_a_reading_that_fails_leaves_it(self, read):
+        again, outputs, made = read
+        before = blackbox.tree_of(outputs)
+        again("-R", "output", STUB_DIES_PART_WAY="1", expect=1)
+        assert blackbox.tree_of(outputs) == before
+        assert {path.read_text() for path in made} == {"an earlier run's"}
