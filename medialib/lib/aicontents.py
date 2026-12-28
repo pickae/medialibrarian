@@ -12,7 +12,8 @@ with the book's own chapter titles, one a chapter, in order. Only an answer
 with exactly as many titles as the book has chapters is taken: another count
 means the files are not cut where the book's chapters are, and titles laid
 on them anyway would name the wrong stretch. Otherwise the numbered names
-stand.
+stand. The user's own instructions (-P) go with the question: they can say what
+the titles are to be, never where a chapter starts.
 
 The task is the roster's :data:`llmroster.CONTENTS_SEARCH`, which needs web
 search: a model that cannot look the book up could only make titles up. The
@@ -31,6 +32,7 @@ from medialib.lib import (
     chapters,
     chaptertitles,
     formatting,
+    instructions,
     llmclient,
     llmladder,
     llmroster,
@@ -236,8 +238,9 @@ def book_titles(input_path: str, output_name: str,
                                            probe)
     request = prompt(input_path, output_name, tracks, subject, rows, seconds,
                      probe)
-    answer = ask_searching(searchers, PURPOSE, SYSTEM, request,
-                           meter_file=meter_file,
+    answer = ask_searching(searchers, PURPOSE,
+                           instructions.after(SYSTEM, llmroster.CONTENTS_SEARCH),
+                           request, meter_file=meter_file,
                            failed="    No chapter names from %s: %s")
     if not answer:
         return list(chapter_lines)

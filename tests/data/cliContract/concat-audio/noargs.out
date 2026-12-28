@@ -25,8 +25,20 @@ Usage:
             those that have some better. <inputDir> is left as it is:
             a book whose chapters change is copied into <outputDir>
             with the new ones.
+    -P, --prompt <text>
+            With -A: your own instructions for the chapter titles, e.g.
+            "leave out the subtitles", for the tags looked up for the
+            joined file, e.g. "the year of the first edition", and for
+            which cover is preferred where one is looked for. Which
+            file starts a chapter stays as it is, and so does a tag
+            that is already filled. Where a book's files only number
+            its chapters, only an answer with one title for every
+            chapter is taken.
     -h, --help
             print this help page.
+    -R, --redo <parts>
+            Do these again although they are there already: output.
+            Everything else stays as it is.
     -A, --ai
             Let language models help (docs/models.md). Without -A no step asks
             one; the commands this one starts are handed it.

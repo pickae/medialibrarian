@@ -12,7 +12,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 | **Takes** | a tree of `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and comic PDFs |
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
-| **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books |
+| **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books (`-R output` converts them again) |
 | **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
 
 ## Default behavior
@@ -363,7 +363,10 @@ chapters are titled
 it for the starts and the second, which sees the whole list, for the titles as
 well, so the second is taken also where a printed table of contents would have
 settled the chapters. Where it gives no usable answer, the titles are the ones
-printed on the pages. Which pages are ads is decided without the text.
+printed on the pages.
+
+It also says which pages are ads, as in "keep the letters pages". It can keep any
+page, and loses only what it names as unwanted itself.
 
 - Books of 100 pages or fewer are not searched. `-x comicChapterMinPages=40`
   lowers that.
@@ -371,7 +374,8 @@ printed on the pages. Which pages are ads is decided without the text.
   [better titles](generate-chapters.md#better-titles), unless `-R chapters` is
   given.
 - A book already in the output is skipped.
-- It needs `-A`, and `add-chapters` among the phases of an `-O`.
+- It needs `-A`, and `ads`, `add-chapters` or `improve-chapters` among the phases
+  of an `-O`.
 
 ### New chapters for a book that has them (`-R`)
 
@@ -387,8 +391,18 @@ which writes them into `Fixed/` and leaves `Comics/` as it is. A book in which n
 chapters are found keeps its own. The chapters replaced are kept as text, page
 and title, under `logs/convert-comics/replaced/`; the rest is as
 [`generate-chapters -R`](generate-chapters.md#making-them-again--r) has it. A
-`.cbz` that is in the output already is skipped as ever. With `-O`,
+`.cbz` that is in the output already is skipped as ever, unless `-R` names
+`output` too. With `-O`,
 `add-chapters` has to be among the phases.
+
+### Converting finished books again (`-R output`)
+
+`-R output` converts the books that are in the output already once more, for
+instance with another quality. Each keeps the name its `.cbz` has there, also
+where that was changed since: a `.cbz` records the archive it was made from. It
+is replaced once the new one is complete, and stays where the archive can no
+longer be unpacked whole or a page cannot be encoded. The two can be combined
+as `-R chapters,output`. Not with `-O`, which does not convert.
 
 ## Plain archives
 

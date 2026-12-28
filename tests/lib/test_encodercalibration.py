@@ -1,9 +1,8 @@
 """The white box for medialib/lib/encodercalibration.py.
 
-The curves here are made up so that the answer is known in advance: an
-encoder whose files are a fixed factor larger at every score has exactly that
-factor as its BD-rate, and an encoder whose quality scale is the CPU's shifted
-by ten must be asked for ten more. From those, what is pinned is the mapping a
+The curves here are made up so that the answer is known in advance: an encoder
+whose quality scale is the CPU's shifted by ten must be asked for ten more. From
+those, what is pinned is the mapping a
 run depends on - which preset an -s gets, and which quality an -l does - and
 that a saved calibration comes back as it went, while a broken one is ignored
 rather than trusted.
@@ -17,6 +16,7 @@ import os
 import pytest
 
 from medialib.lib import encodercalibration as ec
+from medialib.lib import ratecurves
 
 pytestmark = pytest.mark.pure
 
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.pure
 def _curve(factor=1.0, shift=0.0, qualities=range(20, 100, 10)):
     """Score rises with quality, size with score; <factor> scales the size at
     every score, <shift> moves the quality scale under it."""
-    return [ec.Point(q + shift, factor * (0.05 + 0.01 * q), float(q))
+    return [ratecurves.Point(q + shift, factor * (0.05 + 0.01 * q), float(q))
             for q in qualities]
 
 
@@ -33,21 +33,6 @@ def _found(cpu_factors, gpu_factors, gpu_shift=0.0):
     found.update({("gpu", p): _curve(f, gpu_shift)
                   for p, f in gpu_factors.items()})
     return found
-
-
-class TestTheBdRate:
-    def test_the_same_curve_costs_nothing(self):
-        assert ec.bd_rate(_curve(), _curve()) == pytest.approx(0)
-
-    @pytest.mark.parametrize("factor", [0.8, 1.05, 1.3])
-    def test_a_constant_factor_is_its_own_rate(self, factor):
-        assert ec.bd_rate(_curve(factor), _curve()) == pytest.approx(
-            factor - 1)
-
-    def test_curves_that_never_meet_in_score_are_not_compared(self):
-        low = _curve(qualities=range(0, 30, 10))
-        high = _curve(qualities=range(50, 90, 10))
-        assert ec.bd_rate(low, high) is None
 
 
 class TestThePresetForASpeed:
@@ -111,20 +96,6 @@ class TestTheQualityForALevel:
             for quality in range(0, 101, 5):
                 preset, matched = ec.DEFAULT.gpu_settings(speed, quality)
                 assert preset in ec.GPU_PRESETS and 0 <= matched <= 100
-
-
-class TestTheCurves:
-    def test_bits_are_summed_before_dividing(self):
-        """A large crop weighs what it costs."""
-        rows = [("cpu", "5", 60, 100, 100, 70.0),
-                ("cpu", "5", 60, 900, 100, 60.0)]
-        (point,) = ec.curves(rows)[("cpu", "5")]
-        assert point == ec.Point(60, 5.0, 65.0)
-
-    def test_points_are_in_quality_order(self):
-        rows = [("gpu", "turbo", q, 10, 10, float(q)) for q in (80, 20, 50)]
-        assert [p.quality for p in ec.curves(rows)[("gpu", "turbo")]] == [
-            20, 50, 80]
 
 
 class TestTheSavedCalibration:

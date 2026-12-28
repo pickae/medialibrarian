@@ -276,34 +276,34 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | --- | --- | --- | --- | --- |
 | `chapters` | - | reasoning | balanced | the division of a recording into chapters, and their titles |
 | `chapters-instructed` (chapters with your `-P` instructions) | - | web, reasoning | precise | the division of a recording into chapters, and their titles |
-| `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced | - |
-| `cover-search` | web | reasoning | balanced | - |
-| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | - |
-| `contents-search` | web | reasoning | balanced | - |
+| `chapterdb-choose` (pick or translate a fitting ChapterDB chapter set) | - | reasoning | balanced | which ChapterDB chapter set a film or episode gets, and how its titles are translated |
+| `cover-search` | web | reasoning | balanced | which edition or style of a recording's cover is preferred |
+| `cover-look` (picking among web results or unnamed folder images) | vision | - | light | which edition or style of a recording's cover is preferred |
+| `contents-search` | web | reasoning | balanced | the titles of an audiobook's numbered chapters |
 | `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
 | `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | - |
 | `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
-| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | - |
+| `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | which pages of a document are ads |
 | `scan-sheets` (whether a scanned sheet shows two pages, `ocr-document -A`) | vision | - | light | - |
 | `video-profile` (`convert-video -A`, or `-p auto`) | vision | - | light | - |
 | `music-search` | web | reasoning | balanced | - |
-| `podcast-ads` | - | reasoning | balanced | - |
+| `podcast-ads` | - | reasoning | balanced | which parts of a podcast episode are ads |
 | `fragment-classify` | - | reasoning, web | balanced | - |
 | `gaps-check` | web | reasoning | balanced | - |
 | `letterboxd-match` | - | reasoning, web | balanced | - |
 | `book-language` | - | - | light | - |
-| `book-image-check` | vision | - | light | - |
+| `book-image-check` | vision | - | light | which pictures in an e-book are ads |
 | `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced | - |
 | `comic-page-check` | vision | - | light | - |
-| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light | - |
+| `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light | which pages of a comic are ads |
 | `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light | - |
 | `comic-pdf-judge` | vision | - | light | - |
 | `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | which pages start a chapter of a comic, and the chapters' titles |
 | `comic-contents` (a long comic's chapters and titles settled as a whole, with what the web says it collects) | - | web, reasoning | balanced | which pages start a chapter of a comic, and the chapters' titles |
-| `book-tags` | web | reasoning | balanced | - |
+| `book-tags` | web | reasoning | balanced | the tags of a joined audiobook or album |
 | `audio-content` | - | - | light | - |
 | `film-year` | web | reasoning | balanced | - |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light | - |
@@ -312,9 +312,9 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced | - |
 | `film-identify` | - | web, reasoning | precise | - |
 | `ambiguous-editions` | web | reasoning | balanced | - |
-| `commentary-names` | - | reasoning, web | balanced | - |
-| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | - |
-| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | - |
+| `commentary-names` | - | reasoning, web | balanced | what a numbered commentary track is called, from its speakers' introductions |
+| `speaker-names` (the voices of a transcript that tells its speakers apart, `transcribe-audio -d`; a commentary's) | - | web, reasoning | balanced | which people the voices of a transcript are, and how their names are written |
+| `disc-extras` (naming a disc's extras, and extras whose file names say nothing, `ingest-movies -A`; a season disc's, `ingest-series -A`) | web | reasoning | balanced | the names of extras whose file names say nothing |
 | `bonus-category` | - | - | light | - |
 | `track-role` | - | - | light | - |
 | `commentary-judge` | - | reasoning | balanced | - |
@@ -396,6 +396,10 @@ whole run: "a chapter per speaker, titled with their name and topic".
   the rest. The run says at its start what the text is used for.
 - Where it differs from a task's built-in guidance, yours goes first. The form of
   the answer stays as it is.
+- On ads it counts for more in one direction, since what is called one is thrown
+  away: whatever it says to keep stays, and it loses only what it names as
+  unwanted itself, as in "the reading lists at the end can go". How sure the model
+  has to be stays the same, and a page named as the cover is kept.
 - The commands a run starts are handed it too. It switches nothing on: `-A` and
   each command's own options decide which models are asked, and `-P` without
   them is refused.

@@ -19,7 +19,7 @@ With no options, a run:
 - joins each subfolder's audio in name order into one book, **without re-encoding** (FLAC and WAV are re-encoded to FLAC, which loses nothing); AAC and m4a books come out as `.m4b`
 - **refuses a subfolder whose files differ** in format, channel layout or sample rate ([below](#files-that-differ); `-u` evens some of them out), joins the rest, and ends with an error status
 - takes chapters from a cue sheet, else makes one per file, and embeds a cover ([below](#chapters-and-cover))
-- **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped; two subfolders of one run that clean to the same name fail the second
+- **never overwrites an existing book**: one already at its output name is taken to be from an earlier run and skipped, so a rerun picks up where the last stopped, unless `-R output` joins them again ([more on `-R`](generate-chapters.md#making-them-again--r)); two subfolders of one run that clean to the same name fail the second
 - leaves the input alone (`-p`)
 
 The naming of the files and subfolders should reflect the order they are to be
@@ -103,6 +103,13 @@ Under `-A` a language model then looks over the titles, wherever they come from.
 It puts right misread ones and cuts off what all of them announce, such as
 "Chapter Three:"
 ([how](generate-chapters.md#better-titles)). `chapterTitlesLlm=off` skips this.
+
+`-P "<text>"`, with `-A`, gives your own instructions for the titles, such as
+"leave out the subtitles"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). It
+changes the titles, never where a chapter starts: that is where a file begins.
+An answer without exactly one title for each numbered chapter is still not
+taken.
 
 Among image files in the input folder, cover names win first (`cover` +
 `front`, `front`, `cover` without `back`, `inlay`, `folder`, in decreasing
@@ -204,6 +211,14 @@ own, with the performers - never the composer - as its artist.
 
 Only tags that are currently empty on the joined output file are filled —
 non-empty tags are never overwritten, and the output file is never renamed.
+
+`-P "<text>"`, with `-A`, reaches this search too, for instance "the year of the
+first edition" or "genres in German". It is asked for the same tags, and one that
+is filled already stays as it is.
+
+The look at the folder's unnamed images and the online cover search are given
+the instructions as well, for which cover is preferred: "the original edition's".
+
 `bookTagsLlm=off` switches this step off; the files' names and tags go to the
 model, so use one you trust with them.
 

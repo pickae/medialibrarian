@@ -30,6 +30,9 @@ from the command's `-h`; read it before choosing options.
 
 ## Running commands
 
+- What is in the output already is skipped. To have it made again and replaced,
+  ask the user, then pass `-R output`
+  (docs/commands/generate-chapters.md#making-them-again--r).
 - Pass `-A` only when the user asks for language-model help
   (docs/models.md#asking-for-it--a).
 - A run can take minutes to hours, longer with `-A` or on a large tree. Start

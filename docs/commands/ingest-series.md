@@ -177,7 +177,7 @@ as `ingest-movies` does first: its listings are of a film's releases.
 
 The file is renamed in its folder with the sidecars that share its name, a
 name taken counted clear of it. One the model could not name keeps its name,
-and is not asked about again: what it was asked about is kept in
+and is not asked about again until `-P` says something else: what it was asked about is kept in
 `logs/ingest-series/ingest-series-extras-asked.txt`, by content. A run
 without `-A` asks nothing and records nothing.
 
@@ -230,10 +230,11 @@ The id after the tab is a TMDb number (`1234`), a TheTVDB one
 `names` and `backups` are dry runs unless `-w` is given. `extras-chapters` and
 `split` need `-A`.
 
-`-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
-`-A` helps with is given them
+`-P "<text>"`, with `-A`, gives your own instructions for the extras' chapters,
+the choice among ChapterDB's chapter sets, and the names of extras, numbered
+commentaries and the speakers in their transcripts, each in the phase
+[`ingest-movies -P`](ingest-movies.md#your-own-instructions--p) lists. With `-O`,
+at least one of those phases has to be named
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Subtitles a `-wO subtitles` run has finished are recorded in
@@ -294,7 +295,9 @@ about which episode a set is of.
 
 `-R chapters` looks up the episodes that have named chapters too, and under `-A`
 gives the extras that have chapters new ones, as
-[`ingest-movies`](ingest-movies.md#chapters) does.
+[`ingest-movies`](ingest-movies.md#chapters) does. `-R names` and, under
+`-O subtitles`, `-R subtitles` ask again about the extras a model could not name
+and go through the subtitles recorded as done.
 
 ## Not done for shows (yet)
 

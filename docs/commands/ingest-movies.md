@@ -235,7 +235,9 @@ over a finished one does no work:
   its result against.
 - **An extra is asked about once.** The extras the model was asked to
   name are kept in `logs/ingest-movies/ingest-movies-extras-asked.txt`, by
-  content, so one it could not name is not asked about again; one it named
+  content, so one it could not name is not asked about again, unless `-R names`
+  is given (with `-A`; with `-O`, the `layout` phase does it) or your
+  [instructions](#your-own-instructions--p) have changed; one it named
   no longer has a name that says nothing. A run without `-A` asks nothing
   and records nothing.
 - **Nothing is overwritten.** A rip, a rename or a folder move whose name is
@@ -335,7 +337,8 @@ sorting that follows, which every run does over `Featurettes`, places it by
 its new name. One an earlier run had already sorted into another bonus
 folder by the name that said nothing goes back into `Featurettes` when its
 new name's keywords say another folder, to be sorted again. One nothing names
-keeps its name, and the model is not asked about it again
+keeps its name, and the model is not asked about it again until `-P` says
+something else or `-R names` is given
 ([reruns](#running-it-again-changes-nothing)).
 
 ## What a full ingest does
@@ -1030,7 +1033,8 @@ saying how many it skipped. A run that is stopped halfway keeps every film it
 finished. A film is known by its `{imdb-…}` or `{tmdb-…}` tag, plus its
 edition and part when it has them, so moving or renaming it does not undo the
 record. Each line also records the languages its run got through, and a later
-run skips a film only when that list holds every language it wants — a
+run skips a film only when that list holds every language it wants, and none
+under `-R subtitles`, which goes through them all again — a
 language added to the `spokenLanguages` setting is fetched for a film once,
 the first run after the change, and never again. These films are never recorded:
 
@@ -1225,6 +1229,10 @@ Timestamps and chapter counts are never altered; on any invalid answer,
 `unsure`, model error, or when no model is available, the deterministic
 choice stands. When the deterministic winner already clearly matches your
 primary language, no model is called.
+
+`-P "<text>"` reaches this choice too: which set a film gets, and how its titles
+are translated, such as "keep the names of songs in the original language". It
+does not make a model look at a film it would not be asked about.
 
 **Looked up again with `-R chapters`.** Films that have named chapters are then
 looked up like the others, and the extras that have chapters are given new ones
@@ -1454,11 +1462,22 @@ it as `chapters`. The model is asked for up front, so a run whose model is not
 set up is refused before any ingesting. Needs the settings `llm*` and,
 for a transcribed extra, the same whisper set-up as the commentaries.
 
-`-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
-`-A` helps with is given them
-([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+## Your own instructions (`-P`)
+
+`-P "<text>"`, with `-A`, gives your own instructions for these steps
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). With
+`-O`, at least one of their phases has to be named:
+
+| `-O` phase | What the text steers |
+| --- | --- |
+| `extras-chapters` | the [extras' chapters](#chaptering-the-extras--a), as [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does |
+| `chapters` | the [choice among ChapterDB's chapter sets](#chapters) |
+| `layout` | the names of [extras whose names say nothing](#extras-whose-names-say-nothing) |
+| `commentary` | the speakers' names in the [commentaries' transcripts](#commentary-transcripts) |
+| `names` | what a [numbered commentary](#commentary-names) is called, where a model tells it from how its speakers introduce themselves |
+
+No other step `-A` helps with is given the text. Matching commentaries to a disc's
+listing and choosing the listing are such steps: the names there are the listing's.
 
 ## Remux conversion (`-r`)
 

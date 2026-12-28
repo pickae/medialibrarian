@@ -43,6 +43,10 @@ Options:
                     touched. One without any is copied. Page images are left
                     out. Needs -A; not with -l, -t, -m or
                     -c.
+    -P, --prompt <text>
+                    With -A: your own instructions for which pages are ads,
+                    e.g. "keep the price list at the end". They can keep any
+                    page, and lose only what they name as unwanted.
     -R, --redo <parts>
                     Do these again although they are there already: output.
                     Everything else stays as it is.

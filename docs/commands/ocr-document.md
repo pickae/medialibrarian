@@ -181,7 +181,8 @@ the `documentMaxResolution` setting applies, shipped as `300dpi`. An A4 page is
 Documents already in the output are skipped with another `-m` too;
 `-R output` makes them again. Each takes the place of the old one once it is
 complete, and one that fails leaves the old one there. A run that was stopped
-goes on where it was when it is started again with the same options.
+goes on where it was when it is started again with the same options
+([more on `-R`](generate-chapters.md#making-them-again--r)).
 
 ## Ad-page check
 
@@ -213,6 +214,11 @@ that faces a page of the document can go without it:
 - An ad that shared its sheet with a page that stays is hidden, but still in the
   file with the rest of the sheet's picture.
 - Set `documentAdsLlm=off` to skip the check.
+
+`-P "<text>"` says in your own words what is an ad and what is not, as in "keep the
+price list at the end"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). It can keep
+any page, and loses only what it names as unwanted itself. The rules above stay.
 
 ## Only the ad pages (`-O ads`)
 

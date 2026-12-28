@@ -35,6 +35,7 @@ from medialib.lib import (
     enums,
     imagemagick,
     imagepdf,
+    instructions,
     keepparts,
     latexbuild,
     llmclient,
@@ -106,6 +107,9 @@ O | <phases> | Only these phases: ads writes each PDF without its
                     touched. One without any is copied. Page images are left
                     out. Needs -A; not with -l, -t, -m or
                     -c.
+P | <text> | With -A: your own instructions for which pages are ads,
+                    e.g. "keep the price list at the end". They can keep any
+                    page, and lose only what they name as unwanted.
 {redo}
 """.format(redo=redo.option(REDO_PARTS))
 
@@ -116,9 +120,10 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
-OPT_VARS = "l:latex t:tikz c:crop m:maxRes O:onlyPhases R:redo"
+OPT_VARS = "l:latex t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
-OPT_LONG = "h:help l:latex t:tikz c:crop m:max-resolution O:only R:redo"
+OPT_LONG = ("h:help l:latex t:tikz c:crop m:max-resolution O:only P:prompt "
+            "R:redo")
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
 _COMICS = frozenset(enums.COMIC_EXTENSIONS)
@@ -167,6 +172,9 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     latex = tikz or "l" in result.given
     only_ads = "O" in result.given
     if only_ads and not _ads_can_be_all(declaration, result):
+        return 1
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
         return 1
     if latex and not runcontext.get(runcontext.AI_VARIABLE):
         clioptions.refuse_usage(
@@ -330,6 +338,8 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             runlog.say("%d document(s) of page images are left out: -O ads takes "
                        "PDFs.\n" % (len(found) - len(pdfs)))
         found = pdfs
+    if aiads.enabled(aidocumentads.KIND):
+        instructions.announce([llmroster.DOCUMENT_ADS])
     if not found:
         return safety.fail_no_relevant_input(
             input_dir, "PDFs or archives of them" if only_ads

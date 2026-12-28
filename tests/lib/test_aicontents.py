@@ -12,7 +12,7 @@ import contextlib
 
 import pytest
 
-from medialib.lib import aicontents, llmclient, modelmeter, onlinecover
+from medialib.lib import aicontents, llmclient, modelmeter, onlinecover, runcontext
 
 pytestmark = pytest.mark.pure
 
@@ -182,3 +182,23 @@ def test_what_the_model_was_asked_is_recorded(tmp_path):
     _spans, tally = modelmeter.gathered(str(meter))
     assert tally.requests == 1
     assert tally.tokens == 40
+
+
+def test_the_user_s_instructions_go_with_the_question(tmp_path):
+    told = []
+    for text in ("", "leave out the subtitles"):
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, text)
+        model = _Model('{"chapters": ["A", "B", "C"]}')
+        lines = _ask(tmp_path / (text or "none"), model, _rows("01", "02", "03"))
+        assert _names(lines) == ["A", "B", "C"]
+        told.append(model.asked[0][0])
+    assert told[0] == aicontents.SYSTEM
+    assert told[1].startswith(aicontents.SYSTEM + "\n\n")
+    assert "leave out the subtitles" in told[1]
+
+
+def test_instructions_do_not_change_where_chapters_start(tmp_path):
+    runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "two parts only")
+    rows = _rows("01", "02", "03")
+    model = _Model('{"chapters": ["One", "Two"]}')
+    assert _ask(tmp_path, model, rows) == rows

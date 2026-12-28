@@ -168,7 +168,10 @@ CHAPTERS_INSTRUCTED = Task(
 CHAPTERDB_CHOOSE = Task(
     "chapterdb-choose",
     "pick or translate a ChapterDB chapter set for the library's language",
-    prefers=("reasoning",), effort="low")
+    prefers=("reasoning",), effort="low",
+    instructed="which ChapterDB chapter set a film or episode gets, and how "
+    "its titles are translated")
+_COVERS = "which edition or style of a recording's cover is preferred"
 COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                     requires=("web",), prefers=("reasoning",),
                     # a series' episodes: each a line of tags, three images back
@@ -177,12 +180,15 @@ COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                                                base_tokens=_SEARCH_TOKENS), effort="medium",
                     # each episode's own page is its own search, once the
                     # show's listings are found
-                    subagents=8, parts="the episodes")
+                    subagents=8, parts="the episodes",
+                    instructed=_COVERS)
 COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
-                  "recording's own", requires=("vision",), lean="light", effort="none")
+                  "recording's own", requires=("vision",), lean="light", effort="none",
+                  instructed=_COVERS)
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
-                       requires=("web",), prefers=("reasoning",), effort="medium")
+                       requires=("web",), prefers=("reasoning",), effort="medium",
+                       instructed="the titles of an audiobook's numbered chapters")
 CHAPTER_TITLES = Task("chapter-titles", "put right the misread titles of a chapter "
                       "list, and cut off what all of them announce, such as "
                       "\"Chapter Three:\"", lean="light", effort="none",
@@ -228,7 +234,8 @@ DOCUMENT_ADS = Task(
     batching=llmbatch.Batching(DOCUMENT_ADS_BATCH_VARIABLE,
                                item_tokens=_PICTURE_TOKENS,
                                answer_tokens=50,
-                               base_tokens=900), effort="none")
+                               base_tokens=900), effort="none",
+    instructed="which pages of a document are ads")
 SCAN_SHEETS = Task(
     "scan-sheets", "tell two facing pages on one scanned sheet from a landscape "
     "page", requires=("vision",), lean="light", effort="none")
@@ -241,7 +248,8 @@ MUSIC_SEARCH = Task("music-search",
                     requires=("web",), prefers=("reasoning",), effort="medium")
 PODCAST_ADS = Task("podcast-ads", "find sponsor reads, ads and self-promotion "
                    "in a podcast episode's transcript", prefers=("reasoning",),
-                   lean="balanced", effort="low")
+                   lean="balanced", effort="low",
+                   instructed="which parts of a podcast episode are ads")
 FRAGMENT_CLASSIFY = Task(
     "fragment-classify",
     "classify recurring filename fragments and propose additions to data/fragments.txt",
@@ -274,7 +282,8 @@ BOOK_IMAGE_CHECK = Task("book-image-check", "tell whether an image inside an "
                         batching=llmbatch.Batching(BOOK_IMAGE_CHECK_BATCH_VARIABLE,
                                                    item_tokens=_PICTURE_TOKENS,
                                                    answer_tokens=40,
-                                                   base_tokens=800), effort="none")
+                                                   base_tokens=800), effort="none",
+                        instructed="which pictures in an e-book are ads")
 ERROR_TRIAGE = Task("error-triage", "suggest a likely cause and next step for "
                     "unexplained errors in the error log",
                     prefers=("reasoning", "local"), lean="balanced", effort="low")
@@ -293,7 +302,8 @@ COMIC_ADS = Task("comic-ads", "detect advertisement and promotional pages in "
                  batching=llmbatch.Batching(COMIC_ADS_BATCH_VARIABLE,
                                             item_tokens=_PICTURE_TOKENS,
                                             answer_tokens=50,
-                                            base_tokens=1300), effort="none")
+                                            base_tokens=1300), effort="none",
+                 instructed="which pages of a comic are ads")
 COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
                          "cropped out of line with the rest of their book",
                          requires=("vision",), lean="light",
@@ -318,7 +328,8 @@ COMIC_CONTENTS = Task("comic-contents", "settle a long comic's chapters and thei
                       prefers=("web", "reasoning"), effort="medium",
                       instructed=_COMIC_CHAPTERS)
 BOOK_TAGS = Task("book-tags", "look up an audiobook's metadata tags on the web",
-                 requires=("web",), prefers=("reasoning",), effort="medium")
+                 requires=("web",), prefers=("reasoning",), effort="medium",
+                 instructed="the tags of a joined audiobook or album")
 AUDIO_CONTENT = Task(
     "audio-content", "classify whether a recording is a podcast, an audio "
     "drama, an audiobook or other", lean="light", effort="none")
@@ -360,16 +371,22 @@ COMMENTARY_NAMES = Task(
                                item_tokens=3500, answer_tokens=150,
                                base_tokens=_SEARCH_TOKENS), effort="low",
     # each track's speakers are looked up apart, once the film's are known
-    subagents=8, parts="the commentary tracks")
+    subagents=8, parts="the commentary tracks",
+    instructed="what a numbered commentary track is called, from its "
+    "speakers' introductions")
 SPEAKER_NAMES = Task(
     "speaker-names",
     "name the voices of a transcript that tells its speakers apart, from "
     "their introductions and what is known about the recording",
-    prefers=("web", "reasoning"), effort="medium")
+    prefers=("web", "reasoning"), effort="medium",
+    instructed="which people the voices of a transcript are, and how their "
+    "names are written")
 DISC_EXTRAS = Task("disc-extras", "name a disc image's extras and other cuts "
                    "from their running times, looking the release up on the "
                    "web", requires=("web",), prefers=("reasoning",),
-                   effort="medium")
+                   effort="medium",
+                   instructed="the names of extras whose file names say "
+                   "nothing")
 BONUS_CATEGORY = Task("bonus-category", "sort an unmatched extra into its "
                       "Plex bonus folder", lean="light",
                       # an extra's file name; its folder back. The disc's
@@ -635,13 +652,15 @@ def run_models(tasks) -> list[llmclient.Llm]:
     return list(found.values())
 
 
-def batch_size(task: Task, llm: llmclient.Llm | None = None) -> int:
+def batch_size(task: Task, llm: llmclient.Llm | None = None,
+               extra_tokens: int = 0) -> int:
     """How many of ``task``'s items one request to ``llm`` asks about: its
     setting, lowered to what fits the model's window at its reasoning effort
-    (:func:`llmbatch.size`). 1 for a task that does not batch."""
+    (:func:`llmbatch.size`), ``extra_tokens`` being what a request carries
+    beyond the task's own. 1 for a task that does not batch."""
     if task.batching is None:
         return 1
-    return llmbatch.size(task.batching, llm)
+    return llmbatch.size(task.batching, llm, extra_tokens)
 
 
 def forget() -> None:

@@ -10,7 +10,7 @@ x265 (**always 10-bit**), audio to Opus, everything else copied across.
 | **Takes** | a folder of videos |
 | **Writes** | the mirrored tree under `<outputDir>`: each source's name and sub-folder, re-encoded |
 | **Input** | never modified |
-| **Reruns** | a no-op: an output that already spans its input is skipped |
+| **Reruns** | a no-op: an output that already spans its input is skipped (`-R output` encodes it again) |
 | **Network** | none |
 
 ## Default behavior
@@ -80,7 +80,8 @@ does either for a video that is not to be converted.
 `-R chapters`, with `-A`, gives them new ones all the same. A video that is
 converted already has its chapters replaced in place, without a new encode
 (needs `mkvpropedit`); there a transcript whisper made is used for the chapters
-only. The old chapters go only once there are new ones, and are kept as text
+only. `-R output` encodes a converted video again and replaces it once the new
+one is complete. The old chapters go only once there are new ones, and are kept as text
 under `logs/convert-video/replaced/`
 ([more on `-R`](generate-chapters.md#making-them-again--r)). A video that holds
 several cuts keeps the chapters of each.

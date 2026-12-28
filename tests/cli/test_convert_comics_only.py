@@ -590,8 +590,8 @@ class TestRedoChapters:
                  "needs add-chapters among the phases"),
                 (["-A", "-R", "pages"], "pages"),
                 (["-P", "x"], "(your own instructions for the model) needs -A"),
-                (["-A", "-O", "ads", "-P", "x"],
-                 "needs add-chapters or improve-chapters among the phases"),
+                (["-A", "-O", "empty", "-P", "x"],
+                 "needs ads, add-chapters or improve-chapters among the phases"),
                 (["-O", "improve-chapters"], "only under -A")):
             assert cc.main([*argv, str(tmp_path / "in"), str(tmp_path / "out")],
                            program="convert-comics",

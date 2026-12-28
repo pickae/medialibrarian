@@ -73,10 +73,10 @@ Options:
                     transcript: where they start and how they are titled,
                     e.g. "a chapter per speaker, titled with their name and
                     topic". The model then reasons at medium effort and may
-                    search the web where it can. Not used for the cover
-                    search.
+                    search the web where it can. Also for which cover is
+                    preferred where one is looked for.
     -R, --redo <parts>
-                    Do these again although they are there already: chapters.
+                    Do these again although they are there already: chapters, output.
                     Everything else stays as it is.
     -O, --only <folder>
                     Only the files under <inputDir>/<folder>, converted to

@@ -53,8 +53,10 @@ USAGE_HEAD = """Usage:
     Options
     -------"""
 
-# What -R does again: the chapters of the films or episodes and the extras.
-REDO_PARTS = (redo.CHAPTERS,)
+# What -R does again: the chapters of the films or episodes and the extras,
+# the names of the extras the model was asked about, and the subtitles recorded
+# as done.
+REDO_PARTS = (redo.CHAPTERS, redo.NAMES, redo.SUBTITLES)
 
 OPT_SPEC = """
 r |  | also convert the remuxes, last of all, with convert-video -k,
@@ -82,12 +84,17 @@ A |  | let language models help (docs/models.md): in a full ingest
                   Without -A none is asked, and -O extras-chapters and -O
                   split are refused.
 """ + redo.option(REDO_PARTS).replace(" " * 20, " " * 18) + """
-P | <text> | with -A: your own instructions for the extras' chapters:
-                  where they start and how they are titled, e.g. "a chapter
-                  per scene". The model then reasons at medium effort and may
-                  search the web where it can. Not used for any other step -A
-                  helps with. With -O, extras-chapters has to be among the
-                  phases.
+P | <text> | with -A: your own instructions for the chapters and for
+                  names. For the extras' chapters, where they start and how
+                  they are titled, e.g. "a chapter per scene"; the model then
+                  reasons at medium effort and may search the web where it
+                  can. For chapters from ChapterDB, which set an episode
+                  gets and how its titles are translated. For names, those
+                  of extras whose file names say nothing, of numbered
+                  commentaries, and of the speakers in their transcripts.
+                  They make no step ask a model that would not, and no other
+                  step is given them. With -O, one of layout, commentary,
+                  names, chapters and extras-chapters has to be named.
 w |  | with -O tagging, subtitles, names or backups: carry out what
                   their dry run only prints. On its own it is refused.
 i | <file> | with -O tagging: the unmatched list, filled in with ids, read

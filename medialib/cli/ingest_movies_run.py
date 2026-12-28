@@ -1440,7 +1440,8 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
             return 1
         return _commentary_only(program, script_dir, roots, fragments_file)
     if phase == "layout":
-        return _layout_only(program, script_dir, roots, fragments_file)
+        return _layout_only(program, script_dir, roots, fragments_file,
+                            result.values["again"])
     if phase == "roles":
         return phasemodes._roles_only(program, roots)
     if phase == "ocr":
@@ -1456,7 +1457,8 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
                                          (phasemodes.SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names,
-                               bool(result.values.get("writeTags")), wanted)
+                               bool(result.values.get("writeTags")), wanted,
+                               result.values["again"])
     if phase == "chapters":
         return phasemodes._chapters_only(program, roots,
                                          result.values["again"])
@@ -1535,6 +1537,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
+        ingest_only.announce_full_ingest(omit_phases)
 
     subtitle_work = startup.settle_subtitle_work()
     # Only the subtitle work syncs anything, so with it off there is no
@@ -1688,16 +1691,18 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
 
 
 def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
-                    write: bool, wanted: tuple | None = None) -> int:
+                    write: bool, wanted: tuple | None = None,
+                    again: redo.Redo = redo.NOTHING) -> int:
     """The subtitle phase on its own for films."""
     return ingest_only.subtitles_only(
         program, script_dir, roots, names, write, wanted,
         done_path=phasemodes.SUBTITLES_DONE,
-        list_pattern=phasemodes.SUBTITLES_LIST, log=log)
+        list_pattern=phasemodes.SUBTITLES_LIST, log=log, again=again)
 
 
 def _layout_only(program: str, script_dir: str, roots: list,
-                 fragments_file: str) -> int:
+                 fragments_file: str,
+                 again: redo.Redo = redo.NOTHING) -> int:
     """The layout phase on its own for films."""
     def run_root(state: "Run", root: str) -> None:
         _lay_out(state, root)
@@ -1718,7 +1723,7 @@ def _layout_only(program: str, script_dir: str, roots: list,
         },
         extra_footer=lambda state: _report_bonus_category_usage(
             state.bonus_meter),
-        log=log)
+        log=log, again=again)
 
 
 def _ocr_only(program: str, script_dir: str, roots: list,
@@ -2299,8 +2304,7 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         else:
             with phaselog.Phase(startup.DOWNLOAD_PHASE, log=log):
                 done_log = (
-                    donelog.DoneLog(commands.logs_file(
-                        state.script_dir, phasemodes.SUBTITLES_DONE))
+                    _subtitles_done(state)
                     if state.ffsubsync_quality != "no" and state.script_dir
                     else None)
                 extra_kw: dict = {}
@@ -2677,6 +2681,14 @@ def _lossless_jobs_beside_whisper() -> int:
     return max(1, (runlog.cpu_count() - CORES_PER_JOB) // CORES_PER_JOB)
 
 
+def _subtitles_done(state: "Run") -> donelog.RedoneLog:
+    """The films whose subtitles an earlier run was done with; none of them
+    under -R."""
+    return donelog.RedoneLog(
+        commands.logs_file(state.script_dir, phasemodes.SUBTITLES_DONE),
+        again=state.again, part=redo.SUBTITLES)
+
+
 def _start_subtitle_lane(state: "Run", root: str, subtitle_work: bool, locks,
                          row=None):
     """The subtitle lane started, or None when there is nothing it could
@@ -2691,10 +2703,13 @@ def _start_subtitle_lane(state: "Run", root: str, subtitle_work: bool, locks,
 
     untested = state.untested_subtitle_movies
     # The films an earlier run tested every wanted sidecar of, left alone.
-    done_log = (donelog.DoneLog(commands.logs_file(
-                    state.script_dir, phasemodes.SUBTITLES_DONE))
+    done_log = (_subtitles_done(state)
                 if check_existing and state.script_dir
                 else None)
+    if done_log is not None:
+        done_log.announce(subtitlefiles.subtitle_movies(root), tuple(
+            row.code2 for row in
+            state.subtitle_languages or languages.spoken_languages()))
 
     def download(films: list) -> list:
         return subtitlefiles.download_subs_for(

@@ -57,7 +57,7 @@ While it runs:
 Options:"""
 
 # What -R does again: the chapters a video has.
-REDO_PARTS = (redo.CHAPTERS,)
+REDO_PARTS = (redo.CHAPTERS, redo.OUTPUT)
 
 OPT_SPEC = r"""
 h |  | Print this help page.

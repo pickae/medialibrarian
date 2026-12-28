@@ -59,12 +59,14 @@ Options:
     -P, --prompt <text>
                     With -A: your own instructions for the chapters of a long
                     book: which pages start one and how they are titled, e.g.
-                    "one chapter per issue, titled 'Issue 3: <story title>'".
-                    Not used for dropping ads or blank pages, nor for the
-                    crop. With -O, add-chapters or improve-chapters
-                    has to be among the phases.
+                    "one chapter per issue, titled 'Issue 3: <story title>'";
+                    and for which pages are ads, e.g. "keep the letters
+                    pages". They can keep any page, and lose only what they
+                    name as unwanted. Not used for blank pages or the crop.
+                    With -O, ads, add-chapters or improve-chapters has to be
+                    among the phases.
     -R, --redo <parts>
-                    Do these again although they are there already: chapters.
+                    Do these again although they are there already: chapters, output.
                     Everything else stays as it is.
     -c, --copy-others
                     with -O, copy the books the phases left as they were from <input>
