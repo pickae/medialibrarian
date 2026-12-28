@@ -50,13 +50,13 @@ import unicodedata
 import zlib
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from functools import partial
 from typing import NamedTuple, TypeVar
 
 from medialib.lib import (
     booklanguage,
     enums,
     gpu,
+    headinglook,
     imagemagick,
     llmbatch,
     llmclient,
@@ -149,6 +149,8 @@ _SURE_OF_UP = 3.0
 _LINE_TOKENS = 200
 # How many times a local server's full queue is waited out.
 _QUEUE_WAITS = 6
+
+_Told = TypeVar("_Told")
 
 _CHINESE = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
@@ -324,9 +326,10 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                      *(scan.found[number][:2] if number in scan.found
                        else (1, 1)), DPI, [])
                  for number in scan.numbers}
+        asked = _Headings(models) if models else None
         found = pdfstructure.study(
             whole, len(document.pages),
-            partial(_headings_chosen, models) if models else None)
+            asked.choose if asked else None, asked.look if asked else None)
         if "tags" in extras and models:
             found.pictures = scan.described(models, language)
         tagged = pdfstructure.apply(
@@ -359,33 +362,59 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                 os.remove(claimed)
 
 
-def _headings_chosen(models: Sequence[llmclient.Llm],
-                     lines: Sequence[pdfstructure.Candidate]
-                     ) -> dict[int, int] | None:
-    """The level of each of ``lines`` a model takes for a heading, by its
-    place; None where none answers."""
-    for llm in models:
-        try:
-            with llm.serving(runlog.detail, announce=False) as served:
-                def ask(some: Sequence[int], served=served) -> str:
-                    return served.ask("", _HEADINGS_PROMPT + "\n".join(
-                        "%d|%.1f|%d|%s" % (at + 1, lines[at].height,
-                                           lines[at].place[0], lines[at].text)
-                        for at in some), None, queue_waits=_QUEUE_WAITS,
-                        options=ocrengines.vision_options(served))
-                size = llmroster.batch_size(llmroster.PDF_STRUCTURE, served)
-                told = llmclient.at_once(llmbatch.split(range(len(lines)), size),
-                                         ask, served.lanes())
-        except llmclient.RunInterruptedError:
-            raise
-        except llmclient.LlmError as error:
-            runlog.detail("  %s: %s" % (llm.name, error))
-            continue
+class _Headings:
+    """What a document's headings are, asked of the first of ``models`` that
+    answers."""
+
+    def __init__(self, models: Sequence[llmclient.Llm]) -> None:
+        self.models = models
+        # The requests the lines went out in.
+        self.parts = 0
+
+    def choose(self, lines: Sequence[pdfstructure.Candidate]) -> dict[int, int] | None:
+        """The level of each of ``lines`` a model takes for a heading, by its
+        place; None where none answers."""
+        def asked(served: llmclient.Llm) -> list[str]:
+            size = llmroster.batch_size(llmroster.PDF_STRUCTURE, served)
+            parts = llmbatch.split(range(len(lines)), size)
+            self.parts = len(parts)
+            return llmclient.at_once(parts, lambda some: self._ask(
+                served, _HEADINGS_PROMPT + "\n".join(
+                    "%d|%.1f|%d|%s" % (at + 1, lines[at].height,
+                                       lines[at].place[0], lines[at].text)
+                    for at in some)), served.lanes())
+
+        told = self._answered(asked)
+        if told is None:
+            return None
         levels = {int(number) - 1: min(6, int(level)) for number, level in
                   re.findall(r"^\s*(\d+)\s*\|\s*(\d)\b", "\n".join(told), re.M)}
         return {at: level for at, level in levels.items()
                 if 0 <= at < len(lines) and level}
-    return None
+
+    def look(self, found: Sequence[headinglook.Shown]) -> list[int]:
+        """The level of each heading, seen together, unless one request saw all
+        of them before."""
+        if self.parts < 2:
+            return [one.level for one in found]
+        return headinglook.levels(found, lambda prompt: self._answered(
+            lambda served: self._ask(served, prompt)))
+
+    @staticmethod
+    def _ask(served: llmclient.Llm, prompt: str) -> str:
+        return served.ask("", prompt, None, queue_waits=_QUEUE_WAITS,
+                          options=ocrengines.vision_options(served))
+
+    def _answered(self, asked: Callable[[llmclient.Llm], _Told]) -> _Told | None:
+        for llm in self.models:
+            try:
+                with llm.serving(runlog.detail, announce=False) as served:
+                    return asked(served)
+            except llmclient.RunInterruptedError:
+                raise
+            except llmclient.LlmError as error:
+                runlog.detail("  %s: %s" % (llm.name, error))
+        return None
 
 
 def pages_to_read(path: str) -> list[int]:

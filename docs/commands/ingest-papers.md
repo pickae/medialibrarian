@@ -216,7 +216,8 @@ of any size. Where its page number was misread or its title was not found, it
 leads to a page between the entries around it.
 
 Under `-A` the model also picks the headings and describes the figures (the
-`pdf-structure` task). Without it, numbered, usual ("Abstract", "References")
+`pdf-structure` task). In a document too long for one request, it then sees the
+upper headings once more together, and puts those of one kind on one level. Without it, numbered, usual ("Abstract", "References")
 and large-print headings are found by rule. veraPDF checks what a machine can;
 whether the reading order and the descriptions make sense, it cannot.
 

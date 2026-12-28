@@ -215,3 +215,11 @@ def test_how_wide_a_drawing_can_be(widest, width):
     (r"\section{MAX\_SIZE}", r"\section{MAX\_SIZE}")])
 def test_an_underline_read_as_underscores(told, heading):
     assert heading in latexsource.cleaned(told + "\n\nText.")
+
+
+@pytest.mark.pure
+def test_headings_change_their_level_and_nothing_else():
+    text = "\\chapter{1 Mud}\nText.\n\\section*{\\textbf{Slow} Tides}\nMore.\n"
+    assert latexsource.outline(text) == [("1 Mud", 1, True), ("Slow Tides", 2, False)]
+    assert latexsource.relevelled(text, [1, 2]) == text
+    assert latexsource.relevelled(text, [1, 1]) == text.replace("section", "chapter")
