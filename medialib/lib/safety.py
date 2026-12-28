@@ -430,6 +430,25 @@ def _split_extension(base: str) -> tuple[str, str]:
     return base, ""
 
 
+def claim_name(claims_dir: str, path: str) -> bool:
+    """Reserve ``path`` for this worker before anything is placed under it.
+
+    The reservation is a token file in the run's shared scratch, mirroring the
+    path and claimed with O_EXCL, so two workers can never take one name. It
+    lives there rather than as an empty file at the path itself, because that
+    file system may be one that cannot hard-link (exFAT, FAT32), and an empty
+    file there is what a cut-off run would leave under a finished name.
+    """
+    token = os.path.join(claims_dir, *path.split(os.sep))
+    os.makedirs(os.path.dirname(token), exist_ok=True)
+    try:
+        handle = os.open(token, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return False
+    os.close(handle)
+    return True
+
+
 def unique_suffix_path(destination: str) -> str:
     """``destination``, or the first " (N)" variant of it that collides with nothing.
 

@@ -44,14 +44,20 @@ from medialib.lib import (
     errorlog,
     ffmpegselect,
     gpu,
+    hostmem,
+    instructions,
     llmclient,
+    llmroster,
+    mediaprobe,
     modelserver,
     ramscratch,
+    redo,
     runcontext,
     runlog,
     safety,
     toolcapture,
     tooldeps,
+    transcriptparts,
     transcripttags,
     treewalk,
     whisper,
@@ -59,6 +65,8 @@ from medialib.lib import (
 )
 from medialib.lib.formatting import fmt_hms
 from medialib.lib.runlog import log
+
+REDO_PARTS = (redo.TRANSCRIPTS,)
 
 CREDITS = "transcribe an input folder of audio and video with whisper"
 
@@ -109,10 +117,14 @@ l |  | Also write a copy of each Opus, FLAC, .m4a and .m4b input into the
                     output, with its transcript embedded as lyrics.
 d |  | Start every line with who says it: tell the speakers apart, and
                     under -A name them. Needs huggingFaceToken.
+P | <text> | With -A and -d: your own instructions for naming the
+                    speakers, e.g. "first names only". Only a name the
+                    model is sure of is used, whatever they say.
 j | <jobs> | Run up to <jobs> transcriptions in parallel.
                     Default: what the card can hold, or one per
                     4 CPU threads on the CPU
-"""
+{redo}
+""".format(redo=redo.option(REDO_PARTS))
 
 # The format has to be one whisper-ctranslate2 knows, or it would only surface as
 # a per-file failure deep into the run; the parallelism feeds the pool, where a
@@ -126,9 +138,10 @@ f | enum:%s | transcript format
 j | posInt | job count
 """ % "\\|".join(FORMATS)
 
-OPT_VARS = "f:fmt j:whisperJobs l:lyrics d:diarize"
+OPT_VARS = ("f:fmt j:whisperJobs l:lyrics d:diarize P:instructions "
+            "R:redo")
 OPT_COLUMN = 20
-OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize"
+OPT_LONG = "h:help f:format j:jobs l:lyrics d:diarize P:prompt R:redo"
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -191,7 +204,8 @@ class Run:
     """One transcription run: the settled world its workers inherit."""
 
     def __init__(self, input_dir, output_dir, fmt, model, ram_root,
-                 counter_dir, total, lyrics=False, diarize=False):
+                 counter_dir, total, lyrics=False, diarize=False,
+                 again=redo.NOTHING):
         self.input_dir = input_dir
         self.output_dir = output_dir
         self.fmt = fmt
@@ -203,12 +217,18 @@ class Run:
         self.failed_file = os.path.join(counter_dir, "failed")
         self.unnamed_file = os.path.join(counter_dir, "unnamed")
         self.total = total
+        # What a run that transcribes settles before its workers start.
+        self.longest_part = transcriptparts.MOST_SECONDS
         self.lyrics = lyrics
         self.diarize = diarize
         # Only the cued formats want their lines cut at the words: a
         # transcript that is read has no cues to spoil. Lyrics are timed, so
         # the cues are wanted whatever the format is.
         self.cued = fmt in CUED_FORMATS or lyrics
+        self.again = again
+        self.run_marker = os.path.join(counter_dir, "runStart")
+        with open(self.run_marker, "w"):
+            pass
 
     @property
     def whisperx(self) -> bool:
@@ -332,7 +352,12 @@ class Run:
 
     def is_finished(self, relative: str) -> bool:
         """Whether the output already has all this run makes of
-        ``relative``."""
+        ``relative``, and it is not to be made again."""
+        return self._is_there(relative) and not self.again.replaces(
+            redo.TRANSCRIPTS, os.path.join(self.input_dir, relative),
+            self._transcript(relative), self.run_marker)
+
+    def _is_there(self, relative: str) -> bool:
         return _has_content(self._transcript(relative)) and not (
             self.lyrics and _takes_lyrics(relative)
             and not os.path.isfile(self._audio_copy(relative)))
@@ -341,6 +366,10 @@ class Run:
         """Whether an earlier run transcribed ``relative`` and only its
         speakers' names are missing. Where this run wants lyrics and that one
         kept no cues for them, it is transcribed again."""
+        if self._is_there(relative) and _older(self._unnamed(relative),
+                                               self._transcript(relative)):
+            # Left over from before that transcript.
+            return False
         return (not self.is_finished(relative)
                 and _has_content(self._unnamed(relative))
                 and (not self._needs_cues(relative)
@@ -464,6 +493,9 @@ class Run:
             self._embed(relative, transcript)
         _move_whole(transcript, self._transcript(relative))
         self._drop_unnamed(relative)
+        self.again.done(redo.TRANSCRIPTS,
+                        os.path.join(self.input_dir, relative),
+                        self._transcript(relative))
         self.report_progress("transcribed: " + relative)
 
     def _say_language(self, relative: str, detection) -> None:
@@ -483,31 +515,106 @@ class Run:
         output is where they are."""
         return whisper.detected_languages(done.output.lines())
 
+    def _join(self, parts: list, work: str, whisper_out: str) -> None:
+        """The transcripts of a long recording's parts as the one whisper would
+        have written of it whole, and the cues lyrics are made from likewise."""
+        formats = {self.fmt}
+        if self.lyrics and self.fmt not in CUED_FORMATS:
+            formats.add("srt")
+        for fmt in formats:
+            texts = []
+            for path, start in parts:
+                stem = os.path.splitext(os.path.basename(path))[0]
+                with open(os.path.join(work, stem + "." + fmt),
+                          encoding="utf-8", errors="replace") as handle:
+                    texts.append((handle.read(), start))
+            safety.write_text(os.path.splitext(whisper_out)[0] + "." + fmt,
+                              transcriptparts.joined(fmt, texts))
+
+    def _side_by_side(self, made: dict, work: str) -> None:
+        """The parts of a run's only recording through as many whisper processes
+        at once as the card holds. Each works out what it hears of a part on the
+        CPU before the GPU has anything to do; with two, one does that while the
+        other is on the GPU.
+
+        What a part is missing afterwards is left for the caller, which tries it
+        again and reports it."""
+        width = min(int(self.model.get("jobs") or 1), len(made))
+        if self.total != 1 or width < 2 or self.model.get("device") != "cuda":
+            return
+
+        def run(paths: list) -> None:
+            # Between two threads a stop raises in whichever waits for the card.
+            with contextlib.suppress(gpu.TurnAborted), \
+                    whisper.on_card(self.model, log) as now:
+                toolcapture.run(self._whisper(paths, work, now), tool="whisper",
+                                report=False)
+
+        with ThreadPoolExecutor(width) as pool:
+            paths = list(made)
+            for done in [pool.submit(run, paths[at::width]) for at in range(width)]:
+                done.result()
+
     def transcribe_one(self, ready: tuple) -> None:
         """One prepared input through whisper into its mirrored transcript;
-        its work directory goes when it is done."""
+        its work directory goes when it is done. One too long for whisper to
+        hold goes through it in parts."""
         relative, for_whisper, work = ready
         try:
             log("Transcribing: " + relative)
             whisper_out = self._whisper_out(for_whisper, work)
+            seconds = mediaprobe.seconds(for_whisper)
+            parts = [(for_whisper, 0.0)]
+            count = transcriptparts.count(seconds, self.longest_part)
+            if self.diarize:
+                # Whole or not at all: a voice is told apart within one part
+                # only, and the first speaker of the next is somebody else.
+                if not transcriptparts.fits_whole(
+                        seconds, hostmem.available_ram_bytes()):
+                    runlog.error("%s: %d hours are too long to tell the speakers "
+                                 "apart in this host's memory; split it, or "
+                                 "transcribe it without -d"
+                                 % (relative, seconds // 3600))
+                    parts = []
+            elif count > 1:
+                log("%d hours are transcribed in %d parts: %s"
+                    % (seconds // 3600, count, relative))
+                parts = transcriptparts.cut(for_whisper, seconds, count, work)
+                if not parts and not safety.abort_requested():
+                    runlog.error("could not be cut into parts: " + relative)
+            if not parts:
+                self.record_failure()
+                self.report_progress("failed: " + relative, failed=True)
+                return
+            made = {path: self._whisper_out(path, work) for path, _start in parts}
             if self.whisperx:
                 whisper.ready_whisperx(log)
 
             def attempt(plan=None, report=True):
                 with whisper.on_card(plan or self.model, log) as now:
                     ran = toolcapture.run(
-                        self._whisper([for_whisper], work, now),
+                        self._whisper([path for path, out in made.items()
+                                       if not os.path.isfile(out)], work, now),
                         relative, tool="whisper", report=report,
                         # The status alone is not the evidence: whisper exits
                         # 0 after a CUDA out-of-memory error, having written
                         # nothing.
-                        verify=lambda: ("" if os.path.isfile(whisper_out)
+                        verify=lambda: ("" if all(map(os.path.isfile,
+                                                      made.values()))
                                         else "wrote no transcript"))
                 if ran.ok and (now.get(whisper.FELL_BACK)
                                or plan is not None):
                     whisper.note_fallback(self.ram_root, relative)
                 return ran
 
+            if len(parts) > 1:
+                self._side_by_side(made, work)
+                if safety.abort_requested():
+                    return
+                if all(map(os.path.isfile, made.values())):
+                    self._join(parts, work, whisper_out)
+                    self._keep(relative, whisper_out)
+                    return
             done = attempt(report=not self.cpu_retry)
             if not done.ok and self.cpu_retry and not safety.abort_requested():
                 cpu = whisper.on_the_cpu(self.model)
@@ -522,6 +629,8 @@ class Run:
                 detections = self._detections(done)
                 self._say_language(relative, detections[0]
                                    if detections else None)
+                if len(parts) > 1:
+                    self._join(parts, work, whisper_out)
                 self._keep(relative, whisper_out)
             else:
                 self.record_failure()
@@ -547,8 +656,15 @@ class Run:
         a failed group costs is that retry, never the inputs it did finish.
         """
         label, members = group
+        long = [member for member in members if len(members) > 1
+                and transcriptparts.count(mediaprobe.seconds(member[1]),
+                                          self.longest_part) > 1]
+        members = [member for member in members if member not in long]
+        for member in long:
+            self.transcribe_one(member)
         if len(members) == 1:
             self.transcribe_one(members[0])
+        if len(members) < 2:
             return
         retry = []
         output_dir = tempfile.mkdtemp(prefix="whisper.group.",
@@ -697,6 +813,13 @@ def _has_content(path: str) -> bool:
         return False
 
 
+def _older(path: str, than: str) -> bool:
+    try:
+        return os.path.getmtime(path) < os.path.getmtime(than)
+    except OSError:
+        return False
+
+
 def _move_whole(source: str, target: str) -> None:
     """``source`` moved in whole: a chapter run reading the folder as it fills
     never sees half of one."""
@@ -766,7 +889,8 @@ def _groups(prepared, size: int):
         yield handed()
 
 
-def main(argv: list, program: str = "transcribe-audio") -> int:
+def main(argv: list, program: str = "transcribe-audio",
+         script_dir: str = "") -> int:
     declaration = spec(program)
     result, status = clioptions.read_command_line(declaration, argv)
     if result is None:
@@ -790,6 +914,15 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
             "a Hugging Face token, and the %s setting holds none\n"
             "(docs/requirements.md says how to get one).\n"
             "Nothing was changed." % whisper.TOKEN_VARIABLE, kind="config")
+    if clioptions.refuse_instructions(
+            declaration, result, "A" in result.given and diarize,
+            "needs -A and -d"):
+        return 1
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
+    if diarize and aispeakernames.enabled():
+        instructions.announce([llmroster.SPEAKER_NAMES])
     # Nought stands for "not overridden": the settlement that fills it in
     # cannot run until the scratch its probe writes into exists.
     jobs = int(result.values["whisperJobs"] or 0)
@@ -797,7 +930,8 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
     runlog.settle_flock()
     try:
         return _transcribe(program, input_dir, output_dir, fmt, jobs, lyrics,
-                           diarize)
+                           diarize, redo.Redo(program, script_dir, parts,
+                                              (input_dir, output_dir, fmt)))
     finally:
         # The ffmpeg pin can make the run directory before anything below
         # does, and every refusal after it must hand it back.
@@ -805,7 +939,8 @@ def main(argv: list, program: str = "transcribe-audio") -> int:
 
 
 def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
-                jobs: int, lyrics: bool = False, diarize: bool = False) -> int:
+                jobs: int, lyrics: bool = False, diarize: bool = False,
+                again: redo.Redo = redo.NOTHING) -> int:
     ffmpegselect.select_ffmpeg()
     ffmpegselect.report_ffmpeg_selection()
     if tooldeps.require_tools(
@@ -863,7 +998,10 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     ramscratch.add_exit_cleanup([counter_dir])
 
     state = Run(input_dir, output_dir, fmt, model, ram_root, counter_dir,
-                len(tracks), lyrics, diarize)
+                len(tracks), lyrics, diarize, again)
+    again.announce(redo.TRANSCRIPTS, [os.path.join(input_dir, track)
+                                      for track in tracks
+                                      if state._is_there(track)])
     unnamed = [track for track in tracks if state.is_unnamed(track)]
     for track in unnamed:
         state.await_names(track)
@@ -878,6 +1016,9 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     # The pool is never wider than the work.
     width = min(jobs, len(queue))
     if transcribes:
+        # Settled once, so that every worker cuts alike.
+        state.longest_part = transcriptparts.longest_part(
+            hostmem.available_ram_bytes(), max(jobs, int(model["jobs"] or 1)))
         if diarize and model["device"] != "cuda":
             runlog.warn("-d runs on the CPU: telling the speakers apart there "
                         "takes longer than the audio plays")
@@ -908,6 +1049,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     finally:
         if naming is not None:
             naming.close()
+    again.finish()
     runlog.say("Done.\n")
     safety.print_run_footer()
     # A file that came out with no transcript, or with a short one, means
@@ -918,7 +1060,7 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
 
 
 def cli(argv: list | None = None) -> int:
-    return launch(main, __spec__.name, argv, script_dir=False)
+    return launch(main, __spec__.name, argv)
 
 
 if __name__ == "__main__":

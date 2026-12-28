@@ -48,15 +48,16 @@ import subprocess
 import tempfile
 import unicodedata
 import zlib
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from functools import partial
 from typing import NamedTuple, TypeVar
 
 from medialib.lib import (
     booklanguage,
     enums,
     gpu,
+    headinglook,
+    imagemagick,
     llmbatch,
     llmclient,
     llmroster,
@@ -78,9 +79,9 @@ from medialib.lib import (
 from medialib.lib import languages as languages_
 from medialib.lib.pdftextlayer import Box, Line, Page, Word
 
-__all__ = ["DPI", "Found", "GaveUpError", "Greys", "draw_upright", "is_signed",
-           "languages_told", "lines_on", "read_picture", "turned_picture",
-           "write_png", "ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
+__all__ = ["DPI", "Found", "GaveUpError", "Greys", "draw_upright", "facing",
+           "is_signed", "languages_told", "lines_on", "read_picture", "turned_picture",
+           "words_on", "write_png", "ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
            "LANGUAGES_VARIABLE", "PICTURES_VARIABLE", "add_text_layer",
            "missing_tools", "pages_to_read"]
 
@@ -148,6 +149,8 @@ _SURE_OF_UP = 3.0
 _LINE_TOKENS = 200
 # How many times a local server's full queue is waited out.
 _QUEUE_WAITS = 6
+
+_Told = TypeVar("_Told")
 
 _CHINESE = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
@@ -241,6 +244,8 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
                    pictures: str = "",
                    limit: resolutionlimit.Limit = resolutionlimit.NONE,
                    extras: Collection[str] | None = None,
+                   turned: Mapping[int, int] | None = None,
+                   slanted: Collection[int] = (),
                    log: Callable[[str], None] = runlog.log,
                    environ=None) -> str:
     """Write ``src`` to ``dest`` with a text layer on its pages that have no
@@ -257,6 +262,10 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
     are stored, one of :data:`medialib.lib.pdfpictures.WAYS`; without it the
     ``pdfOcrPictures`` setting's. Those finer than ``limit`` allows are
     scaled down to it, once they are read.
+
+    ``turned`` is how far pages must be turned clockwise to stand upright, by
+    number, where that is known; the others are looked at. ``slanted`` are the
+    pages whose picture the PDF turns by a few degrees.
 
     ``dest``'s folder holds the pages' pictures while they are read. A vision
     model is asked only under -A."""
@@ -277,6 +286,8 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest) or ".") as folder:
         scan = _Scan(src, folder, numbers,
                      languages or languages_told(environ), log, environ)
+        scan.turned.update(turned or {})
+        scan.slanted = slanted
         try:
             said, pages = scan.read_by_the_first(ocrengines.order(
                 ENGINES_VARIABLE, llmroster.PDF_OCR, environ))
@@ -315,9 +326,10 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                      *(scan.found[number][:2] if number in scan.found
                        else (1, 1)), DPI, [])
                  for number in scan.numbers}
+        asked = _Headings(models) if models else None
         found = pdfstructure.study(
             whole, len(document.pages),
-            partial(_headings_chosen, models) if models else None)
+            asked.choose if asked else None, asked.look if asked else None)
         if "tags" in extras and models:
             found.pictures = scan.described(models, language)
         tagged = pdfstructure.apply(
@@ -350,33 +362,59 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                 os.remove(claimed)
 
 
-def _headings_chosen(models: Sequence[llmclient.Llm],
-                     lines: Sequence[pdfstructure.Candidate]
-                     ) -> dict[int, int] | None:
-    """The level of each of ``lines`` a model takes for a heading, by its
-    place; None where none answers."""
-    for llm in models:
-        try:
-            with llm.serving(runlog.detail, announce=False) as served:
-                def ask(some: Sequence[int], served=served) -> str:
-                    return served.ask("", _HEADINGS_PROMPT + "\n".join(
-                        "%d|%.1f|%d|%s" % (at + 1, lines[at].height,
-                                           lines[at].place[0], lines[at].text)
-                        for at in some), None, queue_waits=_QUEUE_WAITS,
-                        options=ocrengines.vision_options(served))
-                size = llmroster.batch_size(llmroster.PDF_STRUCTURE, served)
-                told = llmclient.at_once(llmbatch.split(range(len(lines)), size),
-                                         ask, served.lanes())
-        except llmclient.RunInterruptedError:
-            raise
-        except llmclient.LlmError as error:
-            runlog.detail("  %s: %s" % (llm.name, error))
-            continue
+class _Headings:
+    """What a document's headings are, asked of the first of ``models`` that
+    answers."""
+
+    def __init__(self, models: Sequence[llmclient.Llm]) -> None:
+        self.models = models
+        # The requests the lines went out in.
+        self.parts = 0
+
+    def choose(self, lines: Sequence[pdfstructure.Candidate]) -> dict[int, int] | None:
+        """The level of each of ``lines`` a model takes for a heading, by its
+        place; None where none answers."""
+        def asked(served: llmclient.Llm) -> list[str]:
+            size = llmroster.batch_size(llmroster.PDF_STRUCTURE, served)
+            parts = llmbatch.split(range(len(lines)), size)
+            self.parts = len(parts)
+            return llmclient.at_once(parts, lambda some: self._ask(
+                served, _HEADINGS_PROMPT + "\n".join(
+                    "%d|%.1f|%d|%s" % (at + 1, lines[at].height,
+                                       lines[at].place[0], lines[at].text)
+                    for at in some)), served.lanes())
+
+        told = self._answered(asked)
+        if told is None:
+            return None
         levels = {int(number) - 1: min(6, int(level)) for number, level in
                   re.findall(r"^\s*(\d+)\s*\|\s*(\d)\b", "\n".join(told), re.M)}
         return {at: level for at, level in levels.items()
                 if 0 <= at < len(lines) and level}
-    return None
+
+    def look(self, found: Sequence[headinglook.Shown]) -> list[int]:
+        """The level of each heading, seen together, unless one request saw all
+        of them before."""
+        if self.parts < 2:
+            return [one.level for one in found]
+        return headinglook.levels(found, lambda prompt: self._answered(
+            lambda served: self._ask(served, prompt)))
+
+    @staticmethod
+    def _ask(served: llmclient.Llm, prompt: str) -> str:
+        return served.ask("", prompt, None, queue_waits=_QUEUE_WAITS,
+                          options=ocrengines.vision_options(served))
+
+    def _answered(self, asked: Callable[[llmclient.Llm], _Told]) -> _Told | None:
+        for llm in self.models:
+            try:
+                with llm.serving(runlog.detail, announce=False) as served:
+                    return asked(served)
+            except llmclient.RunInterruptedError:
+                raise
+            except llmclient.LlmError as error:
+                runlog.detail("  %s: %s" % (llm.name, error))
+        return None
 
 
 def pages_to_read(path: str) -> list[int]:
@@ -450,35 +488,52 @@ def _ready(engine: str, said: str) -> bool:
     return False
 
 
-def draw_upright(src: str, number: int, stem: str,
-                 turned: int | None = None) -> tuple[str, int]:
+def draw_upright(src: str, number: int, stem: str, turned: int | None = None,
+                 slanted: bool = False) -> tuple[str, int]:
     """Draw a page of the PDF ``src`` for tesseract, in greys and upright, at
     ``stem``.pgm: the file, and how far the page had to be turned clockwise in
-    degrees - ``turned`` where that is known already."""
+    degrees - ``turned`` where that is known already.
+
+    One whose picture the PDF puts on the page at a slant is ``slanted``.
+    Poppler leaves the edges of its letters ragged, so it is drawn at twice the
+    size and halved: on ten such pages tesseract was sure of 2284 words, where
+    it was of 2184."""
     path = stem + ".pgm"
-    _told(["pdftoppm", "-r", str(DPI), "-cropbox", "-gray",
-           "-f", str(number), "-singlefile", "--", src, stem])
+    _told(["pdftoppm", "-r", str(DPI * 2 if slanted else DPI), "-cropbox",
+           "-gray", "-f", str(number), "-singlefile", "--", src, stem])
     if not os.path.isfile(path):
         raise GaveUpError("page %d could not be drawn" % number)
+    if slanted:
+        halved = stem + "-halved.pgm"
+        _told(imagemagick.convert_argv(
+            [path, "-scale", "50%", "-depth", "8", halved]))
+        if not os.path.isfile(halved):
+            raise GaveUpError("page %d could not be drawn" % number)
+        os.replace(halved, path)
     if turned is None:
-        turned = _askew(path)
+        turned = facing(path) or 0
     if turned:
-        picture = turned_picture(read_picture(path), turned)
-        with open(path, "wb") as handle:
-            handle.write(b"P5\n%d %d\n255\n" % picture[:2] + picture.pixels)
+        turn_file(path, turned)
     return path, turned
 
 
-def _askew(path: str) -> int:
+def turn_file(path: str, degrees: int) -> None:
+    """Turn the picture in ``path``, in greys, by quarter turns clockwise."""
+    picture = turned_picture(read_picture(path), degrees)
+    with open(path, "wb") as handle:
+        handle.write(b"P5\n%d %d\n255\n" % picture[:2] + picture.pixels)
+
+
+def facing(path: str) -> int | None:
     """How far the page in ``path`` must be turned clockwise to stand
-    upright, in degrees: 0 unless tesseract is sure."""
+    upright, in degrees: None unless tesseract is sure, which takes print."""
     if "osd" not in ocrengines.tesseract_languages():
-        return 0
+        return None
     said = _told(["tesseract", path, "stdout", "--dpi", str(DPI), "--psm", "0"])
     told = dict(re.findall(r"^(Rotate|Orientation confidence):\s*([\d.]+)",
                            said, re.M))
     sure = float(told.get("Orientation confidence", 0)) >= _SURE_OF_UP
-    return int(float(told.get("Rotate", 0))) % 360 if sure else 0
+    return int(float(told.get("Rotate", 0))) % 360 if sure else None
 
 
 def lines_on(path: str, languages: str
@@ -486,6 +541,25 @@ def lines_on(path: str, languages: str
     """What tesseract finds on the page in ``path``: the page's size, its
     lines in reading order, and the places of its photos and figures.
     ValueError where it fails."""
+    return _lines_found(_table(path, languages))
+
+
+def words_on(path: str, languages: str) -> list[Found]:
+    """Every word tesseract reads on the page in ``path``, each by itself with
+    how sure it is of it. ValueError where it fails."""
+    rows = [row.split("\t") for row in _table(path, languages).splitlines()[1:]]
+    found = []
+    for cells in rows:
+        if len(cells) > 11 and cells[0] == "5" and cells[11].strip():
+            left, top, wide, high = map(int, cells[6:10])
+            box = Box(left, top, left + wide, top + high)
+            found.append(Found(box, [Word(cells[11].strip(), box)],
+                               float(cells[10])))
+    return found
+
+
+def _table(path: str, languages: str) -> str:
+    """What tesseract says of the page in ``path``, as its ``tsv``."""
     # One page a core goes further than one page over four.
     done = toolcapture.watched(
         ["tesseract", path, "stdout", "--dpi", str(DPI),
@@ -495,7 +569,7 @@ def lines_on(path: str, languages: str
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise ValueError("tesseract failed")
-    return _lines_found(done.stdout.decode("utf-8", "replace"))
+    return done.stdout.decode("utf-8", "replace")
 
 
 class _Scan:
@@ -515,6 +589,7 @@ class _Scan:
         # must be turned clockwise to stand upright.
         self.shown: dict[int, list[Box]] = {}
         self.turned: dict[int, int] = {}
+        self.slanted: Collection[int] = ()
         self._strips = False
         self._pool: ThreadPoolExecutor | None = None
         self._finding: dict[Future, int] | None = None
@@ -623,7 +698,7 @@ class _Scan:
         """The page's picture, upright, as a PGM file."""
         path, self.turned[number] = draw_upright(
             self.src, number, os.path.join(self.folder, "page%d" % number),
-            self.turned.get(number))
+            self.turned.get(number), number in self.slanted)
         return path
 
     def _find(self, number: int) -> None:

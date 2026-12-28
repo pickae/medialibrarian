@@ -11,6 +11,9 @@ server there:
 - not answering, it is started - in a process group of its own, its output
   kept in a log beside the run's scratch - where the GPU has the room it needs
   free, and used once it answers;
+- being started already, by whichever medialib process, that start is waited
+  for rather than a second one made: two servers of one address can each keep
+  the other from getting it;
 - started here and no longer answering though its process is still there, it
   is stopped and started again;
 - started here, it is stopped once nothing has used it for ``idle`` seconds,
@@ -287,6 +290,27 @@ class Server:
             return False
 
     def _start_on_card(self, log: Callable[[str], None]) -> bool:
+        deadline = time.monotonic() + settings.number(START_SECONDS_VARIABLE)
+        while True:
+            with gpu.alone(_STARTING + _digest(root(self.url))):
+                other = _start_of(self.url)
+                if other is None and not self._launch(log):
+                    return False
+            if other is None:
+                return self._wait(log)
+            log("  The model server for %s is being started by another "
+                "process; waiting for that one" % self.url)
+            while _leads_group(other["pid"], other["stamp"]):
+                if answering(self.url):
+                    return True
+                if time.monotonic() >= deadline:
+                    log("  WARNING: the model server for %s did not come up"
+                        % self.url)
+                    return False
+                time.sleep(_POLL)
+
+    def _launch(self, log: Callable[[str], None]) -> bool:
+        """The server's process started, where the GPU has the room."""
         free = free_vram()
         if free < self.need_mib:
             return False
@@ -309,20 +333,20 @@ class Server:
         with _started_lock:
             _started.append(self)
         _note_started(self.url, self._process.pid)
-        return self._wait(log)
+        return True
 
     def _wait(self, log: Callable[[str], None]) -> bool:
         deadline = time.monotonic() + settings.number(START_SECONDS_VARIABLE)
         while time.monotonic() < deadline:
             exited = self._process is None or self._process.poll() is not None
             # One that ended may have lost the address to the same server,
-            # started at the same moment by another process of the run.
+            # started at the same moment by another program.
             if exited and not _listened_at(self.url):
                 break
             if answering(self.url):
                 if exited:
                     log("  The model server for %s was started by another "
-                        "process at the same moment; using that one"
+                        "program at the same moment; using that one"
                         % self.url)
                     self._stop()
                     return True
@@ -411,6 +435,8 @@ def held_for_run(servers: Iterable[Server], log: Callable[[str], None],
 # The servers started by medialib, and the servers whose model a run's
 # requests loaded, as records beside the GPU's claims (gpu.keep_record).
 _STARTED = "server."
+# Held (gpu.alone) from looking for a start of an address to noting one.
+_STARTING = "starting."
 _LOADED = "loaded."
 
 
@@ -484,6 +510,12 @@ def _started_servers() -> dict[str, dict]:
         else:
             gpu.keep_record(name, None)
     return found
+
+
+def _start_of(url: str) -> dict | None:
+    """The record of the live server a medialib run started at ``url``."""
+    return next((entry for entry in _started_servers().values()
+                 if entry["url"] == root(url)), None)
 
 
 def _leads_group(pid: int, stamp: str) -> bool:

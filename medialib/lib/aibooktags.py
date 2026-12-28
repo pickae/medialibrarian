@@ -30,6 +30,7 @@ from dataclasses import dataclass
 
 from medialib.lib import (
     formatting,
+    instructions,
     languages,
     llmclient,
     llmladder,
@@ -509,7 +510,8 @@ def tag_book(joined: str, input_path: str, output_name: str,
     request = prompt(input_path, output_name, tracks, subject,
                      existing_tags=existing, cover_hints=cover_hints,
                      probe=probe, fields=fields)
-    system = _SYSTEMS.get(subject.content, SYSTEM)
+    system = instructions.after(_SYSTEMS.get(subject.content, SYSTEM),
+                                llmroster.BOOK_TAGS)
     def failed(name: str, error: llmclient.LlmError) -> None:
         _log("    No %s tags from %s"
              % ("music" if music else "book", name) + ": %s" % error)

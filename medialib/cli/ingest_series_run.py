@@ -185,7 +185,7 @@ def main(argv: list, program: str = "ingest-series",
         return 1
     script_dir = script_dir or commands.script_dir()
     if not ingest_only.settle_redo(declaration, result, program, script_dir,
-                                   rules.REDO_PARTS):
+                                   rules.REDO_PARTS, records_subtitles=False):
         return 1
     if "O" in result.given:
         return ingest_only.only_phases(declaration, result, program,
@@ -208,6 +208,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
                        if "o" in result.given else frozenset())
         plexnames.naming_style()
         trackmodel.lossless_audio_target()
+        trackmodel.better_audio()
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -280,7 +281,8 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
                 phase: str) -> int:
     write = bool(result.values.get("writeTags"))
     if phase == "layout":
-        return _layout_only(program, script_dir, roots)
+        return _layout_only(program, script_dir, roots,
+                            result.values["again"])
     if phase == "roles":
         return ingest_only.roles_only(program, roots, item_label="episodes",
                                       item_singular="episode", log=log)
@@ -306,7 +308,7 @@ def _run_phases(result, program: str, script_dir: str, roots: list,
         if not ingest_only.may_overwrite(script_dir, names, (SUBTITLES_LIST,)):
             return 1
         return _subtitles_only(program, script_dir, roots, names, write,
-                               wanted)
+                               wanted, result.values["again"])
     if phase == "names":
         if tooldeps.require_tools(program, ["mkvmerge", "mkvextract"]
                                   + (["mkvpropedit"] if write else [])):
@@ -397,14 +399,15 @@ def _lay_out(state: movierun.Run, root: str, omit: frozenset = frozenset(),
     return named
 
 
-def _layout_only(program: str, script_dir: str, roots: list) -> int:
+def _layout_only(program: str, script_dir: str, roots: list,
+                 again: redo.Redo = redo.NOTHING) -> int:
     def run_root(state: movierun.Run, root: str) -> None:
         _lay_out(state, root)
         layoutphase.cleanup(root)
 
     return ingest_only.layout_only(
         program, script_dir, roots, run_root, ram_prefix="ingestSeries",
-        log=log, tools=[discs.TOOL] if discs.has_discs(roots) else [])
+        log=log, tools=[discs.TOOL] if discs.has_discs(roots) else [], again=again)
 
 
 # --- the commentary ----------------------------------------------------------------
@@ -606,7 +609,8 @@ def _write_tag_lists(script_dir: str, name: str, root: str, lists: dict,
 # --- the subtitles -----------------------------------------------------------------
 
 def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
-                    write: bool, wanted: tuple) -> int:
+                    write: bool, wanted: tuple,
+                    again: redo.Redo = redo.NOTHING) -> int:
     """The subtitles beside every episode tested, and with -w synced or
     thrown out and the missing ones downloaded - searched for by the show's
     IMDb id with the season and episode. A dry run unless -w."""
@@ -614,7 +618,7 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
         program, script_dir, roots, names, write, wanted,
         done_path=SUBTITLES_DONE, list_pattern=SUBTITLES_LIST,
         done_key=seriesnames.series_key, item_label="episodes",
-        item_singular="episode", log=log)
+        item_singular="episode", log=log, again=again)
 
 
 # --- the split -------------------------------------------------------------------
@@ -1363,8 +1367,8 @@ def _compare_episode(path: str, index: _EpisodeIndex, say,
 
 def converted_stem(stem: str) -> str:
     """The stem an episode's converted copy is written under: a second
-    version of the episode, named the way the server merges versions."""
-    naming = seriesnames.style()
+    version of the episode, named the way the episode is."""
+    naming = seriesnames.style_of(stem)
     if naming.version == "bracket":
         return "%s [%s]" % (stem, plexnames.CONVERTED_EDITION)
     return "%s - %s" % (stem, plexnames.CONVERTED_EDITION)
@@ -1390,6 +1394,7 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         extras_llm = chapterwork.model(program, "-A", log)
         if extras_llm is None:
             return 1
+        ingest_only.announce_full_ingest(omit)
     subtitle_work = startup.settle_subtitle_work()
     quality = startup.settle_ffsubsync_quality() if subtitle_work else "no"
     if subtitle_work:

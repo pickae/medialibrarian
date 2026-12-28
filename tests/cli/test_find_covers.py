@@ -17,6 +17,7 @@ from medialib.lib import (
     covercheck,
     mutagentags,
     onlinecover,
+    redo,
     runlog,
     thumbnails,
     toolcapture,
@@ -1164,6 +1165,28 @@ class TestFailLog:
         rerun = self._run_with_log(tmp_path)
         assert not rerun.wanted(os.path.join("x", "a.mp3"), False)
         assert not os.path.exists(rerun.fails.path)
+
+    @pytest.mark.parametrize("found", [True, False])
+    def test_r_looks_past_the_one_there_and_replaces_it_once_found(
+            self, tmp_path, searched, no_embedded, found):
+        _touch(tmp_path, "in/x/a.mp3", "in/x/z.mp3")
+        _touch(tmp_path, "out/x/a.png", data=b"old")
+        marker = tmp_path / "start"
+        marker.touch()
+        searched["a"] = "found" if found else ""
+        relative = os.path.join("x", "a.mp3")
+        run = self._run_with_log(tmp_path)
+        run.sidecar = True
+        assert not run.wanted(relative, False)
+        run.again = redo.Redo("find-covers", str(tmp_path), ["covers"])
+        run.run_marker = str(marker)
+        assert run.wanted(relative, False)
+        run.find(relative)
+        assert [path.suffix for path in sorted((tmp_path / "out/x").iterdir())
+                ] == ([".jpg"] if found else [".png"])
+        # A run stopped here goes on with the others.
+        run.again = redo.Redo("find-covers", str(tmp_path), ["covers"])
+        assert run.wanted(relative, False) != found
 
     def test_minus_f_looks_for_the_failed_only_and_k_leaves_them(
             self, tmp_path, searched):

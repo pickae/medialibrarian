@@ -168,6 +168,8 @@ def name_extras(state: runstate.State, root: str) -> int:
     """Every extra under ``root`` whose file name says nothing named, where
     the listing or the model knows it; how many were renamed."""
     found = generic_extras(root)
+    extras.announce_again(state, ASKED_RECORD,
+                          [path for files in found.values() for path in files])
     renamed = 0
     with phaselog.Phase("naming the extras whose file names say nothing",
                         found, log):

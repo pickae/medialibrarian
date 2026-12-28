@@ -1193,3 +1193,56 @@ class TestTheGpuLaneSaysEachPage_s_road:
         log = lane("-v", env=dict(os.environ, imageGpuEncoder=""))
         assert "to the card" not in log
         assert "the card is asked" not in log
+
+
+class TestABookConvertedAgain:
+    """-R output: the .cbz a book is in is made anew under the name it has,
+    and goes only for a whole one."""
+
+    @pytest.fixture
+    def run(self, comics):
+        comics.with_tool("identify", _IDENTIFY_FLAT)
+        comics.with_tool("convert", _CONVERT_STAMPING)
+        comics.with_tool("fdupes", "exit 0")
+        _cbz(comics.inputs, "Alpha.cbz", {"01.jpg": "alpha 1"})
+        _cbz(comics.inputs, "Beta.cbz", {"01.jpg": "beta 1"})
+
+        def convert(*options, expect=0):
+            done = comics.run("convert-comics", *options, comics.inputs,
+                              comics.outputs)
+            assert done.returncode == expect, done.stdout + done.stderr
+            return done.stdout + done.stderr
+
+        convert()
+        # Renamed since: what it was made of is what it is known by.
+        (comics.outputs / "Alpha.cbz").rename(comics.outputs / "First.cbz")
+        with zipfile.ZipFile(comics.outputs / "First.cbz", "a") as packed:
+            packed.writestr("ComicInfo.xml", '<ComicInfo><Pages>'
+                            '<Page Image="0" Bookmark="One"/>'
+                            '<Page Image="0" Bookmark="Two"/>'
+                            '</Pages></ComicInfo>')
+            packed.writestr("old.avif", "a page of the old one")
+        return comics, convert
+
+    def test_it_takes_the_place_of_the_one_there(self, run):
+        comics, convert = run
+        assert "old.avif" in _entries(comics.outputs / "First.cbz")
+        log = convert("-R", "output")
+        assert "Doing the output of 2 file(s) again (-R)." in log
+        assert "Output made again (-R): 2." in log
+        assert blackbox.tree_of(comics.outputs) == ["Beta.cbz", "First.cbz"]
+        assert _entries(comics.outputs / "First.cbz") == _entries(
+            comics.outputs / "Beta.cbz")
+        assert "Skip (exists)" in convert()
+
+    def test_one_that_cannot_be_read_any_more_keeps_it(self, run):
+        comics, convert = run
+        before = (comics.outputs / "First.cbz").read_bytes()
+        (comics.inputs / "Alpha.cbz").write_bytes(b"PK\x03\x04 not a zip")
+        convert("-R", "output", expect=1)
+        assert (comics.outputs / "First.cbz").read_bytes() == before
+
+    def test_o_does_not_convert(self, run):
+        _comics, convert = run
+        assert "-R output converts the books anew" in convert(
+            "-O", "names", "-R", "output", expect=1)

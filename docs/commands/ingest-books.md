@@ -10,7 +10,7 @@ each source's name and sub-folder into the output.
 | **Takes** | a folder of e-books |
 | **Writes** | the finished books under `<outputDir>`; a collision keeps both via a ` (N)` suffix |
 | **Input** | never modified |
-| **Reruns** | a book whose output already exists from a previous run is skipped |
+| **Reruns** | a book whose output already exists from a previous run is skipped (`-R output` makes it again) |
 | **Network** | none |
 
 ## Default behavior
@@ -19,7 +19,7 @@ With no options, a run:
 
 - copies PDFs, **converts other formats to epub, and re-converts every epub** (an epub goes across as a copy with `-k`; `-t` for plain text)
 - **keeps everything in a book**: fonts, images, a PDF's pictures (`-d`)
-- skips a book already in the output, and keeps both on a name collision
+- skips a book already in the output, unless `-R output` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r)), and keeps both on a name collision
 - ignores formats it does not list, and does not clean the names afterwards (`-c`)
 
 Books are processed in parallel across all cores, and only the finished file is
@@ -79,6 +79,11 @@ or no vision model available, `-d` falls back to the fixed junk-name substrings
 model, so use one you trust with them. A book's checks share one time limit,
 `llmItemSeconds` (five minutes by default); a check that runs out of time or
 fails keeps every image, and the book is still written.
+
+`-P "<text>"`, with `-A` and `-d`, says in your own words which pictures are ads, as in
+"keep the maps" ([what `-P` does and does not
+do](../models.md#your-own-instructions--p)). It can keep any picture, and loses only
+what it names as unwanted itself.
 
 An illustration has to be worth downscaling on *both* counts before `-d` touches
 it: over the size threshold, and not already starved. Scaling a picture that has

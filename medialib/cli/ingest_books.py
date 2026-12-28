@@ -42,6 +42,7 @@ from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
     adequacy,
+    aiads,
     aibookimages,
     archives,
     booktext,
@@ -53,10 +54,12 @@ from medialib.lib import (
     imagecodecs,
     imagemagick,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     modelmeter,
     ramscratch,
+    redo,
     runlog,
     safety,
     settings,
@@ -64,6 +67,8 @@ from medialib.lib import (
     tooldeps,
     workerpool,
 )
+
+REDO_PARTS = (redo.OUTPUT,)
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -83,12 +88,16 @@ t |  | Text mode: convert every recognized input to a raw .txt file,
           mirroring the input sub-folder layout, instead of the epub pipeline.
 z |  | Text mode only: also create a zpaq archive of the resulting folder
           (output folder, or input folder when no conversion was done).
-"""
+P | <text> | With -A and -d: your own instructions for which pictures are
+          ads, e.g. "keep the maps and the reading group questions". They
+          can keep any picture, and lose only what they name as unwanted.
+{redo}
+""".format(redo=redo.option(REDO_PARTS).replace(" " * 20, " " * 10))
 
 OPT_VARS = ("d:discardExtras c:runCleanFolderStructure k:keep t:textMode "
-            "z:zpaqArchive")
+            "z:zpaqArchive P:instructions R:redo")
 OPT_COLUMN = 10
-OPT_LONG = "h:help d:discard-extras c:clean-structure k:keep t:text z:zpaq"
+OPT_LONG = "h:help d:discard-extras c:clean-structure k:keep t:text z:zpaq P:prompt R:redo"
 
 # Images larger than this are downscaled to at most the tier's geometry; smaller
 # ones are left alone. An illustration inside an epub is read on a reader, not on
@@ -278,10 +287,13 @@ def clean_book_folder(directory: str, geometry: str = "",
                              verdict_of=verdict_of)
 
 
-def emit_output(source: str, destination: str, claims_dir: str) -> None:
+def emit_output(source: str, destination: str, claims_dir: str,
+                over: str = "") -> str:
     """Move a finished book to the output, never clobbering: a collision keeps
     BOTH via a " (N)" suffix. A missing source is a silent no-op - a failed
-    conversion simply produces no output for that book.
+    conversion simply produces no output for that book. ``over`` is an earlier
+    output it takes the place of, whose name this worker holds already.
+    Returns where the book is, or "".
 
     The workspace is in RAM and the library on disk, so this is a copy - and a
     copy straight onto the final name would leave a short book exactly where
@@ -298,7 +310,7 @@ def emit_output(source: str, destination: str, claims_dir: str) -> None:
     is retried with the next free suffix until it actually lands.
     """
     if not os.path.exists(source):
-        return
+        return ""
     destination_dir = os.path.dirname(destination) or "."
     try:
         os.makedirs(destination_dir, exist_ok=True)
@@ -306,46 +318,29 @@ def emit_output(source: str, destination: str, claims_dir: str) -> None:
                                           dir=destination_dir)
         os.close(handle)
     except OSError:
-        return
+        return ""
     try:
         shutil.copyfile(source, staged)
+        if over:
+            os.replace(staged, over)
+            os.remove(source)
+            return over
         for _attempt in range(100):
             candidate = destination
             if os.path.exists(candidate):
                 candidate = safety.unique_suffix_path(candidate)
             try:
-                if not _claim_name(claims_dir, candidate):
+                if not safety.claim_name(claims_dir, candidate):
                     continue          # another worker took it; next suffix
             except OSError:
-                return                # the scratch itself is failing
+                return ""             # the scratch itself is failing
             os.replace(staged, candidate)
             os.remove(source)
-            return
+            return candidate
+        return ""
     finally:
         if os.path.exists(staged):
             os.remove(staged)
-
-
-def _claim_name(claims_dir: str, candidate: str) -> bool:
-    """Reserve ``candidate`` for this worker before anything is placed under
-    the name.
-
-    The reservation is a token file in the shared scratch, mirroring the
-    destination's path and claimed with O_EXCL, so two workers can never take
-    one name: the loser is the one who retries with the next free suffix. The
-    token lives in the scratch rather than as an empty file at the destination
-    itself, because the destination's filesystem may be one that cannot
-    hard-link (exFAT, FAT32), and an empty file there is what a cut-off run
-    would leave under a finished book's name.
-    """
-    token = os.path.join(claims_dir, *candidate.split(os.sep))
-    os.makedirs(os.path.dirname(token), exist_ok=True)
-    try:
-        handle = os.open(token, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        return False
-    os.close(handle)
-    return True
 
 
 class Run:
@@ -353,7 +348,7 @@ class Run:
     speak back through because each is a separate process."""
 
     def __init__(self, in_path, out_path, counter_dir, temp_path, options,
-                 total, run_marker):
+                 total, run_marker, again=redo.NOTHING, books=()):
         self.in_path = in_path
         self.out_path = out_path
         self.counter_dir = counter_dir
@@ -369,6 +364,9 @@ class Run:
         self.options = options
         self.total = total
         self.run_marker = run_marker
+        self.again = again
+        self._names = redo.names_given(
+            self.target_of(relative) for relative in books)
 
     def progress(self, line: str, said: str = "") -> None:
         """Bump the shared counter and print one clean line - and under a FAILED
@@ -401,25 +399,37 @@ class Run:
             return "txt"
         return "pdf" if extension == "pdf" else "epub"
 
+    def target_of(self, relative: str) -> str:
+        """Where a book goes: its folder mirrored, the extension the one it
+        comes out with."""
+        return os.path.join(self.out_path, "%s.%s" % (
+            os.path.splitext(relative)[0],
+            self._output_extension(enums.lower_extension_of(relative))))
+
+    def _emit(self, made: str, relative: str) -> None:
+        """A finished book into the output (:func:`emit_output`), in place of
+        the one an earlier run made of it where that is to be made again."""
+        source, target = os.path.join(self.in_path, relative), self.target_of(relative)
+        landed = emit_output(made, target, self.claims_dir, self.again.place(
+            redo.OUTPUT, source, self._names.get(target, [target]),
+            self.run_marker, self.claims_dir))
+        if landed:
+            self.again.done(redo.OUTPUT, source, landed)
+
     def process_book(self, relative: str) -> None:
         """One input book, all the way to a single output file under the output,
         mirroring its sub-folder. Runs inside a private RAM workspace that is
         removed on the way out."""
         source = os.path.join(self.in_path, relative)
         base = os.path.basename(relative)
-        stem = base.rsplit(".", 1)[0] if "." in base else base
         extension = enums.lower_extension_of(base)
-        relative_dir = os.path.dirname(relative)
-        dest_dir = os.path.join(self.out_path, relative_dir) if relative_dir \
-            else self.out_path
 
         # Skip entirely when the finished output already exists FROM A PREVIOUS
         # RUN. An output newer than the run-start marker belongs to THIS run - a
         # same-stem sibling emitted moments ago - and that collision is
         # emit_output's to settle, which keeps both.
-        target = os.path.join(dest_dir,
-                              "%s.%s" % (stem, self._output_extension(extension)))
-        if os.path.exists(target) and not _newer_than(target, self.run_marker):
+        if self.again.keeps(redo.OUTPUT, source, self.target_of(relative),
+                            self.run_marker):
             self.progress("Skip (exists): " + base)
             return
 
@@ -429,8 +439,7 @@ class Run:
                 self.note("Text: " + base)
                 out = os.path.join(work, "out.txt")
                 if booktext.book_to_text(source, out) == 0:
-                    emit_output(out, os.path.join(dest_dir, stem + ".txt"),
-                                self.claims_dir)
+                    self._emit(out, relative)
                     self.progress("Done (txt): " + base)
                 else:
                     self.progress("FAILED (txt): " + base)
@@ -444,8 +453,7 @@ class Run:
                 if not self.options["discardExtras"]:
                     self.note("PDF (copy): " + base)
                     shutil.copyfile(source, out)
-                    emit_output(out, os.path.join(dest_dir, stem + ".pdf"),
-                                self.claims_dir)
+                    self._emit(out, relative)
                     self.progress("Done (pdf): " + base)
                     return
                 self.note("PDF: " + base)
@@ -456,8 +464,7 @@ class Run:
                      "-r25", "-sOutputFile=" + out, source],
                     base, report=False)
                 if done.ok:
-                    emit_output(out, os.path.join(dest_dir, stem + ".pdf"),
-                                self.claims_dir)
+                    self._emit(out, relative)
                     self.progress("Done (pdf): " + base)
                 else:
                     self.progress("FAILED (pdf): " + base,
@@ -472,8 +479,7 @@ class Run:
                 out = os.path.join(work, "out.epub")
                 self.note("EPUB (copy): " + base)
                 shutil.copyfile(source, out)
-                emit_output(out, os.path.join(dest_dir, stem + ".epub"),
-                            self.claims_dir)
+                self._emit(out, relative)
                 self.progress("Done (epub): " + base)
                 return
 
@@ -574,19 +580,10 @@ class Run:
                                   % (base, done.failure or "it wrote nothing"))
                     shutil.copyfile(source_epub, final)
 
-            emit_output(final, os.path.join(dest_dir, stem + ".epub"),
-                        self.claims_dir)
+            self._emit(final, relative)
             self.progress("Done: " + base)
         finally:
             safe_rmrf(work)
-
-
-def _newer_than(path: str, marker: str) -> bool:
-    """``[[ a -nt b ]]``: is a's modification time later than b's?"""
-    try:
-        return os.path.getmtime(path) > os.path.getmtime(marker)
-    except OSError:
-        return False
 
 
 # --- the run -------------------------------------------------------------------
@@ -724,6 +721,11 @@ def main(argv: list, program: str = "ingest-books",
     if result is None:
         return status
 
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None or clioptions.refuse_instructions(
+            declaration, result, {"A", "d"} <= set(result.given)
+            and "t" not in result.given, "needs -A and -d, without -t"):
+        return 1
     paths = clioptions.path_arguments(declaration, result.positionals, 2, 2)
     if paths is None:
         return 1
@@ -801,8 +803,14 @@ def main(argv: list, program: str = "ingest-books",
             "keep": keep,
             "imageResolution": image_resolution,
         }
+        again = redo.Redo(program, script_dir, parts,
+                          (in_path, out_path, "text" if text_mode else ""))
         state = Run(os.path.abspath(in_path), os.path.abspath(out_path),
-                    counter_dir, temp_path, options, total, run_marker)
+                    counter_dir, temp_path, options, total, run_marker,
+                    again, books)
+        again.announce(redo.OUTPUT, [
+            os.path.join(state.in_path, relative) for relative in books
+            if os.path.exists(state.target_of(relative))])
         jobs = runlog.cpu_count()
 
         if text_mode:
@@ -835,6 +843,8 @@ def main(argv: list, program: str = "ingest-books",
             runlog.say(discard_summary(discard_extras, image_resolution,
                                        has_pdf, has_reflowable) + "\n")
             runlog.say("\n")
+            if discard_extras and aiads.enabled(aibookimages.KIND):
+                instructions.announce([llmroster.BOOK_IMAGE_CHECK])
             # The model servers held here rather than in the workers: one a
             # worker started would stop with it, under every other worker.
             with llmclient.held_for_run(
@@ -846,6 +856,7 @@ def main(argv: list, program: str = "ingest-books",
             if discard_extras:
                 report_image_model(state.model_meter)
 
+        again.finish()
         if clean_structure:
             runlog.say("\n")
             runlog.say("Cleaning output folder structure\n")

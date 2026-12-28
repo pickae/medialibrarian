@@ -1,6 +1,8 @@
 """Tests for medialib.lib.mediaserver - which server the settings name, how
 it names films, and the cache a library read is kept in."""
 
+import json
+
 import pytest
 
 from medialib.lib import clioptions, jellyfinserver, mediaserver, plexserver
@@ -42,7 +44,7 @@ def test_every_provider_names_a_client_that_answers_the_protocol():
         assert callable(client.from_environment) and callable(client.local)
         server = client.local()
         for method in ("movie_sections", "library", "movies", "copies",
-                       "mark_played", "rate", "watchlist", "catalogue_key",
+                       "tell", "watchlist", "catalogue_key",
                        "add_to_watchlist"):
             assert callable(getattr(server, method)), (provider.name, method)
         assert provider.name == provider.client().NAME
@@ -82,3 +84,15 @@ def test_a_change_is_kept_with_the_day_it_stamped():
     entry = kept["movies"][0]
     assert entry["played"] and entry["marked"] == ["2024-05-01"]
     assert mediaserver.unpacked(entry).played
+
+
+def test_what_is_kept_is_what_was_read():
+    episode = mediaserver.Movie(
+        "9", Film("Tin Whistle", "2011", dates=("2024-01-01",)), True, "Series",
+        "episode", (1, 2, 3), "50", (("tvdb", "77"),), "", ("/tv/a/b/c.mkv",),
+        "2024-01-01T20:00:00+00:00", 2, 0)
+    wish = mediaserver.Wanted("s1", Film("Tin Whistle"), "show", (("tvdb", "77"),))
+    kept = json.loads(json.dumps(mediaserver.cache("plex", "u", [], 1, 1, [episode],
+                                                   [wish])))
+    assert mediaserver.unpacked(kept["movies"][0]) == episode
+    assert mediaserver.unpacked_wanted(kept["watchlist"][0]) == wish

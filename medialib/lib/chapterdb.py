@@ -120,11 +120,10 @@ MARK_TOLERANCE_SECONDS = 1.0
 # A name that only numbers its chapter, in the six languages - or no more than
 # a number, a time, or nothing. Matched whole, so "Chapter 1: The Arrival" is a
 # name. A roman numeral only after the word: on its own, "Mix" is one.
-_ROMAN = r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
 _GENERIC = re.compile(
     r"(?:chapter|chap|ch|kapitel|chapitre|capitulo|capítulo|capitolo|"
     r"hoofdstuk|scene|scène|szene|escena|scena|part|teil|partie|parte|deel|"
-    r"track)\s*[.:#-]?\s*(?:[0-9]+|" + _ROMAN + r")?\s*[.:]?|"
+    r"track)\s*[.:#-]?\s*(?:[0-9]+|" + titlematch.ROMAN + r")?\s*[.:]?|"
     r"[0-9]*\s*[.:]?|"
     r"[0-9]{1,2}(?::[0-9]{2}){1,2}(?:[.,][0-9]+)?",
     re.IGNORECASE)

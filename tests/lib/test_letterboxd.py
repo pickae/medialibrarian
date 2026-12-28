@@ -94,42 +94,15 @@ def test_the_import_csv_has_a_column_for_each_thing_a_row_says(tmp_path):
 
 
 def test_the_state_round_trips(tmp_path):
-    path = tmp_path / "data" / "state.json"
+    path = tmp_path / "state.json"
     state = State([Film("Sélène", "2001", rating=7, dates=("2024-01-01",),
                         logged="2020-07-08")],
                   [Row(Film("Lantern", "1988", tmdb="149"), "2026-10-01", 7, True,
                        "2026-10-14")],
-                  ["Not Named (1990)"], [Film("Sandfall", "2021")],
+                  [Film("Sandfall", "2021")],
                   [Row(Film("Hollow Night", "2018"), sent="2026-10-14")])
-    letterboxd.write_state(str(path), state)
-    assert letterboxd.read_state(str(path)) == state
-
-
-def test_a_state_that_cannot_be_written_leaves_the_one_there(tmp_path,
-                                                              monkeypatch):
-    path = tmp_path / "state.json"
-    before = State([Film("Sandfall", "2021")], [], [], [], [])
-    letterboxd.write_state(str(path), before)
-
-    def full(*_args):
-        raise OSError("No space left on device")
-    monkeypatch.setattr(letterboxd.safety.os, "replace", full)
-    with pytest.raises(OSError):
-        letterboxd.write_state(str(path), State([], [], [], [], []))
-    monkeypatch.undo()
-    assert letterboxd.read_state(str(path)) == before
-    assert [entry.name for entry in tmp_path.iterdir()] == ["state.json"]
-
-
-def test_a_file_that_is_not_a_state_is_refused(tmp_path):
-    path = tmp_path / "state.json"
-    path.write_text(json.dumps(["39 lanterns|1935"]))
-    with pytest.raises(ValueError):
-        letterboxd.read_state(str(path))
-
-
-def test_no_state_yet_is_nothing_known(tmp_path):
-    assert letterboxd.read_state(str(tmp_path / "missing.json")) == State([], [], [], [], [])
+    path.write_text(json.dumps(letterboxd.packed(state)))
+    assert letterboxd.unpacked(json.loads(path.read_text())) == state
 
 
 def test_the_watchlist_csv_names_each_film_once_per_row(tmp_path):

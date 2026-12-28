@@ -18,7 +18,7 @@ import datetime
 import importlib
 import os
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from medialib.lib import clioptions
 from medialib.lib.enums import shell_lower
@@ -26,7 +26,7 @@ from medialib.lib.enums import shell_lower
 if TYPE_CHECKING:
     from medialib.lib.filmmatch import Film
 
-__all__ = ["MediaServerError", "Movie", "Copy", "EpisodeCopy", "Wanted", "Library",
+__all__ = ["MediaServerError", "Movie", "Told", "Copy", "EpisodeCopy", "Wanted", "Library",
            "Capabilities", "Naming", "SeriesNaming", "Provider", "MediaServer", "PROVIDERS",
            "DEFAULT", "naming", "provider", "updated"]
 
@@ -35,15 +35,40 @@ class MediaServerError(Exception):
     """The server could not be asked, or gave an answer that is not one."""
 
 
+# What a :class:`Movie` that is no film says it is.
+EPISODE = "episode"
+
+
 class Movie(NamedTuple):
-    """One film in a server's library: the server's key for it, and the film
-    - with its rating, and the days it was played once the library has been
-    read."""
+    """One film or episode in a server's library: the server's key for it, and
+    the film - with its rating, and the days it was played once the library has
+    been read. An episode's film is its show, with the show's ids and the
+    episode's own rating and days."""
 
     key: str
     film: Film
     played: bool
     section: str
+    kind: str = "movie"         # or "episode"
+    at: tuple = ()              # season, first and last episode; () where unnumbered
+    show: str = ""              # the server's key for the episode's show
+    show_ids: tuple = ()        # (scheme, id) pairs, TheTVDB's among them
+    edition: str = ""
+    files: tuple = ()
+    last: str = ""              # the last play that is no stamp, ISO time in UTC
+    times: int = 0              # how often it was played
+    position: int = 0           # milliseconds
+
+
+class Told(NamedTuple):
+    """What a server is told of one film or episode. What is empty stays as it
+    is there."""
+
+    played: bool = False
+    last: str = ""              # when it was last played, a day or an ISO time
+    times: int = 0
+    position: int = 0           # milliseconds
+    rating: int = 0             # out of 10
 
 
 class Copy(NamedTuple):
@@ -73,15 +98,17 @@ class EpisodeCopy(NamedTuple):
 
 
 class Wanted(NamedTuple):
-    """A film on the account's watchlist: the server's catalogue id, and the
-    film."""
+    """A film or a show on the account's watchlist: the server's id for it, and
+    what it is."""
 
     key: str
     film: Film
+    kind: str = "movie"         # or "show"
+    show_ids: tuple = ()
 
 
 class Library(NamedTuple):
-    """A library read: its films, what to keep for the next read, and
+    """A library read: its films and episodes, what to keep for the next read, and
     whether it was read whole."""
 
     movies: list
@@ -189,19 +216,21 @@ class MediaServer(Protocol):
     # Every episode version in the show libraries (ingest-series' plex phase).
     def episode_copies(self) -> list[EpisodeCopy]: ...
 
-    # Says the day the server now has the film played on, where marking it
+    # Says the day the server now has the film played on, where being told
     # leaves one the next read would take for a day it was watched - "" where
     # it leaves none.
-    def mark_played(self, movie: Movie, day: str = "") -> str: ...
+    def tell(self, movie: Movie, told: Told) -> str: ...
 
-    def rate(self, movie: Movie, rating: int) -> None: ...
-
-    # Asked only of a server whose capabilities say it keeps a watchlist.
     def watchlist(self, known: list | None = None) -> list[Wanted]: ...
 
-    def catalogue_key(self, film: Film) -> str: ...
+    # The id of a film or show ("movie", "show") the server need not hold.
+    def catalogue_key(self, film: Film, kind: str = "movie",
+                      show_ids: tuple = ()) -> str: ...
 
     def add_to_watchlist(self, key: str) -> None: ...
+
+    # Has it scan a folder again.
+    def rescan(self, folder: str) -> None: ...
 
 
 PROVIDERS: dict[str, Provider] = {
@@ -252,8 +281,7 @@ def cache(provider_name: str, url: str, sections: list, full: int, read: int,
     return {"provider": provider_name, "server": url,
             "sections": [list(pair) for pair in sections],
             "full": full, "read": read, "movies": [packed(movie) for movie in movies],
-            "watchlist": [dict(packed_film(entry.film), key=entry.key)
-                          for entry in wanted]}
+            "watchlist": [packed_wanted(entry) for entry in wanted]}
 
 
 def cache_is_for(kept: dict | None, provider_name: str, url: str,
@@ -281,26 +309,60 @@ def unpacked_film(entry: dict) -> Film:
                 dates=tuple(entry["dates"]))
 
 
+def packed_wanted(entry: Wanted) -> dict:
+    return dict(packed_film(entry.film), key=entry.key, kind=entry.kind,
+                show_ids=[list(pair) for pair in entry.show_ids])
+
+
+def unpacked_wanted(entry: dict) -> Wanted:
+    return Wanted(entry["key"], unpacked_film(entry), entry.get("kind", "movie"),
+                  _pairs(entry))
+
+
+def _pairs(entry: dict) -> tuple:
+    return tuple(tuple(pair) for pair in entry.get("show_ids", ()))
+
+
 def packed(movie: Movie) -> dict:
-    return dict(packed_film(movie.film), key=movie.key, section=movie.section,
-                played=movie.played)
+    return dict({name: value for name, value in movie._asdict().items()
+                 if name != "film"}, **packed_film(movie.film))
 
 
 def unpacked(entry: dict) -> Movie:
-    return Movie(entry["key"], unpacked_film(entry), entry["played"],
-                 entry["section"])
+    """What an entry does not say is as it is for a film that was never
+    played."""
+    said: dict[str, Any] = {name: entry[name] for name in Movie._fields
+                            if name in entry}
+    said.update(film=unpacked_film(entry), at=tuple(entry.get("at", ())),
+                show_ids=_pairs(entry), files=tuple(entry.get("files", ())))
+    return Movie(**said)
 
 
-def updated(kept: dict, movie: Movie, stamped: str = "") -> None:
+def updated(kept: dict, movie: Movie, stamped: str = "",
+            places: dict | None = None) -> None:
     """Keep in ``kept`` what this run changed about a film on the server -
-    and ``stamped``, the day marking it played left on the server, which a
-    later read is not to take for a day it was watched."""
-    for at, entry in enumerate(kept["movies"]):
-        if entry["key"] == movie.key:
-            marked = set(entry.get("marked", ())) | ({stamped} if stamped else set())
-            kept["movies"][at] = packed(movie)
-            if marked:
-                kept["movies"][at]["marked"] = sorted(marked)
+    and ``stamped``, the day telling it left on the server, which a later read
+    is not to take for a day it was watched. ``places`` is where each key
+    stands in it, for a caller with many to change."""
+    if places is None:
+        places = placed(kept)
+    if movie.key not in places:
+        return
+    at = places[movie.key]
+    marked = set(kept["movies"][at].get("marked", ()))
+    if stamped:
+        marked.add(stamped)
+    else:
+        # An earlier stamp on what is now a day it was watched is none.
+        marked -= set(movie.film.dates)
+    kept["movies"][at] = packed(movie)
+    if marked:
+        kept["movies"][at]["marked"] = sorted(marked)
+
+
+def placed(kept: dict) -> dict:
+    """Where each film and episode stands in what is kept, by its key."""
+    return {entry["key"]: at for at, entry in enumerate(kept["movies"])}
 
 
 def day_of(epoch: str) -> str:

@@ -30,12 +30,16 @@ import sys
 import tempfile
 
 from medialib import commands
+from medialib.cli import concat_audio_chapters
 from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
     aicontents,
+    aicover,
     audiostitch,
     bookformat,
+    chapterimprove,
+    chapterphases,
     chapters,
     cleannamescollectively,
     cleannamesindividually,
@@ -47,12 +51,15 @@ from medialib.lib import (
     ffmpegselect,
     formatting,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     mobilenames,
     modelmeter,
     onlinecover,
     ramscratch,
+    redo,
+    runcontext,
     runlog,
     safety,
     thumbnails,
@@ -73,6 +80,12 @@ USAGE_HEAD = """Usage:
 # recorded contract under tests/data/cliContract.
 OPT_COLUMN = 12
 
+REDO_PARTS = (redo.OUTPUT,)
+
+# When the run started that this one joins a folder of books for, in
+# nanoseconds.
+SINCE_VARIABLE = "BOOKS_JOINED_SINCE"
+
 OPT_SPEC = """
 p |  | opt-in input pretreatment (in-place): renames folders/files in
             <inputDir> before concatenation.
@@ -83,8 +96,24 @@ u |  | uniform: even out a subfolder whose files differ in channel
             files that differ are encoded.
 k |  | keep the output names as they are; by default they are made
             safe for Android and iOS (no : ? * " < > | and the like).
+O | <phases> | with -A: join nothing, and only work on the chapters of
+            books that are joined already, comma-separated:
+            add-chapters gives chapters to those that have none,
+            from a transcript; improve-chapters makes the titles of
+            those that have some better. <inputDir> is left as it is:
+            a book whose chapters change is copied into <outputDir>
+            with the new ones.
+P | <text> | With -A: your own instructions for the chapter titles, e.g.
+            "leave out the subtitles", for the tags looked up for the
+            joined file, e.g. "the year of the first edition", and for
+            which cover is preferred where one is looked for. Which
+            file starts a chapter stays as it is, and so does a tag
+            that is already filled. Where a book's files only number
+            its chapters, only an answer with one title for every
+            chapter is taken.
 h |  | print this help page.
-"""
+{redo}
+""".format(redo=redo.option(REDO_PARTS).replace(" " * 20, " " * 12))
 
 USAGE_TAIL = """
     
@@ -127,8 +156,8 @@ USAGE_TAIL = """
     pdftoppm (renders a booklet PDF's first page as the cover; without it the
     embedded cover art is used instead), flock (numbers the progress lines)"""
 
-OPT_VARS = "p:pretreat u:uniform k:keepNames"
-OPT_LONG = "p:pretreat u:uniform k:keep-names h:help"
+OPT_VARS = "p:pretreat u:uniform k:keepNames O:onlyPhases P:instructions R:redo"
+OPT_LONG = "p:pretreat u:uniform k:keep-names O:only P:prompt R:redo h:help"
 
 IMAGE_SIZE_LIMIT = 700000
 DPI = 300
@@ -152,6 +181,7 @@ BOOK_SIZE_MARGIN = 1.1
 # The uses of a model a book may make, whose servers the run holds for its
 # workers.
 _LLM_TASKS = (llmroster.AUDIO_CONTENT, llmroster.CONTENTS_SEARCH,
+              llmroster.CHAPTER_TITLES,
               llmroster.COVER_SEARCH, llmroster.COVER_LOOK,
               llmroster.BOOK_TAGS, llmroster.MUSIC_SEARCH)
 BOOK_SIZE_SLACK = 64 * 1024 * 1024
@@ -652,6 +682,9 @@ class Run:
     # The output names that held a file before this run started: books an
     # earlier run made, as opposed to a name another folder of THIS run took.
     present_before: frozenset
+    # What -R asks for, and the file made as the run started.
+    again: redo.Redo = redo.NOTHING
+    run_marker: str = ""
     # Where the workers record what the cover model was asked, for the total,
     # and what the model naming numbered chapters was.
     model_meter: str
@@ -791,7 +824,7 @@ class Run:
         # that failed on one book - carries on rather than failing every book
         # it finished last time. The file is never looked into, so one that
         # merely shares the name is left alone just the same.
-        if target in self.present_before:
+        if self._is_done(target):
             self.report_progress(name, _already_present_note())
             return
 
@@ -802,7 +835,7 @@ class Run:
         # the run started is another folder of this run cleaned to the same
         # name, which is a collision to report. The write-out refuses a taken
         # name as well, for one taken while this book was building.
-        if os.path.exists(target):
+        if os.path.exists(target) and not self._replaces(target):
             self.record_failure(name, _name_taken_reason(label))
             return
 
@@ -822,7 +855,7 @@ class Run:
                 return
             extension, label = _EVENED.get(made.codec, ("m4b", "M4A"))
             target = "%s.%s" % (output_path.rstrip("/"), extension)
-            if target in self.present_before:
+            if self._is_done(target):
                 self.report_progress(name, _already_present_note())
                 return
             # The packets and the encoded files are there beside the book.
@@ -842,13 +875,29 @@ class Run:
             if claimed:
                 self._release(claimed)
 
+    def _replaces(self, target: str) -> bool:
+        """Whether a book is to take the place of the file at ``target``."""
+        return self.again.replaces(redo.OUTPUT, target, target,
+                                   self.run_marker)
+
+    def _is_done(self, target: str) -> bool:
+        return target in self.present_before and not self._replaces(target)
+
     def _publish(self, name: str, built: str, target: str) -> None:
         """The finished book onto the output disk, one book at a time across
         the whole run."""
         with open(self.publish_lock, "w") as lock, runlog.take_lock(lock):
-            reason = publish_book(built, target)
+            over = self._replaces(target)
+            if over and not self.again.keep(
+                    os.path.join(self.shelf, os.path.basename(target)),
+                    chapters.rows_of(target)):
+                reason = "the chapters of the book there could not be kept."
+            else:
+                reason = publish_book(built, target, over)
         if reason:
             self.record_failure(name, reason)
+        else:
+            self.again.done(redo.OUTPUT, target)
 
     def _build(self, scan: "Scan", input_path: str, output_path: str,
                fmt: str, label: str, scratch: str,
@@ -971,6 +1020,11 @@ class Run:
                     joined, meter_file=self.contents_meter)
 
         if chapter_lines:
+            with llmclient.guarded("the look over the chapter titles of %s"
+                                   % name, log):
+                chapter_lines = chapterimprove.improved_rows(
+                    chapter_lines, os.path.splitext(name)[0],
+                    meter_file=self.contents_meter)
             step("    Embedding chapters")
             chapters.embed_chapters(chapter_file, chapter_lines, scratch)
 
@@ -1028,9 +1082,10 @@ def _name_taken_reason(label: str) -> str:
             "the %s join was skipped." % label)
 
 
-def publish_book(built: str, target: str) -> str:
+def publish_book(built: str, target: str, over: bool = False) -> str:
     """A finished book from the scratch onto its output name, never over a
-    file already there. Returns "" on success, else why not.
+    file already there unless it is to go ``over`` it. Returns "" on success,
+    else why not.
 
     Copied to a hidden staging name beside the target first and only then put
     in place: the copy out of RAM takes a while, and a book must never appear
@@ -1052,12 +1107,16 @@ def publish_book(built: str, target: str) -> str:
         except OSError as error:
             return "the finished book could not be written out: %s." % error
         try:
-            os.link(staged, target)
+            if over:
+                os.replace(staged, target)
+            else:
+                os.link(staged, target)
             return ""
         except FileExistsError:
             return _name_taken_reason(label)
-        except OSError:
-            pass
+        except OSError as error:
+            if over:
+                return "the finished book could not be written out: %s." % error
         if os.path.exists(target):
             return _name_taken_reason(label)
         try:
@@ -1092,6 +1151,14 @@ def _has_audio_subfolder(input_dir: str) -> bool:
     return False
 
 
+def announce_instructions() -> None:
+    """Say what the user's instructions (-P) are used for in joining books."""
+    instructions.announce(
+        chapterimprove.book_tasks()
+        + ([llmroster.BOOK_TAGS] if aibooktags.enabled() else [])
+        + aicover.tasks())
+
+
 def main(argv: list, program: str = "concat-audio",
          script_dir: str = "") -> int:
     declaration = spec(program)
@@ -1103,6 +1170,14 @@ def main(argv: list, program: str = "concat-audio",
     if paths is None:
         return 1
 
+    # The instructions are for the model -A asks; without it there is none.
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
+
+    parts = redo.typed(declaration, result, REDO_PARTS)
+    if parts is None:
+        return 1
     pretreat = "p" in result.given
     input_dir, output_dir = paths
 
@@ -1118,10 +1193,29 @@ def main(argv: list, program: str = "concat-audio",
     if safety.require_separate_output(input_dir, output_dir):
         return 1
 
+    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"])
+    if phases is None:
+        return 1
+    for letter in "pukR" if phases else "":
+        if letter in result.given:
+            clioptions.refuse_usage(
+                declaration, "-O joins nothing, and -%s is for joining.\n"
+                "Drop one." % letter)
+            return 1
+    # Said by the command they were typed for, not again for each of its books;
+    # the chapter work on its own says its own.
+    if "P" in result.given and not phases:
+        announce_instructions()
+
     try:
+        if phases:
+            return concat_audio_chapters.run(input_dir, output_dir, phases,
+                                             script_dir)
         return _settle_and_run(input_dir, output_dir, pretreat, program,
                                script_dir, keep_names="k" in result.given,
-                               uniform="u" in result.given)
+                               uniform="u" in result.given,
+                               again=redo.Redo(program, script_dir, parts,
+                                               (output_dir,)))
     finally:
         # However this run ends - a refusal after the ffmpeg pin included - the
         # run directory and the scratch go back to the tmpfs rather than
@@ -1131,7 +1225,8 @@ def main(argv: list, program: str = "concat-audio",
 
 def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
                     program: str, script_dir: str,
-                    keep_names: bool = False, uniform: bool = False) -> int:
+                    keep_names: bool = False, uniform: bool = False,
+                    again: redo.Redo = redo.NOTHING) -> int:
     # Which of this machine's ffmpeg builds does the work, before the preflight
     # below asks whether PATH can reach one.
     ffmpegselect.select_ffmpeg()
@@ -1173,13 +1268,15 @@ def _settle_and_run(input_dir: str, output_dir: str, pretreat: bool,
     ramscratch.add_exit_cleanup([ram_dir])
     return _run_with_scratch(ram_dir, input_dir, output_dir, pretreat,
                              script_dir, have_mkvtoolnix,
-                             keep_names=keep_names, uniform=uniform)
+                             keep_names=keep_names, uniform=uniform,
+                             again=again)
 
 
 def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
                       pretreat: bool,
                       script_dir: str, have_mkvtoolnix: bool,
-                      keep_names: bool = False, uniform: bool = False) -> int:
+                      keep_names: bool = False, uniform: bool = False,
+                    again: redo.Redo = redo.NOTHING) -> int:
     safety.init_safety_log(os.path.join(ram_dir, "safetySkips.log"))
     skips = safety.RunSkipLog()
     # Shared with the parallel workers, so one Ctrl+C stops the whole run rather
@@ -1228,12 +1325,13 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
         % (total, ", up to %d at a time" % width if width > 1 else ""))
 
     state = run_state(ram_dir, script_dir, have_mkvtoolnix, run_console,
-                      failure_file, output_paths, uniform)
+                      failure_file, output_paths, uniform, again)
 
     if total:
         # The model servers held here rather than in the workers: one a
         # worker started would stop with it, under every other worker.
-        models = run_models() if total > len(state.present_before) else []
+        models = (run_models() if total > len(state.present_before)
+                  or again.wants(redo.OUTPUT) else [])
         with llmclient.held_for_run(models, os.path.join(ram_dir, "llmSlots"),
                                     log):
             workerpool.map(list(zip(input_paths, output_paths, strict=True)),
@@ -1264,6 +1362,7 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
         except OSError:
             pass
 
+    again.finish()
     failed = join_failures(failure_file)
     if failed:
         log('Finished with %d of %d subfolder(s) unjoined. Output written to '
@@ -1286,11 +1385,23 @@ def _run_with_scratch(ram_dir: str, input_dir: str, output_dir: str,
 
 def run_state(ram_dir: str, script_dir: str, have_mkvtoolnix: bool,
               run_console: console.Console, failure_file: str,
-              output_paths: list, uniform: bool = False) -> Run:
+              output_paths: list, uniform: bool = False,
+              again: redo.Redo = redo.NOTHING) -> Run:
     """What the workers joining the books of ``output_paths`` need, with its
     files under ``ram_dir`` and its counter on ``run_console``."""
     run_console.set("concat.progress", 0)
+    present = _present_before(output_paths)
+    again.announce(redo.OUTPUT, sorted(present))
+    run_marker = os.path.join(ram_dir, "runStart")
+    with open(run_marker, "w"):
+        pass
+    # What the other folders of the same run made is not an earlier run's.
+    since = runcontext.get(SINCE_VARIABLE)
+    if since:
+        os.utime(run_marker, ns=(int(since), int(since)))
     return Run(
+        again=again,
+        run_marker=run_marker,
         ram_dir=ram_dir,
         shelf="",
         uniform=uniform,
@@ -1303,7 +1414,7 @@ def run_state(ram_dir: str, script_dir: str, have_mkvtoolnix: bool,
         reservation_file=os.path.join(ram_dir, "ramReserved"),
         publish_lock=os.path.join(ram_dir, "publish.lock"),
         total=len(output_paths),
-        present_before=_present_before(output_paths),
+        present_before=present,
         model_meter=os.path.join(ram_dir, "bookModel.meter"),
         contents_meter=os.path.join(ram_dir, "contentsModel.meter"),
     )

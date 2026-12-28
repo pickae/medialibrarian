@@ -11,7 +11,7 @@ in a mirrored output folder.
 | **Writes** | one transcript per input under `<outputDir>`: the same sub-folder structure, a new extension |
 | **Input** | never modified |
 | **With `-l`** | an Opus, FLAC, `.m4a` or `.m4b` input also gets a copy under `<outputDir>` (same path and name) carrying its transcript as lyrics |
-| **Reruns** | a transcript already present in the output is left in place, so only what is new is done; one still [waiting for its speakers' names](#transcripts-waiting-for-names) gets them without being transcribed again |
+| **Reruns** | a transcript already present in the output is left in place, so only what is new is done; one still [waiting for its speakers' names](#transcripts-waiting-for-names) gets them without being transcribed again. `-R transcripts` makes them all again |
 | **Failures** | a file whisper wrote no transcript for (it exits 0 even when the GPU runs out of memory) is reported `failed` and leaves nothing behind; the run carries on, then exits 1, and a rerun tries that file again |
 | **Network** | none, beyond whisper fetching a model the first time it is used - and, with `-d -A`, the model naming the speakers |
 
@@ -23,7 +23,8 @@ With no options, a run:
 - detects each file's language itself
 - writes plain `.txt` transcripts (`-f`)
 - transcribes only the first audio track of a video
-- keeps a transcript already in the output
+- transcribes a recording of more than 12 hours, or one that half of the free memory cannot hold (about 0.6 GB per hour), in parts of 2 hours at most, cut at pauses. The transcript is one, with the recording's own times. `-d` takes a recording whole, and refuses one that does not fit: a voice can only be told apart within one part
+- keeps a transcript already in the output, unless `-R transcripts` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 
 | Input | Transcribed from | Becomes |
 | --- | --- | --- |
@@ -61,13 +62,19 @@ every voice without `-A` or with `speakerNamesLlm=off`. A transcript that comes
 out with a single name — one voice heard, or every voice named the same
 person — has no names on its lines: they would say nothing.
 
+`-P "<text>"`, with `-A` and `-d`, gives your own instructions for these names,
+such as "first names only" or "the host is called Oriel Pask"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). Only a
+name the model is sure of is used, whatever they say. Transcripts that have their
+names already are left as they are.
+
 | | |
 | --- | --- |
 | **Needs** | the `huggingFaceToken` setting ([requirements](../requirements.md#telling-speakers-apart)); without it `-d` is refused before anything is made |
 | **Formats** | every one: in `txt` the line, in `srt`/`vtt` the cue, in `tsv` the text column starts with the name; with `-l` the embedded lyrics carry the names too |
 | **GPU** | used when whisper can run on it, each run holding at least about 3.5 GB of the card; a run that fails there is tried again on the CPU. When the speakers are named depends on [whether the model fits beside it](#when-the-speakers-are-named) |
 | **CPU** | works, but telling the speakers apart there takes longer than the audio plays - hours for a feature-length recording - which is said when the run starts |
-| **Reruns** | a transcript already present is kept as it is, so `-d` over a finished folder changes nothing - delete the transcripts to redo them |
+| **Reruns** | a transcript already present is kept as it is, so `-d` over a finished folder changes nothing, unless `-R transcripts` makes them again |
 
 ### When the speakers are named
 

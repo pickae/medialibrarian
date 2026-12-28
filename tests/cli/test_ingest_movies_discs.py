@@ -372,3 +372,22 @@ class TestTheRecord:
         assert not again.complete("iso-1-ab")
         assert again.complete("dir-2-cd")
         assert again.done("") == set()
+
+    def test_the_clips_of_the_titles_in_place_are_kept(self, tmp_path):
+        path = str(tmp_path / "done.txt")
+        titles = [Title(0, seconds=7200, segments=(1, 2, 3)),
+                  Title(1, seconds=6900, segments=(1, 3)),
+                  Title(2, seconds=600, segments=(9,)),
+                  Title(3, seconds=500)]
+        record = ingest_discs.DoneRecord(path)
+        record.record("iso-1-ab", {0}, False, "/f/a.iso", titles)
+        again = ingest_discs.DoneRecord(path)
+        again.record("iso-1-ab", {0, 1, 3}, True, "/f/a.iso", titles)
+        assert ingest_discs.DoneRecord(path).clips() == [
+            [ingest_discs.Clips(7200, (1, 2, 3)), ingest_discs.Clips(6900, (1, 3))]]
+
+    def test_a_record_without_clips_is_read(self, tmp_path):
+        path = tmp_path / "done.txt"
+        path.write_text("iso-1-ab\t0,3\tcomplete\t/f/a.iso\n")
+        record = ingest_discs.DoneRecord(str(path))
+        assert record.done("iso-1-ab") == {0, 3} and record.clips() == []

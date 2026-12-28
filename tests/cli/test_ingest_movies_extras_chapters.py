@@ -192,7 +192,11 @@ class TestTheOptions:
 @pytest.mark.parametrize("typed,said", [
     (("-O", "roles", "-R", "chapters"), "needs chapters or extras-chapters"),
     (("-o", "chapters", "-R", "chapters"), "-o leaves the chapters out"),
-    (("-R", "names"), "names")])
+    (("-R", "names"), "needs -A"),
+    (("-A", "-O", "names", "-R", "names"), "needs layout"),
+    (("-O", "roles", "-R", "subtitles"), "needs subtitles among the phases"),
+    (("-o", "subtitles", "-R", "subtitles"), "-o leaves the subtitles out"),
+    (("-R", "output"), "output")])
 def test_r_is_refused_where_it_could_do_nothing(tmp_path, capsys, typed, said):
     assert run.main([*typed, str(tmp_path)],
                     script_dir=str(tmp_path / "home")) == 1

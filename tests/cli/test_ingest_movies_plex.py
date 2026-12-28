@@ -110,10 +110,10 @@ class TestTheVerdicts:
         _status, said = _compare(tmp_path, tmp_path / "lib")
         assert said[-1] == "Plex: 1 not in the library"
 
-    def test_what_could_not_be_carried_says_why(self, library, tmp_path,
-                                                monkeypatch):
-        """Cut differently inside: the commentary stays the verdict's, and
-        the would-be carry-over says why."""
+    @pytest.fixture
+    def twice(self, library, tmp_path, monkeypatch):
+        """A film with a better picture than the library's copy, which has a
+        commentary, and what the offsets between them are."""
         new = _film(tmp_path / "in", "Lantern (2007) {imdb-tt0101000}")
         old = _film(tmp_path / "lib", "Lantern (2007) {imdb-tt0101000}")
         library["copies"] = [plexserver.Copy(
@@ -123,16 +123,29 @@ class TestTheVerdicts:
             str(new): _profile(new, width=3840),
             str(old): _profile(old, commentaries=[
                 plexcompare.Audio(1, "eng", 2, False, False, "Commentary")])}
-        monkeypatch.setattr(phase.plexcompare, "measure_offset",
-                            lambda *a: plexcompare.Offset(
-                                (600.0, 3000.0, 5400.0), (0, 9000, 9000)))
-        _status, said = _compare(tmp_path, tmp_path / "in")
-        assert any(line.startswith("    not in sync: the offset changes along "
-                                   "the film") for line in said)
+
+        def said(*ms):
+            monkeypatch.setattr(
+                phase.plexcompare, "measure_offset", lambda *a: plexcompare.Offset(
+                    (600.0, 3000.0, 5400.0), ms))
+            return _compare(tmp_path, tmp_path / "in")[1]
+        return said
+
+    def test_what_could_not_be_carried_says_why(self, twice):
+        said = twice(None, 9000, None)
+        assert any(line.startswith("    not in sync: too few stretches of the "
+                                   "two soundtracks matched") for line in said)
         assert any(line.startswith('    an ingest would not carry: the '
                                    'commentary "Commentary", whisper '
                                    "transcribing it: the two cannot be put in "
                                    "sync") for line in said)
+
+    def test_one_cut_differently_inside_is_another_version(self, twice):
+        said = twice(0, 9000, 9000)
+        assert any(line.startswith("    the offset changes along the film")
+                   for line in said)
+        assert "  " + phase._VERDICTS["different"][0] in said
+        assert not any("can go" in line or "would" in line for line in said)
 
     def test_a_carry_over_made_is_said_rather_than_guessed(
             self, library, tmp_path):

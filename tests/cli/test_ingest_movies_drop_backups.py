@@ -12,12 +12,14 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_convert as convert
 from medialib.cli import ingest_movies_run as run
+from medialib.cli import ingest_movies_tracks as trackmodel
 
 pytestmark = pytest.mark.fs
 
@@ -80,6 +82,37 @@ class TestDropCandidates:
         movie, _old = _pair(tmp_path)
         (movie.parent / "The Other.mkv").touch()
         assert convert.drop_candidates([str(tmp_path)]) == []
+
+
+class TestReplacedSoundtracks:
+    """What the copy has a better soundtrack in place of."""
+
+    @pytest.mark.parametrize("copy, original, named", [
+        ([("A_EAC3", "6", "eng")], [("A_AC3", "6", "eng")], ["AC3"]),
+        ([("A_AC3", "6", "eng")], [("A_AC3", "6", "eng")], []),
+        # Converted, or added beside it, or dropped with its language.
+        ([("A_OPUS", "8", "eng")], [("A_FLAC", "8", "eng")], []),
+        ([("A_OPUS", "8", "eng")], [("A_FLAC", "6", "eng")], ["FLAC"]),
+        ([("A_OPUS", "8", "eng")], [("A_FLAC", "7", "eng")], []),
+        ([("A_AC3", "2", "eng"), ("A_EAC3", "6", "eng")],
+         [("A_AC3", "2", "eng")], []),
+        ([("A_AC3", "6", "eng")], [("A_AC3", "6", "eng"), ("A_AC3", "6", "ita")],
+         [])])
+    def test_it(self, monkeypatch, copy, original, named):
+        def tracks(rows):
+            return [trackmodel.Track(id=str(at + 1), type="audio", codec=codec,
+                                     channels=channels, language=language)
+                    for at, (codec, channels, language) in enumerate(rows)]
+        monkeypatch.setattr(rules, "_identify", lambda path: tracks(
+            copy if path == "new.mkv" else original))
+        monkeypatch.setattr(rules, "_object_flags", lambda *_args: None)
+        monkeypatch.setattr(
+            convert.plexcompare, "read_profile", lambda _old: SimpleNamespace(
+                audio=[SimpleNamespace(track=int(track.id),
+                                       lossless=track.codec == "A_FLAC")
+                       for track in tracks(original)]))
+        found = convert.replaced_soundtracks("new.mkv", "old.mkv")
+        assert [said.split("(")[1].split(",")[0] for said in found] == named
 
 
 class TestTheCheck:

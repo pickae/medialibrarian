@@ -64,7 +64,8 @@ Options:
                     <name>.chapters.txt beside it, worked out from a
                     transcript of the speech, and write the transcript into
                     the output as well (a transcript sidecar is used rather
-                    than transcribing again); and let the cover search and
+                    than transcribing again); make the titles of the chapters
+                    a source has better; and let the cover search and
                     the other steps that ask a model do so. Without -A none
                     is asked.
     -P, --prompt <text>
@@ -72,10 +73,10 @@ Options:
                     transcript: where they start and how they are titled,
                     e.g. "a chapter per speaker, titled with their name and
                     topic". The model then reasons at medium effort and may
-                    search the web where it can. Not used for the cover
-                    search.
+                    search the web where it can. Also for which cover is
+                    preferred where one is looked for.
     -R, --redo <parts>
-                    Do these again although they are there already: chapters.
+                    Do these again although they are there already: chapters, output.
                     Everything else stays as it is.
     -O, --only <folder>
                     Only the files under <inputDir>/<folder>, converted to

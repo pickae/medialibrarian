@@ -1,16 +1,17 @@
-"""The pages of a PDF: drawing them, and taking some out.
+"""The pages of a PDF: drawing them, taking some out, and making two of one.
 
 A page is pointed at from elsewhere in the file: by bookmarks, links, named
 places and, in a tagged PDF, the tree of what it says. Taking it out takes
-those along, so nothing is left that leads nowhere.
+those along, so nothing is left that leads nowhere. Where it becomes two, they
+lead to the one that has the place they led to.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Collection, Sequence
-from typing import Any
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any, NamedTuple
 
 from medialib.lib import (
     pageorder,
@@ -21,7 +22,15 @@ from medialib.lib import (
     toolcapture,
 )
 
-__all__ = ["count", "draw", "keep", "mend"]
+__all__ = ["Cut", "can_split", "count", "draw", "keep", "mend", "split"]
+
+
+class Cut(NamedTuple):
+    """Where a page is cut in two from top to bottom: at which share of its
+    width, once it is turned ``turned`` degrees clockwise to stand upright."""
+
+    at: float
+    turned: int = 0
 
 
 def count(path: str) -> int:
@@ -85,13 +94,41 @@ def mend(document: pdfobjects.Document, gone: Collection[str]) -> None:
         _Mending(document, gone).all()
 
 
+def can_split(document: pdfobjects.Document, number: int) -> bool:
+    """Whether the page ``number``, from 1, can become two: what is laid over
+    it, its tags and its place in an order of reading would belong to both."""
+    held = document.page_values(document.pages[number - 1])
+    return not any(document.resolved(held.get(name)) not in (None, [])
+                   for name in ("/Annots", "/StructParents", "/B"))
+
+
+def split(document: pdfobjects.Document, cuts: Mapping[int, Cut]) -> None:
+    """Make two pages of each of ``cuts``, by its number from 1, with what
+    points at it leading to the right one. In a document that is read from right
+    to left, the right one comes first. Both are labelled as the page was."""
+    before = [page.ref for page in document.pages]
+    told = document.resolved(
+        document.catalogue().get("/ViewerPreferences")) or {}
+    right_first = document.resolved(told.get("/Direction")) == "/R2L"
+    halves = {}
+    for number in sorted(cuts, reverse=True):
+        first, second = document.split(number, *cuts[number], right_first)
+        halves[first.ref] = (first, second)
+    if halves:
+        _Mending(document, (), halves, before).all()
+
+
 class _Mending:
-    def __init__(self, document: pdfobjects.Document,
-                 gone: Collection[str]) -> None:
+    def __init__(self, document: pdfobjects.Document, gone: Collection[str],
+                 halves: Mapping[str, tuple[pdfobjects.Page, pdfobjects.Page]]
+                 | None = None, before: Sequence[str] = ()) -> None:
         self.document = document
         self.of = document.resolved
         self.gone = gone
-        self.pages = [page.ref for page in document.pages]
+        # What each page that was cut became, by the reference it had.
+        self.halves = halves or {}
+        # The pages as those that point at them by number count them.
+        self.pages = list(before) or [page.ref for page in document.pages]
         self.places: dict[str, str] = {}
         self.links: set[str] = set()
         self.elements: set[str] = set()
@@ -117,6 +154,7 @@ class _Mending:
                 if changed["/OpenAction"] == opening:
                     del changed["/OpenAction"]
         self._drop_threads(catalogue, changed)
+        self._label_halves(catalogue, changed)
         if changed:
             whole = {**catalogue, **changed}
             self.document.put(self.document.root, {
@@ -164,13 +202,49 @@ class _Mending:
         if page in self.gone:
             return None
         place = self.of(place)
+        if isinstance(place, list) and page:
+            page = self._half(page, place)
         if isinstance(place, list) and page and place[0] != page:
-            # The numbers of the pages behind a dropped one change.
+            # The numbers of the pages behind a dropped or cut one change.
             place = [page, *place[1:]]
             if holder.get("/Dest") is not None:
                 return {**holder, "/Dest": place}
             return {**holder, "/A": {**(action or {}), "/D": place}}
         return holder
+
+    def _half(self, page: str, place: list) -> str:
+        """The page with the ``place``, where ``page`` was cut in two."""
+        if page not in self.halves:
+            return page
+        first, second = self.halves[page]
+        kind = self.of(place[1]) if len(place) > 1 else ""
+        across, up = {"/XYZ": (2, 3), "/FitR": (2, 5), "/FitV": (2, 0),
+                      "/FitBV": (2, 0), "/FitH": (0, 2), "/FitBH": (0, 2),
+                      }.get(kind, (0, 0))
+        for at, low in ((across, 0), (up, 1)):
+            told = self.of(place[at]) if 0 < at < len(place) else None
+            if first.crop[low] == second.crop[low] or \
+                    not isinstance(told, (int, float)):
+                continue
+            further = max((first, second), key=lambda one: one.crop[low])
+            nearer = second if further is first else first
+            # What starts on the cut itself goes on to the right of it, or
+            # below it.
+            past = told > further.crop[low] or (
+                low == 0 and told == further.crop[low])
+            return (further if past else nearer).ref
+        return first.ref
+
+    def _moved(self, place: Any) -> Any:
+        """A named place, on the page that has it now."""
+        held = self.of(place)
+        inside = isinstance(held, dict)
+        aim = self.of(held.get("/D")) if inside else held
+        page = self._page_of(aim)
+        if page not in self.halves or not isinstance(aim, list):
+            return place
+        aim = [self._half(page, aim), *aim[1:]]
+        return {**held, "/D": aim} if inside else aim
 
     def _drop_places(self, catalogue: dict, changed: dict[str, Any]) -> None:
         def stays(place: Any) -> bool:
@@ -180,12 +254,13 @@ class _Mending:
 
         names = self.of(catalogue.get("/Names")) or {}
         held = self._entries(names.get("/Dests"), "/Names")
-        kept = [pair for pair in held if stays(pair[1])]
-        if len(kept) < len(held):
+        kept = [(name, self._moved(place)) for name, place in held if stays(place)]
+        if kept != held:
             changed["/Names"] = {**names, "/Dests": _tree("/Names", kept)}
         old = self.of(catalogue.get("/Dests")) or {}
-        left = {name: place for name, place in old.items() if stays(place)}
-        if len(left) < len(old):
+        left = {name: self._moved(place) for name, place in old.items()
+                if stays(place)}
+        if left != old:
             changed["/Dests"] = left
 
     def _entries(self, tree: Any, name: str) -> list[tuple[Any, Any]]:
@@ -369,6 +444,31 @@ class _Mending:
                if name != "/Pg" or value not in self.gone}
         now["/K"] = left[0] if single and left else left
         return now
+
+    def _label_halves(self, catalogue: dict, changed: dict[str, Any]) -> None:
+        """The labels readers show in place of page numbers: both pages of a
+        sheet get the one the sheet had, so that every other page keeps its
+        own."""
+        labels = self._entries(catalogue.get("/PageLabels"), "/Nums")
+        if not labels or not self.halves:
+            return
+        starts = {at: dict(self.of(style) or {}) for at, style in labels
+                  if isinstance(at, int)}
+        made: list[tuple[int, dict]] = []
+        style: dict[str, Any] = {}
+        since = new = 0
+        broken = False
+        for old, ref in enumerate(self.pages):
+            if old in starts:
+                style, since, broken = starts[old], old, True
+            now = {**style, "/St": (self.of(style.get("/St")) or 1) + old - since}
+            if broken:
+                made.append((new, now))
+            broken = ref in self.halves
+            if broken:
+                made.append((new + 1, now))
+            new += 1 + broken
+        changed["/PageLabels"] = _tree("/Nums", made)
 
     def _drop_threads(self, catalogue: dict, changed: dict[str, Any]) -> None:
         """Without the order in which to read a text set in columns over several

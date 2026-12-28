@@ -93,6 +93,14 @@ def test_a_page_without_an_answer_is_asked_of_the_next_model(pages):
     assert told == [("one", 2)]
 
 
+def test_a_page_left_is_asked_about_once_more(pages):
+    said = {"3": iter(["", "third"]), "5": iter(["", "", "never"])}
+    model = _Model("one", lambda page: next(said[page]) if page in said else "yes")
+    look, _told = _ask(pages, [_Model("out", error="down"), model], twice=True)
+    assert look.answers == ["yes", "yes", "third", "yes", ""]
+    assert [shown[3] for shown in model.shown[3:]] == [["3", "5"]]
+
+
 def test_a_model_that_fails_or_sees_nothing_is_passed_over(pages):
     broken, blind = _Model("one", error="gone"), _Model("two", sees=False)
     look, told = _ask(pages, [broken, blind])

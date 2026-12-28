@@ -20,7 +20,7 @@ With no options, a run:
 - encodes greyscale images as **monochrome** while keeping colour images in colour (`-g auto`)
 - keeps every image at its own size: no resizing, no cropping (`-m`, `-c`)
 - **skips an image that is already starved** ([below](#starved-images); `-a`)
-- skips an image whose output already exists, so a rerun only does what is left
+- skips an image whose output already exists, so a rerun only does what is left, unless `-R output` converts them again ([more on `-R`](generate-chapters.md#making-them-again--r)); an image left alone or failing keeps the output it has
 - picks the number of parallel encoders itself (`-j`)
 
 ## Formats

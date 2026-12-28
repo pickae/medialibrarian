@@ -8,6 +8,9 @@ no pixel changed (medialib/lib/imagepdf.py), so that there is one kind of
 document from there on. A searchable PDF is medialib/lib/pdfocr.py's, with the
 engines, extras and picture storage its settings name; a LaTeX project is
 medialib/lib/ailatex.py's, which a vision model reads for, so only under -A.
+For both, medialib/lib/scanprep.py first covers the specks, makes two pages of a
+sheet that shows two, and puts crooked ones straight; then, under -A, the ad
+pages go.
 
 Several documents are worked on at once: a short one does not keep a model or
 the cores busy by itself. Each is made in a scratch folder and moved into the
@@ -26,11 +29,13 @@ from medialib.lib import (
     aiads,
     aidocumentads,
     ailatex,
+    aiscansheets,
     archives,
     clioptions,
     enums,
     imagemagick,
     imagepdf,
+    instructions,
     keepparts,
     latexbuild,
     llmclient,
@@ -45,6 +50,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    scanprep,
     tooldeps,
 )
 
@@ -93,6 +99,9 @@ O | <phases> | Only these phases: ads writes each PDF without its
                     changes nothing else: no text is added, no picture
                     touched. One without any is copied. Page images are left
                     out. Needs -A; not with -l, -t or -m.
+P | <text> | With -A: your own instructions for which pages are ads,
+                    e.g. "keep the price list at the end". They can keep any
+                    page, and lose only what they name as unwanted.
 {redo}
 """.format(redo=redo.option(REDO_PARTS))
 
@@ -103,9 +112,9 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
-OPT_VARS = "l:latex t:tikz m:maxRes O:onlyPhases R:redo"
+OPT_VARS = "l:latex t:tikz m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
-OPT_LONG = "h:help l:latex t:tikz m:max-resolution O:only R:redo"
+OPT_LONG = "h:help l:latex t:tikz m:max-resolution O:only P:prompt R:redo"
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
 _COMICS = frozenset(enums.COMIC_EXTENSIONS)
@@ -154,6 +163,9 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     latex = tikz or "l" in result.given
     only_ads = "O" in result.given
     if only_ads and not _ads_can_be_all(declaration, result):
+        return 1
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
         return 1
     if latex and not runcontext.get(runcontext.AI_VARIABLE):
         clioptions.refuse_usage(
@@ -311,6 +323,8 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             runlog.say("%d document(s) of page images are left out: -O ads takes "
                        "PDFs.\n" % (len(found) - len(pdfs)))
         found = pdfs
+    if aiads.enabled(aidocumentads.KIND):
+        instructions.announce([llmroster.DOCUMENT_ADS])
     if not found:
         return safety.fail_no_relevant_input(
             input_dir, "PDFs or archives of them" if only_ads
@@ -330,7 +344,8 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
         missing = list(aidocumentads.TOOLS)
     else:
         missing = ailatex.missing_tools() if latex else pdfocr.missing_tools()
-    if limit or not all(map(_is_pdf, todo)):
+    prepares = not only_ads and bool(scanprep.steps_wanted())
+    if limit or prepares or not all(map(_is_pdf, todo)):
         missing.append(imagemagick.CONVERT_SPEC)
     missing += [tool for one in todo if one.archived
                 for tool in archives.archive_tool_specs(
@@ -423,26 +438,43 @@ class _Run:
     def _make(self, document: Document, scratch: str) -> str:
         """The document made and put in its place: what to say of it, "" where
         it failed."""
-        source, ads_dropped = self._as_pdf(document, scratch)
+        source, named = self._as_pdf(document, scratch)
         if not source:
             self._fail(document, "it could not be unpacked")
             return ""
-        ads_note = ", %d ad page(s) dropped" % ads_dropped if ads_dropped else ""
+        source, prepared = scanprep.prepare(
+            source, scratch, scanprep.steps_wanted(),
+            judge=lambda sheets, folder: aiscansheets.facing_pages(
+                sheets, folder, self.tally))
+        # Once two pages on one sheet are apart, an ad that faces a page of the
+        # document can go alone.
+        checked = aidocumentads.filter_pdf_ads(
+            source, scratch, doc_name=document.target, tally=self.tally,
+            page_names=lambda pages: _called(prepared.sheets(pages), named))
+        source, ads_dropped = checked.path, len(checked.dropped)
+        notes = "".join(", " + note for note in (
+            str(prepared),
+            "%d ad page(s) dropped" % ads_dropped if ads_dropped else "") if note)
+        prepared = prepared.without(checked.dropped)
         place = os.path.join(self.output_dir, document.target)
         title = "" if document.members else os.path.basename(document.target)
         if self.latex:
             made = os.path.join(scratch, "project")
             outcome = ailatex.recreate(source, made, tikz=self.tikz,
                                        limit=self.limit,
+                                       turned=prepared.turned,
+                                       slanted=prepared.straightened,
                                        tally=self.tally)
             if outcome is None:
                 self._fail(document, "it could not be recreated")
                 return ""
             _put_folder(made, place)
-            return _said(outcome) + ads_note
+            return _said(outcome) + notes
         made = os.path.join(scratch, "made.pdf")
         engine = pdfocr.add_text_layer(source, made, title=title,
-                                       limit=self.limit)
+                                       limit=self.limit,
+                                       turned=prepared.turned,
+                                       slanted=prepared.straightened)
         if safety.abort_requested():
             return ""
         if not engine and pdfocr.pages_to_read(source) \
@@ -466,12 +498,12 @@ class _Run:
             return ""
         if not engine:
             if scaled:
-                return "has its text already, scaled down" + ads_note
+                return "has its text already, scaled down" + notes
             if ads_dropped:
-                return "has its text already" + ads_note
+                return "has its text already" + notes
             self.copied += 1
             return "has its text already, copied"
-        return "read by " + engine + ads_note
+        return "read by " + engine + notes
 
     def _without_ads_alone(self, document: Document, scratch: str) -> str:
         """The PDF put in its place without its ad pages, and otherwise as it
@@ -528,28 +560,18 @@ class _Run:
             return None
         return [os.path.join(folder, name) for name in document.members]
 
-    def _as_pdf(self, document: Document, scratch: str) -> tuple[str, int]:
-        """The document as a PDF (with any confirmed ad pages dropped under
-        ``-A``), and how many ad pages were dropped; ``("", 0)`` where its
-        archive does not unpack."""
+    def _as_pdf(self, document: Document, scratch: str) -> tuple[str, list[str]]:
+        """The document as a PDF, and what its page images are called;
+        ``("", [])`` where its archive does not unpack."""
         members = self._unpacked(document, scratch)
         if members is None:
-            return "", 0
+            return "", []
         if _is_pdf(document):
-            return self._without_ads(document, (members or [document.source])[0],
-                                     scratch)
-        members, ads_dropped = aidocumentads.filter_image_ads(
-            members, doc_name=document.target, tally=self.tally)
+            return (members or [document.source])[0], []
         bound = os.path.join(
             scratch, os.path.basename(document.target) + ".pdf")
         imagepdf.write(members, bound, scratch)
-        return bound, ads_dropped
-
-    def _without_ads(self, document: Document, pdf: str,
-                     scratch: str) -> tuple[str, int]:
-        checked = aidocumentads.filter_pdf_ads(
-            pdf, scratch, doc_name=document.target, tally=self.tally)
-        return checked.path, len(checked.dropped)
+        return bound, list(map(os.path.basename, members))
 
     def report(self) -> int:
         runlog.say("Finished: %d of %d document(s) made%s%s.\n" % (
@@ -564,6 +586,17 @@ class _Run:
         for name in sorted(self.failed):
             runlog.say("  failed: %s\n" % name)
         return 1 if self.failed else 0
+
+
+def _called(sheets: Sequence[int], named: Sequence[str]) -> list[str]:
+    """What to call the pages that came from ``sheets``, whose images are
+    ``named``, if they were images."""
+    if not named:
+        return ["page %d" % number for number in range(1, len(sheets) + 1)]
+    return [named[sheet - 1] + (
+        "" if sheets.count(sheet) == 1 else
+        " (2 of 2)" if at and sheets[at - 1] == sheet else " (1 of 2)")
+        for at, sheet in enumerate(sheets)]
 
 
 def _said(outcome: ailatex.Outcome) -> str:

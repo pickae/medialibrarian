@@ -26,17 +26,17 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 from typing import NamedTuple
 
+from medialib.lib import headings
 from medialib.lib.titlematch import roman_value
 
 __all__ = ["CAPTION_START", "SAMPLE", "SCAN", "Scan",
            "blocks", "cleaned", "drawn", "escaped", "filled", "front_matter",
-           "joined", "named", "numbered", "placed", "plain_words", "preamble",
-           "referenced", "scans", "split_chapters", "tongue",
+           "joined", "named", "numbered", "outline", "placed", "plain_words",
+           "preamble", "referenced", "relevelled", "scans", "split_chapters", "tongue",
            "without_heads", "without_unknown",
            "without_unsafe", "words_of"]
 
@@ -95,15 +95,6 @@ _LEADING = re.compile(r"^\s*(?:\\text\{)?\(\s*([0-9]+(?:\.[0-9]+)*[a-z']?)\s*\)\
                       r"\s*(?:\\q?quad|~|\\[ ,;:]|&)+\s*")
 _TRAILING = re.compile(r"(?:\\q?quad|~|\\[ ,;:]|\\hfill|\s)+(?:\\text\{)?"
                        r"\(\s*([0-9]+(?:\.[0-9]+)*[a-z']?)\s*\)\}?\s*$")
-
-_KEYWORDS = {
-    "part": "part|partie|teil|deel|parte", "chapter":
-    "chapter|chapitre|kapitel|hoofdstuk|cap[ií]tulo|capitolo|rozdział|kapitola",
-    "section": "section|abschnitt|sectie|sección|sezione|§"}
-_KEYWORD = re.compile(r"^(?:(%s)|(%s)|(%s))\s*(?=[\dIVXLCA-Z])" % tuple(
-    _KEYWORDS.values()), re.I)
-_NUMBER = re.compile(r"^((?:\d+|[IVXLC]+|[A-Z])(?:\.\d+)*)"
-                     r"((?:\s*[.):]|\s*[.]?\s*[-–—]+)?)(?:\s|~|\\[ ,;:]|\\q?quad)*")
 
 _WORDS_BEFORE = (
     r"[Ee]quations?|[EÉeé]quations?|[Ee]qs?\.|[Ee]qns?\.|[Rr]elations?"
@@ -298,7 +289,7 @@ def _headed(text: str) -> str:
     return re.sub(
         r"(?:(?<=\n\n)|\A)(?:\\(?:textbf|textsc|emph)\{)?\s*((?:%s)\s+(?:\d+|[IVXLC]+))"
         r"\s*[.:]?\s*\}?\s*\n\s*\n(?:\\(?:textbf|textsc|emph|underline)\{)?"
-        r"([^\\\n{}$]{3,90}?)\.?\}?[ \t]*(?=\n)" % _KEYWORDS["chapter"],
+        r"([^\\\n{}$]{3,90}?)\.?\}?[ \t]*(?=\n)" % headings.KEYWORDS["chapter"],
         r"\\chapter{\1 \2}", text, count=1, flags=re.I)
 
 
@@ -653,16 +644,6 @@ def _braced(text: str, at: int) -> int:
     return -1
 
 
-def _style(part: str) -> str:
-    """How a number is written: in digits, Roman or as a letter. C, D and the
-    like are letters, I, V and X Roman, where they stand alone."""
-    if part.isdigit():
-        return "arabic"
-    if len(part) > 1 or part in "IVX":
-        return "Roman"
-    return "Alph"
-
-
 def _headings(text: str) -> list[_Heading]:
     found = []
     for match in re.finditer(r"\\(%s)(\*?)\s*(?=\{)" % "|".join(LEVELS), text):
@@ -671,12 +652,12 @@ def _headings(text: str) -> list[_Heading]:
             continue
         title = " ".join(text[match.end() + 1:end - 1].split())
         number: tuple[str, ...] = ()
-        named = _KEYWORD.match(title)
+        named = headings.KEYWORD.match(title)
         level = LEVELS.index(match[1])
         rest = title[named.end():] if named else title
         wrapped = re.match(r"\\(?:textsc|textbf|textit|emph|textrm)\{", rest)
         inner = rest[wrapped.end():] if wrapped else rest
-        printed = _NUMBER.match(inner)
+        printed = headings.NUMBER.match(inner)
         if printed and (named or printed[1][0].isdigit() or printed[2].strip()):
             number = tuple(printed[1].split("."))
             # A year, or a sentence that begins with a figure, is no number.
@@ -690,7 +671,7 @@ def _headings(text: str) -> list[_Heading]:
                 if named:
                     level = next(at for at, group in enumerate(named.groups())
                                  if group)
-        kind = (bool(named), len(number), _style(number[-1]) if number else "")
+        kind = (bool(named), len(number), headings.style(number[-1]) if number else "")
         found.append(_Heading(match.start(), end, level, title, bool(match[2]),
                               number, kind))
     return found
@@ -699,13 +680,7 @@ def _headings(text: str) -> list[_Heading]:
 def _levels(found: Sequence[_Heading]) -> list[int]:
     """The level of each heading: for the numbered, the one most of their kind
     were given - the more parts a number in digits has, the lower."""
-    votes: dict[tuple, Counter] = {}
-    for one in found:
-        if one.number:
-            votes.setdefault(one.kind, Counter())[one.level] += 1
-    # The higher of two given as often.
-    chosen = {kind: min((-count, level) for level, count in counted.items())[1]
-              for kind, counted in votes.items()}
+    chosen = headings.agreed((one.kind, one.level) for one in found if one.number)
     chapters = any(one.level == 1 for one in found)
     for kind in chosen:
         if kind[1] > 1:
@@ -724,6 +699,25 @@ def _levels(found: Sequence[_Heading]) -> list[int]:
         levels.append(level)
         last = level if level < 5 else last
     return levels
+
+
+def outline(text: str) -> list[tuple[str, int, bool]]:
+    """The headings of a text: the words of each as printed, its level by
+    :data:`LEVELS`, and whether it has a number."""
+    found = _headings(text)
+    return [(" ".join(_bare(text[text.index("{", one.start):one.end])), level,
+             bool(one.number))
+            for one, level in zip(found, _levels(found), strict=True)]
+
+
+def relevelled(text: str, levels: Sequence[int]) -> str:
+    """The text with its headings, in order, at ``levels``."""
+    out, at = [], 0
+    for one, level in zip(_headings(text), levels, strict=True):
+        begins = text.index("{", one.start)
+        out += [text[at:one.start], "\\", LEVELS[level], "*" if one.starred else ""]
+        at = begins
+    return "".join([*out, text[at:]])
 
 
 def numbered(text: str) -> tuple[str, str]:
@@ -782,7 +776,7 @@ def numbered(text: str) -> tuple[str, str]:
 def _value(part: str) -> int:
     if part.isdigit():
         return int(part)
-    return roman_value(part.lower()) if _style(part) == "Roman" else ord(part) - 64
+    return roman_value(part.lower()) if headings.style(part) == "Roman" else ord(part) - 64
 
 
 # A picture that goes with an exercise bears the exercise's number, not one

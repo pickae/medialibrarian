@@ -23,6 +23,7 @@ from medialib.lib import (
     llmclient,
     llmroster,
     modelmeter,
+    runcontext,
 )
 
 pytestmark = pytest.mark.pure
@@ -339,3 +340,26 @@ class TestNoOpAndFallbacks:
         assert result2 == eng
         assert modelmeter.gathered(str(meter2))[1].requests == 0
         assert any("keeping set e1" in line for line in logs2)
+
+
+def test_the_user_s_instructions_go_with_the_question(monkeypatch):
+    monkeypatch.setenv("spokenLanguages", "de")
+    eng = _set(EN_CHAPTERS, language="eng", confirmations=20, set_id="en1")
+    told = []
+    for text in ("", "keep ship names in English"):
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, text)
+        model = _Model('{"action": "choose", "choice": 1}')
+        aichapterdb.choose([eng], eng, models=[model], log=[].append)
+        told.append(model.asked[0][0])
+    assert told[0] == aichapterdb.SYSTEM
+    assert told[1].startswith(aichapterdb.SYSTEM + "\n\n")
+    assert "keep ship names in English" in told[1]
+
+
+def test_instructions_do_not_make_a_clear_match_a_question(monkeypatch):
+    monkeypatch.setenv("spokenLanguages", "en")
+    runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "titles in capitals")
+    eng = _set(EN_CHAPTERS, language="eng", confirmations=20, set_id="en1")
+    model = _Model("{}")
+    assert aichapterdb.choose([eng], eng, models=[model]) == eng
+    assert model.asked == []

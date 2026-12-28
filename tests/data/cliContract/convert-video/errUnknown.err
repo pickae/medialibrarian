@@ -142,7 +142,8 @@ Options:
                   audio is re-encoded.
     -A, --ai      Let language models help (docs/models.md): pick the profile
                   per file (-p auto) unless -p names one, and add chapters to
-                  every video that has none, worked out from what is said.
+                  every video that has none, worked out from what is said, or
+                  make the titles of those it has better.
                   The first text subtitle that is the film's dialogue - not a
                   commentary, SDH or forced one - is read for it; a video with
                   none is transcribed from its first soundtrack that is not a
@@ -158,7 +159,7 @@ Options:
                   where it can. Not used for picking the profile or a track's
                   role.
     -R, --redo <parts>
-                  Do these again although they are there already: chapters.
+                  Do these again although they are there already: chapters, output.
                   Everything else stays as it is.
     -v, --verbose Also say why each item was handled the way it was, and on a
                   failure print the tool's whole output rather than its last

@@ -33,6 +33,7 @@ from medialib.lib import (
     runcontext,
     videobitrate,
 )
+from medialib.lib.chapters import tagged_chapters
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.formatting import awk_number
 
@@ -336,6 +337,9 @@ def census_audio_row(path, separator=None):
         return None, "its suffix says audio but it holds a video track"
 
     duration, chapters = _of_the_default_cut(path, duration, chapters)
+    if chapters not in ("", "0"):
+        # ffprobe leaves out a tag's chapters past 100 hours and past the 999th.
+        chapters = str(len(tagged_chapters(path)) or chapters)
     duration = census.to_seconds(duration)
     bitrate = census.to_int(bitrate)
     channels = census.to_int(channels)

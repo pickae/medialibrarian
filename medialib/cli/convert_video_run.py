@@ -205,6 +205,12 @@ class Run:
             return None
         return plan
 
+    @staticmethod
+    def _made_again(plan: Plan) -> bool:
+        """Whether the output that is there already is to be made again."""
+        return plan.settings.redo.replaces(redo.OUTPUT, plan.output,
+                                           plan.output)
+
     def _worth_converting(self, plan: Plan) -> "tuple | None":
         """The source's (width, height, sar) when it is to be converted, or
         None when its output is up to date or -t finds the conversion not
@@ -227,8 +233,8 @@ class Run:
         plan.replacing = os.path.isfile(plan.output)
         if plan.replacing:
             out_duration = videosource._media_duration(plan.output)
-            if duration > 0 and durationcheck.length_matches(duration,
-                                                             out_duration):
+            if duration > 0 and durationcheck.length_matches(
+                    duration, out_duration) and not self._made_again(plan):
                 if settings.redo.again(redo.CHAPTERS, plan.output) \
                         and self.llm is not None:
                     self._rechapter(plan)
@@ -637,6 +643,11 @@ class Run:
                 if safety.abort_requested():
                     return
                 try:
+                    if chapters.chapter_count(plan.source) > 1 and \
+                            not plan.settings.redo.wants(redo.CHAPTERS):
+                        done.append(chapterwork.better_titled(
+                            plan.source, plan.directory, plan.relative, log))
+                        return
                     made = chapterwork.chapter(
                         plan.source, plan.directory, self.llm, plan.relative,
                         plan.settings.script_dir, log,
@@ -1027,7 +1038,14 @@ class Run:
         kept_hdr10plus = bool(hdr10plus_metadata) and hdr.restore_hdr10plus(
             relative, directory, hdr10plus_metadata, settings)
 
-        output = encode.output_path_for(relative, settings, replacing)
+        output = place = encode.output_path_for(relative, settings, replacing)
+        again = plan is not None and place == plan.output \
+            and self._made_again(plan)
+        if again:
+            # Beside the one it replaces, which stays until this one is whole.
+            output = os.path.join(os.path.dirname(place), ".redo-%d%s" % (
+                os.getpid(), os.path.splitext(place)[1]))
+            safety.remove_at_exit(output)
         muxed = encode.mux_final(relative, directory, settings, output,
                                  chaptered)
         # What -A added is the one part of the mux that was not already in a
@@ -1097,6 +1115,19 @@ class Run:
                                            script_dir=settings.script_dir,
                                            log=log)
         shutil.rmtree(directory, ignore_errors=True)
+        if again:
+            if not settings.redo.keep(
+                    os.path.relpath(place, settings.output_dir),
+                    chapters.rows_of(place)):
+                safety.remove_quietly(output)
+                return 1
+            try:
+                os.replace(output, place)
+            except OSError as failed:
+                runlog.error("%s could not be written: %s" % (relative, failed),
+                             files=[place])
+                return 1
+            settings.redo.done(redo.OUTPUT, place)
         return 0
 
     def footer(self) -> None:
@@ -1360,7 +1391,7 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
             "convert-video",
             *(["transcribe-audio"] if settings.ai_chapters else []))
             + (["mkvmerge"] if settings.keep_tracks else [])
-            + (["mkvpropedit"] if settings.redo.parts else [])):
+            + (["mkvpropedit"] if settings.redo.wants(redo.CHAPTERS) else [])):
         return 1
     # Asked now, so a run whose model is not set up is refused before hours of
     # encoding rather than found out at the first file's mux.
@@ -1468,10 +1499,13 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
                 os.path.relpath(os.path.join(parent, name),
                                 settings.input_dir)), exist_ok=True)
 
-    if settings.redo.wants(redo.CHAPTERS):
-        settings.redo.announce(redo.CHAPTERS, [
-            rules.output_path_of(relative, settings.input_dir, settings.output_dir)
-            for relative in probes._sources(settings.input_dir)])
+    if settings.redo.parts:
+        outputs = [rules.output_path_of(relative, settings.input_dir,
+                                        settings.output_dir)
+                   for relative in probes._sources(settings.input_dir)]
+        settings.redo.announce(redo.CHAPTERS, outputs)
+        settings.redo.announce(redo.OUTPUT, [
+            output for output in outputs if os.path.isfile(output)])
 
     output = workerpool.HeldOutput(sys.stderr)
     sys.stderr = output

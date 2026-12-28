@@ -9,7 +9,14 @@ from types import SimpleNamespace
 import pytest
 
 from medialib.cli import ytdlp_library
-from medialib.lib import aichapters, aipodcastads, llmclient, llmroster, modelmeter
+from medialib.lib import (
+    aichapters,
+    aipodcastads,
+    llmclient,
+    llmroster,
+    modelmeter,
+    runcontext,
+)
 
 pytestmark = pytest.mark.pure
 
@@ -522,3 +529,15 @@ def test_the_transcript_is_divided_for_the_model_the_server_holds(monkeypatch):
     aipodcastads.detect_ads(cues, 200_000, models=[model],
                             log=lambda _line: None)
     assert len(model.bound.calls) > 1
+
+
+def test_the_user_s_instructions_are_told(monkeypatch):
+    monkeypatch.setenv(aipodcastads.SWITCH_VARIABLE, "on")
+    llm = _FakeLlm(['{"spans": []}'] * 8)
+    aipodcastads.detect_ads(_cues(), 900_000, models=[llm], log=lambda _: None)
+    runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "The tour dates are no ads.")
+    aipodcastads.detect_ads(_cues(), 900_000, models=[llm], log=lambda _: None)
+    systems = [system for system, _user in llm.bound.calls]
+    assert systems[0] == aipodcastads.SYSTEM
+    assert "The tour dates are no ads." in systems[-1]
+    assert systems[-1].endswith(aipodcastads.INSTRUCTED)
