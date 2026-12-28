@@ -10,7 +10,9 @@ and the tags a screen reader goes by.
 - the headings: the model's choice of the lines that could be one, where a
   model can be asked, or else the numbered ones, the usual ones ("Abstract",
   "References") and those in much larger print;
-- a printed table of contents, and the page each of its entries names;
+- a printed table of contents: the page each of its entries names, and how
+  deep it lies;
+- the bookmarks: the printed contents, and the headings they leave out;
 - the captions, by how they begin.
 
 :func:`apply` writes it into the PDF. What the PDF has already - bookmarks,
@@ -19,18 +21,21 @@ page numbers, tags - is kept as it is.
 
 from __future__ import annotations
 
+import bisect
 import difflib
+import math
 import re
 import statistics
+import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from medialib.lib import pdfobjects, titlematch
+from medialib.lib import headings, pdfobjects, titlematch
 from medialib.lib.pdftextlayer import Box, Line, Page, Tagged
 
-__all__ = ["Candidate", "Entry", "Heading", "Picture", "Structure", "apply",
+__all__ = ["Bookmark", "Candidate", "Entry", "Heading", "Picture", "Structure", "apply",
            "study"]
 
 # A line and where it stands: the page's number and its place on the page.
@@ -54,11 +59,25 @@ class Heading(NamedTuple):
 
 
 class Entry(NamedTuple):
-    """A line of the table of contents, and the page of the PDF it names."""
+    """A line of the table of contents, the page of the PDF it names, and its
+    level, 1 the highest. ``at`` is the line its title stands on there, -1
+    where that was not found."""
 
     place: Place
     title: str
     target: int
+    level: int = 1
+    at: int = -1
+
+
+class Bookmark(NamedTuple):
+    """A bookmark, 1 the highest level, and the line it leads to, -1 for the
+    whole page."""
+
+    level: int
+    text: str
+    page: int
+    at: int
 
 
 class Picture(NamedTuple):
@@ -73,6 +92,7 @@ class Picture(NamedTuple):
 class Structure:
     headings: list[Heading] = field(default_factory=list)
     contents: list[Entry] = field(default_factory=list)
+    bookmarks: list[Bookmark] = field(default_factory=list)
     captions: set[Place] = field(default_factory=set)
     # Running heads, running feet and page numbers.
     edges: set[Place] = field(default_factory=set)
@@ -95,8 +115,6 @@ _TALLER = 1.2
 _MUCH_TALLER = 1.5
 _HEADING_WORDS = 18
 
-_NUMBERED = re.compile(r"((?:\d{1,2}|[A-Z](?=\.\d)|[IVX]{1,5})(?:\.\d{1,2}){0,3})(\.?)\s+"
-                       r"[^\W\d_a-z]")
 _USUAL = re.compile(
     r"(?:abstract|introduction|background|methods?|materials and methods|results|"
     r"results and discussion|discussion|conclusions?|references|bibliography|"
@@ -106,6 +124,9 @@ _USUAL = re.compile(
     r"résumé|méthodes?|résultats|références|bibliographie|remerciements|annexe|"
     r"samenvatting|inleiding|resultaten|discussie|conclusies?|literatuur|"
     r"dankwoord|bijlage|voorwoord|inhoud)\.?", re.I)
+_CONTENTS = re.compile(
+    r"(?:(?:table of )?contents|inhalt(?:sverzeichnis)?|inhoud(?:sopgave)?|"
+    r"table des mati[èe]res|sommaire|[ií]ndice|sommario)\.?", re.I)
 _CAPTION = re.compile(
     r"(?:fig(?:ure|uur)?|abb(?:ildung)?|afb(?:eelding)?|tab(?:le|elle|el|leau)?|"
     r"plate|tafel|schema|chart)\b\.?\s*(?:\d|[IVX]+\b)", re.I)
@@ -115,8 +136,20 @@ _PAGE_NUMBER = re.compile(
     r"[\s\-–—|.]*(?:(?:page|seite|pagina|blz|p|s)\b[\s.:]*)?(\d{1,4}|[ivxlc]{1,7})"
     r"[\s\-–—|.]*", re.I)
 _PAGE_WORD = re.compile(r"(?:page|seite|pagina|blz)\.?", re.I)
+# What a chapter's number is where it stands apart from the title.
+_CHAPTERS = r"(?:\d{1,2}(?:\.\d{1,2}){0,3}|[A-Z](?:\.\d{1,2}){1,3}|[IVX]{1,5})\.?"
 # A page, or the first and the last of several.
 _PAGES = r"(\d{1,4}|[ivxlc]{1,7})(?:\s?[-–—]\s?\d{1,4})?\.?"
+# An entry whose page number was read as no number, and the dots that lead to it.
+_LED = re.compile(r"(.*?[^\W\d_]{2}.*?)\s*(?:[.…·_]{4,}|(?:\s[.·]){3,}|…{2,})[\s.…·_]*\S{0,6}")
+# A page number that was read twice.
+_TWICE = re.compile(r"\s+[.…·][\s.…·]*\d{1,4}\s*$")
+_LEAD = re.compile(r"\s*(?:[.…·]\s*){3,}.*$")
+_LEADERS = " .…·_•-"
+# How much of a title in the contents and of its heading is the same, of 1.
+_ALIKE = 0.85
+# How far apart lines that begin alike do, against the height of one.
+_NEAR = 0.8
 _ENTRY = re.compile(r"(.*?[^\W\d_]{2}.*?)[\s.…·_•-]*\s" + _PAGES, re.I)
 
 _ADDRESS = re.compile(
@@ -129,8 +162,12 @@ def _said(line: Line) -> str:
     return " ".join(word.text for word in line.words)
 
 
+def _letters_of(text: str) -> str:
+    return re.sub(r"[\W\d_]+", "", text)
+
+
 def _letters(text: str) -> str:
-    return re.sub(r"[\W\d_]+", "", text).casefold()
+    return _letters_of(text).casefold()
 
 
 def study(pages: Mapping[int, Page], count: int,
@@ -148,8 +185,11 @@ def study(pages: Mapping[int, Page], count: int,
         for at, line in enumerate(page.lines):
             if (number, at) not in found.edges and _CAPTION.match(_said(line)):
                 found.captions.add((number, at))
-    _find_headings(pages, found, choose)
+    told = _find_headings(pages, found, choose)
     _find_contents(pages, found)
+    if found.contents:
+        _drop_the_doubtful(pages, found, told)
+    _find_bookmarks(found)
     return found
 
 
@@ -247,7 +287,8 @@ def _find_edges(pages: Mapping[int, Page], count: int, found: Structure) -> None
 # --- headings
 
 def _find_headings(pages: Mapping[int, Page], found: Structure,
-                   choose: Callable | None) -> None:
+                   choose: Callable | None) -> bool:
+    """Fill in the headings, and say whether ``choose`` chose them."""
     heights = [line.box.height for page in pages.values() for line in page.lines
                if len(_said(line)) > 20]
     usual = statistics.median(heights or [
@@ -261,11 +302,12 @@ def _find_headings(pages: Mapping[int, Page], found: Structure,
                     or len(line.words) > _HEADING_WORDS:
                 continue
             height = line.box.height / usual
-            if height >= _TALLER or _NUMBERED.match(text) or _USUAL.fullmatch(text):
+            if height >= _TALLER or headings.numbered(text) or _USUAL.fullmatch(text):
                 asked.append(Candidate((number, at), height, text))
     if not asked:
-        return
+        return False
     levels = choose(asked) if choose else None
+    told = levels is not None
     if levels is None:
         levels = {at: level for at, one in enumerate(asked)
                   if (level := _level(one))}
@@ -282,16 +324,55 @@ def _find_headings(pages: Mapping[int, Page], found: Structure,
             if sheet == number and place == above + 1 and last.level == level \
                     and 0 <= box.top - over.top <= 2.2 * over.height \
                     and 0.75 < box.height / over.height < 1.33 \
-                    and not _NUMBERED.match(one.text):
+                    and not headings.numbered(one.text):
                 chosen[-1] = Heading((*last.places, one.place), level,
                                      _joined(last.text, one.text))
                 continue
         chosen.append(Heading((one.place,), level, one.text))
-    # A level is never skipped on the way down: readers rely on it.
-    deep = 0
+    if not told:
+        # One that begins small begins inside a sentence.
+        chosen = [one for one in chosen if not _letters_of(one.text)[:1].islower()]
+    found.headings = _without_gaps(_of_a_kind(chosen))
+    return told
+
+
+def _of_a_kind(chosen: Sequence[Heading]) -> list[Heading]:
+    """The headings with one level for all that are numbered alike, however
+    each was taken: "4.2" lies one below "4"."""
+    numbers = [headings.numbered(one.text) for one in chosen]
+    levels = headings.agreed((number.kind, one.level) for number, one
+                             in zip(numbers, chosen, strict=True) if number)
+    out = [one if not number else one._replace(level=_level_of(number, levels))
+           for number, one in zip(numbers, chosen, strict=True)]
+    for index, after in enumerate(numbers[1:]):
+        # What stands before "4.1" is a chapter.
+        if not numbers[index] and after and len(after.parts) > 1 \
+                and after.parts[-1] == "1":
+            out[index] = out[index]._replace(level=max(1, out[index + 1].level - 1))
+    return out
+
+
+def _level_of(number: headings.Numbered,
+              levels: Mapping[tuple[int | None, int, str], int]) -> int:
+    """The level of a heading by its number: that of its kind in ``levels``,
+    or as far below a kind with fewer parts as it has more; 0 for neither."""
+    named, parts, _style = number.kind
+    if parts > 1:
+        first = headings.style(number.parts[0])
+        for kind in ((None, 1, first), (headings.CHAPTER, 1, first)):
+            if kind in levels:
+                return min(6, levels[kind] + parts - 1)
+    return levels.get((named, parts, _style), 0)
+
+
+def _without_gaps(chosen: Iterable[Heading]) -> list[Heading]:
+    """The headings with no level skipped on the way down, which readers rely
+    on."""
+    out: list[Heading] = []
     for heading in chosen:
-        deep = min(heading.level, deep + 1)
-        found.headings.append(heading._replace(level=deep))
+        deep = out[-1].level if out else 0
+        out.append(heading._replace(level=min(heading.level, deep + 1)))
+    return out
 
 
 def _joined(first: str, second: str) -> str:
@@ -302,70 +383,479 @@ def _joined(first: str, second: str) -> str:
 
 def _level(line: Candidate) -> int:
     """The level of a line taken for a heading without asking, else 0."""
-    numbered = _NUMBERED.match(line.text)
-    if numbered and not line.text.rstrip().endswith((".", ",", ";", "-")):
-        depth = numbered[1].count(".") + 1
-        # "3 Methods" and "3. Methods", and not the text of a numbered list.
-        if depth > 1 or len(line.text.split()) <= 8:
+    number = headings.numbered(line.text)
+    if number and not line.text.rstrip().endswith((".", ",", ";", "-")):
+        depth = len(number.parts)
+        # "3 Methods" and "Section 3.1", and not the text of a numbered list or
+        # a sentence about that section.
+        if depth > 1 and number.named is None or len(line.text.split()) <= 8:
             return depth
     if _USUAL.fullmatch(line.text):
         return 1
-    return 1 if line.height >= _MUCH_TALLER else 0
+    # A formula is tall as well.
+    return 1 if line.height >= _MUCH_TALLER and _worded(line.text) else 0
+
+
+def _worded(text: str) -> bool:
+    """Whether a line is made of words sooner than of symbols."""
+    return not re.search(r"[=<>∑∏∫∈√≤≥⩽⩾]|[^\W\d_]\d|\d[^\W\d_]", text) \
+        and sum(map(str.isalpha, text)) >= 0.75 * len("".join(text.split()))
 
 
 # --- a printed table of contents
 
 def _find_contents(pages: Mapping[int, Page], found: Structure) -> None:
     by_label = {label: number for number, label in reversed(found.labels.items())}
+    lists: list[tuple[int, list[Entry]]] = []
     for number, page in pages.items():
-        entries = []
-        for at, text in _entry_lines(page):
+        entries, lines = [], _entry_lines(page)
+        for at, text in lines.items():
             match = _ENTRY.fullmatch(text)
-            if not match or (number, at) in found.edges:
+            if not match or (number, at) in found.edges \
+                    or _CONTENTS.fullmatch(match[1].strip(_LEADERS)):
                 continue
-            title, label = match[1].strip(" .…·_•-"), match[2].lower()
+            title, label = _title(match[1]), match[2].lower()
             target = by_label.get(label) or _headed(title, found.headings)
-            if target and target != number:
-                entries.append(Entry((number, at), title, target))
+            if title:
+                entries.append(Entry((number, at), title,
+                                     target if target not in (0, number) else -1))
         # A list of results ends in numbers too, but they do not go up.
-        if len(entries) >= 3 and sum(
-                one.target <= after.target for one, after
-                in zip(entries, entries[1:], strict=False)) \
-                >= 0.8 * (len(entries) - 1):
-            found.contents += entries
-    listed = {entry.place for entry in found.contents}
-    if listed:
-        found.headings = [heading for heading in found.headings
-                          if not listed.intersection(heading.places)]
+        going = [entry.target for entry in entries if entry.target > 0]
+        if len(going) >= 3 and len(going) >= len(entries) / 2 and sum(
+                one <= after for one, after in zip(going, going[1:], strict=False)
+                ) >= 0.8 * (len(going) - 1):
+            whole = _with_the_unnumbered(number, lines, entries, found)
+            lists.append((sum(
+                _line_of(entry.title, pages[entry.target], ()) >= 0
+                for entry in whole if entry.target in pages), whole))
+    said = {number for number, page in pages.items()
+            if any(_CONTENTS.fullmatch(_said(line)) for line in page.lines)}
+    listed = _the_contents(lists, said)
+    if not listed:
+        return
+    # What stands above the list is its heading; the rest is of the list.
+    first: dict[int, int] = {}
+    for entry in listed:
+        first.setdefault(*entry.place)
+    found.headings = [heading for heading in found.headings
+                      if heading.places[-1][1] < first.get(heading.places[-1][0],
+                                                           sys.maxsize)]
+    listed = _found_again(listed, pages, found)
+    levels = _depths(listed, pages)
+    found.contents = [entry._replace(level=level) for entry, level
+                      in zip(listed, levels, strict=True) if entry.target]
 
 
-def _entry_lines(page: Page) -> Iterable[tuple[int, str]]:
-    """The page's lines, with a page number that stands apart from its title
-    put back at the end of it."""
-    texts = [_said(line) for line in page.lines]
+def _the_contents(lists: Sequence[tuple[int, list[Entry]]],
+                  said: Collection[int]) -> list[Entry]:
+    """The entries of the pages of contents, out of ``lists`` by page, each with
+    how many of its titles stand on the page they name. A page of formulas or
+    results may count up as well, so only the run of pages with the most is
+    taken, and others where half of the titles do. ``said`` are the pages with
+    "Contents" on them, which are believed without."""
+    runs: list[list[tuple[int, list[Entry]]]] = []
+    for one in lists:
+        if runs and one[1][0].place[0] - runs[-1][-1][1][0].place[0] <= 2:
+            runs[-1].append(one)
+        else:
+            runs.append([one])
+
+    def borne_out(run: Sequence[tuple[int, list[Entry]]], part: float) -> bool:
+        return sum(there for there, _some in run) >= part * sum(
+            len(some) for _there, some in run)
+
+    best = max(runs, key=lambda run: sum(there for there, _some in run), default=[])
+    return [entry for run in runs
+            if borne_out(run, 0.25 if run is best else 0.5) or any(
+                some[0].place[0] in said for _there, some in run)
+            for _there, some in run for entry in some]
+
+
+def _title(text: str) -> str:
+    """The title of an entry, without the dots that lead to its page and what
+    was read in them."""
+    return _LEAD.sub("", _TWICE.sub("", text)).strip(_LEADERS)
+
+
+def _with_the_unnumbered(number: int, lines: Mapping[int, str], entries: Sequence[Entry],
+                         found: Structure) -> list[Entry]:
+    """The entries of a page of contents, and its lines without a page number
+    that can be read, where dots lead to one (-1 for its page) or a heading has
+    their words (0). A title over two lines is put together."""
+    out = {entry.place: entry for entry in entries}
+    over = dict(zip([*lines][1:], lines, strict=False))
+    whole_from: set[int] = set()
+    for entry in entries:
+        at = entry.place[1]
+        place = number, over.get(at, -1)
+        above = lines.get(place[1], "").strip(_LEADERS)
+        if not above or _LEAD.search(lines[place[1]]) or place in out or place in found.edges \
+                or headings.numbered(entry.title):
+            continue
+        whole, begun = _joined(above, entry.title), headings.numbered(above)
+        if begun and begun.named != headings.PART \
+                or _headed(whole, found.headings) == entry.target != 0:
+            del out[entry.place]
+            out[place] = entry._replace(place=place, title=whole)
+            whole_from.add(at)
+    elsewhere = [heading for heading in found.headings
+                 if heading.places[0][0] != number]
+    for at, text in lines.items():
+        place = number, at
+        if place in out or place in found.edges or at in whole_from \
+                or _CONTENTS.fullmatch(text):
+            continue
+        led = _LED.fullmatch(text)
+        title = _title(led[1] if led else text)
+        if len(_letters(title)) >= 3 and (led or _headed(title, elsewhere)):
+            out[place] = Entry(place, title, -1 if led else 0)
+    return [entry for _place, entry in sorted(out.items())]
+
+
+def _found_again(listed: Sequence[Entry], pages: Mapping[int, Page],
+                 found: Structure) -> list[Entry]:
+    """The entries with the line each title stands on: on the page they name,
+    or, where that is not to be read or cannot be, between the entries before
+    and after."""
+    said: dict[str, list[Place]] = {}
+    # A title is not looked for in the second line of another.
+    apart = found.edges | {place for heading in found.headings
+                           for place in heading.places[1:]}
+    contents = {entry.place[0] for entry in listed}
+    for number, page in pages.items():
+        for at, line in enumerate(page.lines):
+            if number not in contents and (number, at) not in apart:
+                said.setdefault(_titled(_said(line)), []).append((number, at))
+    out = [entry._replace(at=_line_of(entry.title, pages[entry.target], {
+               at for number, at in apart if number == entry.target}))
+           if entry.target in pages else entry for entry in listed]
+    # One found out of order was found wrongly.
+    there = _going_up([entry.target if entry.at >= 0 else 0 for entry in out])
+    out = [entry if index in there else entry._replace(at=-1)
+           for index, entry in enumerate(out)]
+    last = max(pages, default=0)
+    for index, entry in enumerate(out):
+        if entry.at >= 0:
+            continue
+        first = next((one.target for one in reversed(out[:index])
+                      if one.at >= 0), entry.place[0] + 1)
+        until = next((one.target for one in out[index + 1:] if one.at >= 0), last)
+        near = [heading for heading in found.headings
+                if first <= heading.places[0][0] <= until]
+        places = [place for place in said.get(_titled(entry.title), ())
+                  if first <= place[0] <= until and not _other_number(
+                      entry.title, _said(pages[place[0]].lines[place[1]]))]
+        if number := _headed(entry.title, near):
+            place = next(heading.places[0] for heading in near
+                         if heading.places[0][0] == number
+                         and _headed(entry.title, [heading]))
+            out[index] = entry._replace(target=place[0], at=place[1])
+        elif len(places) == 1:
+            out[index] = entry._replace(target=places[0][0], at=places[0][1])
+        elif entry.target and not first <= entry.target <= until:
+            # Somewhere between the two, which is nearer than nowhere.
+            out[index] = entry._replace(
+                target=(first + until) // 2 if first <= until else 0)
+    return out
+
+
+def _going_up(numbers: Sequence[int]) -> set[int]:
+    """The places of the longest run through ``numbers`` that never goes down,
+    leaving out each 0."""
+    ends: list[int] = []
+    runs: list[list[int]] = []
+    for at, number in enumerate(numbers):
+        if number:
+            place = bisect.bisect_right(ends, number)
+            run = [*(runs[place - 1] if place else ()), at]
+            ends[place:place + 1], runs[place:place + 1] = [number], [run]
+    return set(runs[-1]) if runs else set()
+
+
+def _other_number(one: str, other: str) -> bool:
+    numbers = headings.numbered(one), headings.numbered(other)
+    return bool(numbers[0] and numbers[1] and numbers[0].parts != numbers[1].parts)
+
+
+def _titled(text: str) -> str:
+    """The letters of a heading's title, without its number, or of what it
+    calls itself, with the number."""
+    number = headings.numbered(text)
+    if number and number.title:
+        return _letters(number.title)
+    return re.sub(r"[\W_]+", "", text).casefold()
+
+
+def _likeness(one: str, other: str) -> float:
+    matcher = difflib.SequenceMatcher(None, one, other, autojunk=False)
+    return matcher.ratio() if matcher.real_quick_ratio() >= _ALIKE else 0.0
+
+
+def _line_of(title: str, page: Page, without: Collection[int]) -> int:
+    """The line of ``page`` that ``title`` begins on, over up to three lines and
+    in print of any size, or -1."""
+    wanted, best, found = _titled(title), _ALIKE, -1
+    texts = ["" if at in without else _said(line)
+             for at, line in enumerate(page.lines)]
+    for at, text in enumerate(texts):
+        if _other_number(title, text):
+            continue
+        for more in range(1, 4):
+            alike = _likeness(wanted, _titled(" ".join(texts[at:at + more]))) \
+                if text else 0.0
+            if alike > best or alike == best and found < 0:
+                best, found = alike, at
+    return found
+
+
+def _depths(entries: Sequence[Entry], pages: Mapping[int, Page]) -> list[int]:
+    """The level of each entry: by its number, or how far in it begins."""
+    numbers = [headings.numbered(entry.title) for entry in entries]
+    # "I Shores" is a part where the chapters in it are numbered in digits.
+    digits = any(one and one.kind == (None, 1, "arabic") for one in numbers)
+    ranks: list[int | None] = []
+    for number in numbers:
+        if number is None:
+            ranks.append(None)
+        elif number.named == headings.PART or digits and number.kind == (
+                None, 1, "Roman"):
+            ranks.append(0)
+        else:
+            ranks.append(len(number.parts) + (
+                number.named == headings.SECTION and len(number.parts) == 1))
+    lefts = [_begins(pages[entry.place[0]], entry.place[1]) for entry in entries]
+    near = _NEAR * statistics.median(
+        pages[page].lines[at].box.height for page, at
+        in (entry.place for entry in entries))
+    said = Counter(_letters(entry.title) for entry in entries)
+    for index in range(len(numbers) - 1):
+        # What stands before "4.1" is chapter 4, whose own number was not read,
+        # unless every chapter ends in it.
+        after = numbers[index + 1]
+        if ranks[index] is None and after and len(after.parts) > 1 \
+                and after.parts[-1] == "1" \
+                and said[_letters(entries[index].title)] == 1:
+            ranks[index] = len(after.parts) - 1
+    told = ranks if any(rank is not None for rank in ranks) else []
+    if not told:
+        margins: dict[int, float] = {}
+        for entry, left in zip(entries, lefts, strict=True):
+            page = entry.place[0]
+            margins[page] = min(left, margins.get(page, left))
+        steps = [left - margins[entry.place[0]]
+                 for entry, left in zip(entries, lefts, strict=True)]
+        rows = sorted(steps)
+        starts = [rows[0], *(after for one, after in zip(rows, rows[1:], strict=False)
+                             if after - one > near)]
+        # Lines set in the middle begin anywhere.
+        ranks = [sum(start <= step for start in starts) if len(starts) <= 3 else 1
+                 for step in steps]
+    else:
+        for index, rank in enumerate(told):
+            if rank is None:
+                ranks[index] = _beside(index, entries, lefts, told, near)
+    order = sorted({rank for rank in ranks if rank is not None})
+    levels: list[int] = []
+    for rank in ranks:
+        assert rank is not None
+        levels.append(min(order.index(rank), levels[-1] if levels else 0) + 1)
+    return levels
+
+
+def _begins(page: Page, at: int) -> float:
+    """How far in a line of the contents begins, with a number before it."""
+    box = page.lines[at].box
+    middle = (box.top + box.bottom) / 2
+    return min([box.left, *(
+        line.box.left for line in page.lines
+        if line.box.right <= box.left and line.box.top <= middle <= line.box.bottom
+        and re.fullmatch(_CHAPTERS, _said(line), re.I))])
+
+
+def _beside(index: int, entries: Sequence[Entry], lefts: Sequence[float],
+            ranks: Sequence[int | None], near: float) -> int:
+    """How deep an entry without a number lies among those with one."""
+    page, left = entries[index].place[0], lefts[index]
+    around = [at for at, rank in enumerate(ranks) if rank is not None]
+    here = [at for at in around if entries[at].place[0] == page] or around
+    begun: dict[int, float] = {}
+    for rank in sorted({rank for rank in ranks if rank is not None}):
+        if some := [lefts[at] for at in here if ranks[at] == rank]:
+            begun[rank] = statistics.median(some)
+    level = [rank for rank, begins in begun.items() if abs(left - begins) <= near]
+    if level:
+        return level[0]
+    outer = [rank for rank, begins in begun.items() if begins < left]
+    if not outer:
+        return min(begun)
+    # A foreword, or an index, set in line with the chapters' titles.
+    title = entries[index].title
+    if index < around[0] or index > around[-1] or _USUAL.fullmatch(title) \
+            and sum(_letters(entry.title) == _letters(title)
+                    for entry in entries) == 1:
+        return min((rank for rank in outer if rank), default=outer[0])
+    return outer[-1] + 1
+
+
+# --- the bookmarks
+
+def _drop_the_doubtful(pages: Mapping[int, Page], found: Structure,
+                       told: bool) -> None:
+    """Drop the headings that the printed contents leave out and that cannot
+    be one: a second "4.2", which is an exercise or a running head. Of those no
+    model chose (``told``), keep only what says that it is a heading: one of
+    the usual ones, a number of a kind the contents do not go down to, or a
+    title at the top of a page, in the print of a chapter's."""
+    listed = {(entry.target, entry.at) for entry in found.contents if entry.at >= 0}
+    numbers = [number for entry in found.contents
+               if (number := headings.numbered(entry.title))]
+    taken = {(number.named, number.parts) for number in numbers
+             if number.named is not None or len(number.parts) > 1}
+    kinds = {number.kind for number in numbers}
+    before = min(entry.place[0] for entry in found.contents)
+    sizes: dict[int, list[float]] = {}
+    for entry in found.contents:
+        if entry.at >= 0 and entry.level <= 2:
+            sizes.setdefault(entry.level, []).append(
+                pages[entry.target].lines[entry.at].box.height)
+    least = 0.9 * min((statistics.median(some) for some in sizes.values()),
+                      default=math.inf)
+
+    def stays(heading: Heading) -> bool:
+        if listed.intersection(heading.places):
+            return True
+        number = headings.numbered(heading.text)
+        if number and (number.named, number.parts) in taken:
+            return False
+        if told or _USUAL.fullmatch(heading.text):
+            return True
+        page, at = heading.places[0]
+        if number and (number.named is not None or len(number.parts) > 1):
+            return number.kind not in kinds
+        lines = pages[page].lines
+        return page > before and _worded(heading.text) \
+            and lines[at].box.height >= least and not any(
+                line.box.bottom <= lines[at].box.top and (page, one) not in found.edges
+                for one, line in enumerate(lines))
+
+    found.headings = [heading for heading in found.headings if stays(heading)]
+
+
+def _put_together(chosen: Sequence[Heading],
+                  listed: Mapping[Place, Entry]) -> list[Heading]:
+    """The headings, with "Chapter 4" and the title under it made one where the
+    contents have them as one."""
+    out: list[Heading] = []
+    for heading in chosen:
+        if out:
+            entry = listed.get(out[-1].places[0])
+            (page, last), (own, at) = out[-1].places[-1], heading.places[0]
+            if entry and page == own and at - last <= 2 \
+                    and heading.places[0] not in listed \
+                    and _letters(entry.title).endswith(_letters(heading.text)):
+                out[-1] = out[-1]._replace(
+                    places=out[-1].places + heading.places)
+                continue
+        out.append(heading)
+    return out
+
+
+def _find_bookmarks(found: Structure) -> None:
+    """The printed contents, as they are the document's own, with the headings
+    they leave out between them; and the headings at the levels of these."""
+    listed = {(entry.target, entry.at): entry for entry in found.contents
+              if entry.at >= 0}
+    held = {place: heading for heading in found.headings
+            for place in heading.places}
+    known = {id(held[place]): entry for place, entry in listed.items()
+             if place in held}
+    numbers = ((headings.numbered(entry.title), entry) for entry in found.contents)
+    kinds = headings.agreed((number.kind, entry.level)
+                            for number, entry in numbers if number)
+    pairs = headings.agreed((heading.level, known[id(heading)].level)
+                            for heading in found.headings if id(heading) in known)
+
+    # What every chapter ends in is of the chapter.
+    often = Counter(_letters(heading.text) for heading in found.headings)
+    chapters = [level for (named, parts, _style), level in kinds.items()
+                if parts == 1 and named != headings.PART]
+
+    def level(heading: Heading) -> int:
+        if entry := known.get(id(heading)):
+            return entry.level
+        number = headings.numbered(heading.text)
+        if number and (deep := _level_of(number, kinds)):
+            return deep
+        if chapters and not number and often[_letters(heading.text)] > 1:
+            return max(chapters) + 1
+        if not pairs:
+            return heading.level
+        like = min(pairs, key=lambda one: (abs(one - heading.level), one))
+        return max(1, min(6, pairs[like] + heading.level - like))
+
+    if found.contents:
+        found.headings = _put_together(found.headings, listed)
+        own = [heading._replace(level=level(heading)) for heading in found.headings]
+        # A title in print of the usual size is a heading all the same.
+        own += [Heading((place,), entry.level, entry.title)
+                for place, entry in listed.items() if place not in held]
+        listed = {heading.places[0]: entry for heading in own
+                  for place in heading.places if (entry := listed.get(place))}
+        found.headings = _without_gaps(sorted(own))
+    marks = [((*place, 0), Bookmark(
+                 heading.level, listed[place].title if place in listed
+                 else heading.text, *place))
+             for heading in found.headings for place in heading.places[:1]]
+    last = 0, -1
+    for index, entry in enumerate(found.contents, 1):
+        if entry.at < 0:
+            # After the one before it, where that is on the same page.
+            at = last[1] if last[0] == entry.target else -1
+            marks.append(((entry.target, at, index), Bookmark(
+                entry.level, entry.title, entry.target, -1)))
+        else:
+            last = entry.target, entry.at
+    found.bookmarks = [mark for _order, mark in sorted(marks)]
+
+
+def _entry_lines(page: Page) -> dict[int, str]:
+    """The page's lines, by their place on it, with the numbers that stand
+    apart put back: the page's at the end of its title, the chapter's before
+    it."""
+    texts = {at: _said(line) for at, line in enumerate(page.lines)}
     for at, line in enumerate(page.lines):
-        if not re.fullmatch(_PAGES, texts[at], re.I):
+        text = texts[at]
+        ends, begins = (re.fullmatch(pattern, text, re.I)
+                        for pattern in (_PAGES, _CHAPTERS))
+        if not ends and not begins:
             continue
         middle = (line.box.top + line.box.bottom) / 2
-        before = [one for one, other in enumerate(page.lines)
-                  if other.box.right <= line.box.left
+        beside = [one for one, other in enumerate(page.lines)
+                  if one in texts and one != at
                   and other.box.top <= middle <= other.box.bottom]
-        if before:
+        before = [one for one in beside
+                  if page.lines[one].box.right <= line.box.left]
+        after = [one for one in beside
+                 if page.lines[one].box.left >= line.box.right]
+        if ends and before:
             title = max(before, key=lambda one: page.lines[one].box.right)
-            texts[title] += " " + texts[at]
-    return enumerate(texts)
+            texts[title] += " " + texts.pop(at)
+        elif begins and after and not before:
+            title = min(after, key=lambda one: page.lines[one].box.left)
+            texts[title] = texts.pop(at) + " " + texts[title]
+    return texts
 
 
-def _headed(title: str, headings: Sequence[Heading]) -> int:
+def _headed(title: str, chosen: Sequence[Heading]) -> int:
     """The page whose heading ``title`` is, or 0."""
-    best, page = 0.0, 0
-    for heading in headings:
-        alike = difflib.SequenceMatcher(None, title.casefold(),
-                                        heading.text.casefold(),
-                                        autojunk=False).ratio()
-        if alike > best:
+    best, page, wanted = _ALIKE, 0, _titled(title)
+    for heading in chosen:
+        if _other_number(title, heading.text):
+            continue
+        alike = _likeness(wanted, _titled(heading.text))
+        if alike > best or alike == best and not page:
             best, page = alike, heading.places[0][0]
-    return page if best >= 0.85 else 0
+    return page
 
 
 # --- into the PDF
@@ -438,22 +928,10 @@ def _destination(document: pdfobjects.Document, pages: Mapping[int, Page],
 
 def _outline(document: pdfobjects.Document, pages: Mapping[int, Page],
              found: Structure) -> dict:
-    """The bookmarks: the printed contents where there are, as they are the
-    document's own, with the headings' places, or else the headings."""
-    marks: list[tuple[int, str, list]] = []
-    if found.contents:
-        for entry in found.contents:
-            there = [heading for heading in found.headings
-                     if heading.places[0][0] == entry.target]
-            box = pages[entry.target].lines[there[0].places[0][1]].box \
-                if there and _headed(entry.title, there) else None
-            marks.append((1, entry.title,
-                          _destination(document, pages, entry.target, box)))
-    else:
-        for heading in found.headings:
-            number, at = heading.places[0]
-            marks.append((heading.level, heading.text, _destination(
-                document, pages, number, pages[number].lines[at].box)))
+    marks = [(mark.level, mark.text, _destination(
+                 document, pages, mark.page,
+                 pages[mark.page].lines[mark.at].box if mark.at >= 0 else None))
+             for mark in found.bookmarks]
     if not marks:
         return {}
     root = document.add()
