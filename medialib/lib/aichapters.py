@@ -56,6 +56,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    transcriptwindow,
 )
 from medialib.lib import instructions as run_instructions
 
@@ -86,14 +87,6 @@ DEFAULT_TYPICAL_MINUTES = 8
 # How many passages either side of a chapter start the refine pass reads,
 # line by line.
 REFINE_PASSAGES = 3
-
-# What a character costs in tokens, taken on the dear side: English runs near
-# four characters a token, most other languages fewer.
-CHARS_PER_TOKEN = 3
-
-# The share of the model's window the transcript may fill. The rest is the
-# instructions and the answer.
-WINDOW_SHARE = 0.7
 
 # The most times a transcript is summarised before the outline is drawn. Each
 # time cuts it to a small fraction, so this is never reached in practice; it
@@ -330,8 +323,9 @@ def _render(lines: Sequence[_Line], prefix: str = "P") -> str:
                      for line in lines)
 
 
-def _tokens(text: str) -> int:
-    return len(text) // CHARS_PER_TOKEN + 1
+def _cost(line: _Line) -> int:
+    """What a line costs in tokens, with its id and its time."""
+    return transcriptwindow.tokens(line.text) + 6
 
 
 def _passage_id(value, count: int) -> int | None:
@@ -366,25 +360,6 @@ def _ask_json(llm, prompt: str, wanted: str, log,
     return None
 
 
-def _budget(llm) -> int:
-    """How many tokens of transcript one request may carry."""
-    return max(int(llm.context_tokens * WINDOW_SHARE) - 1500, 1000)
-
-
-def _windows(lines: Sequence[_Line], budget: int) -> list[list[_Line]]:
-    """The lines cut into consecutive runs that each fit the budget."""
-    windows: list[list[_Line]] = [[]]
-    used = 0
-    for line in lines:
-        cost = _tokens(line.text) + 6
-        if windows[-1] and used + cost > budget:
-            windows.append([])
-            used = 0
-        windows[-1].append(line)
-        used += cost
-    return windows
-
-
 def _summarise(lines: Sequence[_Line], llm, duration: int, count: int,
                log, instructions: str = "",
                tally: llmclient.Tally | None = None) -> list[_Line]:
@@ -392,7 +367,8 @@ def _summarise(lines: Sequence[_Line], llm, duration: int, count: int,
     single topic. A window the model gives no usable answer for is kept as a
     single line holding the start of its text, so the outline still knows the
     stretch is there."""
-    windows = _windows(lines, _budget(llm))
+    windows = transcriptwindow.windows(
+        lines, transcriptwindow.budget(llm.context_tokens), _cost)
     per_window = max(2, round(count / len(windows) * 2))
     log("    the transcript is longer than the model's window: summarising it "
         "in %d parts first" % len(windows))
@@ -975,7 +951,7 @@ def _chapters(cues: Sequence[Cue], found: list[Passage], llm, duration: int,
              for index, passage in enumerate(found)]
     summarised = False
     for _ in range(MAX_SUMMARY_LEVELS):
-        if sum(_tokens(line.text) + 6 for line in lines) <= _budget(llm):
+        if sum(map(_cost, lines)) <= transcriptwindow.budget(llm.context_tokens):
             break
         with meter.phase("summarise") as tally:
             shorter = _summarise(lines, llm, duration, count, log, instructions,

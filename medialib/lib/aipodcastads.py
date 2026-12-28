@@ -44,6 +44,7 @@ from medialib.lib import (
     settings,
     toolcapture,
     transcripttags,
+    transcriptwindow,
 )
 from medialib.lib.enums import VIDEO_EXTENSIONS, shell_lower
 
@@ -111,10 +112,6 @@ MAX_EPISODE_SHARE = 0.50
 
 # How long a passage line runs in the prompt sent to the model.
 PASSAGE_SECONDS = 20
-
-# Token budget sizing, matching aichapters.
-CHARS_PER_TOKEN = 3
-WINDOW_SHARE = 0.7
 
 # Smallest content sliver worth keeping as its own chapter or cut segment.
 _MIN_CHAPTER_SLIVER_MS = 1000
@@ -370,28 +367,9 @@ def _prompt_for_lines(
     )
 
 
-def _budget(llm: llmclient.Llm) -> int:
-    return max(int(llm.context_tokens * WINDOW_SHARE) - 1500, 1000)
-
-
-def _tokens(text: str) -> int:
-    return len(text) // CHARS_PER_TOKEN + 1
-
-
-def _windows(
-    lines: Sequence[tuple[int, int, str]],
-    budget: int,
-) -> list[list[tuple[int, int, str]]]:
-    windows: list[list[tuple[int, int, str]]] = [[]]
-    used = 0
-    for line in lines:
-        cost = _tokens(line[2]) + 10
-        if windows[-1] and used + cost > budget:
-            windows.append([])
-            used = 0
-        windows[-1].append(line)
-        used += cost
-    return [window for window in windows if window]
+def _cost(line: tuple[int, int, str]) -> int:
+    """What a line costs in tokens, with its two times."""
+    return transcriptwindow.tokens(line[2]) + 10
 
 
 def _read_embedded_lyrics(media_path: str) -> list[aichapters.Cue]:
@@ -824,7 +802,8 @@ def detect_ads(
             window_spans: list[dict[str, object]] = []
             try:
                 with llm.serving(_detail) as bound:
-                    windows = _windows(lines, _budget(bound))
+                    windows = transcriptwindow.windows(
+                        lines, transcriptwindow.budget(bound.context_tokens), _cost)
                     for index, window in enumerate(windows, 1):
                         if safety.abort_requested():
                             return [], "aborted"
