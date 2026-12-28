@@ -62,6 +62,7 @@ class State(NamedTuple):
     at: tuple = ()              # season, first episode, last episode
     show_ids: tuple = ()        # (scheme, id) pairs
     edition: str = ""
+    library: str = ""           # the title of the library that holds it
     files: tuple = ()
     last: str = ""              # the latest real play, ISO time in UTC
     times: int = 0              # how often it was played

@@ -114,9 +114,9 @@ The reverse nesting is allowed: an input **inside** the output (`<library>` and
 
 ## What leaves the machine
 
-`ytdlp` downloads, and `plex-letterboxd-sync` talks to a Plex server, plex.tv
-(for the account's watchlist), Letterboxd and — once `tmdbApiKey` is set —
-TheMovieDB, so both obviously reach the network. These commands do too,
+`ytdlp` downloads, and `videoserver-sync` talks to the Plex or Jellyfin server
+it is given, plex.tv (for a Plex account's watchlist), Letterboxd and — once
+`tmdbApiKey` is set — TheMovieDB, so both obviously reach the network. These commands do too,
 which is less obvious:
 
 - **`ingest-music`** runs beets with the config that ships beside it (another

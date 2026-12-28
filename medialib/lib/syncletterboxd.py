@@ -17,7 +17,7 @@ import os
 import zipfile
 from collections.abc import Sequence
 
-from medialib.lib import letterboxd
+from medialib.lib import letterboxd, runlog
 from medialib.lib.filmmatch import Film
 from medialib.lib.letterboxd import Row
 from medialib.lib.syncproviders import Outcome, ProviderError, Side
@@ -29,6 +29,7 @@ __all__ = ["LetterboxdSync", "open_provider"]
 class LetterboxdSync:
 
     can = Can(marks=True, plays="all", creates=True, watchlist="films")
+    read_only = ""
 
     def __init__(self, which: str = "", out: str = "", today: str = "") -> None:
         self._which = which
@@ -37,19 +38,30 @@ class LetterboxdSync:
         self._state = letterboxd.State([], [])
         self._keep: dict = {}
 
+    def account(self) -> str:
+        return ""
+
     def read(self, kept: dict | None, _whole: bool = False) -> Side:
         known = letterboxd.unpacked(kept) if kept else letterboxd.State([], [])
         films, made, watchlist = self._asked(known)
-        waiting, _again = letterboxd.settle_pending(known.pending, films, made)
-        wanted, _again = letterboxd.settle_wanted(known.wanted, watchlist, films,
-                                                  made)
-        self._state = letterboxd.State(films, waiting, known.unnamed, watchlist,
-                                       wanted)
+        waiting, again = letterboxd.settle_pending(known.pending, films, made)
+        wanted, wanted_again = letterboxd.settle_wanted(known.wanted, watchlist,
+                                                        films, made)
+        for what, still, offered in (("", waiting, again),
+                                     ("watchlist ", wanted, wanted_again)):
+            if offered:
+                runlog.warn("Letterboxd: %d %srow(s) written before this export was "
+                            "made are not in it, and are offered again"
+                            % (len(offered), what))
+            if still:
+                runlog.log("Letterboxd: %d %srow(s) written earlier are not there "
+                           "yet, and are not written again" % (len(still), what))
+        self._state = letterboxd.State(films, waiting, watchlist, wanted)
         self._keep.update(letterboxd.packed(self._state))
         return Side([_state(film) for film in films],
                     [State(film, film) for film in watchlist],
-                    self._keep, bool(made), _sent(waiting),
-                    [State(None, row.film) for row in wanted])
+                    self._keep, bool(made), sent=_sent(waiting),
+                    wanted_sent=[State(None, row.film) for row in wanted])
 
     def _asked(self, known: letterboxd.State) -> tuple:
         """What Letterboxd has: its films, the day an export of it was made, ""
@@ -84,19 +96,35 @@ class LetterboxdSync:
                 for change in changes for row in _rows(change)]
         wishes = [plain(state.film) for state in wanted]
         files = []
-        if rows:
-            letterboxd.write_import(self._out, rows)
-            files.append(self._out)
-        if wishes:
-            path = os.path.splitext(self._out)[0] + "-watchlist.csv"
-            letterboxd.write_watchlist(path, wishes)
-            files.append(path)
+        try:
+            if rows:
+                path = _unused(self._out)
+                letterboxd.write_import(path, rows)
+                files.append((path, "upload it at https://letterboxd.com/import/"))
+            if wishes:
+                path = _unused("-watchlist".join(os.path.splitext(self._out)))
+                letterboxd.write_watchlist(path, wishes)
+                files.append((path, "upload it with the import on your Letterboxd "
+                                    "watchlist page"))
+        except OSError as error:
+            raise ProviderError(str(error)) from error
         self._state = self._state._replace(
             pending=self._state.pending + rows,
             wanted=[*self._state.wanted,
                     *(Row(film, sent=self._today) for film in wishes)])
         self._keep.update(letterboxd.packed(self._state))
         return Outcome(waiting=len(changes) + len(wishes), files=files)
+
+
+def _unused(path: str) -> str:
+    """``path``, or the next free name like it: a file already there may hold
+    rows nobody has uploaded yet."""
+    base, ending = os.path.splitext(path)
+    count = 1
+    while os.path.lexists(path):
+        count += 1
+        path = "%s-%d%s" % (base, count, ending)
+    return path
 
 
 def _state(film: Film) -> State:

@@ -45,9 +45,9 @@ COMMANDS = {
     "ingest-papers": "medialib.cli.ingest_papers",
     "ingest-series": "medialib.cli.ingest_series_run",
     "ocr-document": "medialib.cli.ocr_document",
-    "plex-letterboxd-sync": "medialib.cli.plex_letterboxd_sync",
     "read-library": "medialib.cli.read_library",
     "transcribe-audio": "medialib.cli.transcribe_audio",
+    "videoserver-sync": "medialib.cli.videoserver_sync",
     "ytdlp": "medialib.cli.ytdlp",
 }
 

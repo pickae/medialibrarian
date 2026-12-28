@@ -33,13 +33,13 @@ Several commands ask a language model for something:
 - **`ingest-music`**: the MusicBrainz release of an album beets skipped.
 - **`find-fragment-candidates`**: recurring filename fragments, classified.
 - **`find-gaps`**: web-checked notes on numbered and dated runs.
-- **`plex-letterboxd-sync`**: match suggestions, report only, for unmatched
-  or ambiguous Letterboxd entries.
 - **`read-library`**:
   - an e-book's language where its metadata and text disagree, or neither
     is sure;
   - whether an audiobook's cover is fit to keep, and a cover where it has
     none or an unfit one.
+- **`videoserver-sync`**: match suggestions, report only, for unmatched
+  or ambiguous Letterboxd entries.
 - **`ingest-books -d`**: whether an e-book image is the book's or
   advertising.
 - **`ingest-papers`**:
@@ -418,7 +418,7 @@ items share what the model has to work out first. Each has a
 | `pdf-ocr` | the printed lines of a scanned PDF's pages | `pdfOcrBatch` | 32 |
 | `pdf-structure` | the lines of a scanned PDF that could be headings | `pdfStructureBatch` | 60 |
 | `document-ads` | a document's pages, in reading order (`ocr-document -A`, any PDF with `-O ads`) | `documentAdsBatch` | 8 |
-| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | `letterboxdMatchBatch` | 20 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`videoserver-sync -A`) | `letterboxdMatchBatch` | 20 |
 | `book-image-check` | an e-book's images (`ingest-books -A`) | `bookJunkImagesBatch` | 8 |
 | `comic-page-check` | a comic's small pages (`convert-comics -A`) | `comicEmptyPageBatch` | 8 |
 | `comic-ads` | a comic's pages, in reading order (`convert-comics -A`) | `comicAdsBatch` | 8 |
@@ -461,7 +461,7 @@ which run at once. It is told it may share a request's items out:
 | --- | --- | --- |
 | `cover-search` | the episodes of one series (`find-covers -A`) | 8 |
 | `gaps-check` | a tree's numbered and dated runs (`find-gaps -A`) | 8 |
-| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`plex-letterboxd-sync -A`) | 8 |
+| `letterboxd-match` | unmatched or ambiguous Letterboxd entries (`videoserver-sync -A`) | 8 |
 | `fragment-classify` | recurring filename fragments (`find-fragment-candidates`) | 8 |
 | `commentary-names` | commentary tracks named from their opening introductions | 8 |
 

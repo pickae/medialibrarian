@@ -38,26 +38,36 @@ class Side(NamedTuple):
     wanted: list                # State, its watchlist
     keep: dict
     whole: bool                 # rather than only what changed since
+    # ``keep`` holds nothing but a copy of what was read, so that a run that
+    # changes nothing may store it.
+    copy: bool = False
     sent: Sequence = ()
     wanted_sent: Sequence = ()
 
 
 class Outcome(NamedTuple):
     """What came of a write, in items: ``done`` on the provider; ``waiting``
-    for the user to upload ``files``; ``failed`` and ``left`` each with a
-    reason, where ``left`` is no fault: the provider has no place for it."""
+    for the user to do something with ``files``, which is said with each;
+    ``failed`` and ``left`` each with a reason, where ``left`` is no fault: the
+    provider has no place for it."""
 
     done: int = 0
     waiting: int = 0
     failed: Sequence = ()       # (State, reason)
     left: Sequence = ()         # (State, reason)
-    files: Sequence = ()
+    files: Sequence = ()        # (path, what is to be done with it)
 
 
 class SyncProvider(Protocol):
     """What every provider's module answers."""
 
     can: Can
+    # Why nothing can be written to it as it was opened, "" where it can be.
+    read_only: str
+
+    # Which account this is, as what is remembered of it is filed under: the same
+    # one whichever way it was named. "" where a provider has only one.
+    def account(self) -> str: ...
 
     # ``kept`` is an earlier read's ``keep``, None on the first one; ``whole``
     # reads everything where a provider could read only what changed.
@@ -76,6 +86,14 @@ class Provider(NamedTuple):
     display: str
     module: str
     which: str
+    # ``which`` names an account, and can be left out for the one the settings
+    # name. Otherwise it is where the provider is read from, and a source needs it.
+    accounts: bool = True
+    # Two of its accounts can be synced with each other.
+    twice: bool = False
+    # It lists films by title and year alone, so a language model may suggest
+    # which film is meant where that does not settle it.
+    titles_only: bool = False
 
     def open(self, which: str = "", out: str = "") -> SyncProvider:
         """The provider its settings name, for the account ``which``. ``out``
@@ -87,10 +105,11 @@ PROVIDERS: dict[str, Provider] = {
     "plex": Provider("plex", "Plex", "medialib.lib.syncplex",
                      "the account's number on the server"),
     "jellyfin": Provider("jellyfin", "Jellyfin", "medialib.lib.syncjellyfin",
-                         "a user's name"),
+                         "a user's name", twice=True),
     "letterboxd": Provider("letterboxd", "Letterboxd",
                            "medialib.lib.syncletterboxd",
-                           "a data export or an account's name"),
+                           "a data export or an account's name",
+                           accounts=False, titles_only=True),
 }
 
 

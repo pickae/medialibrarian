@@ -19,10 +19,14 @@ class ServerSync:
     :class:`Can` and is never given one."""
 
     can = Can(copies=True)
+    read_only = ""
 
     def __init__(self, server: mediaserver.MediaServer) -> None:
         self.server = server
         self._keep: dict = {}
+
+    def account(self) -> str:
+        return ""
 
     def read(self, kept: dict | None, whole: bool = False) -> Side:
         try:
@@ -32,7 +36,7 @@ class ServerSync:
         self._keep = library.cache
         items = [_state(movie) for movie in library.movies]
         wanted = [State(entry, entry.film) for entry in library.watchlist]
-        return Side(items, wanted, self._keep, library.whole)
+        return Side(items, wanted, self._keep, library.whole, copy=True)
 
     def write(self, changes: Sequence[Change],
               wanted: Sequence[State]) -> Outcome:
@@ -90,4 +94,5 @@ class ServerSync:
 
 def _state(movie: Movie) -> State:
     film = movie.film
-    return State(movie, film, movie.played, tuple(film.dates), film.rating)
+    return State(movie, film, movie.played, tuple(film.dates), film.rating,
+                 library=movie.section)

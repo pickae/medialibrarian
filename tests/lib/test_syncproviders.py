@@ -36,6 +36,7 @@ class _Plex:
     """A Plex server's client: it dates nothing it is told."""
 
     url = "http://plex"
+    account = plexserver.OWNER
 
     def __init__(self, *movies, wanted=()):
         self.movies = {movie.key: movie for movie in movies}
@@ -164,6 +165,15 @@ def test_a_real_day_told_to_jellyfin_is_passed_on_and_a_stamp_is_not():
         (True, ("2024-02-02",)), (True, ())]
 
 
+def test_a_stamp_stays_one_when_a_library_is_added():
+    server = _Jellyfin(_item("1", LANTERN))
+    jellyfin = JellyfinSync(server)
+    side = jellyfin.read(None)
+    jellyfin.write([Change(side.items[0], side.items[0], watched=True)], [])
+    side.keep["sections"] = [["another", "Kids"]]
+    assert JellyfinSync(server).read(side.keep).items[0].dates == ()
+
+
 def test_a_stamp_that_turns_out_to_be_a_real_day_is_one():
     server = _Jellyfin(_item("1", LANTERN))
     jellyfin = JellyfinSync(server)
@@ -220,7 +230,8 @@ def test_a_change_waits_until_an_export_shows_it(monkeypatch, tmp_path):
     came = boxd.write([Change(source, None, watched=True, dates=source.dates,
                               rating=8)], [State(None, Film("Sandfall", "2021"))])
     assert (came.done, came.waiting) == (0, 2)
-    assert came.files == [str(out), str(tmp_path / "import-watchlist.csv")]
+    assert [path for path, _what in came.files] == [
+        str(out), str(tmp_path / "import-watchlist.csv")]
     with out.open(encoding="utf-8") as handle:
         rows = [row[4:] for row in csv.reader(handle)][1:]
     assert rows == [["2023-01-01", "", ""], ["2024-02-02", "4", "true"]]
