@@ -777,3 +777,47 @@ class TestSeveralEpisodesInOneRecording:
         marks, model = self._run(draft)
         assert [title for _, title in marks] == ["Topic 1", "Topic 40", "Topic 80"]
         assert not any("how each of them begins" in prompt for prompt in model.asked)
+
+
+class TestAVeryLongRecording:
+    """Divided a day at a time, each stretch ending in the longest pause near its
+    even share."""
+
+    @staticmethod
+    def _cues(hours, pause_at=None):
+        minute = 60_000
+        cues = []
+        for at in range(hours * 60):
+            late = 5000 if at == pause_at else 0
+            cues.append(aichapters.Cue(at * minute + late, (at + 1) * minute - 500,
+                                       "words"))
+        return cues
+
+    def test_a_day_is_one_stretch(self):
+        assert len(aichapters.stretches(self._cues(24))) == 1
+
+    def test_a_longer_one_is_cut_in_the_longest_pause(self):
+        cues = self._cues(40, pause_at=20 * 60 + 17)
+        parts = aichapters.stretches(cues)
+        assert [len(part) for part in parts] == [20 * 60 + 17, 20 * 60 - 17]
+        assert [cue for part in parts for cue in part] == cues
+
+    def test_a_silent_stretch_does_not_stop_it(self):
+        cues = [aichapters.Cue(0, 1000, "a"), aichapters.Cue(90 * 3600_000,
+                                                              90 * 3600_000 + 1, "b")]
+        assert sum(map(len, aichapters.stretches(cues))) == 2
+
+    def test_the_chapters_of_each_are_at_their_own_times(self):
+        parts = aichapters.stretches(self._cues(40, pause_at=20 * 60))
+        seen = []
+
+        def chapter(cues):
+            seen.append(cues[0].start)
+            return [(0, "Opening"), (1000, "More")]
+
+        marks = aichapters._in_stretches(parts, chapter, lambda _line: None)
+        begin = 20 * 3600_000 + 5000
+        assert seen == [0, 0]
+        assert marks == [(0, "Opening"), (1000, "More"),
+                         (begin, "Opening"), (begin + 1000, "More")]
+        assert aichapters._in_stretches(parts, lambda _cues: [], lambda _l: None) == []

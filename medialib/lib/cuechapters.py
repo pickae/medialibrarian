@@ -18,12 +18,6 @@ MS_PER_HOUR = 3600000
 # second, one frame = 1/75 s = 13.33 ms, and the field runs 00..74.
 CUE_FRAMES_PER_SECOND = 75
 
-# How many characters off the end of an "INDEX 01 MM:SS:FF" line are handed to
-# time_from_cue_string. The time field itself is 8, and the two extra characters
-# are slack for the longer field a >1000-minute file would carry; the parse drops
-# whatever prefix comes along with it.
-CUE_TIME_TAIL_WIDTH = 10
-
 # One chapter is a CHAPTERnn= line plus its CHAPTERnnNAME= line.
 LINES_PER_CHAPTER = 2
 
@@ -79,6 +73,12 @@ def time_from_cue_string(text: str) -> int:
             // CUE_FRAMES_PER_SECOND)
 
 
+def _index_time(line: str) -> int:
+    """An "INDEX 01 MM:SS:FF" line's time as flat milliseconds. The minutes are
+    as many digits as the file is long: 15965 for one of 266 hours."""
+    return time_from_cue_string(line.split()[-1])
+
+
 def decode_cue(raw: bytes) -> str:
     """A cue sheet's text, whichever encoding the ripper wrote it in.
 
@@ -132,8 +132,7 @@ def _describes_one_file(lines: list[str]) -> bool:
             else:
                 in_audio_track = False
         elif line.startswith("INDEX 01"):
-            if in_audio_track and time_from_cue_string(
-                    line[-CUE_TIME_TAIL_WIDTH:]) != 0:
+            if in_audio_track and _index_time(line) != 0:
                 non_zero_index = True
 
     return not (audio_files > 1 and not non_zero_index)
@@ -168,7 +167,7 @@ def chapters_from_cue(cue_file: str) -> list[str]:
             title = line[len("TITLE "):]
             have_title = True
         elif "INDEX 01" in line:
-            start_time = time_from_cue_string(line[-CUE_TIME_TAIL_WIDTH:])
+            start_time = _index_time(line)
 
         # Within a track the cue order is TRACK -> TITLE -> INDEX, so a chapter
         # is emitted once its title is known and either a real start time was

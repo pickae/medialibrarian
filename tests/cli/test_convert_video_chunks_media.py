@@ -268,6 +268,58 @@ def test_sound_that_starts_late_is_muxed_where_it_was(tmp_path):
     assert float(start) == pytest.approx(0.7, abs=0.01)
 
 
+def _sound_ahead(path):
+    """How far, in seconds, the sound in <path> runs ahead of the picture, in
+    the order its packets are written."""
+    picture = ahead = 0.0
+    for line in _run(["ffprobe", "-v", "error", "-show_entries",
+                      "packet=codec_type,pts_time", "-of", "csv=p=0",
+                      str(path)]).splitlines():
+        kind, when = line.split(",")[:2]
+        if kind == "video":
+            picture = max(picture, float(when))
+        elif kind == "audio":
+            ahead = max(ahead, float(when) - picture)
+    return ahead
+
+
+@pytest.mark.parametrize("sparse", ["subtitles", "attachment"])
+def test_copied_sound_is_written_beside_its_picture(sparse, tmp_path):
+    (tmp_path / "in").mkdir()
+    (tmp_path / "work").mkdir()
+    source = tmp_path / "in" / "clip.mkv"
+    argv = ["ffmpeg", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=40",
+            "-f", "lavfi", "-i", "sine=duration=40"]
+    if sparse == "subtitles":
+        lines = tmp_path / "lines.srt"
+        lines.write_text("1\n00:00:01,000 --> 00:00:02,000\none\n\n"
+                         "2\n00:00:38,000 --> 00:00:39,000\ntwo\n")
+        argv += ["-i", str(lines), "-map", "2"]
+    else:
+        font = tmp_path / "font.ttf"
+        font.write_text("font")
+        argv += ["-attach", str(font), "-metadata:s:t", "mimetype=font/ttf"]
+    _run([*argv, "-map", "0", "-map", "1", "-c:v", "libx264",
+          "-preset", "ultrafast", "-c:a", "flac", str(source)])
+    picture = tmp_path / "work" / "video.mkv"
+    _run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-map", "0:v",
+          "-c", "copy", str(picture)])
+    settings = rules.Settings(input_dir=str(tmp_path / "in"),
+                              output_dir=str(tmp_path),
+                              audio_profile="passthrough")
+    output = tmp_path / "clip.mkv"
+    assert encode.mux_final("clip.mkv", str(tmp_path / "work"), settings,
+                            str(output)) == 0
+
+    def tracks(path):
+        return sorted(_run(["ffprobe", "-v", "error", "-show_entries",
+                            "stream=codec_type", "-of", "csv=p=0",
+                            str(path)]).split())
+    assert tracks(output) == tracks(source)
+    assert _sound_ahead(output) < 1
+
+
 # --- a chunk that is not whole ------------------------------------------------
 
 # An ffmpeg that spoils one chunk, by its number, and is the real one otherwise.

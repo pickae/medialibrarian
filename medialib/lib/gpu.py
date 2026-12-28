@@ -63,7 +63,7 @@ __all__ = ["WHISPER", "AV1GPU", "NVENC", "UPSCALE", "DOLBY_VISION", "OCR",
            "DIRECTORY_VARIABLE", "MODEL_GB_VARIABLE", "TurnAborted", "claim", "is_job", "held",
            "held_job", "require", "wanted", "job_wanted", "card_mib",
            "free_mib", "model_mib", "budget_mib", "nvidia_smi", "records",
-           "keep_record", "process_stamp", "is_running"]
+           "keep_record", "alone", "process_stamp", "is_running"]
 
 WHISPER = "whisper"
 AV1GPU = "av1gpu"
@@ -92,6 +92,7 @@ POLL_SECONDS = 0.5
 
 # Within one process: an flock is per open file, and the listing is shared.
 _THREADS = threading.Lock()
+_ALONE = threading.Lock()
 _COUNTER = itertools.count()
 _mine = threading.local()
 
@@ -269,6 +270,23 @@ def records(prefix: str) -> dict[str, dict]:
     ``prefix``."""
     with _locked() as directory:
         return _read(directory, prefix)
+
+
+@contextlib.contextmanager
+def alone(name: str) -> Iterator[None]:
+    """The block to this thread alone among every medialib process that asks
+    for the same ``name``: for what is decided from the records and then
+    changes them. The records can be read and kept inside it. Kept short, as
+    this process's other threads wait for it whatever name they ask for."""
+    with _ALONE, open(os.path.join(_directory(), name + ".lock"),
+                      "a+") as handle:
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 # --- the claims --------------------------------------------------------------------

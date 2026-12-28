@@ -26,7 +26,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
-from medialib.lib import imagemagick, pagedirt, pageframe, pageink, pdfobjects
+from medialib.lib import (
+    imagemagick,
+    inkareas,
+    pagedirt,
+    pageframe,
+    pageink,
+    pdfobjects,
+)
 
 __all__ = ["Area", "Crop", "Look", "Word", "areas", "content"]
 
@@ -90,7 +97,7 @@ def content(look: Look, words: Iterable[Word]) -> Area | None:
     nothing on it, and all of it where the ink is not known."""
     if look.ink is None:
         return 0, 0, look.width, look.height
-    ink = pageink.without_dark_edges(look.ink, _EDGE)
+    ink = inkareas.without_dark_edges(look.ink, _EDGE)
     cells = ink.bounds()
     read = [word.box for word in words if _is_there(look, ink, word)]
     box = None if cells is None else _without_marks(look, ink, read, cells)
@@ -111,7 +118,7 @@ def _is_there(look: Look, ink: pageink.Mask, word: Word) -> bool:
     # Looked at with what is around it, as the word can lie on part of a hole.
     more = _HOLE[1] / _INCH * look.dpi
     left, top, right, bottom = word.box
-    under = [part for part in pageink.parts(ink, ink.to_cells((
+    under = [part for part in inkareas.parts(ink, ink.to_cells((
                  int(max(0, left - more)), int(max(0, top - more)),
                  int(right + more), int(bottom + more))))
              if _overlap(ink.to_page(part.box), word.box)]
@@ -123,7 +130,7 @@ def _overlap(one: Area, other: Area) -> bool:
             and one[1] < other[3] and other[1] < one[3])
 
 
-def _is_hole(look: Look, ink: pageink.Mask, part: pageink.Area) -> bool:
+def _is_hole(look: Look, ink: pageink.Mask, part: inkareas.Area) -> bool:
     """Whether a mark is as large, as round and as dark as a punch hole."""
     least, most = (side / _INCH * look.dpi for side in _HOLE)
     x0, y0, x1, y1 = ink.to_page(part.box)
@@ -163,7 +170,7 @@ def _of_the_scan(look: Look, ink: pageink.Mask, cells: pageink.Box,
     place = ink.to_page(cells)
     if any(_overlap(word, place) for word in words):
         return False
-    for part in pageink.parts(ink, cells):
+    for part in inkareas.parts(ink, cells):
         x0, y0, x1, y1 = ink.to_page(part.box)
         touches = x0 <= 0 or y0 <= 0 or x1 >= look.width or y1 >= look.height
         if not (touches or _is_hole(look, ink, part)):

@@ -129,7 +129,7 @@ SECONDS = 20
 # ever be worth it. The run is handed a decision that cuts every track, planted
 # as a sitecustomize so the real command is otherwise untouched, and no floor on
 # how short a chunk may be.
-_CUT_EVERYTHING = """
+CUT_EVERYTHING = """
 from medialib.lib import chunkdecision
 
 
@@ -148,7 +148,7 @@ def converted(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("xheaac")
     site = tmp / "site"
     site.mkdir()
-    (site / "sitecustomize.py").write_text(_CUT_EVERYTHING)
+    (site / "sitecustomize.py").write_text(CUT_EVERYTHING)
     source, out = tmp / "in", tmp / "out"
     source.mkdir()
 
