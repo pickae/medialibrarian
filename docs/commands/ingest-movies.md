@@ -1226,6 +1226,10 @@ Timestamps and chapter counts are never altered; on any invalid answer,
 choice stands. When the deterministic winner already clearly matches your
 primary language, no model is called.
 
+`-P "<text>"` reaches this choice too: which set a film gets, and how its titles
+are translated, such as "keep the names of songs in the original language". It
+does not make a model look at a film it would not be asked about.
+
 **Looked up again with `-R chapters`.** Films that have named chapters are then
 looked up like the others, and the extras that have chapters are given new ones
 under `-A`. A film no set fits, and an extra the model finds none for, keeps what
@@ -1455,8 +1459,9 @@ set up is refused before any ingesting. Needs the settings `llm*` and,
 for a transcribed extra, the same whisper set-up as the commentaries.
 
 `-P "<text>"` gives your own instructions for the extras' chapters, as
-[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does. It
-needs `-A`, and with `-O` also `extras-chapters` among the phases. No other step
+[`generate-chapters -P`](generate-chapters.md#your-own-instructions) does, and
+for [the choice among ChapterDB's chapter sets](#chapters). It needs `-A`, and
+with `-O` also `extras-chapters` or `chapters` among the phases. No other step
 `-A` helps with is given them
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 

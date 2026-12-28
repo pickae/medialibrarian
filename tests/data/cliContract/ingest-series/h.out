@@ -42,12 +42,14 @@ Usage:
                   Do these again although they are there already: chapters.
                   Everything else stays as it is.
     -P, --prompt <text>
-                  with -A: your own instructions for the extras' chapters:
-                  where they start and how they are titled, e.g. "a chapter
-                  per scene". The model then reasons at medium effort and may
-                  search the web where it can. Not used for any other step -A
-                  helps with. With -O, extras-chapters has to be among the
-                  phases.
+                  with -A: your own instructions for the chapters. For
+                  the extras, where they start and how they are titled, e.g.
+                  "a chapter per scene"; the model then reasons at medium
+                  effort and may search the web where it can. For chapters
+                  from ChapterDB, which set an episode gets and how
+                  its titles are translated, where a model is asked at all.
+                  Not used for any other step -A helps with. With -O,
+                  extras-chapters or chapters has to be among the phases.
     -w, --write   with -O tagging, subtitles, names or backups: carry out what
                   their dry run only prints. On its own it is refused.
     -i, --ids <file>

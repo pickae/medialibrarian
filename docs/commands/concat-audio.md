@@ -104,6 +104,13 @@ It puts right misread ones and cuts off what all of them announce, such as
 "Chapter Three:"
 ([how](generate-chapters.md#better-titles)). `chapterTitlesLlm=off` skips this.
 
+`-P "<text>"`, with `-A`, gives your own instructions for the titles, such as
+"leave out the subtitles"
+([what `-P` does and does not do](../models.md#your-own-instructions--p)). It
+changes the titles, never where a chapter starts: that is where a file begins.
+An answer without exactly one title for each numbered chapter is still not
+taken.
+
 Among image files in the input folder, cover names win first (`cover` +
 `front`, `front`, `cover` without `back`, `inlay`, `folder`, in decreasing
 order). When none of those match and the folder holds two or more images

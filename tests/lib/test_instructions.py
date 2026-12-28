@@ -6,6 +6,7 @@ commands as it was typed; a task is given it only where its entry says what it
 may steer; and the help pages and docs/models.md say what the code does.
 """
 
+import importlib
 import os
 import re
 import subprocess
@@ -31,7 +32,8 @@ ODD = 'Name\n\n100% of "them" {title} %s \'é\' — 東京'
 
 # The commands that take -P, by the module that declares it.
 TAKES = ("generate_chapters", "convert_audio", "convert_video", "ytdlp",
-         "ingest_movies", "ingest_series", "convert_comics")
+         "ingest_movies", "ingest_series", "convert_comics", "concat_audio",
+         "convert_and_concat")
 
 
 def _spec(module):
@@ -117,6 +119,13 @@ class TestTheParagraph:
         else:
             assert said == ""
 
+    def test_it_follows_a_finished_prompt(self):
+        task = llmroster.CONTENTS_SEARCH
+        assert instructions.after("100% {of} it", task) == "100% {of} it"
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, ODD)
+        assert (instructions.after("100% {of} it", task)
+                == "100% {of} it\n\n" + instructions.section(task))
+
     def test_the_start_of_a_run_says_what_they_are_used_for(self):
         said = []
         tasks = [llmroster.CHAPTERS, llmroster.CHAPTERS_INSTRUCTED,
@@ -151,6 +160,16 @@ class TestTheRefusal:
         assert capsys.readouterr().err == ""
 
 
+@pytest.mark.fs
+@pytest.mark.parametrize("module", ["concat_audio", "convert_and_concat"])
+def test_a_join_refuses_them_without_a_model(module, tmp_path, capsys):
+    command = importlib.import_module("medialib.cli." + module)
+    out = tmp_path / "out"
+    assert command.main(["-P", "x", str(tmp_path), str(out)]) == 1
+    assert "needs -A" in capsys.readouterr().err
+    assert not out.exists()
+
+
 @pytest.mark.pure
 class TestWhatIsWritten:
     def test_the_table_of_tasks_has_what_they_steer(self):
@@ -174,6 +193,6 @@ class TestWhatIsWritten:
     def test_the_help_says_they_are_for_chapters(self, module):
         lines = clioptions.render_options(_spec(module)).split("-P, --prompt")
         help_text = " ".join(lines[1].split("\n  -")[0].split())
-        assert "hapters" in help_text
+        assert "hapter" in help_text
         assert "every request" not in help_text
         assert ("with -a" in help_text.lower()) == (module != "generate_chapters")
