@@ -191,37 +191,6 @@ def name_films(films: list, movies: list, unnamed: Sequence,
     return named, unnamed
 
 
-# --- what Letterboxd has already ----------------------------------------------
-
-def _has(film: Film | None, row: Row) -> bool:
-    """Whether a Letterboxd film already carries what ``row`` says."""
-    return film is not None \
-        and (not row.date or row.date in film.dates) \
-        and (not row.rating or film.rating == row.rating)
-
-
-def settle_pending(pending: list, films: list, made: str) -> tuple:
-    """The rows sent earlier, as (still waiting, offered again).
-
-    A row Letterboxd now has is done with. One a full export made AFTER the
-    day it was sent still does not have was never uploaded, and is dropped so
-    that it is offered again; the day after is the margin, because an export
-    and a CSV from the same day may have been made in either order. Every
-    other row is still waiting, and is not offered twice.
-    """
-    index, sent = FilmIndex(films), FilmIndex(row.film for row in pending)
-    waiting, again = [], []
-    for row in pending:
-        found = index.find_from(row.film, sent)
-        if found.ambiguous or _has(found.film, row):
-            continue
-        if made and row.sent and row.sent < made:
-            again.append(row)
-        else:
-            waiting.append(row)
-    return waiting, again
-
-
 # --- the plan -----------------------------------------------------------------
 
 class Plan(NamedTuple):
@@ -266,8 +235,10 @@ def _groups(movies: list, films: list, pending: list) -> list:
                    movie.film.year)
         if key in groups:
             groups[key].movies.append(movie)
+            groups[key].sent.extend(row for row in rows
+                                    if row not in groups[key].sent)
         else:
-            groups[key] = _Group([movie], found, rows)
+            groups[key] = _Group([movie], found, list(rows))
     return list(groups.values())
 
 
@@ -283,8 +254,8 @@ def _rows_for(group: _Group) -> tuple:
         | {row.date for row in group.sent}
     known_rating = (theirs.rating if theirs else 0) \
         or max((row.rating for row in group.sent), default=0)
-    earliest = min(filter(None, (*(theirs.dates if theirs else ()),
-                                 theirs.logged if theirs else "")), default="")
+    earliest = min(filter(None, (*known_days, theirs.logged if theirs else "")),
+                   default="")
 
     film = _plain(plex)
     rows = [Row(film, day, rewatch=bool(plays[:index]) or bool(earliest)
@@ -322,7 +293,7 @@ def plan(movies: list, films: list, pending: list, to_plex_only=False) -> Plan:
                 if theirs.rating and not plex_rated:
                     result.rate.append((movie, theirs.rating))
         if not to_plex_only and (any(movie.played for movie in group.movies)
-                                 or theirs is not None):
+                                 or theirs is not None or group.sent):
             rows, disagree = _rows_for(group)
             result.rows.extend(rows)
             if disagree:
@@ -335,30 +306,6 @@ def plan(movies: list, films: list, pending: list, to_plex_only=False) -> Plan:
 class Wishes(NamedTuple):
     to_letterboxd: list     # films for Letterboxd's watchlist import
     to_plex: list           # Letterboxd's films to add to Plex's watchlist
-
-
-def settle_wanted(wanted: Sequence, watchlist: Sequence, films: Sequence, made: str) -> tuple:
-    """The films sent to the watchlist earlier, as (still waiting, offered
-    again) - :func:`settle_pending`'s rule, where a film is done with once it
-    is on the watchlist or has been watched, which takes it off one."""
-    on_list, watched = FilmIndex(watchlist), FilmIndex(films)
-    sent = FilmIndex(row.film for row in wanted)
-    waiting, again = [], []
-    for row in wanted:
-        if any(_known(index, row.film, sent) for index in (on_list, watched)):
-            continue
-        if made and row.sent and row.sent < made:
-            again.append(row)
-        else:
-            waiting.append(row)
-    return waiting, again
-
-
-def _known(index: FilmIndex, film: Film, origin: FilmIndex) -> bool:
-    """Whether ``index`` holds ``film``, from ``origin`` - or might, as one of
-    two it cannot choose between."""
-    found = index.find_from(film, origin)
-    return found.matched or bool(found.ambiguous)
 
 
 def plan_watchlist(plex_wanted: Sequence, watchlist: Sequence, films: Sequence, movies: Sequence,
@@ -379,15 +326,17 @@ def plan_watchlist(plex_wanted: Sequence, watchlist: Sequence, films: Sequence, 
         seen = set()
         for entry in plex_wanted:
             film = _plain(entry.film)
-            if film not in seen and not any(_known(index, film, plex_list) for index in
-                                             (on_list, watched, sent)):
+            if film not in seen and not any(
+                    letterboxd.known(index, film, plex_list)
+                    for index in (on_list, watched, sent)):
                 seen.add(film)
                 wishes.to_letterboxd.append(film)
     in_plex_list = FilmIndex(entry.film for entry in plex_wanted)
     played = FilmIndex(movie.film for movie in movies if movie.played)
     lb_list = FilmIndex(watchlist)
     for film in watchlist:
-        if not _known(in_plex_list, film, lb_list) and not _known(played, film, lb_list):
+        if not letterboxd.known(in_plex_list, film, lb_list) \
+                and not letterboxd.known(played, film, lb_list):
             wishes.to_plex.append(film)
     return wishes
 
@@ -541,14 +490,14 @@ def main(argv: list, program: str = "plex-letterboxd-sync",
         runlog.error(str(error))
         return 1
     runlog.log("Letterboxd: %d film(s) known" % len(films))
-    waiting, again = settle_pending(state.pending, films, made)
+    waiting, again = letterboxd.settle_pending(state.pending, films, made)
     if again:
         runlog.warn("%d row(s) sent before this export are not in it, and are "
                     "offered again" % len(again))
     if waiting:
         runlog.log("%d row(s) sent earlier are not on Letterboxd yet, and are "
                    "not sent again" % len(waiting))
-    wanted_waiting, wanted_again = settle_wanted(state.wanted, lb_watchlist, films,
+    wanted_waiting, wanted_again = letterboxd.settle_wanted(state.wanted, lb_watchlist, films,
                                                  made)
     if wanted_again:
         runlog.warn("%d watchlist film(s) sent before this export are not on its "

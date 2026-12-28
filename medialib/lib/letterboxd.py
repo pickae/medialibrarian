@@ -43,7 +43,8 @@ _PACER = webqueue.Pacer()
 
 __all__ = ["Export", "Row", "State", "read_export", "read_feed", "parse_feed",
            "merge", "with_ids_of", "write_import", "write_watchlist", "read_state",
-           "write_state"]
+           "write_state", "packed", "unpacked", "settle_pending", "settle_wanted",
+           "known"]
 
 
 class Export(NamedTuple):
@@ -260,6 +261,11 @@ def read_state(path: str) -> State:
         entries = json.load(handle)
     if not isinstance(entries, dict) or not isinstance(entries.get("films"), list):
         raise ValueError("%s is not a state this command wrote" % path)
+    return unpacked(entries)
+
+
+def unpacked(entries: dict) -> State:
+    """A state as :func:`packed` wrote it."""
     return State([_film(entry) for entry in entries["films"]],
                  [_row(entry) for entry in entries.get("pending", ())],
                  list(entries.get("unnamed", ())),
@@ -278,12 +284,71 @@ def _row_entry(row: Row) -> dict:
             "rewatch": row.rewatch, "sent": row.sent}
 
 
-def write_state(path: str, state: State) -> None:
+def packed(state: State) -> dict:
+    """A state as JSON holds it."""
     films = sorted(state.films, key=lambda film: (film.title.lower(), film.year))
-    entries = {"films": [_film_entry(film) for film in films],
-               "pending": [_row_entry(row) for row in state.pending],
-               "unnamed": sorted(set(state.unnamed)),
-               "watchlist": [_film_entry(film) for film in state.watchlist],
-               "wanted": [_row_entry(row) for row in state.wanted]}
-    safety.write_text(path, json.dumps(entries, indent=1, ensure_ascii=False)
-                      + "\n")
+    return {"films": [_film_entry(film) for film in films],
+            "pending": [_row_entry(row) for row in state.pending],
+            "unnamed": sorted(set(state.unnamed)),
+            "watchlist": [_film_entry(film) for film in state.watchlist],
+            "wanted": [_row_entry(row) for row in state.wanted]}
+
+
+def write_state(path: str, state: State) -> None:
+    safety.write_text(path, json.dumps(packed(state), indent=1,
+                                       ensure_ascii=False) + "\n")
+
+
+# --- what Letterboxd has already ----------------------------------------------
+
+def _has(film: Film | None, row: Row) -> bool:
+    """Whether a film Letterboxd has carries what ``row`` says."""
+    return film is not None \
+        and (not row.date or row.date in film.dates) \
+        and (not row.rating or film.rating == row.rating)
+
+
+def settle_pending(pending: list, films: list, made: str) -> tuple:
+    """The rows sent earlier, as (still waiting, offered again).
+
+    A row Letterboxd now has is done with. One a full export made AFTER the
+    day it was sent still does not have was never uploaded, and is dropped so
+    that it is offered again; the day after is the margin, because an export
+    and a CSV from the same day may have been made in either order. Every
+    other row is still waiting, and is not offered twice.
+    """
+    index, sent = FilmIndex(films), FilmIndex(row.film for row in pending)
+    waiting, again = [], []
+    for row in pending:
+        found = index.find_from(row.film, sent)
+        if found.ambiguous or _has(found.film, row):
+            continue
+        if made and row.sent and row.sent < made:
+            again.append(row)
+        else:
+            waiting.append(row)
+    return waiting, again
+
+
+def settle_wanted(wanted: Sequence, watchlist: Sequence, films: Sequence, made: str) -> tuple:
+    """The films sent to the watchlist earlier, as (still waiting, offered
+    again) - :func:`settle_pending`'s rule, where a film is done with once it
+    is on the watchlist or has been watched, which takes it off one."""
+    on_list, watched = FilmIndex(watchlist), FilmIndex(films)
+    sent = FilmIndex(row.film for row in wanted)
+    waiting, again = [], []
+    for row in wanted:
+        if any(known(index, row.film, sent) for index in (on_list, watched)):
+            continue
+        if made and row.sent and row.sent < made:
+            again.append(row)
+        else:
+            waiting.append(row)
+    return waiting, again
+
+
+def known(index: FilmIndex, film: Film, origin: FilmIndex) -> bool:
+    """Whether ``index`` holds ``film``, from ``origin`` - or might, as one of
+    two it cannot choose between."""
+    found = index.find_from(film, origin)
+    return found.matched or bool(found.ambiguous)
