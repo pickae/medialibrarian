@@ -47,6 +47,7 @@ from medialib.lib import (
     instructions,
     llmclient,
     llmroster,
+    mediaprobe,
     modelserver,
     ramscratch,
     redo,
@@ -55,6 +56,7 @@ from medialib.lib import (
     safety,
     toolcapture,
     tooldeps,
+    transcriptparts,
     transcripttags,
     treewalk,
     whisper,
@@ -510,25 +512,66 @@ class Run:
         output is where they are."""
         return whisper.detected_languages(done.output.lines())
 
+    def _join(self, parts: list, work: str, whisper_out: str) -> None:
+        """The transcripts of a long recording's parts as the one whisper would
+        have written of it whole, and the cues lyrics are made from likewise."""
+        formats = {self.fmt}
+        if self.lyrics and self.fmt not in CUED_FORMATS:
+            formats.add("srt")
+        for fmt in formats:
+            texts = []
+            for path, start in parts:
+                stem = os.path.splitext(os.path.basename(path))[0]
+                with open(os.path.join(work, stem + "." + fmt),
+                          encoding="utf-8", errors="replace") as handle:
+                    texts.append((handle.read(), start))
+            safety.write_text(os.path.splitext(whisper_out)[0] + "." + fmt,
+                              transcriptparts.joined(fmt, texts))
+
     def transcribe_one(self, ready: tuple) -> None:
         """One prepared input through whisper into its mirrored transcript;
-        its work directory goes when it is done."""
+        its work directory goes when it is done. One too long for whisper to
+        hold goes through it in parts."""
         relative, for_whisper, work = ready
         try:
             log("Transcribing: " + relative)
             whisper_out = self._whisper_out(for_whisper, work)
+            seconds = mediaprobe.seconds(for_whisper)
+            parts = [(for_whisper, 0.0)]
+            if transcriptparts.count(seconds) > 1:
+                if self.diarize:
+                    # A voice is told apart within one part only: the first
+                    # speaker of the next is somebody else.
+                    runlog.error("%s: %d hours are too long to tell the speakers "
+                                 "apart; split it, or transcribe it without -d"
+                                 % (relative, seconds // 3600))
+                    parts = []
+                else:
+                    log("%d hours are transcribed in %d parts: %s"
+                        % (seconds // 3600, transcriptparts.count(seconds),
+                           relative))
+                    parts = transcriptparts.cut(for_whisper, seconds, work)
+                    if not parts and not safety.abort_requested():
+                        runlog.error("could not be cut into parts: " + relative)
+                if not parts:
+                    self.record_failure()
+                    self.report_progress("failed: " + relative, failed=True)
+                    return
+            made = {path: self._whisper_out(path, work) for path, _start in parts}
             if self.whisperx:
                 whisper.ready_whisperx(log)
 
             def attempt(plan=None, report=True):
                 with whisper.on_card(plan or self.model, log) as now:
                     ran = toolcapture.run(
-                        self._whisper([for_whisper], work, now),
+                        self._whisper([path for path, out in made.items()
+                                       if not os.path.isfile(out)], work, now),
                         relative, tool="whisper", report=report,
                         # The status alone is not the evidence: whisper exits
                         # 0 after a CUDA out-of-memory error, having written
                         # nothing.
-                        verify=lambda: ("" if os.path.isfile(whisper_out)
+                        verify=lambda: ("" if all(map(os.path.isfile,
+                                                      made.values()))
                                         else "wrote no transcript"))
                 if ran.ok and (now.get(whisper.FELL_BACK)
                                or plan is not None):
@@ -549,6 +592,8 @@ class Run:
                 detections = self._detections(done)
                 self._say_language(relative, detections[0]
                                    if detections else None)
+                if len(parts) > 1:
+                    self._join(parts, work, whisper_out)
                 self._keep(relative, whisper_out)
             else:
                 self.record_failure()
@@ -574,8 +619,14 @@ class Run:
         a failed group costs is that retry, never the inputs it did finish.
         """
         label, members = group
+        long = [member for member in members if len(members) > 1
+                and transcriptparts.count(mediaprobe.seconds(member[1])) > 1]
+        members = [member for member in members if member not in long]
+        for member in long:
+            self.transcribe_one(member)
         if len(members) == 1:
             self.transcribe_one(members[0])
+        if len(members) < 2:
             return
         retry = []
         output_dir = tempfile.mkdtemp(prefix="whisper.group.",

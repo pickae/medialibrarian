@@ -1,0 +1,136 @@
+"""A recording too long for whisper to hold, transcribed in parts.
+
+Both whisper engines decode their whole input into memory before they start, as
+16-bit and as 32-bit samples side by side: about 0.6 GB for every hour. A film or
+a novel fits; a collected-works audiobook of 300 hours does not fit in anything.
+Such a recording is cut at pauses into parts that do, and the transcripts of the
+parts are joined into the one it would have had.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+from collections.abc import Callable, Sequence
+
+from medialib.lib import cuetimes, segments, toolcapture
+
+__all__ = ["MOST_HOURS", "count", "cut", "joined"]
+
+# The longest recording handed to whisper whole, and the longest part, in hours:
+# around 7 GB of memory.
+MOST_HOURS = 12
+
+# How far either side of a cut a pause is looked for, in seconds.
+_LOOK_SECONDS = 60
+
+# The parts' formats: the recording's own audio as it is, which costs no time and
+# no quality, and for a codec Matroska does not take, what whisper hears of it.
+_PART_CODECS = (("-c:a", "copy"),
+                ("-ac", "1", "-ar", "16000", "-c:a", "flac"))
+
+
+def count(seconds: float) -> int:
+    """How many parts a recording of ``seconds`` is transcribed in: 1 for one
+    that is short enough whole."""
+    return max(1, math.ceil(seconds / (MOST_HOURS * 3600)))
+
+
+def _cut_points(source: str, seconds: float, parts: int) -> list[float]:
+    """Where the parts begin after the first, in seconds: in a pause near each
+    even share, or at the share itself where none is heard."""
+    points = []
+    for index in range(1, parts):
+        share = seconds * index / parts
+        heard = toolcapture.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-copyts",
+             "-ss", "%.3f" % (share - _LOOK_SECONDS),
+             "-t", "%d" % (2 * _LOOK_SECONDS), "-i", source, "-map", "0:a:0",
+             "-af", "silencedetect=noise=-30dB:d=0.3", "-f", "null", "-"],
+            report=False)
+        pauses = segments.silence_midpoints("\n".join(heard.output.lines()))
+        points.append(min((point for point in pauses
+                           if abs(point - share) <= _LOOK_SECONDS),
+                          key=lambda point: abs(point - share), default=share))
+    return points
+
+
+def cut(source: str, seconds: float, folder: str) -> list[tuple[str, float]]:
+    """``source`` cut into its parts in ``folder``, as (file, where it starts in
+    seconds). Empty when it could not be cut."""
+    parts = count(seconds)
+    points = _cut_points(source, seconds, parts)
+    pattern = os.path.join(folder, "part%04d.mka")
+    files = [pattern % index for index in range(parts)]
+    for codec in _PART_CODECS:
+        done = toolcapture.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", *toolcapture.ffmpeg_loglevel(),
+             "-y", "-i", source, "-map", "0:a:0", "-map_chapters", "-1", *codec,
+             "-f", "segment", "-segment_format", "matroska",
+             "-segment_times", ",".join("%.3f" % point for point in points),
+             "-reset_timestamps", "1", pattern], report=False)
+        if done.ok and all(os.path.isfile(name) for name in files):
+            return list(zip(files, [0.0, *points], strict=True))
+    return []
+
+
+_SRT_NUMBER = re.compile(r"^\d+$")
+
+
+def joined(fmt: str, parts: Sequence[tuple[str, float]]) -> str:
+    """The transcripts of the parts as one, ``parts`` being (text, where the part
+    starts in seconds). ``fmt`` is txt, srt, vtt or tsv."""
+    make: Callable[[str, int], str] = {
+        "srt": _timed, "vtt": _timed, "tsv": _tabbed}.get(fmt, _plain)
+    texts = [make(text, round(start * 1000)) for text, start in parts]
+    if fmt == "srt":
+        return _numbered(texts)
+    if fmt == "vtt":
+        bodies = [re.sub(r"\AWEBVTT[^\n]*\n+", "", text).strip("\n") for text in texts]
+        return "WEBVTT\n\n" + "\n\n".join(filter(None, bodies)) + "\n"
+    if fmt == "tsv":
+        return "start\tend\ttext\n" + "".join(texts)
+    return "".join(texts)
+
+
+def _plain(text: str, _later: int) -> str:
+    return text if not text or text.endswith("\n") else text + "\n"
+
+
+def _timed(text: str, later: int) -> str:
+    """Every cue's times moved on by ``later`` milliseconds."""
+    comma = "," in text.partition("-->")[2].partition("\n")[0]
+
+    def moved(found: re.Match) -> str:
+        times = [cuetimes.srt_stamp(cuetimes.ms(*found.groups()[at:at + 4]) + later)
+                 for at in (0, 4)]
+        line = " --> ".join(times)
+        return line if comma else line.replace(",", ".")
+
+    return "\n".join(cuetimes.CUE_TIMING.sub(moved, line) if "-->" in line else line
+                     for line in text.replace("\r", "").split("\n"))
+
+
+def _numbered(texts: Sequence[str]) -> str:
+    """The SRT cues of every part, numbered through."""
+    cues: list[str] = []
+    for text in texts:
+        for block in re.split(r"\n{2,}", text.strip("\n")):
+            lines = block.split("\n")
+            if len(lines) > 1 and _SRT_NUMBER.match(lines[0].strip()):
+                lines = lines[1:]
+            if "-->" in lines[0]:
+                cues.append("%d\n%s\n" % (len(cues) + 1, "\n".join(lines)))
+    return "\n".join(cues)
+
+
+def _tabbed(text: str, later: int) -> str:
+    """Every row's start and end, in milliseconds, moved on by ``later``."""
+    rows = []
+    for line in text.replace("\r", "").split("\n"):
+        start, _, rest = line.partition("\t")
+        end, _, words = rest.partition("\t")
+        if start.isdigit() and end.isdigit():
+            rows.append("%d\t%d\t%s\n" % (int(start) + later, int(end) + later, words))
+    return "".join(rows)

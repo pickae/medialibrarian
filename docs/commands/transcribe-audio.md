@@ -23,6 +23,7 @@ With no options, a run:
 - detects each file's language itself
 - writes plain `.txt` transcripts (`-f`)
 - transcribes only the first audio track of a video
+- transcribes a recording of more than 12 hours in parts, cut at pauses, since whisper holds its whole input in memory (about 0.6 GB per hour); the transcript is one, with the recording's own times. `-d` refuses such a recording: a voice can only be told apart within one part
 - keeps a transcript already in the output, unless `-R transcripts` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 
 | Input | Transcribed from | Becomes |
