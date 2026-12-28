@@ -222,6 +222,22 @@ class TestBookmarks:
             [("1 The Slow Turning of Tides", 40)], [("2 Sand", 40)],
             [("3 Silt", 40)])[0] == (1, "1 The Slow Turning of Tides", 2)
 
+    def test_the_last_look_sees_which_levels_are_in_doubt(self):
+        shown = []
+
+        def look(found):
+            shown.extend(found)
+            return [1 if one.title == "Epilogue" else one.level for one in found]
+        found = pdfstructure.study(
+            {1: _body((110, "1 Mud", 40), (300, "1.1 Slow Mud", 30)),
+             2: _body((110, "Epilogue", 40))}, 2,
+            lambda _lines: {0: 1, 1: 2, 2: 2}, look)
+        assert [(one.title, one.level, one.page, one.sure) for one in shown] == [
+            ("1 Mud", 1, 1, True), ("1.1 Slow Mud", 2, 1, True),
+            ("Epilogue", 2, 2, False)]
+        assert [mark.level for mark in found.bookmarks] == [1, 2, 1]
+        assert [heading.level for heading in found.headings] == [1, 2, 1]
+
     def test_one_level_for_all_headings_numbered_alike(self):
         found = pdfstructure.study(
             {number: _body((110, "Chapter %d" % number, 40), (300, "%d.1 Mud" % number))

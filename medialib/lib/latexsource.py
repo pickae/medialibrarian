@@ -35,8 +35,8 @@ from medialib.lib.titlematch import roman_value
 
 __all__ = ["CAPTION_START", "SAMPLE", "SCAN", "Scan",
            "blocks", "cleaned", "drawn", "escaped", "filled", "front_matter",
-           "joined", "named", "numbered", "placed", "plain_words", "preamble",
-           "referenced", "scans", "split_chapters", "tongue",
+           "joined", "named", "numbered", "outline", "placed", "plain_words",
+           "preamble", "referenced", "relevelled", "scans", "split_chapters", "tongue",
            "without_heads", "without_unknown",
            "without_unsafe", "words_of"]
 
@@ -699,6 +699,25 @@ def _levels(found: Sequence[_Heading]) -> list[int]:
         levels.append(level)
         last = level if level < 5 else last
     return levels
+
+
+def outline(text: str) -> list[tuple[str, int, bool]]:
+    """The headings of a text: the words of each as printed, its level by
+    :data:`LEVELS`, and whether it has a number."""
+    found = _headings(text)
+    return [(" ".join(_bare(text[text.index("{", one.start):one.end])), level,
+             bool(one.number))
+            for one, level in zip(found, _levels(found), strict=True)]
+
+
+def relevelled(text: str, levels: Sequence[int]) -> str:
+    """The text with its headings, in order, at ``levels``."""
+    out, at = [], 0
+    for one, level in zip(_headings(text), levels, strict=True):
+        begins = text.index("{", one.start)
+        out += [text[at:one.start], "\\", LEVELS[level], "*" if one.starred else ""]
+        at = begins
+    return "".join([*out, text[at:]])
 
 
 def numbered(text: str) -> tuple[str, str]:

@@ -226,7 +226,9 @@ Needs `-A` with a vision model, and a TeX. Each document becomes a folder:
 | `.latexmkrc` | the engine it was made with, so `latexmk` in the folder builds it again |
 
 Text, formulas, tables, lists, footnotes, theorems, references and the
-bibliography are source you can edit. Headings, figures and equations keep the
+bibliography are source you can edit. A book has a file for each
+chapter; which headings are chapters is settled over the whole book, by its
+printed contents where it has them. Headings, figures and equations keep the
 numbers that are printed, and references to them are links. Running heads and
 page numbers are left out. The look is plain and current: New Computer Modern,
 microtype, booktabs, tables and figures where LaTeX puts them best, at 10 pt

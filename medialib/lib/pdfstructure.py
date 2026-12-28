@@ -32,11 +32,11 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from medialib.lib import headings, pdfobjects, titlematch
+from medialib.lib import headinglook, headings, pdfobjects, titlematch
 from medialib.lib.pdftextlayer import Box, Line, Page, Tagged
 
-__all__ = ["Bookmark", "Candidate", "Entry", "Heading", "Picture", "Structure", "apply",
-           "study"]
+__all__ = ["Bookmark", "Candidate", "Entry", "Heading", "Picture", "Structure", "alike", "apply",
+           "contents", "study"]
 
 # A line and where it stands: the page's number and its place on the page.
 Place = tuple[int, int]
@@ -172,13 +172,16 @@ def _letters(text: str) -> str:
 
 def study(pages: Mapping[int, Page], count: int,
           choose: Callable[[Sequence[Candidate]], Mapping[int, int] | None]
+          | None = None,
+          look: Callable[[Sequence[headinglook.Shown]], Sequence[int]]
           | None = None) -> Structure:
     """The structure of a document of ``count`` pages, of which ``pages``
     were read.
 
     ``choose`` is asked which of the lines that could be headings are: the
     level of each, by its place in what it is given, or None where it cannot
-    say."""
+    say. ``look`` is shown the headings that were chosen once more, all
+    together, and says the level of each."""
     found = Structure()
     _find_edges(pages, count, found)
     for number, page in pages.items():
@@ -189,8 +192,17 @@ def study(pages: Mapping[int, Page], count: int,
     _find_contents(pages, found)
     if found.contents:
         _drop_the_doubtful(pages, found, told)
+        _level_by_contents(found)
+    if told and look:
+        _look_over(found, look)
     _find_bookmarks(found)
     return found
+
+
+def contents(pages: Mapping[int, Page], count: int) -> list[Entry]:
+    """The printed table of contents of a document of ``count`` pages, of
+    which ``pages`` were read."""
+    return study(pages, count).contents
 
 
 # --- page numbers and running heads
@@ -591,6 +603,13 @@ def _likeness(one: str, other: str) -> float:
     return matcher.ratio() if matcher.real_quick_ratio() >= _ALIKE else 0.0
 
 
+def alike(one: str, other: str) -> bool:
+    """Whether two lines are one title, but for letters misread, and for its
+    number where only one of them has it."""
+    return not _other_number(one, other) \
+        and _likeness(_titled(one), _titled(other)) >= _ALIKE
+
+
 def _line_of(title: str, page: Page, without: Collection[int]) -> int:
     """The line of ``page`` that ``title`` begins on, over up to three lines and
     in print of any size, or -1."""
@@ -760,28 +779,34 @@ def _put_together(chosen: Sequence[Heading],
     return out
 
 
-def _find_bookmarks(found: Structure) -> None:
-    """The printed contents, as they are the document's own, with the headings
-    they leave out between them; and the headings at the levels of these."""
-    listed = {(entry.target, entry.at): entry for entry in found.contents
-              if entry.at >= 0}
-    held = {place: heading for heading in found.headings
-            for place in heading.places}
-    known = {id(held[place]): entry for place, entry in listed.items()
-             if place in held}
-    numbers = ((headings.numbered(entry.title), entry) for entry in found.contents)
-    kinds = headings.agreed((number.kind, entry.level)
-                            for number, entry in numbers if number)
-    pairs = headings.agreed((heading.level, known[id(heading)].level)
-                            for heading in found.headings if id(heading) in known)
+def _listed(found: Structure) -> dict[Place, Entry]:
+    """The entries of the contents by the first line of the heading each has,
+    or by the line its title stands on."""
+    lines = {(entry.target, entry.at): entry for entry in found.contents
+             if entry.at >= 0}
+    first = {place: heading.places[0] for heading in found.headings
+             for place in heading.places}
+    return {first.get(place, place): entry for place, entry in lines.items()}
 
+
+def _level_by_contents(found: Structure) -> None:
+    """Give the headings the levels of the printed contents, and add those
+    whose title was not taken for one."""
+    listed = _listed(found)
+    found.headings = _put_together(found.headings, listed)
+    kinds = headings.agreed(
+        (number.kind, entry.level) for entry in found.contents
+        if (number := headings.numbered(entry.title)))
+    pairs = headings.agreed((heading.level, listed[heading.places[0]].level)
+                            for heading in found.headings
+                            if heading.places[0] in listed)
     # What every chapter ends in is of the chapter.
     often = Counter(_letters(heading.text) for heading in found.headings)
     chapters = [level for (named, parts, _style), level in kinds.items()
                 if parts == 1 and named != headings.PART]
 
     def level(heading: Heading) -> int:
-        if entry := known.get(id(heading)):
+        if entry := listed.get(heading.places[0]):
             return entry.level
         number = headings.numbered(heading.text)
         if number and (deep := _level_of(number, kinds)):
@@ -793,19 +818,35 @@ def _find_bookmarks(found: Structure) -> None:
         like = min(pairs, key=lambda one: (abs(one - heading.level), one))
         return max(1, min(6, pairs[like] + heading.level - like))
 
-    if found.contents:
-        found.headings = _put_together(found.headings, listed)
-        own = [heading._replace(level=level(heading)) for heading in found.headings]
-        # A title in print of the usual size is a heading all the same.
-        own += [Heading((place,), entry.level, entry.title)
-                for place, entry in listed.items() if place not in held]
-        listed = {heading.places[0]: entry for heading in own
-                  for place in heading.places if (entry := listed.get(place))}
-        found.headings = _without_gaps(sorted(own))
-    marks = [((*place, 0), Bookmark(
-                 heading.level, listed[place].title if place in listed
-                 else heading.text, *place))
-             for heading in found.headings for place in heading.places[:1]]
+    held = {heading.places[0] for heading in found.headings}
+    own = [heading._replace(level=level(heading)) for heading in found.headings]
+    # A title in print of the usual size is a heading all the same.
+    own += [Heading((place,), entry.level, entry.title)
+            for place, entry in listed.items() if place not in held]
+    found.headings = _without_gaps(sorted(own))
+
+
+def _look_over(found: Structure,
+               look: Callable[[Sequence[headinglook.Shown]], Sequence[int]]) -> None:
+    listed = _listed(found)
+    told = look([headinglook.Shown(
+        heading.text, heading.level, heading.places[0][0],
+        heading.places[0] in listed or headings.numbered(heading.text) is not None)
+        for heading in found.headings])
+    found.headings = _without_gaps(
+        heading._replace(level=level) for heading, level
+        in zip(found.headings, told, strict=True))
+
+
+def _find_bookmarks(found: Structure) -> None:
+    """The headings, by the words of the printed contents where these have
+    them, and the entries whose title was not found on its page."""
+    listed = _listed(found)
+    marks = [((*heading.places[0], 0), Bookmark(
+                 heading.level, listed[heading.places[0]].title
+                 if heading.places[0] in listed else heading.text,
+                 *heading.places[0]))
+             for heading in found.headings]
     last = 0, -1
     for index, entry in enumerate(found.contents, 1):
         if entry.at < 0:

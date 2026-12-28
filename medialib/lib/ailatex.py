@@ -42,6 +42,8 @@ from typing import NamedTuple
 from medialib.lib import (
     aitikz,
     booklanguage,
+    headinglook,
+    headings,
     imagemagick,
     latexbuild,
     latexsource,
@@ -51,6 +53,8 @@ from medialib.lib import (
     ocrengines,
     pdfocr,
     pdfprobe,
+    pdfstructure,
+    pdftextlayer,
     resolutionlimit,
     runcontext,
     runlog,
@@ -562,11 +566,56 @@ class _Work:
 
     # --- the project
 
+    def _levelled(self, text: str) -> str:
+        """The text of a book with its headings without a number at the level
+        the printed contents give them, or else the one they have among the
+        others: each page was read alone."""
+        found = latexsource.outline(text)
+        if not any(level <= 1 for _title, level, _number in found) \
+                or all(number or level > 2 for _title, level, number in found):
+            return text
+        printed = pdfstructure.contents({page.number: pdftextlayer.Page(
+            page.width, page.height, pdfocr.DPI,
+            [pdftextlayer.Line(line.box, line.words) for line in page.lines if line.words])
+            for page in self.pages if page.lines}, len(self.pages))
+        top = min(level for _title, level, _number in found)
+        # Chapters are the first level of the contents, or the second under parts.
+        first = 0 if any((said := headings.numbered(entry.title))
+                         and said.named == headings.PART for entry in printed) else 1
+        shown = []
+        for title, level, number in found:
+            listed = [entry.level for entry in printed
+                      if pdfstructure.alike(entry.title, title)]
+            alone = len(listed) == 1 == sum(title == other for other, _level, _n in found)
+            if alone and not number:
+                level = min(first + listed[0] - 1, len(latexsource.LEVELS) - 1)
+            shown.append(headinglook.Shown(title, max(1, level - top + 1), 0,
+                                           number or alone))
+
+        def ask(prompt: str) -> str | None:
+            try:
+                return self._ask(prompt, [])
+            except llmclient.RunInterruptedError:
+                raise
+            except llmclient.LlmError as error:
+                runlog.detail("  %s: the headings stay as they are: %s" % (
+                    self.name, error))
+                return None
+
+        levels = [level + top - 1 for level in headinglook.levels(shown, ask)]
+        changed = sum(level != was for level, (_title, was, _n)
+                      in zip(levels, found, strict=True))
+        if changed:
+            runlog.detail("  %s: %d heading(s) moved to the level of their kind"
+                          % (self.name, changed))
+        return latexsource.relevelled(text, levels)
+
     def _assemble(self, shown: dict[str, str], drawings: bool, environ,
                   scale: float) -> bool:
         """Write the project's files and typeset it."""
         text = latexsource.joined([page.source for page in self.pages])
         text, front = latexsource.front_matter(text)
+        text = self._levelled(text)
         text, setup = latexsource.numbered(text)
         text = latexsource.referenced(text)
         text = latexsource.filled(text, shown)
