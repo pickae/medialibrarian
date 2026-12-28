@@ -158,7 +158,7 @@ class TestIngestSeriesOnlyPhases:
         monkeypatch.setattr(ramscratch, "run_exit_cleanup",
                             lambda: cleaned.append(True))
         monkeypatch.setattr(safety, "trap_run_abort", lambda: None)
-        monkeypatch.setattr(run, "_lay_out", lambda _state, _root: None)
+        monkeypatch.setattr(run, "_lay_out", lambda _state, _root, **_how: None)
 
         library = tmp_path / "shows"
         library.mkdir()

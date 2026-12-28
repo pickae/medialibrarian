@@ -25,6 +25,7 @@ from medialib.cli import ingest_movies_lanes as lanes
 from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_movies_startup as startup
 from medialib.cli import ingest_movies_tracks as trackmodel
+from medialib.cli import ingest_plan
 from medialib.lib import (
     aichapterdb,
     aicommentarynames,
@@ -186,11 +187,14 @@ def only_phases(declaration, result, program: str, script_dir: str,
                            redo.SUBTITLES, "subtitles" in phases,
                            "needs subtitles among the phases named in -O"):
         return 1
-    if result.values.get("idList") and "tagging" not in phases:
+    handed = result.values.get("idList")
+    reads = "layout" if handed and ingest_plan.is_plan(handed) else "tagging"
+    if handed and reads not in phases:
         clioptions.refuse_usage(
             declaration,
-            "-i is the id list the tagging phase reads back, and tagging is "
-            "not among the\nphases named in -O.")
+            "-i is a list a phase's dry run left, read back: the id list for "
+            "tagging or the\nplan for layout. This one is for %s, which is "
+            "not among the phases named in -O." % reads)
         return 1
     if result.values.get("writeTags") and not any(
             phase in phase_rules.ONLY_WRITES for phase in phases):
@@ -208,6 +212,8 @@ def only_phases(declaration, result, program: str, script_dir: str,
         values = dict(result.values)
         if phase not in phase_rules.ONLY_WRITES:
             values["writeTags"] = False
+        if handed and phase != reads:
+            values["idList"] = ""
         status = main_one(declaration,
                           dataclasses.replace(result, values=values),
                           program, script_dir, phase)
@@ -354,6 +360,68 @@ def layout_only(program: str, script_dir: str, roots: list, run_root, *,
     finally:
         ramscratch.run_exit_cleanup()
     return 0
+
+
+def layout_phase(program: str, script_dir: str, roots: list, names: list, *,
+                 write: bool, plan: str, listing: str, lay, lay_names, finish,
+                 disc_tool, left=None, log=runlog.log, **settings) -> int:
+    """``-O layout``. Without ``-w`` a dry run: ``lay_names(state, root)`` on
+    a stand-in, and its plan written to ``listing``. With it ``lay(state,
+    root)``, the layout by the rules - or, where ``-i`` hands a ``plan`` back,
+    what it lists, and ``finish(root)`` for the work on the videos
+    themselves. ``settings`` are :func:`layout_only`'s."""
+    from medialib.cli import ingest_movies_discs as discphase
+    with_discs = discphase.has_discs(roots)
+    if plan:
+        read = ingest_plan.read(plan)
+        if read is None:
+            sys.stderr.write('"%s" is not a layout plan that can be read.\n'
+                             "Nothing was changed.\n" % plan)
+            return 1
+        roots = [root for root in roots
+                 if os.path.abspath(root) == os.path.abspath(read.root)]
+        if not roots:
+            sys.stderr.write('The plan in "%s" is of "%s", which is not among '
+                             "the folders given.\nNothing was changed.\n"
+                             % (plan, read.root))
+            return 1
+        for line in read.unread:
+            sys.stderr.write("ERROR: not an entry the plan can hold, passed "
+                             "over: %s\n" % line.strip())
+        if not write:
+            log("Dry run: the plan holds %d change(s) - pass -w to carry them "
+                "out" % len(read.changes))
+            return 0
+
+        def run_root(state, root: str) -> None:
+            with phaselog.Phase("carrying out the layout plan", log=log):
+                done = ingest_plan.carry_out(root, read, state.skips, log=log)
+            log("%d of %d change(s) made" % (done, len(read.changes)))
+            finish(root)
+            if with_discs:
+                log("Discs are not in a plan: -O layout -w without one rips "
+                    "them")
+    elif write:
+        run_root = lay
+    else:
+        if not may_overwrite(script_dir, names, (listing,)):
+            return 1
+        say = preview_log(False, log)
+        called = dict(zip(roots, names, strict=True))
+
+        def run_root(state, root: str) -> None:
+            ingest_plan.draw_up(
+                state, root, lay_names,
+                ingest_plan.list_for(script_dir, listing, called[root]),
+                program, left=left, say=say)
+            if with_discs:
+                say("Discs are not in the plan: -O layout -w without one rips "
+                    "them")
+
+    return layout_only(
+        program, script_dir, roots, run_root, log=log,
+        tools=[disc_tool] if with_discs and write and not plan else [],
+        **settings)
 
 
 def roles_only(program: str, roots: list, *, item_label: str = "films",
