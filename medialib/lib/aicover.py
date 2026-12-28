@@ -48,6 +48,7 @@ from typing import Any
 from medialib.lib import (
     coverattempts,
     formatting,
+    instructions,
     llmclient,
     llmladder,
     llmpages,
@@ -61,7 +62,7 @@ from medialib.lib import (
 from medialib.lib.enums import shell_lower
 
 __all__ = ["SWITCH_VARIABLE", "LOOK_SWITCH_VARIABLE", "PURPOSE", "enabled",
-           "look_enabled", "account", "prompt", "track_prompt", "look_prompt",
+           "look_enabled", "tasks", "account", "prompt", "track_prompt", "look_prompt",
            "folder_look_prompt", "book_cover", "track_cover",
            "choose_folder_cover", "judge_cover",
            "candidates"]
@@ -177,6 +178,12 @@ def look_enabled() -> bool:
     """Whether a run asks a vision model to pick among a folder's unnamed
     images: unless the setting says off."""
     return settings.switched_on(LOOK_SWITCH_VARIABLE)
+
+
+def tasks() -> list[llmroster.Task]:
+    """The tasks a run may ask a model about covers, as the settings have it."""
+    return (([llmroster.COVER_SEARCH] if enabled() else [])
+            + ([llmroster.COVER_LOOK] if enabled() or look_enabled() else []))
 
 
 def _listing(input_path: str) -> list[str]:
@@ -475,7 +482,9 @@ def _ask_searchers(system: str, request: str,
         coverattempts.model_asked(name, str(error))
 
     with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
-        given = llmladder.ask(searchers, system, request, used, PURPOSE,
+        given = llmladder.ask(searchers,
+                              instructions.after(system, llmroster.COVER_SEARCH),
+                              request, used, PURPOSE,
                               failed, search=llmladder.ONLY)
     if given.model:
         coverattempts.model_asked(given.model)
@@ -788,7 +797,9 @@ def series_covers(episodes: Sequence[tuple[str, onlinecover.Subject, dict]],
     images: dict[str, str] = {}
     show = ""
     first = next(filter(None, (llm.searching(PURPOSE) for llm in searchers)), None)
-    count = llmroster.batch_size(llmroster.COVER_SEARCH, first)
+    count = llmroster.batch_size(
+        llmroster.COVER_SEARCH, first,
+        extra_tokens=instructions.tokens(llmroster.COVER_SEARCH))
     for start in range(0, len(episodes), count):
         batch = episodes[start:start + count]
         asking_show = want_show and not show
@@ -926,7 +937,9 @@ def _ask_vision(paths: Sequence[str], system: str, user_prompt: str,
                 fail_label: str = "The candidates not looked at") -> str:
     """Show ``paths`` (prepared to :data:`LOOK_GEOMETRY` in a throwaway temp
     directory) to the first of ``lookers`` that sees pictures, returning its
-    raw answer or "" when none could be asked."""
+    raw answer or "" when none could be asked. The user's instructions follow
+    ``user_prompt``, which holds what a cover is judged by."""
+    user_prompt = instructions.after(user_prompt, llmroster.COVER_LOOK)
     if lookers is None:
         lookers, why_none = llmroster.optional(llmroster.COVER_LOOK)
         if not lookers:

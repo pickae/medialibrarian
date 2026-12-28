@@ -44,8 +44,9 @@ Usage:
             Keep the output names as they are, handed to concat-audio -k;
             by default they are made safe for Android and iOS.
     -P, --prompt <text>
-            With -A: your own instructions for the chapter titles and the
-            tags of the books, as concat-audio -P takes them.
+            With -A: your own instructions for the chapter titles, the
+            tags and the cover of the books, as concat-audio -P takes
+            them.
     -e, --encoding <codec>
             output encoding of the transcoding phase, handed to
             convert-audio: opus or aac or xheaac. aac and xheaac are written as .m4a,

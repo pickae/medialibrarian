@@ -26,6 +26,7 @@ import time
 from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
+    aicover,
     booklanguage,
     booknarration,
     bookpublishing,
@@ -38,6 +39,7 @@ from medialib.lib import (
     formatting,
     imagemagick,
     imagesizes,
+    instructions,
     llmclient,
     llmroster,
     modelmeter,
@@ -71,10 +73,10 @@ USAGE_HEAD = """Usage:
 
 Options:"""
 
-# The spec is DATA, and the page it renders is compared byte for byte against the
-# recorded contract under tests/data/cliContract.
 REDO_PARTS = (redo.OUTPUT,)
 
+# The spec is DATA, and the page it renders is compared byte for byte against the
+# recorded contract under tests/data/cliContract.
 OPT_SPEC = """
 h |  | Print this help page.
 j | <jobs> | Narrate up to <jobs> books at a time.
@@ -107,10 +109,14 @@ l | <language> | Language of the books, ISO 639-3 (eng, deu, ita, ...). Given,
                     each book's own language is established from its metadata,
                     or from its text when the metadata says nothing.
                     Default: detected per book
+P | <text> | With -A: your own instructions for which cover an audiobook
+                    gets, e.g. "the original edition's". A cover of
+                    another book is never taken.
 """ + redo.option(REDO_PARTS)
 
 OPT_VARS = ("j:jobs V:voiceSample b:opusBitrate c:narrationCheckout "
-            "d:narrationDeviceArg e:narrationEngine l:languageArg R:redo")
+            "d:narrationDeviceArg e:narrationEngine l:languageArg "
+            "P:instructions R:redo")
 
 # -j left out is the device's own answer, which is why only a value somebody
 # typed is checked. -b takes 0 as "write no Opus at all", so zero belongs in its
@@ -123,7 +129,7 @@ b | nonNegInt | bitrate in kbps
 
 OPT_COLUMN = 20
 OPT_LONG = ("h:help j:jobs V:voice b:opus-bitrate o:opus-only c:checkout d:device "
-            "e:engine l:language R:redo")
+            "e:engine l:language P:prompt R:redo")
 
 # The listening copy and the archival one. 36 kbps of mono Opus is transparent
 # for one synthetic voice; 0 writes no Opus at all.
@@ -918,6 +924,9 @@ def main(argv: list, program: str = "read-library",
     # it did not.
     resume_extensions = ["opus"] if opus_bitrate != 0 else ["flac", "m4b"]
 
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None:
         return 1
@@ -1295,6 +1304,7 @@ def _announce(state: Run, jobs: int, jobs_from: str, device: str,
         runlog.say("Output: %d kbps mono Opus\n" % state.opus_bitrate)
     runlog.say("Covers: %s\n" % _covers_line(state.cover_catalogues,
                                                no_model_why))
+    instructions.announce(aicover.tasks())
     runlog.say("\n")
 
 

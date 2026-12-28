@@ -33,7 +33,8 @@ ODD = 'Name\n\n100% of "them" {title} %s \'é\' — 東京'
 # The commands that take -P, by the module that declares it.
 TAKES = ("generate_chapters", "convert_audio", "convert_video", "ytdlp",
          "ingest_movies", "ingest_series", "convert_comics", "concat_audio",
-         "convert_and_concat", "transcribe_audio")
+         "convert_and_concat", "transcribe_audio", "find_covers",
+         "read_library")
 
 
 def _spec(module):
@@ -161,8 +162,9 @@ class TestTheRefusal:
 
 
 @pytest.mark.fs
-@pytest.mark.parametrize("module", ["concat_audio", "convert_and_concat"])
-def test_a_join_refuses_them_without_a_model(module, tmp_path, capsys):
+@pytest.mark.parametrize("module", ["concat_audio", "convert_and_concat",
+                                    "find_covers", "read_library"])
+def test_a_command_refuses_them_without_a_model(module, tmp_path, capsys):
     command = importlib.import_module("medialib.cli." + module)
     out = tmp_path / "out"
     assert command.main(["-P", "x", str(tmp_path), str(out)]) == 1
@@ -205,7 +207,7 @@ class TestWhatIsWritten:
     def test_the_help_says_what_they_are_for(self, module):
         lines = clioptions.render_options(_spec(module)).split("-P, --prompt")
         help_text = " ".join(lines[1].split("\n  -")[0].split())
-        assert ("speakers" if module == "transcribe_audio"
-                else "hapter") in help_text
+        assert {"transcribe_audio": "speakers", "find_covers": "cover",
+                "read_library": "cover"}.get(module, "hapter") in help_text
         assert "every request" not in help_text
         assert ("with -a" in help_text.lower()) == (module != "generate_chapters")

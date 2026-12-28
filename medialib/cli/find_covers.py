@@ -80,6 +80,7 @@ from dataclasses import dataclass, field
 from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
+    aicover,
     clioptions,
     coverattempts,
     covercheck,
@@ -87,6 +88,7 @@ from medialib.lib import (
     enums,
     imagemagick,
     imagesizes,
+    instructions,
     llmroster,
     mediaprobe,
     modelmeter,
@@ -153,6 +155,10 @@ m | <megapixels> | A cover smaller than this - embedded, or the image
                     allowed; 0 keeps and writes any cover. Default {minimum}
 n |  | Only list the files and albums that would be looked for;
                     nothing is searched or written.
+P | <text> | With -A: your own instructions for which cover is
+                    preferred, e.g. "the original edition's". Under -j, one
+                    they rule out is unfit. A cover of another recording
+                    is never taken.
 s |  | Write the cover found for a file that is no album track
                     beside it, as an image named after it (track.jpg),
                     rather than embedding it in a copy.
@@ -171,12 +177,14 @@ z | nonNegNum | minimum size
 
 OPT_VARS = ("f:failedOnly i:ignoreFolderCovers j:judge k:skipFailed "
             "l:minMinutes "
-            "m:minMegapixels n:dryRun s:sidecar t:perTrack z:minMegabytes "
+            "m:minMegapixels n:dryRun P:instructions s:sidecar t:perTrack "
+            "z:minMegabytes "
             "R:redo")
 OPT_COLUMN = 20
 OPT_LONG = ("f:failed-only h:help i:ignore-folder-covers j:judge "
             "k:skip-failed "
-            "l:min-length m:min-megapixels n:dry-run s:sidecar t:per-track "
+            "l:min-length m:min-megapixels n:dry-run P:prompt s:sidecar "
+            "t:per-track "
             "z:min-size R:redo")
 
 # The words an image's name holds when it is a folder's cover - the converters'
@@ -1489,6 +1497,9 @@ def main(argv: list, program: str = "find-covers",
             "-%s has nothing to do with it" % beside_the_point[0])
         return 1
 
+    if clioptions.refuse_instructions(declaration, result,
+                                      "A" in result.given, "needs -A"):
+        return 1
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None:
         return 1
@@ -1547,6 +1558,7 @@ def main(argv: list, program: str = "find-covers",
                   run_marker=os.path.join(ram_dir, "runStart"))
         with open(run.run_marker, "w"):
             pass
+        instructions.announce(aicover.tasks())
         if judge:
             lookers, why_none = llmroster.optional(llmroster.COVER_LOOK)
             run.judge_lookers = lookers

@@ -50,6 +50,10 @@ Options:
                     each book's own language is established from its metadata,
                     or from its text when the metadata says nothing.
                     Default: detected per book
+    -P, --prompt <text>
+                    With -A: your own instructions for which cover an audiobook
+                    gets, e.g. "the original edition's". A cover of
+                    another book is never taken.
     -R, --redo <parts>
                     Do these again although they are there already: output.
                     Everything else stays as it is.

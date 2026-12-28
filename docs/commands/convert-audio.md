@@ -181,8 +181,8 @@ and are kept as text under `logs/convert-audio/replaced/`
 
 `-P "<text>"` gives your own instructions for these chapters, as
 [`generate-chapters -P`](generate-chapters.md#your-own-instructions) does; it
-needs `-A`. The cover search is not given them
-([what `-P` does and does not do](../models.md#your-own-instructions--p)).
+needs `-A`. The [online cover search](#cover-art) is given them too, for which
+cover is preferred ([what `-P` does and does not do](../models.md#your-own-instructions--p)).
 
 Files that need no converting are
 [`generate-chapters -O`](generate-chapters.md#only-adding-or-only-improving--o)'s

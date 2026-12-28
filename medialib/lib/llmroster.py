@@ -171,6 +171,7 @@ CHAPTERDB_CHOOSE = Task(
     prefers=("reasoning",), effort="low",
     instructed="which ChapterDB chapter set a film or episode gets, and how "
     "its titles are translated")
+_COVERS = "which edition or style of a recording's cover is preferred"
 COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                     requires=("web",), prefers=("reasoning",),
                     # a series' episodes: each a line of tags, three images back
@@ -179,9 +180,11 @@ COVER_SEARCH = Task("cover-search", "search the web for a recording's cover",
                                                base_tokens=_SEARCH_TOKENS), effort="medium",
                     # each episode's own page is its own search, once the
                     # show's listings are found
-                    subagents=8, parts="the episodes")
+                    subagents=8, parts="the episodes",
+                    instructed=_COVERS)
 COVER_LOOK = Task("cover-look", "look at the covers found and pick the "
-                  "recording's own", requires=("vision",), lean="light", effort="none")
+                  "recording's own", requires=("vision",), lean="light", effort="none",
+                  instructed=_COVERS)
 CONTENTS_SEARCH = Task("contents-search", "search the web for a book's table "
                        "of contents, to name the chapters its files only number",
                        requires=("web",), prefers=("reasoning",), effort="medium",
