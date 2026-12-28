@@ -56,6 +56,7 @@ from medialib.lib import (
     runlog,
     safety,
     speakersubtitles,
+    standin,
     subtitleocr,
     subtitletracks,
     toolcapture,
@@ -119,10 +120,13 @@ P | <text> | with -A: your own instructions for the chapters and for
                   They make no step ask a model that would not, and no other
                   step is given them. With -O, one of layout, commentary,
                   names, chapters and extras-chapters has to be named.
-w |  | with -O tagging, subtitles, names, multicut or backups: carry out what
-                  their dry run only prints. On its own it is refused.
-i | <file> | with -O tagging: the unmatched list, filled in with ids, read
-                  back. A dry run unless -w is given."""
+w |  | with -O layout, tagging, subtitles, names, multicut or backups:
+                  carry out what their dry run only lists. On its own it is
+                  refused.
+i | <file> | a list a dry run left, read back: with -O tagging the
+                  unmatched list, filled in with ids; with -O layout the
+                  layout plan, as you edited it. A dry run unless -w is
+                  given."""
 
 OPT_VARS = ("f:fragmentsOverride "
             "r:convertRemuxes P:instructions "
@@ -140,7 +144,8 @@ ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
                "backups")
 
 # Of those, the ones whose dry run -w carries out.
-ONLY_WRITES = ("tagging", "subtitles", "names", "multicut", "backups")
+ONLY_WRITES = ("layout", "tagging", "subtitles", "names", "multicut",
+               "backups")
 
 # Of those, the ones that ask a language model, and so need -A.
 ONLY_NEEDS_AI = ("extras-chapters",)
@@ -165,7 +170,8 @@ USAGE_TAIL = """
     junk             deletes release junk (movieJunkExtensions) and samples
     layout           rips discs, remuxes into Matroska, gives each film a
                      folder, sorts the extras, cleans the names and joins
-                     a split film's parts into one file (joinFilmParts)
+                     a split film's parts into one file (joinFilmParts);
+                     with -O a dry run that lists its moves, unless -w
     roles            puts the subtitles' forced and SDH flags right
     ocr              reads picture subtitles into text (seconv)
     tagging          writes the IMDb id and editions into the names (tmdbApiKey)
@@ -618,10 +624,12 @@ def forget_lossless(ram_root: str, movie: str) -> None:
 
 
 def opus_encoding(movie: str, index: int, channels: str,
-                  bitrate: str) -> tuple | str:
+                  bitrate: str, column: str = "normal") -> tuple | str:
     """How audio stream ``index`` of ``movie`` is encoded to opus: (the
     ffmpeg options that keep its layout, the channels and the bitrate it is
     encoded at) - or why it cannot be, "" where that is not worth a word.
+    ``column`` is the one of :mod:`medialib.lib.bitrates` that ``bitrate`` is
+    from.
 
     The layout is :func:`channellayout.opus`'s to settle; one it has no
     answer for is kept lossless."""
@@ -637,7 +645,7 @@ def opus_encoding(movie: str, index: int, channels: str,
                 % (channels, source_layout or "unknown"))
     if held.channels != int(channels):
         channels = str(held.channels)
-        padded = bitrates.audio_bitrate(channels, "normal")
+        padded = bitrates.audio_bitrate(channels, column)
         if not padded:
             return ""
         bitrate = padded
@@ -704,10 +712,11 @@ def check_audio_tracks(movie: str, root: str, ram_root: str) -> None:
                 # FLAC 1.0: barely worth it, and some TVs choke on opus mono, so
                 # the lossless stays.
                 continue
-            bitrate = bitrates.audio_bitrate(channels, "normal")
+            column = "comment" if track.is_commentary else "normal"
+            bitrate = bitrates.audio_bitrate(channels, column)
             if not bitrate:
                 continue
-            encoding = opus_encoding(movie, index, channels, bitrate)
+            encoding = opus_encoding(movie, index, channels, bitrate, column)
             if isinstance(encoding, str):
                 if encoding:
                     log("WARNING: audio track %d kept as it is, %s: %s"
@@ -1402,6 +1411,7 @@ def decide_actions(tracks: list, movie: str, ram_root: str,
 
 
 def _duration_of(path: str) -> int:
+    path = standin.source_of(path)
     text = _probe(["ffprobe", "-v", "quiet", "-show_entries",
                    "format=duration", "-of", "default=nk=1:nw=1", path])
     from medialib.lib import formatting
@@ -1411,6 +1421,7 @@ def _duration_of(path: str) -> int:
 def _running_time_of(path: str) -> int:
     """:func:`_duration_of` for a film held against a catalogue's runtime: the
     default cut's length, for a file that holds several."""
+    path = standin.source_of(path)
     return int(round(editionchapters.running_time(path, _duration_of(path))))
 
 

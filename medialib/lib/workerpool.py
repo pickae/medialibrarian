@@ -376,6 +376,9 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
     # wakes a free slot as promptly as a finished worker does.
     wake_read, wake_write = os.pipe()
     os.set_blocking(wake_read, False)
+    # None once the producer has closed its end: a pipe at its end is always ready,
+    # and a wait on it would return at once, over and over, until the run ends.
+    wake: int | None = wake_read
 
     # The producer's walk is the work of the phase that started the queue.
     phases = phaselog.open_phases()
@@ -442,8 +445,8 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
             if (have >= (start_after or buffer) or producer_done
                     or safety.abort_requested()):
                 break
-            reap_one([], wake_read, _POLL_SECONDS)
-            _drain(wake_read)
+            reap_one([], wake, _POLL_SECONDS)
+            wake = _drain(wake)
         raise_failure()
 
         # The dry stretch, if there is one: the buffer EMPTY with a slot still
@@ -512,8 +515,8 @@ def run(items, jobs: int, target, arguments, on_done=None, *,
             if not running and (safety.abort_requested()
                                 or (empty and finished)):
                 break
-            running = reap_one(running, wake_read, _POLL_SECONDS, ended)
-            _drain(wake_read)
+            running = reap_one(running, wake, _POLL_SECONDS, ended)
+            wake = _drain(wake)
         raise_failure()
     except Exception:
         # An error that broke the dispatch - a worker that could not be
@@ -756,12 +759,19 @@ def _nudge(fd: int) -> None:
         pass
 
 
-def _drain(fd: int) -> None:
+def _drain(fd: int | None) -> int | None:
+    """Empty the wake pipe, and return it for the next wait: None once it has
+    ended."""
+    if fd is None:
+        return None
     try:
         while os.read(fd, 4096):
             pass
-    except (BlockingIOError, OSError):
+    except BlockingIOError:
+        return fd
+    except OSError:
         pass
+    return None
 
 
 def _say_nothing(line: str) -> None:

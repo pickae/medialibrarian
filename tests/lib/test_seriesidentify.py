@@ -311,3 +311,46 @@ class TestTheShow:
                                    original_language="de", spoken=("de", "en"))
         languages = seriesidentify.languages_of(show)
         assert (languages.original, languages.spoken) == ("de", ("de", "en"))
+
+
+class TestNothingHoldsItAll:
+    """A folder no catalogue holds every episode of."""
+
+    def _identify(self, monkeypatch, disk, *shows, year=""):
+        answers = {"/search/tv?Moss Harbour": {"results": [
+            {"id": number, "name": "Moss Harbour"} for number, *_rest in shows]}}
+        for number, aired, seasons in shows:
+            answers.update(_tmdb_show(number, "Moss Harbour", aired, seasons))
+        Catalogue(monkeypatch, tmdb=answers)
+        return seriesidentify.identify("Moss Harbour", year, _disk(disk),
+                                       tvdb=False).show
+
+    def test_one_episode_too_many_is_still_the_show(self, monkeypatch):
+        disk = {1: set(range(1, 11)), 2: set(range(1, 12))}
+        show = self._identify(monkeypatch, disk, (1, "2005", {1: 10, 2: 10}))
+        assert show.id == "1"
+        assert seriesidentify.beyond(show.seasons, _disk(disk)) == {2: 1}
+
+    @pytest.mark.parametrize("disk, seasons", [
+        ({1: {4}}, {1: 3}),
+        ({1: set(range(1, 11))}, {1: 6}),
+        ({1: {1, 2}, 3: {1, 2}}, {1: 9, 2: 9}),
+    ])
+    def test_more_than_a_few_is_another_show(self, monkeypatch, disk, seasons):
+        assert self._identify(monkeypatch, disk, (1, "2005", seasons)) is None
+
+    def test_the_folder_s_year_tells_two_apart(self, monkeypatch):
+        disk = {1: set(range(1, 12))}
+        shows = [(1, "2005", {1: 10}), (2, "1978", {1: 10})]
+        assert self._identify(monkeypatch, disk, *shows) is None
+        assert self._identify(monkeypatch, disk, *shows, year="1978").id == "2"
+
+    def test_the_one_the_disk_holds_all_of(self, monkeypatch):
+        disk = {1: set(range(1, 11))}
+        shows = [(1, "2005", {1: 10}), (2, "1978", {1: 24})]
+        assert self._identify(monkeypatch, disk, *shows).id == "1"
+
+    def test_counted_straight_through_its_seasons(self, monkeypatch):
+        show = self._identify(monkeypatch, {1: set(range(1, 21))},
+                              (1, "2005", {1: 7, 2: 7, 3: 7}))
+        assert show.catalogue_numbers(1, 15) == (3, 1)

@@ -292,16 +292,17 @@ class TestTheCarriedEncode:
     """The library's lossless tracks go to the same target on the way in,
     put to the new file's speed where the two run at different ones."""
 
-    def _encoded(self, tmp_path, monkeypatch, channels, stretch=False):
+    def _encoded(self, tmp_path, monkeypatch, channels, stretch=False,
+                 lossless=True, kind="soundtrack"):
         movie = str(tmp_path / "Film (2020).mkv")
         open(movie, "w").close()
         library = str(tmp_path / "The library's copy.mkv")
         open(library, "w").close()
         from medialib.lib import plexcompare
         audio = plexcompare.Audio(stream=0, language="eng",
-                                  channels=channels, lossless=True,
+                                  channels=channels, lossless=lossless,
                                   objects=False, name="French", track=1,
-                                  rate=48000)
+                                  rate=48000 if lossless else 24000)
         called = []
 
         def watched(argv, *args, **kwargs):
@@ -315,7 +316,8 @@ class TestTheCarriedEncode:
                                         ram_root=str(tmp_path / "ram"))
         converted = carry_over.lossless_for(str(tmp_path / "ram"), movie,
                                             audio)
-        done = carry_over._encode(library, audio, converted, stretch, 1.25)
+        done = carry_over._encode(library, audio, converted, stretch, 1.25,
+                                  kind)
         return done, converted, called
 
     def test_a_lossless_track_goes_to_flac(self, tmp_path, monkeypatch):
@@ -349,6 +351,26 @@ class TestTheCarriedEncode:
         tail = called[0][called[0].index("-c:a"):]
         assert tail == ["-c:a", "libopus", "-b:a", "250k", "-ac", "6",
                         "-f", "opus", converted + ".part"]
+
+    @pytest.mark.parametrize("lossless", [True, False])
+    def test_a_commentary_takes_the_lower_bitrate(self, tmp_path, monkeypatch,
+                                                  lossless):
+        monkeypatch.delenv("losslessAudioTarget", raising=False)
+        done, _converted, called = self._encoded(
+            tmp_path, monkeypatch, 2, True, lossless, "commentary")
+        assert done
+        assert called[0][called[0].index("-b:a") + 1] == "65k"
+
+    def test_a_lossy_one_goes_to_opus_whatever_the_target(self, tmp_path,
+                                                          monkeypatch):
+        monkeypatch.setenv("losslessAudioTarget", "flac")
+        done, converted, called = self._encoded(
+            tmp_path, monkeypatch, 2, True, False, "commentary")
+        assert done and converted.endswith(".opus")
+        assert called[0][-3:] == ["-f", "opus", converted + ".part"]
+        # At the rate it is played at, not the one the file gives.
+        assert called[0][called[0].index("-af") + 1] == \
+            "aresample=48000,asetrate=38400.000000,aresample=48000"
 
 
 class TestTheCarriedWording:

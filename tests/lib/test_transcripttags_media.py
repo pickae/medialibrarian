@@ -63,3 +63,18 @@ def test_chapters_survive_a_transcript_written_after_them(audio, tmp_path):
     chapters.write_chapters(str(audio), _ROWS, str(tmp_path))
     transcripttags.embed_transcript(str(audio), str(tmp_path / "book.srt"), str(tmp_path))
     assert chapters.chapter_count(str(audio)) == 2
+
+
+def test_the_cover_survives_a_transcript(audio, tmp_path):
+    cover = tmp_path / "cover.jpg"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64",
+                    "-frames:v", "1", str(cover)], check=True)
+    assert mutagentags.embed_cover(str(audio), str(cover)) == 0
+    chapters.write_chapters(str(audio), _ROWS, str(tmp_path))
+    assert transcripttags.embed_transcript(str(audio), str(tmp_path / "book.srt"),
+                                           str(tmp_path)) == 0
+    assert chapters.chapter_count(str(audio)) == 2
+    assert transcripttags.has_transcript(str(audio))
+    shown = _probe(audio, "-show_entries", "stream_disposition=attached_pic")
+    assert [one["disposition"]["attached_pic"] for one in shown["streams"]
+            if "disposition" in one].count(1) == 1

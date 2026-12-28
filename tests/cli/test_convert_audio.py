@@ -16,7 +16,7 @@ import pytest
 
 from medialib.cli import convert_audio as ca
 from medialib.cli import convert_audio_plan as plan
-from medialib.lib import clioptions, enums, xheaac
+from medialib.lib import clioptions, enums, segments, xheaac
 
 pytestmark = pytest.mark.pure
 
@@ -403,14 +403,20 @@ class TestSplittingAndTheCodec:
                                                    "encoder about its timing"))
         assert self._planner().join_rules("book.flac") == (0, 0, 0)
 
-    def test_aac_joins_wherever_it_was_cut(self, monkeypatch):
-        """The encoder primes its decoder, but the priming is flattened off the
-        chunk as it is encoded - see the chunk's edit-list step - so the join
-        needs no rule of its own."""
+    @pytest.mark.parametrize("downmix, channels", [("stereo", 2), ("mono", 1)])
+    def test_aac_reads_the_rules_off_ffmpegs_encoder(self, monkeypatch, downmix,
+                                                     channels):
+        monkeypatch.setattr(ca, "source_sample_rate", lambda src: 22050)
+        monkeypatch.setattr(ca, "source_channels", lambda src: 2)
         monkeypatch.setattr(ca.xheaac, "encoder_timing",
                             lambda *a: pytest.fail("AAC asked the xhe-aac "
                                                    "encoder about its timing"))
-        assert self._planner(codec="aac").join_rules("book.flac") == (0, 0, 0)
+        asked = []
+        monkeypatch.setattr(ca.xheaac, "ffmpeg_aac_timing",
+                            lambda *a: asked.append(a) or (22050, 1024, 1024))
+        assert self._planner(codec="aac", downmix=downmix).join_rules(
+            "book.flac") == (22050, 1024, 1024)
+        assert asked == [(22050, channels)]
 
     def test_xhe_aac_reads_the_rules_off_the_encoder(self, monkeypatch):
         monkeypatch.setattr(ca, "source_sample_rate", lambda src: 44100)
@@ -1709,7 +1715,7 @@ class TestTheSilencesAWindowProbeFound:
         " | silence_duration: 1.5\n")
 
     def test_each_start_and_end_pair_is_one_midpoint(self):
-        assert ca._silence_midpoints(self._TWO) == pytest.approx(
+        assert segments.silence_midpoints(self._TWO) == pytest.approx(
             [2.750011, 8.0])
 
     def test_a_silence_still_running_at_the_window_end_gives_none(self):
@@ -1717,10 +1723,10 @@ class TestTheSilencesAWindowProbeFound:
         nothing to take the middle of."""
         text = ("[Parsed_silencedetect_0 @ 0x55] silence_start: 12.5\n"
                 "size=N/A time=00:00:14.00 bitrate=N/A speed= 900x\n")
-        assert ca._silence_midpoints(text) == []
+        assert segments.silence_midpoints(text) == []
 
     def test_no_silence_at_all_gives_none(self):
-        assert ca._silence_midpoints("") == []
+        assert segments.silence_midpoints("") == []
 
 
 class TestAnOutputMeasuredShort:

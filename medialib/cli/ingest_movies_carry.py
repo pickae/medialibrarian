@@ -59,6 +59,9 @@ from medialib.lib import (
 __all__ = ["LibraryCarry", "Input"]
 
 
+# What opus is played at, in Hz.
+_OPUS_RATE = 48000
+
 # The bytes a second a track muxed as it is takes at most.
 _LOSSY_RATE = 220_000
 _LOSSLESS_RATE = 1_200_000
@@ -325,8 +328,8 @@ class LibraryCarry:
             self._done(film, "encode")
 
     def _inputs_of(self, movie: str, plan: plexcarry.Plan) -> list:
-        """A film's carried tracks as remux inputs, each lossless one encoded
-        to the run's lossless audio target in the RAM scratch on the way."""
+        """A film's carried tracks as remux inputs, each one that is to be
+        encoded encoded in the RAM scratch on the way."""
         if plan.across is not None:
             return self._cut_inputs(movie, plan, plan.across)
         if plan.timing is None:
@@ -342,7 +345,7 @@ class LibraryCarry:
             if carried.encode:
                 converted = self.lossless_for(self._ram_root, movie, audio)
                 if self._encode(plan.library, audio, converted,
-                                carried.stretch, timing.speed):
+                                carried.stretch, timing.speed, carried.kind):
                     inputs.append(Input(converted, 0, "%d" % delay, carried,
                                         size=os.path.getsize(converted)))
                     continue
@@ -373,7 +376,8 @@ class LibraryCarry:
                 path, stream, begins = plan.library, audio.stream, 0.0
                 if carried.encode:
                     path, stream = self.lossless_for(self._ram_root, movie, audio), 0
-                    if not self._encode(plan.library, audio, path, False, 1.0):
+                    if not self._encode(plan.library, audio, path, False, 1.0,
+                                        carried.kind):
                         raise audiostitch.NotJoined("it could not be encoded")
                     # The converted track starts at 0 wherever its source did.
                     begins = whole.start - audiostitch.piece(path).start
@@ -402,12 +406,14 @@ class LibraryCarry:
         """Where a carried track's converted lossless audio waits for the
         remux: in the RAM scratch beside the film's own
         (:func:`rules.lossless_path`), and let go of with them."""
-        return rules.lossless_path(ram_root, movie, "library%d" % audio.track)
+        path = rules.lossless_path(ram_root, movie, "library%d" % audio.track)
+        return path if audio.lossless else os.path.splitext(path)[0] + ".opus"
 
     def _encode(self, library: str, audio: plexcompare.Audio,
-                converted: str, stretch: bool, speed: float) -> bool:
+                converted: str, stretch: bool, speed: float,
+                kind: str = "soundtrack") -> bool:
         channels = str(audio.channels)
-        target = trackmodel.lossless_audio_target()
+        target = trackmodel.lossless_audio_target() if audio.lossless else "opus"
         filters = []
         if target == "flac":
             encoding = rules.flac_encoding(channels)
@@ -416,11 +422,12 @@ class LibraryCarry:
             convert_args = ["-c:a", "flac"]
             rate = " (%sch)" % channels
         else:
-            bitrate = bitrates.audio_bitrate(channels, "normal")
+            column = "comment" if kind == "commentary" else "normal"
+            bitrate = bitrates.audio_bitrate(channels, column)
             if not bitrate:
                 return False
             encoding = rules.opus_encoding(library, audio.stream, channels,
-                                           bitrate)
+                                           bitrate, column)
             if isinstance(encoding, str):
                 return False
             layout, channels, bitrate = encoding
@@ -431,12 +438,15 @@ class LibraryCarry:
                             + layout)
             rate = " (%sk, %sch)" % (bitrate, channels)
         if stretch:
-            if not audio.rate:
+            # A lossy track's rate is set first: the file gives an HE-AAC one's
+            # as half of what it is played at.
+            hertz = audio.rate if audio.lossless else _OPUS_RATE
+            if not hertz:
                 return False
             # Played faster or slower the way a copy at another frame rate
             # was made: the pitch moves with the speed, and back again here.
-            filters += ["asetrate=%.6f" % (audio.rate / speed),
-                        "aresample=%d" % audio.rate]
+            filters += ([] if audio.lossless else ["aresample=%d" % hertz]) + [
+                "asetrate=%.6f" % (hertz / speed), "aresample=%d" % hertz]
         if os.path.isfile(converted):
             # Resumed: a conversion a run before this one finished.
             return True

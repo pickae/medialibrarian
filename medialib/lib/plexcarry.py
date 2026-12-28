@@ -17,7 +17,8 @@ can take from it:
   audio description in a language neither copy has a soundtrack in. Muxed
   across at the measured offset; a copy that runs at another speed is only
   bridged where the track is being encoded anyway - a lossless one, on its
-  way to the target codec - and a lossy one is left where it is.
+  way to the target codec - or is speech, which another encode does not hurt:
+  a commentary. Any other lossy one is left where it is.
 
 - a better soundtrack in a language the new copy has, beside its own or in
   place of it (:mod:`medialib.lib.bettersound`), in step by that language's own
@@ -63,8 +64,9 @@ class Carried(NamedTuple):
     """One audio track of the library's copy, carried into the new one.
 
     ``kind`` is "soundtrack", "commentary" or "other"; ``encode`` that it is
-    lossless and goes to the run's lossless audio target on its way in,
-    ``stretch`` that it is put to the new copy's speed while it does.
+    encoded on its way in, a lossless one to the run's lossless audio target
+    and a lossy one to opus, ``stretch`` that it is put to the new copy's
+    speed while it does.
     ``transcripts`` are the commentary's
     transcripts beside the library's copy, as ``(srt, two-letter language)``
     - an ``.ass`` with its speakers beside its ``.srt`` among them - none for
@@ -177,17 +179,18 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
             needs_sync(what)
             return
         steady = (own or timing).steady(new.seconds)
-        if not steady and (keep_audio or not track.lossless):
+        if not steady and (keep_audio or not (
+                track.lossless or kind == "commentary")):
             left.append("%s: the existing file runs at another speed, and a "
                         "%s track cannot be put to the new one's without "
                         "encoding it again" % (
                             what, "lossless" if track.lossless else "lossy"))
             return
-        encode = track.lossless and not keep_audio
+        encode = not keep_audio and (track.lossless or not steady)
         audio.append(Carried(track, kind, encode, not steady, found, own,
                              over))
         carried.append(what + (" (to %s%s)" % (
-            lossless_target,
+            lossless_target if track.lossless else "opus",
             "" if steady else ", put to the new file's speed")
             if encode else ""))
 
