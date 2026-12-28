@@ -19,6 +19,7 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Iterable
 
 from medialib import commands
 from medialib.cli import convert_video as rules
@@ -26,6 +27,7 @@ from medialib.cli import convert_video_chapters as chapterwork
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_hdr as hdr
 from medialib.cli import convert_video_probes as probes
+from medialib.cli import convert_video_resume as resume
 from medialib.cli import convert_video_scenes as scenes
 from medialib.cli import convert_video_source as videosource
 from medialib.cli import convert_video_startup as startup
@@ -37,6 +39,7 @@ from medialib.lib import (
     console,
     durationcheck,
     editionchapters,
+    encoderesume,
     enums,
     ffmpegselect,
     formatting,
@@ -106,6 +109,12 @@ class Plan:
         # it is encoded by them instead.
         self.count = 1
         self.measuring: scenes.Measuring | None = None
+        # Its runs as they are handed out, where it is encoded by its scenes.
+        self.cuts: scenes.Cuts | None = None
+        # What an earlier run left of it, to go on from.
+        self.resumed: encoderesume.State | None = None
+        # Whether its encode was ended and saved for a later run.
+        self.saved = False
         # The scratch holding a Dolby Vision intermediate, and whether this file
         # holds the run's one slot for it.
         self.scratch = ""
@@ -161,6 +170,8 @@ class Run:
         # file's: whoever converts one takes this, and the encode that is done
         # reading it hands it back.
         self.dv_slot = threading.Semaphore(1)
+        # The file whose video is being encoded.
+        self.encoding: Plan | None = None
         self.tally = threading.Lock()
 
     def prepare(self, relative: str) -> "Plan | None":
@@ -197,6 +208,8 @@ class Run:
             self._settle_dolby_vision(plan)
             self._note_static_hdr(plan)
             self._settle_picture(plan, geometry, fields)
+            if plan.resumed is not None:
+                self._settle_resumed(plan)
         except _NotConverted as dropped:
             self._release_dv(plan)
             if dropped.skipped:
@@ -242,6 +255,11 @@ class Run:
                     log("Up to date, skipping: " + relative)
                 self.count("skipped")
                 return None
+
+        plan.resumed, why = resume.look_for(plan)
+        if why:
+            self._pass_over_saved(relative, why)
+            return None
 
         # Only mkvmerge writes a file with several cuts, and that is found out
         # here rather than after hours of encoding.
@@ -334,6 +352,25 @@ class Run:
             settings.decode_accel)
         return settings.grain_level
 
+    def _pass_over_saved(self, relative: str, why: str) -> None:
+        log("Encoded in part by an earlier run, but %s. The same options and source "
+            "carry on with it, and -R output starts it over. Skipping: %s"
+            % (why, relative))
+        self.count("skipped")
+
+    def _settle_resumed(self, plan: Plan) -> None:
+        """What is left to do of a film an earlier run saved. Raises
+        :class:`_NotConverted` where an encode made now would not go on from it."""
+        assert plan.resumed is not None
+        why = resume.mismatch(plan)
+        if safety.abort_requested():
+            raise _NotConverted()
+        if why:
+            self._pass_over_saved(plan.relative, why)
+            raise _NotConverted()
+        log("Resuming %s: %d %% already encoded"
+            % (plan.relative, 100 * plan.resumed.share()))
+
     def _settle_auto_profile(self, plan: Plan) -> None:
         """Pick this file's video profile with the vision model (-p auto) and
         re-settle the profile-dependent grain settings on ``plan.settings``."""
@@ -341,18 +378,20 @@ class Run:
         pausecontrol.wait_while_paused()
         if safety.abort_requested():
             return
-        models = [self.profile_llm] if self.profile_llm is not None else None
-        pick = aivideoprofile.classify(
-            plan.source, plan.relative, plan.duration, plan.directory,
-            models=models,
-            decode_accel_args=settings.decode_accel,
-            run_spans=self.profile_spans,
-            run_tally=self.profile_tally,
-            log=log,
-        )
-        settings.video_profile = pick.profile
-        # Raises UnknownProfile for a pick the profile table does not have.
-        rules.profile_args(rules.video_profiles(), pick.profile)
+        if plan.resumed is not None:
+            settings.video_profile = plan.resumed.profile
+        else:
+            models = [self.profile_llm] if self.profile_llm is not None else None
+            settings.video_profile = aivideoprofile.classify(
+                plan.source, plan.relative, plan.duration, plan.directory,
+                models=models,
+                decode_accel_args=settings.decode_accel,
+                run_spans=self.profile_spans,
+                run_tally=self.profile_tally,
+                log=log,
+            ).profile
+        # Raises UnknownProfile for one the profile table does not have.
+        rules.profile_args(rules.video_profiles(), settings.video_profile)
         settings.grain_tune = (
             (settings.svt_av1_hdr or settings.svt_av1_essential)
             and not settings.grain_option
@@ -461,10 +500,13 @@ class Run:
             settings.encoders = rules.encoder_count_for(enc_width, enc_height,
                                                         settings.cores)
             pausecontrol.wait_while_paused()
-            plan.measuring = scenes.measure(
+            plan.measuring = scenes.Measuring(()) if plan.resumed is not None \
+                and plan.resumed.rest is None else scenes.measure(
                 rules.video_source_for(relative, settings.input_dir,
                                        settings.dolby_vision_source),
                 plan.video_duration, (int(width), int(height)), settings)
+        elif plan.resumed is not None:
+            resume.divide(plan)
         else:
             self._settle_chunks(plan)
         self._settle_quality_note(plan, enc_width, enc_height)
@@ -552,6 +594,9 @@ class Run:
         """
         settings = plan.settings
         relative, directory = plan.relative, plan.directory
+        self.encoding = plan
+        if plan.resumed is not None:
+            resume.link(plan)
         try:
             # The audio starts NOW so it runs alongside the video pass: with
             # hardware video decode and encode the CPU is otherwise idle, and
@@ -571,7 +616,16 @@ class Run:
                 self._encode(settings, relative, directory, plan.video_duration,
                              plan.bounds,
                              plan.size_text, scenecuts.describe(plan.cut_kinds),
-                             plan.position, plan.starts, plan.lasts)
+                             plan.position, plan.starts, plan.lasts,
+                             frozenset(at for at, part in enumerate(
+                                 plan.resumed.parts) if part.file)
+                             if plan.resumed is not None else frozenset())
+            if pausecontrol.save_requested() and not safety.abort_requested() \
+                    and not resume.encoded_whole(plan):
+                plan.saved = True
+                pausecontrol.end_job(audio.pid)
+                resume.save(plan)
+            self.encoding = None
             frames, micros, _written = rules.sum_encode_progress(directory)
         finally:
             # The intermediate has been read for the last time - everything
@@ -587,6 +641,8 @@ class Run:
 
         def tail() -> int:
             audio_status = workerpool.join(audio)
+            if plan.saved:
+                return safety.INTERRUPTED_EXIT_STATUS
             chaptered = chaptering() if chaptering is not None else None
             if safety.abort_requested():
                 return safety.INTERRUPTED_EXIT_STATUS
@@ -594,6 +650,7 @@ class Run:
                            audio_status, replacing=plan.replacing,
                            plan=plan, chaptered=chaptered) != 0:
                 return 1
+            resume.forget(plan)
             # Only a file that came out complete counts towards the stats: a
             # skipped or failed one did work that produced nothing, and
             # averaging it in would report a throughput the finished library
@@ -897,6 +954,11 @@ class Run:
         return True
 
     @staticmethod
+    def _all_encoded(directory: str, total: int) -> bool:
+        return all(os.path.isfile(encode._finished_mark(
+            os.path.join(directory, "%04d.mkv" % at))) for at in range(total))
+
+    @staticmethod
     def _show_progress(relative: str, directory: str, duration: float,
                        position: str) -> None:
         """The status row of one file's video pass, pinned from now on."""
@@ -915,10 +977,16 @@ class Run:
         prepared for :meth:`_encode` instead."""
         settings, relative = plan.settings, plan.relative
         assert plan.measuring is not None
-        first = plan.measuring.first()
+        video = rules.video_source_for(relative, settings.input_dir,
+                                       settings.dolby_vision_source)
+        start = plan.resumed.parts[0].first if plan.resumed is not None else None
+        if start is None:
+            first = plan.measuring.first()
+            start = first.start + videosource.start_shift(video) \
+                if first is not None else None
         if safety.abort_requested():
             return True
-        if first is None:
+        if start is None:
             log("Scenes: none could be measured, so the film gets one setting: "
                 + relative)
             settings.scene_grain, settings.encoders = False, 0
@@ -934,30 +1002,44 @@ class Run:
                             plan.position)
         log("%sEncoding %s (%s) scene by scene, %d at a time..."
             % (plan.position, relative, plan.size_text, settings.encoders))
-        video = rules.video_source_for(relative, settings.input_dir,
-                                       settings.dolby_vision_source)
-        settings.first_frame = first.start + videosource.start_shift(video)
-        cuts = scenes.Cuts()
+        settings.first_frame = start
+        cuts = plan.cuts = scenes.Cuts()
         workerpool.run(
-            scenes.chunks(relative, video, plan.video_duration, plan.measuring,
-                          settings, cuts),
+            self._runs_of(plan, video, cuts),
             settings.encoders, encode.encode_video_chunk,
             lambda chunk: (settings, chunk), prepared=True, start_after=1)
-        if safety.abort_requested():
+        if safety.abort_requested() or (pausecontrol.save_requested()
+                                        and not resume.encoded_whole(plan)):
             return True
         log("Scenes: %s: %s" % (cuts.described(), relative))
         encode.reconcat_video_only(relative, cuts.bounds, cuts.starts, cuts.lasts,
                                    plan.video_duration, settings)
         return True
 
+    @staticmethod
+    def _runs_of(plan: Plan, video: str, cuts: scenes.Cuts):
+        """The runs left to encode, for the queue: those an earlier run did not get to,
+        then the ones that follow."""
+        saved = plan.resumed
+        runs: Iterable = plan.measuring or ()
+        if saved is not None:
+            yield from scenes.remaining(plan.relative, saved, cuts)
+            if saved.rest is None:
+                return
+            if saved.rest[1] is not None:
+                runs = scenes.runs_after(runs, saved.rest[1])
+        yield from scenes.chunks(plan.relative, video, plan.video_duration, runs,
+                                 plan.settings, cuts)
+
     def _encode(self, settings, relative: str, directory: str,
                 duration: float, bounds: list, size_text: str,
                 cuts: str = "", position: str = "", starts=(),
-                lasts=()) -> int:
+                lasts=(), encoded=frozenset()) -> int:
         """The video pass, whole or cut at <bounds>, with the status row pinned
         under it. <position> is the file's place in the run (Plan.position),
         <starts> and <lasts> the times of each chunk's first and last frame as
-        far as they are known.
+        far as they are known, and <encoded> the numbers of the chunks that are there
+        already.
 
         A failing pass is deliberately not fatal: the completeness check is the
         single arbiter of whether there is a usable video, so a broken encode skips
@@ -992,10 +1074,13 @@ class Run:
                                       index == total - 1, total))
         # -P is the CHUNK count, not the core count: the count is already sized to
         # fill the encoder, so this is the one place video parallelism lives.
-        _run_chunk_pool(settings, chunks, total)
+        left = [chunk for chunk in chunks if chunk.number not in encoded]
+        if left:
+            _run_chunk_pool(settings, left, len(left))
         # An interrupt must not fall through into the re-concatenation of a
         # half-encoded chunk set.
-        if safety.abort_requested():
+        if safety.abort_requested() or (pausecontrol.save_requested()
+                                        and not self._all_encoded(directory, total)):
             return safety.INTERRUPTED_EXIT_STATUS
         encode.reconcat_video_only(relative, bounds, starts, lasts, duration,
                                    settings)
@@ -1466,11 +1551,14 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
         if status == 0:
             pausecontrol.init(directory)
             ramscratch.add_exit_cleanup([directory])
+    run = Run(settings)
+    pausecontrol.offer_saving(lambda: resume.refusal(run.encoding))
     pausecontrol.start_pause_keys()
     if pausecontrol.pause_keys_active():
         log('Pause: press "p" to pause the video encoding (the %s freed, the '
             "encoders keep their memory and the audio keeps going) and \"r\" to "
-            "carry on. Only for as long as the run lasts."
+            "carry on. Only for as long as the run lasts. Press \"i\" to save what "
+            "is encoded and end the run: the same command carries on with it later."
             % ("NVENC engines are" if settings.hardware_encode
                else "CPU is"))
 
@@ -1482,7 +1570,6 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
     if settings.upscale_stack is not None:
         settings.upscale_script = upscale.write_script(chunk_root)
 
-    run = Run(settings)
     run.llm = llm
     run.profile_llm = profile_llm
     safety.set_run_footer(run.footer)
@@ -1516,7 +1603,7 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
         output.ahead = threading.get_ident()
         sources = probes._sources(settings.input_dir)
         for number, relative in enumerate(sources, 1):
-            if safety.abort_requested():
+            if safety.abort_requested() or pausecontrol.save_requested():
                 return
             plan = run.prepare(relative)
             if plan is not None:
@@ -1560,24 +1647,28 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
             if plan is None:
                 break
             output.live(False)
-            if safety.abort_requested():
+            if safety.abort_requested() or pausecontrol.save_requested():
                 run._release_dv(plan)
                 break
             tail = run.start_convert(plan)
             wait_for_mux()
-            if safety.abort_requested():
+            if safety.abort_requested() or plan.saved:
                 tail()
                 break
             muxing = threading.Thread(target=mux, args=(tail,),
                                       name="convert-video-mux")
             muxing.start()
         wait_for_mux()
+        saving = pausecontrol.save_requested()
+        if saving:
+            safety.request_abort()
         # An interrupt stops the walk instead of counting every remaining
         # file as a failure. The report still goes out, covering the files
         # that did convert.
         if safety.abort_requested():
             queue.close()
-            sys.stderr.write("\nInterrupted - stopping.\n")
+            sys.stderr.write("\nEnded.\n" if saving
+                             else "\nInterrupted - stopping.\n")
             safety.print_run_footer()
             return safety.INTERRUPTED_EXIT_STATUS
     finally:

@@ -142,7 +142,8 @@ class TestTheChunksOfTheRuns:
         monkeypatch.setattr(rules, "build_video_args", args)
         monkeypatch.setattr(scenes.videosource, "start_shift", lambda _p: 0.01)
         cuts = scenes.Cuts()
-        settings = rules.Settings(grain_auto=True, grain_level="7")
+        settings = rules.Settings(grain_auto=True, grain_level="7",
+                                  scene_grain=True)
         chunks = list(scenes.chunks("film.mkv", "/in/film.mkv", 100.02, RUNS,
                                     settings, cuts))
         # The source is asked once, and what every run shares names no grain.

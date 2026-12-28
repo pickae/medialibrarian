@@ -451,13 +451,31 @@ encode written beside it as `<name> (2).mkv` rather than over the top.
 | --- | --- |
 | `p` | every video encoder of the moment stops where it is — however the work is being spread, over the CPU's chunks or the GPU's engines — so the cores or the NVENC engines are free for something else |
 | `r` | they all carry on from exactly where they stopped |
-| `Ctrl+C` | still ends the run and its encoders, paused or not |
+| `i` | the run ends, and what is encoded of the film is kept for a later run to go on from (below) |
+| `Ctrl+C` | still ends the run and its encoders, paused or not; what is encoded is lost |
 
 This frees **computation, not memory**: the encoders are stopped, not unloaded, so
 their RAM and VRAM stay allocated, and the pause lives and dies with the run itself
-(there is no pausing across a reboot, or from another terminal). Audio, one short
+(there is no pausing across a reboot, or from another terminal: `i` is for that). Audio, one short
 single-threaded process per track, deliberately keeps going. The time spent paused
 is reported separately and kept out of the run's throughput figures.
+
+**An encode can be saved and carried on with later.** After `i` the encoders finish the
+frames they hold, which takes some seconds up to a minute, and the run ends with status
+130. A film that is only being muxed at that moment is finished first. The encoded part
+lies in a hidden folder where the film will be, `.<name>.resume`; starting the same command
+again goes on from there (`Resuming <name>: 61 % already encoded`), and the folder goes once
+the finished film passed its length check. It can be done as often as wanted: the film has
+the same frames at the same times as one encoded in one go. The soundtracks are made again,
+which is quick.
+
+- The film goes on only with the same source and the same video options. With others it is
+  skipped, and the run says what differs. `-R output` starts it over.
+- The same is asked of the encoder. An ffmpeg that was updated since, and writes a stream
+  the kept part cannot be joined to, passes the film over too.
+- If the output folder's disk is too full to keep it, the run is paused instead and says how
+  much is missing. `i` tries again, `r` carries on encoding.
+- `Ctrl+C` while it is being saved gives up on that.
 
 ---
 

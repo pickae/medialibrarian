@@ -82,7 +82,7 @@ finishes the download in flight before stopping.
 ## Pausing a run
 
 Stopping is not the only way out of "I need this machine back". `convert-video`,
-whose runs are the long ones, also takes `p` and `r` from the console: `p` stops every
+whose runs are the long ones, also takes `p`, `r` and `i` from the console: `p` stops every
 video encoder of the moment where it is and `r` has them all carry on. The pause
 reaches every encoder whatever the run is doing — a whole file, the chunks of one
 spread across the CPU, or the engines of a GPU. What it frees is **computation, not memory**: a stopped encoder
@@ -91,6 +91,10 @@ while, not for freeing them. It also lasts only as long as the run, and the run'
 own report keeps the waiting out of its throughput figures. `Ctrl+C` still
 works while paused — the encoders are continued first, so that a stopped one is never
 left behind holding the memory the pause never released.
+
+`i` gives the machine back altogether, memory included: the run ends, and what is
+encoded of the film stays in a hidden folder beside where it will be, for the same command
+to [go on from](commands/convert-video.md) later, also after a reboot.
 
 ## The output folder must not sit inside the input
 

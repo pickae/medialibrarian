@@ -13,6 +13,8 @@ While it runs:
                   something else. Their memory is NOT released, and the pause lasts
                   only as long as the run. Audio keeps encoding.
     r             Resume: every paused encoder carries on where it stopped.
+    i             End the run and keep what is encoded of the film beside where it
+                  will be: the same command goes on from there.
                   (Ctrl+C still ends the run, paused or not.)
 
 Options:

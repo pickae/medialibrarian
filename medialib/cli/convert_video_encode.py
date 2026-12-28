@@ -84,6 +84,8 @@ def run_quiet_encode(argv: list, label: str = "",
     which is what makes one keypress reach all of them at once. One on the
     card (<card>, :func:`card_job`) runs in its turn there.
     """
+    if pausecontrol.save_requested():
+        return safety.INTERRUPTED_EXIT_STATUS
     output = toolcapture.ToolOutput()
     try:
         with (modelserver.card_turn(card[0], card[1], log) if card
@@ -91,8 +93,9 @@ def run_quiet_encode(argv: list, label: str = "",
             status = pausecontrol.run_pausable(argv, output=output)
     except gpu.TurnAborted:
         return 130
-    # An encode the interrupt ended is no failure of its own.
-    if status != 0 and not safety.abort_requested():
+    # An encode the interrupt ended, or the saving of the run, is no failure.
+    if status != 0 and not safety.abort_requested() \
+            and not pausecontrol.save_requested():
         toolcapture.report_failure(toolcapture.finished(
             argv, status, output, label=label, tool=tool))
     return status
@@ -118,14 +121,27 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
             args = rules.with_first_filter(args, FROM_FIRST_FRAME)
         args += " -output_ts_offset %.6f" % settings.first_frame
     if settings.upscale_size:
-        return run_upscaled_encode(settings, source, args, progress, out, 0, -1,
-                                   relative)
+        return _mark_finished(out, run_upscaled_encode(
+            settings, source, args, progress, out, 0, -1, relative))
     argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
              "-y"] + settings.decode_accel.split()
             + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
             + ["-f", "matroska", out])
-    return run_quiet_encode(argv, relative, card=card_job(settings, args))
+    return _mark_finished(out, run_quiet_encode(argv, relative,
+                                                card=card_job(settings, args)))
+
+
+def encode_one_frame(settings, source: str, args: str, out: str, label: str) -> int:
+    """The first frame of <source> encoded with <args> into <out>."""
+    if settings.upscale_size:
+        return run_upscaled_encode(settings, source, args, os.devnull, out, 0, 1, label)
+    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
+             *toolcapture.ffmpeg_loglevel(), "-nostats", "-y"]
+            + settings.decode_accel.split()
+            + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
+            + ["-frames:v", "1", "-f", "matroska", out])
+    return run_quiet_encode(argv, label, card=card_job(settings, args))
 
 
 def run_upscaled_encode(settings, source: str, args: str, progress: str,
@@ -137,7 +153,8 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     it is handed frame numbers, and its crop and resize replace ffmpeg's filter
     chain. A failure removes what was written, because the ffmpeg at the end of
     the pipe finishes cleanly on whatever it was given, and a chunk that stopped
-    a few frames short would otherwise pass for a whole one.
+    a few frames short would otherwise pass for a whole one. A run that is being
+    saved keeps it, and looks at how far it got.
     """
     encode = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
                *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
@@ -155,7 +172,7 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     status = run_quiet_encode(upscale.pipeline_argv(
         settings.upscale_stack, settings.upscale_script, values, encode),
         label, tool="vspipe | ffmpeg", card=card_job(settings, args))
-    if status != 0:
+    if status != 0 and not pausecontrol.save_requested():
         safety.remove_quietly(out)
     return status
 

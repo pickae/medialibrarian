@@ -53,6 +53,8 @@ While it runs:
                   something else. Their memory is NOT released, and the pause lasts
                   only as long as the run. Audio keeps encoding.
     r             Resume: every paused encoder carries on where it stopped.
+    i             End the run and keep what is encoded of the film beside where it
+                  will be: the same command goes on from there.
                   (Ctrl+C still ends the run, paused or not.)
 
 Options:"""
@@ -1002,6 +1004,16 @@ def with_grain(args: str, level: int, settings) -> str:
         if params else args
 
 
+def shared_video_args(video: str, settings) -> str:
+    """The video arguments of a file as far as they are the same for all of it: with
+    ``scene_grain`` they name no grain."""
+    if settings.scene_grain:
+        settings = Settings(**{**settings.__dict__, "grain_auto": False,
+                               "grain_level": "0"})
+    return build_video_args(profile_args(video_profiles(), settings.video_profile),
+                            video, settings)
+
+
 def build_video_args(base: str, path: str, settings) -> str:
     """``buildVideoArgs``: the COMPLETE video output-argument string for a file.
 
@@ -1181,6 +1193,25 @@ def sum_encode_progress(directory: str) -> tuple:
         micros += one_micros
         written += one_written
     return frames, micros, written
+
+
+def kept_progress_path(directory: str) -> str:
+    """The file that says how much of a film an earlier run encoded, in the words of
+    ffmpeg's progress files."""
+    return os.path.join(directory, "kept.progress")
+
+
+def _kept_progress(directory: str) -> tuple:
+    """That file's (microseconds, bytes)."""
+    said = {}
+    try:
+        with open(kept_progress_path(directory), encoding="ascii") as handle:
+            for line in handle:
+                key, _sep, value = line.strip().partition("=")
+                said[key] = _as_int(value)
+    except OSError:
+        pass
+    return said.get("out_time_us", 0), said.get("total_size", 0)
 
 
 def _as_int(value: str) -> int:
@@ -1420,19 +1451,21 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
     minimum_label = 12
 
     frames, micros, written = sum_encode_progress(directory)
+    kept, kept_bytes = _kept_progress(directory)
     elapsed = max(0, now - start - max(0, paused_now - paused_at_start))
     total = formatting.awk_number(total_seconds)
 
-    percent = 0.0 if total <= 0 else min(micros / (total * 1000000) * 100, 100)
-    if percent > 0.5:
-        eta = formatting.fmt_clock("%d" % (elapsed * (100 - percent) / percent))
+    percent, new = (0.0 if total <= 0 else min(done / (total * 1000000) * 100, 100)
+                    for done in (micros + kept, micros))
+    if new > 0.5:
+        eta = formatting.fmt_clock("%d" % (elapsed * (100 - percent) / new))
     else:
         eta = "--:--"
     # Withheld for as long as the ETA is, and as rough as it is early on: the
     # opening of a film - titles, black - is cheaper than what follows.
-    if percent > 0.5 and written > 0:
+    if new > 0.5 and written > 0:
         estimate = "~" + formatting.fmt_bytes(
-            written * total * 1000000 / micros)
+            (written + kept_bytes) * total * 1000000 / (micros + kept))
     else:
         estimate = "--"
     fps = 0.0 if elapsed <= 0 else frames / elapsed
