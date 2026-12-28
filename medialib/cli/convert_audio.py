@@ -887,10 +887,10 @@ class Run:
                                self.downmix)
 
     def encoded_rate(self, source: str) -> int:
-        """The sample rate the xHE-AAC encoder is given a source at."""
+        """The sample rate the encoder is given a source at."""
         fit = self.fit_of(source)
-        return xheaac.input_sample_rate(
-            fit.rate if fit is not None else source_sample_rate(source))
+        rate = fit.rate if fit is not None else source_sample_rate(source)
+        return xheaac.input_sample_rate(rate) if self.codec == "xheaac" else rate
 
     def lifts_out(self, relative: str, source: str, source_bitrate: int,
                   threshold: int) -> bool:
@@ -902,10 +902,9 @@ class Run:
         fit = self.fit_of(source)
         if fit is None:
             return True
-        rate = (self.encoded_rate(source) if self.codec == "xheaac"
-                else fit.rate)
         return source_channels(source) == fit.channels and (
-            self.codec == "opus" or source_sample_rate(source) == rate)
+            self.codec == "opus"
+            or source_sample_rate(source) == self.encoded_rate(source))
 
     @property
     def mono(self) -> bool:
