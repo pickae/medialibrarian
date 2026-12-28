@@ -111,7 +111,7 @@ class TestTheFolder:
 
     def test_its_name(self):
         folder = er.folder_for("/out/Some Film (2020).mkv")
-        assert folder == "/out/.Some Film (2020).resume"
+        assert os.path.split(folder) == ("/out", ".Some Film (2020).resume")
         assert er.is_folder(os.path.basename(folder))
         assert not er.is_folder("Some Film.resume") and not er.is_folder(".resumed")
 

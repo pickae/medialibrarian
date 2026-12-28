@@ -1672,6 +1672,8 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
             safety.print_run_footer()
             return safety.INTERRUPTED_EXIT_STATUS
     finally:
+        # The key means nothing to what the process does after this run.
+        pausecontrol.offer_saving(None)
         # The encoders first: the waits below can be long ones, and everything
         # an interrupted encoder still does is thrown away. A second Ctrl+C
         # meanwhile would leave them running with nobody to end them.
