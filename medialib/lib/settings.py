@@ -498,9 +498,10 @@ SETTINGS: tuple[Setting, ...] = (
             "only number is handed to a language model to search the web for "
             "its table of contents (the `contents-search` task, see "
             "docs/models.md); its titles are taken only when there is one for "
-            "every chapter. Only a model that can search is asked - Claude, or "
-            "one behind `llmHarness`: `on` or `off`",
-            ("concat-audio", "convert-and-concat"), "on"),
+            "every chapter, or when they agree with the names that were heard "
+            "in the recording. Only a model that can search is asked - Claude, "
+            "or one behind `llmHarness`: `on` or `off`",
+            ("concat-audio", "convert-and-concat", "generate-chapters"), "on"),
     Setting("bookTagsLlm", "Whether a joined book's empty metadata tags "
             "(title, author, narrator, series, series index, year, language, "
             "abridged) are looked up by a language model on the web (the "
