@@ -193,7 +193,7 @@ def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
     os.makedirs(directory, exist_ok=True)
     out = os.path.join(directory, "%04d.mkv" % index)
 
-    args = chunk.args or rules.build_video_args(
+    args = rules.build_video_args(
         rules.profile_args(rules.video_profiles(), settings.video_profile),
         source, settings)
     progress = os.path.join(directory, "prog.%04d" % index)

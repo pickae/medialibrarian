@@ -1,5 +1,5 @@
 """convert-video's saved films, without an encoder: what is asked before one is gone on
-with, and how what is left of it is handed out."""
+with."""
 
 from __future__ import annotations
 
@@ -10,43 +10,11 @@ import pytest
 
 from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_resume as resume
-from medialib.cli import convert_video_scenes as scenes
 from medialib.cli import ingest_movies
-from medialib.lib import encoderesume, encoderuns
+from medialib.lib import encoderesume
 from medialib.lib.encoderesume import Part, State
 
 pytestmark = pytest.mark.pure
-
-GRAIN = "-c:v libsvtav1 -svtav1-params film-grain=%d:tune=0"
-PARTS = [Part("0", 0.0, 3.96, False, GRAIN % 4, "0000.part", 100, 4.0),
-         Part("3.980", 4.0, 9.96, False, GRAIN % 4),
-         Part("9.980", 10.0, 19.96, False, GRAIN % 9)]
-
-
-def _state(rest):
-    return State(source=None, options={}, args="", profile="", end="19.980",
-                 parts=PARTS, rest=rest)
-
-
-def test_every_part_is_known_before_the_first_is_encoded():
-    """A run saved again at once must not lose those it had not come to."""
-    cuts = scenes.Cuts()
-    left = scenes.remaining("film.mkv", _state(("19.980", 20.0)), cuts)
-    assert cuts.bounds == ["0", "3.980", "9.980", "19.980"]
-    assert cuts.rest == ("19.980", 20.0) and cuts.levels == [4, 4, 9]
-    assert [(chunk.number, chunk.start, chunk.args) for chunk, _seconds in left] \
-        == [(1, "3.980", GRAIN % 4), (2, "9.980", GRAIN % 9)]
-
-
-def test_the_runs_that_follow_begin_where_it_had_come_to():
-    def run(start, end, *at):
-        return encoderuns.Run(before=None, start=start, end=end, last=end - .04,
-                              final=False, scenes=at, grain=0)
-    runs = [run(0.0, 20.0, 0.0), run(20.0, 40.0, 20.0, 30.0), run(40.0, 60.0, 40.0)]
-    assert list(scenes.runs_after(runs, 20.0)) == runs[1:]
-    begun = list(scenes.runs_after(runs, 25.0))
-    assert (begun[0].start, begun[0].scenes, begun[1]) == (25.0, (30.0,), runs[2])
-
 
 def test_the_free_memory_of_the_moment_is_no_other_setting():
     assert resume._comparable("-svtav1-params low-memory=1:tune=0 -crf 24") \
@@ -63,10 +31,10 @@ def plan(tmp_path):
                                  source=str(source), video_duration=20.0,
                                  output=str(tmp_path / "out" / "film.mkv"),
                                  directory=str(tmp_path / "chunks"))
-    state = _state(None)
-    state.source = encoderesume.source_of(str(source), 20.0)
-    state.options = resume.options_of(settings)
-    state.parts = [Part("0", 0.0, None, True, "", "kept", 25, 20.0)]
+    state = State(source=encoderesume.source_of(str(source), 20.0),
+                  options=resume.options_of(settings), args="", profile="",
+                  end="20.000",
+                  parts=[Part("0", 0.0, None, True, "kept", 25, 20.0)])
     encoderesume.save(encoderesume.folder_for(plan.output), state,
                       {0: lambda path: bool(open(path, "w").close()) or True})
     return plan

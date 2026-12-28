@@ -161,14 +161,6 @@ def test_a_film_stopped_three_times_has_every_frame(runs, film, monkeypatch):
     assert not os.path.exists(runs.folder)
 
 
-def test_the_runs_of_its_scenes_go_on_too(runs, film, monkeypatch):
-    status, said = runs.start("-S", "grain", stop_after=10, monkeypatch=monkeypatch)
-    assert status == 130 and "Saved" in said, said
-    status, said = runs.start("-S", "grain", monkeypatch=monkeypatch)
-    assert status == 0 and "Resuming Some Film.mkv" in said, said
-    assert _frames(runs.output) == pytest.approx(_frames(film), abs=0.002)
-
-
 def test_another_option_or_source_passes_it_over(runs, monkeypatch):
     assert runs.start(stop_after=8, monkeypatch=monkeypatch)[0] == 130
     kept = sorted(os.listdir(runs.folder))

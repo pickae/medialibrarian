@@ -50,7 +50,6 @@ measured.
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
 | `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
-| `-S <grain\|off>` | encodes a film scene by scene, with a grain level for each stretch of it; off by default | [Scene by scene](#scene-by-scene--s) |
 | `-F <tritium\|hdr\|essential\|mainline>` | pins every file to one SVT-AV1 build instead of choosing per file | [Which ffmpeg build](#which-ffmpeg) |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
 | `-k` | keeps every track except the video as the source has it (below) | — |
@@ -271,31 +270,6 @@ closing stats.
 Synthesis is **lossy and irreversible**: the grain is denoised out of the stored
 picture and a player re-generates a similar-looking one, so what comes back is an
 imitation of it.
-
-### Scene by scene (`-S`)
-
-`-S grain` gives each part of a film the grain it has, where one level for the whole
-of it is too much for its clean scenes and too little for its grainy ones.
-
-- The film is cut into runs of whole scenes, at least 20 seconds each. Neighbours
-  with about the same grain are one run.
-- Each run is measured, then encoded with its own level. Encoding starts while the
-  rest of the film is still being measured. That measuring reads the whole film
-  once more.
-- The log says what came of it, for example `Scenes: 184 runs, grain 8-31`. `-v`
-  names every run.
-- As many runs are encoded at once as the cores and the free memory allow: at 2160p
-  each encoder is reckoned at 18 GiB, and up to three run side by side on 32 cores,
-  where such a film is otherwise encoded in one piece.
-- On a build with its own per-scene grain analysis, the measured level takes the
-  place of that analysis. The encoder does that analysis on a single thread, which
-  holds a 2160p encode back.
-
-It is for the AV1 software presets while the grain is measured or estimated, and is
-refused beside a `-g` level, `-g off` or `-u`. A file for which `-p auto` picks a
-preset without synthesised grain, and one that keeps its real grain (`av1Grain` on
-SVT-AV1-HDR), is encoded as without it. So is a film whose scenes cannot be
-measured; the log says so.
 
 ## User profiles
 

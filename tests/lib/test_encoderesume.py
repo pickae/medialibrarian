@@ -42,7 +42,7 @@ class TestWhatAStoppedEncodeHolds:
 
 
 class TestThePartCutInTwo:
-    PART = Part("9.98", 10.0, 19.96, False, "-args")
+    PART = Part("9.98", 10.0, 19.96, False)
 
     def _split(self, times, part=PART, zero=9.98):
         return er.split(part, zero, times, _near)
@@ -50,7 +50,7 @@ class TestThePartCutInTwo:
     def test_the_rest_begins_at_the_next_frame(self):
         done, rest = self._split([0.02 + at / 25 for at in range(101)])
         assert (done.first, done.last, done.frames) == (10.0, 13.96, 100)
-        assert (rest.first, rest.last, rest.args) == (14.0, 19.96, "-args")
+        assert (rest.first, rest.last) == (14.0, 19.96)
         assert 13.96 < float(rest.cut) < 14.0
         assert not done.final and not rest.final and not rest.file
 
@@ -117,8 +117,8 @@ class TestTheFolder:
 
     def test_what_is_saved_is_read_back(self, tmp_path):
         folder = str(tmp_path / ".film.resume")
-        state = _state(Part("0", 0.0, 1.0, False, "", "kept", 25, 10.0),
-                       Part("1.02", 1.04, None, True), rest=None)
+        state = _state(Part("0", 0.0, 1.0, False, "kept", 25, 10.0),
+                       Part("1.02", 1.04, None, True))
         assert er.save(folder, state, {0: self._write("one")})
         read = er.load(folder)
         assert read == state and read.parts[0].file == "0000.part"
@@ -126,17 +126,17 @@ class TestTheFolder:
 
     def test_a_piece_saved_before_is_left_as_it_is(self, tmp_path):
         folder = str(tmp_path / ".film.resume")
-        state = _state(Part("0", 0.0, 1.0, False, "", "kept"), Part("1", 1.04, None, True))
+        state = _state(Part("0", 0.0, 1.0, False, "kept"), Part("1", 1.04, None, True))
         er.save(folder, state, {0: self._write("one")})
         state = er.load(folder)
-        state.parts[1] = Part("1", 1.04, 2.0, False, "", "kept")
+        state.parts[1] = Part("1", 1.04, 2.0, False, "kept")
         assert er.save(folder, state, {1: self._write("two")})
         assert [(tmp_path / ".film.resume" / part.file).read_text()
                 for part in er.load(folder).parts] == ["one", "two"]
 
     def test_a_failed_save_leaves_the_earlier_one(self, tmp_path):
         folder = str(tmp_path / ".film.resume")
-        state = _state(Part("0", 0.0, None, True, "", "kept"))
+        state = _state(Part("0", 0.0, None, True, "kept"))
         er.save(folder, state, {0: self._write("one")})
         before = er.load(folder)
         assert not er.save(folder, _state(Part("0", 0.0, None, True)),
@@ -153,7 +153,7 @@ class TestTheFolder:
     @pytest.mark.parametrize("spoil", ["cut", "version", "piece", "field"])
     def test_one_that_is_not_whole_is_none(self, tmp_path, spoil):
         folder = tmp_path / ".film.resume"
-        er.save(str(folder), _state(Part("0", 0.0, None, True, "", "kept")),
+        er.save(str(folder), _state(Part("0", 0.0, None, True, "kept")),
                 {0: self._write("one")})
         path = folder / er.NAME
         said = json.loads(path.read_text())
@@ -168,7 +168,7 @@ class TestTheFolder:
 
     def test_dropping_takes_only_its_own_files(self, tmp_path):
         folder = tmp_path / ".film.resume"
-        er.save(str(folder), _state(Part("0", 0.0, None, True, "", "kept")),
+        er.save(str(folder), _state(Part("0", 0.0, None, True, "kept")),
                 {0: self._write("one")})
         (folder / "note.txt").write_text("mine")
         er.drop(str(folder))

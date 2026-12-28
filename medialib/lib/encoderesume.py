@@ -49,14 +49,12 @@ class Source:
 class Part:
     """A stretch of the film: ``cut`` is where the source is sought to for it, as it is
     written, and ``first`` and ``last`` the times of its frames, None where they are
-    not known. ``args`` are its encoder arguments where they are its own. ``file`` is
-    its piece in the folder, "" for one still to be encoded."""
+    not known. ``file`` is its piece in the folder, "" for one still to be encoded."""
 
     cut: str
     first: float | None
     last: float | None
     final: bool
-    args: str = ""
     file: str = ""
     frames: int = 0
     seconds: float = 0.0
@@ -64,8 +62,7 @@ class Part:
 
 @dataclass
 class State:
-    """What ``resume.json`` holds. ``end`` is where the last part ends. ``rest`` is the
-    cut and the first frame of what was not divided into parts yet."""
+    """What ``resume.json`` holds. ``end`` is where the last part ends."""
 
     source: Source
     options: dict
@@ -73,7 +70,6 @@ class State:
     profile: str
     end: str
     parts: list[Part] = field(default_factory=list)
-    rest: tuple | None = None
 
     def share(self) -> float:
         """How much of the film is encoded, from 0 to 1."""
@@ -193,13 +189,13 @@ def split(part: Part, zero: float, times: Sequence[float],
     after = next((time for time in around if time > last), None)
     if after is None:
         return None
-    done = Part(part.cut, part.first, last, False, part.args, "kept", frames,
+    done = Part(part.cut, part.first, last, False, "kept", frames,
                 seconds + step)
     if part.last is not None and after > part.last + step / 2:
         done.last, done.final = part.last, part.final
         return done, None
     return done, Part("%.3f" % scenecuts.seek_point(last, after), after, part.last,
-                      part.final, part.args)
+                      part.final)
 
 
 def take(path: str, dest: str, frames: int, shift: bool) -> bool:

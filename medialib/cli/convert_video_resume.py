@@ -48,7 +48,6 @@ def options_of(settings) -> dict:
         "-m": settings.max_resolution,
         "-u": settings.upscale_resolution,
         "-c": bool(settings.crop_wanted),
-        "-S": ",".join(sorted(settings.per_scene or ())),
     }
 
 
@@ -58,9 +57,11 @@ def video_of(plan) -> str:
                                   plan.settings.dolby_vision_source)
 
 
-def _shared_args(plan) -> str:
-    """The encoder arguments of the film, without what its scenes have of their own."""
-    return rules.shared_video_args(video_of(plan), plan.settings)
+def _args_of(plan) -> str:
+    """The encoder arguments of the film."""
+    return rules.build_video_args(
+        rules.profile_args(rules.video_profiles(), plan.settings.video_profile),
+        video_of(plan), plan.settings)
 
 
 def _comparable(args: str) -> str:
@@ -94,7 +95,7 @@ def mismatch(plan) -> str:
     """Why an encode made now would not go on from the saved one, or "": asked once
     everything about the film is settled."""
     state = plan.resumed
-    args = _shared_args(plan)
+    args = _args_of(plan)
     if _comparable(args) != state.args:
         return "the encoder would now be given other settings"
     encoded = next((part for part in state.parts if part.file), None)
@@ -102,7 +103,7 @@ def mismatch(plan) -> str:
         return ""
     trial = os.path.join(plan.directory, "trial.mkv")
     status = encode.encode_one_frame(plan.settings, video_of(plan),
-                                     encoded.args or args, trial, plan.relative)
+                                     args, trial, plan.relative)
     made = encoderesume.header(trial) if status == 0 else ""
     safety.remove_quietly(trial)
     if safety.abort_requested() or pausecontrol.save_requested():
@@ -146,12 +147,7 @@ def link(plan) -> None:
 
 def encoded_whole(plan) -> bool:
     """Whether every part of the film is encoded."""
-    if plan.cuts is not None:
-        count = len(plan.cuts.starts)
-        if not count or not plan.cuts.finals[-1]:
-            return False
-    else:
-        count = max(0, len(plan.bounds) - 1)
+    count = max(0, len(plan.bounds) - 1)
     names = ["%04d.mkv" % at for at in range(count)] or ["video.mkv"]
     return all(os.path.isfile(encode._finished_mark(os.path.join(plan.directory, name)))
                for name in names)
@@ -184,7 +180,7 @@ def save(plan) -> bool:
     parts: list[Part] = []
     bring: dict = {}
     for index, part in enumerate(_parts_of(plan)):
-        whole = plan.cuts is None and not plan.bounds
+        whole = not plan.bounds
         path = os.path.join(plan.directory,
                             "video.mkv" if whole else "%04d.mkv" % index)
         if part.file or not os.path.exists(path):
@@ -212,11 +208,10 @@ def save(plan) -> bool:
             parts.append(left)
     state = State(
         source=encoderesume.source_of(plan.source, plan.video_duration),
-        options=options_of(settings), args=_comparable(_shared_args(plan)),
+        options=options_of(settings), args=_comparable(_args_of(plan)),
         profile=settings.video_profile,
-        end=plan.cuts.bounds[-1] if plan.cuts is not None
-        else plan.bounds[-1] if plan.bounds else "%.3f" % plan.video_duration,
-        parts=parts, rest=plan.cuts.rest if plan.cuts is not None else None)
+        end=plan.bounds[-1] if plan.bounds else "%.3f" % plan.video_duration,
+        parts=parts)
     if not any(part.file for part in parts):
         log("Nothing of it is encoded yet, so nothing is saved: " + plan.relative)
         return False
@@ -232,12 +227,7 @@ def save(plan) -> bool:
 def _parts_of(plan) -> list[Part]:
     """The film as the run divided it, with what an earlier run saved of it."""
     saved = plan.resumed.parts if plan.resumed is not None else []
-    if plan.cuts is not None:
-        cuts = plan.cuts
-        parts = [Part(cuts.bounds[at], cuts.starts[at], cuts.lasts[at],
-                      cuts.finals[at], cuts.args[at])
-                 for at in range(len(cuts.starts))]
-    elif plan.bounds:
+    if plan.bounds:
         total = len(plan.bounds) - 1
         parts = [Part(plan.bounds[at], plan.starts[at] if plan.starts else None,
                       plan.lasts[at] if plan.lasts else None, at == total - 1)
