@@ -44,9 +44,11 @@ from medialib.lib import (
     errorlog,
     ffmpegselect,
     gpu,
+    hostmem,
     instructions,
     llmclient,
     llmroster,
+    mediaprobe,
     modelserver,
     ramscratch,
     redo,
@@ -55,6 +57,7 @@ from medialib.lib import (
     safety,
     toolcapture,
     tooldeps,
+    transcriptparts,
     transcripttags,
     treewalk,
     whisper,
@@ -214,6 +217,8 @@ class Run:
         self.failed_file = os.path.join(counter_dir, "failed")
         self.unnamed_file = os.path.join(counter_dir, "unnamed")
         self.total = total
+        # What a run that transcribes settles before its workers start.
+        self.longest_part = transcriptparts.MOST_SECONDS
         self.lyrics = lyrics
         self.diarize = diarize
         # Only the cued formats want their lines cut at the words: a
@@ -510,31 +515,106 @@ class Run:
         output is where they are."""
         return whisper.detected_languages(done.output.lines())
 
+    def _join(self, parts: list, work: str, whisper_out: str) -> None:
+        """The transcripts of a long recording's parts as the one whisper would
+        have written of it whole, and the cues lyrics are made from likewise."""
+        formats = {self.fmt}
+        if self.lyrics and self.fmt not in CUED_FORMATS:
+            formats.add("srt")
+        for fmt in formats:
+            texts = []
+            for path, start in parts:
+                stem = os.path.splitext(os.path.basename(path))[0]
+                with open(os.path.join(work, stem + "." + fmt),
+                          encoding="utf-8", errors="replace") as handle:
+                    texts.append((handle.read(), start))
+            safety.write_text(os.path.splitext(whisper_out)[0] + "." + fmt,
+                              transcriptparts.joined(fmt, texts))
+
+    def _side_by_side(self, made: dict, work: str) -> None:
+        """The parts of a run's only recording through as many whisper processes
+        at once as the card holds. Each works out what it hears of a part on the
+        CPU before the GPU has anything to do; with two, one does that while the
+        other is on the GPU.
+
+        What a part is missing afterwards is left for the caller, which tries it
+        again and reports it."""
+        width = min(int(self.model.get("jobs") or 1), len(made))
+        if self.total != 1 or width < 2 or self.model.get("device") != "cuda":
+            return
+
+        def run(paths: list) -> None:
+            # Between two threads a stop raises in whichever waits for the card.
+            with contextlib.suppress(gpu.TurnAborted), \
+                    whisper.on_card(self.model, log) as now:
+                toolcapture.run(self._whisper(paths, work, now), tool="whisper",
+                                report=False)
+
+        with ThreadPoolExecutor(width) as pool:
+            paths = list(made)
+            for done in [pool.submit(run, paths[at::width]) for at in range(width)]:
+                done.result()
+
     def transcribe_one(self, ready: tuple) -> None:
         """One prepared input through whisper into its mirrored transcript;
-        its work directory goes when it is done."""
+        its work directory goes when it is done. One too long for whisper to
+        hold goes through it in parts."""
         relative, for_whisper, work = ready
         try:
             log("Transcribing: " + relative)
             whisper_out = self._whisper_out(for_whisper, work)
+            seconds = mediaprobe.seconds(for_whisper)
+            parts = [(for_whisper, 0.0)]
+            count = transcriptparts.count(seconds, self.longest_part)
+            if self.diarize:
+                # Whole or not at all: a voice is told apart within one part
+                # only, and the first speaker of the next is somebody else.
+                if not transcriptparts.fits_whole(
+                        seconds, hostmem.available_ram_bytes()):
+                    runlog.error("%s: %d hours are too long to tell the speakers "
+                                 "apart in this host's memory; split it, or "
+                                 "transcribe it without -d"
+                                 % (relative, seconds // 3600))
+                    parts = []
+            elif count > 1:
+                log("%d hours are transcribed in %d parts: %s"
+                    % (seconds // 3600, count, relative))
+                parts = transcriptparts.cut(for_whisper, seconds, count, work)
+                if not parts and not safety.abort_requested():
+                    runlog.error("could not be cut into parts: " + relative)
+            if not parts:
+                self.record_failure()
+                self.report_progress("failed: " + relative, failed=True)
+                return
+            made = {path: self._whisper_out(path, work) for path, _start in parts}
             if self.whisperx:
                 whisper.ready_whisperx(log)
 
             def attempt(plan=None, report=True):
                 with whisper.on_card(plan or self.model, log) as now:
                     ran = toolcapture.run(
-                        self._whisper([for_whisper], work, now),
+                        self._whisper([path for path, out in made.items()
+                                       if not os.path.isfile(out)], work, now),
                         relative, tool="whisper", report=report,
                         # The status alone is not the evidence: whisper exits
                         # 0 after a CUDA out-of-memory error, having written
                         # nothing.
-                        verify=lambda: ("" if os.path.isfile(whisper_out)
+                        verify=lambda: ("" if all(map(os.path.isfile,
+                                                      made.values()))
                                         else "wrote no transcript"))
                 if ran.ok and (now.get(whisper.FELL_BACK)
                                or plan is not None):
                     whisper.note_fallback(self.ram_root, relative)
                 return ran
 
+            if len(parts) > 1:
+                self._side_by_side(made, work)
+                if safety.abort_requested():
+                    return
+                if all(map(os.path.isfile, made.values())):
+                    self._join(parts, work, whisper_out)
+                    self._keep(relative, whisper_out)
+                    return
             done = attempt(report=not self.cpu_retry)
             if not done.ok and self.cpu_retry and not safety.abort_requested():
                 cpu = whisper.on_the_cpu(self.model)
@@ -549,6 +629,8 @@ class Run:
                 detections = self._detections(done)
                 self._say_language(relative, detections[0]
                                    if detections else None)
+                if len(parts) > 1:
+                    self._join(parts, work, whisper_out)
                 self._keep(relative, whisper_out)
             else:
                 self.record_failure()
@@ -574,8 +656,15 @@ class Run:
         a failed group costs is that retry, never the inputs it did finish.
         """
         label, members = group
+        long = [member for member in members if len(members) > 1
+                and transcriptparts.count(mediaprobe.seconds(member[1]),
+                                          self.longest_part) > 1]
+        members = [member for member in members if member not in long]
+        for member in long:
+            self.transcribe_one(member)
         if len(members) == 1:
             self.transcribe_one(members[0])
+        if len(members) < 2:
             return
         retry = []
         output_dir = tempfile.mkdtemp(prefix="whisper.group.",
@@ -927,6 +1016,9 @@ def _transcribe(program: str, input_dir: str, output_dir: str, fmt: str,
     # The pool is never wider than the work.
     width = min(jobs, len(queue))
     if transcribes:
+        # Settled once, so that every worker cuts alike.
+        state.longest_part = transcriptparts.longest_part(
+            hostmem.available_ram_bytes(), max(jobs, int(model["jobs"] or 1)))
         if diarize and model["device"] != "cuda":
             runlog.warn("-d runs on the CPU: telling the speakers apart there "
                         "takes longer than the audio plays")
