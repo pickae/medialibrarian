@@ -9,10 +9,11 @@ other model through an agent harness - is told what the run knows of the
 book, the same account the cover search gets (:func:`aicover.account`), and
 the chapters as they stand: each one's start, length and name. It answers
 with the book's own chapter titles, one a chapter, in order. Only an answer
-with exactly as many titles as the book has chapters is taken: another count
+with exactly as many entries as the book has chapters is taken: another count
 means the files are not cut where the book's chapters are, and titles laid
 on them anyway would name the wrong stretch. Otherwise the numbered names
-stand. The user's own instructions (-P) go with the question: they can say what
+stand, as does the number of a chapter whose entry is only the first words of its
+text. The user's own instructions (-P) go with the question: they can say what
 the titles are to be, never where a chapter starts.
 
 Where some of the names are known, such as those heard in the recording
@@ -33,7 +34,7 @@ import difflib
 import itertools
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 
 from medialib.lib import (
     aicover,
@@ -105,6 +106,17 @@ these entries are, and answer with the table of contents of that one alone.
 # A roman numeral, as written: "iv", "xii" - but not "mid" or "civil".
 _ROMAN = re.compile(titlematch.ROMAN)
 
+# The end of a name that breaks off, as the first words of a text do in a track list.
+_BREAKS_OFF = re.compile(r"(?:…|\.\.\.)[\s'\"’”»)]*$")
+
+# The end of a sentence, which in a list of first words is one that was short enough.
+_SENTENCE = re.compile(r"[.!?][\s'\"’”»)]*$")
+
+# So many entries, and this share of them, have to be first words before a list is
+# held to be one of those. A few can be names that are written or read so.
+_MIN_FIRST_WORDS = 3
+_FIRST_WORDS_SHARE = 0.2
+
 # A run of letters or a run of digits: "CD1" is "cd" and "1".
 _WORD = re.compile(r"[^\W\d_]+|\d+")
 
@@ -123,6 +135,12 @@ opening (credits, a foreword, a prologue) and a closing (an epilogue, an \
 afterword, credits) as entries where the recording plainly has them. Where \
 you are not sure, give no titles: numbered chapters are better than wrong \
 names.
+
+A publisher's track list often gives a track the first words of its text for a \
+name, as in "The ladder gave way…" or "'Who is there?' said he.". Those are no \
+titles, whoever printed them. Give "" for such an entry: that chapter then keeps \
+its number, while the real titles in the same list are used. Where you find \
+nothing but such first words, give no titles at all.
 
 Answer with JSON only, in this form:
 {"chapters": ["the first chapter's title", "the second's", "..."], \
@@ -145,7 +163,8 @@ Answer with the table of contents as it is printed: every entry in its order, ea
 with its name in full. It need not have as many entries as the recording has \
 chapters, which can have credits or a preface as well; leave the lining up to the \
 one who asks, and make up no entry for them. Leave the word "chapter" and the \
-number out.
+number out. An entry that is only the first words of its text, as in "The ladder \
+gave way…", has no name: keep its place with "".
 
 Answer with JSON only, in this form:
 {"chapters": ["the first entry's name", "the second's", "..."], \
@@ -209,7 +228,8 @@ def prompt(input_path: str, output_name: str, tracks: Sequence[str],
 def titles(answer: str, count: int | None = None) -> tuple[list[str] | None, str]:
     """The titles the model answered with when there are exactly ``count``
     of them, or any number without it, each a line of text - else None - and why
-    or where from."""
+    or where from. "" is an entry without a title, such as one a track list gives
+    only the first words of."""
     found = llmclient.longest_json(answer)
     why = ""
     if isinstance(found, dict):
@@ -221,9 +241,43 @@ def titles(answer: str, count: int | None = None) -> tuple[list[str] | None, str
         [chaptertitles.clean(item, MAX_TITLE_CHARS) for item in found])
     if count is not None and len(names) != count:
         return None, "it gave %d titles for %d chapters" % (len(names), count)
-    if not (all(names) if count is not None else any(names)):
-        return None, "not every one of its titles is a title"
+    if not any(names):
+        return None, "what it found gives no titles"
     return names, why
+
+
+def _runs_on(name: str, said: str) -> bool:
+    """Whether ``name`` is heard in what is ``said`` where a chapter starts, and the
+    sentence goes on after it. After a title there is a break, but speech recognition
+    can write a passage without any, and all in small letters: that shows nothing."""
+    if said.islower():
+        return False
+    end = chaptertitles.heard_until(name, said)
+    if end is None:
+        return False
+    after = said[end:].lstrip(" ,;")
+    return after[:1].islower()
+
+
+def without_first_words(names: Sequence[str], said: Mapping[int, str]) -> list[str]:
+    """``names``, the entries of a table of contents, with "" for those that are only
+    the first words of their text. ``said`` is what is heard at the start of the
+    chapters, by the place of their entry.
+
+    A list is taken as it is unless the recording shows several of its entries to be
+    the text itself. Where nothing was heard, entries that break off show it."""
+    broken_off = {at for at, name in enumerate(names) if _BREAKS_OFF.search(name)}
+    if said:
+        shown = {at for at, text in said.items() if names[at] and (
+            _runs_on(names[at], text) or at in broken_off
+            and chaptertitles.heard_until(names[at], text) is not None)}
+        among = len(said)
+    else:
+        shown, among = broken_off, len(names)
+    if len(shown) < max(_MIN_FIRST_WORDS, _FIRST_WORDS_SHARE * among):
+        return list(names)
+    return ["" if at in shown or at in broken_off or _SENTENCE.search(name) else name
+            for at, name in enumerate(names)]
 
 
 def _own(name: str) -> str:
@@ -350,7 +404,8 @@ def ask_searching(searchers: Sequence[llmclient.Llm], purpose: str,
     def said(name: str, error: llmclient.LlmError) -> None:
         _log(failed % (name, error))
 
-    with llmladder.metered(purpose, _log, meter_file, indent="    ") as used:
+    with llmladder.metered(purpose, _detail if meter_file else _log, meter_file,
+                           indent="    ") as used:
         given = llmladder.ask(searchers, system, request, used, purpose, said,
                               search=llmladder.ONLY)
     return given.text
@@ -363,7 +418,8 @@ def book_titles(input_path: str, output_name: str,
                 searchers: Sequence[llmclient.Llm] | None = None,
                 meter_file: str = "",
                 probe: Callable[[str], dict] = onlinecover.probe_tags,
-                heard: Collection[int] | None = None) -> list[str]:
+                heard: Collection[int] | None = None,
+                openings: Mapping[int, str] | None = None) -> list[str]:
     """The chapter rows of the book joined from ``input_path`` into
     ``joined``, named from the book's table of contents where its names are
     numbers and a model found titles for every one of them - else the rows
@@ -373,6 +429,9 @@ def book_titles(input_path: str, output_name: str,
     chapters without a name are named however few they are, from a table of contents
     that agrees with the names there are (:func:`lined_up`). The names at ``heard``
     take its spelling. A collection is looked up one work at a time.
+
+    ``openings`` is what is heard where chapters start, by their place: entries that
+    are only the first words there are not taken (:func:`without_first_words`).
 
     ``searchers`` are the models that may search, best first, the roster's
     ladder unless given; ``seconds`` and ``subject`` are read off ``joined``
@@ -426,13 +485,25 @@ def book_titles(input_path: str, output_name: str,
         if names is None:
             _log("    Chapters%s keep their numbers: %s" % (where, why))
             continue
+        known = held[part.start:part.stop]
+        places = lined_up(known, names) if fill else {at: at for at in range(len(part))}
+        names, listed = without_first_words(names, {
+            place: (openings or {})[part.start + at] for at, place in places.items()
+            if part.start + at in (openings or {})}), names
+        dropped = sum(map(bool, listed)) - sum(map(bool, names))
+        if dropped:
+            _log("    %d of the %d entries found%s are only the first words of the text: "
+                 "those chapters keep their numbers" % (dropped, len(listed), where))
+        if not any(names):
+            continue
         if fill:
-            known = held[part.start:part.stop]
             names = filled(known, names, {at - part.start for at in heard or ()})
             if names == known:
                 _log("    Chapters%s stay as they are: the table of contents found "
                      "has nothing for them" % where)
                 continue
+        else:
+            names = [name or held[at] for at, name in zip(part, names, strict=True)]
         _log("    Chapter names%s from the book's table of contents%s"
              % (where, ": " + why if why else ""))
         made[part.start:part.stop] = names

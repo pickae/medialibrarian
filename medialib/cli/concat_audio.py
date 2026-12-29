@@ -1422,10 +1422,9 @@ def run_state(ram_dir: str, script_dir: str, have_mkvtoolnix: bool,
 
 def report_model(meter_file: str, what: str) -> None:
     """What the model ``what`` names was asked over the whole run, added up
-    from what each book recorded - said only where more than one book asked
-    it, since one book's line already stands under it."""
+    from what each book recorded."""
     spans, tally = modelmeter.gathered(meter_file)
-    if tally.requests > 1:
+    if tally.requests:
         log(what + " over the run: "
             + modelmeter.rate_line("all", spans.seconds, tally))
 

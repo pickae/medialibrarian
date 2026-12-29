@@ -201,7 +201,7 @@ def _transcribe(source: str, candidate: Candidate, work: str, label: str,
     os.makedirs(stage, exist_ok=True)
     os.makedirs(transcripts, exist_ok=True)
     aichapters.transcribe([(stem + ".flac", lifted)], stage, transcripts,
-                          script_dir)
+                          script_dir, step=True)
     # whisper can exit 0 having written nothing, so what counts is the file.
     try:
         os.remove(lifted)

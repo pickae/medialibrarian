@@ -332,7 +332,8 @@ def classify(name: str, *, folder_path: str = "",
     def failed(name: str, error: llmclient.LlmError) -> None:
         _log("    No content kind from %s: %s" % (name, error))
 
-    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as usage:
+    with llmladder.metered(PURPOSE, _detail if meter_file else _log, meter_file,
+                           indent="    ") as usage:
         given = llmladder.ask(classifiers, SYSTEM, request, usage, PURPOSE,
                               failed)
     answer, used = given.text, given.served_by

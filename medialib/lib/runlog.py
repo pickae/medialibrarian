@@ -39,6 +39,10 @@ QUIET, NORMAL, VERBOSE = 0, 1, 2
 
 VERBOSITY_VARIABLE = "LOG_VERBOSITY"
 
+# Set for a command started as one step of another, which has announced it: what the
+# child says of its progress is then for ``-v``. Its warnings and errors stay.
+STEP_VARIABLE = "LOG_AS_STEP"
+
 _LEVEL_WORDS = {QUIET: "quiet", NORMAL: "", VERBOSE: "verbose"}
 
 
@@ -59,6 +63,14 @@ def verbosity() -> int:
     if value == "quiet":
         return QUIET
     if value == "verbose":
+        return VERBOSE
+    return NORMAL
+
+
+def needed(text: str) -> int:
+    """The verbosity a line of the default one needs in this run: ``-v`` where the
+    run is a step of another (:data:`STEP_VARIABLE`), but for a warning."""
+    if runcontext.get(STEP_VARIABLE) and not text.lstrip().startswith("WARNING:"):
         return VERBOSE
     return NORMAL
 
@@ -92,6 +104,8 @@ def _say_line(message: tuple, stream, needs: int) -> None:
     """One line: on the console when the run's verbosity reaches ``needs``,
     and into the info log when its own level does."""
     text = " ".join(str(part) for part in message)
+    if needs == NORMAL:
+        needs = needed(text)
     if verbosity() >= needs:
         _before_line()
         _write_text(text, stream)
@@ -131,10 +145,11 @@ def say(text: str, stream=None) -> None:
     figures, which -q leaves out; never for a result, which no verbosity
     changes and which belongs on stdout, nor for an error, which every
     verbosity prints."""
-    if verbosity() >= NORMAL:
+    needs = needed(text)
+    if verbosity() >= needs:
         _before_line()
         _emit(text, stream)
-    _keep(text, NORMAL, stream)
+    _keep(text, needs, stream)
 
 
 def result(*message: object, stream=None) -> None:

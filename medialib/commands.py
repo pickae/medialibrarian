@@ -16,12 +16,16 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 
 from medialib.lib import runcontext
 
 __all__ = ["COMMANDS", "MODULES", "command_line", "config_dir", "exec_command",
            "logs_file", "module_for", "package_root", "program_name",
            "run_command", "script_dir"]
+
+# How long the last lines of a child that has ended are waited for, in seconds.
+_RELAY_GRACE = 5
 
 COMMANDS = {
     "clean-folder-structure": "medialib.cli.clean_folder_structure",
@@ -175,7 +179,7 @@ def command_line(command: str, argv, script_dir: str = "",
              *[str(a) for a in argv]], environment)
 
 
-def run_command(command: str, argv, script_dir: str = "", **kwargs):
+def run_command(command: str, argv, script_dir: str = "", relay=None, **kwargs):
     """Start another one of these commands as a CHILD PROCESS.
 
     A child, and not an in-process call, on purpose: the callee installs its own
@@ -190,6 +194,28 @@ def run_command(command: str, argv, script_dir: str = "", **kwargs):
     the podcast tables under `data/`, the logs under `logs/`. Passed through the
     environment because that is where the callee reads it from, and left out of
     the argv where it never was.
+
+    ``relay`` is given each line the child writes to stderr, in place of the
+    terminal: for a caller with a status row the child knows nothing of.
     """
     argv, env = command_line(command, argv, script_dir, kwargs.pop("env", None))
-    return subprocess.run(argv, env=env, **kwargs)
+    if relay is None:
+        return subprocess.run(argv, env=env, **kwargs)
+
+    def forward(lines) -> None:
+        for line in lines:
+            relay(line if line.endswith("\n") else line + "\n")
+
+    child = subprocess.Popen(argv, env=env, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="replace", **kwargs)
+    reader = threading.Thread(target=forward, args=(child.stderr,), daemon=True)
+    reader.start()
+    try:
+        child.wait()
+    except BaseException:
+        child.kill()
+        child.wait()
+        raise
+    # Bounded: what the child leaves running may hold its stderr open.
+    reader.join(_RELAY_GRACE)
+    return subprocess.CompletedProcess(argv, child.returncode)

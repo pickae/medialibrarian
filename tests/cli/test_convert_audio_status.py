@@ -124,7 +124,7 @@ class TestEncodingDone:
         monkeypatch.setattr(ca.time, "time", lambda: float(NOW + 600))
         assert counters.status_text() == (
             "  encoding 80/80 jobs done: elapsed 3:07  encoded 3:14:08"
-            "  62.3x realtime  finishing covers and tags")
+            "  62.3x realtime  finishing chapters, covers and tags")
 
     def test_an_encode_still_in_flight_keeps_the_clock_running(
             self, counters, monkeypatch):

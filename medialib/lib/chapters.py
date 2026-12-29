@@ -39,6 +39,7 @@ from medialib.lib.cleannamesindividually import clean_names_individually
 
 __all__ = [
     "chapters_from_files",
+    "told_apart",
     "embed_chapters",
     "extract_chapters",
     "attach_chapters",
@@ -265,6 +266,14 @@ def _clean_titles(raw: Sequence[str]) -> list[str]:
     return titles
 
 
+def told_apart(titles: Sequence[str]) -> list[str]:
+    """``titles``, counted from 1 where all of them are the same or empty: a list
+    of "ch0" says less than its own places do."""
+    if len(titles) > 1 and len({title.strip() for title in titles}) == 1:
+        return [str(number) for number in range(1, len(titles) + 1)]
+    return list(titles)
+
+
 def _clean_alone(text: str) -> str:
     """One name cleaned on its own, with nothing to compare it against."""
     return _chapter_name(*clean_names_individually(text))
@@ -281,7 +290,8 @@ def chapters_from_files(concat_list: Sequence[str],
 
     A file that carries two or more chapters of its own keeps them, each moved
     on by the length of every file before it, and their titles cleaned the way
-    the file names are - but among that file's titles only. When its first
+    the file names are - but among that file's titles only, and counted where they
+    are all the same (:func:`told_apart`). When its first
     chapter starts later than the file does, the stretch before it gets a
     chapter of its own, named after the file cleaned on its own - unless the
     file is the whole book, which then starts where its own chapters say. A
@@ -303,8 +313,8 @@ def chapters_from_files(concat_list: Sequence[str],
         inner = _inner_chapters(chapter_probe(path), duration)
         if inner:
             offsets = [offset for offset, _ in inner]
-            titles = [clean or raw for (_, raw), clean in zip(
-                inner, _clean_titles([raw for _, raw in inner]), strict=True)]
+            titles = told_apart([clean or raw for (_, raw), clean in zip(
+                inner, _clean_titles([raw for _, raw in inner]), strict=True)])
             if offsets[0] > 0 and len(paths) > 1:
                 offsets.insert(0, 0)
                 titles.insert(0, _clean_alone(stem) or file_title)
