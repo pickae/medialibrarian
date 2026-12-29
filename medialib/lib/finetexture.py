@@ -42,7 +42,7 @@ _REFERENCE = 3840 * 2160
 
 # Megabits for a second: up to the first the film is treated as clean, from the
 # second on as grainy, and in between by degrees.
-_CLEAN = 6.0
+_CLEAN = 7.0
 _GRAINY = 13.0
 
 # What a clean film gets: the film-grain level its noise is removed at, and how

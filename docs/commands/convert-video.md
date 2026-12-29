@@ -269,8 +269,8 @@ expensive there and fine texture does not:
 
 | What the noise costs | Noise removal | Quality level |
 | --- | --- | --- |
-| up to 6 Mbit/s | weak | four levels softer |
-| 6 to 13 Mbit/s | weaker the less it costs | up to four levels softer |
+| up to 7 Mbit/s | weak | four levels softer |
+| 7 to 13 Mbit/s | weaker the less it costs | up to four levels softer |
 | from 13 Mbit/s | as strong as the grain measured | unchanged |
 
 The film's median decides for the whole of it, and one with little noise to begin with

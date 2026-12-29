@@ -15,15 +15,15 @@ UHD = (3840, 2160)
 class TestRemoval:
     def test_a_clean_film_gets_little_removed_and_a_softer_level(self):
         assert finetexture.removal(23, 5.0) == Removal(4, 4)
-        assert finetexture.removal(23, 6.0) == Removal(4, 4)
+        assert finetexture.removal(23, 7.0) == Removal(4, 4)
 
     def test_a_grainy_film_is_left_as_measured(self):
         assert finetexture.removal(35, 13.0) == Removal(35, 0)
         assert finetexture.removal(35, 30.0) == Removal(35, 0)
 
     def test_between_them_it_goes_by_degrees(self):
-        assert finetexture.removal(25, 9.5) == Removal(10, 2)
-        found = [finetexture.removal(25, 6 + step / 4) for step in range(29)]
+        assert finetexture.removal(25, 10.0) == Removal(10, 2)
+        found = [finetexture.removal(25, 7 + step / 4) for step in range(25)]
         assert found == sorted(found, key=lambda one: (one.level, -one.softer))
 
     def test_little_noise_is_not_paid_for_with_quality(self):
