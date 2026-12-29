@@ -64,6 +64,7 @@ from medialib.lib import (
     chunkdecision,
     clioptions,
     console,
+    coverseek,
     durationcheck,
     enums,
     errorlog,
@@ -1084,8 +1085,10 @@ class Run:
             codec_argv = (self._aac_codec(source, self.mono, bitrate)
                           if self.codec == "aac"
                           else self._opus_codec(source, self.mono, bitrate))
-            argv = ["ffmpeg", "-nostdin", "-y", "-ss", start, "-t", duration,
-                    "-i", source, "-map", "0:a:0", "-map_metadata", "-1"]
+            argv = ["ffmpeg", "-nostdin", "-y",
+                    *coverseek.input_options(source, formatting.awk_number(start)),
+                    "-ss", start, "-t", duration, "-i", source,
+                    "-map", "0:a:0", "-map_metadata", "-1"]
             argv += codec_argv + [out]
             self._run_tool(argv, out)
 

@@ -28,6 +28,7 @@ from medialib.lib import (
     chapterimprove,
     chapters,
     chaptertitles,
+    coverseek,
     instructions,
     llmclient,
     llmroster,
@@ -127,6 +128,7 @@ def _transcribed(source: str, spans: Sequence[tuple[int, int]],
         path = os.path.join(scratch, name + ".wav")
         toolcapture.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-y",
+             *coverseek.input_options(source, start / 1000),
              "-ss", "%.3f" % (start / 1000), "-i", source,
              "-t", "%.3f" % min(_OPENING_SECONDS, (span[1] - start) / 1000),
              "-map", "0:a:0", "-ac", "1", "-ar", "%d" % _RATE, path], report=False)
