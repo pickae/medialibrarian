@@ -5,7 +5,9 @@ own, under the same two words wherever it is offered.
 - ``improve-chapters`` makes the titles of what has some better
   (:mod:`medialib.lib.chapterimprove`), and leaves what has none.
 
-Together they do both. Each asks a language model, so neither runs without -A.
+Together they do both. Each asks a language model, so neither runs without -A -
+but for the names of chapters that need none (:mod:`medialib.lib.audiblechapters`),
+which a command that looks for them has ``alone`` as well.
 What decides is what the work itself holds: one chapter for the whole of it is
 none (:func:`has_chapters`).
 """
@@ -27,9 +29,10 @@ def has_chapters(path: str) -> bool:
 
 
 def typed(spec: clioptions.Spec, result: clioptions.Result,
-          value: str) -> frozenset[str] | None:
+          value: str, alone: bool = False) -> frozenset[str] | None:
     """The phases of a command line's -O, whose ``value`` it is; empty without
-    one, and None for one that was refused, which has been said."""
+    one, and None for one that was refused, which has been said. With ``alone``,
+    improve-chapters on its own needs no -A."""
     if "O" not in result.given:
         return frozenset()
     try:
@@ -40,7 +43,8 @@ def typed(spec: clioptions.Spec, result: clioptions.Result,
     except clioptions.UsageError as error:
         clioptions.refuse_usage(spec, error.message)
         return None
-    if not runcontext.get(runcontext.AI_VARIABLE):
+    if not runcontext.get(runcontext.AI_VARIABLE) \
+            and not (alone and phases == {IMPROVE}):
         clioptions.refuse_usage(
             spec, "-O %s asks a language model, and one is asked only under -A."
             % value)

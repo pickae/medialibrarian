@@ -107,9 +107,13 @@ O | <phases> | Only these phases: ads writes each PDF without its
                     touched. One without any is copied. Page images are left
                     out. Needs -A; not with -l, -t, -m or
                     -c.
-P | <text> | With -A: your own instructions for which pages are ads,
-                    e.g. "keep the price list at the end". They can keep any
-                    page, and lose only what they name as unwanted.
+P | <text> | With -A: your own instructions, e.g. "keep the price list
+                    at the end, only chapters as bookmarks". For which pages
+                    are ads: they can keep any page, and lose only what they
+                    name as unwanted. For which headings of a scan become
+                    bookmarks, and on which level. With -l: for how the LaTeX
+                    is written. Not used for reading the text, describing
+                    pictures or redrawing with -t.
 {redo}
 """.format(redo=redo.option(REDO_PARTS))
 
@@ -316,6 +320,14 @@ def _hidden(name: str) -> bool:
     return name.startswith(".") or name == "__MACOSX"
 
 
+def _steered(latex: bool, only_ads: bool) -> list[llmroster.Task]:
+    """What this run does that -P has a say in."""
+    ads = [llmroster.DOCUMENT_ADS] if aiads.enabled(aidocumentads.KIND) else []
+    if only_ads:
+        return ads
+    return [*ads, llmroster.DOCUMENT_LATEX if latex else llmroster.PDF_STRUCTURE]
+
+
 def _made(output_dir: str, document: Document, latex: bool) -> str:
     """What is there of a document once it is done."""
     place = os.path.join(output_dir, document.target)
@@ -338,8 +350,7 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             runlog.say("%d document(s) of page images are left out: -O ads takes "
                        "PDFs.\n" % (len(found) - len(pdfs)))
         found = pdfs
-    if aiads.enabled(aidocumentads.KIND):
-        instructions.announce([llmroster.DOCUMENT_ADS])
+    instructions.announce(_steered(latex, only_ads))
     if not found:
         return safety.fail_no_relevant_input(
             input_dir, "PDFs or archives of them" if only_ads

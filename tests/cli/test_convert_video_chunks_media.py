@@ -557,3 +557,21 @@ def test_a_film_of_several_cuts_keeps_every_track_where_its_chapters_are(
     assert _starts(output) == pytest.approx(_starts(source), abs=0.022)
     # mkvmerge writes a Matroska source's times as they are, not from 0.
     assert _times(output)[1] == pytest.approx(_times(source)[1], abs=0.002)
+
+
+@pytest.mark.skipif(shutil.which("mkvmerge") is None, reason="needs mkvmerge")
+@pytest.mark.parametrize("jobs", ["1", "64"], ids=["whole", "chunked"])
+@pytest.mark.parametrize("profile", ["x265Fast", "av1Fast"])
+def test_a_player_can_start_where_a_cut_goes_on(profile, jobs, tmp_path):
+    source = tmp_path / "in" / "film.mkv"
+    source.parent.mkdir()
+    os.replace(multicut.build(tmp_path / "plain" / "film.mkv"), source)
+    _code, said = _convert(tmp_path, "-j", jobs, "-p", profile)
+    assert re.search(r"Files converted: +1", said), said
+    keys = [float(line.split(",")[0]) for line in _run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "packet=pts_time,flags", "-of", "csv=p=0",
+         str(tmp_path / "out" / "film.mkv")]).split() if ",K" in line]
+    # The shorter cut goes from 4 s to its own scene at 12 s, and from there to 8 s.
+    for join in (8.0, 12.0):
+        assert min(abs(key - join) for key in keys) < 0.005, keys

@@ -7,8 +7,10 @@ frames: once by the encode (:func:`encode`) and once by the scoring
 their time, so a source whose times jump cannot put a frame against its
 neighbour.
 
-The score is XPSNR, which ffmpeg measures. A second opinion on single frames is
-SSIMULACRA2 (:func:`second_opinion`). Neither knows film grain that a decoder adds from
+The score is XPSNR, which ffmpeg measures. It forgives blocks and bands of colour
+where there is grain, so :func:`blurred` holds the two against each other with the
+grain blurred away. A second opinion on single frames is
+SSIMULACRA2 (:func:`second_opinion`). None of them knows film grain that a decoder adds from
 grain that was kept, so encodes to be scored are made without synthesis.
 """
 
@@ -20,12 +22,13 @@ import re
 import shlex
 import statistics
 import subprocess
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from medialib.lib import safety, toolcapture
 
 __all__ = ["SAMPLES", "SAMPLE_SECONDS", "SCORER", "Encoded", "Stretch", "bitstream",
-           "encode", "per_frame", "samples", "score", "second_opinion"]
+           "blurred", "encode", "low_end", "per_frame", "samples", "score", "second_opinion"]
 
 # How many samples speak for a film, and how long each is.
 SAMPLES = 20
@@ -43,6 +46,7 @@ _STREAMS = {"av1": "obu", "x265": "hevc", "hevc": "hevc", "x264": "h264",
 
 _FRAME = re.compile(r"^n:\s*\d+\s+XPSNR y:\s*(\S+)\s+XPSNR u:\s*(\S+)\s+"
                     r"XPSNR v:\s*(\S+)", re.MULTILINE)
+_BLURRED_FRAME = re.compile(r"^n:\d+\s.*\bpsnr_avg:(\S+)", re.MULTILINE)
 
 
 class Stretch(NamedTuple):
@@ -118,6 +122,10 @@ def encode(source: str, stretch: Stretch, args: str, dest: str,
 _PACKED = "pad=ceil(iw/64)*64:ih,copy"
 
 
+# What takes grain away and leaves whatever is eight pixels or larger.
+_BLUR = "gblur=sigma=2"
+
+
 def _side(number: int, filters: str, name: str) -> str:
     chain = ",".join(filter(None, (
         filters, "format=yuv420p10le", _PACKED, "settb=1/1000", "setpts=N")))
@@ -144,17 +152,40 @@ def score(source: str, stretch: Stretch, encoded: str, *, before: str = "",
 
     The two are compared as the filters ``before`` leave the source and
     ``after`` the encode: they have to come out the same size."""
+    found = per_frame(_measured("xpsnr", source, stretch, encoded, before, after, ffmpeg))
+    return found if len(found) == stretch.frames else []
+
+
+def blurred(source: str, stretch: Stretch, encoded: str, *, before: str = "",
+            after: str = "", ffmpeg: str = "ffmpeg") -> list[float]:
+    """The same in PSNR with both pictures blurred: what is left is blocks, bands of
+    colour and lost shapes, however much grain lies over them."""
+    before, after = (",".join(filter(None, (filters, "format=yuv420p10le", _BLUR)))
+                     for filters in (before, after))
+    text = _measured("psnr", source, stretch, encoded, before, after, ffmpeg)
+    found = [_PERFECT if value == "inf" else min(_PERFECT, float(value))
+             for value in _BLURRED_FRAME.findall(text)]
+    return found if len(found) == stretch.frames else []
+
+
+def low_end(scores: Sequence[float]) -> float:
+    """The 5th percentile: how bad the bad frames are, whatever one of them does."""
+    return sorted(scores)[round(0.05 * (len(scores) - 1))]
+
+
+def _measured(measure: str, source: str, stretch: Stretch, encoded: str, before: str,
+              after: str, ffmpeg: str) -> str:
+    """What ffmpeg's filter ``measure`` writes for each frame, "" where it failed."""
     done = toolcapture.watched(
         [ffmpeg, "-nostdin", "-hide_banner", "-v", "error",
          *_reading(source, stretch), "-i", encoded,
          "-filter_complex", ";".join((
              _side(0, before, "a"), _side(1, after, "b"),
-             "[a][b]xpsnr=stats_file=-:eof_action=endall[out]")),
+             "[a][b]%s=stats_file=-:eof_action=endall[out]" % measure)),
          "-map", "[out]", "-frames:v", str(stretch.frames),
          "-fps_mode", "passthrough", "-f", "null", os.devnull],
         announce=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-    found = per_frame((done.stdout or b"").decode("ascii", "replace"))
-    return found if done.returncode == 0 and len(found) == stretch.frames else []
+    return (done.stdout or b"").decode("ascii", "replace") if done.returncode == 0 else ""
 
 
 def second_opinion(source: str, stretch: Stretch, encoded: str, folder: str, *,

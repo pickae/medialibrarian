@@ -201,6 +201,16 @@ def video_color_space(path: str) -> tuple:
                  for value in values)
 
 
+def svt_master_display(display: str) -> str:
+    """``display``, as :func:`hdr_master_display` gives it, the way libsvtav1 takes
+    it: a colour's place from 0 to 1, and a luminance in cd/m2."""
+    def plain(found: re.Match) -> str:
+        per = 10000 if found[1] == "L" else 50000
+        return "%s(%s)" % (found[1], ",".join(
+            "%g" % (int(value) / per) for value in found[2].split(",")))
+    return re.sub(r"([A-Z]+)\((\d+,\d+)\)", plain, display)
+
+
 def hdr_master_display(path: str) -> str:
     """``hdrMasterDisplay``: "<master-display> <maxCLL,maxFALL>" for a source that
     carries mastering-display metadata, and nothing otherwise.
@@ -237,18 +247,23 @@ def hdr_master_display(path: str) -> str:
     if display is None:
         return ""
 
-    # The ffprobe side-data fraction NUMERATORS map straight onto the
-    # G()B()R()WP()L() form the encoders expect - chroma coords /50000,
-    # luminance /10000.
-    def numerator(name):
-        return str(display.get(name, "")).split("/")[0]
+    # ffprobe gives fractions, and x265 and NVENC take whole numbers of 1/50000
+    # for a colour's place and of 1/10000 cd/m2 for a luminance. An HEVC source
+    # states them in just those; an AV1 one in others.
+    def whole(name):
+        per = 10000 if name.endswith("luminance") else 50000
+        top, _sep, bottom = str(display.get(name, "")).partition("/")
+        try:
+            return str(round(int(top) * per / int(bottom or 1)))
+        except (ValueError, ZeroDivisionError):
+            return top
 
     master = ("G(%s,%s)B(%s,%s)R(%s,%s)WP(%s,%s)L(%s,%s)" % (
-        numerator("green_x"), numerator("green_y"),
-        numerator("blue_x"), numerator("blue_y"),
-        numerator("red_x"), numerator("red_y"),
-        numerator("white_point_x"), numerator("white_point_y"),
-        numerator("max_luminance"), numerator("min_luminance")))
+        whole("green_x"), whole("green_y"),
+        whole("blue_x"), whole("blue_y"),
+        whole("red_x"), whole("red_y"),
+        whole("white_point_x"), whole("white_point_y"),
+        whole("max_luminance"), whole("min_luminance")))
     if light is None:
         return master + " 0,0"
     return "%s %s,%s" % (master, light.get("max_content"),
@@ -388,6 +403,23 @@ def interlace_verdict_of(counts: tuple | None) -> str:
     if progressive > tff + bff:
         return "progressive"
     return "unknown"
+
+
+def field_order_of(counts: tuple | None, wanted: str) -> str:
+    """The field order to deinterlace this source with, "tff" or "bff", or "" for
+    one that is to be left alone. ``wanted`` names it, or is "auto" for the one
+    most of the interlaced frames have.
+
+    Only a source most of whose frames are interlaced: a telecined film has two in
+    five, and deinterlacing would blur those and leave its uneven motion. One that
+    could not be measured is deinterlaced where the order is named.
+    """
+    named = wanted if wanted in ("tff", "bff") else ""
+    if not counts or not sum(counts):
+        return named
+    if interlace_verdict_of(counts) != "interlaced":
+        return ""
+    return named or ("tff" if counts[0] >= counts[1] else "bff")
 
 
 def upscale_blocked_by_fields(counts: tuple | None) -> str:

@@ -70,6 +70,7 @@ from medialib.cli.convert_images import (
     CROP_BOXES_VARIABLE,
     DEFAULT_GRAYSCALE,
     GRAY_PAGES_VARIABLE,
+    GRAY_REASONS_VARIABLE,
     GRAYSCALE_MODES,
     LANE_GRAY_VARIABLE,
     LANE_VARIABLE,
@@ -142,6 +143,9 @@ _LLM_TASKS = (llmroster.COMIC_PAGE_CHECK, llmroster.COMIC_ADS,
 # the frame of a book with many specked pages is itself a little wide, and
 # widening a well-trimmed page to it would only add paper.
 FRAME_SHARE = 0.85
+
+# A page left whole is cropped only where that takes at least this share of it off.
+LEAST_CROP = 0.01
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -967,6 +971,7 @@ class Run:
         self._record_chapter_outcome(file_name, phase_result.chapter_outcome,
                                      phase_result.chapter_count)
         if self._package(book_avif, out_rel, partial_path, self.avif_path):
+            self._count_greys(book_avif, file_name)
             self.counters.bump("packaged")
             self.counters.progress(PACKAGED, "Packaged: %s" % out_rel)
         else:
@@ -1056,11 +1061,16 @@ class Run:
             runlog.detail("%s: %d chapter(s) written" % (file_name, count))
 
     def _review_crops(self, book_temp: str, file_name: str) -> str:
-        """The crop review of one book's pages (aicomiccrop), before they are
-        encoded: the file of the crops it changed, for convert-images
-        (:data:`CROP_BOXES_VARIABLE`), or "" when it changed none - or is not
-        asked, -k pages included, since that keeps the trim out."""
-        if not self.crop_review or self.keep_pages:
+        """The second look at the crops of one book's pages, before they are
+        encoded: the file of those it changed, for convert-images
+        (:data:`CROP_BOXES_VARIABLE`), or "" when it changed none - under -k pages
+        included, since that keeps the trim out. A book of so few pages that none can
+        stand out is not measured."""
+        if self.keep_pages:
+            return ""
+        if len(_files_matching(book_temp, enums.IMAGE_EXTENSIONS)) < pageframe.MIN_GROUP:
+            if self.crop_review:
+                self.counters.pass_over(REVIEWED)
             return ""
         return self._decide_crops(book_temp, file_name,
                                   self._measure_crops(book_temp))
@@ -1096,9 +1106,14 @@ class Run:
                     [*gpu_trim_arguments("%s%%" % self.fuzz),
                      *(av1gpu.chroma_arguments(card)
                        if self.grayscale == "auto" else ())])
+        told = [path for path, entry in on_card.items()
+                if imagegray.from_identify(entry) is not None]
+        with ThreadPoolExecutor(CROP_MEASURE_THREADS) as pool:
+            verdicts = list(pool.map(
+                lambda path: imagegray.judge(path, "auto", on_card[path]),
+                told))
         gray = {os.path.relpath(path, book_temp).lower(): verdict
-                for path, entry in on_card.items()
-                if (verdict := imagegray.from_identify(entry)) is not None}
+                for path, verdict in zip(told, verdicts, strict=True)}
         if gray:
             with open(_gray_file(book_temp), "w", encoding="utf-8") as handle:
                 json.dump(gray, handle)
@@ -1112,28 +1127,52 @@ class Run:
 
     def _decide_crops(self, book_temp: str, file_name: str,
                       pages: list) -> str:
-        """The model's part of the crop review: the file of the crops it
-        changed, or "" when it changed none."""
-        changed: dict = {}
-        with self._model_turn(llmroster.item_seconds()), \
-                llmclient.guarded("the crop review of %s" % file_name, log):
-            changed = aicomiccrop.review_book(
-                pages, plan=crop_plan, least=SPECK_CELLS,
-                fuzz="%s%%" % self.fuzz, book_name=file_name,
-                meter_file=self.crop_meter)
-        if not safety.abort_requested():
+        """The pages the trim left whole cropped by their ink, and under -A those that
+        stand out reviewed by the model: the file of the crops that change, or ""
+        when none does."""
+        before = {page.name: page for _path, page in pages}
+        frames = pageframe.survey(list(before.values()))
+        crops = {}
+        for name, page in before.items():
+            if page.landscape in frames:
+                box, how = ink_crop(page, frames[page.landscape])
+                if how:
+                    crops[name] = box
+                    runlog.detail("%s: %s recropped %s" % (
+                        file_name, os.path.splitext(name)[0],
+                        pageframe.recropped(page, box, how)))
+        looked_at = set(crops)
+        if self.crop_review:
+            review = aicomiccrop.Review()
+            with self._model_turn(llmroster.item_seconds()), \
+                    llmclient.guarded("the crop review of %s" % file_name, log):
+                review = aicomiccrop.review_book(
+                    pages, plan=crop_plan, least=SPECK_CELLS,
+                    fuzz="%s%%" % self.fuzz, book_name=file_name,
+                    meter_file=self.crop_meter)
+            crops.update(review.boxes)
+            looked_at.update(review.looked_at)
+        changed = {name: box for name, box in crops.items() if box != before[name].box}
+        if looked_at:
+            became = [pageframe.change(before[name].box, box)
+                      for name, box in changed.items()]
+            with contextlib.suppress(OSError):
+                self.counters.bump("cropsLookedAt", len(looked_at))
+                self.counters.bump("cropsTighter", became.count("tighter"))
+                self.counters.bump("cropsLooser", became.count("looser"))
+        if self.crop_review and not safety.abort_requested():
             self.counters.progress(REVIEWED, "Crops reviewed: %s%s" % (
                 file_name, " (%d page(s) recropped)" % len(changed)
                 if changed else ""))
         if not changed:
             return ""
         self.counters.bump("pagesRecropped", len(changed))
-        crops = _crops_file(book_temp)
-        with open(crops, "w", encoding="utf-8") as handle:
+        decided = _crops_file(book_temp)
+        with open(decided, "w", encoding="utf-8") as handle:
             json.dump({name.lower(): [box[2] - box[0], box[3] - box[1],
                                       box[0], box[1]]
                        for name, box in changed.items()}, handle)
-        return crops
+        return decided
 
     @contextlib.contextmanager
     def _model_turn(self, seconds: float | None = None):
@@ -1181,6 +1220,10 @@ class Run:
         gray = _gray_file(book_temp)
         if os.path.exists(gray):
             environment[GRAY_PAGES_VARIABLE] = gray
+        # Under the lane the pages are encoded there, and it says this itself.
+        reasons = ("" if lane_folder
+                   else _gray_reasons_file(self.counters.dir))
+        environment[GRAY_REASONS_VARIABLE] = reasons
         if lane_folder:
             environment[LANE_VARIABLE] = lane_folder
             if self.card and av1gpu.supports_identify_chroma(self.card):
@@ -1204,7 +1247,24 @@ class Run:
                 script_dir=self.script_dir, env=environment)
         done = toolcapture.run(argv, file_name, tool="convert-images", env=env,
                                warning="conversion failed for %s" % file_name)
+        _say_gray_reasons(reasons, file_name)
         return done.ok
+
+    def _count_greys(self, book_avif: str, file_name: str) -> None:
+        """How many of a packaged book's pages went out without colour, read
+        from the pages themselves, since the encoder does not always write what
+        -g asked for. A count that cannot be kept, on a full scratch disk, is
+        no reason to lose the book."""
+        written = [imagegray.is_monochrome(path)
+                   for path in _files_matching(book_avif, ("avif",))]
+        greys, colour = written.count(True), written.count(False)
+        if not greys and not colour:
+            return
+        with contextlib.suppress(OSError):
+            self.counters.bump("pagesInGreys", greys)
+            self.counters.bump("pagesInColour", colour)
+        self.counters.note("%s: %d page(s) in greys, %d in colour"
+                           % (file_name, greys, colour))
 
     def vet_pdf(self, relative: str) -> None:
         """Whether one PDF is a comic, with the numbers the verdict was reached
@@ -1256,7 +1316,8 @@ def _card_page(path: str, book_temp: str, entry: dict):
     colour, lightness = max(corners, key=lambda corner: corner[1])
     return path, pageframe.Page(
         os.path.relpath(path, book_temp), width, height, output, box,
-        colour if lightness >= LIGHTNESS_THRESHOLD else "")
+        colour if lightness >= LIGHTNESS_THRESHOLD else "",
+        sorted(corners, key=lambda corner: corner[1])[1][1] >= LIGHTNESS_THRESHOLD)
 
 
 def _geometry_box(text: str):
@@ -1300,20 +1361,50 @@ def _crop_page(path: str, book_temp: str, fuzz):
     colour, lightness = max(corners, key=lambda corner: corner[1])
     return path, pageframe.Page(
         os.path.relpath(path, book_temp), width, height, output, box,
-        colour if lightness >= LIGHTNESS_THRESHOLD else "")
+        colour if lightness >= LIGHTNESS_THRESHOLD else "",
+        margin[1] >= LIGHTNESS_THRESHOLD)
+
+
+def ink_crop(page: pageframe.Page, frame: pageframe.Frame) -> tuple[pageink.Box, str]:
+    """The crop of a page that the trim left whole because it took too much of it, or
+    almost nothing on one side, and how it was found: ``(page.box, "")`` where it
+    stays as it is. A page that was trimmed keeps that crop.
+
+    It is the trim's own box with the margin given back; or the book's usual <frame>
+    around content smaller than :data:`FRAME_SHARE` of it, so that a page holding one
+    small picture is cropped like its neighbours rather than enlarged to fill the
+    screen. Smaller in one direction is enough: a tall, narrow picture gets the frame's
+    width and keeps its own height."""
+    as_it_is = page.box, ""
+    if not page.whole or page.trim is None or not page.plain:
+        return as_it_is
+    margin = _margin(page)
+    left, top, right, bottom = page.trim
+    usual_w, usual_h = frame.size(page)
+    if (right - left + 2 * margin < FRAME_SHARE * usual_w
+            or bottom - top + 2 * margin < FRAME_SHARE * usual_h):
+        box = pageframe.framed(page.trim, margin, frame, page)
+        how = "framed like the book's other pages"
+    else:
+        box = pageframe.around(page.trim, margin, page)
+        how = "cropped to its ink without specks"
+    if pageframe.area(box) > (1 - LEAST_CROP) * pageframe.area(page.box):
+        return as_it_is
+    return box, how
+
+
+def _margin(page: pageframe.Page) -> int:
+    """The margin the trim gives back around what is on <page>, in pixels."""
+    return min(page.width * MIN_TRIM_PERCENT // 100,
+               page.height * MIN_TRIM_PERCENT // 100)
 
 
 def crop_plan(page: pageframe.Page, frame: pageframe.Frame,
               mask: pageink.Mask) -> aicomiccrop.Plan | None:
-    """The crop that brings <page> in line with its book's <frame>, from its
-    speck-free <mask>; None when the mask holds no ink.
-
-    That is the content plus the margin the trim gives back, or the frame for
-    content smaller than :data:`FRAME_SHARE` of it, so that a page holding one
-    small picture is cropped like its neighbours rather than enlarged to fill
-    the screen. Smaller in one direction is enough: a tall, narrow picture
-    gets the frame's width and keeps its own height. Where the crop is still
-    larger than the frame, the bands at those edges are offered for judging."""
+    """The crop of a page that stands out from its book's <frame>, never looser than
+    the one it has: :func:`ink_crop`, and the bands of its speck-free <mask> at the
+    edges where it is still larger than the frame, for judging. None when the mask
+    holds no ink."""
     cells = mask.bounds()
     if cells is None:
         return None
@@ -1323,23 +1414,15 @@ def crop_plan(page: pageframe.Page, frame: pageframe.Frame,
                    min(content[2], page.trim[2]), min(content[3], page.trim[3]))
         if content[0] >= content[2] or content[1] >= content[3]:
             return None
-    margin = min(page.width * MIN_TRIM_PERCENT // 100,
-                 page.height * MIN_TRIM_PERCENT // 100)
-    usual_w, usual_h = frame.size(page)
-    if (content[2] - content[0] + 2 * margin < FRAME_SHARE * usual_w
-            or content[3] - content[1] + 2 * margin < FRAME_SHARE * usual_h):
-        return aicomiccrop.Plan(
-            page, content, pageframe.framed(content, margin, frame, page),
-            framed=True)
-    box = pageframe.around(content, margin, page)
+    box, how = ink_crop(page, frame)
     width, height = page.share(box)
     sides: list[str] = []
     if width - frame.width > frame.tolerance_w:
         sides += ["left", "right"]
     if height - frame.height > frame.tolerance_h:
         sides += ["top", "bottom"]
-    return aicomiccrop.Plan(page, content, box,
-                            bands=pageframe.bands(mask, content, margin, sides))
+    return aicomiccrop.Plan(page, box, how,
+                            pageframe.bands(mask, content, _margin(page), sides))
 
 
 def _crops_file(book_temp: str) -> str:
@@ -1350,6 +1433,35 @@ def _crops_file(book_temp: str) -> str:
 def _gray_file(book_temp: str) -> str:
     """Where the crop review's measuring leaves which pages are greyscale."""
     return book_temp.rstrip(os.sep) + ".gray.json"
+
+
+def _gray_reasons_file(folder: str) -> str:
+    """A new file in <folder> where convert-images leaves how a book's pages
+    went out, or "" when nobody will read it or it cannot be made. Not named
+    after the book, whose name may leave no room for more."""
+    if not runlog.tells_details():
+        return ""
+    try:
+        handle, path = tempfile.mkstemp(prefix="greys.", dir=folder)
+    except OSError:
+        return ""
+    os.close(handle)
+    return path
+
+
+def _say_gray_reasons(path: str, file_name: str) -> None:
+    """How convert-images says at <path> its pages went out, said by the book
+    they are in, and the file removed. Nothing for no <path>."""
+    if not path:
+        return
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                page, verdict = json.loads(line)
+                runlog.detail("%s: %s - %s" % (file_name, page, verdict))
+    except (OSError, ValueError):
+        pass
+    safety.remove_quietly(path)
 
 
 def drop_empty_pages(book_avif: str, file_name: str, *,
@@ -1480,6 +1592,20 @@ def report_crop_model(meter_file: str) -> None:
     if tally.requests:
         runlog.say("Crop-review model: %s\n"
                    % modelmeter.rate_line("all", spans.seconds, tally))
+
+
+def report_crops(counters: Counters, meter_file: str) -> None:
+    """What the crop review changed over the run, said only when it looked at
+    a page again."""
+    looked_at = counters.read("cropsLookedAt")
+    if not looked_at:
+        return
+    tighter, looser = counters.read("cropsTighter"), counters.read("cropsLooser")
+    requests = modelmeter.gathered(meter_file)[1].requests if meter_file else 0
+    runlog.say("Crops: %d page(s) looked at again, %d tighter, %d looser, %d "
+               "as they were; %d model request(s)\n"
+               % (looked_at, tighter, looser, looked_at - tighter - looser,
+                  requests))
 
 
 def report_chapter_model(meter_file: str, contents_file: str = "") -> None:
@@ -2207,6 +2333,7 @@ def footer(state: Run) -> None:
                                                  lane.cpu_busy)))
         report_empty_page_model(state.model_meter)
         report_ads_model(state.ads_meter)
+        report_crops(counters, state.crop_meter)
         report_crop_model(state.crop_meter)
         report_chapter_model(state.chapter_meter, state.contents_meter)
         kept_chapters = counters.read("booksChaptersKept")
@@ -2265,6 +2392,10 @@ def footer(state: Run) -> None:
                              counters.read("pagesMissing"), page_total)
             _print_page_stat("of those recropped by the crop review",
                              counters.read("pagesRecropped"), page_total)
+            _print_page_stat("of those written in greys",
+                             counters.read("pagesInGreys"), page_total)
+            _print_page_stat("of those written in colour",
+                             counters.read("pagesInColour"), page_total)
 
         if os.path.isdir(state.out_path):
             for parent, _dirs, _names in os.walk(state.out_path, topdown=False):

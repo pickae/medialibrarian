@@ -305,8 +305,10 @@ class TestEncodeArguments:
             identified_paths.extend(paths)
             return {
                 str(src / "01_cover.jpg"): {"chroma_p99": 120},
-                str(src / "02_page.jpg"): {"chroma_p99": 4},
-                str(src / "03_page.jpg"): {"chroma_p99": 0},
+                str(src / "02_page.jpg"): {"chroma_p99": 4,
+                                            "chroma_max": 20},
+                str(src / "03_page.jpg"): {"chroma_p99": 0,
+                                            "chroma_max": 0},
             }
 
         calls = []
@@ -319,15 +321,51 @@ class TestEncodeArguments:
 
         monkeypatch.setattr(ci.av1gpu, "identify_chroma", fake_identify)
         monkeypatch.setattr(ci.av1gpu, "encode_chunk", fake_encode)
+        said = []
+        monkeypatch.setattr(ci.runlog, "detail", said.append)
+        monkeypatch.setattr(ci.runlog, "verbosity",
+                            lambda: ci.runlog.VERBOSE)
         monkeypatch.chdir(src)
         left = ci._encode_on_gpu(
             state, ["01_cover.jpg", "02_page.jpg", "03_page.jpg"], 2, "av1gpu")
         assert left == []
+        assert sorted(line for line in said if "chroma" in line) == [
+            "01_cover.jpg: colour (chroma 120)",
+            "02_page.jpg: greys (chroma 4)",
+            "03_page.jpg: greys (chroma 0)"]
         assert len(identified_paths) == 3
         assert dict((extra, pages) for pages, extra in calls) == {
             (): ["01_cover.jpg"],
             ("--colorspace", "Gray"): ["02_page.jpg", "03_page.jpg"],
         }
+
+    def test_a_reason_that_cannot_be_kept_costs_no_page(self, tmp_path,
+                                                        monkeypatch):
+        """The scratch disk is full, or the file is gone."""
+        options = {"grayscale": "auto",
+                   "grayReasons": str(tmp_path / "gone" / "reasons")}
+        monkeypatch.setattr(ci.runlog, "verbosity",
+                            lambda: ci.runlog.VERBOSE)
+        state = ci.Run(str(tmp_path), str(tmp_path), str(tmp_path), options, 1)
+        state._gray_by_name["page.jpg"] = ci.imagegray.STORED_SO
+        state._say_gray("page.jpg", str(tmp_path / "page.avif"))
+
+    @pytest.mark.parametrize("asked", [False, True])
+    def test_the_info_log_alone_gets_each_reason_once(self, tmp_path,
+                                                      monkeypatch, asked):
+        """Said here, or left for the run that asked for it to say."""
+        reasons, said = tmp_path / "reasons", []
+        reasons.touch()
+        monkeypatch.setattr(ci.runlog, "verbosity", lambda: ci.runlog.NORMAL)
+        monkeypatch.setattr(ci.runlog, "info_level", lambda: ci.runlog.VERBOSE)
+        monkeypatch.setattr(ci.runlog, "detail", said.append)
+        options = {"grayscale": "auto",
+                   "grayReasons": str(reasons) if asked else ""}
+        state = ci.Run(str(tmp_path), str(tmp_path), str(tmp_path), options, 1)
+        state._gray_by_name["page.jpg"] = ci.imagegray.STORED_SO
+        state._say_gray("page.jpg", str(tmp_path / "page.avif"))
+        assert (len(said), len(reasons.read_text().splitlines())) == (
+            (0, 1) if asked else (1, 0))
 
 
 class TestTheFormatReachesTheOutputName:

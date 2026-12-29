@@ -11,7 +11,7 @@ entirely in RAM.
 | **Takes** | a folder with one subfolder — or archive — per book (per subfolder of those, with `-s`) |
 | **Writes** | one finished book per subfolder into `<outputDir>`; nothing else reaches the disk |
 | **Input** | file extensions lower-cased by the conversion, and folders cleaned with `-i`; archives are never touched |
-| **Network** | none |
+| **Network** | as [`concat-audio`](concat-audio.md) |
 
 ## Default behavior
 
@@ -25,6 +25,10 @@ With no options, a run:
 - converts everything again on a rerun, but skips a book already in the output, unless `-R output` makes it again ([more on `-R`](generate-chapters.md#making-them-again--r))
 - joins each book as soon as its last file is converted, and unpacks archives while others are converted, so no book waits for another
 - carries on when a book fails, and names it with the reason at the end (the run then exits non-zero); a book is never joined from only some of its files
+
+Chapters that are only numbered are named as
+[`concat-audio`](concat-audio.md#chapters-and-cover) names them. The Audible
+number is read from the files as they were before the conversion.
 
 Under `-A`, `-P "<text>"` gives your own instructions for the chapter titles,
 the [tags](concat-audio.md#metadata-tags) and the cover of the books, as

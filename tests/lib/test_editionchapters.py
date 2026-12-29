@@ -222,3 +222,16 @@ class TestWhatMkvextractMaySay:
     def test_one_that_hangs_is_given_up_on(self, tmp_path, monkeypatch):
         monkeypatch.setattr(editionchapters, "_LONGEST_LOOK", 0.2)
         assert not self._said(tmp_path, monkeypatch, "exec sleep 20")
+
+
+def test_where_a_player_jumps_to(tmp_path):
+    found = editionchapters.editions(multicut.write_skeleton(tmp_path / "film.mkv"))
+    assert editionchapters.joins(found) == [8.0, 12.0]
+    assert editionchapters.joins(
+        [edition._replace(ordered=False) for edition in found]) == []
+
+
+def test_a_cut_that_starts_later_is_jumped_to():
+    chapters = (editionchapters.Chapter(5.0, 9.0, ""), editionchapters.Chapter(9.0, 12.0, ""))
+    assert editionchapters.joins(
+        [editionchapters.Edition("Theatrical", True, True, chapters)]) == [5.0]

@@ -25,7 +25,8 @@ They are only read, and called by number in what is printed and kept.
 Samples are encoded without film grain synthesis, which no score can judge.
 A result past the levels that were tried is not worked out but marked. The second
 column of levels is by SSIMULACRA2 instead of XPSNR: where the two point different
-ways, the measurement decides nothing.
+ways, the measurement decides nothing. The third is by the worst frames with the
+grain blurred away, which shows the blocks and bands of colour that XPSNR forgives.
 
 A run that was stopped goes on where it was: every result is in
 <output>/measured.jsonl. It takes the whole machine, so run nothing beside it.
@@ -116,6 +117,7 @@ class Scored(NamedTuple):
     pixels: int
     xpsnr: float
     ssimulacra2: float | None
+    blurred: float | None = None
 
 
 class Found(NamedTuple):
@@ -129,6 +131,7 @@ class Found(NamedTuple):
     second: float | None
     size: float | None
     past: int = 0
+    blurred: float | None = None
 
 
 def film_of(number: int, path: str) -> Film | None:
@@ -191,11 +194,11 @@ def by_dynamic_range(film: Film) -> tuple[Variant | None, list[Variant]]:
             [hdr._replace(before=TO_SDR, after=TO_SDR)])
 
 
-def points(scored: Sequence[Scored], second: bool = False) -> list[ratecurves.Point]:
-    """The curve of one variant over its samples."""
+def points(scored: Sequence[Scored], by: str = "xpsnr") -> list[ratecurves.Point]:
+    """The curve of one variant over its samples, by one of their scores."""
     rows = []
     for one in scored:
-        value = one.ssimulacra2 if second else one.xpsnr
+        value = getattr(one, by)
         if value is None:
             return []
         rows.append(("", "", one.level, one.bits, one.pixels, value))
@@ -217,14 +220,14 @@ def compared(reference: Sequence[Scored], wanted: int, other: Sequence[Scored],
              today: int) -> Found:
     """What ``other``, whose level is ``today``, says next to the ``reference``
     at the level ``wanted``."""
-    def told(second: bool) -> tuple[float | None, int]:
-        base, curve = points(reference, second), points(other, second)
+    def told(by: str) -> tuple[float | None, int]:
+        base, curve = points(reference, by), points(other, by)
         if not base or not curve:
             return None, 0
         return level_as_good(curve, ratecurves.interpolate(
             [one.quality for one in base], [one.score for one in base], wanted))
 
-    level, past = told(False)
+    level, past = told("xpsnr")
     size = None
     if level is not None:
         curve = points(other)
@@ -232,7 +235,7 @@ def compared(reference: Sequence[Scored], wanted: int, other: Sequence[Scored],
         sizes = [math.log(one.bpp) for one in curve]
         size = math.exp(ratecurves.interpolate(levels, sizes, level)
                         - ratecurves.interpolate(levels, sizes, today)) - 1
-    return Found(today, level, told(True)[0], size, past)
+    return Found(today, level, told("ssimulacra2")[0], size, past, told("blurred")[0])
 
 
 def table(name: str, found: Sequence[Found]) -> list[str]:
@@ -254,10 +257,15 @@ def table(name: str, found: Sequence[Found]) -> list[str]:
 
 
 def _middle(found: Sequence[Found], told: Sequence[float]) -> str:
-    second = [one.second - one.today for one in found if one.second is not None]
-    return "%+5.1f  (%+.1f to %+.1f, %d film(s))   by SSIMULACRA2 %s   size %+.0f %%" % (
+    def by(levels: Sequence[float | None]) -> str:
+        moves = [level - one.today for one, level in zip(found, levels, strict=True)
+                 if level is not None]
+        return "%+5.1f" % statistics.median(moves) if moves else "  -  "
+
+    return ("%+5.1f  (%+.1f to %+.1f, %d film(s))   by SSIMULACRA2 %s   blurred %s"
+            "   size %+.0f %%") % (
         statistics.median(told), min(told), max(told), len(told),
-        "%+5.1f" % statistics.median(second) if second else "  -  ",
+        by([one.second for one in found]), by([one.blurred for one in found]),
         100 * statistics.median(one.size for one in found if one.size is not None))
 
 
@@ -358,6 +366,8 @@ class Measuring:
                                        before=one.before, after=one.after)
             if not frames:
                 return None
+            coarse = encodescore.blurred(film.path, stretch, made.path,
+                                         before=one.before, after=one.after)
             second = encodescore.second_opinion(
                 film.path, stretch, made.path, folder, before=one.before,
                 after=one.after) \
@@ -365,7 +375,8 @@ class Measuring:
         if self.stopped:
             return None
         value = Scored(level, made.bits, one.size[0] * one.size[1] * stretch.frames,
-                       statistics.median(frames), second)
+                       statistics.median(frames), second,
+                       encodescore.low_end(coarse) if coarse else None)
         self.store.add(key, value)
         self.made += 1
         return value
@@ -385,7 +396,7 @@ def plan(args: argparse.Namespace) -> Callable[
     builds = [os.path.expanduser(path) for path in args.builds.split(",") if path]
 
     def called(path: str) -> str:
-        kind, release, _grain = _facts(path)
+        kind, release = _facts(path)
         return "%s %s" % (kind, ".".join(map(str, release)))
     return lambda film: (variant("on PATH", film), [
         variant(called(path), film, ffmpeg=path) for path in builds])

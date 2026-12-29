@@ -601,14 +601,14 @@ class TestBuildVideoArgs:
         assert "hdr-opt" not in built
         assert "master-display=G(8500,39850)" in built
 
-    def test_the_same_source_into_svtav1_uses_the_AV1_spelling(self, build):
+    def test_the_same_source_into_svtav1_uses_its_spelling_and_units(self, build):
         """Transfer-agnostic: there is no PQ-only switch on that side to
         withhold."""
         assert build("-c:v libsvtav1 -crf 30", colour=self.HLG,
                      display=self.DISPLAY) == (
             "-c:v libsvtav1 -crf 30 -svtav1-params mastering-display="
-            "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)"
-            "L(10000000,1):content-light=1000,400 -pix_fmt yuv420p10le"
+            "G(0.17,0.797)B(0.131,0.046)R(0.708,0.292)WP(0.3127,0.329)"
+            "L(1000,0.0001):content-light=1000,400 -pix_fmt yuv420p10le"
             + self.HLG)
 
     @pytest.mark.parametrize("mode,switch", [
@@ -681,25 +681,6 @@ class TestBuildVideoArgs:
         re-generate more on top of it."""
         built = build("-c:v libsvtav1 -crf 30", grain_level="12")
         assert "film-grain=12:film-grain-denoise=1" in built
-
-    def test_auto_grain_passes_negative_one_with_denoise(self, build):
-        built = build("-c:v libsvtav1 -crf 30 -svtav1-params tune=0",
-                      grain_auto=True)
-        assert "-svtav1-params film-grain=-1:film-grain-denoise=1:tune=0" \
-            in built
-
-    def test_essential_adds_fgs_seed_when_synthesising(self, build):
-        auto = build("-c:v libsvtav1 -crf 30 -svtav1-params tune=0",
-                     svt_av1_essential=True, svt_av1_auto_grain=True,
-                     grain_auto=True)
-        pinned = build("-c:v libsvtav1 -crf 30 -svtav1-params tune=0",
-                       svt_av1_essential=True, svt_av1_auto_grain=True,
-                       grain_level="12")
-        no_grain = build("-c:v libsvtav1 -crf 30 -svtav1-params tune=0",
-                         svt_av1_essential=True, svt_av1_auto_grain=True)
-        assert "film-grain=-1:film-grain-denoise=1:fgs-seed=-1" in auto
-        assert "film-grain=12:film-grain-denoise=1:fgs-seed=-1" in pinned
-        assert "fgs-seed" not in no_grain
 
     def test_svt_av1_essential_strips_qm_min_zero_and_keeps_other_qm_min(
             self, build):
@@ -1177,15 +1158,13 @@ class TestConversionWorthwhile:
     @pytest.fixture
     def decide(self, monkeypatch):
         def run(stats, width=1920, height=1080, enc_width=1920,
-                enc_height=1080, grain="0", saving="50", grain_level="0",
-                grain_auto=False):
+                enc_height=1080, grain="0", saving="50", grain_level="0"):
             monkeypatch.setattr(cv.videobitrate, "video_bitrate_stats",
                                 lambda path: stats)
             lines = []
             settings = cv.Settings(input_dir="/in", encoder="libsvtav1",
                                    hardware_encode=False,
                                    grain_level=grain_level,
-                                   grain_auto=grain_auto,
                                    required_saving=saving)
             verdict = cv.conversion_worthwhile(
                 "a.mkv", width, height, enc_width, enc_height, grain,
@@ -1234,8 +1213,6 @@ class TestConversionWorthwhile:
         assert decide("h264 24 9000 stated", grain="40")[0] is False
         assert decide("h264 24 9000 stated", grain="40",
                       grain_level="12")[0] is True
-        assert decide("h264 24 9000 stated", grain="40",
-                      grain_auto=True)[0] is True
 
     def test_an_unreadable_measurement_converts_anyway_and_says_so(self,
                                                                    decide):
@@ -1264,9 +1241,9 @@ class TestSvtBuildRank:
 
     def test_sdr_prefers_essential_over_hdr_and_mainline_on_same_release(self):
         builds = {
-            "/bin/mainline": ("mainline", (4, 3, 1), False),
-            "/bin/hdr": ("hdr", (4, 3, 1), False),
-            "/bin/essential": ("essential", (4, 3, 1), True),
+            "/bin/mainline": ("mainline", (4, 3, 1)),
+            "/bin/hdr": ("hdr", (4, 3, 1)),
+            "/bin/essential": ("essential", (4, 3, 1)),
         }
         rank = self._rank("", builds)
         winner = max(builds, key=rank)
@@ -1275,9 +1252,9 @@ class TestSvtBuildRank:
 
     def test_hdr_or_av1Grain_prefers_hdr_then_essential_then_mainline(self):
         builds = {
-            "/bin/mainline": ("mainline", (4, 3, 1), False),
-            "/bin/essential": ("essential", (4, 3, 1), True),
-            "/bin/hdr": ("hdr", (4, 2, 0), False),
+            "/bin/mainline": ("mainline", (4, 3, 1)),
+            "/bin/essential": ("essential", (4, 3, 1)),
+            "/bin/hdr": ("hdr", (4, 2, 0)),
         }
         rank = self._rank("its PQ variance-boost curve on a PQ source", builds)
         ordered = sorted(builds, key=rank, reverse=True)
@@ -1285,26 +1262,23 @@ class TestSvtBuildRank:
         assert "chosen over the newer SVT-AV1-Essential SVT-AV1 4.3.1" \
             in rank.note("/bin/hdr")
 
-    def test_settle_grain_uses_internal_auto_grain_when_supported(self):
+    def test_settle_grain(self):
         from medialib.cli import convert_video_startup as startup
-        settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay",
-                               svt_av1_auto_grain=True)
-        assert startup._settle_grain(settings, "") == ("0", False, True)
-        assert startup._settle_grain(settings, "0") == ("0", False, True)
-        assert startup._settle_grain(settings, "off") == ("0", False, False)
-        assert startup._settle_grain(settings, "15") == ("15", False, False)
-
-    def test_settle_grain_falls_back_to_probe_without_auto_grain(self):
-        from medialib.cli import convert_video_startup as startup
-        settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay",
-                               svt_av1_auto_grain=False)
-        assert startup._settle_grain(settings, "") == ("0", True, False)
-        assert startup._settle_grain(settings, "0") == ("0", True, False)
+        settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay")
+        assert startup._settle_grain(settings, "") == ("0", True)
+        assert startup._settle_grain(settings, "0") == ("0", True)
+        assert startup._settle_grain(settings, "off") == ("0", False)
+        assert startup._settle_grain(settings, "15") == ("15", False)
+        settings.video_profile = "av1Animation"
+        assert startup._settle_grain(settings, "") == ("0", False)
+        assert startup._settle_grain(settings, "0") == ("0", True)
+        settings.encoder = "libx265"
+        assert startup._settle_grain(settings, "0") == ("0", False)
 
     BUILDS = {
-        "/bin/mainline": ("mainline", (4, 3, 1), False),
-        "/bin/hdr": ("hdr", (4, 3, 1), False),
-        "/bin/essential": ("essential", (4, 3, 1), True),
+        "/bin/mainline": ("mainline", (4, 3, 1)),
+        "/bin/hdr": ("hdr", (4, 3, 1)),
+        "/bin/essential": ("essential", (4, 3, 1)),
     }
 
     def _facts(self, builds):
@@ -1312,72 +1286,26 @@ class TestSvtBuildRank:
         return {binary: probes.SvtBuildFacts(*facts)
                 for binary, facts in builds.items()}
 
-    def test_pq_with_estimated_grain_prefers_essential_auto_grain(self):
-        from medialib.cli import convert_video_probes as probes
-        rank = probes.SvtBuildRank("its PQ variance-boost curve on a PQ source",
-                                   probes.USE_PQ_AUTO_GRAIN)
-        for binary, facts in self._facts(self.BUILDS).items():
-            rank.seen[binary] = facts
-        assert max(self.BUILDS, key=rank) == "/bin/essential"
-        assert "per-scene film grain analysis" in rank.note("/bin/essential")
-
-    def test_pq_with_a_pinned_grain_level_keeps_svt_av1_hdr(self):
+    def test_pq_and_the_grain_tune_take_svt_av1_hdr(self):
         from medialib.cli import convert_video_probes as probes
         builds = self._facts(self.BUILDS)
         assert probes.svt_build_for_file(builds, probes.USE_PQ) == "/bin/hdr"
         assert probes.svt_build_for_file(
             builds, probes.USE_GRAIN_TUNE) == "/bin/hdr"
 
-    def test_essential_without_auto_grain_does_not_beat_hdr_on_pq(self):
-        from medialib.cli import convert_video_probes as probes
-        builds = self._facts(dict(
-            self.BUILDS,
-            **{"/bin/essential": ("essential", (4, 3, 1), False)}))
-        assert probes.svt_build_for_file(
-            builds, probes.USE_PQ_AUTO_GRAIN) == "/bin/hdr"
-
-    def test_an_hdr_build_with_auto_grain_beats_essential_on_pq(self):
-        """A fork of SVT-AV1-HDR that took Essential's grain analysis has
-        both, and is what a PQ source with estimated grain wants most."""
-        from medialib.cli import convert_video_probes as probes
-        builds = self._facts(dict(
-            self.BUILDS, **{"/bin/both": ("hdr", (4, 3, 1), True)}))
-        assert probes.svt_build_for_file(
-            builds, probes.USE_PQ_AUTO_GRAIN) == "/bin/both"
-
-    def test_tritium_is_the_best_build_for_pq_with_estimated_grain(self):
-        from medialib.cli import convert_video_probes as probes
-        builds = dict(self.BUILDS,
-                      **{"/bin/tritium": ("tritium", (4, 3, 1), True)})
-        rank = probes.SvtBuildRank("its PQ variance-boost curve on a PQ source",
-                                   probes.USE_PQ_AUTO_GRAIN)
-        for binary, facts in self._facts(builds).items():
-            rank.seen[binary] = facts
-        assert max(builds, key=rank) == "/bin/tritium"
-        note = rank.note("/bin/tritium")
-        assert "SVT-AV1-HDR's PQ tuning and per-scene film grain analysis" \
-            in note
-        assert "SVT-AV1-Essential (/bin/essential)" in note
-        # Even an older Tritium: the grain analysis on top of the PQ tuning
-        # is a capability, not a version.
-        older = self._facts(dict(
-            self.BUILDS, **{"/bin/tritium": ("tritium", (4, 2, 0), True)}))
-        assert probes.svt_build_for_file(
-            older, probes.USE_PQ_AUTO_GRAIN) == "/bin/tritium"
-
     def test_tritium_stands_in_for_svt_av1_hdr(self):
         """For what SVT-AV1-HDR is chosen for, Tritium is SVT-AV1-HDR: the
         newer release of the two wins, a tie the earlier rung."""
         from medialib.cli import convert_video_probes as probes
-        builds = self._facts({"/bin/hdr": ("hdr", (4, 3, 0), False),
-                              "/bin/tritium": ("tritium", (4, 3, 1), True),
-                              "/bin/essential": ("essential", (4, 4, 0), True)})
+        builds = self._facts({"/bin/hdr": ("hdr", (4, 3, 0)),
+                              "/bin/tritium": ("tritium", (4, 3, 1)),
+                              "/bin/essential": ("essential", (4, 4, 0))})
         assert probes.svt_build_for_file(
             builds, probes.USE_GRAIN_TUNE) == "/bin/tritium"
         assert probes.svt_build_for_file(
             builds, probes.USE_PQ) == "/bin/tritium"
-        tie = self._facts({"/bin/hdr": ("hdr", (4, 3, 1), False),
-                           "/bin/tritium": ("tritium", (4, 3, 1), True)})
+        tie = self._facts({"/bin/hdr": ("hdr", (4, 3, 1)),
+                           "/bin/tritium": ("tritium", (4, 3, 1))})
         assert probes.svt_build_for_file(tie, probes.USE_PQ) == "/bin/hdr"
         assert probes.svt_build_for_file(
             tie, probes.USE_PQ, "tritium") == "/bin/tritium"
@@ -1387,46 +1315,46 @@ class TestSvtBuildRank:
         from medialib.cli import convert_video_startup as startup
         settings = cv.Settings(encoder="libsvtav1", video_profile="av1Grain")
         startup.apply_svt_build(
-            settings, probes.SvtBuildFacts("tritium", (4, 3, 1), True))
+            settings, probes.SvtBuildFacts("tritium", (4, 3, 1)))
         assert settings.svt_av1_hdr and settings.svt_av1_kind == "tritium"
         assert settings.grain_tune
 
     def test_sdr_a_newer_patch_release_does_not_outrank_a_better_fork(self):
         from medialib.cli import convert_video_probes as probes
-        builds = {"/bin/mainline": ("mainline", (4, 3, 2), False),
-                  "/bin/hdr": ("hdr", (4, 3, 1), False),
-                  "/bin/essential": ("essential", (4, 3, 0), True)}
+        builds = {"/bin/mainline": ("mainline", (4, 3, 2)),
+                  "/bin/hdr": ("hdr", (4, 3, 1)),
+                  "/bin/essential": ("essential", (4, 3, 0))}
         rank = self._rank("", builds)
         assert max(builds, key=rank) == "/bin/essential"
         note = rank.note("/bin/essential")
         assert "chosen over the newer mainline SVT-AV1 4.3.2" in note
         assert "a newer patch release does not outrank" in note
         # Between two builds of one kind the patch release still decides.
-        same = self._facts({"/a/ffmpeg": ("essential", (4, 3, 0), True),
-                            "/b/ffmpeg": ("essential", (4, 3, 1), True)})
+        same = self._facts({"/a/ffmpeg": ("essential", (4, 3, 0)),
+                            "/b/ffmpeg": ("essential", (4, 3, 1))})
         assert probes.svt_build_for_file(same, probes.USE_SDR) == "/b/ffmpeg"
 
     def test_sdr_a_newer_minor_release_outranks_a_better_fork(self):
-        builds = {"/bin/mainline": ("mainline", (4, 4, 0), False),
-                  "/bin/essential": ("essential", (4, 3, 9), True)}
+        builds = {"/bin/mainline": ("mainline", (4, 4, 0)),
+                  "/bin/essential": ("essential", (4, 3, 9))}
         rank = self._rank("", builds)
         assert max(builds, key=rank) == "/bin/mainline"
-        builds = {"/bin/mainline": ("mainline", (5, 0, 0), False),
-                  "/bin/essential": ("essential", (4, 9, 9), True)}
+        builds = {"/bin/mainline": ("mainline", (5, 0, 0)),
+                  "/bin/essential": ("essential", (4, 9, 9))}
         assert max(builds, key=self._rank("", builds)) == "/bin/mainline"
 
     def test_sdr_per_file_takes_the_newest_release(self):
         from medialib.cli import convert_video_probes as probes
         builds = self._facts(dict(
             self.BUILDS,
-            **{"/bin/mainline": ("mainline", (4, 4, 0), False)}))
+            **{"/bin/mainline": ("mainline", (4, 4, 0))}))
         assert probes.svt_build_for_file(
             builds, probes.USE_SDR) == "/bin/mainline"
 
     def test_a_tie_goes_to_the_earlier_rung(self):
         from medialib.cli import convert_video_probes as probes
-        builds = self._facts({"/a/ffmpeg": ("hdr", (4, 3, 1), False),
-                              "/b/ffmpeg": ("hdr", (4, 3, 1), False)})
+        builds = self._facts({"/a/ffmpeg": ("hdr", (4, 3, 1)),
+                              "/b/ffmpeg": ("hdr", (4, 3, 1))})
         assert probes.svt_build_for_file(builds, probes.USE_PQ) == "/a/ffmpeg"
 
     def test_svt_fork_pins_the_kind(self):
@@ -1437,7 +1365,7 @@ class TestSvtBuildRank:
         assert probes.svt_build_for_file(
             builds, probes.USE_SDR, "hdr") == "/bin/hdr"
         assert probes.svt_build_for_file(
-            self._facts({"/bin/hdr": ("hdr", (4, 3, 1), False)}),
+            self._facts({"/bin/hdr": ("hdr", (4, 3, 1))}),
             probes.USE_SDR, "essential") == ""
         rank = probes.SvtBuildRank("", probes.USE_SDR, "hdr")
         for binary, facts in builds.items():
@@ -1448,36 +1376,28 @@ class TestSvtBuildRank:
 
     def test_svt_use(self):
         from medialib.cli import convert_video_probes as probes
-        assert probes.svt_use(True, True, True) == probes.USE_GRAIN_TUNE
-        assert probes.svt_use(False, True, True) == probes.USE_PQ_AUTO_GRAIN
-        assert probes.svt_use(False, True, False) == probes.USE_PQ
-        assert probes.svt_use(False, False, True) == probes.USE_SDR
-
-    def test_grain_estimated(self):
-        from medialib.cli import convert_video_startup as startup
-        assert startup.grain_estimated("av1BluRay", "")
-        assert startup.grain_estimated("av1Animation", "0")
-        assert not startup.grain_estimated("av1Animation", "")
-        assert not startup.grain_estimated("av1BluRay", "12")
-        assert not startup.grain_estimated("av1BluRay", "off")
+        assert probes.svt_use(True, True) == probes.USE_GRAIN_TUNE
+        assert probes.svt_use(False, True) == probes.USE_PQ
+        assert probes.svt_use(False, False) == probes.USE_SDR
 
     def test_apply_svt_build_resettles_the_grain(self):
         from medialib.cli import convert_video_probes as probes
         from medialib.cli import convert_video_startup as startup
-        settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay")
+        settings = cv.Settings(encoder="libsvtav1", video_profile="av1Grain")
         startup.apply_svt_build(
-            settings, probes.SvtBuildFacts("essential", (4, 3, 1), True))
-        assert settings.svt_av1_essential and settings.svt_av1_auto_grain
-        assert (settings.grain_probe_wanted, settings.grain_auto) == (False,
-                                                                       True)
+            settings, probes.SvtBuildFacts("mainline", (4, 3, 1)))
+        assert settings.grain_probe_wanted and not settings.grain_tune
         startup.apply_svt_build(
-            settings, probes.SvtBuildFacts("hdr", (4, 3, 1), False))
+            settings, probes.SvtBuildFacts("essential", (4, 3, 1)))
+        assert settings.svt_av1_essential
+        assert settings.grain_tune and not settings.grain_probe_wanted
+        startup.apply_svt_build(
+            settings, probes.SvtBuildFacts("hdr", (4, 3, 1)))
         assert settings.svt_av1_hdr and not settings.svt_av1_essential
-        assert (settings.grain_probe_wanted, settings.grain_auto) == (True,
-                                                                      False)
+        assert settings.grain_tune
         grain = cv.Settings(encoder="libsvtav1", video_profile="av1Grain")
         startup.apply_svt_build(
-            grain, probes.SvtBuildFacts("hdr", (4, 3, 1), False))
+            grain, probes.SvtBuildFacts("hdr", (4, 3, 1)))
         assert grain.grain_tune
         startup.apply_svt_build(grain, None)
         assert not grain.grain_tune and not grain.svt_av1_hdr

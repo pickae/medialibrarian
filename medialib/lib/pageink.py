@@ -18,8 +18,8 @@ from dataclasses import dataclass
 
 from medialib.lib import imagecodecs, imagemagick
 
-__all__ = ["MASK_SCALE", "Box", "Mask", "box_without_specks", "ink_mask",
-           "measure", "parse_pgm"]
+__all__ = ["MASK_SCALE", "Box", "Mask", "box_without_specks",
+           "has_coloured_area", "ink_mask", "measure", "parse_pgm"]
 
 # A box is (left, top, right, bottom) in pixels, right and bottom exclusive.
 Box = tuple[int, int, int, int]
@@ -181,6 +181,39 @@ def ink_mask(path: str, paper: str, fuzz: str, width: int, height: int,
     if parsed is None:
         return None
     return Mask(parsed[0], parsed[1], parsed[2], width, height)
+
+
+def has_coloured_area(path: str, chroma: int, least: int,
+                      size: tuple[int, int] | None = None) -> bool | None:
+    """Whether the page at <path> has a connected area of at least <least>
+    cells whose chroma, max(R, G, B) - min(R, G, B), is above <chroma> of 255.
+    A cell has its pixels' mean colour, in which scanner noise and the fringes
+    of black print mostly cancel out. With the page's <size>, as stored, a
+    JPEG is decoded at a quarter of it, which takes a fraction of the time.
+    None when the page cannot be read."""
+    hint: list[str] = []
+    scale = "%g%%" % (100 / MASK_SCALE)
+    if size is not None:
+        # Rounded down, or libjpeg takes the next larger size it can decode to.
+        cells = "x".join(str(max(1, side // MASK_SCALE)) for side in size)
+        hint, scale = ["-define", "jpeg:size=" + cells], cells + "!"
+    answer = subprocess.run(
+        imagemagick.convert_argv(
+            [*hint, imagecodecs.coder_prefixed(path) + "[0]", "-alpha", "off",
+             "-colorspace", "sRGB", "-scale", scale,
+             "-colorspace", "HCL", "-channel", "G", "-separate", "+channel",
+             "-threshold", "%.4f%%" % (100.0 * chroma / 255.0),
+             "-define", "connected-components:area-threshold=%d" % least,
+             "-define", "connected-components:mean-color=true",
+             "-connected-components", "8", "-format", "%[fx:maxima]",
+             "info:"]),
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    if answer.returncode != 0:
+        return None
+    try:
+        return float(answer.stdout) > 0.5
+    except ValueError:
+        return None
 
 
 def box_without_specks(path: str, paper: str, fuzz: str, width: int,

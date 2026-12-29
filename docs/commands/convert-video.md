@@ -20,8 +20,8 @@ With no options, a run:
 - picks up `.mp4`, `.mkv`, `.avi`, `.mov`, `.webm`, `.m4v`, `.flv`, `.mpg`,
   `.mpeg`, `.wmv` and `.ts` files only, and writes every output as `.mkv`
 - encodes video with the `av1BluRay` preset: SVT-AV1, 10-bit, quality shifted by resolution (`-p`, `-Q`; [details](#quality-and-grain))
-- **measures each film's grain, denoises it out and synthesises it back** (`-g`)
-- **keeps the picture as it is**: no cropping, scaling or deinterlacing (`-c`, `-m`, `-u`)
+- **denoises each film's grain out and synthesises as much of it as the encode lost** (`-g`; [details](#quality-and-grain))
+- **keeps the picture as it is**: no cropping, scaling or deinterlacing (`-c`, `-m`, `-u`, `-D`)
 - keeps the first video stream only, and drops data streams
 - **re-encodes every audio track to Opus, surround downmixed to stereo**, 120 kbps for stereo (`-a`, `-b`; `-d 7.1` keeps the source's channels, as in [`convert-audio`](convert-audio.md#channels-and-bitrate))
 - copies subtitles, attachments, chapters and metadata across
@@ -31,7 +31,7 @@ With no options, a run:
 **Contents:** [Default behavior](#default-behavior) · [Options that change the encode](#options-that-change-the-encode) ·
 [Hardware and parallelism](#hardware-and-parallelism) ·
 [Picture size](#picture-size--m-and--u) · [Setting up the upscaler](#setting-up-the-upscaler) ·
-[Cropping](#cropping--c) · [Quality and grain](#quality-and-grain) ·
+[Deinterlacing](#deinterlacing--d) · [Cropping](#cropping--c) · [Quality and grain](#quality-and-grain) ·
 [Only what has room to save](#only-what-has-room-to-save--t) ·
 [HDR and Dolby Vision](#hdr-and-dolby-vision) · [Which ffmpeg](#which-ffmpeg) ·
 [Failures and pausing](#failures-and-pausing)
@@ -47,6 +47,7 @@ measured.
 | `-p <profile>` | the video preset; `av1BluRay` is the default, `auto` picks per file with a vision model, a `*Nvenc` one encodes on the GPU | [Quality and grain](#quality-and-grain) |
 | `-m <tier>` | caps the resolution; never scales up | [Picture size](#picture-size--m-and--u) |
 | `-u <tier>` | upscales what is smaller, with a neural network on the GPU | [Picture size](#picture-size--m-and--u) |
+| `-D <auto\|tff\|bff>` | deinterlaces the files that are interlaced | [Deinterlacing](#deinterlacing--d) |
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
 | `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
@@ -65,7 +66,8 @@ with `-a`, `-b` or `-s`.
 **A file that holds several cuts keeps them.** Such a Matroska file has an
 *ordered edition* for each cut, with chapters of its own. Its converted copy is
 combined by `mkvmerge` with or without `-k`, since ffmpeg would write the
-chapters of every cut as one list. Without `mkvmerge` the file is refused before it is
+chapters of every cut as one list. The encode gets a keyframe wherever one of the cuts
+jumps to, so a player can go on there at once. Without `mkvmerge` the file is refused before it is
 encoded.
 
 ## Chapters (`-A`)
@@ -151,11 +153,11 @@ than a tenth, is not touched.
 
 **Sources that are not corrected.** Interlaced and anamorphic sources are
 reported, not corrected — such a file gets a warning and is encoded exactly as it
-arrived. Deinterlace or un-squeeze upstream if you want that done.
+arrived. `-D` [deinterlaces](#deinterlacing--d); un-squeeze upstream if you want that done.
 
 | Source | Without `-u` | With `-u` |
 | --- | --- | --- |
-| interlaced | warned about, encoded as it arrived | **skipped, not upscaled** (below) |
+| interlaced | warned about, encoded as it arrived | **skipped, not upscaled** (below), unless `-D` deinterlaces it |
 | anamorphic | warned about, encoded as it arrived | comes out with square pixels |
 | HDR | — | **keeps its own size**: no upscaling network is trained on HDR |
 
@@ -163,8 +165,8 @@ A source whose fields are woven would have the combing enlarged into the
 picture, and a telecined film is combed in two frames of every five, which the
 ordinary interlace warning's majority verdict calls progressive. So `-u` asks
 for nearly every measured frame to be progressive. What fails it is left out of
-the run (not converted at all) so a later run that can deinterlace still gets to
-it.
+the run (not converted at all) so a later run with `-D` still gets to it. Telecined
+film is left out with `-D` as well.
 
 ### Setting up the upscaler
 
@@ -192,12 +194,32 @@ python3 -m venv ~/vapoursynth/venv
 ~/vapoursynth/venv/bin/vapoursynth config
 ```
 
+For `-u` together with `-D`, add `vapoursynth-bwdif` to the first `pip install`.
+
 then build vs-mlrt's `vstrt` plugin against that TensorRT (vs-mlrt publishes no
 Linux binary) into `~/vapoursynth/plugins/libvstrt.so`, and put the network's
 `.onnx` in `~/vapoursynth/models/`. VapourSynth stays at R79 because R80 dropped
 the plugin interface `vstrt` is written against, and bestsource 21 is the last
 release that accepts R79. The network is non-commercial (CC BY-NC-SA 4.0), which
 is why it is fetched rather than shipped.
+
+## Deinterlacing (`-D`)
+
+An interlaced video holds two moments in every frame, one in the even lines and one
+in the odd ones, and shows combs where something moves. `-D` makes one whole frame of
+each (ffmpeg's `bwdif`), so the frame rate and the number of frames stay.
+
+- **Only what is interlaced.** The first 500 frames of each file are measured, whatever
+  its container says, and a file is deinterlaced when most of them are interlaced.
+- **The field order**, which half comes first, is the one those frames show with
+  `-D auto`. With the wrong one a moving picture jerks back and forth: name the other
+  with `-D tff` (top field first) or `-D bff` (bottom field first). Naming one also
+  deinterlaces a file that could not be measured.
+- **Telecined film is left as it is**, with a warning. It is film at 24 frames a second
+  spread over 30, combed in two frames of five. Its original frames can be put back
+  together, which this does not do; deinterlacing would blur them instead.
+- **`-u` accepts an interlaced file with it**, deinterlaced before it is enlarged. That
+  needs `vapoursynth-bwdif` in the [upscaler's environment](#setting-up-the-upscaler).
 
 ## Cropping (`-c`)
 
@@ -232,13 +254,22 @@ the same number does not buy the same visible quality across the ladder. A sourc
 capped by `-m` is judged by the size it comes out at, not the one it arrived at.
 `-Q` names a level yourself and turns the bias off.
 
-**Film grain follows the source.** Every preset that synthesises grain measures each
-file and synthesises what it measured, so a clean digital master and a 16mm blow-up
-are not handed the same number.
+**Film grain follows the source.** An encode at a sensible size loses most of a film's
+grain, and AV1 has every player draw some back. Every preset that synthesises grain
+measures how much the encode really lost, by comparing it with the source once it is
+done: at up to 400 places in the film, by brightness, and with the grain's own texture.
+Each scene then gets as much as it lost, and a little more. This takes about a
+hundredth of the encode's work: some ten minutes for a film in 2160p on 32 threads,
+less at 1080p. The size stays the same to a thousandth.
+
+It is AV1's standard film grain, which every AV1 decoder has to draw. Where the source
+cannot be compared, the encode keeps the encoder's own estimate, made ahead of it, and
+the run says so. That is also what a file enlarged with `-u` gets, whose picture is not
+the source's.
 
 | Preset | Grain |
 | --- | --- |
-| `av1BluRay` (default) | measured per file and synthesised |
+| `av1BluRay` (default) | what the encode lost, synthesised scene by scene |
 | `av1Grain` | for grainy sources: on an SVT-AV1-HDR build it **keeps the real grain**, with the fork's film grain tune, instead of synthesising it; without one it synthesises it like `av1BluRay` at a lower quality level |
 | `av1Animation` | none — the one case where grain is actively wrong |
 | `auto` | chosen per file from its vision-selected profile (`av1BluRay`, `av1Animation` or `av1Grain`) |
@@ -361,8 +392,7 @@ and mainline SVT-AV1.**
 perceptually tuned SVT-AV1 forks shipped inside community ffmpeg builds rather
 than as separate encoders.
 [SVT-AV1-Tritium](https://github.com/Uranite/svt-av1-tritium) is SVT-AV1-HDR
-with SVT-AV1-Essential's per-scene film grain analysis and scene detection
-merged in; its ffmpeg build comes from
+with SVT-AV1-Essential's scene detection merged in; its ffmpeg build comes from
 [pickae/FFmpeg-Builds-SVT-AV1-Tritium](https://github.com/pickae/FFmpeg-Builds-SVT-AV1-Tritium),
 the SVT-AV1-HDR build recipe pointed at Tritium's source. **Each file gets the build that suits it**, from
 every build that takes the whole preset, so a folder of HDR and SDR films is
@@ -372,27 +402,15 @@ not held to one build:
   `tune=6` keeps the real grain; between the two the newer release, then the
   earlier place on the ladder), followed by SVT-AV1-Essential (`distortion-bias-preset=4` does the
   same), then mainline.
-- **PQ HDR whose grain is estimated** (the default on `av1BluRay`, or `-g 0`):
-  a build with internal per-scene automatic film grain analysis
-  (`film-grain=-1`, SVT-AV1-Essential v4.3.1+) wins, because it sets the grain
-  scene by scene where the pre-encode probe gives the whole film one level.
-  SVT-AV1-Essential carries the PQ variance-boost curve too, with
-  `luminance-qp-bias=0` passed explicitly on HDR sources. SVT-AV1-Tritium,
-  which has both SVT-AV1-HDR's PQ tuning and the grain analysis, ranks above
-  either, and is the best build for these files. Without any build that has
-  the grain analysis, SVT-AV1-HDR wins.
-- **PQ HDR with a pinned `-g` level or `-g off`:** SVT-AV1-HDR or
-  SVT-AV1-Tritium wins for its HDR-specific tuning, then SVT-AV1-Essential,
-  then mainline.
+- **PQ HDR:** SVT-AV1-HDR or SVT-AV1-Tritium wins for its HDR-specific tuning,
+  then SVT-AV1-Essential, which carries the PQ variance-boost curve too, with
+  `luminance-qp-bias=0` passed explicitly on HDR sources, then mainline.
 - **SDR:** the newest SVT-AV1 release wins, but only by its major and minor
   version: a newer patch release does not outrank a better fork. On the same
   major.minor, SVT-AV1-Essential is preferred, then SVT-AV1-Tritium,
   SVT-AV1-HDR and mainline, and only then the newer patch release.
 
-Whenever the chosen build has the per-scene grain analysis, `convert-video`
-uses it in place of the pre-encode grain probe (keeping the probe for older
-builds and for `-t`) and enables `fgs-seed=-1` whenever film grain is
-synthesised. The run's own build — the one on `PATH`, which `ffprobe` and every
+The run's own build — the one on `PATH`, which `ffprobe` and every
 other step use — is ranked by the same rules for the folder as a whole; a file
 whose video is encoded on another build says so in a line of its own. **`-F
 tritium|hdr|essential|mainline` pins every file to that kind of build** instead, and the
@@ -419,19 +437,44 @@ it was going: an output sub-folder deleted while the file was encoding is put
 back to write into, and a name taken in the meantime by something else gets the
 encode written beside it as `<name> (2).mkv` rather than over the top.
 
+**A finished file is read through once.** Where it lacks a second or more of sound or
+two seconds of picture, holds a track with nothing in it, or has its sound more than
+two seconds ahead of the picture, and its source does not, a warning says so and names
+the track and the time. It is also in the [error log](../output.md). The file stays.
+Nothing is decoded, so it takes as long as reading the file; the source is read only
+when there is something to compare.
+
 **A run can be paused and resumed from the keyboard.**
 
 | Key | Effect |
 | --- | --- |
 | `p` | every video encoder of the moment stops where it is — however the work is being spread, over the CPU's chunks or the GPU's engines — so the cores or the NVENC engines are free for something else |
 | `r` | they all carry on from exactly where they stopped |
-| `Ctrl+C` | still ends the run and its encoders, paused or not |
+| `i` | the run ends, and what is encoded of the film is kept for a later run to go on from (below) |
+| `Ctrl+C` | still ends the run and its encoders, paused or not; what is encoded is lost |
 
 This frees **computation, not memory**: the encoders are stopped, not unloaded, so
 their RAM and VRAM stay allocated, and the pause lives and dies with the run itself
-(there is no pausing across a reboot, or from another terminal). Audio, one short
+(there is no pausing across a reboot, or from another terminal: `i` is for that). Audio, one short
 single-threaded process per track, deliberately keeps going. The time spent paused
 is reported separately and kept out of the run's throughput figures.
+
+**An encode can be saved and carried on with later.** After `i` the encoders finish the
+frames they hold, which takes some seconds up to a minute, and the run ends with status
+130. A film that is only being muxed at that moment is finished first. The encoded part
+lies in a hidden folder where the film will be, `.<name>.resume`; starting the same command
+again goes on from there (`Resuming <name>: 61 % already encoded`), and the folder goes once
+the finished film passed its length check. It can be done as often as wanted: the film has
+the same frames at the same times as one encoded in one go. The soundtracks are made again,
+which is quick.
+
+- The film goes on only with the same source and the same video options. With others it is
+  skipped, and the run says what differs. `-R output` starts it over.
+- The same is asked of the encoder. An ffmpeg that was updated since, and writes a stream
+  the kept part cannot be joined to, passes the film over too.
+- If the output folder's disk is too full to keep it, the run is paused instead and says how
+  much is missing. `i` tries again, `r` carries on encoding.
+- `Ctrl+C` while it is being saved gives up on that.
 
 ---
 

@@ -21,25 +21,37 @@ Taking a job down is asking first (TERM) and then making sure of it (KILL): an
 encoder asked to end flushes everything it holds, on every core, for up to half
 a minute.
 
+A run that can keep what an encoder has done so far offers a third key
+(:func:`offer_saving`): every job is asked to finish the frames it holds, and none
+starts any more. Those that have not ended after :data:`SAVE_GRACE_SECONDS` are killed.
+It is ordered as the pause is: the flag first, then the registry.
+
 The state lives in the environment: ``PAUSE_JOBS`` a directory holding one file
 per running pausable job (named by its pid, holding when that process started),
 ``PAUSE_FLAG`` a file that exists while the run is paused and holds the epoch
-second the pause began, and ``PAUSE_ACCUM`` the seconds already spent paused.
+second the pause began, ``PAUSE_ACCUM`` the seconds already spent paused, and
+``SAVE_FLAG`` a file that exists once the run was asked to save and end.
 ``init`` arms them; a caller that never armed a pause finds them unset and every
 question here answers "no, none, zero" rather than erroring.
 """
 
+import atexit
 import glob
 import os
 import signal as _signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
 from medialib.lib import console, runcontext, safety
 
 __all__ = [
     "init",
+    "offer_saving",
+    "save_requested",
+    "save_jobs",
+    "end_job",
     "pause_requested",
     "pausable_job_pids",
     "process_tree",
@@ -70,12 +82,23 @@ PAUSE_ANNOUNCE_PAUSE = (
     'Paused - the video encode is stopped and the CPU/GPU is free; press "r" '
     'to resume (its memory is still held, and Ctrl+C still ends the run).'
 )
+SAVE_ANNOUNCE = (
+    'Saving - the encoders finish the frames they hold, then the run ends. '
+    'Ctrl+C gives up on saving.'
+)
 PAUSE_ANNOUNCE_RESUME = "Resumed - %s spent paused so far."
 
 # How long a job asked to end may take before it is killed, in seconds. Short,
 # because nothing an interrupted job still writes is kept.
 END_GRACE_SECONDS = 1.0
 _END_POLL_SECONDS = 0.05
+
+# The same for a job whose frames are kept: an encoder holds seconds of film.
+SAVE_GRACE_SECONDS = 60.0
+
+# What says why the run cannot be saved right now, "" when it can; None for a run
+# that offers no saving.
+_saving_refused: Callable[[], str] | None = None
 
 
 def _env(name: str) -> str:
@@ -126,6 +149,7 @@ def init(pause_dir: str) -> None:
     _set_state("PAUSE_JOBS", os.path.join(pause_dir, "jobs"))
     _set_state("PAUSE_FLAG", os.path.join(pause_dir, "paused"))
     _set_state("PAUSE_ACCUM", os.path.join(pause_dir, "pausedSeconds"))
+    _set_state("SAVE_FLAG", os.path.join(pause_dir, "saving"))
     os.makedirs(_jobs_dir(), exist_ok=True)
     safety.remove_quietly(_flag_path())
     with open(_accum_path(), "w", encoding="ascii") as handle:
@@ -160,6 +184,57 @@ def pause_requested() -> bool:
     is then simply always false), so callers need no second condition."""
     flag = _flag_path()
     return bool(flag) and os.path.exists(flag)
+
+
+# --- saving -------------------------------------------------------------------
+
+
+def offer_saving(refused: Callable[[], str] | None) -> None:
+    """Have the ``i`` key save the run and end it. ``refused`` is asked when it is
+    pressed, and says why it cannot be done now, or "". None takes the offer back."""
+    global _saving_refused
+    _saving_refused = refused
+
+
+def save_requested() -> bool:
+    """True once the run was asked to save what it has and end."""
+    flag = _env("SAVE_FLAG")
+    return bool(flag) and os.path.exists(flag)
+
+
+def save_jobs(now: int) -> None:
+    """Ask every job to finish, paused or not, and have none start from here on. What
+    has not ended after :data:`SAVE_GRACE_SECONDS` is killed, on a thread of its own."""
+    import threading
+
+    flag = _env("SAVE_FLAG")
+    if not flag or save_requested():
+        return
+    with open(flag, "w", encoding="ascii"):
+        pass
+    resume_jobs(now)
+    pids = pausable_job_pids()
+    for pid in pids:
+        signal_job_tree("INT", pid)
+    known = {pid: _process_identity(pid) for pid in pids}
+
+    def make_sure() -> None:
+        deadline = time.monotonic() + SAVE_GRACE_SECONDS
+        while time.monotonic() < deadline:
+            if not any(identity and _process_identity(pid) == identity
+                       for pid, identity in known.items()):
+                return
+            time.sleep(0.2)
+        for pid, identity in known.items():
+            if identity and _process_identity(pid) == identity:
+                signal_job_tree("KILL", pid)
+
+    threading.Thread(target=make_sure, daemon=True, name="save-grace").start()
+
+
+def end_job(pid: int) -> None:
+    """End one job of this run and everything under it, registered or not."""
+    _end_job_trees([pid])
 
 
 # --- the jobs a pause reaches -------------------------------------------------
@@ -385,6 +460,10 @@ def register_pausable_job(pid: int) -> None:
         pass
     if pause_requested():
         signal_job_tree("STOP", pid)
+    if save_requested():
+        # Too late for the walk of save_jobs, and nothing is lost: it has just begun.
+        signal_job_tree("CONT", pid)
+        signal_job_tree("KILL", pid)
     if abort_requested():
         _end_job_trees([pid])
 
@@ -553,7 +632,8 @@ def restore_pause_terminal() -> None:
 
 def pause_key_reader(stream, error=None) -> None:
     """The key reader itself, run against a key stream: ``p`` holds the run off,
-    ``r`` lets it carry on, and anything else is ignored rather than acted on. The
+    ``r`` lets it carry on, ``i`` saves it and ends it where the run offers that, and
+    anything else is ignored rather than acted on. The
     loop comes up for air each turn - it is how a reader notices that the run has
     been interrupted and stops reading a console it no longer owns; a stream that
     ends for any other reason means there is no console to read from any more, and
@@ -580,11 +660,20 @@ def pause_key_reader(stream, error=None) -> None:
                 resume_jobs(now)
                 spent = formatting.fmt_hms(was)
                 pause_announce(PAUSE_ANNOUNCE_RESUME % spent, error)
+        elif key in ("i", "I") and _saving_refused is not None \
+                and not save_requested():
+            why = _saving_refused()
+            if why:
+                pause_jobs(now)
+                pause_announce(why, error)
+            else:
+                pause_announce(SAVE_ANNOUNCE, error)
+                save_jobs(now)
     restore_pause_terminal()
 
 
 def start_pause_keys() -> bool:
-    """Start reading p and r from the console, in the background. A no-op - silently,
+    """Start reading the keys from the console, in the background. A no-op - silently,
     and leaving ``pause_keys_active`` false - when there is no console to read from:
     a redirected or scripted run has nobody at a keyboard, and the run goes on
     with no pause keys."""
@@ -599,10 +688,11 @@ def start_pause_keys() -> bool:
         # Unbuffered, so a key acts when it is pressed rather than when a
         # buffer fills. Opened here rather than in the thread because a console
         # that cannot be opened is what this answers False to.
-        console = os.fdopen(os.open("/dev/tty", os.O_RDONLY), "rb",
-                            buffering=0)
+        descriptor = os.open("/dev/tty", os.O_RDONLY)
+        console = os.fdopen(descriptor, "rb", buffering=0)
     except OSError:
         return False
+    _read_single_keys(descriptor)
 
     def _run() -> None:
         try:
@@ -614,6 +704,24 @@ def start_pause_keys() -> bool:
     thread.start()
     _set_state("PAUSE_KEY_PID", str(thread.ident or 0))
     return True
+
+
+def _read_single_keys(console: int) -> None:
+    """Have the console hand over each key as it is pressed, without showing it. Ctrl+C
+    still interrupts. Left alone where another job has the console: changing it from
+    behind stops the process that tries."""
+    try:
+        import termios
+        import tty
+    except ImportError:
+        return
+    try:
+        if os.tcgetpgrp(console) != os.getpgrp():
+            return
+        tty.setcbreak(console)
+    except (OSError, termios.error):
+        return
+    atexit.register(restore_pause_terminal)
 
 
 def _is_console() -> bool:

@@ -46,6 +46,18 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
+### Your own bookmarks (`-P`)
+
+With `-A`, `-P "<text>"` says which headings become bookmarks, and on which level:
+"only chapters", "nothing below section 2.1". A model goes through the finished list
+with it, those the printed table of contents lists included, which takes a request of a
+few seconds more per document.
+
+- A heading without a bookmark is still marked as a heading for screen readers.
+- It takes out bookmarks and moves them to another level. It cannot add one for a line
+  that was not taken for a heading.
+- Bookmarks a PDF has already stay as they are.
+
 ## Specks
 
 Before a document is read, the dust and specks on its scanned pages are covered
@@ -219,6 +231,8 @@ that faces a page of the document can go without it:
 price list at the end"
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)). It can keep
 any page, and loses only what it names as unwanted itself. The rules above stay.
+The same text can also speak of [bookmarks](#your-own-bookmarks--p) and of
+[LaTeX](#your-own-latex--p).
 
 ## Only the ad pages (`-O ads`)
 
@@ -268,6 +282,13 @@ microtype, booktabs, tables and figures where LaTeX puts them best, at 10 pt
 (`latexFontSize` sets another size, 8 to 14) on A4 (`latexPaper` sets another
 paper, or `scan` for the scan's own). It is the document's content again, not
 its page layout: line and page breaks differ.
+
+### Your own LaTeX (`-P`)
+
+`-P "<text>"` says how the source is written: "vectors with \vec, theorems without
+their number". It cannot leave out text, as the check below asks again for what is
+missing, and only the packages the project loads can be used. The preamble, the paper
+and the drawings of `-t` are not its to say.
 
 ### How it is checked
 

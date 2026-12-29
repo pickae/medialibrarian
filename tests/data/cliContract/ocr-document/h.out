@@ -44,9 +44,13 @@ Options:
                     out. Needs -A; not with -l, -t, -m or
                     -c.
     -P, --prompt <text>
-                    With -A: your own instructions for which pages are ads,
-                    e.g. "keep the price list at the end". They can keep any
-                    page, and lose only what they name as unwanted.
+                    With -A: your own instructions, e.g. "keep the price list
+                    at the end, only chapters as bookmarks". For which pages
+                    are ads: they can keep any page, and lose only what they
+                    name as unwanted. For which headings of a scan become
+                    bookmarks, and on which level. With -l: for how the LaTeX
+                    is written. Not used for reading the text, describing
+                    pictures or redrawing with -t.
     -R, --redo <parts>
                     Do these again although they are there already: output.
                     Everything else stays as it is.
