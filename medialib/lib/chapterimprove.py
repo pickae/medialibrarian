@@ -20,9 +20,10 @@ under -A alone (:data:`llmroster.CHAPTER_TITLES`), and not at all when
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 from medialib.lib import (
     aicontents,
@@ -36,7 +37,7 @@ from medialib.lib import (
     runlog,
 )
 
-__all__ = ["PURPOSE", "SYSTEM", "book_tasks", "improved", "improved_rows",
+__all__ = ["PURPOSE", "SYSTEM", "asking", "book_tasks", "improved", "improved_rows",
            "looked_over", "repaired", "request", "settled", "supported"]
 
 # What the requests are counted under in modelmeter.
@@ -161,6 +162,28 @@ def looked_over(titles: Sequence[str], about: str = "", *,
     return aititles.applied(kept, ask(aititles.SYSTEM, aititles.request(kept)), log)
 
 
+@contextlib.contextmanager
+def asking(models: Sequence[llmclient.Llm] | None = None,
+           meter_file: str = "") -> Iterator[Callable[[str, str], str] | None]:
+    """What sends a system prompt and a request to the roster's ``models``, or those
+    given, and answers "" where none did; None where there is no model. What they
+    answer is counted in ``meter_file``."""
+    if models is None:
+        models, why = llmroster.optional(llmroster.CHAPTER_TITLES)
+        if not models:
+            runlog.detail("    Chapter titles not looked over: %s" % why)
+            yield None
+            return
+    with llmladder.metered(PURPOSE, runlog.log, meter_file, indent="    ") as used:
+        def ask(system: str, question: str) -> str:
+            return llmladder.ask(
+                models, system, question, used, PURPOSE,
+                lambda name, error: runlog.log(
+                    "    No look over the chapter titles from %s: %s"
+                    % (name, error))).text or ""
+        yield ask
+
+
 def improved(titles: Sequence[str], about: str = "", *,
              models: Sequence[llmclient.Llm] | None = None,
              meter_file: str = "") -> list[str]:
@@ -169,19 +192,8 @@ def improved(titles: Sequence[str], about: str = "", *,
     answer is counted in ``meter_file``."""
     if not titles or not aititles.enabled():
         return list(titles)
-    if models is None:
-        models, why = llmroster.optional(llmroster.CHAPTER_TITLES)
-        if not models:
-            runlog.detail("    Chapter titles not looked over: %s" % why)
-            return list(titles)
-    with llmladder.metered(PURPOSE, runlog.log, meter_file, indent="    ") as used:
-        def ask(system: str, question: str) -> str:
-            return llmladder.ask(
-                models, system, question, used, PURPOSE,
-                lambda name, error: runlog.log(
-                    "    No look over the chapter titles from %s: %s"
-                    % (name, error))).text or ""
-        return looked_over(titles, about, ask=ask)
+    with asking(models, meter_file) as ask:
+        return list(titles) if ask is None else looked_over(titles, about, ask=ask)
 
 
 def improved_rows(rows: Sequence[str], about: str = "", *,

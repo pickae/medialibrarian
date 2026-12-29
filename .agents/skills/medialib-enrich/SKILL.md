@@ -23,6 +23,9 @@ from the command's `-h`; read it before choosing options.
 - To only add chapters where there are none, or only make the titles of those
   that are there better, pass `-A -O` with the phase
   (docs/commands/generate-chapters.md#only-adding-or-only-improving--o).
+- An audiobook whose chapters are only "Chapter 1", "Chapter 2" may get their names
+  from Audible without a model: `-O improve-chapters` without `-A`
+  (docs/commands/generate-chapters.md#chapters-that-are-only-numbered).
 - Chapters, transcripts and covers that are there already are kept. To replace
   them, ask the user, then pass `-R chapters`, `-R transcripts` or `-R covers`
   (docs/commands/generate-chapters.md#making-them-again--r).

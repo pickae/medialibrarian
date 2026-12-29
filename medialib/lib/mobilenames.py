@@ -3,7 +3,7 @@
 Android's shared storage takes only names that would be valid on FAT - its
 media provider refuses the rest, and so does an MTP copy onto it - and iOS's
 Files app shows a colon as a slash. What is mapped is what either refuses:
-the FAT-reserved characters, control characters, a leading dot (a hidden
+the FAT-reserved characters, characters that show nothing, a leading dot (a hidden
 file on both) and a trailing dot or space, and a name longer than the 255
 bytes both filesystems stop at. Everything else - accents, non-Latin
 scripts, curly quotes - is left alone, because both handle it.
@@ -15,6 +15,8 @@ The replacements are chosen to read the same rather than to be reversible:
 import os
 import re
 
+from medialib.lib.visibletext import visible
+
 # 255 is a byte limit on both ext4/f2fs and APFS, and a character limit on
 # exFAT that UTF-8 bytes never undercut, so bytes are what is counted.
 MAX_NAME_BYTES = 255
@@ -22,7 +24,6 @@ MAX_NAME_BYTES = 255
 _COLON_SPACED = re.compile(r"\s*:\s+")
 _PIPE_SPACED = re.compile(r"\s*\|\s*")
 _SPACES = re.compile(r" {2,}")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 _SIMPLE = str.maketrans({
     ":": "-",
@@ -65,7 +66,7 @@ def mobile_name(name: str, reserve: int = 0) -> str:
     text = _redecoded(name)
     text = _COLON_SPACED.sub(" - ", text)
     text = _PIPE_SPACED.sub(" - ", text)
-    text = _CONTROL.sub("", text.translate(_SIMPLE))
+    text = visible(text.translate(_SIMPLE))
     text = _SPACES.sub(" ", text).strip(". ") or "_"
     limit = MAX_NAME_BYTES - reserve
     if len(text.encode("utf-8")) <= limit:

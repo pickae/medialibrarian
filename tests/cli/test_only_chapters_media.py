@@ -92,6 +92,10 @@ def test_numbered_chapters_get_the_names_that_are_heard_or_found(
         "2\n00:00:02,000 --> 00:00:03,000\nIt was late.\n")
     monkeypatch.setattr(_Model, "ask", lambda *_a: (
         '{"titles": [{"id": 1, "title": "The Salt"}]}'))
+    monkeypatch.setattr(llmroster, "optional", lambda *_a: ([_Model()], ""))
+    # Asked straight, without the ladder a real model is asked through.
+    monkeypatch.setattr(chapterimprove, "asking", lambda models, _meter: (
+        contextlib.nullcontext(models[0].ask)))
     searched = []
 
     def contents(_folder, _name, rows, *_a, heard, **_k):
