@@ -472,3 +472,11 @@ def test_the_report_goes_by_the_pages_there_are():
     left = report.without((2, 3))
     assert left.straightened == {1: 1.5, 3: 0.5} and left.turned == {3: 180}
     assert report.without(()) == report
+
+
+@pytest.mark.pure
+def test_the_crop_is_asked_for_by_name(monkeypatch):
+    monkeypatch.delenv("documentScanPrep", raising=False)
+    assert not scanprep.crop_wanted()
+    monkeypatch.setenv("documentScanPrep", "clean, Crop")
+    assert scanprep.crop_wanted() and scanprep.steps_wanted() == ("clean",)

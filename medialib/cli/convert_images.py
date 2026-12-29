@@ -22,6 +22,7 @@ take to the card first, in batches, and what the card did not write goes to
 ImageMagick after it. medialib/lib/av1gpu.py says which images those are.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -258,9 +259,13 @@ LANE_MANIFEST = "manifest"
 # instead of being trimmed.
 CROP_BOXES_VARIABLE = "imageCropBoxes"
 # Set by a run that already measured some pages' colour: a JSON file of
-# {page: whether it is greyscale}, the page named as above. Under -g auto such a
-# page is not measured again.
+# {page: [whether it is greyscale, what that was told by]}, the page named as
+# above. Under -g auto such a page is not measured again.
 GRAY_PAGES_VARIABLE = "imageGrayPages"
+# A file where this run leaves, under -v, how each page went out and what that
+# was judged on, for the run that started it to say: one JSON list a line, the
+# page and the words.
+GRAY_REASONS_VARIABLE = "imageGrayReasons"
 # Set beside LANE_VARIABLE by a run whose lane measures the colour of the
 # card's pages itself, for many books in one call: under -g auto they are listed
 # undecided rather than each measured here on the CPU.
@@ -697,7 +702,7 @@ class Run:
         # The header reads the pool's RAM bound makes in the parent, by the
         # name the workers use: a size read once is not read again.
         self._pixels_by_name = {}
-        self._grayscale_by_name: dict[str, bool] = {}
+        self._gray_by_name: dict[str, imagegray.Verdict] = {}
         self._identified: dict[str, dict] = {}
         self._shares: dict[str, float] = {}
         self.again = redo.NOTHING
@@ -785,6 +790,7 @@ class Run:
                 os.replace(staged, out)
                 self.again.done(redo.OUTPUT, out)
                 self.record(category, label, relative, pixels=pixels)
+                self._say_gray(relative, out)
                 return
             except OSError as error:
                 errorlog.record("output-check", "%s: the image could not be "
@@ -839,11 +845,16 @@ class Run:
         mode = self.options.get("grayscale", "off")
         if mode != "auto":
             return mode == "always"
-        cached = self._grayscale_by_name.get(relative)
-        if cached is not None:
-            return cached
-        return self.options.get("grayPages", {}).get(
-            os.path.normpath(relative).lower())
+        verdict = self._gray_verdict(relative)
+        return None if verdict is None else verdict.gray
+
+    def _gray_verdict(self, relative: str) -> imagegray.Verdict | None:
+        """What -g auto judged <relative>, here or in the run that started this
+        one; None before it has, and under the other modes."""
+        if self.options.get("grayscale") != "auto":
+            return None
+        return self._gray_by_name.get(relative) or self.options.get(
+            "grayPages", {}).get(os.path.normpath(relative).lower())
 
     def _is_grayscale(self, relative: str) -> bool:
         """Whether <relative> should be encoded as monochrome under this run's
@@ -852,9 +863,34 @@ class Run:
         if known is not None:
             return known
         identified = self._identified.get(os.path.abspath(relative))
-        verdict = imagegray.is_grayscale(relative, "auto", identified)
-        self._grayscale_by_name[relative] = verdict
-        return verdict
+        verdict = imagegray.judge(relative, "auto", identified)
+        self._gray_by_name[relative] = verdict
+        return verdict.gray
+
+    def _say_gray(self, relative: str, out: str) -> None:
+        """Under -v, whether <relative> went out in greys at <out> and what
+        that was judged on - left in :data:`GRAY_REASONS_VARIABLE`'s file
+        instead, where the run that started this one asked to say it. The image
+        is converted by now, so failing to say so is no failure of the image.
+        """
+        verdict = self._gray_verdict(relative)
+        if verdict is None or not runlog.tells_details():
+            return
+        said = imagegray.went_out(verdict, out)
+        reasons = self.options.get("grayReasons", "")
+        if reasons:
+            with contextlib.suppress(OSError), \
+                    open(reasons, "ab", buffering=0) as handle:
+                # One write a line: the workers append side by side.
+                handle.write((json.dumps([relative, said]) + "\n").encode())
+                return
+        runlog.detail("%s: %s" % (relative, said))
+
+    def _judged_entry(self, relative: str) -> dict:
+        """What a page's line of the lane's manifest says of its colour, for
+        the lane to say once the page is encoded."""
+        verdict = self._gray_verdict(relative)
+        return {} if verdict is None else {"judged": list(verdict)}
 
     def _encode_arguments(self, source, out, extra=(),
                           grayscale: bool = False):
@@ -948,7 +984,7 @@ class Run:
         top)``, rather than trimmed - by the card when there is a lane that
         takes it."""
         geometry = "%dx%d+%d+%d" % tuple(box)
-        note = "cropped to %s, as the crop review decided" % geometry
+        note = "cropped to %s, as the caller decided" % geometry
         cut = ["-crop", geometry, "+repage"]
         if self.options.get("gpuLane"):
             reason = self._to_lane(relative, out, tuple(box), "trimmed",
@@ -1016,11 +1052,13 @@ class Run:
         measured it on, when it did: the lane's run says both under -v, by the
         book the page is in."""
         out = os.path.abspath(out)
+        gray = self._is_grayscale(relative)
         self._list({"output": out, "page": relative, "why": why, "note": note,
                     "pixels": pixels,
                     "cpu": imagemagick.convert_argv(self._encode_arguments(
                         os.path.abspath(relative), out, extra,
-                        grayscale=self._is_grayscale(relative)))})
+                        grayscale=gray)),
+                    **self._judged_entry(relative)})
         self.record(category, "FOR THE CPU (%s)" % label, relative,
                     pixels=pixels)
 
@@ -1190,7 +1228,8 @@ class Run:
                  "note": note,
                  "cpu": imagemagick.convert_argv(
                      self._encode_arguments(source, out, extra,
-                                            grayscale=bool(gray)))}
+                                            grayscale=bool(gray))),
+                 **self._judged_entry(relative)}
         if gray:
             entry["grayscale"] = True
         elif gray is None:
@@ -1219,8 +1258,9 @@ class Run:
             ["-ping", "-format", av1gpu.PROBE_FORMAT,
              imagecodecs.coder_prefixed(relative)]))
         if av1gpu.probed_gray(probe_text) \
-                and self.options.get("grayscale") == "auto":
-            self._grayscale_by_name[relative] = True
+                and self.options.get("grayscale") == "auto" \
+                and not self._known_grayscale(relative):
+            self._gray_by_name[relative] = imagegray.STORED_SO
         probed = av1gpu.takes_probe(
             probe_text, jpeg=relative.endswith((".jpg", ".jpeg")))
         if probed is None:
@@ -1461,6 +1501,7 @@ def _encode_on_gpu(state, work, jobs: int, encoder: str) -> list:
             state.again.done(redo.OUTPUT, items[index][1])
             state.record("converted", "CONV (GPU)", relative,
                          pixels=jobs_of[relative][0], road="gpu")
+            state._say_gray(relative, items[index][1])
             done.add(relative)
         if not written and status > 0:
             log("WARNING: %s could not encode (exit status %d) - the rest of "
@@ -1656,8 +1697,9 @@ def _crop_boxes(path: str) -> dict:
 
 def _gray_pages(path: str) -> dict:
     """:data:`GRAY_PAGES_VARIABLE`'s verdicts by page."""
-    return {name: gray for name, gray in _by_page(path).items()
-            if isinstance(gray, bool)}
+    return {name: imagegray.Verdict(*said)
+            for name, said in _by_page(path).items()
+            if isinstance(said, list) and len(said) == 2}
 
 
 def _settle_options(values: dict, crop: bool, skip_starved: bool,
@@ -1692,6 +1734,7 @@ def _settle_options(values: dict, crop: bool, skip_starved: bool,
     # is told a height, trims a page to one not known here.
     options["cropBoxes"] = _crop_boxes(os.environ.get(CROP_BOXES_VARIABLE, ""))
     options["grayPages"] = _gray_pages(os.environ.get(GRAY_PAGES_VARIABLE, ""))
+    options["grayReasons"] = os.environ.get(GRAY_REASONS_VARIABLE, "")
     encoder = ""
     lane = os.environ.get(LANE_VARIABLE, "")
     if image_format == CHROMA_FORMAT and not reverse \

@@ -405,6 +405,34 @@ def test_the_environment_really_is_the_one_being_claimed():
     assert os.environ.get("SKIP_TOOL_PREFLIGHT", "") == "" or _WRITABLE
 
 
+class TestHowAPageWentOut:
+    """Under -v, by the file that was written: ImageMagick keeps the colour
+    planes of a transparent page however grey it is."""
+
+    @pytest.mark.parametrize("transparent, said", [
+        ([], "greys (0.0% of it coloured)"),
+        (["-alpha", "set", "-channel", "A", "-evaluate", "set", "50%",
+          "+channel"],
+         "colour, though judged greys (0.0% of it coloured)"),
+    ])
+    def test_the_reason_says_what_was_written(self, tmp_path, monkeypatch,
+                                              transparent, said):
+        source, out = str(tmp_path / "page.png"), str(tmp_path / "page.avif")
+        subprocess.run(imagemagick.convert_argv(
+            ["-size", "200x200", "xc:rgb(128,130,128)", *transparent, source]),
+            check=True)
+        lines = []
+        monkeypatch.setattr(ci.runlog, "detail", lines.append)
+        monkeypatch.setattr(ci.runlog, "verbosity", lambda: ci.runlog.VERBOSE)
+        options = {"format": "avif", "quality": 45, "effortLevel": 9,
+                   "chroma": "444", "grayscale": "auto",
+                   "maxResCommand": "10000x10000>"}
+        state = ci.Run(str(tmp_path), str(tmp_path), str(tmp_path), options, 1)
+        state._encode(state._encode_arguments(
+            source, out, grayscale=state._is_grayscale(source)), source, out)
+        assert lines == ["%s: %s" % (source, said)]
+
+
 class TestTheTrimLeavesSpecksOut:
     """A dust speck in a paper margin does not hold the trim out, as it does
     not on the card (--trim-specks); a page of nothing but specks is blank."""

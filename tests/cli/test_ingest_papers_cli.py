@@ -41,7 +41,9 @@ def test_a_phase_is_only_printed_until_it_is_told_to_write(sandbox, library):
 
 @pytest.mark.parametrize("argv,says", [
     (("-O", "tides"), "not \"tides\""), (("-w", "in"), "-w goes with -O"),
-    (("-p", "-O", "dates"), "-p goes without -O")])
+    (("-p", "-O", "dates"), "-p goes without -O"),
+    (("-P", "x", "in"), "needs -A"),
+    (("-A", "-P", "x", "-O", "dates"), "folders or ocr among the phases")])
 def test_options_that_do_not_go_together(sandbox, library, argv, says):
     done = _run(sandbox, library, *argv)
     assert done.returncode == 1 and says in done.stdout + done.stderr

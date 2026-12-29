@@ -37,7 +37,7 @@ def steps(monkeypatch):
     def audible(rows, _audio, _tracks=()):
         return aicontents.renamed(rows, ["Salt", "Chapter 2", "Chapter 3"])
 
-    def listen(rows, *_a):
+    def listen(rows, *_a, **_k):
         said.append(("listen", _titles(rows)))
         return {1: "Chapter two. Rope."}
 
@@ -94,3 +94,16 @@ def test_numbers_alone_are_looked_up_without_names_to_go_by(steps, monkeypatch):
     monkeypatch.setattr(chapteropenings, "listen", lambda *_a: {})
     _made()
     assert steps == [("contents", ["Chapter 1", "Chapter 2", "Chapter 3"], None)]
+
+
+@pytest.mark.parametrize("title", ["ch0 ", "", "The Whole Book"])
+def test_titles_that_are_all_the_same_are_counted(steps, monkeypatch, title):
+    """With or without a model, and before the steps look for names."""
+    rows = aicontents.renamed(ROWS, [title] * 3)
+    monkeypatch.setattr(audiblechapters, "named_rows", lambda rows, *_a: rows)
+    monkeypatch.delenv(runcontext.AI_VARIABLE, raising=False)
+    ready = chaptersteps.prepared(rows, "/x/a.opus")
+    assert _titles(chaptersteps.improved(ready, "/x/a.opus", "a", "/x")) == ["1", "2", "3"]
+    monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+    chaptersteps.prepared(rows, "/x/a.opus")
+    assert steps == [("listen", ["1", "2", "3"])]

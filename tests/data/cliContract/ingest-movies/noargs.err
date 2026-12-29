@@ -55,8 +55,9 @@ Usage:
                   They make no step ask a model that would not, and no other
                   step is given them. With -O, one of layout, commentary,
                   names, chapters and extras-chapters has to be named.
-    -w, --write   with -O layout, tagging, subtitles, names or backups: carry
-                  out what their dry run only lists. On its own it is refused.
+    -w, --write   with -O layout, tagging, subtitles, names, multicut or backups:
+                  carry out what their dry run only lists. On its own it is
+                  refused.
     -i, --ids <file>
                   a list a dry run left, read back: with -O tagging the
                   unmatched list, filled in with ids; with -O layout the
@@ -97,8 +98,8 @@ Usage:
     extras-chapters  chapters the extras by the language model (-A)
     plex             compares each film with the Plex library's copy, and
                      carries over what it lacks
-    multicut         reports how the cuts of one film differ, and whether they
-                     could be one file
+    multicut         reports how the cuts of one film differ, and with -w
+                     writes one file that plays them all
     backups          drops the (old) originals whose copies pass the checks
 
     Dependencies

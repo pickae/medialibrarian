@@ -70,7 +70,7 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "MUSIC_SEARCH",
            "PODCAST_ADS", "FRAGMENT_CLASSIFY", "GAPS_CHECK", "LETTERBOXD_MATCH",
            "BOOK_LANGUAGE", "BOOK_IMAGE_CHECK", "ERROR_TRIAGE",
-           "COMIC_PAGE_CHECK", "COMIC_ADS", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
+           "COMIC_PAGE_CHECK", "COMIC_ADS", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "PAPER_COLLECTION",
            "PAPER_DATE", "FILM_IDENTIFY", "EPISODE_NAMES",
@@ -217,12 +217,15 @@ PDF_STRUCTURE = Task(
     requires=("vision",), prefers=("local", "cheap"), lean="light",
     effort="none", window=4096,
     batching=llmbatch.Batching(PDF_STRUCTURE_BATCH_VARIABLE, item_tokens=40,
-                               answer_tokens=8, base_tokens=400))
+                               answer_tokens=8, base_tokens=400),
+    instructed="which headings of a scanned PDF become bookmarks, and on "
+    "which level")
 DOCUMENT_LATEX = Task(
     "document-latex", "transcribe the pages of a scanned document into LaTeX",
     # one page to a request (ailatex's measurement): its picture, the
     # instructions and up to 6,000 tokens back
-    requires=("vision",), lean="precise", effort="none", window=12000)
+    requires=("vision",), lean="precise", effort="none", window=12000,
+    instructed="how a document recreated in LaTeX is written")
 DOCUMENT_TIKZ = Task(
     "document-tikz", "redraw a scanned document's drawings in TikZ, and tell "
     "whether they match", requires=("vision",), prefers=("reasoning",),
@@ -304,12 +307,6 @@ COMIC_ADS = Task("comic-ads", "detect advertisement and promotional pages in "
                                             answer_tokens=50,
                                             base_tokens=1300), effort="none",
                  instructed="which pages of a comic are ads")
-COMIC_CROP_REVIEW = Task("comic-crop-review", "check the crop of comic pages "
-                         "cropped out of line with the rest of their book",
-                         requires=("vision",), lean="light",
-                         # straight off, a lone page number in a strip was
-                         # called blank one time in two; at low, never in 21
-                         effort="low")
 COMIC_PDF_JUDGE = Task("comic-pdf-judge", "judge whether a borderline PDF is "
                        "a comic book", requires=("vision",), lean="light", effort="none")
 _COMIC_CHAPTERS = "which pages start a chapter of a comic, and the chapters' titles"
@@ -350,7 +347,8 @@ PAPER_COLLECTION = Task(
     batching=llmbatch.Batching(PAPER_COLLECTION_BATCH_VARIABLE,
                                item_tokens=300, answer_tokens=80,
                                base_tokens=7000),
-    effort="low")
+    effort="low",
+    instructed="which existing Zotero collections a paper is filed in")
 PAPER_DATE = Task(
     "paper-date", "search the web for a paper's missing or fuller publication "
     "date (year, month and day)",
@@ -431,7 +429,6 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       LETTERBOXD_MATCH, BOOK_LANGUAGE,
                                       BOOK_IMAGE_CHECK, ERROR_TRIAGE,
                                       COMIC_PAGE_CHECK, COMIC_ADS,
-                                      COMIC_CROP_REVIEW,
                                       COMIC_PDF_JUDGE, COMIC_CHAPTERS,
                                       COMIC_CONTENTS,
                                       BOOK_TAGS, AUDIO_CONTENT, FILM_YEAR,

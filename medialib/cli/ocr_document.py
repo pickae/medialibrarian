@@ -50,6 +50,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    scancrop,
     scanprep,
     tooldeps,
 )
@@ -94,14 +95,25 @@ m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     for no limit. The text is read at full resolution first.
                     With -l it is the figures that are limited. Default: the
                     documentMaxResolution setting, 300dpi as shipped.
+c |  | Crop: hide the paper around the print, so that the pages of
+                    a document show the same, tight area. No pixel changes
+                    and the file gets no smaller: what is hidden is still in
+                    it, so this is no way to black something out. Not with
+                    -l. Default: off, unless the documentScanPrep setting
+                    names crop.
 O | <phases> | Only these phases: ads writes each PDF without its
                     advertisement pages, which a vision model finds, and
                     changes nothing else: no text is added, no picture
                     touched. One without any is copied. Page images are left
-                    out. Needs -A; not with -l, -t or -m.
-P | <text> | With -A: your own instructions for which pages are ads,
-                    e.g. "keep the price list at the end". They can keep any
-                    page, and lose only what they name as unwanted.
+                    out. Needs -A; not with -l, -t, -m or
+                    -c.
+P | <text> | With -A: your own instructions, e.g. "keep the price list
+                    at the end, only chapters as bookmarks". For which pages
+                    are ads: they can keep any page, and lose only what they
+                    name as unwanted. For which headings of a scan become
+                    bookmarks, and on which level. With -l: for how the LaTeX
+                    is written. Not used for reading the text, describing
+                    pictures or redrawing with -t.
 {redo}
 """.format(redo=redo.option(REDO_PARTS))
 
@@ -112,9 +124,10 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
-OPT_VARS = "l:latex t:tikz m:maxRes O:onlyPhases P:instructions R:redo"
+OPT_VARS = "l:latex t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
-OPT_LONG = "h:help l:latex t:tikz m:max-resolution O:only P:prompt R:redo"
+OPT_LONG = ("h:help l:latex t:tikz c:crop m:max-resolution O:only P:prompt "
+            "R:redo")
 
 _IMAGES = frozenset(enums.IMAGE_EXTENSIONS)
 _COMICS = frozenset(enums.COMIC_EXTENSIONS)
@@ -172,6 +185,11 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
             declaration, "Option -%s needs -A: a language model reads the pages"
             % ("t" if tikz else "l"))
         return 1
+    if latex and "c" in result.given:
+        clioptions.refuse_usage(
+            declaration, "Option -c hides a scan's margins, and what -%s makes has "
+            "none.\nDrop one." % ("t" if tikz else "l"))
+        return 1
     input_dir, output_dir = paths
     if not (os.path.isdir(input_dir) or _is_a_file_to_read(input_dir)):
         clioptions.refuse_missing_dir(declaration, result.positionals[0])
@@ -189,7 +207,8 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
                     redo.Redo(program, script_dir, parts, (
                         input_dir, output_dir, ADS if only_ads else str(latex))),
                     resolutionlimit.asked(result.values["maxRes"],
-                                          MAX_RESOLUTION_VARIABLE))
+                                          MAX_RESOLUTION_VARIABLE),
+                    "c" in result.given or scanprep.crop_wanted())
     finally:
         ramscratch.run_exit_cleanup()
 
@@ -202,7 +221,7 @@ def _ads_can_be_all(declaration: clioptions.Spec, result) -> bool:
                         word="phase")
     except clioptions.UsageError as error:
         why = error.message
-    clash = next((letter for letter in "ltm" if letter in result.given), "")
+    clash = next((letter for letter in "ltmc" if letter in result.given), "")
     if not why and clash:
         why = "-O ads changes nothing but the pages, and -%s does.\nDrop one." % clash
     if not why and not runcontext.get(runcontext.AI_VARIABLE):
@@ -301,6 +320,14 @@ def _hidden(name: str) -> bool:
     return name.startswith(".") or name == "__MACOSX"
 
 
+def _steered(latex: bool, only_ads: bool) -> list[llmroster.Task]:
+    """What this run does that -P has a say in."""
+    ads = [llmroster.DOCUMENT_ADS] if aiads.enabled(aidocumentads.KIND) else []
+    if only_ads:
+        return ads
+    return [*ads, llmroster.DOCUMENT_LATEX if latex else llmroster.PDF_STRUCTURE]
+
+
 def _made(output_dir: str, document: Document, latex: bool) -> str:
     """What is there of a document once it is done."""
     place = os.path.join(output_dir, document.target)
@@ -311,7 +338,7 @@ def _made(output_dir: str, document: Document, latex: bool) -> str:
 
 def _run(program: str, input_dir: str, output_dir: str, latex: bool,
          tikz: bool, only_ads: bool, again: redo.Redo,
-         limit: resolutionlimit.Limit) -> int:
+         limit: resolutionlimit.Limit, crop: bool) -> int:
     if only_ads and not aiads.enabled(aidocumentads.KIND):
         runlog.say("The %s setting is off, so no page is looked at and nothing "
                    "is written.\n" % aidocumentads.SWITCH_VARIABLE)
@@ -323,8 +350,7 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             runlog.say("%d document(s) of page images are left out: -O ads takes "
                        "PDFs.\n" % (len(found) - len(pdfs)))
         found = pdfs
-    if aiads.enabled(aidocumentads.KIND):
-        instructions.announce([llmroster.DOCUMENT_ADS])
+    instructions.announce(_steered(latex, only_ads))
     if not found:
         return safety.fail_no_relevant_input(
             input_dir, "PDFs or archives of them" if only_ads
@@ -345,7 +371,7 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
     else:
         missing = ailatex.missing_tools() if latex else pdfocr.missing_tools()
     prepares = not only_ads and bool(scanprep.steps_wanted())
-    if limit or prepares or not all(map(_is_pdf, todo)):
+    if crop or limit or prepares or not all(map(_is_pdf, todo)):
         missing.append(imagemagick.CONVERT_SPEC)
     missing += [tool for one in todo if one.archived
                 for tool in archives.archive_tool_specs(
@@ -379,7 +405,7 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
     safety.trap_run_abort()
     ramscratch.init_ram_base()
     again.announce(redo.OUTPUT, [_made(output_dir, one, latex) for one in there])
-    run = _Run(output_dir, latex, tikz, only_ads, limit, len(todo), again)
+    run = _Run(output_dir, latex, tikz, only_ads, limit, len(todo), again, crop)
     llmclient.at_once(todo, run.one, at_once)
     safety.exit_if_aborted()
     again.finish()
@@ -391,7 +417,7 @@ class _Run:
 
     def __init__(self, output_dir: str, latex: bool, tikz: bool,
                  only_ads: bool, limit: resolutionlimit.Limit, total: int,
-                 again: redo.Redo) -> None:
+                 again: redo.Redo, crop: bool = False) -> None:
         self.output_dir = output_dir
         self.latex = latex
         self.tikz = tikz
@@ -399,6 +425,7 @@ class _Run:
         self.limit = limit
         self.total = total
         self.again = again
+        self.crop = crop
         self.done = 0
         self.copied = 0
         self.failed: list[str] = []
@@ -471,10 +498,12 @@ class _Run:
             _put_folder(made, place)
             return _said(outcome) + notes
         made = os.path.join(scratch, "made.pdf")
+        crop = scancrop.Crop() if self.crop else None
         engine = pdfocr.add_text_layer(source, made, title=title,
                                        limit=self.limit,
                                        turned=prepared.turned,
-                                       slanted=prepared.straightened)
+                                       slanted=prepared.straightened,
+                                       crop=crop)
         if safety.abort_requested():
             return ""
         if not engine and pdfocr.pages_to_read(source) \
@@ -503,6 +532,8 @@ class _Run:
                 return "has its text already" + notes
             self.copied += 1
             return "has its text already, copied"
+        if crop is not None and str(crop):
+            notes += ", " + str(crop)
         return "read by " + engine + notes
 
     def _without_ads_alone(self, document: Document, scratch: str) -> str:

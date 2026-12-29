@@ -129,3 +129,17 @@ def test_another_speed_is_no_map():
 def test_another_film_is_no_map():
     with pytest.raises(cutmap.NoMapError, match="only .* shorter"):
         cutmap.mapped(_film("one", A, B, C), _film("two", A, D, _scene(10, 50)))
+
+
+@pytest.mark.pure
+def test_a_dark_scene_treated_otherwise_is_no_other_scene():
+    """Alike enough for a dark scene between two cuts, and not for a bright one."""
+    np = pytest.importorskip("numpy")
+    alike = np.full(300, 0.95, np.float32)
+    alike[100:200] = 0.7
+    change = np.zeros(300, np.float32)
+    change[[100, 200]] = 0.9
+    apart = [(0, 100), (200, 300)]
+    for dark, stretches in ((True, [(0, 300)]), (False, apart)):
+        assert cutmap._without_dips(apart, alike, change, change,
+                                    np.full(300, dark), cutmap.FLOOR) == stretches

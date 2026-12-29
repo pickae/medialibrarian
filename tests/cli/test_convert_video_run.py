@@ -240,8 +240,8 @@ class TestTheArgumentsOfOneChunk:
                                   chunk_root=str(tmp_path / "chunks"))
 
         def run(index, total, start, span):
-            encode.encode_video_chunk(settings, rules.UNIT.join(
-                ["film.mkv", str(index), str(total), start, span]))
+            encode.encode_video_chunk(settings, rules.Chunk(
+                "film.mkv", index, start, span, index == total - 1, total))
             return seen[-1]
         return run
 
@@ -626,7 +626,7 @@ class TestWhetherAFileIsUpscaled:
 
         def run(fields=self.PROGRESSIVE, transfer="bt709", color_range="tv",
                 fps="30000/1001", engine=("/engines/720x480.engine", ""),
-                indexed=True):
+                indexed=True, deinterlace=""):
             monkeypatch.setattr(videosource, "video_color_space",
                                 lambda path: ("smpte170m", color_range,
                                               transfer))
@@ -639,10 +639,12 @@ class TestWhetherAFileIsUpscaled:
             settings = rules.Settings(input_dir=str(tmp_path / "in"),
                                       chunk_root=str(tmp_path / "chunks"),
                                       upscale_resolution="1080p",
-                                      crop="720:360:0:60")
+                                      crop="720:360:0:60",
+                                      deinterlace=deinterlace)
             plan = run_module.Plan("film.mkv", settings)
+            plan.fields = fields
             converted = run_module.Run(settings)._settle_upscale(
-                plan, "720", "480", "32:27", "720", "360", fields)
+                plan, "720", "480", "32:27", "720", "360")
             return converted, settings, lines
         return run
 
@@ -675,6 +677,10 @@ class TestWhetherAFileIsUpscaled:
         assert settings.upscale_crop == "0,0,60,60"
         assert settings.upscale_matrix == "170m"
         assert settings.upscale_range == "full"
+
+    def test_an_interlaced_one_that_is_deinterlaced_is_taken(self, settle):
+        converted, settings, _lines = settle(fields=(400, 0, 100), deinterlace="tff")
+        assert converted and settings.upscale_size == "1920x810"
 
     def test_a_limited_range_source_stays_limited(self, settle):
         assert settle()[1].upscale_range == "limited"
@@ -1019,9 +1025,9 @@ class TestSvtBuildPerFile:
     builds the run found able to run the profile."""
 
     BUILDS = {
-        "/opt/hdr/ffmpeg": probes.SvtBuildFacts("hdr", (4, 3, 1), False),
+        "/opt/hdr/ffmpeg": probes.SvtBuildFacts("hdr", (4, 3, 1)),
         "/opt/essential/ffmpeg": probes.SvtBuildFacts(
-            "essential", (4, 3, 1), True),
+            "essential", (4, 3, 1)),
     }
 
     @pytest.fixture
@@ -1042,16 +1048,18 @@ class TestSvtBuildPerFile:
             return plan.settings
         return settle
 
-    def test_a_pq_file_with_estimated_grain_goes_to_essential(self, settle):
-        settings = settle("smpte2084")
+    def test_an_sdr_file_goes_to_essential(self, settle):
+        settings = settle("bt709")
         assert settings.svt_ffmpeg == "/opt/essential/ffmpeg"
-        assert settings.svt_av1_essential and settings.grain_auto
+        assert settings.svt_av1_essential and settings.grain_probe_wanted
         assert rules.video_ffmpeg(settings) == "/opt/essential/ffmpeg"
 
-    def test_a_pq_file_with_a_pinned_level_stays_on_the_runs_build(self,
-                                                                    settle):
+    @pytest.mark.parametrize("grain", ["", "12"])
+    def test_a_pq_file_stays_on_the_runs_build(self, settle, grain):
+        assert settle("smpte2084", grain_option=grain).svt_ffmpeg == ""
+
+    def test_a_pinned_level_is_kept(self, settle):
         settings = settle("smpte2084", grain_option="12")
-        assert settings.svt_ffmpeg == ""
         assert settings.svt_av1_hdr and settings.grain_level == "12"
 
     def test_svt_fork_pins_every_file(self, settle):
@@ -1075,7 +1083,7 @@ class TestTheChunksOfALateVideo:
                             .SimpleNamespace(show=lambda *a, **k: None))
         monkeypatch.setattr(run_module, "_run_chunk_pool",
                             lambda settings, tokens, width: seen.extend(
-                                token.split(rules.UNIT)[3] for token in tokens))
+                                token.start for token in tokens))
         monkeypatch.setattr(encode, "reconcat_video_only",
                             lambda *a, **k: 0)
         settings = rules.Settings(**settings_kwargs)

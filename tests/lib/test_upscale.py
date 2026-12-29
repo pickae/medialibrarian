@@ -187,6 +187,14 @@ class TestSettle:
         assert stack is None
         assert "no bestsource" in problem
 
+    def test_whether_it_deinterlaces_is_learned(self, monkeypatch, tmp_path):
+        for name, said in (("with", ', "bwdif": true'), ("without", "")):
+            monkeypatch.setenv("upscaleHome", str(_working(
+                tmp_path / name, probe='{"tensorrt": "10.0", "scale": 2, '
+                '"bestsource": true%s}' % said)))
+            stack, _problem = upscale.settle("The GPU")
+            assert stack is not None and stack.bwdif is bool(said)
+
     def test_a_network_that_does_not_enlarge_refuses(self, monkeypatch,
                                                      tmp_path):
         monkeypatch.setenv(

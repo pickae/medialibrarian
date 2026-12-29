@@ -35,6 +35,12 @@ class TestSamples:
 
 
 @pytest.mark.pure
+def test_the_low_end_is_not_one_bad_frame():
+    assert encodescore.low_end([10, *[40] * 40, *[50] * 59]) == 40
+    assert encodescore.low_end([31]) == 31
+
+
+@pytest.mark.pure
 class TestReading:
     def test_the_planes_count_by_their_samples(self):
         text = ("n:    1  XPSNR y: 40.0000  XPSNR u: 40.0000  XPSNR v: 40.0000\n"
@@ -104,6 +110,27 @@ class TestARealEncode:
             film, tmp_path, 20, Stretch(1.0, 12),
             before="scale=160:90,scale=320:180", after="scale=320:180")
         assert len(found) == 12
+
+    def test_bands_show_under_grain_and_grain_does_not(self, tmp_path):
+        """A slow ramp in grain: once with other grain, once in steps under the same."""
+        def made(name, picture, seed):
+            path = str(tmp_path / (name + ".mkv"))
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                 "color=gray:s=640x360:r=24", "-t", "0.5", "-vf",
+                 "format=gray,geq=lum='%s',noise=alls=16:all_seed=%d:allf=t,"
+                 "format=yuv420p10le" % (picture, seed), "-c:v", "ffv1", path], check=True)
+            return path
+        film = made("film", "80+X/16", 1)
+        stretch = Stretch(0.0, 12)
+        scored = {name: [encodescore.low_end(measure(film, stretch, path))
+                         for measure in (encodescore.score, encodescore.blurred)]
+                  for name, path in (
+                      ("grain", made("grain", "80+X/16", 2)),
+                      ("bands", made("bands", "80+10*floor(X/160)", 1)))}
+        # XPSNR takes the bands for the better picture of the two.
+        assert scored["bands"][0] > scored["grain"][0]
+        assert scored["bands"][1] < scored["grain"][1] - 3
 
     def test_one_that_lacks_a_frame_has_no_score(self, film, tmp_path):
         _made, found = self._scored(film, tmp_path, 20, Stretch(1.0, 12),

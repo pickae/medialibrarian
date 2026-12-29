@@ -130,10 +130,11 @@ def _inner(layout: Layout, folders: Sequence[str]) -> tuple[list, list[str]]:
     return renames, notes
 
 
-def _film(layout: Layout, path: str, only: set | None, editions: bool) -> Folder:
+def _film(layout: Layout, path: str, only: set | None, editions: bool,
+          both: bool) -> Folder:
     files, folders = _split(path)
     own = os.path.basename(path)
-    renames = layout.film(own, files, editions)
+    renames = layout.film(own, files, editions, both)
     if only is None:
         inner, notes = _inner(layout, folders)
         return Folder(path, renames._replace(
@@ -165,12 +166,13 @@ def _show(layout: Layout, path: str) -> list[Folder]:
     return result
 
 
-def plan(paths: Iterable[str], layout: Layout, editions: bool = False) -> list[Folder]:
+def plan(paths: Iterable[str], layout: Layout, editions: bool = False,
+         both: bool = False) -> list[Folder]:
     """What is to be renamed under ``paths`` for ``layout``, and what there is to
     say of it; of a file, only itself and its sidecars."""
     with treewalk.holding_out_discs():
         found = _find(paths)
-        result = [_film(layout, path, only, editions)
+        result = [_film(layout, path, only, editions, both)
                   for path, only in found.films.items()]
         for show in found.shows:
             result += _show(layout, show)

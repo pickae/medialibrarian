@@ -67,6 +67,11 @@ nothing is renamed.
 - **For Plex, version labels stay** (` - Colorized`). `-E` writes them as
   `{edition-Colorized}` where a film has several versions; a resolution, `AV1` and
   `old` stay labels, and so does a name over 32 characters, Plex's limit.
+- **`-k` writes names that both servers read**, for a library that Plex and Jellyfin
+  serve side by side. The same files are renamed, but a cut keeps Plex's tag:
+  `Your Film (2020) {imdb-…} - {edition-Colorized}.mkv`. Plex still shows it as an
+  edition; Jellyfin takes it for a version of the film and shows the braces with it.
+  For Plex, `-k` writes labels as editions like `-E`.
 - **A folder is left as it is, and listed**, where a video in it is not named for
   the folder, two files would get one name, or a name would be too long.
 - **A single file** is renamed with its sidecars. The run names what else in its
@@ -80,7 +85,8 @@ nothing is renamed.
 
 **Then set `mediaServer`** ([settings](../settings.md)) to the new server. Otherwise
 the next `ingest-movies` or `ingest-series` that tags the library writes the old
-names back. The run reminds you of it.
+names back. After `-k`, set `mediaServerNaming` to `both` instead. The run reminds
+you of it.
 
 **Run it twice.** A server may take a renamed film for a new one that nobody has
 watched. So both servers are read first, and what they say of each renamed film

@@ -191,8 +191,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("documentScanPrep", "What is done to the scanned pages of a "
             "document before they are read, any of `clean` (specks are covered "
             "with the colour of the paper), `split` (a sheet that shows "
-            "two facing pages becomes two pages) and `straighten` (crooked "
-            "pages are turned straight), or `none`", ("ocr-document",)),
+            "two facing pages becomes two pages), `straighten` (crooked "
+            "pages are turned straight) and `crop` (the paper around the print "
+            "is hidden, as with `-c`), or `none`", ("ocr-document",)),
     Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
             "papers of a library. Splitting changes the page numbers of a "
             "paper, which notes and citations may refer to",
@@ -286,9 +287,11 @@ SETTINGS: tuple[Setting, ...] = (
             "scenes, filled with the film's own sound; both files are read whole to compare "
             "them, several minutes a film", ("ingest-movies",), "off"),
     Setting("mediaServerNaming", "The server the names are written for: "
-            "`plex` or `jellyfin`. The id tag is written the way that server "
-            "reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as its "
-            "tag, or its version label after the name; names written either "
+            "`plex`, `jellyfin` or `both`. The id tag is written the way that "
+            "server reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as "
+            "its tag, or its version label after the name; `both` writes Plex's "
+            "tags, which Jellyfin 12 reads too, and holds an edition off with a "
+            "dash, ` - {edition-…}`, which Jellyfin needs; names written either "
             "way are read back whatever it says, so a library can be "
             "switched, and episodes already named for the other keep their "
             "names", ("ingest-movies", "ingest-series"),
@@ -298,10 +301,20 @@ SETTINGS: tuple[Setting, ...] = (
             "sample clips, the tiny .mkv files and the .unwanted folders go "
             "whatever it says", ("ingest-movies", "ingest-series"), "txt nfo exe doc sfv"),
     Setting("multiCut", "What a full ingest does about a film kept in several "
-            "cuts: `off`, nothing, or `report`, which compares them frame by frame "
-            "and writes how they differ, as `-O multicut` does by hand; it "
-            "reads both files whole, several minutes a film",
+            "cuts: `off`, nothing; `report`, which compares them frame by frame "
+            "and writes how they differ, as `-O multicut` does by hand; or "
+            "`insert`, which also writes one more file that plays every cut, as "
+            "`-wO multicut` does, where the shorter ones are the longest with "
+            "scenes left out; or `all`, which writes that file too where they have "
+            "scenes of their own. It reads the files whole, several minutes a film",
             ("ingest-movies",), "off"),
+    Setting("multiCutLlm", "Whether, under `-A`, the cuts of a film that were "
+            "compared are also looked up: named by dvdcompare.net's lengths, and by a "
+            "language model that can search (the `ambiguous-editions` task, see "
+            "docs/models.md), which also gives the published length of their "
+            "differences. It is told the film's title, year, TMDb/IMDb id, file names "
+            "and runtimes: `on` or `off`",
+            ("ingest-movies",), "on"),
     Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
             "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "
             "Matroska file with mkvmerge's append, keeping each part as "
@@ -980,14 +993,6 @@ SETTINGS: tuple[Setting, ...] = (
             "are never modified. When `off` or with no vision model, no "
             "pages are dropped as ads: `on` or `off`",
             ("ocr-document",), "on"),
-    Setting("comicCropReviewLlm", "Whether the pages of a comic whose crop "
-            "stands out from the rest of the book are cropped again from their "
-            "ink without specks, and shown to a vision model to judge bands at "
-            "their edges and review the new crop (the `comic-crop-review` "
-            "task, see docs/models.md): the strips of each such page that a "
-            "crop would cut off are sent to the model. When `off` or with "
-            "no vision model, every page keeps the trim's own crop: `on` or "
-            "`off`", ("convert-comics",), "on"),
     Setting("comicChapterLlm", "Whether, under -A, every page of a comic "
             "longer than `comicChapterMinPages` is shown to a vision model to "
             "find where the books it holds (an omnibus or anthology) or its "
@@ -1101,6 +1106,7 @@ INTERNAL = frozenset((
     "narrationVoiceMap", "narrationEngine", "censusVideoExtensions",
     "censusPageExtensions", "censusAllExtensions", "imageStatsFile",
     "imageGpuLane", "imageCropBoxes", "imageGpuLaneGray", "imageGrayPages",
+    "imageGrayReasons",
     # The usage text a refusal prints after itself, which only a shell caller
     # ever set.
     "usage",

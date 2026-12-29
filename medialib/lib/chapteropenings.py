@@ -13,7 +13,6 @@ is cut off afterwards, with the rest of :mod:`medialib.lib.chapterimprove`.
 from __future__ import annotations
 
 import bisect
-import difflib
 import itertools
 import os
 import re
@@ -81,14 +80,13 @@ the captain loses his hat". It is the name all the same.
 name. Neither is a date, a greeting or a place that belongs to the text, nor a \
 motto, a proverb or a quotation that the chapter opens with.
 - Many books number their chapters and name none. Leave out every chapter where no \
-name is said or where you are not sure.
+name is said or where you are not sure. Where you find nothing but first \
+sentences, answer with an empty list: a number alone is right, and a sentence in \
+place of a name is wrong.
 - Go by what is heard alone, never by what you know of the work.
 
 Answer with JSON only: {"titles": [{"id": 3, "title": "<the name>"}, ...]}, or \
 {"titles": []} when none is read out."""
-
-# How much of a name and of what was heard is the same where they are one, of 1.
-_ALIKE = 0.85
 
 _WORD = re.compile(r"[^\W_]+")
 
@@ -100,21 +98,9 @@ _MIN_QUOTED = 3
 
 def _after(name: str, said: str) -> list[str] | None:
     """The words that follow ``name`` in what was ``said``, None where it was not
-    heard, all of it and in one go. The two are compared letter by letter, since
-    whisper splits and spells names its own way."""
-    wanted = "".join(_WORD.findall(name.casefold()))
-    words = _WORD.findall(said.casefold())
-    best, end = 0.0, 0
-    for start in range(len(words) if wanted else 0):
-        run = ""
-        for at, word in enumerate(words[start:], start + 1):
-            run += word
-            if len(run) > len(wanted) / _ALIKE:
-                break
-            alike = difflib.SequenceMatcher(None, wanted, run, False).ratio()
-            if alike > best:
-                best, end = alike, at
-    return words[end:] if best >= _ALIKE else None
+    heard."""
+    end = chaptertitles.heard_until(name, said)
+    return None if end is None else _WORD.findall(said[end:].casefold())
 
 
 def borne_out(name: str, said: str) -> bool:
@@ -154,7 +140,7 @@ def _transcribed(source: str, spans: Sequence[tuple[int, int]],
             clips = [clip for clip in pool.map(cut, names, spans)
                      if os.path.isfile(clip[1])]
         if clips:
-            aichapters.transcribe(clips, stage, made, script_dir)
+            aichapters.transcribe(clips, stage, made, script_dir, step=True)
         texts = []
         for name in names:
             path = aichapters.find_transcript(os.path.join(made, name))
@@ -232,10 +218,11 @@ def _believed(names: Sequence[str]) -> bool:
 
 
 def listen(rows: Sequence[str], source: str, transcript: str = "",
-           script_dir: str = "") -> dict[int, str]:
+           script_dir: str = "", name: str = "") -> dict[int, str]:
     """What is heard at the start of each chapter of ``rows`` that is only numbered,
     by its place in the list: from the ``transcript`` of ``source`` where there is
     one, else its openings are transcribed. Empty where there is nothing to hear.
+    ``name`` is what the lines call the recording, its file name unless given.
 
     Whisper takes the GPU for this, so it is no work to do while a model is held."""
     marks = chapters._row_chapters(rows)
@@ -248,15 +235,17 @@ def listen(rows: Sequence[str], source: str, transcript: str = "",
             tooldeps.tool_present, tooldeps.command_tools("transcribe-audio"))):
         runlog.detail("    Chapter names not listened for: transcribe-audio lacks a tool")
         return {}
-    runlog.log("    %d chapters are only numbered: listening for their names"
-               % len(numbered))
+    name = name or os.path.basename(source)
+    runlog.log("    %s %d numbered chapters, for names read out there: %s"
+               % ("Reading the transcript at the start of" if transcript
+                  else "Transcribing the start of", len(numbered), name))
     openings = _from_transcript(transcript, spans) if transcript \
         else _transcribed(source, spans, script_dir)
     found = {index: said for index, said in zip(numbered, openings, strict=False)
              if said.strip()}
     if not found:
         runlog.warn("Nothing could be heard where the chapters of %s start, so they get "
-                    "no names from there" % os.path.basename(source))
+                    "no names from there" % name)
     return found
 
 
@@ -282,5 +271,5 @@ def named_rows(rows: Sequence[str], openings: Mapping[int, str], about: str = ""
                 titles[at] = "%s: %s" % (titles[at], name)
                 runlog.detail("    Heard: %s" % titles[at])
         count += sum(map(bool, names))
-    runlog.log("    %d of them say their name" % count)
+    runlog.log("    Names read out: %d of %d numbered chapters" % (count, len(openings)))
     return aicontents.renamed(rows, titles)

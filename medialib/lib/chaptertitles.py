@@ -4,6 +4,7 @@ Every title that a model, a website or a store gives goes through :func:`clean`,
 and a whole list of them through :func:`calmed`.
 """
 
+import difflib
 import html
 import re
 import unicodedata
@@ -11,7 +12,7 @@ from collections.abc import Sequence
 
 from medialib.lib.visibletext import one_line
 
-__all__ = ["calmed", "clean"]
+__all__ = ["calmed", "clean", "heard_until"]
 
 _CHAPTER = re.compile(
     r"^(?:chapter|chapitre|kapitel|hoofdstuk|cap[ií]tulo)\s*\d*\s*[:.\-–]\s*",
@@ -81,3 +82,28 @@ def calmed(titles: Sequence[str]) -> list[str]:
     if len(shouted) < _MIN_SHOUTED or len(shouted) * 2 <= len(cased):
         return list(titles)
     return [_lowered(title) if title.isupper() else title for title in titles]
+
+
+# How much of a name and of what was heard is the same where they are one, of 1.
+_ALIKE = 0.85
+
+_LETTERS = re.compile(r"[^\W_]+")
+
+
+def heard_until(name: str, said: str) -> int | None:
+    """Where in what was ``said`` the ``name`` ends, None where it was not heard,
+    all of it and in one go. The two are compared letter by letter, since whisper
+    splits and spells names its own way."""
+    wanted = "".join(_LETTERS.findall(name.casefold()))
+    words = list(_LETTERS.finditer(said))
+    best, end = 0.0, 0
+    for start in range(len(words) if wanted else 0):
+        run = ""
+        for word in words[start:]:
+            run += word.group().casefold()
+            if len(run) > len(wanted) / _ALIKE:
+                break
+            alike = difflib.SequenceMatcher(None, wanted, run, False).ratio()
+            if alike > best:
+                best, end = alike, word.end()
+    return end if best >= _ALIKE else None

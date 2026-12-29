@@ -67,8 +67,12 @@ SWAPPED = 6
 
 # A frame with less contrast than this, in grey levels, shows nothing to compare: it
 # is like any other as dark or bright, to within LEVEL.
-FLAT = 1.5
+FLAT = 2.5
 LEVEL = 24
+
+# With less than this it is a dark one: two masters, or an encode, treat what is nearly
+# black so differently that the same frame is less alike than elsewhere.
+DARK = 6.0
 
 # How different a frame is from the one before where the picture changes, and how many
 # frames the sound and the picture of a file may be apart.
@@ -415,6 +419,7 @@ class _Seen(NamedTuple):
     unit: Any
     level: Any
     flat: Any
+    dark: Any
     change: Any
     times: Any
     floor: float = FLOOR
@@ -437,7 +442,7 @@ def _levelled(frames, times, floor: float = FLOOR) -> _Seen:
     # How different each frame is from the one before: 0 is the same, 1 another
     # shot altogether.
     change[1:] = 1 - np.einsum("ij,ij->i", unit[1:], unit[:-1])
-    return _Seen(unit, level, contrast < FLAT, change, times, floor)
+    return _Seen(unit, level, contrast < FLAT, contrast < DARK, change, times, floor)
 
 
 def _partners(one: _Seen, other: _Seen, shift: float, which=None):
@@ -559,9 +564,10 @@ def _stretches(alike, least: float) -> list[tuple[int, int]]:
 
 
 def _without_dips(stretches: Sequence[tuple[int, int]], alike, change, others,
-                  least: float) -> list[tuple[int, int]]:
-    """``stretches``, those joined that only a dip within a shot parts: another shot
-    begins and ends where the picture changes, in one of the two at least."""
+                  dark, least: float) -> list[tuple[int, int]]:
+    """``stretches``, those joined that only a dip within a shot parts, or a ``dark``
+    scene: another shot begins and ends where the picture changes, in one of the two at
+    least, and in the dark that alone does not make it another."""
     import numpy as np
 
     done: list[tuple[int, int]] = []
@@ -570,7 +576,8 @@ def _without_dips(stretches: Sequence[tuple[int, int]], alike, change, others,
             start = done[-1][1]
             cuts = max(change[start], others[start]) > SHOT \
                 and max(change[first], others[first]) > SHOT
-            if not cuts and first - start <= LONGEST_DIP \
+            if (dark[start:first].mean() > 0.5
+                    or not cuts and first - start <= LONGEST_DIP) \
                     and np.nanmedian(np.append(alike[start:first], -1)) >= DIP * least:
                 done[-1] = (done[-1][0], end)
                 continue
@@ -608,7 +615,7 @@ def _pieces(one: _Seen, other: _Seen, found: Sequence[Found]) -> list[_Piece]:
                  if not np.nanmedian(np.append(alike[first:end], np.nan)) 
                  < usual - WHOLE * (1 - one.floor)]
         for first, end in _without_dips(whole, alike, one.change, other.change[those],
-                                         one.floor):
+                                         one.dark & other.dark[those], one.floor):
             pieces.append(_Piece(first, end, int(those[first]), int(those[end - 1]) + 1))
     return _in_order(pieces)
 

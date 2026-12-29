@@ -58,6 +58,7 @@ from medialib.lib import (
     gpu,
     headinglook,
     imagemagick,
+    instructions,
     llmbatch,
     llmclient,
     llmroster,
@@ -72,6 +73,7 @@ from medialib.lib import (
     resolutionlimit,
     runcontext,
     runlog,
+    scancrop,
     settings,
     toolcapture,
     tooldeps,
@@ -246,6 +248,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
                    extras: Collection[str] | None = None,
                    turned: Mapping[int, int] | None = None,
                    slanted: Collection[int] = (),
+                   crop: scancrop.Crop | None = None,
                    log: Callable[[str], None] = runlog.log,
                    environ=None) -> str:
     """Write ``src`` to ``dest`` with a text layer on its pages that have no
@@ -265,7 +268,8 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
 
     ``turned`` is how far pages must be turned clockwise to stand upright, by
     number, where that is known; the others are looked at. ``slanted`` are the
-    pages whose picture the PDF turns by a few degrees.
+    pages whose picture the PDF turns by a few degrees. ``crop`` hides the
+    paper around the print of the pages that are read.
 
     ``dest``'s folder holds the pages' pictures while they are read. A vision
     model is asked only under -A."""
@@ -288,6 +292,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
                      languages or languages_told(environ), log, environ)
         scan.turned.update(turned or {})
         scan.slanted = slanted
+        scan.crop = crop
         try:
             said, pages = scan.read_by_the_first(ocrengines.order(
                 ENGINES_VARIABLE, llmroster.PDF_OCR, environ))
@@ -329,7 +334,8 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
         asked = _Headings(models) if models else None
         found = pdfstructure.study(
             whole, len(document.pages),
-            asked.choose if asked else None, asked.look if asked else None)
+            asked.choose if asked else None, asked.look if asked else None,
+            asked.steer if asked and instructions.given() else None)
         if "tags" in extras and models:
             found.pictures = scan.described(models, language)
         tagged = pdfstructure.apply(
@@ -345,6 +351,14 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
                                         limit)
     if saved > 0:
         runlog.detail("  the scans take %.1f MB less" % (saved / 1e6))
+    if scan.crop is not None:
+        # Last, as all of the above places things from the corner that is shown.
+        scan.crop.put(document, {
+            number: [scancrop.Word(word.text, (
+                         word.box.left, word.box.top, word.box.right,
+                         word.box.bottom))
+                     for line in page.lines for word in line.words]
+            for number, page in pages.items()})
     pdfarchive.describe(document)
     document.write(dest)
     if "archive" in extras:
@@ -399,6 +413,18 @@ class _Headings:
             return [one.level for one in found]
         return headinglook.levels(found, lambda prompt: self._answered(
             lambda served: self._ask(served, prompt)))
+
+    def steer(self, found: Sequence[headinglook.Shown]) -> list[int]:
+        """The level of each bookmark as the user's own instructions have it,
+        0 for one that is to go."""
+        def ask(prompt: str, shown: str) -> str | None:
+            prompt = instructions.after(prompt, llmroster.PDF_STRUCTURE,
+                                        headinglook.INSTRUCTED)
+            # Straight off, a model now and then says that nothing changes.
+            return self._answered(lambda served: served.at_effort("medium").ask(
+                "", prompt + "\n\n" + shown, None, queue_waits=_QUEUE_WAITS))
+
+        return headinglook.steered(found, ask)
 
     @staticmethod
     def _ask(served: llmclient.Llm, prompt: str) -> str:
@@ -590,6 +616,7 @@ class _Scan:
         self.shown: dict[int, list[Box]] = {}
         self.turned: dict[int, int] = {}
         self.slanted: Collection[int] = ()
+        self.crop: scancrop.Crop | None = None
         self._strips = False
         self._pool: ThreadPoolExecutor | None = None
         self._finding: dict[Future, int] | None = None
@@ -699,6 +726,8 @@ class _Scan:
         path, self.turned[number] = draw_upright(
             self.src, number, os.path.join(self.folder, "page%d" % number),
             self.turned.get(number), number in self.slanted)
+        if self.crop is not None:
+            self.crop.look(number, path, DPI)
         return path
 
     def _find(self, number: int) -> None:

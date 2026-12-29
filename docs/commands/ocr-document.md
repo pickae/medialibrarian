@@ -46,6 +46,18 @@ A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
 
+### Your own bookmarks (`-P`)
+
+With `-A`, `-P "<text>"` says which headings become bookmarks, and on which level:
+"only chapters", "nothing below section 2.1". A model goes through the finished list
+with it, those the printed table of contents lists included, which takes a request of a
+few seconds more per document.
+
+- A heading without a bookmark is still marked as a heading for screen readers.
+- It takes out bookmarks and moves them to another level. It cannot add one for a line
+  that was not taken for a heading.
+- Bookmarks a PDF has already stay as they are.
+
 ## Specks
 
 Before a document is read, the dust and specks on its scanned pages are covered
@@ -131,6 +143,33 @@ are turned straight. The run says how many: `3 page(s) straightened`.
 It adds one to two seconds of one core a page, and needs ImageMagick.
 `documentScanPrep="clean split"` switches it off, and `none` all three.
 
+## Cropping to the print (`-c`)
+
+`-c` hides the paper around the print, so that the pages of a document show the
+same, tight area. It is off by default; `crop` in `documentScanPrep` makes it
+standing, as in `documentScanPrep="clean split straighten crop"`.
+
+**What is hidden is still in the file.** Only the page's visible part is set, so
+no pixel changes, the file gets no smaller, and anyone can bring the margins
+back. It is no way to black out a name or a note.
+
+- **One size.** Upright pages get one size and landscape pages another, with 5 mm
+  of paper around the print. A page is shown where most have their print, and
+  moved only as far as its own needs. One with more on it is larger, and the run
+  names it, as it does empty pages, which are kept.
+- **What is cut** at the edges: plain paper, a black edge of up to 8 % of the
+  page, and punch holes.
+- **What stays in view:** every word that was read, and any other ink, as it could
+  be a note by hand. Not counted are a letter or two read into a black edge or
+  a hole. So a stamp, a smudge or a staple near the edge can keep a
+  page, or all of them, from getting smaller. A mark by hand that touches a black
+  edge can be taken for part of it.
+- **Left as they are:** pages that have their text already, a signed PDF, and
+  pages with a note, link or form field outside the area.
+
+It needs ImageMagick. `-l` has no scan margins and refuses `-c`; `ingest-papers`
+does not crop.
+
 ## Limiting the resolution (`-m`)
 
 Scans finer than 300 dpi are scaled down to that, and none is ever scaled up.
@@ -192,6 +231,8 @@ that faces a page of the document can go without it:
 price list at the end"
 ([what `-P` does and does not do](../models.md#your-own-instructions--p)). It can keep
 any page, and loses only what it names as unwanted itself. The rules above stay.
+The same text can also speak of [bookmarks](#your-own-bookmarks--p) and of
+[LaTeX](#your-own-latex--p).
 
 ## Only the ad pages (`-O ads`)
 
@@ -241,6 +282,13 @@ microtype, booktabs, tables and figures where LaTeX puts them best, at 10 pt
 (`latexFontSize` sets another size, 8 to 14) on A4 (`latexPaper` sets another
 paper, or `scan` for the scan's own). It is the document's content again, not
 its page layout: line and page breaks differ.
+
+### Your own LaTeX (`-P`)
+
+`-P "<text>"` says how the source is written: "vectors with \vec, theorems without
+their number". It cannot leave out text, as the check below asks again for what is
+missing, and only the packages the project loads can be used. The preamble, the paper
+and the drawings of `-t` are not its to say.
 
 ### How it is checked
 

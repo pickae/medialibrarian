@@ -81,6 +81,33 @@ class TestAFilmsPage:
         assert dvdcompare.parse_film_page("") == []
 
 
+class TestTheCuts:
+    PAGE = """<title>Rewind @ www.dvdcompare.net - Nightfall Harbour (Blu-ray) (1987)</title>
+<ul class="dvd"><li><div class="label">&nbsp;</div><div class="description">
+<h3><a name="1">Blu-ray A America</a></h3></div></li>
+<li><div class="label">Extras:</div><div class="description"><b>DISC ONE (Blu-ray)</b>
+%s</div></li></ul>
+<ul class="dvd"><li><div class="label">&nbsp;</div><div class="description"><h3>CUTS:</h3>
+<ul style="margin-top:0"><li>Blu-ray A America- Made Up Media - No cuts (98:12).</li>
+<li>Blu-ray B Germany- Fiction Film - No cuts.</li></ul></div></li></ul>"""
+
+    @pytest.mark.parametrize("line,name", [
+        ("* The Film: Director's Cut 1.66:1 (102:20)", "Director's Cut"),
+        ("* The Film (Theatrical Version) (102:20)", "Theatrical Version"),
+        ("* The Film - Unrated Director's Cut (102:20)", "Unrated Director's Cut"),
+        ("* Nightfall Harbour: Extended (102:20)", "Extended"),
+        ("* The Film (102:20)", "")])
+    def test_a_cut_is_read_with_its_length(self, line, name):
+        assert dvdcompare.parse_cuts(self.PAGE % ("<br>" + line)) == [
+            (name, 6140.0), ("", 5892.0)]
+
+    @pytest.mark.parametrize("line", [
+        "* The Film - Part 1 (102:20)", "* Another Harbour (102:20)",
+        '"The Making of Nightfall Harbour" featurette (102:20)', "* The Film (Director's Cut)"])
+    def test_what_is_no_cut_of_it(self, line):
+        assert dvdcompare.parse_cuts(self.PAGE % ("<br>" + line)) == [("", 5892.0)]
+
+
 class TestTheSearch:
     def test_every_film_offered_is_read(self):
         entries = dvdcompare.parse_search(SEARCH)

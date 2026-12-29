@@ -285,8 +285,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
-| `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
-| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | - |
+| `pdf-structure` (its headings and figures) | vision | local, cheap | light | which headings of a scanned PDF become bookmarks, and on which level |
+| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | how a document recreated in LaTeX is written |
 | `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
 | `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | which pages of a document are ads |
 | `scan-sheets` (whether a scanned sheet shows two pages, `ocr-document -A`) | vision | - | light | - |
@@ -301,7 +301,6 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `error-triage` (unexplained errors in a run's error log) | - | reasoning, local | balanced | - |
 | `comic-page-check` | vision | - | light | - |
 | `comic-ads` (advertisement and promotional pages, `convert-comics -A`) | vision | - | light | which pages of a comic are ads |
-| `comic-crop-review` (pages cropped out of line with their book, `convert-comics -A`) | vision | - | light | - |
 | `comic-pdf-judge` | vision | - | light | - |
 | `comic-chapters` (where a long comic's books or chapters start, read off its pages, `convert-comics -A`) | vision | - | light | which pages start a chapter of a comic, and the chapters' titles |
 | `comic-contents` (a long comic's chapters and titles settled as a whole, with what the web says it collects) | - | web, reasoning | balanced | which pages start a chapter of a comic, and the chapters' titles |
@@ -310,7 +309,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-year` | web | reasoning | balanced | - |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light | - |
 | `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced | - |
-| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced | - |
+| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced | which existing Zotero collections a paper is filed in |
 | `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced | - |
 | `film-identify` | - | web, reasoning | precise | - |
 | `ambiguous-editions` | web | reasoning | balanced | - |
@@ -348,12 +347,11 @@ one model can serve them all:
 | Effort | Tasks |
 | --- | --- |
 | none - read or classify straight off | `chapters`, `chapter-titles`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
-| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `comic-crop-review`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
+| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
 | medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names`, `episode-names` |
 
 Chapters stay at none because thinking made them slower and their titles
-worse ([generate-chapters](commands/generate-chapters.md)); a lone page number
-in a strip was missed one time in two at none, never at low.
+worse ([generate-chapters](commands/generate-chapters.md)).
 
 Describe your models, not which tasks to give them: what each task needs is
 the task's to say. `tasks` is there for the exception, a model you want kept
@@ -531,10 +529,9 @@ Every task:
 | `comic-ads` | yes | no: vision | no | `convert-comics` |
 | `fragment-classify` | one request of up to 200 fragments | no | yes | no |
 | `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no | no |
-| `comic-crop-review` | no | yes, a book's pages | no | `convert-comics` |
 | `error-triage` | one request of up to 12 errors | no | no | no |
 | `curated-lists` | one request of up to 120 logged reasons | no | no | no |
-| `ambiguous-editions` | one request per folder | no | no | no |
+| `ambiguous-editions` | one request per folder, or per film whose cuts are compared | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | one request per work of a collection | no | no | `concat-audio`, `convert-audio`, `generate-chapters` |

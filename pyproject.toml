@@ -20,8 +20,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "David Ernst" }]
 # The Python dependencies. mutagen writes the FLAC picture blocks and
-# Vorbis-comment chapters ffmpeg has no way to write (medialib/lib/mutagentags.py).
-dependencies = ["mutagen", "pycountry"]
+# Vorbis-comment chapters ffmpeg has no way to write (medialib/lib/mutagentags.py),
+# and numpy measures the grain an encode lost (medialib/lib/grainmatch.py).
+dependencies = ["mutagen", "numpy", "pycountry"]
 
 # What running the suite takes: `pip install -e ".[test]"`. pytest-xdist is not
 # optional on top of pytest, because the addopts below ask for `-n`.

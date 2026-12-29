@@ -13,7 +13,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books (`-R output` converts them again) |
-| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), `comic-crop-review` (`comicCropReviewLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
+| **Network** | none, unless the run is given `-A` and a hosted vision model is configured for `comic-page-check` (`comicEmptyPageLlm=off`), `comic-ads` (`comicAdsLlm=off`), borderline PDFs (`comicPdfLlm=off`) or the chapters of long books (`comicChapterLlm=off`; the last look at them, `comicContentsLlm=off`) |
 
 ## Default behavior
 
@@ -75,7 +75,6 @@ The steps overlap, so each counts its books on its own:
 | Line | Said |
 | --- | --- |
 | `[3/101] Unpacking: …` | when the book's unpacking starts, with the path it is going to |
-| `[3/101] Crops reviewed: …` | when the model has looked at its crops (`-A`, [below](#crop-review)) |
 | `[3/101] Encoded: …` | when its last page is encoded |
 | `Looking for chapters (312 pages): …` | when the chapter search of a long book starts (`-A`, [below](#chapters-of-long-books)); not counted, since most books have none |
 | `[3/101] Packaged: …` | when its `.cbz` is written |
@@ -103,13 +102,9 @@ With no card every page is encoded on the CPU.
 When the language model runs on the same card (`-A`, and the empty-page
 check), the model and the encoder take the card in turns over many books
 rather than per book: the model's questions wait until the card has run out
-of pages, and once it has the card it keeps it while more books are unpacked
-and reviewed - as many as RAM holds, keeping the same reserve free as the
-encoding does. Their pages are then encoded together. On a machine with RAM
-to spare the model is loaded about twice for a whole run instead of twice per
-book; with less, twice per batch that fits. The books are measured for the
-crop review on the card before the model takes it; one that comes while the
-model has the card is measured on the CPU.
+of pages, and once it has the card it keeps it while more books are unpacked,
+as many as RAM holds, keeping the same reserve free as the encoding does.
+Their pages are then encoded together.
 Where the model runs on another machine, or `llmVramGB` says it fits on the
 card beside the encoder (about 6 GB), no turns are taken: both work at once.
 
@@ -153,11 +148,42 @@ decoders in phones and tablets do not, so check your reader app.
 | `off` | never | keep colour planes on every page |
 
 A page stored as single-channel greyscale needs no measuring: its header says
-so. With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
-the GPU encodes on the GPU: together with the crop review's measuring under `-A`,
-otherwise in calls that take pages from several books. Pages the GPU cannot
+so.
+
+**A page with a small coloured area stays in colour** under `auto`: a stamp, a
+signature or one yellow figure on a black-and-white page. An area counts from
+about 16×16 pixels of clear colour. The fringes a scanner leaves around black
+print are not one.
+
+**What monochrome is worth:** it makes grey pages encode about a fifth faster,
+and it plays on devices that lack AV1's High profile. It hardly makes them
+smaller: at equal quality, by less than 1% on scans of black-and-white pages,
+since colour planes without colour cost next to nothing. Scans with strong
+colour fringes around the print count as colour, and `always` saves about 4% on
+them.
+
+With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
+the GPU encodes on the GPU: together with the measuring for their crops,
+or in calls that take pages from several books. Pages the GPU cannot
 read or does not answer for are measured on the CPU, as every page is without
 that option.
+
+The run says how each book it converts went out, `Some Comic 01.cbz: 182 page(s)
+in greys, 6 in colour`, and the closing report adds the books up. A book
+repackaged with its own pages ([starved scans](#starved-scans)) is not counted.
+The finished pages are read for this, and they do not always follow `-g`: a page
+stored as single-channel greyscale can be written without colour under `-g off`,
+and ImageMagick writes some grey pages in colour, such as transparent ones.
+Under `-v`, `auto` says of each page how it went out and what it was judged on:
+
+| Said | The page |
+| --- | --- |
+| `greys (stored so)` | has a single channel |
+| `greys (chroma 6)`, `colour (chroma 36)` | was measured on the GPU: all but its 1% most colourful pixels have at most this chroma, and up to 16 is grey |
+| `greys (0.4% of it coloured)`, `colour (12.0% of it coloured)` | was measured on the CPU: this share of it is above that chroma, and up to 1% is grey |
+| `colour (a coloured area)` | is grey but for an area with colour |
+| `colour (it could not be measured)` | could not be read for measuring, so it keeps its colour |
+| `colour, though judged greys (…)` | is grey, but was written in colour all the same |
 
 ## Starved scans
 
@@ -238,36 +264,25 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
 - A long book whose chapters are looked for too has each page shown once, for
   both ([Chapters of long books](#chapters-of-long-books)).
 
-## Crop review
+## Pages the trim leaves whole
 
-Each page's margins are trimmed on its own, so a page can come out cropped
-differently from the rest of its book: a mark in the margin too big to be a
-speck (a hair, a scanner's edge) stops the trim on that side, leaving a wide
-margin there and a narrow one opposite; a page whose art runs off one edge keeps
-the paper on the other three; and a page holding one small picture is kept
-whole.
-
-Under `-A`, when a vision model is configured and `comicCropReviewLlm` is on
-(the `comic-crop-review` task in [language models](../models.md), needing
-`vision` and leaning `light`), every book is measured before it is encoded -
-on the card where there is one, which measures a book's pages in seconds:
+Each page's margins are trimmed on its own, and a page is left whole where that would
+take more than 20% of it, or next to nothing in one direction. So a page holding one
+small picture, or one whose art runs off an edge, comes out cropped differently from
+the rest of its book. Such pages are looked at again before the book is encoded, and `-v` names each one
+that is cropped, with what the trim found and kept and the new crop:
 
 - The size most pages come out at is taken as the book's frame, separately for
-  single pages and spreads. Only the pages whose crop is off it by more than the
-  book's own spread are looked at again, so the model sees a few pages per book
-  rather than all of them.
-- Each of those is cropped again from its ink with the specks left out. Content
-  that fits well inside the book's frame - a single small picture, a short last
-  page - gets that frame around it instead, so it is cropped like the pages
-  around it.
-- Where the crop still stands out, a band at an edge set apart from the rest by
-  plain paper is shown to the model enlarged, and cut off only if it is marks
-  (a hair, a scanner edge) rather than content (a page number, a signature).
-- The model then sees what the new crop cuts off, one strip per side. Each side
-  where it finds content goes back to where it was.
-- A page the model cannot be asked about, or does not answer for, keeps the
-  trim's own crop. Pages with dark corners are never touched: their edge is part
-  of the picture.
+  single pages and spreads. A book needs five pages of a kind to have one.
+- **A page the trim cut keeps that crop.** Nothing adds paper back to it.
+- **A page it left whole is cropped to its ink**, specks left out, with the same
+  thin margin. Content well inside the book's frame (under 85% of it in one
+  direction) gets that frame around it instead, so it is cropped like the pages
+  around it. A change of less than 1% of the page is left out.
+- Pages with dark margins are never touched: their edge is part of the picture.
+
+No model is asked. It takes a card a few seconds a book. Without one, every page is
+decoded once more for it. `-k pages` keeps the pages as they are.
 
 ## Chapters of long books
 

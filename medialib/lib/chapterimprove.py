@@ -174,7 +174,8 @@ def asking(models: Sequence[llmclient.Llm] | None = None,
             runlog.detail("    Chapter titles not looked over: %s" % why)
             yield None
             return
-    with llmladder.metered(PURPOSE, runlog.log, meter_file, indent="    ") as used:
+    with llmladder.metered(PURPOSE, runlog.detail if meter_file else runlog.log,
+                           meter_file, indent="    ") as used:
         def ask(system: str, question: str) -> str:
             return llmladder.ask(
                 models, system, question, used, PURPOSE,

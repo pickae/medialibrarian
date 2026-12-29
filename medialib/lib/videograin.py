@@ -112,8 +112,9 @@ def grain_default_for(profile: str) -> str:
     return "0"
 
 
-def _filter_graph(cols: int, rows: int) -> str:
-    """The probe's filter graph: luma block average over residual block average.
+def _filter_graph(cols: int, rows: int, first: str = "") -> str:
+    """The probe's filter graph: luma block average over residual block average,
+    of the picture as the filter ``first`` leaves it.
 
     The parts that are not self-evident:
       format=gray16le    luma only, at a common scale - 16-bit normalises 8- and
@@ -127,17 +128,17 @@ def _filter_graph(cols: int, rows: int) -> str:
                          per frame rather than millions of pixels.
     """
     return (
-        "[0:v:0]format=gray16le,split=2[m][d];"
+        "[0:v:0]{first}format=gray16le,split=2[m][d];"
         "[m]scale=w={c}:h={r}:flags=area[lum];"
         "[d]avgblur=sizeX=1:sizeY=1,tblend=all_mode=grainextract,split=2[x1][x2];"
         "[x2]gblur=sigma=3:steps=3[xb];"
         "[x1][xb]blend=all_mode=difference,scale=w={c}:h={r}:flags=area[res];"
         "[lum][res]vstack=inputs=2[out]"
-    ).format(c=cols, r=rows)
+    ).format(c=cols, r=rows, first=first and first + ",")
 
 
 def grain_probe_sample(input: str, t: str, cols: int, rows: int,
-                       decode_accel_args: str = "") -> str:
+                       decode_accel_args: str = "", first: str = "") -> str:
     """The grain sigma of ONE moment of the source, on an 8-bit scale.
 
     Returns "" when the moment could not be measured - a fade to black, a seek
@@ -156,7 +157,7 @@ def grain_probe_sample(input: str, t: str, cols: int, rows: int,
     argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
             *shlex.split(decode_accel_args),
             "-ss", t, "-i", input,
-            "-filter_complex", _filter_graph(cols, rows),
+            "-filter_complex", _filter_graph(cols, rows, first),
             "-map", "[out]", "-frames:v", str(GRAIN_PROBE_FRAMES),
             "-an", "-sn", "-dn",
             "-f", "rawvideo", "-pix_fmt", "gray16le", "-"]
@@ -198,7 +199,8 @@ def grain_probe_sample(input: str, t: str, cols: int, rows: int,
 
 def grain_probe_level(input: str, media_duration, video_dimensions,
                       jobs_per_core, decode_accel_args: str = "",
-                      samples: int = GRAIN_PROBE_SAMPLES) -> str:
+                      samples: int = GRAIN_PROBE_SAMPLES,
+                      first: str = "") -> str:
     """How much grain this source has, as the libsvtav1 film-grain level it
     justifies (0 = none), with the median sigma.
 
@@ -207,7 +209,8 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
     speak for a whole film. The callers' own probes are taken as functions, the
     functions: ``media_duration`` answers in seconds, ``video_dimensions`` with
     the coded size first, and ``jobs_per_core`` settles how many samples decode
-    at once.
+    at once. ``first`` is a filter the encode puts the picture through as well,
+    such as a deinterlacer: woven fields would count as grain.
 
     Returns ``<level> <sigma>`` newline apart, or just ``0`` when nothing could be
     measured, without the trailing newline, which is the caller's to add.
@@ -238,7 +241,7 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
                 return ""
             try:
                 return grain_probe_sample(input, t, cols, rows,
-                                          decode_accel_args)
+                                          decode_accel_args, first)
             except Exception:
                 # A worker that dies mid-sample is a SKIPPED sample: it contributes
                 # nothing to the list.
@@ -268,7 +271,8 @@ def grain_level_of(sigma: float) -> int:
 
 
 def grain_level_for(input: str, label, media_duration, video_dimensions,
-                    jobs_per_core, decode_accel_args: str = "") -> str:
+                    jobs_per_core, decode_accel_args: str = "",
+                    first: str = "") -> str:
     """The grain level to encode this file at, the reasoning logged.
 
     Asking for the probe (``-g 0``) is asking to be told what the SOURCE has, so
@@ -277,7 +281,7 @@ def grain_level_for(input: str, label, media_duration, video_dimensions,
     """
     label = label or input
     line = grain_probe_level(input, media_duration, video_dimensions,
-                             jobs_per_core, decode_accel_args)
+                             jobs_per_core, decode_accel_args, first=first)
     level, _, sigma = line.partition(" ")
     if not sigma:
         runlog.say(
@@ -296,7 +300,8 @@ def grain_level_for(input: str, label, media_duration, video_dimensions,
 
 
 def source_grain_for(input: str, label, media_duration, video_dimensions,
-                     jobs_per_core, decode_accel_args: str = "") -> str:
+                     jobs_per_core, decode_accel_args: str = "",
+                     first: str = "") -> str:
     """The source's measured grain level for a caller that is JUDGING the source
     - the bitrate test - rather than synthesising anything from it.
 
@@ -307,7 +312,7 @@ def source_grain_for(input: str, label, media_duration, video_dimensions,
     """
     label = label or input
     line = grain_probe_level(input, media_duration, video_dimensions,
-                             jobs_per_core, decode_accel_args)
+                             jobs_per_core, decode_accel_args, first=first)
     level, _, sigma = line.partition(" ")
     if not sigma:
         sys.stderr.write(

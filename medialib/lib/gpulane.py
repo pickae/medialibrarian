@@ -55,24 +55,18 @@ it measured, the encoder's own words for a page it found blank, and the
 CPU's figures for a trim the CPU decided. A page the trim found blank has no
 encode to wait for: its manifest line says so, and the book moves on without it.
 
-The run's model work - the crop review before a book is sorted, the empty-page
-check and chapter search after it is encoded - shares the card with the lane,
-and every switch between the two reloads the model, about 18 s each time,
-against a few seconds of encoding per book. So the two take the card in turns
-of their own. The model is given it (:meth:`Lane.model_turn`) once the card
-has nothing queued or running and every book handed over to be prepared has
-been measured for its crop review - on the card, before the model takes it -
-and keeps it until nothing asks it and no book whose crop review will is still
-being prepared (:meth:`Lane.preparing`);
-meanwhile the card takes no chunk, and books are unpacked as far as RAM
-allows rather than only until the card has its queue's worth. On a machine
-with RAM to spare the model is loaded about once for the reviews of every
-book and once for the checks after; with less, once per batch that fits.
+The run's model work - the empty-page check, the ad check and the chapter search
+after a book is encoded - shares the card with the lane, and every switch between the
+two reloads the model, about 18 s each time, against a few seconds of encoding per
+book. So the two take the card in turns of their own. The model is given it
+(:meth:`Lane.model_turn`) once the card has nothing queued or running, and keeps it
+until nothing asks it; meanwhile the card takes no chunk, and books are unpacked as far
+as RAM allows rather than only until the card has its queue's worth.
 None of this is done where the model is not on this machine's card, or the
 settings say it fits there beside the encoder (``llmVramGB``): the two then
-work at once. The crop review's measuring on the card (:meth:`Lane.card_turn`) is part of
-the card's turn; a book that comes while the model has the card is measured
-on the CPU instead.
+work at once. What else the caller has the card do
+(:meth:`Lane.card_turn`) is part of the card's turn; what comes while the model
+has the card is done on the CPU instead.
 """
 
 from __future__ import annotations
@@ -156,15 +150,6 @@ def _unwritten(path: str) -> str:
     return "" if _written(path) else "exited 0 but wrote no image"
 
 
-def _settle_gray(entry: dict, gray: bool) -> None:
-    """The answer to a page listed undecided (``"cpuGray"``): the ImageMagick
-    call that fits it stays, and the card is told of a greyscale one."""
-    argv = entry.pop("cpuGray")
-    if gray:
-        entry["grayscale"] = True
-        entry["cpu"] = argv
-
-
 class _Book:
     def __init__(self, folder: str, item) -> None:
         self.folder = folder
@@ -226,20 +211,14 @@ class Lane:
         self.deciding = False
         self.running = 0
         # The model's turn: how many are asking it, and how many wait to; and
-        # the card's work outside the chunks (the crop review's measuring).
+        # the card's work outside the chunks (:meth:`card_turn`).
         self.models_active = 0
         self.models_waiting = 0
         self.side_jobs = 0
         # Whether the model has the card: from when it was first given it
-        # until nothing asks it and no book that will is still being
-        # prepared (:meth:`preparing`). Meanwhile the card takes no chunk,
-        # and books are unpacked as far as RAM allows.
+        # until nothing asks it. Meanwhile the card takes no chunk, and books
+        # are unpacked as far as RAM allows.
         self.model_phase = False
-        self.ahead = 0
-        # The books handed over and not yet measured for their crop review:
-        # the model's turn waits for them, so that they are measured on the
-        # card rather than on the CPU once it has begun.
-        self.unmeasured = 0
         self.closing = False
         self.broken = not encoder
         # A lane thread ended by an exception: what it held - a chunk
@@ -311,6 +290,16 @@ class Lane:
             lines.append("%s: %s - %s" % (book_name, page, entry["note"]))
         return lines
 
+    def _say_colour(self, book: _Book, entry: dict) -> None:
+        """Whether an encoded page went out in greys, and what that was judged
+        on. Said before the page is counted done: the book is packaged, and its
+        pages gone, as soon as the last one is."""
+        if "judged" in entry and runlog.tells_details():
+            runlog.detail("%s: %s - %s" % (
+                self.name_of(book.item), self._page_name(entry),
+                imagegray.went_out(imagegray.Verdict(*entry["judged"]),
+                                   entry["output"])))
+
     def _card_blank_line(self, book: _Book, entry, reason: str) -> str:
         """A page the encoder's own trim found blank: dropped with what the
         encoder said it found blank about it, the page's own words."""
@@ -346,8 +335,7 @@ class Lane:
                 while (not self.model_phase and not safety.abort_requested()
                        and not self.failed and not self.broken
                        and (self.pending or self._undecided_left()
-                            or self.running or self.side_jobs
-                            or self.unmeasured)):
+                            or self.running or self.side_jobs)):
                     self.room.wait(_POLL_SECONDS)
             finally:
                 self.models_waiting -= 1
@@ -360,32 +348,11 @@ class Lane:
                 self.models_active -= 1
                 self._end_model_phase()
 
-    def preparing(self) -> None:
-        """A book is handed over to be prepared, and its crop review will ask
-        the model: the model's turn waits for it until :meth:`measured`, and
-        once begun lasts until :meth:`prepared`, so that the review joins it
-        rather than starting the next."""
-        with self.room:
-            self.ahead += 1
-            self.unmeasured += 1
-
-    def measured(self) -> None:
-        """That book is measured, on the card or the CPU."""
-        with self.room:
-            self.unmeasured -= 1
-            self.room.notify_all()
-
-    def prepared(self) -> None:
-        """That book is prepared."""
-        with self.room:
-            self.ahead -= 1
-            self._end_model_phase()
-
     def _end_model_phase(self) -> None:
-        """The card's turn again, once nothing asks the model and no book
-        that will is being prepared. Called under the lock."""
+        """The card's turn again, once nothing asks the model. Called under the
+        lock."""
         if (self.model_phase and not self.models_active
-                and not self.models_waiting and not self.ahead):
+                and not self.models_waiting):
             self.model_phase = False
         self.room.notify_all()
 
@@ -428,9 +395,8 @@ class Lane:
         Called under the lock. While the card works, a book is unpacked for
         it alone: the CPU's encoders do not take the card's pages, so a book
         unpacked because they are idle would only wait in RAM. While the
-        model has the card, books are unpacked as far as RAM allows: each one
-        whose crop review joins the model's turn is a reload of the model
-        saved, and the card takes their pages all at once afterwards."""
+        model has the card, books are unpacked as far as RAM allows, and the
+        card takes their pages all at once afterwards."""
         gpu = (not self.broken
                and (self.model_phase
                     or self.pending_pixels + self.undecided_pixels
@@ -564,6 +530,17 @@ class Lane:
         under the lock."""
         return bool(self.undecided) or self.deciding
 
+    @staticmethod
+    def _settle_gray(entry: dict, verdict: imagegray.Verdict) -> None:
+        """The answer to a page listed undecided (``"cpuGray"``): the
+        ImageMagick call that fits it stays, and the card is told of a
+        greyscale one."""
+        argv = entry.pop("cpuGray")
+        if verdict.gray:
+            entry["grayscale"] = True
+            entry["cpu"] = argv
+        entry["judged"] = list(verdict)
+
     def _decide_gray(self) -> None:
         """Settle the undecided pages, those waiting in one call of at most
         a chunk's pixels, and queue them for their encode. Part of the card's
@@ -594,20 +571,19 @@ class Lane:
                 self.log("WARNING: the card could not measure the pages' "
                          "colour: %s" % error)
                 measured = {}
-            on_cpu = []
-            for _book, entry in taken:
-                gray = imagegray.from_identify(measured.get(entry["input"]))
-                if gray is None:
-                    on_cpu.append(entry)
-                else:
-                    _settle_gray(entry, gray)
-            if on_cpu and not safety.abort_requested():
+            on_cpu = [entry for _book, entry in taken
+                      if imagegray.from_identify(
+                          measured.get(entry["input"])) is None]
+            if not safety.abort_requested():
                 with ThreadPoolExecutor(self.cpu_jobs) as pool:
                     verdicts = list(pool.map(
-                        lambda entry: imagegray.is_grayscale_cpu(
-                            entry["input"]), on_cpu))
-                for entry, gray in zip(on_cpu, verdicts, strict=True):
-                    _settle_gray(entry, gray)
+                        lambda path, told: imagegray.judge(path, "auto", told),
+                        [entry["input"] for _book, entry in taken],
+                        [measured.get(entry["input"])
+                         for _book, entry in taken]))
+                for (_book, entry), verdict in zip(taken, verdicts,
+                                                   strict=True):
+                    self._settle_gray(entry, verdict)
             runlog.detail(
                 "greyscale check: %d page(s) in %.1f s, %d of them on the CPU"
                 % (len(taken), time.time() - started, len(on_cpu)))
@@ -641,7 +617,7 @@ class Lane:
             # One call is given one set of options, so a chunk is either the
             # pages the card trims or the others - all of that kind that are
             # waiting, not just those in a row: under -A the pages the crop
-            # review recropped are among the others, and a call ended at each
+            # caller cropped are among the others, and a call ended at each
             # of them made calls of a page or two, each paying the encoder's
             # start-up.
             chunk: list = []
@@ -711,6 +687,8 @@ class Lane:
             # that the card cannot encode: it keeps the run's other pages.
             scratch_full = scratch_full or bool(report.get("write_failures"))
             done = set(written)
+            for index in written:
+                self._say_colour(*chunk[index])
             blank = set(report.get("blank", ()))
             blank_lines = report.get("blank_lines", {})
             finished = []
@@ -779,7 +757,7 @@ class Lane:
                 break
             book, entry = taken
             if "cpuGray" in entry:
-                _settle_gray(entry, imagegray.is_grayscale_cpu(entry["input"]))
+                self._settle_gray(entry, imagegray.judge_on_cpu(entry["input"]))
             argv, verdict, note = entry.get("cpu"), "", ""
             if entry.get("trim") and self.resolve is not None:
                 try:
@@ -821,6 +799,8 @@ class Lane:
             except Exception as error:
                 self.log("WARNING: could not encode %s: %s"
                          % (page or "a page", error))
+            if ok:
+                self._say_colour(book, entry)
             with self.room:
                 self._cpu_running -= 1
                 if self._cpu_running == 0:

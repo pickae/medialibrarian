@@ -383,6 +383,9 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # And a settings file that is not there, so no case - nor a command a case
     # starts - reads the settings of the machine the suite runs on.
     monkeypatch.setenv("CLI_SETTINGS_FILE", str(scratch / "no-settings-file"))
+    # The cache likewise. The lock WhisperX is installed under is in it: a case whose
+    # stub takes its time under that lock would keep every other case waiting.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))
 
     # The ffmpeg ladder's rungs past PATH are absolute paths into the MACHINE -
     # /opt/ffmpeg/bin, /usr/local/bin, /usr/bin, $HOME/.local/bin - and a caller
@@ -438,6 +441,7 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("episodeNamesLlm", "off")
     # Nor is a language model asked about ambiguous film folders or cuts.
     monkeypatch.setenv("ambiguousEditionsLlm", "off")
+    monkeypatch.setenv("multiCutLlm", "off")
     # Nor for commentary naming or disc-page disambiguation.
     monkeypatch.setenv("commentaryNamesLlm", "off")
     # Nor is a language model asked to sort unmatched movie extras.
@@ -466,8 +470,6 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("errorTriageLlm", "off")
     # Nor is a vision model asked about tiny comic pages in unrelated cases.
     monkeypatch.setenv("comicEmptyPageLlm", "off")
-    # Nor about the crop of comic pages that stand out from their book.
-    monkeypatch.setenv("comicCropReviewLlm", "off")
     # Nor is a vision model asked about borderline PDFs, and any case that
     # turns it back on keeps its verdict cache inside its own scratch folder.
     monkeypatch.setenv("comicPdfLlm", "off")

@@ -87,21 +87,16 @@ class TestSvtAv1Hdr:
     unparsed and ignores. Each stub is one build: it complains about the keys
     its libsvtav1 does not have the way libsvtav1 does, and accepts the rest."""
 
-    # Neither mainline nor SVT-AV1-HDR has Essential's per-scene grain analysis.
-    _NO_AUTO_GRAIN = ('*film-grain=-1*) echo "[libsvtav1 @ 0x1] Error parsing '
-                      'option fgs-multiplier: 1." >&2;; ')
     MAINLINE = (
         'case "$*" in '
         '*cdef-scaling*) echo "[libsvtav1 @ 0x1] Error parsing option '
         'cdef-scaling: 10." >&2;; '
         '*distortion-bias-preset*) echo "[libsvtav1 @ 0x1] Error parsing '
         'option distortion-bias-preset: 0." >&2;; '
-        + _NO_AUTO_GRAIN +
         'esac; exit 0'
     )
-    HDR_FORK = 'case "$*" in ' + _NO_AUTO_GRAIN + 'esac; exit 0'
-    # Every key SVT-AV1-HDR takes, and Essential's grain analysis; only the
-    # banner names it.
+    HDR_FORK = 'exit 0'
+    # Every key SVT-AV1-HDR takes; only the banner names it.
     TRITIUM = ('case "$*" in *"-loglevel info"*libsvtav1*) printf '
                '"Svt[info]: SVT [version]:\\tSVT-AV1-Tritium Encoder Lib '
                'v4.3.1-12-g4987a6e9 \\"Ratchet\\"\\n" >&2;; esac; exit 0')
@@ -142,8 +137,8 @@ class TestSvtAv1Hdr:
 
     def test_av1Grain_on_mainline_synthesises_as_before(self, video):
         log = self._run(video, self.MAINLINE, "-p", "av1Grain")
-        assert ("Film grain: measured per file and synthesised as measured, "
-                "the av1Grain default") in log
+        assert ("Film grain: what the encode loses of the source's is measured "
+                "and synthesised, scene by scene, the av1Grain default") in log
         assert "tune=6" not in log
 
     def test_a_grain_level_puts_av1Grain_back_on_synthesis(self, video):
@@ -157,7 +152,7 @@ class TestSvtAv1Hdr:
                       + 'case "$*" in *"-loglevel info"*libsvtav1*) echo '
                       '"Svt[info]: SVT [version]: SVT-AV1 Encoder Lib '
                       'v4.3.0-106-gabc" >&2;; esac; exit 0')
-    OLDER_FORK = ('case "$*" in ' + _NO_AUTO_GRAIN + '*"-loglevel info"*libsvtav1*) echo '
+    OLDER_FORK = ('case "$*" in *"-loglevel info"*libsvtav1*) echo '
                   '"Svt[info]: SVT [version]: SVT-AV1-HDR Encoder Lib '
                   'v4.2.0-1-gdef" >&2;; esac; exit 0')
 
@@ -195,18 +190,14 @@ class TestSvtAv1Hdr:
 
     def test_the_default_profile_synthesises_on_the_fork_too(self, video):
         log = self._run(video, self.HDR_FORK)
-        assert ("Film grain: measured per file and synthesised as measured, "
-                "the av1BluRay default") in log
+        assert ("Film grain: what the encode loses of the source's is measured "
+                "and synthesised, scene by scene, the av1BluRay default") in log
 
-    def test_svt_av1_tritium_is_named_and_estimates_grain_per_scene(
-            self, video):
+    def test_svt_av1_tritium_is_named(self, video):
         log = self._run(video, self.TRITIUM)
         assert log.count("SVT-AV1-Tritium: this ffmpeg's libsvtav1 is "
-                         "SVT-AV1-Tritium (with internal automatic film grain "
-                         "analysis as well)") == 1
+                         "SVT-AV1-Tritium, so the") == 1
         assert "qm-min=0" not in log.split("Video profile:")[1].splitlines()[0]
-        assert "Film grain: automatic per-scene analysis and synthesis " \
-               "(SVT-AV1-Tritium film-grain=-1)" in log
 
     def test_svt_fork_pins_tritium(self, video, monkeypatch):
         ladder = video.work / "ladder-tritium"
@@ -228,14 +219,11 @@ class TestSvtAv1Hdr:
         'esac; exit 0'
     )
 
-    def test_svt_av1_essential_uses_internal_auto_grain(self, video):
+    def test_svt_av1_essential_is_named(self, video):
         log = self._run(video, self.ESSENTIAL)
         assert "SVT-AV1-Essential: this ffmpeg's libsvtav1 is " \
-               "SVT-AV1-Essential (with internal automatic film grain " \
-               "analysis), so the profile runs without qm-min=0 (the fork " \
-               "keeps its own default)." in log
-        assert "Film grain: automatic per-scene analysis and synthesis " \
-               "(SVT-AV1-Essential film-grain=-1), the av1BluRay default" in log
+               "SVT-AV1-Essential, so the profile runs without qm-min=0 " \
+               "(the fork keeps its own default)." in log
 
     def test_svt_av1_essential_wins_sdr_over_same_release_mainline(
             self, video, monkeypatch):
@@ -409,13 +397,15 @@ class TestFlagsOnlySomeProfilesCanUse:
         # whatever build the host has. av1Grain's own default depends on the
         # build, so it has cases of its own with the build stubbed.
         ([],
-         "Film grain: measured per file and synthesised as measured, the "
+         "Film grain: what the encode loses of the source's is measured and "
+         "synthesised, scene by scene, the "
          "av1BluRay default"),
         (["-p", "av1Grain", "-g", 35],
          "Film grain: level 35 for every file (-g), regardless of source or "
          "profile"),
         (["-p", "av1Grain", "-g", 0],
-         "Film grain: -g 0 - measured per file and synthesised as measured"),
+         "Film grain: what the encode loses of the source's is measured and "
+         "synthesised, scene by scene, as -g 0 asks"),
         (["-p", "av1Fast"],
          "Film grain: none - the av1Fast default is 0 (-g 0 measures each "
          "source instead)."),
@@ -476,6 +466,7 @@ class TestTheSummaryOnlySpeaksOfWhatApplies:
     def test_what_is_off_shares_one_row(self, video_cli):
         _, log = video_cli.start()
         assert ("Off: crop (-c), resolution ceiling (-m), upscale (-u), "
+                "deinterlacing (-D), "
                 "fast decode (-f), bitrate test (-t).") in log
 
     def test_a_setting_the_encoder_lacks_is_not_called_off(self, video_cli):
