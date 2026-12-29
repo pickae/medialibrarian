@@ -12,6 +12,7 @@ from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_probes as probes
 from medialib.lib import (
     codecs,
+    enums,
     ffmpegselect,
     hostos,
     resolutions,
@@ -74,6 +75,10 @@ def _validate(settings, video_args: str, grain: str,
                 return ("The -u upscale tier (%s) is above the -m ceiling (%s): "
                         "a file enlarged to it would only be scaled back down."
                         % (named, settings.max_resolution))
+
+    if settings.deinterlace_wanted not in ("", "auto", "tff", "bff"):
+        return ('The -D field order must be auto, tff or bff (got "%s").'
+                % settings.deinterlace_wanted)
 
     saving = str(settings.required_saving)
     if not (saving.isdigit() and len(saving) <= 2):
@@ -360,12 +365,23 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         target = resolutions.ceiling(settings.upscale_resolution) or (0, 0)
         log("Upscale: a picture smaller than %s (%dx%d) is enlarged to fill it "
             "with %s, at the shape it is displayed at and with square pixels. "
-            "An interlaced or telecined source is skipped, and an HDR one keeps "
-            "its own size."
+            "%s source is skipped, and an HDR one keeps its own size."
             % (settings.upscale_resolution, target[0], target[1],
-               settings.upscale_stack.describe()))
+               settings.upscale_stack.describe(),
+               "A telecined" if settings.deinterlace_wanted
+               else "An interlaced or telecined"))
     else:
         off.append("upscale (-u)")
+
+    if settings.deinterlace_wanted:
+        log("Deinterlacing: on (-D %s) - one frame for each frame of a source "
+            "whose frames measure as interlaced, %s."
+            % (settings.deinterlace_wanted,
+               "in the field order they show"
+               if settings.deinterlace_wanted == "auto"
+               else enums.FIELD_ORDERS[settings.deinterlace_wanted]))
+    else:
+        off.append("deinterlacing (-D)")
 
     # Where the quality level comes from, stated because the bias is otherwise
     # invisible: the profile row above shows the unbiased level, not the one a

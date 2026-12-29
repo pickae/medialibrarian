@@ -310,6 +310,11 @@ class TestTheGrainOfTheEncode:
         assert filters.startswith("crop=1920:800:0:140,scale=1280:")
         assert any("80 % of the source's was lost" in line for line in finish.said)
 
+    def test_an_interlaced_source_is_measured_deinterlaced(self, finish):
+        finish(grain_probe_wanted=True, deinterlace="tff")
+        (_source, filters), = finish.asked
+        assert filters == rules.deinterlace_filter("tff")
+
     @pytest.mark.parametrize("settings", [
         {"grain_probe_wanted": False}, {"grain_level": "12"},
         {"grain_probe_wanted": True, "upscale_size": "3840x2160"}])

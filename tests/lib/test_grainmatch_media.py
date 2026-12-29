@@ -73,3 +73,17 @@ def test_another_film_is_refused(film):
     with pytest.raises(grainmatch.Failed, match="no frame"):
         grainmatch.match(str(other), str(encode), str(folder / "none.mkv"))
     assert not (folder / "none.mkv").exists()
+
+
+def test_a_source_that_is_deinterlaced_first(film, tmp_path):
+    source, _encode, _folder = film
+    woven, encode, dest = (tmp_path / name for name in ("woven.mkv", "encode.mkv", "dest.mkv"))
+    _run("-i", source, "-vf", "tinterlace=interleave_top", "-c:v", "ffv1", woven)
+    whole = "bwdif=mode=send_frame:parity=tff:deint=all"
+    _run("-i", woven, "-vf", whole, "-pix_fmt", "yuv420p10le", "-c:v", "libsvtav1", "-crf",
+         "40", "-preset", "8", "-g", "12", encode)
+    found = grainmatch.match(str(woven), str(encode), str(dest), filters=whole)
+    assert found.share > 0.5
+    before = _run("-i", woven, "-vf", whole, "-pix_fmt", "gray10le", "-f", "rawvideo", "-")
+    was = np.frombuffer(before, "<u2").reshape(-1, HEIGHT, WIDTH).astype(np.float32)
+    assert 0.9 < _strength(_luma(dest)) / _strength(was) < 1.35

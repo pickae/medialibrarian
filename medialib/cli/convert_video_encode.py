@@ -188,7 +188,8 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     values = {"source": source, "cache": settings.upscale_index,
               "fpsnum": fps_num, "fpsden": fps_den or "1",
               "start": str(start), "end": str(end),
-              "crop": settings.upscale_crop, "matrix": settings.upscale_matrix,
+              "crop": settings.upscale_crop,
+              "fields": settings.deinterlace or "none", "matrix": settings.upscale_matrix,
               "range": settings.upscale_range, "engine": settings.upscale_engine,
               "width": width, "height": height}
     status = run_quiet_encode(upscale.pipeline_argv(
@@ -707,7 +708,7 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     width, height, _order, _sar = videosource.video_dimensions(source)
     filters = rules.video_filter_args(
         width, height, settings.max_resolution, settings.crop,
-        settings.dolby_vision_to_hdr10).removeprefix(" -vf ")
+        settings.dolby_vision_to_hdr10, settings.deinterlace).removeprefix(" -vf ")
     try:
         need = str(os.path.getsize(video))
     except OSError:

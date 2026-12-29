@@ -466,6 +466,7 @@ class TestTheSummaryOnlySpeaksOfWhatApplies:
     def test_what_is_off_shares_one_row(self, video_cli):
         _, log = video_cli.start()
         assert ("Off: crop (-c), resolution ceiling (-m), upscale (-u), "
+                "deinterlacing (-D), "
                 "fast decode (-f), bitrate test (-t).") in log
 
     def test_a_setting_the_encoder_lacks_is_not_called_off(self, video_cli):

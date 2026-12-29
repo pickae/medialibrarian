@@ -95,6 +95,8 @@ AUDIO_CODEC_EXTENSIONS = {
 # each holds. ffmpeg's own names.
 AUDIO_DOWNMIXES = {"mono": 1, "stereo": 2, "5.1": 6, "7.1": 8}
 DEFAULT_AUDIO_DOWNMIX = "stereo"
+# Which half of an interlaced frame is shown first. ffmpeg's own names.
+FIELD_ORDERS = {"tff": "top field first", "bff": "bottom field first"}
 ALWAYS_TRANSCODE_EXTENSIONS = ("mka",)
 VIDEO_EXTENSIONS = (
     "mp4", "mkv", "avi", "mov", "webm", "m4v", "flv", "mpg", "mpeg", "wmv", "ts",

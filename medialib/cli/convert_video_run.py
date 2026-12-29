@@ -116,6 +116,9 @@ class Plan:
         # The source's HDR10+ metadata read out for the encode to be given back,
         # or "" when this file does not keep it.
         self.hdr10plus_metadata = ""
+        # How many of its frames measured as top field first, bottom field first
+        # and progressive, None before that or where it could not be told.
+        self.fields: tuple | None = None
 
 
 def chunk_bounds(duration: float, count: int) -> list:
@@ -190,8 +193,9 @@ class Run:
         # and every probe started after the interrupt would run to its end.
         if safety.abort_requested():
             return None
-        fields = videosource.interlace_counts(plan.source,
-                                              settings.decode_accel)
+        if plan.fields is None:
+            plan.fields = videosource.interlace_counts(plan.source,
+                                                       settings.decode_accel)
 
         if safety.abort_requested():
             return None
@@ -200,7 +204,7 @@ class Run:
         try:
             self._settle_dolby_vision(plan)
             self._note_static_hdr(plan)
-            self._settle_picture(plan, geometry, fields)
+            self._settle_picture(plan, geometry)
             if plan.resumed is not None:
                 self._settle_resumed(plan)
         except _NotConverted as dropped:
@@ -309,6 +313,11 @@ class Run:
         if enlarged:
             enc_width, enc_height = enlarged
 
+        # Before the grain: woven fields would be measured as some.
+        if settings.deinterlace_wanted:
+            self._settle_deinterlacing(plan)
+        whole_frames = rules.deinterlace_filter(settings.deinterlace)
+
         # Film grain: measure THIS source, which is how strongly the encoder
         # denoises it. What the encode then lost is given back in finish().
         source_grain = ""
@@ -317,7 +326,7 @@ class Run:
             settings.grain_level = videograin.grain_level_for(
                 source, relative, videosource._media_duration,
                 videosource._dimensions_line, runlog.jobs_per_core,
-                settings.decode_accel)
+                settings.decode_accel, whole_frames)
             source_grain = settings.grain_level
 
         if settings.test_source_bitrate:
@@ -326,7 +335,7 @@ class Run:
                 source_grain = videograin.source_grain_for(
                     source, relative, videosource._media_duration,
                     videosource._dimensions_line, runlog.jobs_per_core,
-                    settings.decode_accel)
+                    settings.decode_accel, whole_frames)
             if not rules.conversion_worthwhile(relative, width, height,
                                                enc_width, enc_height,
                                                source_grain, settings):
@@ -334,6 +343,25 @@ class Run:
                 self.count("skipped")
                 return None
         return width, height, sar
+
+    def _settle_deinterlacing(self, plan: Plan) -> None:
+        """Whether -D applies to this file, and the field order it is read in."""
+        settings = plan.settings
+        plan.fields = fields = videosource.interlace_counts(
+            plan.source, settings.decode_accel)
+        settings.deinterlace = videosource.field_order_of(
+            fields, settings.deinterlace_wanted)
+        if settings.deinterlace:
+            log("Deinterlacing, %s: %s"
+                % (enums.FIELD_ORDERS[settings.deinterlace], plan.relative))
+        elif not fields or not sum(fields):
+            log("WARNING: %s is not deinterlaced: whether it is interlaced could "
+                "not be measured. -D tff or bff does it anyway." % plan.relative)
+        elif videosource.upscale_blocked_by_fields(fields):
+            log("WARNING: %s is not deinterlaced: with %s it is more likely "
+                "telecined film, which needs its original frames put back "
+                "together." % (plan.relative,
+                               videosource.upscale_blocked_by_fields(fields)))
 
     def _pass_over_saved(self, relative: str, why: str) -> None:
         log("Encoded in part by an earlier run, but %s. The same options and source "
@@ -414,7 +442,7 @@ class Run:
                 % (binary, probes._KIND_LABEL[builds[binary].kind],
                    "PQ" if pq else "non-PQ", plan.relative))
 
-    def _settle_picture(self, plan: Plan, geometry: tuple, fields) -> None:
+    def _settle_picture(self, plan: Plan, geometry: tuple) -> None:
         """The crop, the upscale, the HDR10+ and the chunk boundaries, once the
         Dolby Vision mode is settled. Raises :class:`_NotConverted` for a file
         interrupted or refused on the way."""
@@ -435,7 +463,7 @@ class Run:
         # is enlarged, and the engine is built for exactly that frame.
         if settings.upscale_stack is not None:
             if not self._settle_upscale(plan, width, height, sar, crop_width,
-                                        crop_height, fields):
+                                        crop_height):
                 raise _NotConverted(skipped=True)
             if settings.upscale_size:
                 enc_width, enc_height = (
@@ -445,7 +473,8 @@ class Run:
         # come out square.
         if not settings.upscale_size:
             rules.warn_source_geometry(
-                relative, videosource.interlace_verdict_of(fields), sar)
+                relative, "" if settings.deinterlace
+                else videosource.interlace_verdict_of(plan.fields), sar)
         plan.size_text = self._size_text(width, height, crop_width,
                                          crop_height, enc_width, enc_height,
                                          upscaled=bool(settings.upscale_size))
@@ -855,7 +884,7 @@ class Run:
             settings.decode_accel)
 
     def _settle_upscale(self, plan: Plan, width, height, sar, crop_width,
-                        crop_height, fields) -> bool:
+                        crop_height) -> bool:
         """The -u decision for one file, which every chunk then inherits: False
         for a file that is not converted at all, True otherwise - with
         ``upscale_size`` set when it is enlarged, and left empty when it keeps
@@ -864,7 +893,7 @@ class Run:
         Kept at its own size: a picture that fills the tier already, and an HDR
         one, because no upscaling network is trained on HDR and a PQ picture
         fed to one comes back with its tones wrong. Skipped: a source whose
-        fields are woven, since the network would enlarge the combing into the
+        fields are woven and stay so, since the network would enlarge the combing into the
         picture, and one the upscaler cannot be set up for. Skipped rather than
         encoded as-is, because a finished output is never converted again, and
         these are files a later run - one that can deinterlace, or once the
@@ -883,11 +912,12 @@ class Run:
             log("Upscale: not for an HDR source - no upscaling network is "
                 "trained on HDR - so it keeps its own size: %s" % relative)
             return True
-        blocked = videosource.upscale_blocked_by_fields(fields)
+        blocked = "" if settings.deinterlace \
+            else videosource.upscale_blocked_by_fields(plan.fields)
         if blocked:
-            log("Upscale: skipping %s - %s. An interlaced or telecined picture "
-                "has to be deinterlaced before it is enlarged, which this run "
-                "does not do." % (relative, blocked))
+            log("Upscale: skipping %s - %s, and has to be made whole frames of "
+                "before it is enlarged. -D does that for an interlaced one, "
+                "nothing here for a telecined one." % (relative, blocked))
             return False
         fps = videosource.video_frame_rate(plan.source)
         if not fps:
@@ -1248,6 +1278,7 @@ def main(argv: list, program: str = "convert-video",
         max_resolution=result.values["maxVideoResolution"] or "",
         upscale_resolution=result.values["upscaleResolution"] or "",
         crop_wanted="c" in result.given,
+        deinterlace_wanted=(result.values["fieldOrder"] or "").lower(),
         fast_decode=result.values["videoFastDecode"] or "",
         test_source_bitrate="t" in result.given,
         keep_tracks="k" in result.given,
@@ -1410,6 +1441,11 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
         if stack is None:
             sys.stderr.write("%s: -u %s needs a working upscaler, and %s.\n"
                              % (program, settings.upscale_resolution, problem))
+            return 1
+        if settings.deinterlace_wanted and not stack.bwdif:
+            sys.stderr.write("%s: -u with -D needs VapourSynth's bwdif, which "
+                             "deinterlaces for the upscaler (pip install "
+                             "vapoursynth-bwdif).\n" % program)
             return 1
         settings.upscale_stack = stack
 
