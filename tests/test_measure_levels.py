@@ -17,12 +17,12 @@ sys.modules["measure_levels"] = m
 _spec.loader.exec_module(m)
 
 
-def _scored(today, better=0.0, worth=1.0, second=0.0):
+def _scored(today, better=0.0, worth=1.0, second=0.0, coarse=0.0):
     """A sample at each level around ``today``: half a dB for each level, ``better``
     dB better than a film's 40 at level 24, and files of ``worth`` the size."""
     return [m.Scored(level, int(worth * 1e6 * 2 ** (-(level - 24) / 6)), 10 ** 6,
                      40 + better - (level - 24) / 2,
-                     70 + second - (level - 24))
+                     70 + second - (level - 24), 45 + coarse - (level - 24) / 2)
             for level in (today + step for step in m.STEPS)]
 
 
@@ -44,6 +44,16 @@ class TestWhatIsReadOff:
         found = m.compared(_scored(24), 24, _scored(24, better=9), 24)
         assert found.level is None and found.size is None and found.past == 1
         assert m.compared(_scored(24), 24, _scored(24, better=-9), 24).past == -1
+
+    def test_the_worst_frames_have_a_level_of_their_own(self):
+        found = m.compared(_scored(24), 24, _scored(24, better=2, coarse=-1), 24)
+        assert found.level == pytest.approx(28)
+        assert found.blurred == pytest.approx(22)
+        assert "blurred  -2.0" in m.table("x", [found])[0]
+
+    def test_samples_kept_without_a_score_have_no_level_by_it(self):
+        kept = [m.Scored(*one[:5]) for one in _scored(24)]
+        assert m.compared(kept, 24, kept, 24).blurred is None
 
     def test_without_the_second_scorer_there_is_no_second_level(self):
         plain = [one._replace(ssimulacra2=None) for one in _scored(24)]
@@ -124,6 +134,7 @@ class TestGoingOn:
         monkeypatch.setattr(m, "_facts", lambda _path: ("mainline", (4, 0, 0)))
         monkeypatch.setattr(m.encodescore, "encode", encode)
         monkeypatch.setattr(m.encodescore, "score", lambda *_a, **_k: [40.0, 42.0, 41.0])
+        monkeypatch.setattr(m.encodescore, "blurred", lambda *_a, **_k: [45.0] * 3)
         monkeypatch.setattr(m.encodescore, "second_opinion", lambda *_a, **_k: 70.0)
         monkeypatch.setattr(m.encodescore, "samples",
                             lambda *_a: [Stretch(1.0, 96), Stretch(9.0, 96)])
