@@ -459,8 +459,8 @@ def multi_cut_stem(stem: str) -> str:
     if span:
         stem = " ".join((stem[:span[0]].rstrip().removesuffix(" -")
                          + stem[span[1]:]).split())
-    return "%s %s" % (stem, "- " + MULTI_CUT_EDITION if _labels_editions()
-                      else "{edition-%s}" % MULTI_CUT_EDITION)
+    return "%s %s%s" % (stem, "- " if _dashed() else "",
+                        _edition_text(MULTI_CUT_EDITION))
 
 
 def is_converted_copy(path: str) -> bool:
