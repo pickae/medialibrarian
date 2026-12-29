@@ -74,7 +74,7 @@ class TestWhatIsCompared:
     @pytest.fixture(autouse=True)
     def arguments(self, monkeypatch):
         monkeypatch.setattr(m, "_facts", lambda _path: m.probes.SvtBuildFacts(
-            "mainline", (4, 0, 0), False))
+            "mainline", (4, 0, 0)))
         self.colours = ""
         monkeypatch.setattr(m.rules, "build_video_args",
                             lambda base, _path, _settings: base + self.colours)
@@ -121,7 +121,7 @@ class TestGoingOn:
             done.append((stretch.start, args))
             return None if (stretch.start, args) in fail \
                 else m.encodescore.Encoded(dest, 1000)
-        monkeypatch.setattr(m, "_facts", lambda _path: ("mainline", (4, 0, 0), False))
+        monkeypatch.setattr(m, "_facts", lambda _path: ("mainline", (4, 0, 0)))
         monkeypatch.setattr(m.encodescore, "encode", encode)
         monkeypatch.setattr(m.encodescore, "score", lambda *_a, **_k: [40.0, 42.0, 41.0])
         monkeypatch.setattr(m.encodescore, "second_opinion", lambda *_a, **_k: 70.0)

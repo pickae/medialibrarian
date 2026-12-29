@@ -1,0 +1,117 @@
+"""Tests for medialib.lib.grainmatch - what an encode lost of a film's grain, described."""
+
+import numpy as np
+import pytest
+
+from medialib.lib import grainmatch
+
+pytestmark = pytest.mark.pure
+
+
+def _grain(strength, size=1.0, shape=(512, 512), seed=0):
+    """Grain ``strength`` strong, each speck about ``size`` pixels wide."""
+    noise = np.random.default_rng(seed).normal(size=shape)
+    away = np.fft.fftfreq(shape[0])[:, None] ** 2 + np.fft.fftfreq(shape[1])[None, :] ** 2
+    soft = np.fft.ifft2(np.fft.fft2(noise) * np.exp(-2 * (np.pi * (size - 1)) ** 2 * away)).real
+    return soft * strength / soft.std()
+
+
+def _frame(brightness, grain):
+    chroma = np.full((256, 256), 512.0)
+    return [brightness + grain, chroma, chroma]
+
+
+def _measured(strength=8.0, size=1.0, kept=0.0, brightness=400.0):
+    grain = _grain(strength, size)
+    return grainmatch._sums(_frame(brightness, grain), _frame(brightness, kept * grain))
+
+
+def _a_block(measured, what):
+    return measured.light[0, what].sum() / measured.light[0, grainmatch._BLOCKS].sum()
+
+
+def _drawn(taps, shape=(320, 320)):
+    """What AV1's filter makes of noise."""
+    grain = np.random.default_rng(3).normal(size=shape)
+    for row in range(3, shape[0]):
+        for col in range(3, shape[1] - 3):
+            grain[row, col] += sum(tap / 128 * grain[row + down, col + right]
+                                   for (down, right), tap in zip(grainmatch._FOLLOWED, taps,
+                                                                 strict=True))
+    return grain[32:, 32:-32]
+
+
+@pytest.mark.parametrize("size", [1.0, 1.4, 1.8])
+def test_the_filter_draws_grain_with_the_texture_of_what_was_lost(size):
+    measured = _measured(size=size)
+    taps, strong = grainmatch._filter(measured.alike[0])
+    assert max(map(abs, taps)) <= 127
+    fine = grainmatch._fine(_drawn(taps))[8:-8, 8:-8]
+    assert fine.std() == pytest.approx(strong, rel=0.05)
+    wanted = measured.alike[0] / measured.alike[0, 0, 0]
+    for down, right in ((0, 1), (1, 0), (1, 1), (0, 2), (2, 0)):
+        found = (fine[down:, right:] * fine[:fine.shape[0] - down,
+                                            :fine.shape[1] - right]).mean() / fine.var()
+        assert found == pytest.approx(wanted[down, right], abs=0.1)
+
+
+def test_what_the_encode_kept_is_not_lost():
+    whole, half = _measured(), _measured(kept=0.5)
+    lost = grainmatch._LOST
+    # The flattest blocks are the ones with the least grain, by chance.
+    assert _a_block(half, lost) == pytest.approx(0.75 * _a_block(whole, lost), rel=0.15)
+
+
+def test_a_slope_of_light_is_no_grain():
+    slope = np.linspace(200, 600, 512)[None, :] * np.ones((512, 1))
+    found = grainmatch._sums(_frame(slope, 0), _frame(slope, 0))
+    assert _a_block(found, grainmatch._HAD) < 0.01
+
+
+@pytest.mark.parametrize("strength", [2.0, 8.0, 30.0])
+def test_the_grain_described_is_as_strong_as_what_was_lost(strength):
+    measured = _measured(strength)
+    grain = grainmatch._described(measured, measured, colour=False)
+    assert grain.cb == grain.cr == ()
+    at = 400 / 4
+    drawn = 128 * np.interp(at, *zip(*grain.luma, strict=True)) / 2 ** grain.shift
+    # A plain noise is drawn with next to no filter, so its strength is the drawn one.
+    assert drawn == pytest.approx(grainmatch.STRENGTH * strength, rel=0.1)
+    assert len(grain.luma) <= 14
+    assert all(0 <= x <= 255 and 0 <= y <= 255 for x, y in grain.luma)
+
+
+def test_no_grain_is_described_where_none_was_lost():
+    clean = grainmatch._sums(_frame(400.0, np.zeros((512, 512))),
+                             _frame(400.0, np.zeros((512, 512))))
+    assert grainmatch._described(clean, clean, colour=True) is None
+
+
+def test_a_scene_that_was_hardly_measured_gets_the_films_grain():
+    film, nothing = _measured(8.0), grainmatch._none()
+    assert grainmatch._described(nothing, film, False) == grainmatch._described(
+        grainmatch._Sums(film.light * 1e-9, film.alike * 1e-9), film, False)
+
+
+def test_a_scene_between_two_measured_ones_is_told_by_both():
+    one, other = _measured(4.0), _measured(12.0)
+    found = grainmatch._of_scenes([0, 100, 200], {10: one, 210: other})
+    assert np.array_equal(found[0].light, one.light)
+    assert np.allclose(found[1].light, one.light + other.light)
+    assert np.array_equal(found[2].light, other.light)
+
+
+def test_the_points_are_few_and_miss_little():
+    curve = 40 + 30 * np.sin(np.arange(64) / 12)
+    points = grainmatch._points(curve, 14)
+    assert len(points) <= 14 and points[0][0] == 0 and points[-1][0] == 255
+    at = np.arange(64) * 4 + 2
+    assert np.abs(np.interp(at, *zip(*points, strict=True)) - curve).max() < 2
+
+
+@pytest.mark.parametrize("keys, count", [([0], 48), ([0, 24], 48), ([0], 5),
+                                         (list(range(0, 200000, 24)), 200000)])
+def test_the_places_lie_in_the_film(keys, count):
+    places = grainmatch._places(keys, count)
+    assert places == sorted(set(places)) and 0 < len(places) <= 400
+    assert places[0] >= 1 and places[-1] + grainmatch._FRAMES < count

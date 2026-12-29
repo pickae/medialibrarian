@@ -20,7 +20,7 @@ With no options, a run:
 - picks up `.mp4`, `.mkv`, `.avi`, `.mov`, `.webm`, `.m4v`, `.flv`, `.mpg`,
   `.mpeg`, `.wmv` and `.ts` files only, and writes every output as `.mkv`
 - encodes video with the `av1BluRay` preset: SVT-AV1, 10-bit, quality shifted by resolution (`-p`, `-Q`; [details](#quality-and-grain))
-- **measures each film's grain, denoises it out and synthesises it back** (`-g`)
+- **denoises each film's grain out and synthesises as much of it as the encode lost** (`-g`; [details](#quality-and-grain))
 - **keeps the picture as it is**: no cropping, scaling or deinterlacing (`-c`, `-m`, `-u`)
 - keeps the first video stream only, and drops data streams
 - **re-encodes every audio track to Opus, surround downmixed to stereo**, 120 kbps for stereo (`-a`, `-b`; `-d 7.1` keeps the source's channels, as in [`convert-audio`](convert-audio.md#channels-and-bitrate))
@@ -232,13 +232,22 @@ the same number does not buy the same visible quality across the ladder. A sourc
 capped by `-m` is judged by the size it comes out at, not the one it arrived at.
 `-Q` names a level yourself and turns the bias off.
 
-**Film grain follows the source.** Every preset that synthesises grain measures each
-file and synthesises what it measured, so a clean digital master and a 16mm blow-up
-are not handed the same number.
+**Film grain follows the source.** An encode at a sensible size loses most of a film's
+grain, and AV1 has every player draw some back. Every preset that synthesises grain
+measures how much the encode really lost, by comparing it with the source once it is
+done: at up to 400 places in the film, by brightness, and with the grain's own texture.
+Each scene then gets as much as it lost, and a little more. The step takes a few
+minutes for a film, beside the next film's encode, and changes the size by next to
+nothing.
+
+It is AV1's standard film grain, which every AV1 decoder has to draw. Where the source
+cannot be compared, the encode keeps the encoder's own estimate, made ahead of it, and
+the run says so. That is also what a file enlarged with `-u` gets, whose picture is not
+the source's.
 
 | Preset | Grain |
 | --- | --- |
-| `av1BluRay` (default) | measured per file and synthesised |
+| `av1BluRay` (default) | what the encode lost, synthesised scene by scene |
 | `av1Grain` | for grainy sources: on an SVT-AV1-HDR build it **keeps the real grain**, with the fork's film grain tune, instead of synthesising it; without one it synthesises it like `av1BluRay` at a lower quality level |
 | `av1Animation` | none — the one case where grain is actively wrong |
 | `auto` | chosen per file from its vision-selected profile (`av1BluRay`, `av1Animation` or `av1Grain`) |
@@ -361,8 +370,7 @@ and mainline SVT-AV1.**
 perceptually tuned SVT-AV1 forks shipped inside community ffmpeg builds rather
 than as separate encoders.
 [SVT-AV1-Tritium](https://github.com/Uranite/svt-av1-tritium) is SVT-AV1-HDR
-with SVT-AV1-Essential's per-scene film grain analysis and scene detection
-merged in; its ffmpeg build comes from
+with SVT-AV1-Essential's scene detection merged in; its ffmpeg build comes from
 [pickae/FFmpeg-Builds-SVT-AV1-Tritium](https://github.com/pickae/FFmpeg-Builds-SVT-AV1-Tritium),
 the SVT-AV1-HDR build recipe pointed at Tritium's source. **Each file gets the build that suits it**, from
 every build that takes the whole preset, so a folder of HDR and SDR films is
@@ -372,27 +380,15 @@ not held to one build:
   `tune=6` keeps the real grain; between the two the newer release, then the
   earlier place on the ladder), followed by SVT-AV1-Essential (`distortion-bias-preset=4` does the
   same), then mainline.
-- **PQ HDR whose grain is estimated** (the default on `av1BluRay`, or `-g 0`):
-  a build with internal per-scene automatic film grain analysis
-  (`film-grain=-1`, SVT-AV1-Essential v4.3.1+) wins, because it sets the grain
-  scene by scene where the pre-encode probe gives the whole film one level.
-  SVT-AV1-Essential carries the PQ variance-boost curve too, with
-  `luminance-qp-bias=0` passed explicitly on HDR sources. SVT-AV1-Tritium,
-  which has both SVT-AV1-HDR's PQ tuning and the grain analysis, ranks above
-  either, and is the best build for these files. Without any build that has
-  the grain analysis, SVT-AV1-HDR wins.
-- **PQ HDR with a pinned `-g` level or `-g off`:** SVT-AV1-HDR or
-  SVT-AV1-Tritium wins for its HDR-specific tuning, then SVT-AV1-Essential,
-  then mainline.
+- **PQ HDR:** SVT-AV1-HDR or SVT-AV1-Tritium wins for its HDR-specific tuning,
+  then SVT-AV1-Essential, which carries the PQ variance-boost curve too, with
+  `luminance-qp-bias=0` passed explicitly on HDR sources, then mainline.
 - **SDR:** the newest SVT-AV1 release wins, but only by its major and minor
   version: a newer patch release does not outrank a better fork. On the same
   major.minor, SVT-AV1-Essential is preferred, then SVT-AV1-Tritium,
   SVT-AV1-HDR and mainline, and only then the newer patch release.
 
-Whenever the chosen build has the per-scene grain analysis, `convert-video`
-uses it in place of the pre-encode grain probe (keeping the probe for older
-builds and for `-t`) and enables `fgs-seed=-1` whenever film grain is
-synthesised. The run's own build — the one on `PATH`, which `ffprobe` and every
+The run's own build — the one on `PATH`, which `ffprobe` and every
 other step use — is ranked by the same rules for the folder as a whole; a file
 whose video is encoded on another build says so in a line of its own. **`-F
 tritium|hdr|essential|mainline` pins every file to that kind of build** instead, and the

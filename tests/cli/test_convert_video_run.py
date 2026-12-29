@@ -1019,9 +1019,9 @@ class TestSvtBuildPerFile:
     builds the run found able to run the profile."""
 
     BUILDS = {
-        "/opt/hdr/ffmpeg": probes.SvtBuildFacts("hdr", (4, 3, 1), False),
+        "/opt/hdr/ffmpeg": probes.SvtBuildFacts("hdr", (4, 3, 1)),
         "/opt/essential/ffmpeg": probes.SvtBuildFacts(
-            "essential", (4, 3, 1), True),
+            "essential", (4, 3, 1)),
     }
 
     @pytest.fixture
@@ -1042,16 +1042,18 @@ class TestSvtBuildPerFile:
             return plan.settings
         return settle
 
-    def test_a_pq_file_with_estimated_grain_goes_to_essential(self, settle):
-        settings = settle("smpte2084")
+    def test_an_sdr_file_goes_to_essential(self, settle):
+        settings = settle("bt709")
         assert settings.svt_ffmpeg == "/opt/essential/ffmpeg"
-        assert settings.svt_av1_essential and settings.grain_auto
+        assert settings.svt_av1_essential and settings.grain_probe_wanted
         assert rules.video_ffmpeg(settings) == "/opt/essential/ffmpeg"
 
-    def test_a_pq_file_with_a_pinned_level_stays_on_the_runs_build(self,
-                                                                    settle):
+    @pytest.mark.parametrize("grain", ["", "12"])
+    def test_a_pq_file_stays_on_the_runs_build(self, settle, grain):
+        assert settle("smpte2084", grain_option=grain).svt_ffmpeg == ""
+
+    def test_a_pinned_level_is_kept(self, settle):
         settings = settle("smpte2084", grain_option="12")
-        assert settings.svt_ffmpeg == ""
         assert settings.svt_av1_hdr and settings.grain_level == "12"
 
     def test_svt_fork_pins_every_file(self, settle):

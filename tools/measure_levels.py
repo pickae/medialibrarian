@@ -385,7 +385,7 @@ def plan(args: argparse.Namespace) -> Callable[
     builds = [os.path.expanduser(path) for path in args.builds.split(",") if path]
 
     def called(path: str) -> str:
-        kind, release, _grain = _facts(path)
+        kind, release = _facts(path)
         return "%s %s" % (kind, ".".join(map(str, release)))
     return lambda film: (variant("on PATH", film), [
         variant(called(path), film, ffmpeg=path) for path in builds])
