@@ -79,6 +79,13 @@ class Page(NamedTuple):
     crop: tuple[float, float, float, float]
     turned: int
 
+    @property
+    def shown(self) -> tuple[float, float]:
+        """The width and height of the page as it is shown, in points."""
+        left, bottom, right, top = self.crop
+        size = right - left, top - bottom
+        return size[::-1] if self.turned in (90, 270) else size
+
     def matrix(self, scale: float = 1.0) -> tuple[float, ...]:
         """The PDF matrix from a place on the page as it is shown, measured
         from its bottom left in units of ``scale`` points, to the page's own
@@ -313,6 +320,26 @@ class Document:
         page = page._replace(turned=(page.turned + degrees) % 360)
         self.pages[number - 1] = page
         self.update(page.ref, {"/Rotate": page.turned})
+
+    def crop(self, number: int, box: Sequence[float]) -> None:
+        """Show only ``box`` of the page ``number``, from 1, given in the
+        page's own coordinates (:meth:`Page.placed`)."""
+        page = self.pages[number - 1]
+        left, bottom, right, top = box
+        self.pages[number - 1] = page._replace(crop=(left, bottom, right, top))
+        self.update(page.ref, {"/CropBox": [left, bottom, right, top]})
+
+    def lies_within(self, number: int, box: Sequence[float]) -> bool:
+        """Whether all that lies over the page ``number`` - its notes, links and
+        form fields - lies in ``box``, to a point."""
+        page = self.pages[number - 1]
+        for held in self.resolved(self.page_values(page).get("/Annots")) or []:
+            note = self.resolved(held)
+            place = self._box(note.get("/Rect")) if isinstance(note, dict) else None
+            if place and (place[0] < box[0] - 1 or place[1] < box[1] - 1
+                          or place[2] > box[2] + 1 or place[3] > box[3] + 1):
+                return False
+        return True
 
     def straighten(self, number: int, degrees: float,
                    ground: Sequence[float] = ()) -> None:

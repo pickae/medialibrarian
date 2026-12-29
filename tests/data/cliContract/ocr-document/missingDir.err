@@ -30,12 +30,19 @@ Options:
                     for no limit. The text is read at full resolution first.
                     With -l it is the figures that are limited. Default: the
                     documentMaxResolution setting, 300dpi as shipped.
+    -c, --crop      Crop: hide the paper around the print, so that the pages of
+                    a document show the same, tight area. No pixel changes
+                    and the file gets no smaller: what is hidden is still in
+                    it, so this is no way to black something out. Not with
+                    -l. Default: off, unless the documentScanPrep setting
+                    names crop.
     -O, --only <phases>
                     Only these phases: ads writes each PDF without its
                     advertisement pages, which a vision model finds, and
                     changes nothing else: no text is added, no picture
                     touched. One without any is copied. Page images are left
-                    out. Needs -A; not with -l, -t or -m.
+                    out. Needs -A; not with -l, -t, -m or
+                    -c.
     -P, --prompt <text>
                     With -A: your own instructions for which pages are ads,
                     e.g. "keep the price list at the end". They can keep any
