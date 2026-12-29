@@ -4,9 +4,10 @@ Two content types, measured on completely different things. A book is measured o
 its TEXT, which means converting it first (``booktext``), because a word count of
 an epub's XHTML would count markup and of a mobi's record stream would count
 nothing; a .txt is already that text and is counted where it lies. A comic is
-measured on its PAGES, which means reading the archive's index and decoding
-exactly ONE member - the first page in natural sort order, the order the comic
-conversion numbers pages in - to a pipe, never to disk.
+measured on its PAGES, which means reading the archive's index, decoding exactly
+ONE member - the first page in natural sort order, the order the comic
+conversion numbers pages in - to a pipe, never to disk, and reading the header of
+every other for its size (``comicpixels``).
 
 Both row builders answer with a row, or with a reason the file could not be read
 as what its suffix claims.
@@ -17,7 +18,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from medialib.lib import archives, census, enums, imagemagick, safety
+from medialib.lib import archives, census, comicpixels, enums, imagemagick, safety
 from medialib.lib.booktext import book_text_counts, book_to_text
 from medialib.lib.enums import lower_extension_of, shell_lower
 from medialib.lib.formatting import awk_number
@@ -168,8 +169,9 @@ def census_book_row(file, pdf_stats="", log=None):
 
 def census_comic_row(file, pdf_stats="", log=None):
     """The comics report's row for <file> - path, size, pages, first page
-    resolution, container, image codec. Two shapes of comic, one row: an archive
-    and a PDF holding one image per page, and the container column says which."""
+    resolution, container, image codec, the pixels of all pages. Two shapes of
+    comic, one row: an archive and a PDF holding one image per page, and the
+    container column says which."""
     extension = lower_extension_of(file)
     if census.extension_in(extension,
                            _extensions("comicPdfExtensions",
@@ -181,26 +183,28 @@ def census_comic_row(file, pdf_stats="", log=None):
 def census_comic_pdf_row(file, pdf_stats=""):
     """The comics row for a comic PDF. The page count is the first word of
     <pdf_stats>, the line the classifier's probe already printed; the first
-    page's pixel size and encoding come from pdfimages' listing of page 1
-    alone."""
+    page's pixel size and encoding, and the pixels of all of them, come from
+    pdfimages' listing."""
     pages = census.to_int(_first_word(pdf_stats))
-    resolution, codec = _pdf_first_page(file)
+    resolution, codec, pixels = _pdf_images(file)
     row = census.join([file, census.file_size(file), pages, resolution, "pdf",
-                       codec],
+                       codec, pixels],
                       _config("CENSUS_SEP", census.DEFAULT_SEPARATOR))
     return row, None
 
 
-def _pdf_first_page(file):
-    """pdfimages' row for page 1, as ``(WxH, codec)``.
+def _pdf_images(file):
+    """What pdfimages lists, as ``(WxH, codec, pixels)``: the first image of page
+    1, with poppler's name for the stream filter lowercased, and the pixels of
+    every image on every page.
 
-    The awk it stands for takes the FIRST row whose first field is a number and
-    whose type is image or stencil - a "smask" row is that image's alpha channel,
-    not a second image - and prints the width and height as integers with
-    poppler's name for the stream filter, lowercased. Anything else, including a
-    tool that is not there, leaves both empty.
+    A row counts when its first field is a number and its type is image or
+    stencil - a "smask" row is that image's alpha channel, not a second image.
+    Anything else, including a tool that is not there, leaves all three empty.
     """
-    listing = _capture(["pdfimages", "-list", "-f", "1", "-l", "1", file])
+    resolution = codec = ""
+    pixels = 0
+    listing = _capture(["pdfimages", "-list", file])
     text = listing.decode("utf-8", "replace").replace("\r", "")
     for line in text.split("\n"):
         fields = line.split()
@@ -214,8 +218,11 @@ def _pdf_first_page(file):
         # "12.7" is 12 columns here.
         width = int(awk_number(fields[3]))
         height = int(awk_number(fields[4]))
-        return "%dx%d" % (width, height), shell_lower(fields[8])
-    return "", ""
+        pixels += width * height
+        if not resolution and int(fields[0]) == 1:
+            resolution = "%dx%d" % (width, height)
+            codec = shell_lower(fields[8])
+    return resolution, codec, str(pixels) if pixels else ""
 
 
 # The container the row records is the one the suffix names. An archive that
@@ -287,6 +294,9 @@ def census_comic_archive_row(file, extension, log=None):
         return None, ("it holds no image page (looked for %s)"
                       % extension_list(page_extensions))
 
+    pixels = comicpixels.archive_pixels(file, container, page_extensions, pages,
+                                        _config("CENSUS_SCRATCH", ""))
+
     # The one page that is decoded. An archive whose first page ImageMagick
     # cannot read is NOT skipped - its page count and container are facts - but
     # the two columns that stay empty are said out loud, because an empty cell
@@ -296,9 +306,12 @@ def census_comic_archive_row(file, extension, log=None):
         log('  WARNING: "%s": its first page (%s) could not be read, so' % (
             file, first_page))
         log("           the page resolution and image codec columns stay empty")
+    elif not pixels:
+        log('  WARNING: "%s": not every page says its size, so the pixels '
+            "column stays empty" % file)
 
     row = census.join([file, census.file_size(file), str(pages), resolution,
-                       container, shell_lower(codec)],
+                       container, shell_lower(codec), pixels],
                       _config("CENSUS_SEP", census.DEFAULT_SEPARATOR))
     return row, None
 

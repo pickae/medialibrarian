@@ -51,7 +51,7 @@ COLUMN_SPECS = {
               ("words", "BIGINT"), ("characters", "BIGINT")),
     "comics": (("path", "VARCHAR"), ("sizeBytes", "BIGINT"), ("pages", "INTEGER"),
                ("firstPageResolution", "VARCHAR"), ("container", "VARCHAR"),
-               ("imageCodec", "VARCHAR")),
+               ("imageCodec", "VARCHAR"), ("pixels", "BIGINT")),
 }
 
 # Named once; the SQL below is generated from these, so adding an axis is one line
@@ -75,7 +75,7 @@ MEASURES = {
               "videoBitrateBitsPerSecond", "firstAudioBitrateBitsPerSecond"),
     "images": ("files", "sizeBytes", "pixels"),
     "books": ("files", "sizeBytes", "pages", "words", "characters"),
-    "comics": ("files", "sizeBytes", "pages"),
+    "comics": ("files", "sizeBytes", "pages", "pixels"),
 }
 
 _WEIGHTED = ("bitrateBitsPerSecond", "videoBitrateBitsPerSecond",
@@ -375,7 +375,8 @@ SELECT
     {text_dimension('container')} AS container,
     {text_dimension('imageCodec')} AS imageCodec,
     sizeBytes,
-    pages
+    pages,
+    pixels
 FROM measured;\n""")
 
 def _measure_sql(measures) -> str:

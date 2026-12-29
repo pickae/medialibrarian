@@ -98,8 +98,8 @@ The page is one file with one tab per content type, each a
   pinned to an exact release. Point `viewerCdnBase` at a local copy of that
   release and the page reaches nothing at all.
 - **The page reads in human units**: sizes in gigabytes (1 GB = 1,000,000,000
-  bytes) and durations as `hours:minutes`. Only the page — the reports, the fact
-  views and the cubes keep the exact bytes and seconds a probe reported. Both are
+  bytes), images and comic pages in megapixels and durations as
+  `hours:minutes`. Only the page — the reports, the fact views and the cubes keep the exact bytes, pixels and seconds a probe reported. Each is
   a multiplication by a constant, so every roll-up still adds up.
 
 ---

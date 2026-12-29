@@ -77,7 +77,7 @@ class TestPdf:
         return str(path)
 
     def test_its_type_comes_from_the_report(self, tmp_path, pdf):
-        row = [pdf, "5", "3", "10x10", "pdf", "jpeg"]
+        row = [pdf, "5", "3", "10x10", "pdf", "jpeg", "300"]
         found = _reuse(pdf, {"comics": _report(tmp_path, "comics", row)})
         assert found == ("comics", census.join(row))
 
@@ -89,5 +89,5 @@ class TestPdf:
         reports = {
             "books": _report(tmp_path, "books", [pdf, "5", "3", "10", "50"]),
             "comics": _report(tmp_path, "comics",
-                              [pdf, "5", "3", "10x10", "pdf", "jpeg"])}
+                              [pdf, "5", "3", "10x10", "pdf", "jpeg", "300"])}
         assert _reuse(pdf, reports) is None
