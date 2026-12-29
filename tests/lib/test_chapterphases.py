@@ -18,9 +18,10 @@ def allowed(monkeypatch):
     monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
 
 
-def _typed(spec, *argv):
+def _typed(spec, *argv, alone=False):
     result = clioptions.parse(spec, [*argv, "in", "out"])
-    return chapterphases.typed(spec, result, result.values["onlyPhases"])
+    return chapterphases.typed(spec, result, result.values["onlyPhases"],
+                               alone=alone)
 
 
 @pytest.mark.parametrize("spec", SPECS)
@@ -47,3 +48,11 @@ def test_what_is_refused(spec, phases, ai, said, capsys, monkeypatch):
 def test_one_chapter_for_the_whole_is_none(monkeypatch, count, has):
     monkeypatch.setattr(chapters, "chapter_count", lambda _path: count)
     assert chapterphases.has_chapters("a.opus") is has
+
+
+@pytest.mark.parametrize("phases,taken", [
+    ("improve-chapters", {"improve-chapters"}), ("add-chapters", None),
+    ("add-chapters,improve-chapters", None)])
+def test_what_runs_without_a_model(phases, taken, monkeypatch):
+    monkeypatch.delenv(runcontext.AI_VARIABLE)
+    assert _typed(SPECS[0], "-O", phases, alone=True) == taken
