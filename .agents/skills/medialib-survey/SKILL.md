@@ -1,6 +1,6 @@
 ---
 name: medialib-survey
-description: Use when the user asks what is in their media library or how much of it is what - as a folder census or as a Plex library recognises itself - which episodes, issues or numbered items are missing from a series, or to sync watched history and ratings between Plex, Jellyfin, Letterboxd and Trakt.
+description: Use when the user asks what is in their media library or how much of it is what - as a folder census or as a Plex or Jellyfin server recognises it - which episodes, issues or numbered items are missing from a series, or to sync watched history and ratings between Plex, Jellyfin, Letterboxd and Trakt.
 ---
 
 # Surveying a library with medialib
@@ -10,7 +10,7 @@ from the command's `-h`; read it before choosing options.
 
 | Command | Use when | Read |
 | --- | --- | --- |
-| `content-census` | the user wants a file-by-file inventory of a library, or a Plex library counted as Plex recognises it | docs/commands/content-census.md, `-h` |
+| `content-census` | the user wants a file-by-file inventory of a library, or a library on their media server counted as the server recognises it | docs/commands/content-census.md, `-h` |
 | `content-census-bi` | the census reports are to be explored as totals and breakdowns, in a database and a page | docs/commands/content-census-bi.md, `-h` |
 | `find-gaps` | the user wants to know what is missing from numbered or dated runs | docs/commands/find-gaps.md, `-h` |
 | `videoserver-sync` | watched films and episodes, what was begun, ratings and watchlist are to be carried between Plex, Jellyfin, Letterboxd and Trakt; changes the media server or account; Trakt's first sign-in needs the user at a terminal | docs/commands/videoserver-sync.md, `-h` |
@@ -20,11 +20,13 @@ from the command's `-h`; read it before choosing options.
 - `content-census`: when reports of the same library already exist, add `-u` and
   point `-o` at their folder, so only new and changed files are read
   (docs/commands/content-census.md#updating-the-last-census--u).
-- `content-census` with `-p` counts a Plex library instead of walking disks: one
-  argument names one library however many drives its files sit on, and the run
-  reads no viewing statistics. It needs the server settings (docs/settings.md);
-  read docs/commands/content-census.md#counting-a-plex-library--p first, since
-  `-d` and `-u` are refused there and the reports differ.
+- `content-census` with `-p` counts a library on the media server — Plex, or
+  Jellyfin where the `mediaServer` setting says so — instead of walking disks:
+  one argument names one library however many drives its files sit on, and the
+  run reads no viewing statistics. It needs that server's settings
+  (docs/settings.md); read
+  docs/commands/content-census.md#counting-a-plex-or-jellyfin-library--p
+  first, since `-d` and `-u` are refused there and the reports differ.
 - `find-gaps` asks on standard input before replacing an earlier report
   (docs/output.md#overwriting-a-report); in a background run, decide that answer
   with the user before you start.

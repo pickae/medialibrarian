@@ -23,12 +23,22 @@ import os
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Collection
-from typing import NamedTuple
 
 from medialib.lib import mediaserver, webfetch, webqueue
 from medialib.lib.enums import shell_lower
 from medialib.lib.filmmatch import Film
-from medialib.lib.mediaserver import Copy, Library, Movie, Told, Wanted, updated
+from medialib.lib.mediaserver import (
+    Copy,
+    ItemMedia,
+    ItemPart,
+    Library,
+    LibraryExtra,
+    LibraryItem,
+    Movie,
+    Told,
+    Wanted,
+    updated,
+)
 
 # The provider this client is, in :data:`mediaserver.PROVIDERS`.
 NAME = "plex"
@@ -79,84 +89,11 @@ _TYPES = {"movie": "1", "show": "2", "episode": "4"}
 _CHANGED = ("addedAt", "updatedAt", "lastViewedAt", "lastRatedAt")
 
 # --- what a census of a library reads --------------------------------------------
-# The section listing and the extras shelf as records rather than as the Film
-# shapes above: counting a library needs the facets and the files it is held
-# in, and none of the play history. Nothing here carries a viewing statistic -
-# there is no field for one to land in.
-
-class ItemPart(NamedTuple):
-    """One file of one media - what the video report of a Plex census is a
-    row per of. ``duration`` and ``size`` are 0 where the server states
-    neither, which is not the same as zero of either."""
-
-    file: str
-    size: int
-    duration: int      # milliseconds
-    container: str
-
-
-class ItemMedia(NamedTuple):
-    """One version of an item as the section listing states it: the pixels,
-    the codecs, the rates and the files. ``bitrate`` is the container's
-    overall one in kbit/s, as Plex scans it; ``audio_bitrate`` is 0 on every
-    server that does not state one."""
-
-    duration: int          # milliseconds
-    bitrate: int           # kbit/s
-    width: int
-    height: int
-    frame_rate: str
-    video_codec: str
-    audio_channels: int
-    audio_codec: str
-    audio_bitrate: int     # kbit/s
-    container: str
-    parts: tuple           # of ItemPart
-
-
-class LibraryItem(NamedTuple):
-    """One thing a section lists: a film of a movie library, or a show or an
-    episode of a show library. ``kind`` is Plex's own word for it. An
-    episode's ``parent``/``parent_title`` are its show's key and title as
-    the server filed them under; a film's are empty."""
-
-    rating_key: str
-    kind: str               # "movie", "show" or "episode"
-    title: str
-    original_title: str
-    year: str
-    edition: str
-    content_rating: str
-    studios: tuple          # of names, split off the one attribute
-    ids: dict               # catalogue scheme -> id
-    genres: tuple
-    countries: tuple
-    collections: tuple
-    season: str             # an episode's season marker, as Plex states it
-    episode: str            # an episode's number, as Plex states it
-    parent: str
-    parent_title: str
-    media: tuple             # of ItemMedia
-
-
-class LibraryExtra(NamedTuple):
-    """One extra attached to an item - a trailer, a featurette, a deleted
-    scene - with the type Plex gives it (its ``subtype``, else the name of
-    its ``extraType`` number, else ""). ``file`` is "" for an extra kept
-    only in Plex's own catalogue rather than on a disk this server scans."""
-
-    rating_key: str
-    title: str
-    extra_type: str
-    duration: int           # milliseconds
-    bitrate: int            # kbit/s
-    width: int
-    height: int
-    video_codec: str
-    container: str
-    file: str
-    size: int
-
+# The section listing and the extras shelf as the shared census records -
+# :class:`~medialib.lib.mediaserver.LibraryItem` and friends, which every
+# server's client answers with - rather than as the Film shapes above:
+# counting a library needs the facets and the files it is held in, and none
+# of the play history.
 
 # The extra types by their number, as the API's own list spells them. A
 # subtype word is preferred over the number wherever both are present.

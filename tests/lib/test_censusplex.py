@@ -31,12 +31,16 @@ def media(*parts, **stated):
 
 
 def item(key, kind, title, year="", ids=None, edition="", season="", ep="",
-         parent="", parent_title="", genres=(), countries=(), studios=(),
-         collections=(), content_rating="", medias=()):
-    return LibraryItem(key, kind, title, "", year, edition, content_rating,
-                       tuple(studios), dict(ids or {}), tuple(genres),
-                       tuple(countries), tuple(collections), season, ep,
-                       parent, parent_title, tuple(medias))
+         parent="", parent_title="", episode_end="", genres=(),
+         countries=(), studios=(), collections=(), content_rating="",
+         medias=()):
+    return LibraryItem(
+        rating_key=key, kind=kind, title=title, original_title="", year=year,
+        edition=edition, content_rating=content_rating,
+        studios=tuple(studios), ids=dict(ids or {}), genres=tuple(genres),
+        countries=tuple(countries), collections=tuple(collections),
+        season=season, episode=ep, parent=parent, parent_title=parent_title,
+        media=tuple(medias), episode_end=episode_end)
 
 
 def extra(key, title, extra_type, **stated):
@@ -382,3 +386,71 @@ class TestRunStateLeaks:
         assert runcontext.get("CENSUS_ADEQUACY", "") == "1"
         monkeypatch.delenv("CENSUS_ADEQUACY", raising=False)
         assert runcontext.get("CENSUS_ADEQUACY", "") == ""
+
+class TestWhatTheServerStatesBesides:
+    """The fields a Jellyfin library states that a Plex section listing
+    does not - track counts, chapter marks, dynamic range - reach the video
+    report as themselves or not at all, and a file of several episodes is
+    never mistaken for a copy of one of them."""
+
+    def test_the_counts_a_server_states_reach_the_row(self):
+        media_ = media(part("/a.mkv"), audio_tracks=2, subtitles=1,
+                       chapters=3, dynamic_range="HDR10")
+        row = censusplex.video_row(media_.parts[0], media_, ",")
+        said = dict(zip(census.COLUMNS["video"], fields_of(row),
+                        strict=True))
+        assert said["audioTracks"] == "2"
+        assert said["subtitleTracks"] == "1"
+        assert said["chapters"] == "3"
+        assert said["dynamicRange"] == "HDR10"
+
+    def test_a_count_stated_as_zero_is_a_fact_and_a_chapterless_file_is_one(
+            self):
+        """No subtitle track is a number, not a gap; and a file of no
+        chapter marks counts as one chapter, the disk census's own rule -
+        but only where the server stated the marks at all."""
+        media_ = media(part("/a.mkv"), subtitles=0, chapters=0)
+        row = censusplex.video_row(media_.parts[0], media_, ",")
+        said = dict(zip(census.COLUMNS["video"], fields_of(row),
+                        strict=True))
+        assert said["subtitleTracks"] == "0"
+        assert said["chapters"] == "1"
+
+    def test_what_nobody_stated_stays_empty(self):
+        media_ = media(part("/a.mkv"))
+        row = censusplex.video_row(media_.parts[0], media_, ",")
+        said = dict(zip(census.COLUMNS["video"], fields_of(row),
+                        strict=True))
+        assert said["audioTracks"] == ""
+        assert said["subtitleTracks"] == ""
+        assert said["chapters"] == ""
+        assert said["dynamicRange"] == ""
+
+    def test_a_file_of_two_episodes_is_no_copy_of_one_of_them(self):
+        shows = [
+            item("50", "show", "Tin Whistle", "2011"),
+            item("e1", "episode", "Lone", parent="50", season="1", ep="2"),
+            item("e2", "episode", "Pair", parent="50", season="1", ep="2",
+                 episode_end="3"),
+            item("e3", "episode", "Pair again", parent="50", season="1",
+                 ep="2", episode_end="3"),
+        ]
+        tally = censusplex.group_shows(shows)[0]
+        assert tally.episodes == 3
+        # Only the repeated pair is a copy: the lone episode and the pair
+        # are different slots however their numbers begin alike.
+        assert tally.duplicates == 1
+
+    def test_collections_union_across_the_items_of_one_film(self):
+        films = [
+            item("1", "movie", "A", "2000", ids={"tmdb": "7"},
+                 collections=("Classics",),
+                 medias=(media(part("/a.mkv")),)),
+            item("2", "movie", "A", "2000", ids={"tmdb": "7"},
+                 collections=("Cult",),
+                 medias=(media(part("/b.mkv")),)),
+        ]
+        row = censusplex.film_row(censusplex.group_films(films)[0], ",")
+        said = dict(zip(census.COLUMNS["movies"], fields_of(row),
+                        strict=True))
+        assert said["collections"] == "Classics, Cult"

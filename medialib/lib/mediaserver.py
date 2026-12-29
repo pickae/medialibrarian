@@ -26,9 +26,10 @@ from medialib.lib.enums import shell_lower
 if TYPE_CHECKING:
     from medialib.lib.filmmatch import Film
 
-__all__ = ["MediaServerError", "Movie", "Told", "Copy", "EpisodeCopy", "Wanted", "Library",
-           "Capabilities", "Naming", "SeriesNaming", "Provider", "MediaServer", "PROVIDERS",
-           "DEFAULT", "naming", "provider", "updated"]
+__all__ = ["MediaServerError", "Movie", "Told", "Copy", "EpisodeCopy", "Wanted",
+           "Library", "ItemPart", "ItemMedia", "LibraryItem", "LibraryExtra",
+           "Capabilities", "Naming", "SeriesNaming", "Provider", "MediaServer",
+           "PROVIDERS", "DEFAULT", "naming", "provider", "updated"]
 
 
 class MediaServerError(Exception):
@@ -115,6 +116,97 @@ class Library(NamedTuple):
     cache: dict
     whole: bool
     watchlist: Sequence = ()
+
+
+# --- what a census of a library counts -------------------------------------------
+# The shapes ``content-census -p`` reads a server's holdings into, whichever
+# server it is: every item a library lists, every version and file of it, and
+# every extra attached to an item with the type the server gives it. A field a
+# server does not state stays at its default - None where zero would be a lie
+# ("no chapters" and "nobody said" are different facts) and "" for a text.
+# Nothing here carries a viewing statistic: there is no field for one to land
+# in, and the readers that fill these ask for none.
+
+class ItemPart(NamedTuple):
+    """One file of one version - what the video report of a census is a row
+    per of. ``duration`` and ``size`` are 0 where the server states neither,
+    which is not the same as zero of either."""
+
+    file: str
+    size: int
+    duration: int      # milliseconds
+    container: str
+
+
+class ItemMedia(NamedTuple):
+    """One version of an item as the server states it: the pixels, the codecs,
+    the rates and the files. ``bitrate`` is the version's overall rate in
+    kbit/s where the server states one as such; ``audio_bitrate`` is 0 where
+    it states none. The three counts a disk census gets from a probe are
+    None - nobody stated them - unless the server does state them: a
+    Jellyfin library does, a Plex section listing does not."""
+
+    duration: int          # milliseconds
+    bitrate: int           # kbit/s
+    width: int
+    height: int
+    frame_rate: str
+    video_codec: str
+    audio_channels: int
+    audio_codec: str
+    audio_bitrate: int     # kbit/s
+    container: str
+    parts: tuple           # of ItemPart
+    audio_tracks: int | None = None    # how many audio streams there are
+    subtitles: int | None = None       # how many subtitle streams there are
+    chapters: int | None = None        # how many chapter marks the file holds
+    dynamic_range: str = ""            # the census's own enum, where stated
+
+
+class LibraryItem(NamedTuple):
+    """One thing a library lists: a film of a movie library, or a show or an
+    episode of a show library. ``kind`` is the census's word for it. An
+    episode's ``parent``/``parent_title`` are its show's key and title as the
+    server filed them under; ``season``/``episode``/``episode_end`` are the
+    numbers an episode is filed under, as the server states them. A film's
+    are empty."""
+
+    rating_key: str
+    kind: str               # "movie", "show" or "episode"
+    title: str
+    original_title: str
+    year: str
+    edition: str
+    content_rating: str
+    studios: tuple          # of names
+    ids: dict               # catalogue scheme -> id
+    genres: tuple
+    countries: tuple
+    collections: tuple
+    season: str
+    episode: str
+    parent: str
+    parent_title: str
+    media: tuple             # of ItemMedia
+    episode_end: str = ""    # a file of several episodes ends at this number
+
+
+class LibraryExtra(NamedTuple):
+    """One extra attached to an item - a trailer, a featurette, a deleted
+    scene - with the type the server gives it in its own word. ``file`` is ""
+    for an extra kept only online rather than on a scanned disk."""
+
+    rating_key: str
+    title: str
+    extra_type: str
+    duration: int           # milliseconds
+    bitrate: int            # kbit/s
+    width: int
+    height: int
+    video_codec: str
+    container: str
+    file: str
+    size: int
 
 
 class Capabilities(NamedTuple):
@@ -215,6 +307,16 @@ class MediaServer(Protocol):
 
     # Every episode version in the show libraries (ingest-series' plex phase).
     def episode_copies(self) -> list[EpisodeCopy]: ...
+
+    # What a census of a library counts (content-census -p): every library on
+    # the server as (key, title, kind), every item one of them lists, and the
+    # extras attached to one item by its type. None of the three asks for, or
+    # reads, a viewing statistic.
+    def libraries(self) -> list[tuple[str, str, str]]: ...
+
+    def library_items(self, key: str, kind: str) -> list[LibraryItem]: ...
+
+    def item_extras(self, rating_key: str) -> list[LibraryExtra]: ...
 
     # Says the day the server now has the film played on, where being told
     # leaves one the next read would take for a day it was watched - "" where

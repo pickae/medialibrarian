@@ -9,15 +9,17 @@ section was asked for is half of what a show library's reading is.
 
 import csv
 import io
+import json
 import os
 import re
 import shutil
 import subprocess
+import urllib.parse
 
 import pytest
 
 from medialib import commands
-from medialib.cli import census_plex, content_census
+from medialib.cli import census_server, content_census
 from medialib.lib import census, runcontext, safety, tooldeps, webfetch
 
 pytestmark = pytest.mark.fs
@@ -224,7 +226,7 @@ def _run(tmp_path, *arguments, **over):
                    run_bi=False, separator=",", extension="csv",
                    script_dir="", program="content-census", adequacy=False)
     options.update(over)
-    return census_plex.run(list(arguments), **options)
+    return census_server.run(list(arguments), **options)
 
 
 class TestAMovieLibrary:
@@ -285,7 +287,7 @@ class TestAMovieLibrary:
 
     def test_an_unknown_name_is_refused_listing_what_the_server_holds(
             self, server, tmp_path):
-        with pytest.raises(census_plex.Refusal) as refusal:
+        with pytest.raises(census_server.Refusal) as refusal:
             _run(tmp_path, "Nope")
         text = refusal.value.text
         assert "Nope" in text
@@ -295,13 +297,13 @@ class TestAMovieLibrary:
         assert not (tmp_path / "reports").exists()
 
     def test_a_music_library_is_refused_by_its_kind(self, server, tmp_path):
-        with pytest.raises(census_plex.Refusal) as refusal:
+        with pytest.raises(census_server.Refusal) as refusal:
             _run(tmp_path, "Tunes")
         assert "music library" in refusal.value.text
 
     def test_two_libraries_whose_reports_would_share_a_name_are_refused(
             self, server, tmp_path):
-        with pytest.raises(census_plex.Refusal) as refusal:
+        with pytest.raises(census_server.Refusal) as refusal:
             _run(tmp_path, "2", "6")
         assert "would both be reported as" in refusal.value.text
 
@@ -489,8 +491,8 @@ class TestTheCommandLine:
 
         monkeypatch.setattr(webfetch.subprocess, "run", refused)
         monkeypatch.setattr(tooldeps, "tool_present", lambda spec: True)
-        with pytest.raises(census_plex.Refusal) as refusal:
-            census_plex.run(["Films"], depth=0, update=False,
+        with pytest.raises(census_server.Refusal) as refusal:
+            census_server.run(["Films"], depth=0, update=False,
                             out_dir=str(tmp_path / "reports"), run_bi=False,
                             separator=",", extension="csv", script_dir="",
                             program="content-census")
@@ -498,3 +500,267 @@ class TestTheCommandLine:
         assert "could not be asked" in text
         assert "set plexUrl and plexToken" in text
         assert "Nothing was changed." in text
+
+# --- the same run against a Jellyfin server ---------------------------------------
+# The same three readers over JSON instead of XML, answered from a shelf
+# shaped the way the server's own API documents them - and a server that
+# states more per file than a Plex listing does: the streams of every
+# version, the chapter marks, the collections held in box sets.
+
+_JELLY_USER = "0123456789abcdef0123456789abcdef"
+
+_RICH_SOURCE = {
+    "Path": "/mnt/one/Lantern.mkv", "Size": 7516446712,
+    "RunTimeTicks": 75600000000, "Container": "matroska",
+    "MediaStreams": [
+        {"Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080,
+         "AverageFrameRate": 23.976, "BitRate": 8000000,
+         "VideoRangeType": "DOVIWithHDR10"},
+        {"Type": "Audio", "Codec": "dts", "Channels": 6, "BitRate": 640000},
+        {"Type": "Subtitle", "Codec": "subrip"}]}
+
+_JELLY_ANSWERS = {
+    ("/Users", "", "", ""): [{"Name": "someone", "Id": _JELLY_USER}],
+    ("/UserViews", "", "", ""): {
+        "Items": [{"Name": "Films", "Id": "vf", "CollectionType": "movies"},
+                  {"Name": "Series", "Id": "vs", "CollectionType": "tvshows"},
+                  {"Name": "Tunes", "Id": "vm",
+                   "CollectionType": "music"}],
+        "TotalRecordCount": 3},
+    # One film, held twice: a rich entry with every stream stated, and a
+    # plain second entry of the same catalogue id beside it.
+    ("/Items", "Movie", "vf", "0"): {
+        "Items": [
+            {"Id": "m1", "Type": "Movie", "Name": "Lantern",
+             "ProductionYear": 2007, "OfficialRating": "PG",
+             "Genres": ["Drama"],
+             "Studios": [{"Name": "Harbour Pictures"}],
+             "ProductionLocations": ["USA"],
+             "ProviderIds": {"Tmdb": "42"},
+             "RunTimeTicks": 75600000000, "Chapters": [{}, {}],
+             "PartCount": 1, "MediaSources": [_RICH_SOURCE]},
+            {"Id": "m2", "Type": "Movie", "Name": "Lantern",
+             "ProductionYear": 2007, "ProviderIds": {"Tmdb": "42"},
+             "PartCount": 1,
+             "MediaSources": [{"Path": "/mnt/two/Lantern alt.mkv",
+                               "Size": 4000000000,
+                               "RunTimeTicks": 75600000000,
+                               "Container": "mp4"}]}],
+        "TotalRecordCount": 2},
+    ("/Items", "BoxSet", "vf", "0"): {
+        "Items": [{"Id": "bs1", "Type": "BoxSet", "Name": "Classics"}],
+        "TotalRecordCount": 1},
+    ("/Items", "", "bs1", "0"): {"Items": [{"Id": "m1"}],
+                                 "TotalRecordCount": 1},
+    ("/Items/m1/SpecialFeatures", "", "", ""): [],
+    ("/Items/m1/LocalTrailers", "", "", ""): [{
+        "Id": "x5", "Name": "Trailer", "ExtraType": "Trailer",
+        "RunTimeTicks": 900000000,
+        "MediaSources": [{"Path": "/mnt/one/trailers/t.mkv",
+                          "Size": 12000000, "RunTimeTicks": 900000000,
+                          "Container": "mp4"}]}],
+    ("/Items/m2/SpecialFeatures", "", "", ""): [],
+    ("/Items/m2/LocalTrailers", "", "", ""): [],
+    # A show view: one series, two episodes, one special feature on the
+    # series itself.
+    ("/Items", "Series", "vs", "0"): {
+        "Items": [{"Id": "s1", "Type": "Series", "Name": "Tin Whistle",
+                   "ProductionYear": 2011, "Genres": ["Comedy"],
+                   "ProductionLocations": ["UK"],
+                   "ProviderIds": {"Tvdb": "77"}}],
+        "TotalRecordCount": 1},
+    ("/Items", "Episode", "vs", "0"): {
+        "Items": [
+            {"Id": "e1", "Type": "Episode", "Name": "Reeds",
+             "SeriesId": "s1", "SeriesName": "Tin Whistle",
+             "ParentIndexNumber": 1, "IndexNumber": 1,
+             "MediaSources": [{"Path": "/tv/tw/s01e01.mkv",
+                               "Size": 700000000,
+                               "RunTimeTicks": 15000000000,
+                               "Container": "mkv",
+                               "MediaStreams": [{"Type": "Video",
+                                                 "Codec": "avc",
+                                                 "Width": 1280,
+                                                 "Height": 720}]}]},
+            {"Id": "e2", "Type": "Episode", "Name": "Keys",
+             "SeriesId": "s1", "SeriesName": "Tin Whistle",
+             "ParentIndexNumber": 1, "IndexNumber": 2,
+             "MediaSources": [{"Path": "/tv/tw/s01e02.mkv",
+                               "Size": 700000000,
+                               "RunTimeTicks": 15000000000,
+                               "Container": "mkv"}]}],
+        "TotalRecordCount": 2},
+    ("/Items", "BoxSet", "vs", "0"): {"Items": [], "TotalRecordCount": 0},
+    ("/Items/s1/SpecialFeatures", "", "", ""): [{
+        "Id": "x6", "Name": "Deleted reeds", "ExtraType": "DeletedScene",
+        "RunTimeTicks": 450000000,
+        "MediaSources": [{"Path": "/tv/tw/extras/deleted.mkv",
+                          "Size": 45000000, "RunTimeTicks": 450000000,
+                          "Container": "matroska"}]}],
+    ("/Items/s1/LocalTrailers", "", "", ""): [],
+    ("/Items/e1/SpecialFeatures", "", "", ""): [],
+    ("/Items/e1/LocalTrailers", "", "", ""): [],
+    ("/Items/e2/SpecialFeatures", "", "", ""): [],
+    ("/Items/e2/LocalTrailers", "", "", ""): [],
+}
+
+
+@pytest.fixture
+def jelly(monkeypatch):
+    """A Jellyfin server stood in for: the settings naming it, and curl
+    answering its JSON. The answers come back copyable, because one test
+    needs a server whose users are ambiguous."""
+    asked = []
+    answers = dict(_JELLY_ANSWERS)
+
+    class Done:
+        returncode = 0
+        stderr = b""
+
+        def __init__(self, stdout):
+            self.stdout = stdout
+
+    def run(argv, input=b"", **_kwargs):
+        if argv and argv[0] != "curl":
+            return subprocess.run(argv, input=input, **_kwargs)
+        config = input.decode()
+        asked.append(config)
+        address = config.split("\n", 1)[0].split('"')[1]
+        split = urllib.parse.urlsplit(address)
+        query = dict(urllib.parse.parse_qsl(split.query))
+        if split.path.startswith("/Items/"):
+            key = (split.path, "", "", "")
+        else:
+            key = (split.path, query.get("IncludeItemTypes", ""),
+                   query.get("ParentId", ""), query.get("StartIndex", ""))
+        answer = answers.get(key)
+        assert answer is not None, "unexpected ask: %r" % (key,)
+        return Done(json.dumps(answer).encode())
+
+    monkeypatch.setenv("mediaServer", "jellyfin")
+    monkeypatch.setenv("jellyfinUrl", "http://jelly:8096")
+    monkeypatch.setenv("jellyfinApiKey", "k")
+    monkeypatch.setenv("jellyfinUser", "someone")
+    monkeypatch.setattr(webfetch.subprocess, "run", run)
+    monkeypatch.setattr(tooldeps, "tool_present", lambda spec: True)
+    return asked, answers
+
+
+class TestJellyfinMode:
+    def test_a_jellyfin_library_is_counted_with_its_facets_and_every_stream(
+            self, jelly, tmp_path):
+        asked, _answers = jelly
+        assert _run(tmp_path, "Films") == 0
+        reports = tmp_path / "reports"
+
+        films = _row_where(_said(reports / "moviesFilms.csv"),
+                           title="Lantern")
+        assert (films["items"], films["duplicates"],
+                films["fileCount"]) == ("2", "1", "2")
+        assert (films["year"], films["decade"], films["tmdb"]) == (
+            "2007", "2000", "42")
+        assert films["genres"] == "Drama"
+        assert films["countries"] == "USA"
+        assert films["studios"] == "Harbour Pictures"
+        assert films["contentRating"] == "PG"
+        assert films["collections"] == "Classics"
+        assert films["extras"] == "1"
+
+        rows = _said(reports / "videoFilms.csv")
+        assert len(rows) == 2
+        rich = _row_where(rows, path="/mnt/one/Lantern.mkv")
+        plain = _row_where(rows, path="/mnt/two/Lantern alt.mkv")
+        assert rich["dynamicRange"] == "DolbyVision+HDR10"
+        assert rich["audioTracks"] == "1" and rich["subtitleTracks"] == "1"
+        assert rich["chapters"] == "2"
+        assert rich["firstAudioChannels"] == "6"
+        assert rich["firstAudioCodec"] == "dts"
+        assert rich["firstAudioBitrateBitsPerSecond"] == "640000"
+        assert rich["videoBitrateBitsPerSecond"] == "8000000"
+        assert rich["frameRateFps"] == "23.976"
+        assert rich["resolution"] == "1920x1080"
+        # The second entry states no streams: those columns are empty on
+        # its row, and not zero.
+        assert plain["audioTracks"] == ""
+        assert plain["subtitleTracks"] == ""
+        assert plain["chapters"] == ""
+        assert plain["dynamicRange"] == ""
+
+        trailer = _row_where(_said(reports / "extrasFilms.csv"),
+                             title="Trailer")
+        assert trailer["extraType"] == "Trailer"
+        assert trailer["parentTitle"] == "Lantern"
+        assert trailer["parentKind"] == "movie"
+        assert trailer["durationSeconds"] == "90.000"
+
+        # No user data was asked for anywhere: the census counts what the
+        # library holds, and this is where that promise is checked.
+        for config in asked:
+            assert "userdata" not in config.casefold(), config
+
+    def test_the_shows_counts_arrive_from_a_jellyfin_view(self, jelly,
+                                                          tmp_path):
+        assert _run(tmp_path, "Series") == 0
+        reports = tmp_path / "reports"
+        show = _row_where(_said(reports / "showsSeries.csv"),
+                          title="Tin Whistle")
+        assert (show["episodes"], show["seasons"], show["duplicates"],
+                show["fileCount"], show["extras"]) == ("2", "1", "0", "2",
+                                                       "1")
+        assert show["genres"] == "Comedy"
+        assert show["countries"] == "UK"
+        assert show["tvdb"] == "77"
+        assert len(_said(reports / "videoSeries.csv")) == 2
+        deleted = _row_where(_said(reports / "extrasSeries.csv"),
+                             title="Deleted reeds")
+        assert deleted["extraType"] == "DeletedScene"
+        assert deleted["parentKind"] == "show"
+
+    def test_a_music_view_is_refused_by_its_kind(self, jelly, tmp_path):
+        with pytest.raises(census_server.Refusal) as refusal:
+            _run(tmp_path, "Tunes")
+        assert 'Jellyfin library "Tunes" is a music library' in \
+            refusal.value.text
+
+    def test_an_unknown_name_lists_the_jellyfin_libraries(self, jelly,
+                                                         tmp_path):
+        with pytest.raises(census_server.Refusal) as refusal:
+            _run(tmp_path, "Nope")
+        text = refusal.value.text
+        assert "no Jellyfin library on the server" in text
+        for held in ("Films", "Series", "Tunes"):
+            assert held in text
+
+    def test_a_server_whose_users_are_ambiguous_is_refused_with_the_settings(
+            self, jelly, tmp_path, monkeypatch):
+        _asked, answers = jelly
+        answers[("/Users", "", "", "")] = [
+            {"Name": "one", "Id": _JELLY_USER},
+            {"Name": "two", "Id": _JELLY_USER}]
+        monkeypatch.setenv("jellyfinUser", "")
+        with pytest.raises(census_server.Refusal) as refusal:
+            _run(tmp_path, "Films")
+        text = refusal.value.text
+        assert "could not be asked" in text
+        assert "set jellyfinUrl and jellyfinUser and jellyfinApiKey" in text
+
+    def test_the_long_flag_names_the_same_run(self, jelly, tmp_path,
+                                              monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        status = content_census.main(["--server", "Films"], script_dir="")
+        assert status == 0
+        assert (tmp_path / "videoFilms.csv").is_file()
+
+    def test_b_hands_the_jellyfin_reports_to_the_cube_builder(self, jelly,
+                                                              tmp_path,
+                                                              monkeypatch):
+        handed = []
+        monkeypatch.setattr(commands, "run_command",
+                            lambda command, argv, **kw:
+                            handed.append((command, list(argv))))
+        _run(tmp_path, "Films", run_bi=True)
+        assert len(handed) == 1
+        command, reports = handed[0]
+        assert command == "content-census-bi"
+        assert len(reports) == 3
+        assert all(os.path.isfile(report) for report in reports)

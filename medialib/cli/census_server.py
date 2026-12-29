@@ -1,20 +1,23 @@
-"""The Plex half of content-census: what the run does once -p has said the
-arguments name libraries on a server rather than folders on disks.
+"""The media-server half of content-census: what the run does once -p has
+said the arguments name libraries on a server rather than folders on disks.
 
 The shape mirrors the disk census and the reasons differ. There is no walk
-here and no worker per path: one library is a handful of requests to a server
-that already knows where every file lies, however many drives that spans, so
-the run is one process reading one library after another. What IS kept from
-the disk half is everything about not lying: reports staged in the scratch and
-moved into place only when whole, the interrupt writing what was read rather
-than throwing it away, refusals that change nothing, and the same -o, -t, -b
-and -a meanings as a folder run - with -a the one thing a Plex run gets
-cheaper at, since the verdicts are made from what the server states and cost
-no decode of a single picture.
+here and no worker per path: one library is a handful of requests to a
+server that already knows where every file lies, however many drives that
+spans, so the run is one process reading one library after another. Which
+server it is - Plex or Jellyfin - is the ``mediaServer`` setting's answer,
+exactly as every other command's is, and the two clients answer the same
+three readers (:meth:`mediaserver.MediaServer.libraries` and friends) in
+their own tongues. What IS kept from the disk half is everything about not
+lying: reports staged in the scratch and moved into place only when whole,
+the interrupt writing what was read rather than throwing it away, refusals
+that change nothing, and the same -o, -t, -b and -a meanings as a folder
+run - with -a the one thing a server run gets cheaper at, since the verdicts
+are made from what the server states and cost no decode of a single
+picture.
 
-No viewing statistics are read or written anywhere in this mode: the server
-is asked for what a library HOLDS, and the play history is not asked for at
-all (see medialib.lib.plexserver's census readers).
+No viewing statistics are read or written anywhere in this mode: the
+readers ask what a library HOLDS, and no play history is asked for at all.
 """
 
 import os
@@ -24,8 +27,8 @@ from medialib.cli import census_run
 from medialib.lib import (
     census,
     censusplex,
+    clioptions,
     mediaserver,
-    plexserver,
     ramscratch,
     runcontext,
     runlog,
@@ -43,27 +46,28 @@ Refusal = census_run.Refusal
 
 
 def _report_name(title: str, key: str) -> str:
-    """What a Plex library's reports are named after: its title, capitalised
-    the way a folder's name would be. A title holding a path separator is
-    turned into a dash rather than a directory that is not there, and a
-    title too bare to name anything falls back to the section's key."""
+    """What a library's reports are named after: its title, capitalised the
+    way a folder's name would be. A title holding a path separator is turned
+    into a dash rather than a directory that is not there, and a title too
+    bare to name anything falls back to the section's key."""
     name = (title or "").strip().replace("/", "-").replace("\\", "-")
     if not name.strip(" -"):
         name = "Section%s" % key
     return census_run._capitalise(name)
 
 
-def resolve_libraries(arguments, listed):
+def resolve_libraries(arguments, listed, display):
     """Every library named, as (section key, title, kind, report name), each
     checked against what the server actually holds before anything is read -
     so a typo in the second of three names is found now rather than after
     the first has been counted.
 
-    ``listed`` is the server's own shelf: (key, title, type) per library.
-    A name is a title in any case, or a section key where it is that
-    number. Two names for one library are one library; two libraries whose
-    reports would be named the same are refused, naming both, for the same
-    reason the disk census refuses two folders of one name.
+    ``listed`` is the server's own shelf: (key, title, type) per library,
+    ``display`` the server's name for its refusals. A name is a title in any
+    case, or a section key where the name is that number. Two names for one
+    library are one library; two libraries whose reports would be named the
+    same are refused, naming both, for the same reason the disk census
+    refuses two folders of one name.
     """
     found: list = []
     names: dict = {}
@@ -76,14 +80,15 @@ def resolve_libraries(arguments, listed):
             shelves = ", ".join('"%s"' % title for _key, title, _kind
                                 in listed) or "none"
             raise Refusal(
-                '\nError: no Plex library on the server answers to "%s".\n'
-                "It holds: %s.\nNothing was changed.\n" % (argument, shelves))
+                '\nError: no %s library on the server answers to "%s".\n'
+                "It holds: %s.\nNothing was changed.\n"
+                % (display, argument, shelves))
         key, title, kind = match
         if kind not in _ENTITY:
             raise Refusal(
-                '\nError: the Plex library "%s" is a %s library.\n'
+                '\nError: the %s library "%s" is a %s library.\n'
                 "This census counts movie and show libraries. Nothing was "
-                "changed.\n" % (title, kind or "unknown"))
+                "changed.\n" % (display, title, kind or "unknown"))
         if any(key == seen for seen, _t, _k, _n in found):
             log('Ignoring "%s": that library is already being censused'
                 % argument)
@@ -92,17 +97,16 @@ def resolve_libraries(arguments, listed):
         clash = names.get(report_name.casefold())
         if clash is not None:
             raise Refusal(
-                '\nError: two of the Plex libraries named would both be '
+                '\nError: two of the %s libraries named would both be '
                 'reported as\n"%s":\n  %s\n  %s\n'
                 "Their reports would be named the same, and a library is "
                 "known by its\nreport name from here on. Census them in "
                 "separate runs. Nothing was "
-                "changed.\n" % (report_name, clash, title))
+                "changed.\n" % (display, report_name, clash, title))
         names[report_name.casefold()] = title
         found.append((key, title, kind, report_name))
     if not found:
-        raise Refusal("\nError: no Plex library to census.\n"
-                      "Nothing was changed.\n")
+        raise Refusal("\nError: no library named.\nNothing was changed.\n")
     return found
 
 
@@ -150,10 +154,12 @@ def _written_report(scratch, state, content, report_name, rows, separator,
 
 
 class _State:
-    """What one run carries between its libraries: where the reports go,
-    what format they are in, and what has been learned so far."""
+    """What one run carries between its libraries: which server it is
+    talking to, where the reports go, what format they are in, and what has
+    been learned so far."""
 
-    def __init__(self, out_dir, separator, extension, scratch):
+    def __init__(self, display, out_dir, separator, extension, scratch):
+        self.display = display
         self.out_dir = out_dir
         self.separator = separator
         self.extension = extension
@@ -166,20 +172,21 @@ class _State:
 
 
 def _count_library(server, library, state, progress):
-    """One Plex library: read, counted, reported. Returns whether it wrote
-    anything, and leaves the run's totals in ``state``."""
+    """One library of the server: read, counted, reported. Returns whether
+    it wrote anything, and leaves the run's totals in ``state``."""
     key, title, kind, report_name = library
     state.index += 1
-    log('Censusing the Plex library "%s"' % title)
+    log('Censusing the %s library "%s"' % (state.display, title))
     try:
         items = server.library_items(key, kind)
     except mediaserver.MediaServerError as error:
-        log('WARNING: the Plex library "%s" could not be read (%s) - '
-            "skipped" % (title, error))
+        log('WARNING: the %s library "%s" could not be read (%s) - skipped'
+            % (state.display, title, error))
         state.failed = True
         return False
     if not items:
-        log('The Plex library "%s" holds nothing to count' % title)
+        log('The %s library "%s" holds nothing to count'
+            % (state.display, title))
         return False
 
     listed_words = "films" if kind == "movie" else "shows and episodes"
@@ -266,9 +273,9 @@ def _count_library(server, library, state, progress):
         trouble = str(error)
     state.written += written
     if trouble:
-        log('WARNING: the reports of the Plex library "%s" could not be '
+        log('WARNING: the reports of the %s library "%s" could not be '
             "written\n         (%s) - %d report(s) landed anyway"
-            % (title, trouble, written))
+            % (state.display, title, trouble, written))
         state.failed = True
         return written > 0
 
@@ -289,10 +296,11 @@ def run(arguments, depth, update, out_dir, run_bi, separator, extension,
     """Everything after the command line. Returns the process status."""
     if depth:
         raise Refusal(
-            '\nError: -d takes the libraries from below folders, and a Plex '
-            "library is\none library however its files lie across drives - "
-            "-p names it outright.\nDrop -d, or census the disks with a plain "
-            "content-census run.\nNothing was changed.\n")
+            '\nError: -d takes the libraries from below folders, and a '
+            "media-server library is\none library however its files lie "
+            "across drives - -p names it outright.\nDrop -d, or census the "
+            "disks with a plain content-census run.\nNothing was "
+            "changed.\n")
     if update:
         raise Refusal(
             '\nError: -u keeps the rows of the files whose path and size on '
@@ -300,15 +308,19 @@ def run(arguments, depth, update, out_dir, run_bi, separator, extension,
             "server's listings are\nwhat is counted, and a rerun reads them "
             "again whole.\nNothing was changed.\n")
     if not arguments:
-        raise Refusal("\nError: no Plex library named.\n"
+        raise Refusal("\nError: no library named.\n"
                       "Nothing was changed.\n")
 
     subject = "%s -p" % program
     if tooldeps.require_tools(subject, ["curl"]):
         return 1
 
-    provider = mediaserver.PROVIDERS[plexserver.NAME]
-    server = plexserver.local()
+    try:
+        provider = mediaserver.provider()
+    except clioptions.UsageError as error:
+        raise Refusal("\nError: %s\nNothing was changed.\n" % error.message
+                      ) from error
+    server = provider.local()
     log("%s: reading the libraries at %s" % (provider.display, server.url))
     try:
         listed = server.libraries()
@@ -317,12 +329,12 @@ def run(arguments, depth, update, out_dir, run_bi, separator, extension,
             '\nError: the server at %s could not be asked (%s).\n%s.\n'
             "Nothing was changed.\n" % (server.url, error, provider.hint())
         ) from error
-    libraries = resolve_libraries(arguments, listed)
+    libraries = resolve_libraries(arguments, listed, provider.display)
 
-    # A Plex library has no folder of its own to write into, so without -o
-    # the reports land in the working directory - checked for writability by
-    # the same helper the disk run uses, which also remembers any folder it
-    # had to make so the run can give it back again.
+    # A library on a server has no folder of its own to write into, so
+    # without -o the reports land in the working directory - checked for
+    # writability by the same helper the disk run uses, which also remembers
+    # any folder it had to make so the run can give it back again.
     home = os.path.realpath(os.getcwd())
     out_dirs, created_out_root = census_run.resolve_out_dirs([home], out_dir)
     out_dir = out_dirs[0]
@@ -331,7 +343,7 @@ def run(arguments, depth, update, out_dir, run_bi, separator, extension,
         runcontext.settle("CENSUS_SEP", separator)
         runcontext.settle("CENSUS_ADEQUACY", "1" if adequacy else "")
         ramscratch.init_ram_base(os.environ.get("censusRamBase", ""))
-        scratch, status = ramscratch.ram_scratch_dir("contentCensusPlex")
+        scratch, status = ramscratch.ram_scratch_dir("contentCensusServer")
         if status != 0 or not scratch:
             raise Refusal("\nError: no scratch directory could be made for "
                           "this run.\nNothing was changed.\n")
@@ -341,7 +353,8 @@ def run(arguments, depth, update, out_dir, run_bi, separator, extension,
         def progress(count, total, label):
             runlog.say("[%d/%d] %s\n" % (count, total, label), sys.stderr)
 
-        state = _State(out_dir, separator, extension, scratch)
+        state = _State(provider.display, out_dir, separator, extension,
+                       scratch)
         for library in libraries:
             if safety.abort_requested():
                 break

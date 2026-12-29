@@ -20,6 +20,14 @@ its provider's capabilities rather than pretending otherwise:
   rates by, though Jellyfin's own player does not show it;
 * there is no watchlist, so the user's favourites stand in for one, and no
   catalogue of films the server does not hold.
+
+The census readers - :meth:`Server.libraries`, :meth:`Server.library_items`
+and :meth:`Server.item_extras`, behind ``content-census -p`` - are the
+exception to all of the above being about watching: they read the views,
+the items of a view with every version's streams and the collections each
+item belongs to, and the special features and local trailers attached to an
+item, asking for no user data anywhere. A census counts what a library
+HOLDS.
 """
 
 from __future__ import annotations
@@ -33,10 +41,20 @@ import urllib.parse
 
 from medialib.lib import mediaserver, webfetch
 from medialib.lib.filmmatch import Film
-from medialib.lib.mediaserver import Copy, Library, Movie, Told, Wanted
+from medialib.lib.mediaserver import (
+    Copy,
+    ItemMedia,
+    ItemPart,
+    Library,
+    LibraryExtra,
+    LibraryItem,
+    Movie,
+    Told,
+    Wanted,
+)
 
 __all__ = ["JellyfinError", "Server", "from_environment", "local", "NAME",
-           "LOCAL"]
+           "LOCAL", "ItemPart", "ItemMedia", "LibraryItem", "LibraryExtra"]
 
 # The provider this client is, in :data:`mediaserver.PROVIDERS`.
 NAME = "jellyfin"
@@ -47,6 +65,24 @@ LOCAL = "http://localhost:8096"
 # What a film is read with: its ids, its file and versions, and the name it
 # was released under where that is another.
 _FIELDS = "ProviderIds,Path,MediaSources,OriginalTitle"
+
+# What a census reads an item with: the same, plus the streams of every
+# version, the chapter marks, and the facets Jellyfin keeps behind field
+# groups rather than in every answer - genres, studios, production
+# locations (its countries), and the pixels as the item states them. No
+# user data is asked for: a census counts what a library holds.
+_CENSUS_FIELDS = ("ProviderIds,Path,MediaSources,MediaStreams,Chapters,"
+                  "Genres,Studios,OriginalTitle,ProductionLocations,"
+                  "Width,Height")
+
+# How many items one census request asks for. A library larger than this
+# comes back page by page until its own total says there is no more.
+_CENSUS_PAGE = 500
+
+# The views a census counts, as Jellyfin types them: everything else on the
+# server - music, home video, box sets of their own - passes through under
+# its own word and is refused by name where it is named.
+_VIEWS = {"movies": "movie", "tvshows": "show"}
 
 # How many of the units Jellyfin counts a position in make a millisecond.
 _TICKS = 10_000
@@ -247,9 +283,151 @@ class Server:
 
     def _parts(self, key: str) -> list[str]:
         """The files after the first of a film split into parts."""
+        return [str(item.get("Path", ""))
+                for item in self._additional_parts(key)]
+
+    def _additional_parts(self, key: str) -> list[dict]:
+        """The files after the first of an item split into parts, each as
+        the server states it: a path, and a size and a length where it has
+        one."""
         answer = self._ask("/Videos/%s/AdditionalParts" % key,
                            (("userId", self.user_id()),)) or {}
-        return [str(item.get("Path", "")) for item in answer.get("Items", ())]
+        return [item for item in answer.get("Items", ())
+                if isinstance(item, dict)]
+
+    # --- what a census of a library counts ------------------------------------
+    # The views, the items of a view and the extras of an item, as the shared
+    # census records (:mod:`medialib.lib.mediaserver`). Jellyfin answers JSON
+    # where Plex answers XML, and keeps a good deal more per item - the
+    # streams of every version, the chapter marks, the collections - which
+    # the readers below take. None of them asks for user data: a census
+    # counts what a library HOLDS, and EnableUserData is not asked anywhere
+    # here, so no play statistic reaches a record even by accident.
+
+    def libraries(self) -> list[tuple[str, str, str]]:
+        """Every library on the server as (id, name, kind): the census's
+        word for a movie or a show view, and Jellyfin's own type where it
+        is neither."""
+        answer = self._ask("/UserViews", (("userId", self.user_id()),)) or {}
+        return [(str(view.get("Id", "")), str(view.get("Name", "")),
+                 _VIEWS.get(str(view.get("CollectionType", "")),
+                            str(view.get("CollectionType", ""))))
+                for view in answer.get("Items", ())
+                if isinstance(view, dict)]
+
+    def library_items(self, key: str, kind: str) -> list[LibraryItem]:
+        """Every item a view lists: the films of a movie view, or its
+        series AND its episodes of a show view. Each carries the
+        collections it belongs to, which Jellyfin keeps in box sets rather
+        than on the item, and the files after the first of whatever is
+        split into parts."""
+        try:
+            collections = self._collections_of(key)
+        except mediaserver.MediaServerError:
+            # A facet is never worth losing a library over.
+            collections = {}
+        if kind == "movie":
+            return [self._movie_item(item, collections)
+                    for item in self._listed(key, "Movie")
+                    # An extra the listing carries anyway (however old a
+                    # server files them) belongs to the extras shelf.
+                    if not item.get("ExtraType")]
+        shows = [self._show_item(item, collections)
+                 for item in self._listed(key, "Series")]
+        episodes = [self._episode_item(item, collections)
+                    for item in self._listed(key, "Episode")]
+        return shows + episodes
+
+    def item_extras(self, rating_key: str) -> list[LibraryExtra]:
+        """The extras attached to one item: its special features and its
+        local trailers, each typed by Jellyfin's own word for it. Theme
+        songs, theme videos and intros are not counted - the census counts
+        the footage a library holds, and those live apart from it. An item
+        offered an extra twice has it listed once."""
+        found: list[LibraryExtra] = []
+        seen: set = set()
+        for route in ("/SpecialFeatures", "/LocalTrailers"):
+            answer = self._ask("/Items/%s%s" % (rating_key, route))
+            for dto in answer if isinstance(answer, list) else ():
+                key = str(dto.get("Id", ""))
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                found.append(_extra_item(dto))
+        return found
+
+    def _listed(self, view: str, kinds: str) -> list[dict]:
+        """The items of these kinds in one view, page by page until the
+        server's own total says there is no more: a large library is one
+        walk however long it answers."""
+        found: list = []
+        start = 0
+        while True:
+            answer = self._ask("/Items", (
+                ("userId", self.user_id()), ("ParentId", view),
+                ("Recursive", "true"), ("IncludeItemTypes", kinds),
+                ("Fields", _CENSUS_FIELDS),
+                ("StartIndex", str(start)), ("Limit", str(_CENSUS_PAGE)),
+            )) or {}
+            page = [item for item in answer.get("Items", ())
+                    if isinstance(item, dict)]
+            found.extend(page)
+            total = answer.get("TotalRecordCount")
+            if not page or not isinstance(total, int) \
+                    or start + len(page) >= total:
+                return found
+            start += len(page)
+
+    def _collections_of(self, view: str) -> dict:
+        """Which items of a view belong to which collections, by member id:
+        every box set of the view, then the members of each. Asking per
+        item instead would be one request apiece over the whole library;
+        asking per box set is one apiece over the collections, which are
+        the far fewer of the two."""
+        members: dict = {}
+        for box in self._listed(view, "BoxSet"):
+            name = str(box.get("Name", ""))
+            box_id = str(box.get("Id", ""))
+            if not name or not box_id:
+                continue
+            for member in self._bare(box_id):
+                members.setdefault(str(member.get("Id", "")), []).append(name)
+        return {item_id: tuple(names) for item_id, names in members.items()}
+
+    def _bare(self, view: str) -> list[dict]:
+        """The direct contents of one folder, ids and names only - what
+        reading a box set's membership needs and nothing more."""
+        found: list = []
+        start = 0
+        while True:
+            answer = self._ask("/Items", (
+                ("userId", self.user_id()), ("ParentId", view),
+                ("StartIndex", str(start)), ("Limit", str(_CENSUS_PAGE)),
+            )) or {}
+            page = [item for item in answer.get("Items", ())
+                    if isinstance(item, dict)]
+            found.extend(page)
+            total = answer.get("TotalRecordCount")
+            if not page or not isinstance(total, int) \
+                    or start + len(page) >= total:
+                return found
+            start += len(page)
+
+    def _movie_item(self, dto: dict, collections: dict) -> LibraryItem:
+        return _item(dto, "movie", collections, self._split_files(dto))
+
+    def _episode_item(self, dto: dict, collections: dict) -> LibraryItem:
+        return _item(dto, "episode", collections, self._split_files(dto))
+
+    def _show_item(self, dto: dict, collections: dict) -> LibraryItem:
+        return _item(dto, "show", collections, [])
+
+    def _split_files(self, dto: dict) -> list[dict]:
+        """The files after the first of an item split into parts, where the
+        server says it is split."""
+        if not _whole_number(dto.get("PartCount")) > 1:
+            return []
+        return self._additional_parts(str(dto.get("Id", "")))
 
     def tell(self, movie: Movie, told: Told) -> str:
         """Everything in one call, so that a run that is stopped leaves no item
@@ -407,3 +585,233 @@ def from_environment(account: str = "") -> Server | None:
         return None
     return Server(os.environ.get("jellyfinUrl", "") or LOCAL, key,
                   account or os.environ.get("jellyfinUser", ""))
+
+
+# --- the reading a census counts with --------------------------------------------
+
+def _year(dto: dict) -> str:
+    """The release year as the census keeps it: the production year where
+    there is one, else the year of the premiere date."""
+    year = str(dto.get("ProductionYear") or "").strip()
+    if year.isdigit():
+        return year
+    premiere = str(dto.get("PremiereDate") or "").strip()
+    if len(premiere) >= 4 and premiere[:4].isdigit():
+        return premiere[:4]
+    return ""
+
+
+def _text_list(values) -> tuple[str, ...]:
+    """A list of names as the server sends it, empties dropped and blanks
+    trimmed - genres and production locations among them."""
+    found = []
+    for value in values or ():
+        if isinstance(value, str) and value.strip():
+            found.append(value.strip())
+    return tuple(found)
+
+
+def _names(pairs) -> tuple[str, ...]:
+    """The names of a list of {Name: ..., Id: ...} pairs - studios are
+    kept that way, ids and all."""
+    found = []
+    for pair in pairs or ():
+        if isinstance(pair, dict):
+            name = str(pair.get("Name") or "").strip()
+            if name:
+                found.append(name)
+    return tuple(found)
+
+
+def _number_text(value) -> str:
+    """An episode number as the census's text columns keep it: the digits
+    as stated - season 0 among them, the specials' - and "" where none is."""
+    return str(value) if isinstance(value, int) and value >= 0 else ""
+
+
+def _ticks_ms(value) -> int:
+    """A length as Jellyfin counts it, in milliseconds: nothing stated is
+    no length, and no length is zero here, never a guess."""
+    try:
+        ticks = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return ticks // _TICKS if ticks > 0 else 0
+
+
+def _chapter_count(dto: dict):
+    """How many chapter marks an item holds, or None where the server
+    states none - which is not the same as zero: a file of no chapters is
+    counted as one chapter everywhere else in this repo, and only a count
+    that was stated may become that one."""
+    chapters = dto.get("Chapters")
+    if isinstance(chapters, list):
+        return len(chapters)
+    return None
+
+
+def _frame_rate(stream: dict) -> str:
+    """The frame rate as the census's column keeps it, by Jellyfin's own
+    reading: its average unless the average reads as nonsense - over 1000
+    fps is a probe artifact, never a picture - and the real rate then."""
+    rate = stream.get("AverageFrameRate")
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool) \
+            or not 0 < rate < 1000:
+        rate = stream.get("RealFrameRate")
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool) \
+            or rate <= 0:
+        return ""
+    return str(rate)
+
+
+# Jellyfin's video range types as the census's dynamic range enum spells
+# them. The Dolby Vision readings that pair it with HDR10+ collapse onto
+# DolbyVision: the census has no word for the pairing, and saying less than
+# the file holds is kinder to an axis than inventing a bucket no other
+# report has. A DOVIInvalid stream is no longer a claim of Dolby Vision at
+# all, and stays unstated.
+_RANGE_TYPES = {
+    "SDR": "SDR",
+    "HDR10": "HDR10",
+    "HDR10Plus": "HDR10+",
+    "HLG": "HLG",
+    "DOVI": "DolbyVision",
+    "DOVIWithHDR10": "DolbyVision+HDR10",
+    "DOVIWithHLG": "DolbyVision+HLG",
+    "DOVIWithSDR": "DolbyVision",
+    "DOVIWithEL": "DolbyVision",
+    "DOVIWithHDR10Plus": "DolbyVision",
+    "DOVIWithELHDR10Plus": "DolbyVision",
+}
+
+
+def _media(dto: dict, extra_parts: list) -> tuple[ItemMedia, ...]:
+    """Every version of an item as a census record. The streams of a
+    version are its own where the server gives them per version, the
+    item's where there is exactly one version for them to mean, and none
+    where several versions share streams nobody spelled per-version -
+    which would label one version's tracks onto another's. The files after
+    the first of a split belong to the first version, as everywhere else
+    in this client."""
+    sources = [source for source in dto.get("MediaSources") or ()
+               if isinstance(source, dict)]
+    if not sources:
+        # An item with no version of its own - a series above its episodes,
+        # most of them - holds no files.
+        return ()
+    item_streams = dto.get("MediaStreams")
+    sole = len(sources) == 1
+    chapters = _chapter_count(dto) if sole else None
+    runtime = _ticks_ms(dto.get("RunTimeTicks"))
+    found = []
+    for index, source in enumerate(sources):
+        streams = source.get("MediaStreams")
+        if not isinstance(streams, list) or not streams:
+            streams = item_streams if sole and isinstance(item_streams, list) \
+                else []
+        video = next((stream for stream in streams
+                      if isinstance(stream, dict)
+                      and stream.get("Type") == "Video"), {})
+        audio = [stream for stream in streams
+                 if isinstance(stream, dict) and stream.get("Type") == "Audio"]
+        subtitles = sum(1 for stream in streams
+                        if isinstance(stream, dict)
+                        and stream.get("Type") == "Subtitle")
+        first_audio = audio[0] if audio else {}
+        duration = _ticks_ms(source.get("RunTimeTicks")) or runtime
+        container = str(source.get("Container") or dto.get("Container") or "")
+        parts = [ItemPart(str(source.get("Path") or ""),
+                          _whole_number(source.get("Size")), duration,
+                          container)]
+        if index == 0:
+            parts += [ItemPart(str(extra.get("Path") or ""), 0,
+                               _ticks_ms(extra.get("RunTimeTicks")) or runtime,
+                               str(extra.get("Container") or container))
+                      for extra in extra_parts if isinstance(extra, dict)]
+        rate = _whole_number(video.get("BitRate"))
+        found.append(ItemMedia(
+            duration=duration,
+            bitrate=rate // 1000 if rate else 0,
+            width=_whole_number(video.get("Width"))
+                  or _whole_number(dto.get("Width")),
+            height=_whole_number(video.get("Height"))
+                   or _whole_number(dto.get("Height")),
+            frame_rate=_frame_rate(video),
+            video_codec=str(video.get("Codec") or ""),
+            audio_channels=_whole_number(first_audio.get("Channels")),
+            audio_codec=str(first_audio.get("Codec") or ""),
+            audio_bitrate=_whole_number(first_audio.get("BitRate")) // 1000,
+            container=container,
+            parts=tuple(parts),
+            audio_tracks=len(audio) if streams else None,
+            subtitles=subtitles if streams else None,
+            chapters=chapters,
+            dynamic_range=_RANGE_TYPES.get(
+                str(video.get("VideoRangeType") or ""), "") if video else "",
+        ))
+    return tuple(found)
+
+
+def _extra_item(dto: dict) -> LibraryExtra:
+    """One extra as a census record, typed by Jellyfin's own word for it.
+    The measurements are its first version's: an extra scanned from a disk
+    has a file and a size, and one offered online may have neither."""
+    sources = [source for source in dto.get("MediaSources") or ()
+               if isinstance(source, dict)]
+    source = sources[0] if sources else {}
+    streams = source.get("MediaStreams")
+    if not isinstance(streams, list):
+        item_streams = dto.get("MediaStreams")
+        streams = item_streams if isinstance(item_streams, list) else []
+    video = next((stream for stream in streams
+                  if isinstance(stream, dict)
+                  and stream.get("Type") == "Video"), {})
+    rate = _whole_number(video.get("BitRate"))
+    return LibraryExtra(
+        rating_key=str(dto.get("Id", "")),
+        title=str(dto.get("Name") or ""),
+        extra_type=str(dto.get("ExtraType") or ""),
+        duration=_ticks_ms(source.get("RunTimeTicks"))
+                 or _ticks_ms(dto.get("RunTimeTicks")),
+        bitrate=rate // 1000 if rate else 0,
+        width=_whole_number(video.get("Width"))
+              or _whole_number(dto.get("Width")),
+        height=_whole_number(video.get("Height"))
+               or _whole_number(dto.get("Height")),
+        video_codec=str(video.get("Codec") or ""),
+        container=str(source.get("Container") or dto.get("Container") or ""),
+        file=str(source.get("Path") or dto.get("Path") or ""),
+        size=_whole_number(source.get("Size")),
+    )
+
+
+def _item(dto: dict, kind: str, collections: dict,
+          extra_parts: list) -> LibraryItem:
+    """One listed film, episode or series as a census record. No field of
+    it is a viewing statistic: nothing here asks for user data, so there
+    is none to leave out. The edition stays empty on purpose - Jellyfin
+    keeps a film's versions inside one entry as media sources, and the
+    census counts every file of every version; an edition title is a Plex
+    notion, and inventing one here would say what the server did not."""
+    key = str(dto.get("Id", ""))
+    episode = kind == "episode"
+    return LibraryItem(
+        rating_key=key,
+        kind=kind,
+        title=str(dto.get("Name") or ""),
+        original_title=str(dto.get("OriginalTitle") or ""),
+        year=_year(dto),
+        edition="",
+        content_rating=str(dto.get("OfficialRating") or ""),
+        studios=_names(dto.get("Studios")),
+        ids=_ids(dto),
+        genres=_text_list(dto.get("Genres")),
+        countries=_text_list(dto.get("ProductionLocations")),
+        collections=collections.get(key, ()),
+        season=_number_text(dto.get("ParentIndexNumber")) if episode else "",
+        episode=_number_text(dto.get("IndexNumber")) if episode else "",
+        parent=str(dto.get("SeriesId") or "") if episode else "",
+        parent_title=str(dto.get("SeriesName") or "") if episode else "",
+        media=_media(dto, extra_parts),
+        episode_end=_number_text(dto.get("IndexNumberEnd")) if episode else "",
+    )

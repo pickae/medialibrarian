@@ -1,8 +1,9 @@
 """content-census: what a media library HOLDS, as five reports.
 
-With -p they are counted off a Plex server instead of off a walk of the
-disks, and three more come with them: the unique films or shows the server
-recognises, and its extras by type.
+With -p they are counted off a media server instead of off a walk of the
+disks - Plex, or Jellyfin where the mediaServer setting says so - and three
+more come with them: the unique films or shows the server recognises, and
+its extras by type.
 
 The spec below is data, rendered and parsed by medialib.lib.clioptions, so the
 help page and every refusal come out of the one renderer every command shares.
@@ -13,7 +14,7 @@ tests/data/cliContract rather than described here.
 import sys
 
 from medialib import commands
-from medialib.cli import census_plex, census_run
+from medialib.cli import census_run, census_server
 from medialib.launch import launch
 from medialib.lib import clioptions
 
@@ -28,19 +29,21 @@ Argument:
                     content-census-bi tell them apart afterwards - and each is
                     read by a worker of its own, since several paths means
                     several disks. With -p each is instead the title of a
-                    library on the Plex server.
+                    library on the media server.
 Options:"""
 
 OPT_SPEC = """
-p |  | Count the Plex libraries named in the arguments instead of folders:
-                    each <inputPath> is then the title of a library on the
-                    server plexUrl names (or its section key), and the census
-                    counts what Plex HOLDS - unique films rather than only
-                    files, with editions, duplicates and the extras of each
-                    counted beside them, and the facets Plex filters on with
-                    them. One title is one library however many drives its
-                    files sit on. Needs the plexUrl and plexToken settings;
-                    -d and -u have no meaning here and are refused.
+p |  | Count the libraries of your media server instead of folders: each
+                    <inputPath> is then the title of a library on the server
+                    the mediaServer setting names (Plex by default), and the
+                    census counts what the server HOLDS - unique films rather
+                    than only files, with editions, duplicates and the extras
+                    of each counted beside them, and the facets the server
+                    filters on with them. One title is one library however
+                    many drives its files sit on. Needs that server's settings
+                    (plexUrl and plexToken, or jellyfinUrl, jellyfinApiKey and
+                    jellyfinUser); -d and -u have no meaning here and are
+                    refused.
 d | <levels> | Take the libraries <levels> level(s) BELOW each <inputPath>
                     instead of the paths themselves: -d 1 makes every subfolder
                     of a given path a library of its own, -d 2 every grandchild,
@@ -93,8 +96,8 @@ d | nonNegInt | depth in levels
 
 OPT_VARS = "p d:depth o:outDir a:judgeSize u:updateLast b:runBI"
 OPT_COLUMN = 20
-OPT_LONG = ("p:plex d:depth o:output-dir a:adequacy u:update b:build-cubes "
-            "t:tsv h:help")
+OPT_LONG = ("p:server d:depth o:output-dir a:adequacy u:update "
+            "b:build-cubes t:tsv h:help")
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -131,11 +134,11 @@ def main(argv: list[str], program: str = "content-census",
     # from what the parse recorded as given. As is -p: it changes what the
     # arguments NAME, which is the whole of the run below.
     tab = "t" in result.given
-    plex = "p" in result.given
+    via_server = "p" in result.given
     script_dir = script_dir or commands.script_dir()
     try:
-        if plex:
-            return census_plex.run(
+        if via_server:
+            return census_server.run(
                 arguments=result.positionals,
                 depth=int(result.values["depth"] or 0),
                 update=bool(result.values["updateLast"]),

@@ -118,12 +118,13 @@ def _bitrate_adequacy(codec: str, width: int, height: int, fps: str,
 
 
 def video_row(part, media, separator) -> census.Joined:
-    """One file of a Plex library as a row of the video report - the same
-    columns the disk census writes, filled from what the server states of
-    that file and no further. A column the section listing does not state
-    stays empty: the subtitle tracks, the chapter marks and the dynamic
-    range are not in what a server answers a section with, and an empty
-    cell is the honest spelling of "nobody stated it"."""
+    """One file of a library as a row of the video report - the same columns
+    the disk census writes, filled from what the server states of that file
+    and no further. A column the server does not state stays empty: a Plex
+    section listing states none of the subtitle tracks, the chapter marks or
+    the dynamic range, while a Jellyfin item does state all three - an empty
+    cell is the honest spelling of "nobody said", whichever server was
+    asked."""
     fields = {
         "path": part.file,
         "sizeBytes": str(part.size) if part.size > 0 else "",
@@ -134,15 +135,18 @@ def video_row(part, media, separator) -> census.Joined:
         "frameRateFps": frame_rate_of(media.frame_rate),
         "videoCodec": media.video_codec,
         "container": media.container or part.container,
-        "dynamicRange": "",
-        "audioTracks": "",
+        "dynamicRange": media.dynamic_range,
+        "audioTracks": "" if media.audio_tracks is None
+                        else str(media.audio_tracks),
         "firstAudioChannels": str(media.audio_channels)
                               if media.audio_channels else "",
         "firstAudioCodec": media.audio_codec,
         "firstAudioBitrateBitsPerSecond": str(media.audio_bitrate * 1000)
                                           if media.audio_bitrate else "",
-        "subtitleTracks": "",
-        "chapters": "",
+        "subtitleTracks": "" if media.subtitles is None
+                          else str(media.subtitles),
+        "chapters": "" if media.chapters is None
+                    else census.to_chapters(str(media.chapters)),
     }
     fields["bitrateAdequacy"] = _bitrate_adequacy(
         media.video_codec, media.width, media.height,
@@ -411,11 +415,13 @@ def group_shows(items: list, extras_by_parent: dict | None = None) -> list[ShowT
 
 
 def _slot_of(episode) -> tuple:
-    """The episode slot an item is filed under: one season-and-number slot
-    per episode, and an unnumbered episode a slot of its own - nothing can
-    be a copy of what has no number to be repeated under."""
+    """The episode slot an item is filed under: one season-and-number-range
+    slot per episode, so a file covering two episodes never passes for a
+    copy of one of them, and an unnumbered episode a slot of its own -
+    nothing can be a copy of what has no number to be repeated under."""
     if episode.season.strip() or episode.episode.strip():
-        return ("slot", episode.season.strip(), episode.episode.strip())
+        return ("slot", episode.season.strip(), episode.episode.strip(),
+                episode.episode_end.strip())
     return ("own", episode.rating_key)
 
 
