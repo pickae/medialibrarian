@@ -40,8 +40,10 @@ which report only the gaps inside them.
 A run not starting at 1 is missing its start: `S01E03` onwards is missing
 `S01E01-E02`, and a folder holding only season 3 is missing seasons 1 and 2 —
 unless the folder is named for its season (`Season 3`, `Show S03 1080p`), in
-which case the folder above it reports them. A single episode file is a run on
-its own.
+which case the folder above it reports them. A bare number (`3`, `03`) names a
+season too, when it is the one season the episodes in the folder carry; a folder
+`3` holding `S02` files, or both `S02` and `S03`, is not named for its season. A
+single episode file is a run on its own.
 
 A dated run's cadence is the median distance between its dates:
 
@@ -58,7 +60,9 @@ them) are one run with the folder's own, so a gap across New Year is found.
 
 Sub-folders are a run of their own: `Season 1`, `Season 3` reports
 `Season 2 (folder)`, a lone `Season 3` reports `Season 1 (folder)` and
-`Season 2 (folder)`, and `01 …`, `03 …` reports `02 (folder)`.
+`Season 2 (folder)`, and `01 …`, `03 …` reports `02 (folder)`. Seasons in
+bare-number folders are reported the same way: a lone `3` holding season 3
+reports `1-2 (folder)`.
 
 ## The report
 
