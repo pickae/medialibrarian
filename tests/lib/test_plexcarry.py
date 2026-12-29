@@ -382,11 +382,20 @@ class TestChapters:
 
 def test_a_different_edition_carries_nothing():
     found = _plan(_profile(edition="Extended"), _profile(
-        path="old.mkv", commentaries=[_audio(channels=2, name="Commentary")]),
+        path="old.mkv", commentaries=[_audio(channels=2, name="Commentary")]), None,
         chapters=NAMED)
     assert not found.anything
     assert found.left == ("nothing: a different edition (editions differ: "
                           "Extended vs no edition), kept beside it",)
+
+
+@pytest.mark.parametrize("timing, one_cut", [(STEADY, False), (None, True)])
+def test_an_edition_only_one_names_carries_where_the_audio_shows_one_cut(
+        timing, one_cut):
+    found = _plan(_profile(edition="Extended"), _profile(path="old.mkv"), timing,
+                  chapters=NAMED, one_cut=one_cut,
+                  subtitle_timing=lambda: (STEADY, ""))
+    assert found.chapters is not None and found.left == ()
 
 
 def test_chapters_are_not_carried_into_a_file_holding_several_cuts():

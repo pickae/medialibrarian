@@ -105,10 +105,24 @@ class TestVersions:
                            pc.Timing(-63.0, 1.0))
         assert found.verdict == "same" and found.versions == []
 
-    def test_lined_up_audio_does_not_unite_two_editions(self):
-        found = pc.compare(_profile(edition="Director's Cut"), _profile(),
-                           pc.Timing(0.0, 1.0))
+    def test_lined_up_audio_does_not_unite_two_named_editions(self):
+        found = pc.compare(_profile(edition="Director's Cut"),
+                           _profile(edition="Extended"), pc.Timing(0.0, 1.0))
         assert found.verdict == "different"
+
+    @pytest.mark.parametrize("new, old", [("Extended", ""), ("", "Extended")])
+    @pytest.mark.parametrize("timing, one_cut", [
+        (pc.Timing(0.0, 1.0), False), (None, True)])
+    def test_an_edition_only_one_names_is_the_others_where_the_audio_says_so(
+            self, new, old, timing, one_cut):
+        found = pc.compare(_profile(edition=new), _profile(edition=old), timing,
+                           one_cut=one_cut)
+        assert found.verdict == "same" and found.versions == []
+
+    def test_an_edition_only_one_names_is_measured(self):
+        assert pc.worth_measuring(_profile(edition="Extended"), _profile())
+        assert not pc.worth_measuring(_profile(edition="Extended"),
+                                      _profile(edition="Theatrical"))
 
     def test_a_scene_more_or_less_is_another_cut_whatever_the_lengths(self):
         """A better picture does not make the shorter cut one that can go."""
@@ -122,7 +136,6 @@ class TestVersions:
                                   _profile(seconds=6000))
         assert not pc.worth_measuring(_profile(seconds=6000),
                                       _profile(seconds=6600))
-        assert not pc.worth_measuring(_profile(edition="Extended"), _profile())
 
     def test_a_pal_transfer_is_named_as_one(self):
         found = pc.compare(_profile(seconds=6000 / pc.PAL_SPEEDUP),
@@ -185,6 +198,12 @@ class TestTheOffset:
     def test_what_says_that_a_film_is_cut_inside(self, ms, cut):
         offset = pc.Offset((600.0, 1800.0, 3000.0, 4200.0, 5400.0), ms)
         assert offset.cut_inside is cut
+
+    def test_two_masters_that_wander_are_one_cut_out_of_step(self):
+        offset = pc.Offset((947.0, 2843.0, 4739.0, 6635.0, 8531.0),
+                           (-1007, -1018, -901, -971, -969))
+        assert offset.timing() is None and offset.out_of_step
+        assert offset.one_cut and not offset.cut_inside
 
     @pytest.mark.parametrize("ms, waves, same", [
         ((0, 1, 2, 3, 4), (True,) * 5, True),
