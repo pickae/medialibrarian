@@ -1387,10 +1387,11 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
 
     It reports how far through the file is, the wall-clock spent and left, the
     size the video stream is heading for - the bytes written so far scaled up to
-    the whole duration, so audio, subtitles and muxing are not in it - and the
-    two figures that say how FAST it is going: frames per second, and the
-    real-time speed-up. Both are aggregates across the parallel chunks, which is
-    what makes them comparable between a chunked and an unchunked file.
+    the whole duration, so audio, subtitles and muxing are not in it - with the
+    bitrate that size works out to, and the two figures that say how FAST it is
+    going: frames per second, and the real-time speed-up. They are aggregates
+    across the parallel chunks, which is what makes them comparable between a
+    chunked and an unchunked file.
 
     A PAUSED file keeps the very same row with the clock standing still: the
     seconds a run spends paused are subtracted, so everything the row says goes on
@@ -1401,7 +1402,7 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
 
     The file NAME is what gives way when the row does not fit: the numbers are the
     point of it, so they are measured first and the name gets the columns left.
-    Once the name is down to its floor, the size estimate goes next - an 80-column
+    Once the name is down to its floor, the size figure goes next - an 80-column
     terminal has no room for it.
     """
     from medialib.lib import formatting, statusline
@@ -1422,18 +1423,24 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
     else:
         eta = "--:--"
     # Withheld for as long as the ETA is, and as rough as it is early on: the
-    # opening of a film - titles, black - is cheaper than what follows.
+    # opening of a film - titles, black - is cheaper than what follows. The
+    # bitrate is the same projection said another way: those bytes over the
+    # seconds they stand for.
     if new > 0.5 and written > 0:
-        estimate = "~" + formatting.fmt_bytes(
-            (written + kept_bytes) * total * 1000000 / (micros + kept))
+        size = "size ~%s  %.1f Mbps" % (
+            formatting.fmt_bytes((written + kept_bytes) * total * 1000000 /
+                                 (micros + kept)),
+            # Bytes x 8 over microseconds IS megabits per second: the two
+            # 10^6 factors cancel.
+            (written + kept_bytes) * 8 / (micros + kept))
     else:
-        estimate = "--"
+        size = "size --"
     fps = 0.0 if elapsed <= 0 else frames / elapsed
     speed = formatting.fmt_ratio(
         "%.6f" % (micros / 1000000 / elapsed) if elapsed > 0 else "0")
 
-    sized = (": %.1f%%  elapsed %s  ETA %s  size %s  %.1f fps  %sx realtime"
-             % (percent, formatting.fmt_clock(elapsed), eta, estimate, fps,
+    sized = (": %.1f%%  elapsed %s  ETA %s  %s  %.1f fps  %sx realtime"
+             % (percent, formatting.fmt_clock(elapsed), eta, size, fps,
                 speed))
     fields = (": %.1f%%  elapsed %s  ETA %s  %.1f fps  %sx realtime"
               % (percent, formatting.fmt_clock(elapsed), eta, fps, speed))
