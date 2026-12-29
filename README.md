@@ -42,7 +42,7 @@ apply to it.
 | [`convert-video`](docs/commands/convert-video.md) | Re-encode a video library (AV1/x265 + Opus) |
 | [`ingest-movies`](docs/commands/ingest-movies.md) | Sort, clean and improve a movie library in place |
 | [`ingest-series`](docs/commands/ingest-series.md) | Sort, name and improve a TV-show library in place |
-| [`videoserver-sync`](docs/commands/videoserver-sync.md) | Carry watched films and episodes, ratings and the watchlist between Plex, Jellyfin and Letterboxd |
+| [`videoserver-sync`](docs/commands/videoserver-sync.md) | Carry watched films and episodes, ratings and the watchlist between Plex, Jellyfin, Letterboxd and Trakt |
 
 ### Books, comics and images
 
@@ -135,7 +135,7 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
   `whisper-ctranslate2`, `ffsubsync`, `tree`, `beets`, Calibre's `ebook-convert`,
   Ghostscript (`gs`), `duckdb`, [subcleaner](https://github.com/KBlixt/subcleaner),
   Subtitle Edit's [`seconv`](https://github.com/SubtitleEdit/subtitleedit/releases),
-  `curl` (for TheMovieDB, Plex, Letterboxd, the paper catalogues and the chapter model) and `wc`.
+  `curl` (for TheMovieDB, Plex, Letterboxd, Trakt, the paper catalogues and the chapter model) and `wc`.
 - `ingest-music` optionally uses `flac`, for beets' check of the ingested
   files for damage, and beets' Discogs client (`python3-discogs-client`, or
   `pipx inject beets python3-discogs-client` for a pipx-installed beets),

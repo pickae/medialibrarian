@@ -1,6 +1,6 @@
 ---
 name: medialib-survey
-description: Use when the user asks what is in their media library or how much of it is what, which episodes, issues or numbered items are missing from a series, or to sync watched history and ratings between Plex or Jellyfin and Letterboxd.
+description: Use when the user asks what is in their media library or how much of it is what, which episodes, issues or numbered items are missing from a series, or to sync watched history and ratings between Plex, Jellyfin, Letterboxd and Trakt.
 ---
 
 # Surveying a library with medialib
@@ -13,7 +13,7 @@ from the command's `-h`; read it before choosing options.
 | `content-census` | the user wants a file-by-file inventory of a library | docs/commands/content-census.md, `-h` |
 | `content-census-bi` | the census reports are to be explored as totals and breakdowns, in a database and a page | docs/commands/content-census-bi.md, `-h` |
 | `find-gaps` | the user wants to know what is missing from numbered or dated runs | docs/commands/find-gaps.md, `-h` |
-| `videoserver-sync` | watched films and episodes, what was begun, ratings and watchlist are to be carried between Plex, Jellyfin and Letterboxd; changes the media server | docs/commands/videoserver-sync.md, `-h` |
+| `videoserver-sync` | watched films and episodes, what was begun, ratings and watchlist are to be carried between Plex, Jellyfin, Letterboxd and Trakt; changes the media server or account; Trakt's first sign-in needs the user at a terminal | docs/commands/videoserver-sync.md, `-h` |
 
 ## Before a run
 

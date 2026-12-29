@@ -127,6 +127,8 @@ PROVIDERS: dict[str, Provider] = {
                            "medialib.lib.syncletterboxd",
                            "a data export or an account's name",
                            accounts=False, titles_only=True),
+    "trakt": Provider("trakt", "Trakt", "medialib.lib.synctrakt",
+                      "an account's name"),
 }
 
 

@@ -1,8 +1,9 @@
 # `videoserver-sync`
 
 Carries what was watched, when and how often, what was begun, how it was rated
-and what is still wanted from one provider to another: Plex, Jellyfin and
-Letterboxd, in any pair. Films go everywhere, episodes between media servers.
+and what is still wanted from one provider to another: Plex, Jellyfin,
+Letterboxd and Trakt, in any pair. Films go everywhere, episodes everywhere but to
+Letterboxd.
 
     videoserver-sync [options] --from <provider>[=<which>] --to <provider>[=<which>] [<path>...]
 
@@ -11,13 +12,14 @@ Letterboxd, in any pair. Films go everywhere, episodes between media servers.
     videoserver-sync --from plex --to jellyfin -wr /films
     videoserver-sync --from letterboxd=export.zip --to plex -b
     videoserver-sync --from plex --to letterboxd -w
+    videoserver-sync --from plex --to trakt -bw
 
 | At a glance | |
 | --- | --- |
-| **Takes** | two providers, and the settings a server is reached with: `plexUrl` and `plexToken`, or `jellyfinUrl`, `jellyfinApiKey` and `jellyfinUser` |
-| **Writes** | nothing without `-w`; with it, what `--to` lacks, on the server or into a CSV for Letterboxd's importer |
+| **Takes** | two providers, and the settings a server is reached with: `plexUrl` and `plexToken`, or `jellyfinUrl`, `jellyfinApiKey` and `jellyfinUser`; for Trakt `traktClientId` |
+| **Writes** | nothing without `-w`; with it, what `--to` lacks, on the server, on Trakt, or into a CSV for Letterboxd's importer |
 | **Input** | `--from` is only read, except with `-b`; media files are renamed only with `-r` and `-w`, and never changed |
-| **Network** | the servers named, plex.tv (Plex's watchlist), Letterboxd's RSS feed when given an account's name, TheMovieDB when `tmdbApiKey` is set, and, under `-A`, a configured language model when `letterboxdMatchLlm` is on |
+| **Network** | the servers named, plex.tv (Plex's watchlist), Letterboxd's RSS feed when given an account's name, trakt.tv when it is one of the two, TheMovieDB when `tmdbApiKey` is set, and, under `-A`, a configured language model when `letterboxdMatchLlm` is on |
 
 ## Default behavior
 
@@ -44,8 +46,8 @@ and `-s` to some of a server's libraries.
 Between two media servers, a `<path>`, a file or a folder on this computer,
 limits the run to the films and episodes in it. The servers may have the same
 files under other paths: a film is known by its folder and file name, an episode
-by its show's folder too. Any number of paths can be given. With Letterboxd,
-which keeps no files, a path is refused.
+by its show's folder too. Any number of paths can be given. With Letterboxd
+or Trakt, which keep no files, a path is refused.
 
 A watchlist belongs to the account, so neither `-s` nor a path limits it.
 
@@ -101,20 +103,20 @@ back with `-b`.
 
 ## The providers
 
-| | **`plex`** | **`jellyfin`** | **`letterboxd`** |
-| --- | --- | --- | --- |
-| **`=<which>`** | an account's number, only as the source | a user's name | an export zip or an account's name; needed as the source |
-| **Takes** | films and episodes | films and episodes | films |
-| **Days it is given** | none | the last | every one |
-| **Number of plays** | not taken | taken | one row for each day |
-| **How far something was played** | taken | taken | not taken |
-| **What it does not have** | left out, and counted | left out, and counted | added |
-| **Watchlist** | films and shows | favourites, of what its library holds | films |
+| | **`plex`** | **`jellyfin`** | **`letterboxd`** | **`trakt`** |
+| --- | --- | --- | --- | --- |
+| **`=<which>`** | an account's number, only as the source | a user's name | an export zip or an account's name; needed as the source | an account's name |
+| **Takes** | films and episodes | films and episodes | films | films and episodes |
+| **Days it is given** | none | the last | every one | every one |
+| **Number of plays** | not taken | taken | one row for each day | one play for each day |
+| **How far something was played** | taken | taken | not taken | not taken |
+| **What it does not have** | left out, and counted | left out, and counted | added | added |
+| **Watchlist** | films and shows | favourites, of what its library holds | films | films and shows |
 
 **What a move loses.** From Plex to Jellyfin, only the latest day of each film or
 episode arrives, since Jellyfin keeps no more. From Jellyfin to Plex, no day and
-no number of plays does. To keep every day in a diary, sync Letterboxd from the
-old server before it is switched off.
+no number of plays does. To keep every day, sync Letterboxd from the old
+server before it is switched off, or Trakt, which keeps those of episodes too.
 
 **A day counts only where a play or a diary says so.** A server that is told a
 film was watched may date it to that moment. Such a day is remembered as no real
@@ -173,6 +175,37 @@ Once Letterboxd shows it, in the feed or in an export, it is done with. An
 export made the day after the CSV or later that still lacks it means it was
 never uploaded, and it is offered again.
 
+### Trakt
+
+Trakt needs two things once:
+
+1. **An application.** Make one at <https://app.trakt.tv/settings/apps/api/new>, which
+   needs a GitHub account linked to the Trakt one, and set `traktClientId` to its
+   client id. No client secret is needed.
+2. **A login.** The first run, in a terminal, prints an address and a code. Open the
+   address, sign in on Trakt's site and enter the code; the run waits for it, and
+   goes on. A run without a terminal, such as a scheduled one, says that nobody is
+   signed in.
+
+The login is kept in `trakt-login.json` beside the [settings file](../settings.md),
+readable by you alone, and renews itself. `trakt=<name>` uses the account of that
+name, with a login of its own, so that two people can each sync theirs. To sign
+out, delete the file and disconnect the application in Trakt's settings.
+
+- **Every day arrives as a play**, with its time where the other side knows it, else
+  at noon. What was watched without a day is added without one.
+- **Two plays on one day are one**, as everywhere here.
+- **Films and shows are named by their TMDb, IMDb or TheTVDB id.** What has none, and
+  what Trakt does not know, is left out and listed. With `tmdbApiKey` set, films
+  without an id are looked up first.
+- **Trakt counts episodes as TMDb does.** Where a library follows another order, such as
+  TheTVDB's, a play can land on another episode of that show, or on none.
+- **A show begun on Trakt counts as watched for a watchlist**, since Trakt lists only
+  the episodes that were: it is put on neither side's.
+- A free account's watchlist has a limit. What does not fit is listed as an error.
+- A list that did not change since the last run is not read again, except once a
+  week or with `-F`.
+
 ## What is remembered
 
 `data/videoserver-sync/` (`-S`) holds one file for each provider and account,
@@ -190,11 +223,11 @@ Between two media servers, the same file is the same film or episode, whatever
 either server calls it. It is known by the names of the file and its folder, and
 for an episode the show's folder too, where only one film on each side has them.
 
-An episode without a file in common is found by an id of its show, TheTVDB, TMDb
-or IMDb, with its season and number. Where one file has different numbers on the
-two servers, they count the episodes of that show in different orders, and only
-its files are used. A file with two episodes is marked watched when both are, and
-marks both.
+An episode without a file in common, and every one on Trakt, is found by an id of
+its show, TheTVDB, TMDb or IMDb, with its season and number. Where one file has
+different numbers on the two servers, they count the episodes of that show in
+different orders, and only its files are used. A file with two episodes is marked
+watched when both are, and marks both.
 
 Where a server keeps several cuts of a film apart and no file says which of them
 was watched, the film is listed as a warning and left alone. Several cuts on the

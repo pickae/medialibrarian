@@ -145,6 +145,10 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("jellyfinUser", "The Jellyfin user whose plays and ratings are read "
             "and written, by name", ("ingest-movies", "ingest-series", "videoserver-sync"),
             "unset - the server's one user, where it has only one"),
+    Setting("traktClientId", "The client id of an application at Trakt, made at "
+            "<https://app.trakt.tv/settings/apps/api/new>. The account itself is "
+            "signed in by a code, and its login kept in `trakt-login.json` beside "
+            "the settings file", ("videoserver-sync",)),
     Setting("openSubtitlesUser", "OpenSubtitles.org login; with "
             "`openSubtitlesPassword`, subtitles are looked for there first",
             ("ingest-movies", "ingest-series"), secret=True),

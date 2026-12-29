@@ -15,6 +15,7 @@ from medialib.lib import (
     plexserver,
     syncletterboxd,
     syncproviders,
+    traktapi,
     watchsync,
     webqueue,
 )
@@ -24,6 +25,7 @@ from medialib.lib.syncjellyfin import JellyfinSync
 from medialib.lib.syncletterboxd import LetterboxdSync
 from medialib.lib.syncplex import PlexSync
 from medialib.lib.syncproviders import ProviderError
+from medialib.lib.synctrakt import TraktSync
 from medialib.lib.watchsync import Change, State
 
 pytestmark = pytest.mark.pure
@@ -106,6 +108,107 @@ class _Jellyfin(jellyfinserver.Server):
         return data
 
 
+class _Trakt(traktapi.Client):
+    """The real client, asked over a table in place of the network. It keeps
+    every play it is sent, one it has already too."""
+
+    IDS = {("movie", str(number)): 100 + number for number in range(1, 10)}
+    SHOW = {"title": "Tin Whistle", "year": 2011, "ids": {"trakt": 500, "tvdb": 77}}
+
+    def __init__(self, name="ann"):
+        super().__init__("app", "")
+        self.name = name
+        self.plays, self.rated, self.wished = [], {}, []
+        self.films = {}
+        self.stamp = 0
+        self.asked, self.sent = [], []
+        self.fails = {}
+
+    def _token(self):
+        return "t"
+
+    def _send(self, address, params=(), method="GET", body=None, token=""):
+        path = address.removeprefix("https://api.trakt.tv")
+        if path in self.fails:
+            raise traktapi.TraktError("HTTP %d" % self.fails[path], self.fails[path])
+        if method == "POST":
+            self.sent.append((path, body))
+            self.stamp += 1
+            return {"not_found": self._take(path, body)}
+        if path == "/users/settings":
+            return {"user": {"username": self.name.title(), "ids": {"slug": self.name}}}
+        if path == "/sync/last_activities":
+            stamp = "2026-10-05T00:00:%02d.000Z" % self.stamp
+            return {name: {"watched_at": stamp, "rated_at": stamp, "updated_at": stamp}
+                    for name in ("movies", "episodes", "watchlist")}
+        self.asked.append(path)
+        number = dict(params)["page"]
+        # Two to a page, however many are asked for.
+        return self._listed(path)[2 * (number - 1):2 * number]
+
+    def _listed(self, path):
+        kind = "episode" if "episodes" in path else "show" if "shows" in path else "movie"
+        if "watchlist" in path:
+            return [{"type": kind, kind: thing} for one, thing in self.wished
+                    if one == kind]
+        if "ratings" in path:
+            return [{"rating": rating, **self._entry(key)}
+                    for key, rating in self.rated.items() if key[0] == kind]
+        return [{"id": number, "watched_at": when, **self._entry(key)}
+                for number, (key, when) in enumerate(self.plays) if key[0] == kind]
+
+    def _entry(self, key):
+        if key[0] == "movie":
+            return {"type": "movie", "movie": self.films[key[1]]}
+        return {"type": "episode", "show": self.SHOW,
+                "episode": {"season": key[1], "number": key[2]}}
+
+    def _known(self, ids):
+        """The number of the film the ids are of, None for one it has not."""
+        number = ids.get("trakt") or self.IDS.get(("movie", str(ids.get("tmdb"))))
+        if number in self.IDS.values():
+            self.films.setdefault(number, {
+                "title": "Film %d" % number, "year": 2007,
+                "ids": {"trakt": number, "tmdb": number - 100}})
+            return number
+        return None
+
+    def _take(self, path, body):
+        missing = {"movies": [], "shows": [], "seasons": [], "episodes": []}
+        for film in body.get("movies", ()):
+            number = self._known(film["ids"])
+            if number is None:
+                missing["movies"].append({**film, "title": None})
+            else:
+                self._keep_one(path, ("movie", number), film, self.films[number])
+        for show in body.get("shows", ()):
+            if not (show["ids"].get("tvdb") == 77 or show["ids"].get("trakt") == 500):
+                missing["shows"].append(show)
+                continue
+            if "seasons" not in show:
+                self.wished.append(("show", self.SHOW))
+            for season in show.get("seasons", ()):
+                numbers = [one["number"] for one in season["episodes"]]
+                assert len(numbers) == len(set(numbers))
+                for one in season["episodes"]:
+                    if one["number"] > 50:
+                        missing["episodes"].append({"ids": show["ids"], "seasons": [
+                            {"number": season["number"], "episodes": [one]}]})
+                    else:
+                        self._keep_one(path, ("episode", season["number"], one["number"]),
+                                       one, None)
+        return missing
+
+    def _keep_one(self, path, key, said, thing):
+        if path == "/sync/history":
+            when = said["watched_at"]
+            self.plays.append((key, None if when == "unknown" else when))
+        elif path == "/sync/ratings":
+            self.rated[key] = said["rating"]
+        else:
+            self.wished.append(("movie", thing))
+
+
 def _jellyfin_episode(number, played=False, day="", **data):
     return {"Type": "Episode", "Id": "e%d" % number, "SeriesId": "s1", "Name": "x",
             "ParentIndexNumber": 1, "IndexNumber": number, "ProviderIds": {},
@@ -148,7 +251,7 @@ def test_a_provider_is_named_with_or_without_its_which():
     assert syncproviders.named("Plex")[0].name == "plex"
     provider, which = syncproviders.named("letterboxd=a=b.zip")
     assert (provider.name, which) == ("letterboxd", "a=b.zip")
-    with pytest.raises(clioptions.UsageError, match="plex, jellyfin, letterboxd"):
+    with pytest.raises(clioptions.UsageError, match="plex, jellyfin, letterboxd, trakt"):
         syncproviders.named("kodi")
 
 
@@ -384,10 +487,130 @@ def test_a_file_that_is_no_export_is_refused(tmp_path):
             LetterboxdSync(which).read(None)
 
 
+# --- Trakt -----------------------------------------------------------------------
+
+def test_every_play_goes_to_trakt_on_its_day_and_none_twice():
+    server = _Trakt()
+    plex = _Plex(
+        Movie("1", LANTERN._replace(rating=9, dates=("2023-01-01", "2024-02-02")), True,
+              "Films", last="2024-02-02T20:15:30+00:00"),
+        Movie("2", Film("Sandfall", "2021", tmdb="4"), True, "Films"),
+        _plex_episode(1, True, ("2023-01-01", "2024-02-02")), _plex_episode(2, True))
+    came, _found = _between(PlexSync(plex), TraktSync(server))
+    assert came.done == 4 and not came.left and not came.failed
+    plays = {}
+    for key, when in server.plays:
+        plays.setdefault(key, []).append(when)
+    assert plays["movie", 103][1] == "2024-02-02T20:15:30.000Z"
+    assert plays["movie", 104] == plays["episode", 1, 2] == [None]
+    assert len(plays["episode", 1, 1]) == 2
+    assert server.rated == {("movie", 103): 9}
+    items = {state.film.tmdb or state.at: state
+             for state in TraktSync(server).read(None).items}
+    assert items["3"].dates == ("2023-01-01", "2024-02-02") and items["3"].rating == 9
+    assert items["4"].watched and items["4"].dates == () and items["4"].last == ""
+    # And nothing is left to say.
+    came, found = _between(PlexSync(plex), TraktSync(server))
+    assert found.changes == [] and came.done == 0
+
+
+def test_trakt_gives_a_server_the_last_play_and_how_many():
+    trakt = _Trakt()
+    _between(PlexSync(_Plex(_plex_episode(1, True, ("2023-01-01", "2024-02-02")))),
+             TraktSync(trakt))
+    server = _Jellyfin(SERIES, _jellyfin_episode(1))
+    _between(TraktSync(trakt), JellyfinSync(server))
+    data = server.items["e1"]["UserData"]
+    assert data["PlayCount"] == 2 and data["LastPlayedDate"].startswith("2024-02-02")
+
+
+def test_a_play_trakt_dates_to_the_epoch_has_no_day():
+    server = _Trakt()
+    server._known({"tmdb": 3})
+    server.plays = [(("movie", 103), "1970-01-01T00:00:00.000Z")]
+    (state,) = TraktSync(server).read(None).items
+    assert state.watched and state.dates == () and state.last == ""
+
+
+def test_what_trakt_does_not_know_is_said_and_the_rest_arrives():
+    trakt = TraktSync(_Trakt())
+    trakt.read(None)
+    states = [State(None, LANTERN, True), State(None, Film("Unknown", "1990", tmdb="99"), True),
+              State(None, Film("Nameless", "1990"), True),
+              State(None, WHISTLE, True, kind="episode", at=(1, 3, 4),
+                    show_ids=(("tvdb", "77"),)),
+              State(None, WHISTLE, True, kind="episode", at=(1, 60, 60),
+                    show_ids=(("tvdb", "77"),)),
+              State(None, Film("Other", "1990"), True, kind="episode", at=(1, 1, 1),
+                    show_ids=(("tvdb", "78"),))]
+    came = trakt.write([Change(state, None, watched=True) for state in states], [])
+    assert came.done == 2 and not came.failed
+    assert [state.film.title for state, _why in came.left] == [
+        "Nameless", "Unknown", "Tin Whistle", "Other"]
+    assert [key for key, _when in trakt._client.plays] == [
+        ("movie", 103), ("episode", 1, 3), ("episode", 1, 4)]
+
+
+def test_a_request_trakt_fails_is_not_made_twice():
+    server = _Trakt()
+    trakt = TraktSync(server)
+    trakt.read(None)
+    server.fails = {"/sync/history": 502}
+    came = trakt.write([Change(State(None, LANTERN, True, rating=8), None, watched=True,
+                               rating=8)], [])
+    assert came.done == 0 and len(came.failed) == 1
+    assert [path for path, _body in server.sent] == ["/sync/ratings"]
+
+
+def test_a_full_watchlist_is_said():
+    server = _Trakt()
+    trakt = TraktSync(server)
+    trakt.read(None)
+    server.fails = {"/sync/watchlist": 420}
+    ((_state, why),) = trakt.write([], [State(None, LANTERN)]).failed
+    assert "as long as the account may" in why
+
+
+def test_wishes_go_to_trakt_and_back():
+    server = _Trakt()
+    trakt = TraktSync(server)
+    trakt.read(None)
+    came = trakt.write([], [State(None, LANTERN), State(
+        None, WHISTLE, kind="show", show_ids=(("tvdb", "77"),))])
+    assert came.done == 2
+    wanted = TraktSync(server).read(None).wanted
+    assert [(state.kind, state.film.tmdb, state.show_ids) for state in wanted] == [
+        ("movie", "3", ()), ("show", "", (("tvdb", "77"),))]
+
+
+def test_only_a_list_that_changed_is_read_again():
+    server = _Trakt()
+    side = TraktSync(server).read(None)
+    server.asked.clear()
+    again = TraktSync(server).read(side.keep)
+    assert server.asked == [] and again.items == side.items
+    TraktSync(server).read(side.keep, whole=True)
+    assert len(set(server.asked)) == 6
+    server.asked.clear()
+    server.stamp += 1
+    TraktSync(server).read(side.keep)
+    assert len(set(server.asked)) == 6
+
+
+def test_another_account_than_the_one_named_is_refused(monkeypatch):
+    server = _Trakt("ann")
+    forgotten = []
+    monkeypatch.setattr(server, "forget", lambda: forgotten.append(True))
+    assert TraktSync(server, "Ann").account() == "ann" and not forgotten
+    with pytest.raises(ProviderError, match="signed in as Ann and not as ben"):
+        TraktSync(server, "ben").account()
+    assert forgotten
+
+
 # --- all of them together -----------------------------------------------------
 
 class _World:
-    """Three providers of one viewer, who watched each film where they did, on
+    """Every provider of one viewer, who watched each film where they did, on
     days that are known."""
 
     FILMS = tuple(Film(title, "2007", tmdb=str(number)) for number, title in
@@ -425,13 +648,23 @@ class _World:
                 PlaybackPositionTicks=0 if day else rng.choice((0, 300000000))))
             self.watched["", number] = {*days, *filter(None, (day,))}
         self.plex, self.jellyfin = _Plex(*plex), _Jellyfin(*jellyfin)
-        self.kept = {"plex": None, "jellyfin": None, "letterboxd": None}
+        self.trakt = _Trakt()
+        for film in self.FILMS:
+            if rng.random() < 0.4:
+                day = rng.choice(("", "2020-04-04", "2023-05-05"))
+                self.trakt.plays.append(
+                    (("movie", self.trakt._known({"tmdb": film.tmdb})),
+                     day + "T12:00:00.000Z" if day else None))
+                self.watched[film.tmdb].update(filter(None, (day,)))
+        self.kept = {"plex": None, "jellyfin": None, "letterboxd": None, "trakt": None}
 
     def _open(self, name):
         if name == "plex":
             return PlexSync(self.plex)
         if name == "jellyfin":
             return JellyfinSync(self.jellyfin)
+        if name == "trakt":
+            return TraktSync(self.trakt)
         _export(self.monkeypatch, self.site, made=TODAY)
         return LetterboxdSync("export.zip", self.path)
 
@@ -461,12 +694,12 @@ class _World:
 
 
 @pytest.mark.parametrize("seed", range(60))
-def test_three_providers_settle_and_invent_no_day(seed, monkeypatch, tmp_path):
+def test_every_provider_settles_and_invent_no_day(seed, monkeypatch, tmp_path):
     rng = random.Random(seed)
     world = _World(rng, monkeypatch, tmp_path / "import.csv")
     names = sorted(world.kept)
     routes = [(one, other) for one in names for other in names if one != other]
-    for _ in range(12):
+    for _ in range(20):
         world.sync(*rng.choice(routes))
         if rng.random() < 0.4:
             world.upload()
@@ -477,7 +710,7 @@ def test_three_providers_settle_and_invent_no_day(seed, monkeypatch, tmp_path):
     assert not any(world.sync(*route) for route in routes)
     for film in world.site:
         assert set(film.dates) <= world.watched[film.tmdb]
-    for name in ("plex", "jellyfin"):
+    for name in ("plex", "jellyfin", "trakt"):
         for state in world._open(name).read(world.kept[name]).items:
             key = ("", state.at[1]) if state.at else state.film.tmdb
             assert set(state.dates) <= world.watched[key]
