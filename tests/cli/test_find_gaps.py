@@ -68,6 +68,23 @@ class TestEpisodes:
                                                  folder)
         assert entries == []
 
+    @pytest.mark.parametrize("folder", ["4", "04"])
+    def test_a_bare_number_that_is_the_files_season_names_it(self, folder):
+        entries, _count = find_gaps.episode_gaps(
+            ["Moss S04E01.mkv", "Moss S04E03.mkv", "Trailer.mkv"], folder)
+        assert entries == ["S04E02"]
+
+    @pytest.mark.parametrize("folder,names", [
+        ("2", ["Moss S03E01.mkv", "Moss S03E02.mkv"]),
+        ("3", ["Moss S02E01.mkv", "Moss S03E01.mkv"]),
+        ("3 Discs", ["Moss S03E01.mkv", "Moss S03E02.mkv"]),
+        ("Moss", ["Moss S03E01.mkv", "Moss S03E02.mkv"]),
+    ])
+    def test_a_folder_not_named_for_the_files_season_is_missing_the_others(
+            self, folder, names):
+        entries, _count = find_gaps.episode_gaps(names, folder)
+        assert "S01 (the whole season)" in entries
+
     def test_one_episode_on_its_own_is_a_run(self):
         entries, _count = find_gaps.episode_gaps(["S01E03.mkv"], "Season 1")
         assert entries == ["S01E01-E02"]
@@ -193,6 +210,51 @@ class TestFolders:
         assert _tree(tmp_path) == ["lib", "`-- Show/",
                                    "    |-- Season 1 (folder)",
                                    "    `-- Season 2 (folder)"]
+
+    @staticmethod
+    def _seasons(root, folders):
+        """A show "Moss" of three episodes a folder, {folder: its season}."""
+        _touch(root, *("Moss/%s/Moss S%02dE%02d.mkv" % (folder, season, episode)
+                       for folder, season in folders.items()
+                       for episode in (1, 2, 3)))
+
+    @pytest.mark.parametrize("folders", [
+        {"1": 1, "2": 2, "3": 3},
+        {"01": 1, "02": 2, "03": 3},
+        {"0": 0, "1": 1, "2": 2},
+        {"Season 1": 1, "2": 2, "Season 3": 3},
+    ])
+    def test_bare_season_folders_with_nothing_missing(self, tmp_path, folders):
+        self._seasons(tmp_path, folders)
+        assert _tree(tmp_path) == ["lib"]
+
+    @pytest.mark.parametrize("folders,missing", [
+        ({"1": 1, "3": 3}, ["2 (folder)"]),
+        ({"3": 3}, ["1-2 (folder)"]),
+        # Too thin to be a run of plain numbers, but seasons all the same.
+        ({"2": 2, "9": 9}, ["1 (folder)", "3-8 (folder)"]),
+        ({"Season 1": 1, "2": 2, "Season 4": 4}, ["Season 3 (folder)"]),
+        # Discs of one season: a run of numbers, not of seasons.
+        ({"1": 1, "3": 1}, ["2 (folder)"]),
+    ])
+    def test_the_parent_reports_a_missing_bare_folder_once(
+            self, tmp_path, folders, missing):
+        self._seasons(tmp_path, folders)
+        assert _tree(tmp_path) == ["lib", "`-- Moss/"] + [
+            "    %s-- %s" % ("`" if entry == missing[-1] else "|", entry)
+            for entry in missing]
+
+    def test_extras_beside_a_bare_season_folder_hide_nothing(self, tmp_path):
+        self._seasons(tmp_path, {"3": 3})
+        _touch(tmp_path, "Moss/Extras/a.mkv", "Moss/Interviews/a.mkv",
+               "Moss/Trailers/a.mkv")
+        assert _tree(tmp_path) == ["lib", "`-- Moss/",
+                                   "    `-- 1-2 (folder)"]
+
+    def test_a_lone_numbered_folder_of_something_else_is_no_season(
+            self, tmp_path):
+        _touch(tmp_path, "Moss/3/01.mp3", "Moss/3/02.mp3")
+        assert _tree(tmp_path) == ["lib"]
 
     def test_numbered_folders_are_a_run(self, tmp_path):
         _touch(tmp_path, "Books/01 One/a.mp3", "Books/02 Two/a.mp3",
