@@ -65,7 +65,8 @@ with `-a`, `-b` or `-s`.
 **A file that holds several cuts keeps them.** Such a Matroska file has an
 *ordered edition* for each cut, with chapters of its own. Its converted copy is
 combined by `mkvmerge` with or without `-k`, since ffmpeg would write the
-chapters of every cut as one list. Without `mkvmerge` the file is refused before it is
+chapters of every cut as one list. The encode gets a keyframe wherever one of the cuts
+jumps to, so a player can go on there at once. Without `mkvmerge` the file is refused before it is
 encoded.
 
 ## Chapters (`-A`)
