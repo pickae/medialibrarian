@@ -1,5 +1,9 @@
 """content-census: what a media library HOLDS, as five reports.
 
+With -p they are counted off a Plex server instead of off a walk of the
+disks, and three more come with them: the unique films or shows the server
+recognises, and its extras by type.
+
 The spec below is data, rendered and parsed by medialib.lib.clioptions, so the
 help page and every refusal come out of the one renderer every command shares.
 What reaches a terminal is pinned byte for byte by the recorded contract under
@@ -9,7 +13,7 @@ tests/data/cliContract rather than described here.
 import sys
 
 from medialib import commands
-from medialib.cli import census_run
+from medialib.cli import census_plex, census_run
 from medialib.launch import launch
 from medialib.lib import clioptions
 
@@ -23,10 +27,20 @@ Argument:
                     censused as its own library, which is what lets
                     content-census-bi tell them apart afterwards - and each is
                     read by a worker of its own, since several paths means
-                    several disks.
+                    several disks. With -p each is instead the title of a
+                    library on the Plex server.
 Options:"""
 
 OPT_SPEC = """
+p |  | Count the Plex libraries named in the arguments instead of folders:
+                    each <inputPath> is then the title of a library on the
+                    server plexUrl names (or its section key), and the census
+                    counts what Plex HOLDS - unique films rather than only
+                    files, with editions, duplicates and the extras of each
+                    counted beside them, and the facets Plex filters on with
+                    them. One title is one library however many drives its
+                    files sit on. Needs the plexUrl and plexToken settings;
+                    -d and -u have no meaning here and are refused.
 d | <levels> | Take the libraries <levels> level(s) BELOW each <inputPath>
                     instead of the paths themselves: -d 1 makes every subfolder
                     of a given path a library of its own, -d 2 every grandchild,
@@ -50,7 +64,9 @@ a |  | Also judge each file's size: the audio, video and images
                     for what it is - so a library can be counted by how much of
                     it is worth re-encoding. Off by default because the reading
                     behind it costs a decode of every picture, which over a
-                    library of scans is a run of its own.
+                    library of scans is a run of its own. Under -p the verdicts
+                    are made from what the server states of each file, and cost
+                    no reading at all.
 u |  | Update the last census instead of repeating it: a file whose
                     path and size are the ones in the reports this run is about
                     to replace keeps its row, and only the others are read. Files
@@ -75,9 +91,10 @@ OPT_CHECKS = """
 d | nonNegInt | depth in levels
 """
 
-OPT_VARS = "d:depth o:outDir a:judgeSize u:updateLast b:runBI"
+OPT_VARS = "p d:depth o:outDir a:judgeSize u:updateLast b:runBI"
 OPT_COLUMN = 20
-OPT_LONG = "d:depth o:output-dir a:adequacy u:update b:build-cubes t:tsv h:help"
+OPT_LONG = ("p:plex d:depth o:output-dir a:adequacy u:update b:build-cubes "
+            "t:tsv h:help")
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -111,10 +128,25 @@ def main(argv: list[str], program: str = "content-census",
         return status
 
     # -t is a flag the script acts on itself rather than a value, so it is read
-    # from what the parse recorded as given.
+    # from what the parse recorded as given. As is -p: it changes what the
+    # arguments NAME, which is the whole of the run below.
     tab = "t" in result.given
+    plex = "p" in result.given
     script_dir = script_dir or commands.script_dir()
     try:
+        if plex:
+            return census_plex.run(
+                arguments=result.positionals,
+                depth=int(result.values["depth"] or 0),
+                update=bool(result.values["updateLast"]),
+                out_dir=result.values["outDir"],
+                run_bi=bool(result.values["runBI"]),
+                separator="\t" if tab else ",",
+                extension="tsv" if tab else "csv",
+                script_dir=script_dir,
+                program=program,
+                adequacy=bool(result.values["judgeSize"]),
+            )
         return census_run.run(
             arguments=result.positionals,
             depth=int(result.values["depth"] or 0),

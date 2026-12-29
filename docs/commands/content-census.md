@@ -1,16 +1,19 @@
 # `content-census`
 
 Reads a library and writes down what is in it: one row per file, one report per
-content type (audio, video, images, books, comics).
+content type (audio, video, images, books, comics). With `-p` it reads a
+library off a **Plex server** instead of off a walk of the disks, and counts
+what the server recognises: unique films rather than only files, with the
+editions, duplicates and extras of each counted beside them.
 
     content-census [options] <inputPath>...
 
 | At a glance | |
 | --- | --- |
-| **Takes** | one or more library folders, read recursively |
-| **Writes** | one report per content type, into the folder that was censused and named after it (`-o` puts them elsewhere) |
-| **Input** | never changed: nothing in the tree is renamed, moved or converted |
-| **Network** | none unless the run is given `-A` and a vision model is configured for borderline PDFs (`comicPdfLlm`) |
+| **Takes** | one or more library folders, read recursively — or, with `-p`, the titles of Plex libraries |
+| **Writes** | one report per content type, into the folder that was censused and named after it (`-o` puts them elsewhere; a `-p` run without `-o` writes into the working directory) |
+| **Input** | never changed: nothing in the tree is renamed, moved or converted; a `-p` run never touches the disks at all |
+| **Network** | none unless the run is given `-A` and a vision model is configured for borderline PDFs (`comicPdfLlm`) — or `-p`, which reads the Plex server `plexUrl` names |
 
 ## Default behavior
 
@@ -56,10 +59,11 @@ down into without a second census.
 
 | Option | Effect |
 | --- | --- |
+| `-p` | counts the **Plex libraries** named in the arguments instead of folders ([below](#counting-a-plex-library--p)) |
 | `-o <dir>` | writes the reports there. The folder is **made if it is not there yet** — pointing a run at a fresh `~/reports/tonight` needs no `mkdir` first — and given back again if the run then refuses, so "nothing was changed" stays true of directories too |
-| `-d <levels>` | takes the libraries from below the paths given ([above](#several-libraries-at-once)) |
+| `-d <levels>` | takes the libraries from below the paths given ([above](#several-libraries-at-once)); refused under `-p` |
 | `-a` | judges every file starved, adequate or generous ([below](#adequacy--a)) |
-| `-u` | reads only what is new or changed since the last census ([below](#updating-the-last-census--u)) |
+| `-u` | reads only what is new or changed since the last census ([below](#updating-the-last-census--u)); refused under `-p` |
 | `-b` | builds the cubes in the same command ([below](#building-the-cubes--b)) |
 | `-t` | writes `.tsv` instead of `.csv` |
 
@@ -123,6 +127,106 @@ picture, which over a library of scans is a run of its own.
   `adequate`, which leaves the reading that still means something: whether
   re-encoding would save anything.
 
+## Counting a Plex library (`-p`)
+
+**`-p` counts what the server holds rather than what the disks hold.** Each
+argument then names a library on the Plex server — by its title in any case
+(`content-census -p Films`), or by its section key — and **one name is one
+library however many drives its files sit on**: the server already knows where
+every file lies, so a library spread over five disks is named once and counted
+whole. No disk is read at all; the run talks to the server `plexUrl` names with
+the token `plexToken` names ([settings](../settings.md)), over the same
+connector `ingest-movies` and `videoserver-sync` reach a server with.
+
+**No viewing statistics anywhere.** How often a film was played, when it was
+last watched, the play history and the account's own stars are asked for
+nowhere and written nowhere: the readers ask what a library HOLDS, and a play
+has no column to land in.
+
+### What is counted
+
+A run writes up to three reports per library, named after it like every other
+report here (`videoFilms.csv`, `moviesFilms.csv`, `extrasFilms.csv`; a title
+holding a path separator has it turned into a dash):
+
+- **`video<Lib>` — every file, as the disk census counts them.** One row per
+  file the server lists, under the very columns the video report above is
+  written with, filled from what the server states of each file: size, length,
+  resolution, frame rate, codecs, container, channels. A column the section
+  listing does not state stays **empty** — the subtitle tracks, the chapter
+  marks and the dynamic range are not among what a server answers a section
+  with, and an empty cell is the honest spelling of *nobody stated it*. The
+  `videoBitrateBitsPerSecond` is the container's overall rate as the server
+  scanned it, audio included, where a disk census subtracts the audio's share
+  because it can read the streams.
+- **`movies<Lib>` / `shows<Lib>` — the unique works, which is the count a
+  folder walk cannot make.** One row per film (or per show), holding the
+  facets Plex files it under — release **year** and **decade**, **genres**,
+  countries, content rating, collections, studios, and its TMDb/IMDb/TVDB ids
+  — beside the counts of what the library holds of it:
+
+  | Column | Counts |
+  | --- | --- |
+  | `items` | the server's entries for the work: a film matched twice is two items, an edition a third |
+  | `editions` | distinct edition titles among them ("Extended", "Director's Cut" …) |
+  | `duplicates` | copies beyond the first of each edition — what is left when the editions and one plain copy are taken out |
+  | `splitItems` | items held in more than one file, a film split across CD1 and CD2 |
+  | `fileCount`, `sizeBytes`, `durationSeconds` | every file of every item added up: what the library HOLDS, copies and all |
+  | `extras` | the extras attached to any of its items, by the report below |
+
+  Two items are one work when the server matched them to the same catalogue id,
+  or when they carry no id and share a title and a year. A show library counts
+  the same way per **episode slot** (season and number: two files matching one
+  episode are that episode twice), with `episodes` and `seasons` — the special
+  features' season 0 among them, as the server states it — in place of
+  `items`/`editions`.
+- **`extras<Lib>` — the bonus material, by its type.** One row per extra
+  attached to anything in the library, typed by the server's own word for it
+  (`trailer`, `deletedScene`, `featurette`, `interview`, `behindTheScenes`,
+  `sceneOrSample` …), named after the work it hangs off, with what the server
+  states of it: length, codec, container, resolution, and the file where there
+  is one. An extra streamed from Plex's own catalogue rather than scanned from
+  a disk has no file and no size, and is counted anyway. In a show library an
+  extra attached to an episode is counted under its **show**. A server that
+  runs no extras discovery holds nothing here, and the report says so by being
+  absent.
+
+An extra the section itself lists as an item of its own is counted once, under
+its item: a film is not also a bonus feature.
+
+### How the options behave here
+
+- `-o` and `-t` mean what they mean everywhere. With no `-o` the reports land
+  in the **working directory**: a Plex library has no folder of its own to be
+  written into.
+- `-b` builds the cubes of every report this run wrote, the three new types
+  included — their axes are the facets above, and
+  [`content-census-bi`](content-census-bi.md) learns them the same way it
+  learned any type.
+- `-a` works, and is the one thing a Plex run gets **cheaper** at: the
+  verdicts are made from what the server states of each file (codec, pixels,
+  frame rate, bitrate) against the same model, and cost no decode of a single
+  picture. Grain stays the one unmeasured axis, weighed as an ordinary
+  picture — the forgiving direction, exactly as under a disk run.
+- `-d` and `-u` are **refused**: levels-below-a-path is a way of cutting up
+  folders, and a Plex library is one library outright; and `-u` compares a
+  file's path and size *on disk* with the last reports, which a run that never
+  reads the disks has nothing to compare against. A `-p` run re-reads the
+  server's listings whole every time — a read of listings, not of files.
+
+### Refusals, and what a stop keeps
+
+A name no library answers to is refused up front, listing what the server
+does hold; a music or photo library named is refused by its kind; two names
+whose reports would collide are refused naming both — the same rules the
+folder arguments go through. A library that holds nothing is said, and makes
+no report.
+
+`Ctrl+C` stops between two reads and still writes the reports for what was
+read — with the extras of a library counted only up to the stop, said so —
+and builds no cubes from them, for the reason the disk run's has: a cube says
+nothing about how complete the thing it was built from is.
+
 ## Worth knowing about the reports
 
 | Where | Worth knowing |
@@ -159,6 +263,9 @@ finds *under* one path are censused one after the other inside its worker, since
 they share its head. Books are the exception to the serial half: their cost is a
 text conversion on the CPU, not a read on the disk, so the books of a library run
 one per core while the rest of it still goes through one at a time.
+
+A `-p` run reads **no disk at all** ([above](#counting-a-plex-library--p)): the
+server answers from its listings, and one process asks it library by library.
 
 `Ctrl+C` stops the walk but still writes the reports for the files already read,
 in every library that was being read — and does not build cubes from them.

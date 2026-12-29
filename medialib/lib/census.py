@@ -48,6 +48,28 @@ COLUMNS = {
     "books": ("path", "sizeBytes", "pages", "words", "characters"),
     "comics": ("path", "sizeBytes", "pages", "firstPageResolution", "container",
                "imageCodec", "pixels"),
+    # The last three are what a ``content-census -p`` run adds: one per kind
+    # of thing a Plex library holds beside the files themselves - the unique
+    # films or shows it recognises, with the facets its own filter panel
+    # offers and the counts of what each of them is held in, and every extra
+    # attached to anything in the library, by the type Plex gives it. The
+    # video report of a Plex run is the video report above, filled from what
+    # the server states rather than from a probe. These names are the cubes'
+    # too (cubes.COLUMN_SPECS), which is where the two are kept from
+    # drifting.
+    "movies": ("ratingKey", "title", "originalTitle", "year", "decade", "tmdb",
+               "imdb", "tvdb", "genres", "countries", "contentRating",
+               "collections", "studios", "items", "editions", "duplicates",
+               "splitItems", "fileCount", "sizeBytes", "durationSeconds",
+               "extras"),
+    "shows": ("ratingKey", "title", "year", "decade", "tmdb", "imdb", "tvdb",
+              "genres", "countries", "contentRating", "collections", "studios",
+              "episodes", "seasons", "duplicates", "splitItems", "fileCount",
+              "sizeBytes", "durationSeconds", "extras"),
+    "extras": ("ratingKey", "title", "extraType", "parentKind",
+               "parentRatingKey", "parentTitle", "parentYear", "parentDecade",
+               "file", "sizeBytes", "durationSeconds", "videoCodec",
+               "container", "resolution"),
 }
 
 

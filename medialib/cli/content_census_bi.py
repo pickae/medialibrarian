@@ -34,7 +34,8 @@ USAGE_HEAD = """Usage:
     {program} [options] <reportPath>...
 Arguments:
     <reportPath>    A census report (audio*.csv, video*.csv, images*.csv,
-                    books*.csv, comics*.csv, or the .tsv of each), or a folder to
+                    books*.csv, comics*.csv, movies*.csv, shows*.csv,
+                    extras*.csv, or the .tsv of each), or a folder to
                     look for them in, recursively. Several may be given,
                     including several libraries' worth of the same type: they are
                     loaded into one cube per type and stay separable along its
@@ -378,8 +379,11 @@ def report_counts(db_path: str, built) -> None:
                   if proc.returncode == 0 else "")
         files, _, rest = counts.partition("|")
         size, _, buckets = rest.partition("|")
-        log("%s: %s file(s) of %s rolled up into %s bucket(s) in %sCube"
-            % (content, files or "?",
+        # Named after what the rows of each type ARE: files for the five a
+        # disk census writes, unique films, unique shows and extras for the
+        # three a Plex run adds.
+        log("%s: %s %s of %s rolled up into %s bucket(s) in %sCube"
+            % (content, files or "?", cubes.count_measure(content),
                formatting.fmt_bytes(size) if size.isdigit() else "?",
                buckets or "?", content))
 

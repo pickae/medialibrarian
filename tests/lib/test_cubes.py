@@ -9,7 +9,86 @@ import re
 
 import pytest
 
-from medialib.lib import codecs, cubes
+from medialib.lib import census, censusviewer, codecs, cubes
+
+
+class TestThePlexCubes:
+    """The three a ``content-census -p`` run adds: unique films, unique
+    shows and extras. What is pinned here is what makes them theirs - the
+    count of their rows under their own name, the facets Plex files a film
+    or show under as axes, and the one word ("extras") that means a COUNT
+    in one of them and a SUM in another."""
+
+    PLEX_TYPES = ("movies", "shows", "extras")
+
+    @pytest.mark.parametrize("content", PLEX_TYPES)
+    def test_the_columns_agree_with_what_the_census_writes(self, content):
+        assert cubes.column_names(content).split() == \
+            list(census.COLUMNS[content])
+
+    @pytest.mark.parametrize("content", PLEX_TYPES)
+    def test_every_cube_is_split_by_library(self, content):
+        assert cubes.DIMENSIONS[content][0] == "library"
+
+    @pytest.mark.parametrize("content", PLEX_TYPES)
+    def test_a_measure_is_never_also_a_dimension(self, content):
+        assert not set(cubes.MEASURES[content]) & set(cubes.DIMENSIONS[content])
+
+    @pytest.mark.parametrize("content,counted", [
+        ("movies", "titles"), ("shows", "series"), ("extras", "extras")])
+    def test_each_counts_its_rows_under_its_own_name(self, content, counted):
+        assert cubes.count_measure(content) == counted
+        assert f"COUNT(*) AS {counted}" in cubes.cube_sql(content)
+
+    def test_the_films_cube_sums_what_the_library_holds_of_each(self):
+        sql = cubes.cube_sql("movies")
+        for measure in ("items", "editions", "duplicates", "splitItems",
+                        "fileCount", "sizeBytes", "durationSeconds", "extras"):
+            assert f"SUM({measure}) AS {measure}" in sql
+
+    def test_extras_is_a_sum_in_one_cube_and_a_count_in_another(self):
+        """A row of the movies cube is a film that HOLDS extras; a row of
+        the extras cube IS one. Same word, two readings, each where it
+        belongs."""
+        assert "SUM(extras) AS extras" in cubes.cube_sql("movies")
+        assert "COUNT(*) AS extras" in cubes.cube_sql("extras")
+
+    @pytest.mark.parametrize("content", PLEX_TYPES)
+    def test_the_fact_view_defines_every_axis_the_cube_groups_by(self,
+                                                                 content):
+        view = cubes.fact_sql(content)
+        for axis in cubes.DIMENSIONS[content]:
+            assert "AS %s," % axis in view or "AS %s\n" % axis in view, axis
+
+    @pytest.mark.parametrize("content,axis,fragment", [
+        ("movies", "genre", cubes.text_dimension("genres")),
+        ("movies", "decade", cubes.number_dimension("decade")),
+        ("shows", "studio", cubes.text_dimension("studios")),
+        ("extras", "extraType", cubes.text_dimension("extraType"))])
+    def test_a_facet_is_bucketed_where_the_cube_groups_by_it(
+            self, content, axis, fragment):
+        """The bucket beside the raw column where the two differ in name, so
+        the drill-through still holds what the server actually said."""
+        view = cubes.fact_sql(content)
+        assert fragment in view
+        assert "AS %s," % axis in view or "AS %s\n" % axis in view
+
+    def test_the_prefix_names_the_type_without_stealing_an_old_one(self):
+        assert cubes.report_type("moviesFilms.csv") == "movies"
+        assert cubes.report_type("showsSeries.tsv") == "shows"
+        assert cubes.report_type("extrasMovies.csv") == "extras"
+        assert cubes.report_type("videoFilms.csv") == "video"
+        assert cubes.report_type("MOVIESX.CSV") == "movies"
+
+    def test_the_page_opens_each_on_its_own_question(self):
+        assert censusviewer.viewer_opening_axis("movies") == "genre"
+        assert censusviewer.viewer_opening_axis("shows") == "genre"
+        assert censusviewer.viewer_opening_axis("extras") == "extraType"
+        grain = censusviewer.viewer_grain_export_sql("shows", "/tmp/x.csv")
+        assert "COUNT(*) AS series" in grain
+        assert "SUM(episodes)" in grain
+        assert censusviewer.viewer_column_type("titles") == "integer"
+        assert censusviewer.viewer_column_type("sizeGigabytes") == "float"
 
 
 class TestWhichReportIsWhich:

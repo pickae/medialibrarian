@@ -297,3 +297,205 @@ def test_rescan_matches_windows_paths_with_backslashes(monkeypatch):
     server.rescan(r"D:\Media\Films\Lantern (2007)")
     assert asked[-1] == ("/library/sections/7/refresh",
                          (("path", r"D:\Media\Films\Lantern (2007)"),))
+
+
+# --- the reading a census counts with --------------------------------------------
+# The section listing and the extras shelf as the census reads them: every
+# facet, every file, every extra by its type - and no viewing statistic
+# anywhere, because none of these readers asks for one.
+
+_CENSUS_XML = {
+    ("/library/sections", ()): """<MediaContainer>
+<Directory key="2" type="movie" title="Films"/>
+<Directory key="3" type="show" title="Series"/>
+<Directory key="4" type="music" title="Tunes"/></MediaContainer>""",
+    ("/library/sections/2/all", (("type", "1"), ("includeGuids", "1"))): """\
+<MediaContainer>
+<Video ratingKey="11" title="Lantern" originalTitle="The Lantern" year="2007"
+       contentRating="PG" studio="Harbour Pictures; Quay Films">
+  <Guid id="tmdb://42"/><Guid id="imdb://tt0101000"/>
+  <Genre tag="Drama"/><Genre tag="Crime"/><Country tag="USA"/>
+  <Collection tag="Classics"/>
+  <Media duration="7560000" bitrate="8000" width="1920" height="1080"
+         videoFrameRate="24p" videoCodec="hevc" audioChannels="6"
+         audioCodec="dts" audioBitrate="640" container="matroska">
+    <Part file="/mnt/one/Lantern.mkv" size="7516446712" duration="7560000"
+          container="matroska"/>
+  </Media>
+</Video>
+<Video ratingKey="12" title="Lantern" year="2007" editionTitle="Extended">
+  <Guid id="tmdb://42"/>
+  <Media duration="8100000" bitrate="6000" width="1920" height="1080"
+         videoFrameRate="23.976" videoCodec="x264" audioChannels="2"
+         audioCodec="aac" container="mp4">
+    <Part file="/mnt/two/Lantern Extended.mkv" size="4000000000"
+          duration="8100000"/>
+  </Media>
+</Video>
+</MediaContainer>""",
+    ("/library/sections/3/all", (("type", "2"), ("includeGuids", "1"))): """\
+<MediaContainer>
+<Directory ratingKey="50" title="Tin Whistle" year="2011"
+           contentRating="TV-G" studio="Quay Studios">
+  <Guid id="tvdb://77"/><Genre tag="Comedy"/><Country tag="UK"/></Directory>
+</MediaContainer>""",
+    ("/library/sections/3/all", (("type", "4"), ("includeGuids", "1"))): """\
+<MediaContainer>
+<Video ratingKey="99" type="episode" title="Reeds"
+       grandparentRatingKey="50" grandparentTitle="Tin Whistle"
+       parentIndex="1" index="2" viewCount="3" lastViewedAt="1791921616">
+  <Media duration="1500000" bitrate="4000" width="1280" height="720"
+         videoFrameRate="25p" videoCodec="avc" audioChannels="2"
+         audioCodec="aac" container="mkv">
+    <Part file="/tv/Tin Whistle/Season 01/e02.mkv" size="700000000"
+          duration="1500000"/>
+  </Media>
+</Video>
+</MediaContainer>""",
+    ("/library/metadata/11/extras", ()): """<MediaContainer>
+<Video ratingKey="900" type="clip" subtype="trailer" extraType="1"
+       title="Trailer" duration="90000">
+  <Media duration="90000" bitrate="2500" width="1280" height="720"
+         videoCodec="h264" container="mp4">
+    <Part file="/mnt/one/trailers/lantern.mkv" size="12000000"
+          duration="90000"/>
+  </Media>
+</Video>
+<Video ratingKey="901" type="clip" extraType="10" title="Making of">
+  <Media duration="600000" bitrate="1500" width="720" height="480"
+         videoCodec="h264" container="mp4">
+    <Part key="/library/metadata/901/parts/mp4-1500" container="mp4"/>
+  </Media>
+</Video>
+<Video ratingKey="902" type="clip" extraType="99" title="Odd one"/>
+<Video ratingKey="900" type="clip" subtype="trailer" extraType="1"
+       title="Trailer"/>
+</MediaContainer>""",
+}
+
+
+@pytest.fixture
+def census_server(monkeypatch):
+    """A server whose every ask is answered from _CENSUS_XML, recording what
+    was asked: an ask no fixture answers is a test failure, not an empty
+    answer."""
+    asked = []
+
+    def ask(path, params=(), method="GET"):
+        asked.append((path, tuple(params)))
+        xml = _CENSUS_XML.get((path, tuple(params)))
+        assert xml is not None, "unexpected ask: %s %s" % (path, params)
+        return plexserver.ET.fromstring(xml)
+
+    server = plexserver.Server("http://plex:32400", "t")
+    monkeypatch.setattr(server, "_ask", ask)
+    return server, asked
+
+
+def test_libraries_lists_every_kind_including_what_the_census_will_not_count(
+        census_server):
+    server, _asked = census_server
+    assert server.libraries() == [("2", "Films", "movie"),
+                                  ("3", "Series", "show"),
+                                  ("4", "Tunes", "music")]
+
+
+def test_section_named_answers_to_a_title_in_any_case_or_to_the_key(
+        census_server):
+    server, _asked = census_server
+    assert server.section_named("films") == ("2", "Films", "movie")
+    assert server.section_named("FILMS ") == ("2", "Films", "movie")
+    assert server.section_named("3") == ("3", "Series", "show")
+    assert server.section_named("Tunes") == ("4", "Tunes", "music")
+    assert server.section_named("Nope") is None
+
+
+def test_an_empty_name_is_no_search_at_all(census_server):
+    server, asked = census_server
+    assert server.section_named("  ") is None
+    assert asked == []
+
+
+def test_the_films_are_read_with_their_facets_ids_and_files(census_server):
+    server, asked = census_server
+    films = server.library_items("2", "movie")
+    lantern, extended = films
+    assert (lantern.rating_key, lantern.kind, lantern.title) == ("11", "movie",
+                                                                "Lantern")
+    assert lantern.original_title == "The Lantern"
+    assert lantern.year == "2007" and lantern.edition == ""
+    assert lantern.content_rating == "PG"
+    assert lantern.studios == ("Harbour Pictures", "Quay Films")
+    assert lantern.ids == {"tmdb": "42", "imdb": "tt0101000"}
+    assert lantern.genres == ("Drama", "Crime")
+    assert lantern.countries == ("USA",)
+    assert lantern.collections == ("Classics",)
+    media = lantern.media[0]
+    assert media.parts[0] == plexserver.ItemPart(
+        "/mnt/one/Lantern.mkv", 7516446712, 7560000, "matroska")
+    assert (media.frame_rate, media.video_codec, media.audio_channels,
+            media.audio_codec, media.audio_bitrate) == ("24p", "hevc", 6,
+                                                        "dts", 640)
+    assert extended.edition == "Extended"
+    # One request for the whole section, with the ids it needs to tell one
+    # film from another same-named one.
+    assert asked == [("/library/sections/2/all",
+                      (("type", "1"), ("includeGuids", "1")))]
+
+
+def test_a_show_library_reads_its_shows_then_its_episodes(census_server):
+    server, asked = census_server
+    shows = server.library_items("3", "show")
+    tin, reeds = shows
+    assert (tin.rating_key, tin.kind) == ("50", "show")
+    assert (tin.year, tin.content_rating, tin.studios) == ("2011", "TV-G",
+                                                           ("Quay Studios",))
+    assert tin.ids == {"tvdb": "77"} and tin.genres == ("Comedy",)
+    assert (reeds.kind, reeds.season, reeds.episode) == ("episode", "1", "2")
+    assert (reeds.parent, reeds.parent_title) == ("50", "Tin Whistle")
+    assert reeds.media[0].parts[0].file == "/tv/Tin Whistle/Season 01/e02.mkv"
+    assert asked == [("/library/sections/3/all",
+                      (("type", "2"), ("includeGuids", "1"))),
+                     ("/library/sections/3/all",
+                      (("type", "4"), ("includeGuids", "1")))]
+
+
+def test_no_field_of_a_census_record_is_a_viewing_statistic():
+    """The episode fixture above carries viewCount and lastViewedAt, and the
+    record built from it holds neither: there is no field for a play
+    statistic to land in. Nor an account's own stars - content_rating is the
+    film's classification, not anybody's opinion of it."""
+    for record in (plexserver.LibraryItem, plexserver.LibraryExtra,
+                   plexserver.ItemMedia, plexserver.ItemPart):
+        names = record._fields
+        assert not any("view" in name for name in names), record
+        assert "userrating" not in names and "rating" not in names, record
+
+
+def test_extras_are_typed_by_plex_s_own_word_and_listed_once(census_server):
+    server, asked = census_server
+    extras = server.item_extras("11")
+    trailer, making, odd = extras
+    assert [e.rating_key for e in extras] == ["900", "901", "902"]
+    assert trailer.extra_type == "trailer"          # the subtype, preferred
+    assert trailer.file == "/mnt/one/trailers/lantern.mkv"
+    assert trailer.size == 12000000 and trailer.duration == 90000
+    assert (trailer.width, trailer.video_codec, trailer.container) == (1280,
+                                                                       "h264",
+                                                                       "mp4")
+    assert making.extra_type == "featurette"       # else the number's name
+    assert making.file == ""                       # kept only online
+    assert making.duration == 600000
+    assert odd.extra_type == ""                    # a number nothing names
+    assert asked == [("/library/metadata/11/extras", ())]
+
+
+def test_the_census_readers_never_ask_for_a_play(census_server):
+    server, asked = census_server
+    server.libraries()
+    server.library_items("2", "movie")
+    server.library_items("3", "show")
+    server.item_extras("11")
+    joined = " ".join(path + " " + repr(params) for path, params in asked)
+    assert "history" not in joined
+    assert "lastViewedAt" not in joined and "viewCount" not in joined

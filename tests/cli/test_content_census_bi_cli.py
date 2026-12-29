@@ -169,7 +169,7 @@ class TestTheCountsSaidAsTheCubesAreBuilt:
     def test_at_the_ordinary_verbosity_the_counts_say_the_size(
             self, bi):
         log = bi.bi(bi.reports, "-o", bi.work / "plain.duckdb")
-        assert ("books: 2 file(s) of 120.0 kB rolled up into" in log)
+        assert ("books: 2 files of 120.0 kB rolled up into" in log)
         assert "all of it" not in log
 
     def test_quiet_says_no_totals(self, bi):
@@ -225,10 +225,10 @@ class TestTheClockTheLinesCarry:
 
     def test_under_verbose_the_lines_carry_a_clock(self, bi):
         log = bi.bi(bi.reports, "-v", "-o", bi.work / "clock.duckdb")
-        assert re.search(r"\[\d\d:\d\d:\d\d\] books: 2 file\(s\)", log), log
+        assert re.search(r"\[\d\d:\d\d:\d\d\] books: 2 files", log), log
         assert "==> books:" not in log
 
     def test_at_the_ordinary_verbosity_the_lines_keep_the_arrow(self, bi):
         log = bi.bi(bi.reports, "-o", bi.work / "arrow.duckdb")
-        assert re.search(r"==> books: 2 file\(s\)", log), log
+        assert re.search(r"==> books: 2 files", log), log
         assert re.search(r"\[\d\d:\d\d:\d\d\] books:", log) is None

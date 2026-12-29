@@ -21,7 +21,7 @@ With no options, a run:
 
 - looks for census reports recursively in any folder given
 - **rebuilds the database from nothing**, replacing the previous one only once the new one is complete
-- writes the `.duckdb` and the `.html` page beside the first audio, video, images, books or comics report, in that order (`-o`)
+- writes the `.duckdb` and the `.html` page beside the first report there is one for — audio, video, images, books, comics, movies, shows or extras, in that order (`-o`)
 - reports each cube as it is built - its files and their size - and its full totals under `-v`
 - exports no CSV and runs no query (`-e`, `-c`)
 

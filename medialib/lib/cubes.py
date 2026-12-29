@@ -4,11 +4,13 @@
 census report are MEASURES, which are DIMENSIONS, and what a raw column has to
 be turned into before it can be one.
 
-Five cubes and not one, for the same reason the census writes five reports: the
-interesting columns differ per content type. A film has a resolution, a frame rate
-and a dynamic range; an audiobook has channels; a novel has neither. Forcing all
-five into one table would give a fact table four fifths empty and a cube whose
-every axis is meaningless for four fifths of its rows.
+A cube per content type, for the same reason the census writes a report per
+content type: the interesting columns differ per type. A film has a resolution,
+a frame rate and a dynamic range; an audiobook has channels; a novel has neither.
+Forcing them all into one table would give a fact table most of its rows empty
+and a cube whose every axis is meaningless for most of its rows. The last three
+are the ones a ``content-census -p`` run adds - unique films, unique shows and
+extras, counted off a Plex server rather than off a walk of the disks.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from medialib.lib import (
 )
 
 # In the order the census writes them.
-TYPES = ("audio", "video", "images", "books", "comics")
+TYPES = ("audio", "video", "images", "books", "comics", "movies", "shows",
+         "extras")
 
 # Spelled out rather than sniffed, and the reader is given these types rather than
 # left to guess: a census column is empty when nobody stated the value, and a report
@@ -52,6 +55,36 @@ COLUMN_SPECS = {
     "comics": (("path", "VARCHAR"), ("sizeBytes", "BIGINT"), ("pages", "INTEGER"),
                ("firstPageResolution", "VARCHAR"), ("container", "VARCHAR"),
                ("imageCodec", "VARCHAR"), ("pixels", "BIGINT")),
+    # The three a Plex census adds (content-census -p), spelled from the
+    # same column lists the reports are written with. A row of movies or
+    # shows is one UNIQUE work - the grain a disk census has no words for -
+    # and a row of extras is one bonus file by its type.
+    "movies": (("ratingKey", "VARCHAR"), ("title", "VARCHAR"),
+               ("originalTitle", "VARCHAR"), ("year", "INTEGER"),
+               ("decade", "INTEGER"), ("tmdb", "VARCHAR"), ("imdb", "VARCHAR"),
+               ("tvdb", "VARCHAR"), ("genres", "VARCHAR"),
+               ("countries", "VARCHAR"), ("contentRating", "VARCHAR"),
+               ("collections", "VARCHAR"), ("studios", "VARCHAR"),
+               ("items", "BIGINT"), ("editions", "BIGINT"),
+               ("duplicates", "BIGINT"), ("splitItems", "BIGINT"),
+               ("fileCount", "BIGINT"), ("sizeBytes", "BIGINT"),
+               ("durationSeconds", "DOUBLE"), ("extras", "BIGINT")),
+    "shows": (("ratingKey", "VARCHAR"), ("title", "VARCHAR"),
+               ("year", "INTEGER"), ("decade", "INTEGER"), ("tmdb", "VARCHAR"),
+               ("imdb", "VARCHAR"), ("tvdb", "VARCHAR"), ("genres", "VARCHAR"),
+               ("countries", "VARCHAR"), ("contentRating", "VARCHAR"),
+               ("collections", "VARCHAR"), ("studios", "VARCHAR"),
+               ("episodes", "BIGINT"), ("seasons", "BIGINT"),
+               ("duplicates", "BIGINT"), ("splitItems", "BIGINT"),
+               ("fileCount", "BIGINT"), ("sizeBytes", "BIGINT"),
+               ("durationSeconds", "DOUBLE"), ("extras", "BIGINT")),
+    "extras": (("ratingKey", "VARCHAR"), ("title", "VARCHAR"),
+               ("extraType", "VARCHAR"), ("parentKind", "VARCHAR"),
+               ("parentRatingKey", "VARCHAR"), ("parentTitle", "VARCHAR"),
+               ("parentYear", "INTEGER"), ("parentDecade", "INTEGER"),
+               ("file", "VARCHAR"), ("sizeBytes", "BIGINT"),
+               ("durationSeconds", "DOUBLE"), ("videoCodec", "VARCHAR"),
+               ("container", "VARCHAR"), ("resolution", "VARCHAR")),
 }
 
 # Named once; the SQL below is generated from these, so adding an axis is one line
@@ -65,6 +98,16 @@ DIMENSIONS = {
                "sizeAdequacy"),
     "books": ("library", "format"),
     "comics": ("library", "resolution", "container", "imageCodec"),
+    # The facets Plex's own filter panel offers a film or a show library -
+    # genre, decade, country, content rating, collection, studio - so a cube
+    # of what a server holds answers what its UI answers. A facet holding
+    # several values buckets the combination as the report writes it; the
+    # raw column beside it keeps each value apart for anyone who needs it.
+    "movies": ("library", "decade", "genre", "country", "contentRating",
+               "collection", "studio"),
+    "shows": ("library", "decade", "genre", "country", "contentRating",
+              "collection", "studio"),
+    "extras": ("library", "extraType", "parentKind"),
 }
 
 # "files" is COUNT(*); the bitrates are duration-weighted; the rest are plain SUMs.
@@ -76,7 +119,30 @@ MEASURES = {
     "images": ("files", "sizeBytes", "pixels"),
     "books": ("files", "sizeBytes", "pages", "words", "characters"),
     "comics": ("files", "sizeBytes", "pages", "pixels"),
+    # The count a Plex cube opens with is the count of its ROWS - unique
+    # films, unique shows, extras - which is why they are named here rather
+    # than called "files": a row of the movies cube is not a file, and the
+    # files it holds are summed under their own name beside it.
+    "movies": ("titles", "items", "editions", "duplicates", "splitItems",
+               "fileCount", "sizeBytes", "durationSeconds", "extras"),
+    "shows": ("series", "episodes", "duplicates", "splitItems", "fileCount",
+              "sizeBytes", "durationSeconds", "extras"),
+    "extras": ("extras", "sizeBytes", "durationSeconds"),
 }
+
+# Which measure of each type is the COUNT of its rows, rendered as COUNT(*)
+# rather than summed: every type counts its own rows under its own name.
+COUNT_MEASURES = {
+    "audio": ("files",), "video": ("files",), "images": ("files",),
+    "books": ("files",), "comics": ("files",),
+    "movies": ("titles",), "shows": ("series",), "extras": ("extras",),
+}
+
+
+def count_measure(content: str) -> str:
+    """The name of that type's count of its rows - "files" for every type
+    but the Plex ones, which count what they are."""
+    return COUNT_MEASURES.get(content, ("files",))[0]
 
 _WEIGHTED = ("bitrateBitsPerSecond", "videoBitrateBitsPerSecond",
              "firstAudioBitrateBitsPerSecond")
@@ -362,6 +428,90 @@ SELECT
     words,
     characters
 FROM booksFiles;\n""")
+    if content == "movies":
+        # One row per UNIQUE FILM here, where every other fact view is one
+        # row per file: the axes above are the facets Plex files the film
+        # under, and the measures beside them are what the library holds of
+        # it - how many items, editions, copies and files, and the bytes and
+        # seconds they add up to. A facet holding several values keeps its
+        # raw column beside the bucketed one.
+        return (f"""CREATE OR REPLACE VIEW moviesFacts AS
+SELECT
+    ratingKey,
+    title,
+    originalTitle,
+    year,
+    {library} AS library,
+    {number_dimension('decade')} AS decade,
+    {text_dimension('genres')} AS genre,
+    genres,
+    {text_dimension('countries')} AS country,
+    countries,
+    {text_dimension('contentRating')} AS contentRating,
+    {text_dimension('collections')} AS collection,
+    collections,
+    {text_dimension('studios')} AS studio,
+    studios,
+    tmdb,
+    imdb,
+    tvdb,
+    items,
+    editions,
+    duplicates,
+    splitItems,
+    fileCount,
+    sizeBytes,
+    durationSeconds,
+    extras
+FROM moviesFiles;\n""")
+    if content == "shows":
+        return (f"""CREATE OR REPLACE VIEW showsFacts AS
+SELECT
+    ratingKey,
+    title,
+    year,
+    {library} AS library,
+    {number_dimension('decade')} AS decade,
+    {text_dimension('genres')} AS genre,
+    genres,
+    {text_dimension('countries')} AS country,
+    countries,
+    {text_dimension('contentRating')} AS contentRating,
+    {text_dimension('collections')} AS collection,
+    collections,
+    {text_dimension('studios')} AS studio,
+    studios,
+    tmdb,
+    imdb,
+    tvdb,
+    episodes,
+    seasons,
+    duplicates,
+    splitItems,
+    fileCount,
+    sizeBytes,
+    durationSeconds,
+    extras
+FROM showsFiles;\n""")
+    if content == "extras":
+        return (f"""CREATE OR REPLACE VIEW extrasFacts AS
+SELECT
+    ratingKey,
+    title,
+    {library} AS library,
+    {text_dimension('extraType')} AS extraType,
+    {text_dimension('parentKind')} AS parentKind,
+    parentRatingKey,
+    parentTitle,
+    parentYear,
+    parentDecade,
+    file,
+    sizeBytes,
+    durationSeconds,
+    videoCodec,
+    container,
+    resolution
+FROM extrasFiles;\n""")
     return (f"""CREATE OR REPLACE VIEW comicsFacts AS
 WITH measured AS (
     SELECT *,
@@ -379,11 +529,12 @@ SELECT
     pixels
 FROM measured;\n""")
 
-def _measure_sql(measures) -> str:
+def _measure_sql(measures, content: str) -> str:
+    counted = COUNT_MEASURES.get(content, ())
     out = ""
     for measure in measures:
-        if measure == "files":
-            out += ",\n    COUNT(*) AS files"
+        if measure in counted:
+            out += f",\n    COUNT(*) AS {measure}"
         elif measure in _WEIGHTED:
             out += f",\n    {weighted_bitrate(measure, 'durationSeconds')} AS {measure}"
         else:
@@ -430,7 +581,7 @@ def cube_sql(content: str, chunk_size: int = GROUPING_SET_CHUNK) -> str | None:
     if dimensions is None or measures is None:
         return None
     count = len(dimensions)
-    measure_sql = _measure_sql(measures)
+    measure_sql = _measure_sql(measures, content)
     masks = _masks(count)
 
     out: list[str] = []

@@ -87,16 +87,24 @@ BYTES_PER_GIGABYTE = "1000000000.0"
 MEGAPIXEL = "1000000.0"
 
 _TITLES = {"audio": "Audio", "video": "Video", "images": "Images",
-           "books": "Books", "comics": "Comics"}
+           "books": "Books", "comics": "Comics", "movies": "Movies",
+           "shows": "Shows", "extras": "Extras"}
 
 # The summable columns the export carries, in the order they should appear.
-# "files" first, because it is the one every question starts with.
+# "files" first, because it is the one every question starts with - and for
+# the three a Plex census adds, the count of their rows comes first under
+# the name those rows are: unique films, unique shows, extras.
 _MEASURES = {
     "audio": "files sizeGigabytes durationHours chapters",
     "video": "files sizeGigabytes durationHours chapters",
     "images": "files sizeGigabytes megapixels",
     "books": "files sizeGigabytes pages words characters",
     "comics": "files sizeGigabytes pages megapixels",
+    "movies": ("titles sizeGigabytes durationHours items editions duplicates "
+               "splitItems fileCount extras"),
+    "shows": ("series sizeGigabytes durationHours episodes duplicates "
+              "splitItems fileCount extras"),
+    "extras": "extras sizeGigabytes durationHours",
 }
 
 # The bitrate BANDS, the frame's shape, and the codec's family and generation:
@@ -110,15 +118,21 @@ _CODEC_READINGS = {"video": "videoCodecFamily videoCodecEra"}
 
 # The axis a tab opens grouped by, and the measures it opens showing. The bitrate
 # halves are left out of the opening columns: they are one click away, but they are
-# a fraction rather than a number and would read as two nonsense columns.
+# a fraction rather than a number and would read as two nonsense columns. A Plex
+# census's tabs open on the facet its library is asked about first - genre for
+# what is held, the type for what is bonus.
 _OPENING_AXIS = {"audio": "codec", "video": "resolution", "images": "imageCodec",
-                 "books": "format", "comics": "resolution"}
+                 "books": "format", "comics": "resolution", "movies": "genre",
+                 "shows": "genre", "extras": "extraType"}
 _OPENING_COLUMNS = {
     "audio": "files durationHours sizeGigabytes",
     "video": "files durationHours sizeGigabytes",
     "images": "files megapixels sizeGigabytes",
     "books": "files words pages sizeGigabytes",
     "comics": "files pages megapixels sizeGigabytes",
+    "movies": "titles sizeGigabytes durationHours",
+    "shows": "series sizeGigabytes durationHours",
+    "extras": "extras sizeGigabytes durationHours",
 }
 
 # The Perspective type each column is given, spelled out rather than sniffed: a
@@ -130,7 +144,9 @@ _OPENING_COLUMNS = {
 # summed that can grow is a float, where a double holds every whole number up to
 # 2^53 exactly. Only the genuinely small counts stay integers, so they read as
 # "12" and not "12.00".
-_INTEGER_COLUMNS = ("files", "chapters", "pages")
+_INTEGER_COLUMNS = ("files", "chapters", "pages", "titles", "series", "items",
+                    "editions", "duplicates", "splitItems", "fileCount",
+                    "extras", "episodes")
 _FLOAT_COLUMNS = ("sizeGigabytes", "durationHours", "words", "characters",
                   "sizeBytes", "durationSeconds", "megapixels")
 
@@ -151,6 +167,23 @@ _MEASURE_SQL = {
     "comics": ("    SUM(sizeBytes) / %s AS sizeGigabytes,\n"
                "    SUM(pages) AS pages,\n"
                "    SUM(pixels) / " + MEGAPIXEL + " AS megapixels"),
+    "movies": ("    SUM(sizeBytes) / %s AS sizeGigabytes,\n"
+               "    SUM(durationSeconds) / %s AS durationHours,\n"
+               "    SUM(items) AS items,\n"
+               "    SUM(editions) AS editions,\n"
+               "    SUM(duplicates) AS duplicates,\n"
+               "    SUM(splitItems) AS splitItems,\n"
+               "    SUM(fileCount) AS fileCount,\n"
+               "    SUM(extras) AS extras"),
+    "shows": ("    SUM(sizeBytes) / %s AS sizeGigabytes,\n"
+              "    SUM(durationSeconds) / %s AS durationHours,\n"
+              "    SUM(episodes) AS episodes,\n"
+              "    SUM(duplicates) AS duplicates,\n"
+              "    SUM(splitItems) AS splitItems,\n"
+              "    SUM(fileCount) AS fileCount,\n"
+              "    SUM(extras) AS extras"),
+    "extras": ("    SUM(sizeBytes) / %s AS sizeGigabytes,\n"
+               "    SUM(durationSeconds) / %s AS durationHours"),
 }
 
 
@@ -482,6 +515,8 @@ def viewer_grain_sql(content):
 
     COUNT(*) and not a literal 1: a row here already stands for however many
     files fell into that combination, and the browser sums those counts onwards.
+    It is named after what the rows of that type ARE - files for five of them,
+    unique films, unique shows and extras for the three a Plex census adds.
     """
     dimensions = viewer_dimensions(content)
     measures = _MEASURE_SQL.get(content)
@@ -490,12 +525,13 @@ def viewer_grain_sql(content):
     names = dimensions.split()
     select = "".join("    %s,\n" % name for name in names)
     grouped = ", ".join(names)
-    if content in ("audio", "video"):
+    if content in ("audio", "video", "movies", "shows", "extras"):
         measures = measures % (BYTES_PER_GIGABYTE, SECONDS_PER_HOUR)
     else:
         measures = measures % (BYTES_PER_GIGABYTE,)
-    return ("SELECT\n%s    COUNT(*) AS files,\n%s\nFROM %sFacts\nGROUP BY %s"
-            % (select, measures, content, grouped))
+    return ("SELECT\n%s    COUNT(*) AS %s,\n%s\nFROM %sFacts\nGROUP BY %s"
+            % (select, cubes.count_measure(content), measures, content,
+               grouped))
 
 
 def viewer_grain_export_sql(content, path):
