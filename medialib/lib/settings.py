@@ -286,9 +286,11 @@ SETTINGS: tuple[Setting, ...] = (
             "scenes, filled with the film's own sound; both files are read whole to compare "
             "them, several minutes a film", ("ingest-movies",), "off"),
     Setting("mediaServerNaming", "The server the names are written for: "
-            "`plex` or `jellyfin`. The id tag is written the way that server "
-            "reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as its "
-            "tag, or its version label after the name; names written either "
+            "`plex`, `jellyfin` or `both`. The id tag is written the way that "
+            "server reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as "
+            "its tag, or its version label after the name; `both` writes Plex's "
+            "tags, which Jellyfin 12 reads too, and holds an edition off with a "
+            "dash, ` - {edition-…}`, which Jellyfin needs; names written either "
             "way are read back whatever it says, so a library can be "
             "switched, and episodes already named for the other keep their "
             "names", ("ingest-movies", "ingest-series"),

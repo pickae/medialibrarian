@@ -158,6 +158,36 @@ def test_there_and_back_leaves_the_names_as_they_were(edition, part):
     assert back == (T, want)
 
 
+@pytest.mark.parametrize("names, after", [
+    ([T, T + " {edition-DC}", T + " {edition-DC}.en.srt"],
+     [T, T + " - {edition-DC}", T + " - {edition-DC}.en.srt"]),
+    ([T, T + " {edition-AV1}"], [T, T + " - {edition-AV1}"]),
+    ([T, T + " {edition-DC}", T + " - 1080p"],
+     [T, T + " - {edition-DC}", T + " - 1080p"]),
+    ([T + " Part1", T + " Part2", T + " {edition-DC} Part1", T + " {edition-DC} Part2"],
+     [T + " - Part1", T + " - Part2", T + " - {edition-DC} - Part1",
+      T + " - {edition-DC} - Part2"]),
+    ([T + " {edition-DC}", T + " (old)"], [T + " - {edition-DC}", T + " - old"]),
+    ([T + " {edition-DC}"], [T + " {edition-DC}"]),
+])
+def test_names_for_both_keep_plexs_tag_behind_the_dash(names, after):
+    names = [name if name.endswith(".srt") else name + ".mkv" for name in names]
+    renames = servernames.to_jellyfin(T, names, both=True)
+    folder, renamed = _done(T, names, renames)
+    assert (folder, [name.removesuffix(".mkv") for name in renamed]) == (T, after)
+    # Neither server needs any of it renamed again.
+    for layout in (servernames.JELLYFIN, servernames.PLEX):
+        assert not layout.film(folder, renamed, True, True).files
+
+
+def test_labels_become_tags_that_both_read():
+    names = [SQUARE + ".mkv", SQUARE + " - DC.mkv", SQUARE + " - DC - Part1.mkv",
+             SQUARE + " - 1080p.mkv"]
+    _folder, renamed = _done(SQUARE, names, servernames.to_plex(SQUARE, names, True, True))
+    assert renamed == [T + ".mkv", T + " - {edition-DC}.mkv",
+                       T + " - {edition-DC} - Part1.mkv", T + " - 1080p.mkv"]
+
+
 @pytest.mark.parametrize("layout, show, folder", [
     (servernames.JELLYFIN, "Show (2005) {tvdb-5}", "extras"),
     (servernames.PLEX, "Show (2005) {tvdb-5}", "Other")])

@@ -95,6 +95,9 @@ r |  | Also rename the films and shows in each <path>, where
                     it the new names are only listed.
 E |  | With -r and --to plex: write the version labels of a
                     film kept in several cuts as Plex's {edition-...}.
+k |  | With -r: write names that Plex and Jellyfin both read,
+                    ' - {edition-...}' for a cut. For a library that both
+                    serve. Jellyfin shows the braces.
 o | <file> | Where a provider that takes a file gets it. Default:
                     logs/<provider>-import-<date>.csv in the medialib data
                     directory. A file already there is kept, and the new one
@@ -109,10 +112,10 @@ h |  | Print this help page.
 """
 
 OPT_VARS = ("f:source t:target w:write b:both O:parts s:sections r:rename "
-            "E:editions o:out F:whole S:stateDir")
+            "E:editions k:bothNames o:out F:whole S:stateDir")
 OPT_COLUMN = 20
 OPT_LONG = ("f:from t:to w:write b:both O:only s:sections r:rename "
-            "E:editions o:output F:full S:state h:help")
+            "E:editions k:both-names o:output F:full S:state h:help")
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -254,13 +257,14 @@ class Renaming(NamedTuple):
 
 
 def _planned(target: Provider, sync: SyncProvider, paths: Sequence[str],
-             editions: bool) -> Renaming:
+             editions: bool, both: bool) -> Renaming:
     keeper = cast(FileProvider, sync)
     why = keeper.misreads()
     if why:
         raise ProviderError("-r: " + why)
     layout = cast(servernames.Layout, target.layout)
-    folders = serverrename.plan(paths, layout, editions)
+    # Names for both that lose a cut to Plex are not names for both.
+    folders = serverrename.plan(paths, layout, editions or both and layout.editions, both)
     return Renaming(folders, serverrename.expected(folders))
 
 
@@ -639,8 +643,8 @@ def main(argv: list, program: str = "videoserver-sync",
         _check_paths(result.positionals, [provider for provider, _which in named])
         if "r" in given:
             _check_renaming(named[1][0], result.positionals, "E" in given)
-        elif "E" in given:
-            raise clioptions.UsageError("-E needs -r.")
+        elif {"E", "k"} & set(given):
+            raise clioptions.UsageError("-%s needs -r." % ("E" if "E" in given else "k"))
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
@@ -658,6 +662,7 @@ def main(argv: list, program: str = "videoserver-sync",
                                                        program),
                     both="b" in given, write="w" in given, whole="F" in given,
                     rename="r" in given, editions="E" in given,
+                    readable="k" in given,
                     log_file=lambda name: commands.logs_file(script_dir, name))
     except (ProviderError, ValueError, OSError) as error:
         runlog.error(str(error))
@@ -666,13 +671,13 @@ def main(argv: list, program: str = "videoserver-sync",
 
 def _run(named: Sequence, parts: frozenset, sections: tuple,
          paths: Sequence[str], outs: Sequence[str], directory: str, both: bool,
-         write: bool, whole: bool, rename: bool, editions: bool,
+         write: bool, whole: bool, rename: bool, editions: bool, readable: bool,
          log_file: Callable[[str], str]) -> int:
     opened = _opened(named, outs, directory)
     for _name, _provider, sync, _kept in opened if both else opened[1:]:
         if sync.read_only:
             raise ProviderError(sync.read_only)
-    renaming = _planned(named[1][0], opened[1][2], paths, editions) if rename \
+    renaming = _planned(named[1][0], opened[1][2], paths, editions, readable) if rename \
         else Renaming()
     # A read of what changed does not say what is gone, and a renamed file's item
     # may be.
@@ -738,7 +743,11 @@ def _run(named: Sequence, parts: frozenset, sections: tuple,
     for end in (one, other):
         if end.kept.moved:
             _remember(_told(end, plans, refused, parts), changed=True)
-    if renamed and mediaserver.naming().name != named[1][0].name:
+    wanted = mediaserver.BOTH.name if readable else named[1][0].name
+    if renamed and mediaserver.naming().name != wanted and readable:
+        runlog.warn("Set mediaServerNaming to %s. Until then, tagging films writes "
+                    "their names as before." % wanted)
+    elif renamed and mediaserver.naming().name != wanted:
         runlog.warn("Set mediaServer to %s, and mediaServerNaming too where it is "
                     "set. Until then, tagging films or series writes their names as "
                     "before." % named[1][0].name)
