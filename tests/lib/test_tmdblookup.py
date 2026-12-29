@@ -23,6 +23,8 @@ import subprocess
 import pytest
 
 from medialib.lib import (
+    aifilmyear,
+    aitmdb,
     filmfolders,
     imdbdata,
     titlematch,
@@ -1870,6 +1872,104 @@ class TestTagPlexIds:
             "Safety skip details:",
             "  ./The Movie (1999)/The Movie (1999).mkv -> "
             "./The Movie (1999)/The Movie (1999) {imdb-tt0120737}.mkv"]
+
+
+class TestWhatAModelPickNamesTheFolder:
+    """A folder TMDb could not settle and a model then named: the pick IS the
+    match, and a matched film is named by the match - the catalogue's own
+    writing of it and the year it dates it to, whatever the folder's name said
+    before. A release name is no title: the words a release wraps around a
+    film are not one, and naming a folder by them kept every scrap of the
+    release in the name of a film the id already settled."""
+
+    def _model(self, monkeypatch, offer, reason):
+        """Stand the model in with one accepted pick, and record what it was
+        asked about."""
+        asked = []
+
+        def fake_identify(folder_path, base, names, offered, notes, **kwargs):
+            asked.append((base, tuple(offered)))
+            return aitmdb.Verdict(offer=offer, confidence="high",
+                                  reason=reason, accepted=True, asked=True)
+
+        monkeypatch.setattr(tmdblookup.aitmdb, "identify_film",
+                            fake_identify)
+        # No web-searching model for an undated folder's year: the film is
+        # dated through the pick instead.
+        monkeypatch.setenv(aifilmyear.SWITCH_VARIABLE, "off")
+        # The fixtures' files are empty and measure nothing, which keeps
+        # every runtime question honest rather than shelling out to fail.
+        monkeypatch.setattr(tmdblookup.durationcheck, "running_time",
+                            lambda paths: 0.0)
+        return asked
+
+    def test_a_release_name_folder_is_renamed_onto_the_catalogues_writing(
+            self, monkeypatch, tmp_path):
+        junk = "The Ember Harvest 2026 MA DDP5 1 DV H 265-Ashfall"
+        monkeypatch.chdir(tmp_path)
+        _tree(tmp_path, (junk, [junk + ".mkv", junk + ".de.srt",
+                                junk + ".nl.srt", junk + " - old.mkv"]))
+        search = json.dumps({"results": [
+            _row(424242, "Ember Harvest", date="2026-11-20"),
+            _row(424243, "Kindling: The Making of Ember Harvest",
+                 date="2026-06-01")]})
+        _install(monkeypatch, search, {424242: [], 424243: []},
+                 {424242: "tt4242420"}, runtimes={424242: 118})
+        offer = tmdbidentify.Offer(
+            imdb="tt4242420", tmdb="424242",
+            titles=("Ember Harvest", "Ember Harvest (Extended Cut)"),
+            years=("2026",), released="2026", runtime=118 * 60,
+            source="tmdb-search")
+        asked = self._model(monkeypatch, offer,
+                            "The cut on disk is the feature, not the doc.")
+        logs = []
+        skip = SkipLog()
+        tmdblookup.tag_plex_ids(".", logs.append, skip)
+        # It WAS asked, with candidates in hand: the certainty rules refused
+        # them all, which is the one road to a pick.
+        assert len(asked) == 1
+        assert asked[0][0] == junk
+        assert asked[0][1], "the model was asked with nothing offered"
+        spelled = "Ember Harvest (2026)"
+        named = tmp_path / (spelled + " {imdb-tt4242420}")
+        assert named.is_dir()
+        assert not (tmp_path / junk).exists()
+        assert sorted(p.name for p in named.iterdir()) == [
+            spelled + " {imdb-tt4242420}.de.srt",
+            spelled + " {imdb-tt4242420}.mkv",
+            spelled + " {imdb-tt4242420}.nl.srt",
+            junk + " - old.mkv"]
+        assert any(line.startswith("  model matched (high")
+                   and '"%s"' % spelled in line for line in logs)
+        assert skip.skips == []
+
+    def test_a_pick_rewrites_a_folder_to_the_year_it_dates_the_film(
+            self, monkeypatch, tmp_path):
+        """The folder says 1989; the film the model settled on is the one the
+        catalogue dates 1999. The id in the name points at THAT film, so the
+        name takes the catalogue's year rather than contradicting the id."""
+        monkeypatch.chdir(tmp_path)
+        _tree(tmp_path, ("Nighthawk (1989)", ["Nighthawk (1989).mkv"]))
+        search = json.dumps({"results": [_row(7, "Nighthawk",
+                                              date="1999-06-23")]})
+        _install(monkeypatch, search, {7: []}, {7: "tt0000007"})
+        offer = tmdbidentify.Offer(imdb="tt0000007", titles=("Nighthawk",),
+                                   years=("1999",), released="1999",
+                                   runtime=105 * 60, source="tmdb-search")
+        asked = self._model(monkeypatch, offer,
+                            "Only the 1999 cut runs this long.")
+        logs = []
+        skip = SkipLog()
+        tmdblookup.tag_plex_ids(".", logs.append, skip)
+        assert len(asked) == 1
+        assert asked[0][1], "the model was asked with nothing offered"
+        named = tmp_path / "Nighthawk (1999) {imdb-tt0000007}"
+        assert named.is_dir()
+        assert not (tmp_path / "Nighthawk (1989)").exists()
+        assert sorted(p.name for p in named.iterdir()) == [
+            "Nighthawk (1999) {imdb-tt0000007}.mkv"]
+        assert skip.skips == []
+
 
 class TestWhatASpellingSettles:
     """The folders a dry run over a real library reported, and what the module

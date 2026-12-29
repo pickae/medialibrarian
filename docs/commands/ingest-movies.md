@@ -924,6 +924,12 @@ invented id is ignored and noted. Controlled by the `filmIdentifyLlm`
   suggestion row for review.
 - **`off`**: never asks a model.
 
+An accepted pick writes the match into the name: the folder and its files take
+the catalogue's own writing of the film and the year it dates it to — the title
+among the candidate's that the folder's words answer to, or its lead where they
+answer to none. What the folder was called before the pick no longer matters; a
+release name is no title, and the id in the name is the film.
+
 **Where nothing was offered**, because no catalogue knows the film by the
 folder's name - a translated, abbreviated or garbled title - the model is asked
 what the film is called instead. TMDb is asked again under the titles it gives,
