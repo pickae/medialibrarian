@@ -203,6 +203,18 @@ class TestTheRun:
             "Moss Harbour (2005) {tmdb-123}/Season 01/"
             "Moss Harbour (2005) - s01e03 - Low Water.mkv"]
 
+    def test_write_titles_the_episodes_it_renamed(self, tmp_path, catalogue,
+                                                  monkeypatch):
+        _touch(tmp_path, "Moss Harbour/Season 1/Moss.Harbour.S01E03.mkv")
+        titled = []
+        monkeypatch.setattr(run.muxphase.shutil, "which", lambda tool: tool)
+        monkeypatch.setattr(run.muxphase, "_retitle_film",
+                            lambda movie, _shown: titled.append(movie))
+        run._tags_only("ingest-series", "", [str(tmp_path)], ["Lib"], True, "")
+        assert titled == [str(
+            tmp_path / "Moss Harbour (2005) {tmdb-123}" / "Season 01"
+            / "Moss Harbour (2005) - s01e03 - Low Water.mkv")]
+
     def test_an_id_list_names_a_show_the_search_could_not(self, tmp_path,
                                                           catalogue):
         _touch(tmp_path, "MH/Season 01/MH S01E01.mkv")

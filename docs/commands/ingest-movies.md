@@ -33,7 +33,7 @@ given (one level deep, not the whole tree):
 - **reads picture subtitles into text** where a language has no text subtitle (needs `seconv`) ([details](#picture-subtitles-read-into-text))
 - transcribes commentary tracks with whisper, and names numbered ones after who speaks in them (dvdcompare.net)
 - **remuxes each film once into an improved copy**, keeping the original as `<name> - old.mkv` ([details](#what-a-full-ingest-does))
-- tags names with the IMDb id (needs `tmdbApiKey`), looks up chapters, and downloads missing subtitles (needs an OpenSubtitles or SubDL login)
+- tags names with the IMDb id (needs `tmdbApiKey`), gives each film's title tag and video track its new file name (in place, no further remux), looks up chapters, and downloads missing subtitles (needs an OpenSubtitles or SubDL login)
 - last, **compares each film with the copy your Plex library already has**, if any ([details](#plex-comparison))
 - with `-r`, after all of that, **converts the remuxes** and writes each converted copy beside its film ([details](#remux-conversion--r))
 - with `-o`, any of the phases above is left out ([details](#leaving-phases-out--o))
@@ -98,7 +98,7 @@ pointed at a library.
 | [`-O layout -i <file>`](#planning-the-layout--o-layout) | the moves and deletions in the plan you edited, then the remuxing and joining | dry run: counts them | carries them out | — | `-O layout` |
 | [`-O roles`](#subtitles-the-file-flags-wrong) | measuring the subtitles for forced and SDH, and fixing those flags | writes as it goes | left off | — | — |
 | [`-O ocr`](#picture-subtitles-read-into-text) | reading picture subtitles into `.srt` sidecars | writes as it goes | left off | sidecars beside the films | — |
-| [`-O tagging`](#naming-films) | the server naming: IMDb id, editions, stacking token | dry run: prints every rename | carries the renames out | [lists](#the-lists-tagging-writes) in `logs/ingest-movies/` | — |
+| [`-O tagging`](#naming-films) | the server naming: IMDb id, editions, stacking token | dry run: prints every rename | carries the renames out, and sets the title inside each renamed `.mkv` to its new name | [lists](#the-lists-tagging-writes) in `logs/ingest-movies/` | — |
 | [`-O tagging -i <file>`](#feeding-ids-back--i) | the same naming, from the id list you filled in | dry run: prints, writes only the conflicts and duplicates lists | renames, and brings the file up to date | — | `-O tagging` |
 | [`-O subtitles`](#subtitles) | testing the subtitles already there | dry run: says which would be kept | syncs, deletes the out-of-step ones, downloads the missing | `logs/ingest-movies/ingest-movies-subtitles-<folder>.txt` | `-wO tagging` |
 | [`-O commentary`](#commentary-transcripts) | transcribing commentary tracks | writes as it goes | left off | transcripts beside the films | — |
@@ -692,7 +692,11 @@ ingest again changes nothing.
 
 **`-O tagging` does only this phase** — no conversion, no remux, no downloads, no
 transcription — and does it as a **dry run** unless `-w` is given, printing
-every rename it would make. Nothing is renamed for a film TMDb could not name,
+every rename it would make. With `-w`, a renamed `.mkv` also gets its new file
+name as its title and its video track's name, written in place with
+`mkvpropedit`; films that keep their name are not opened.
+
+Nothing is renamed for a film TMDb could not name,
 nor for a folder holding a film that is not its own; those go on
 [the lists](#the-lists-tagging-writes) instead. Requests to TMDb are paced to ten a
 second.

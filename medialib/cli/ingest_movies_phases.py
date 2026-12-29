@@ -22,6 +22,7 @@ import sys
 import tempfile
 
 from medialib import commands
+from medialib.cli import ingest_movies_mux as muxphase
 from medialib.cli import ingest_only
 from medialib.cli.ingest_movies import log
 from medialib.lib import (
@@ -231,6 +232,7 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
                                     suggestions=suggestions,
                                     model_meter=model_meter,
                                     meter_file=film_year_meter)
+            muxphase.retitle_renamed(skips)
             # Under -i as well: this is not one of -t's worklists but a record of
             # what the run did, and a -iw run refuses renames like any other.
             if skips.skips:

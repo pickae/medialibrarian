@@ -1113,3 +1113,23 @@ def test_an_interrupt_held_off_is_delivered_after_the_block_or_dropped(drop):
         assert caught == ([] if drop else ["late"])
     finally:
         signal.signal(signal.SIGTERM, before)
+
+
+class TestWhereTheRenamedEndedUp:
+    def test_a_file_is_followed_through_its_folders_renames(self):
+        log = safety.SkipLog()
+        log.renamed("/lib/a/x.mkv", "/lib/a/y.mkv")
+        log.renamed("/lib/a", "/lib/a.renaming")
+        log.renamed("/lib/a.renaming", "/lib/A")
+        assert log.now_at() == ["/lib/A", "/lib/A/y.mkv"]
+
+    def test_a_name_taken_over_by_another_file_is_not_followed_too_far(self):
+        log = safety.SkipLog()
+        log.renamed("/lib/x.mkv", "/lib/y.mkv")
+        log.renamed("/lib/w.mkv", "/lib/x.mkv")
+        assert log.now_at() == ["/lib/x.mkv", "/lib/y.mkv"]
+
+    def test_a_refused_rename_is_not_among_them(self):
+        log = safety.SkipLog()
+        log.record("/lib/x.mkv", "/lib/y.mkv")
+        assert log.now_at() == []
