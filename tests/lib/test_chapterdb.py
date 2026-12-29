@@ -1,20 +1,26 @@
 """Tests for medialib.lib.chapterdb - chapters for a film, from the archive of
 chapter sets read off discs.
 
-Nothing here reaches the archive: every page and set is handed in through the
-``fetch`` the lookup takes. What is under test is the JUDGEMENT - which set is the
+Nothing here reaches the archive: every page, index and set is handed in
+through the ``fetch`` the lookup takes, and tests/data/chapterDb holds one of
+each as the archive writes them. What is under test is the JUDGEMENT - which set is the
 disc a film was ripped from, and what a film's own chapters may be replaced by -
 because a set from the wrong cut lands every mark in the wrong scene, and does
 so without any error to see.
 """
 
+import json
 import os
+import pathlib
 
 import pytest
 
-from medialib.lib import chapterdb, redo
+from medialib.lib import chapterdb, redo, webfetch
 
 pytestmark = pytest.mark.pure
+
+DATA = pathlib.Path(__file__).resolve().parent.parent / "data" / "chapterDb"
+INDEX_PATH = "/data/browse.json?v=0a1b2c3d4e"
 
 FILM = 8177.96  # two hours sixteen, the length of the film the sets are for
 
@@ -38,13 +44,30 @@ def _numbered_film(starts=(0.0, 900.0, 3000.0, 6000.0)):
                               tuple(starts))
 
 
-def _row(set_id, title, stamp, confirmations="5", source="Blu-Ray"):
-    return ('<tr><td style="width:9%%"><span>%s</span></td>'
-            '<td style="width:7%%">%s</td>'
-            '<td><a href="/browse/%s">%s</a></td>'
-            '<td style="width:12%%">%s</td>'
-            '<td>someone</td></tr>' % (confirmations, source, set_id, title,
-                                       stamp))
+def _index(*rows, **changed):
+    """The archive's index of ``rows``, each (set id, title, seconds)."""
+    return json.dumps({
+        "version": 1, "types": ["Blu-Ray", "Unknown"], "users": ["someone"],
+        "rows": [[int(set_id), title, 0, int(seconds * 1000), 0, 5, 2,
+                  1275601518] for set_id, title, seconds in rows],
+        **changed})
+
+
+def _saved(name):
+    return (DATA / name).read_text(encoding="utf-8")
+
+
+def _site(asked, index=None, page=None):
+    """The archive as it answers: its browse page, its index and its sets."""
+    def fetch(path, params=()):
+        asked.append(path)
+        if path == "/browse":
+            return _saved("browse.html") if page is None else page
+        if path == INDEX_PATH:
+            return _saved("browse.json") if index is None else index
+        name = path.removeprefix("/browse/")
+        return _saved(name) if (DATA / name).is_file() else None
+    return fetch
 
 
 def _xml(chapters, seconds="02:16:17.9614444", confirmations="12",
@@ -99,14 +122,6 @@ class TestWhatCountsAsANumberedName:
 
 class TestReadingTheArchive:
 
-    def test_a_search_row_is_read_with_its_duration(self):
-        page = _row("104", "Nordwind", "02:16.17") + _row(
-            "105", "Salt &amp; Iron", "00:32.05")
-        rows = chapterdb.parse_search(page)
-        assert rows == [
-            chapterdb.Row("104", "Nordwind", "Blu-Ray", 8177),
-            chapterdb.Row("105", "Salt & Iron", "Blu-Ray", 1925)]
-
     def test_a_set_is_read_whole(self):
         parsed = chapterdb.parse_set("7", _xml([("00:00:00", "Opening"),
                                                 ("00:15:00.5", "Harbour")]))
@@ -121,28 +136,138 @@ class TestReadingTheArchive:
             is None
         assert chapterdb.parse_set("7", "not xml at all <") is None
 
-    def test_a_search_reads_on_until_a_short_page(self, monkeypatch):
-        monkeypatch.setattr(chapterdb, "PAGE_SIZE", 2)
-        pages = {1: _row("1", "A", "01:00.00") + _row("2", "A", "01:00.00"),
-                 2: _row("3", "A", "01:00.00")}
-        asked = []
-
-        def fetch(path, params=()):
-            page = dict(params)["page"]
-            asked.append(page)
-            return pages.get(page, "")
-        assert [row.set_id for row in chapterdb.search("A", fetch)] == \
-            ["1", "2", "3"]
-        assert asked == [1, 2]
-
-    def test_an_archive_that_does_not_answer_is_not_no_rows(self):
-        assert chapterdb.search("A", lambda path, params=(): None) is None
-
     def test_a_disc_label_is_read_as_its_title(self):
         assert chapterdb.same_title("Falcons Forever Rising",
                                     "Falcons.Forever.Rising.2007.EXTENDED")
         assert chapterdb.same_title("Nordwind", "Nordwind (1998) HDDVD")
         assert not chapterdb.same_title("Nordwind", "Nordwind Returns")
+
+
+@pytest.mark.fs
+class TestSearchingTheIndex:
+    """The archive's list of its sets is one file, named by its browse page."""
+
+    def test_a_title_is_found_with_its_source_and_length(self):
+        assert chapterdb.search("Salt & Iron", _site([])) == [
+            chapterdb.Row("7003", "Salt & Iron", "HD-DVD", 1925.0)]
+
+    def test_a_title_is_found_however_it_is_spelled(self):
+        def ids(title):
+            return [row.set_id for row in chapterdb.search(title, _site([]))]
+        assert ids("nordwind") == ["7001", "7002", "7005"]
+        assert ids("Falcons Forever Rising") == ["7004"]
+        assert ids("Selene") == ids("Sélène") == ["7008"]
+        assert ids("Copper Gate") == []
+
+    def test_the_most_confirmed_come_first(self):
+        rows = json.loads(_saved("browse.json"))["rows"]
+        index = _index(rows=rows[::-1], types=["Blu-Ray", "", "DVD", "HD-DVD"])
+        found = chapterdb.search("Nordwind", _site([], index))
+        assert [row.set_id for row in found] == ["7001", "7002", "7005"]
+
+    def test_a_film_is_found_its_set(self):
+        asked = []
+        chosen, answered = chapterdb.find_set(
+            "Nordwind", _numbered_film(), _site(asked), use_llm=False)
+        assert answered
+        assert chosen.set_id == "7001"
+        assert chosen.chapters[1] == (900.0, '"The Harbour"')
+        assert asked == ["/browse", INDEX_PATH, "/browse/7001.xml"]
+
+    def test_an_episode_is_found_by_the_rows_its_caller_takes(self):
+        asked = []
+        _chosen, answered = chapterdb.find_set(
+            "Moss Harbour", chapterdb.Existing(2700.0, ()), _site(asked),
+            row_fits=lambda row: row.title.endswith("S01E03"))
+        assert answered
+        assert asked[-1:] == ["/browse/7007.xml"]
+
+    def test_the_index_is_kept_for_the_next_run(self):
+        chapterdb.search("Nordwind", _site([]))
+        asked = []
+        assert chapterdb.search("Nordwind", _site(asked))
+        assert asked == ["/browse"]
+
+    def test_an_index_of_another_name_is_fetched_again(self):
+        chapterdb.search("Nordwind", _site([]))
+        asked = []
+        newer = _index(("9", "Nordwind", FILM))
+        page = _saved("browse.html").replace("0a1b2c3d4e", "ffff")
+
+        def fetch(path, params=()):
+            asked.append(path)
+            return page if path == "/browse" else newer
+        assert [row.set_id for row in chapterdb.search("Nordwind", fetch)] == [
+            "9"]
+        assert asked == ["/browse", "/data/browse.json?v=ffff"]
+
+    def test_an_index_of_another_site_is_not_this_ones(self, monkeypatch):
+        chapterdb.search("Nordwind", _site([]))
+        monkeypatch.setenv(chapterdb.SITE_VARIABLE, "http://mirror.test")
+        asked = []
+        chapterdb.search("Nordwind", _site(asked))
+        assert asked == ["/browse", INDEX_PATH]
+
+    def test_a_kept_index_that_is_damaged_is_fetched_again(self):
+        chapterdb.search("Nordwind", _site([]))
+        kept = pathlib.Path(chapterdb.index_file())
+        kept.write_text(kept.read_text(encoding="utf-8")[:300],
+                        encoding="utf-8")
+        asked = []
+        assert chapterdb.search("Nordwind", _site(asked))
+        assert asked == ["/browse", INDEX_PATH]
+
+    def test_an_index_that_cannot_be_kept_is_still_read(self, monkeypatch,
+                                                        tmp_path):
+        (tmp_path / "file").write_bytes(b"")
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "file"))
+        assert chapterdb.search("Nordwind", _site([]))
+
+    @pytest.mark.parametrize("index", [
+        "", "<html>Not found</html>", "[]", "{}", _index(),
+        _index(("1", "Nordwind", FILM), version=2),
+        _index(("1", "Nordwind", FILM), types=[]),
+        _index(rows=[["Nordwind", 1, 0, 8177961, 0, 5, 2, 0]]),
+        _index(rows=[[1, "Nordwind", 0]]),
+        _index(rows=[{"id": 1, "title": "Nordwind"}])])
+    def test_an_index_of_another_shape_is_not_no_rows(self, index):
+        assert chapterdb.search("Nordwind", _site([], index)) is None
+        assert not os.path.exists(chapterdb.index_file())
+
+    @pytest.mark.parametrize("page", [
+        "", "<html>Attention Required</html>",
+        '<script data-index="https://elsewhere.test/i.json?v=1"></script>'])
+    def test_a_page_that_names_no_index_is_not_no_rows(self, page):
+        asked = []
+        assert chapterdb.search("Nordwind", _site(asked, page=page)) is None
+        assert asked == ["/browse"]
+
+    def test_an_archive_that_does_not_answer_is_not_no_rows(self):
+        assert chapterdb.search("A", lambda path, params=(): None) is None
+        assert chapterdb.search("A", lambda path, params=(): _saved(
+            "browse.html") if path == "/browse" else None) is None
+
+    def test_a_run_asks_for_the_index_once(self, monkeypatch, tmp_path):
+        """Also where it cannot be kept on disk."""
+        (tmp_path / "file").write_bytes(b"")
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "file"))
+        monkeypatch.setenv(chapterdb.SITE_VARIABLE, "http://mirror.test")
+        monkeypatch.setattr(chapterdb, "_HELD", {})
+        asked = []
+        answer = _site([])
+
+        def fetch(url, params=(), **_how):
+            asked.append(url)
+            text = answer(url.removeprefix("http://mirror.test"))
+            return webfetch.Reply(text.encode("utf-8"))
+        monkeypatch.setattr(webfetch, "fetch", fetch)
+        for _film in range(2):
+            chosen, _answered = chapterdb.find_set(
+                "Nordwind", _numbered_film(), use_llm=False)
+            assert chosen.set_id == "7001"
+        site = "http://mirror.test"
+        assert asked == [site + "/browse", site + INDEX_PATH,
+                         site + "/browse/7001.xml", site + "/browse/7001.xml"]
 
 
 class TestTheSniffTest:
@@ -329,11 +454,13 @@ class TestAddingChaptersToALibrary:
         return written
 
     @staticmethod
-    def _archive(asked):
+    def _archive(asked, *also):
         def fetch(path, params=()):
-            asked.append((path, dict(params).get("title")))
+            asked.append(path)
             if path == "/browse":
-                return _row("42", "Nordwind", "02:16.17")
+                return _saved("browse.html")
+            if path == INDEX_PATH:
+                return _index(("42", "Nordwind", FILM), *also)
             return _xml([(stamp, name) for stamp, name in (
                 ("00:00:00", "Opening"), ("00:15:00", "The Harbour"),
                 ("00:50:00", "Storm"), ("01:40:00", "Landfall"))])
@@ -345,7 +472,7 @@ class TestAddingChaptersToALibrary:
         outcome = chapterdb.add_chapters(str(library), lines.append,
                                          self._archive(asked))
         assert probed == [("Nordwind (1998) {imdb-tt0000001}.mkv", "42")]
-        assert asked == [("/browse", "Nordwind"), ("/browse/42.xml", None)]
+        assert asked == ["/browse", INDEX_PATH, "/browse/42.xml"]
         assert len(outcome["replaced"]) == 1
         assert len(outcome["kept"]) == 1
         assert len(outcome["untagged"]) == 1
@@ -388,12 +515,7 @@ class TestAddingChaptersToALibrary:
             return redo.Redo("ingest-movies", str(home), ["chapters"],
                              [str(library)])
 
-        fetch = self._archive([])
-
-        def named(path, params=()):
-            if path == "/browse" and dict(params).get("title") == "Named":
-                return _row("42", "Named", "02:16.17")
-            return fetch(path, params)
+        named = self._archive([], ("43", "Named", FILM))
 
         outcome = chapterdb.add_chapters(str(library), [].append, named,
                                          again=again())
@@ -419,5 +541,13 @@ class TestAddingChaptersToALibrary:
         outcome = chapterdb.add_chapters(str(library), lines.append,
                                          lambda path, params=(): None)
         assert probed == []
+        assert any("did not answer" in line for line in lines)
+        assert outcome["unmatched"] == []
+
+    def test_an_index_that_cannot_be_read_stops_them_too(self, library,
+                                                         probed):
+        lines = []
+        outcome = chapterdb.add_chapters(str(library), lines.append,
+                                         _site([], index="{}"))
         assert any("did not answer" in line for line in lines)
         assert outcome["unmatched"] == []

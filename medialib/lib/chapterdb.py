@@ -3,10 +3,13 @@ ChapterDB archive.
 
 ChapterDB was the database ChapterGrabber filled: chapter times read off a DVD or
 Blu-ray, with the scene names from its menu typed in beside them. The site went
-read-only and lives on as an archive at :data:`SITE`, whose search page and
-per-set downloads still answer (its JSON API wants an account key, and sits
-behind a wall that refuses a script). Nothing can be added to it any more, so a
-recent film is simply not in it.
+read-only and lives on as an archive at :data:`SITE`: files on a static server,
+which searches nothing itself. Its browse page names one file listing every set
+there is - the index, which :func:`search` reads - and each set is a file of its
+own. Nothing can be added to it any more, so a recent film is simply not in it.
+
+The index is some megabytes and its address changes when it does, so it is kept
+in the cache home and fetched again only when the browse page names another.
 
 A set is only ever as good as the disc it was read from, and the archive holds
 every disc of a film: a DVD and a Blu-ray, a theatrical and an extended cut, a
@@ -33,13 +36,16 @@ chapter the file had, so a film never ends up carrying two sets.
 
 from __future__ import annotations
 
+import functools
 import html
 import itertools
+import json
 import os
 import re
 import subprocess
 import tempfile
 import unicodedata
+import urllib.parse
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from typing import NamedTuple
@@ -53,6 +59,8 @@ from medialib.lib import (
     plexnames,
     redo,
     runlog,
+    safety,
+    settings,
     subtitlefiles,
     titlematch,
     toolcapture,
@@ -63,8 +71,8 @@ from medialib.lib import (
 __all__ = ["SITE", "ChapterSet", "Existing", "add_chapters", "apply_set",
            "ask_archive",
            "choose", "empty_outcome", "examine", "existing_chapters",
-           "film_title", "find_set", "findings", "is_named", "parse_set",
-           "parse_search", "plausible", "search", "write_chapters"]
+           "film_title", "find_set", "findings", "index_file", "is_named",
+           "parse_index", "parse_set", "plausible", "search", "write_chapters"]
 
 SITE = "https://chapterdb.plex.tv"
 
@@ -73,16 +81,17 @@ SITE = "https://chapterdb.plex.tv"
 # real one.
 SITE_VARIABLE = "chapterDbSite"
 
+# The page that names the index, and the shape of index read here.
+BROWSE = "/browse"
+INDEX_VERSION = 1
 
-# How many rows a search page is asked for, and how many pages are read. A
-# short title matches a great deal - one common word is several hundred sets -
-# and the pages come most-confirmed first, so a set past the last page read is
-# one nobody vouched for.
-PAGE_SIZE = 100
-MAX_PAGES = 5
+# How long a set may take to arrive, in seconds, and the index, which is far
+# larger.
+SET_SECONDS = 30
+INDEX_SECONDS = 180
 
-# How many sets are downloaded to be judged in full. The search page's own
-# duration has already ruled out every other cut, so what is left is a handful
+# How many sets are downloaded to be judged in full. The index's own duration
+# has already ruled out every other cut, so what is left is a handful
 # of people who ripped the same disc.
 MAX_CANDIDATES = 8
 
@@ -92,9 +101,8 @@ MAX_CANDIDATES = 8
 # PAL transfer of a two-hour film five.
 DURATION_TOLERANCE_SECONDS = 2.0
 
-# The search page shows its durations to the second, cut rather than rounded,
-# so its filter is wider than the final one and never refuses a set the XML
-# would have passed.
+# The filter on the index's durations is wider than the final one, so that it
+# never refuses a set the XML would have passed.
 LISTED_TOLERANCE_SECONDS = DURATION_TOLERANCE_SECONDS + 2.0
 
 # The fewest marks worth writing. Two is a film and its end credits, which a
@@ -133,19 +141,20 @@ _GENERIC = re.compile(
 # film it is a set of. Cut at the year, which is where a title always ends.
 _TRAILING_YEAR = re.compile(r"\s*[(\[]?[12][0-9]{3}[)\]]?(?:\s.*)?$")
 
-_ROW = re.compile(
-    r'<td[^>]*>\s*([^<]*?)\s*</td>\s*'
-    r'<td><a href="/browse/([0-9]+)">([^<]*)</a></td>\s*'
-    r'<td[^>]*>\s*([0-9]+):([0-9]+)\.([0-9]+)\s*</td>')
+_INDEX_NAME = re.compile(r'\bdata-index="([^"]+)"')
 
 # The archive is one person's leftover server rather than a service with a
 # stated limit, so it is asked at the pace a person clicking through it would
 # ask, and no faster: its row in medialib/config/sitepaces.tsv.
 _PACER = webqueue.Pacer()
 
+# The browse page and the index as this process was answered them, by address:
+# every film's lookup asks for both.
+_HELD: dict[str, str] = {}
+
 
 class Row(NamedTuple):
-    """One line of a search page: enough to decide whether to download it."""
+    """One line of the index: enough to decide whether to download it."""
     set_id: str
     title: str
     source: str
@@ -189,38 +198,115 @@ class Existing(NamedTuple):
 
 # --- the network --------------------------------------------------------------
 
+def _site() -> str:
+    return os.environ.get(SITE_VARIABLE) or SITE
+
+
 def ask_archive(path: str, params=()) -> str | None:
-    """One GET of the archive, or ``None`` when it did not answer."""
-    site = os.environ.get(SITE_VARIABLE) or SITE
-    return webfetch.fetch(site + path, params, pacer=_PACER).text
+    """One GET of the archive, or ``None`` when it did not answer. The browse
+    page and the index are asked for once and remembered."""
+    url = _site() + path
+    if url in _HELD:
+        return _HELD[url]
+    a_set = path.startswith(BROWSE + "/")
+    text = webfetch.fetch(url, params, pacer=_PACER,
+                          seconds=SET_SECONDS if a_set else INDEX_SECONDS).text
+    if text is not None and not a_set:
+        _HELD[url] = text
+    return text
 
 
-def parse_search(page: str) -> list:
-    """The rows of one search page."""
-    rows = []
-    for match in _ROW.finditer(page):
-        source, set_id, title, hours, minutes, seconds = match.groups()
-        rows.append(Row(set_id, html.unescape(title).strip(),
-                        html.unescape(source),
-                        int(hours) * 3600 + int(minutes) * 60 + int(seconds)))
-    return rows
+class Index(NamedTuple):
+    """Every set the archive holds, most confirmed first, and the folded
+    title of each."""
+    rows: tuple
+    keys: tuple
+
+
+def _folded(title: str) -> str:
+    """A title's letters and digits alone, so that a disc label's dots, a
+    capital and an accent are no difference."""
+    return "".join(character for character
+                   in unicodedata.normalize("NFKD", title).casefold()
+                   if character.isalnum())
+
+
+@functools.lru_cache(maxsize=1)
+def parse_index(text: str) -> Index | None:
+    """The index's rows, or ``None`` when ``text`` is not an index of the
+    shape known here.
+
+    A row is a set's id, title, type (its place in ``types``), duration in
+    milliseconds, user, confirmations, flags and date.
+    """
+    try:
+        index = json.loads(text)
+        if index["version"] != INDEX_VERSION:
+            return None
+        types = index["types"]
+        rows = [(confirmations, Row(str(int(set_id)), title.strip(),
+                                    types[source], milliseconds / 1000))
+                for set_id, title, source, milliseconds, _user, confirmations,
+                *_rest in index["rows"]]
+        rows.sort(key=lambda row: -row[0])
+    except (ValueError, TypeError, LookupError, AttributeError):
+        return None
+    if not rows:
+        return None
+    return Index(tuple(row for _confirmations, row in rows),
+                 tuple(_folded(row.title) for _confirmations, row in rows))
+
+
+def index_file() -> str:
+    """Where the index is kept between runs: the address it was read from on
+    the first line, and the index itself after it."""
+    return os.path.join(settings.cache_home(), "chapterdb-index")
+
+
+def _kept_index(address: str) -> Index | None:
+    """The index kept from ``address``, or ``None``."""
+    try:
+        with open(index_file(), encoding="utf-8") as handle:
+            if handle.readline().rstrip("\n") != address:
+                return None
+            return parse_index(handle.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _index(fetch: Callable) -> Index | None:
+    """The archive's index, or ``None`` when it could not be had: no answer,
+    a page that names none, or one that is not read here."""
+    page = fetch(BROWSE)
+    named = _INDEX_NAME.search(page or "")
+    if named is None:
+        return None
+    path = urllib.parse.urljoin(BROWSE, html.unescape(named.group(1)))
+    if not path.startswith("/") or path.startswith("//"):
+        return None
+    index = _kept_index(_site() + path)
+    if index is not None:
+        return index
+    text = fetch(path)
+    index = parse_index(text) if text is not None else None
+    if index is not None:
+        try:
+            safety.write_text(index_file(), _site() + path + "\n" + text)
+        except OSError:
+            pass  # only costs the next run the download
+    return index
 
 
 def search(title: str, fetch: Callable | None = None) -> list | None:
-    """Every row the archive holds under ``title``, or ``None`` when it could
-    not be asked at all - which is not the same answer as no rows."""
-    fetch = fetch or ask_archive
-    rows: list = []
-    for page in range(1, MAX_PAGES + 1):
-        body = fetch("/browse", [("title", title), ("pageSize", PAGE_SIZE),
-                                 ("page", page)])
-        if body is None:
-            return None if page == 1 else rows
-        found = parse_search(body)
-        rows += found
-        if len(found) < PAGE_SIZE:
-            break
-    return rows
+    """Every row whose title starts with ``title``, or ``None`` when the
+    archive could not be asked at all - which is not the same answer as no
+    rows."""
+    index = _index(fetch or ask_archive)
+    if index is None:
+        return None
+    wanted = _folded(title)
+    return [row for row, key in zip(index.rows, index.keys, strict=True)
+            if key.startswith(wanted)]
 
 
 def _seconds(stamp: str) -> float:
@@ -496,13 +582,6 @@ def write_chapters(movie: str, chapter_set: ChapterSet) -> bool:
         chapter_set.chapters)
 
 
-def _ascii(title: str) -> str:
-    """The title with its accents dropped: how most of the archive, typed on
-    an English keyboard, spells it."""
-    return (unicodedata.normalize("NFKD", title).encode("ascii", "ignore")
-            .decode("ascii"))
-
-
 def find_set(title: str, existing: Existing,
              fetch: Callable | None = None, *,
              log: Callable[[str], None] = runlog.log,
@@ -512,22 +591,17 @@ def find_set(title: str, existing: Existing,
              again: bool = False) -> tuple:
     """(the set for this film or ``None``, whether the archive answered).
 
-    ``row_fits`` says whether a search row is filed under this file, where
+    ``row_fits`` says whether a row of the index is filed under this file, where
     that is not :func:`same_title` - an episode, whose sets are filed under
     its show and its episode (ingest-series). ``again`` is :func:`choose`'s."""
     fetch = fetch or ask_archive
     fits = row_fits or (lambda row: same_title(title, row.title))
-    queries = [title] + ([_ascii(title)] if _ascii(title) != title else [])
-    rows: list = []
-    for query in queries:
-        found = search(query, fetch)
-        if found is None:
-            return None, False
-        rows = [row for row in found if fits(row)
-                and abs(row.seconds - existing.seconds)
-                <= LISTED_TOLERANCE_SECONDS]
-        if rows:
-            break
+    found = search(title, fetch)
+    if found is None:
+        return None, False
+    rows = [row for row in found
+            if abs(row.seconds - existing.seconds) <= LISTED_TOLERANCE_SECONDS
+            and fits(row)]
     sets = []
     for row in rows[:MAX_CANDIDATES]:
         body = fetch("/browse/%s.xml" % row.set_id)
@@ -597,7 +671,7 @@ def findings(directory: str, log: Callable[[str], None],
         if not answered:
             log("WARNING: the chapter archive at %s did not answer - no more "
                 "films are looked up this run"
-                % (os.environ.get(SITE_VARIABLE) or SITE))
+                % _site())
             return
         if chosen is None:
             log("  no set in the archive fits")

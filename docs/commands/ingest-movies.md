@@ -1258,6 +1258,13 @@ Blu-rays, mostly with the names from the disc's menu. The full ingest does the
 same lookup near its end, after the tagging, since a film is looked up by the
 title its folder now carries — an untagged folder is never looked up.
 
+The archive is searched through its own list of every set it holds, a file of
+about 5 MB. It is downloaded once, kept as `chapterdb-index` in medialib's cache
+folder (`~/.cache/medialib`), and fetched again only when the archive publishes
+another. When the list or the archive can't be read, the run says that the
+archive did not answer and looks up no more films in that folder; it never counts
+them as missing from the archive.
+
 **A set must be the disc the film was ripped from.** It has to run as long as
 the film to within **two seconds**, which rules out every other cut and every
 PAL transfer. It also has to have at least three chapters, start at the start,
