@@ -13,7 +13,9 @@ are :mod:`medialib.cli.ingest_movies`' and
 :mod:`medialib.cli.ingest_movies_tracks`'.
 """
 
+import json
 import os
+import shutil
 
 from medialib.cli import ingest_movies as rules
 from medialib.cli import ingest_movies_tracks as trackmodel
@@ -143,6 +145,77 @@ def update_tags(root: str, roles: bool = True, original_of=None,
         refresh_tags(movie, roles, original_of)
 
 
+def retitle(root: str) -> None:
+    """Every film whose title is not its file name given it, in place: what
+    the renames made since :func:`update_tags` leave behind. Only the header
+    is written, and a film whose title is right is not written to at all."""
+    for movie in rules._files_below(root, matches=lambda name:
+                                    name.endswith("mkv")):
+        _retitle_film(movie, "./" + os.path.relpath(movie, root))
+
+
+def retitle_renamed(skips: safety.SkipLog) -> None:
+    """:func:`retitle` for the films ``skips`` says were renamed and no
+    others: a library is not read through for the few a run names."""
+    movies = [path for path in skips.now_at()
+              if path.endswith(".mkv") and os.path.isfile(path)]
+    if not movies:
+        return
+    if not all(map(shutil.which, ("mkvmerge", "mkvpropedit"))):
+        log("WARNING: mkvtoolnix is not installed, the titles inside the "
+            "renamed files are left as they are")
+        return
+    for movie in movies:
+        _retitle_film(movie, movie)
+
+
+def _retitle_film(movie: str, shown: str) -> None:
+    if rules.is_bonus_folder(os.path.dirname(movie)) \
+            or plexnames.is_kept_copy(movie) \
+            or not rules._is_matroska(movie):
+        return
+    # None is a file mkvmerge could not read, not one without a title.
+    if _title_of(movie) in (None, _title_for(movie)):
+        return
+    log("Setting the title to the new name: " + shown)
+    try:
+        original = os.stat(movie).st_mtime
+    except OSError:
+        original = None
+    _set_title(movie)
+    if original is not None:
+        try:
+            os.utime(movie, (original, original))
+        except OSError:
+            pass
+
+
+def _title_for(movie: str) -> str:
+    """The title a film is given: its file name without the extension."""
+    return os.path.splitext(os.path.basename(movie))[0]
+
+
+def _title_of(movie: str) -> str | None:
+    """The title the file carries, "" for none, None when it cannot be read."""
+    try:
+        done = filmrecord.output(["mkvmerge", "-J", movie], movie)
+        document = json.loads(done.stdout.decode("utf-8", "surrogateescape"))
+        return document["container"]["properties"].get("title", "")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _set_title(movie: str) -> None:
+    """The film's title and its video track's name, both its file name."""
+    title = _title_for(movie)
+    if rules._run(["mkvpropedit", movie, "--edit", "info", "--set",
+                   "title=" + title, "--edit", "track:v1", "--set",
+                   "name=" + title]) >= 2:
+        log("WARNING: mkvpropedit could not set title/video-track name: "
+            + movie)
+    filmrecord.forget(movie)
+
+
 def refresh_tags(movie: str, roles: bool = True, original_of=None) -> None:
     """:func:`update_tags` for ONE Matroska film: its title, its video track's
     name and its tracks' flags, in place. A film that was not yet Matroska when
@@ -155,15 +228,9 @@ def refresh_tags(movie: str, roles: bool = True, original_of=None) -> None:
     except OSError:
         original = None
 
-    title = os.path.splitext(os.path.basename(movie))[0]
     # Done before reading the track info, so the names read back reflect the
     # freshly written video-track name.
-    if rules._run(["mkvpropedit", movie, "--edit", "info", "--set",
-                   "title=" + title, "--edit", "track:v1", "--set",
-                   "name=" + title]) >= 2:
-        log("WARNING: mkvpropedit could not set title/video-track name: "
-            + movie)
-    filmrecord.forget(movie)
+    _set_title(movie)
 
     tracks = rules._identify(movie)
     edits = rules._measured_role_edits(movie, tracks) if roles else {}

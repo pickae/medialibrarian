@@ -174,7 +174,7 @@ class TestTheOmittedPhase:
         for name in ("cleanup", "movies_into_subfolders",
                      "extras_into_subfolders", "conform_movie_names"):
             monkeypatch.setattr(run.layoutphase, name, note(name))
-        for name in ("mkv_mux", "update_tags"):
+        for name in ("mkv_mux", "update_tags", "retitle"):
             monkeypatch.setattr(run.muxphase, name, note(name))
         for name in ("rename_folders", "rename_movies"):
             monkeypatch.setattr(run.layoutphase, name, lambda *a, **k: 0)
@@ -228,6 +228,9 @@ class TestTheOmittedPhase:
         seen, lines, lane_calls, _research = self._ingested(monkeypatch)
         assert seen.count("cleanup") == 3
         assert "_start_subtitle_lane" in seen
+        # The titles follow the last rename.
+        assert seen.count("retitle") == 1
+        assert "conform_movie_names" not in seen[seen.index("retitle"):]
         assert "download_subs" in seen
         assert "_detect_commentaries" in seen
         assert "_commentary_name_phase" in seen

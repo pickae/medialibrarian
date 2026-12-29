@@ -549,7 +549,7 @@ class TestTheListsEachFolderLeaves:
             monkeypatch.setattr(run.layoutphase, name, lambda *a, **k: None)
         for name in ("rename_folders", "rename_movies"):
             monkeypatch.setattr(run.layoutphase, name, lambda *a, **k: 0)
-        for name in ("mkv_mux", "update_tags"):
+        for name in ("mkv_mux", "update_tags", "retitle"):
             monkeypatch.setattr(run.muxphase, name, lambda *a, **k: None)
         monkeypatch.setattr(run.safety, "lower_case_extensions",
                             lambda *a, **k: None)

@@ -90,7 +90,8 @@ With no options, a run goes through every phase over the folders given:
   moves below the other audio; `-k` keeps what it names
 - tests and syncs the subtitles that came with an episode before its remux
   takes them in
-- **names each show and episode** ([below](#identifying-a-show))
+- **names each show and episode** ([below](#identifying-a-show)), and gives
+  each episode's title tag and video track its new file name, in place
 - downloads, syncs and tests the missing subtitles, searched for by the show's
   IMDb id with the season and episode; one that comes as ASS is kept with a
   plain `.srt` made from it, as in
@@ -295,7 +296,8 @@ A show a model named in a dry run under `-A` is in the list with its id and a
 `roles`, `ocr`, `tagging`, `subtitles`, `commentary`, `names`, `chapters`,
 `extras-chapters`, `split`, `plex` and `backups`. `layout`, `tagging`,
 `subtitles`, `names` and `backups` are dry runs unless `-w` is given. `extras-chapters` and
-`split` need `-A`.
+`split` need `-A`. `-wO tagging` also sets the title inside each `.mkv` it
+renames to the new file name, in place.
 
 `-P "<text>"`, with `-A`, gives your own instructions for the extras' chapters,
 the choice among ChapterDB's chapter sets, and the names of extras, numbered

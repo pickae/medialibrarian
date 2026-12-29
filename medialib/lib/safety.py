@@ -58,13 +58,38 @@ class SkipLog:
     so it is a list - but it is still a collaborator passed in rather than a
     global, because "was this rename refused?" is the only way a caller can tell
     a refusal from a rename that was never needed.
+
+    ``made`` are the renames that were carried out, in order, by the callers
+    that say so with :meth:`renamed`.
     """
 
     def __init__(self) -> None:
         self.skips: list[tuple[str, str]] = []
+        self.made: list[tuple[str, str]] = []
 
     def record(self, source: str, destination: str) -> None:
         self.skips.append((source, destination))
+
+    def renamed(self, source: str, destination: str) -> None:
+        self.made.append((source, destination))
+
+    def now_at(self) -> list[str]:
+        """Where everything renamed is now, in name order: a file's folder is
+        often renamed after the file, which moves it once more."""
+        later: dict[str, str] = {}
+
+        def final(path: str) -> str:
+            if path in later:
+                return later[path]
+            parent, name = os.path.split(path)
+            return os.path.join(final(parent), name) \
+                if name and parent else path
+
+        found = set()
+        for source, destination in reversed(self.made):
+            later[source] = final(destination)
+            found.add(later[source])
+        return sorted(found)
 
     def report(self) -> list[str]:
         """The lines printed on stderr, in order, including the count line."""

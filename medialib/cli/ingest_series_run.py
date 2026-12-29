@@ -606,6 +606,7 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
             skips = safety.RunSkipLog()
             lists = tag_shows(root, write, say, skips, ids, tagged=tagged,
                               seen=seen)
+            muxphase.retitle_renamed(skips)
             _write_tag_lists(script_dir, name, root, lists,
                              skips.skips, write, bool(id_list), say)
             unmatched_all += lists["unmatched"]
@@ -1696,6 +1697,9 @@ def _ingest(state: movierun.Run, root: str, subtitle_work: bool, name: str) -> N
                               tagged=state.tagged)
             _write_tag_lists(state.script_dir, name, root, lists,
                              state.skips.skips[held:], True, False, log)
+    # Before the converted copies, which take their title from the episode's.
+    with phaselog.Phase(startup.TITLE_PHASE, log=log):
+        muxphase.retitle(root)
 
     if "subtitles" in omit:
         phaselog.omitted(startup.DOWNLOAD_PHASE, "-o subtitles", log)
