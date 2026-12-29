@@ -5,13 +5,17 @@ into the other: the picture (resolution tier, HDR), the soundtracks per
 language, the commentaries and other bonus audio, and the chapters. Subtitles
 are left out on purpose - they are fetched and synced per file anyway.
 
-Before any of that, the two have to be the same cut. Their edition tags differ
-and they are two versions of the film rather than two copies of one. Otherwise
-the audio decides: :func:`measure_offset` cross-correlates the two soundtracks
+Before any of that, the two have to be the same cut. Where both name an edition
+and the names differ, they are two versions of the film rather than two copies of
+one. A name only one of them has says nothing about the other, which may just not
+be tagged: they are two versions unless the audio shows one cut. Otherwise the
+audio decides: :func:`measure_offset` cross-correlates the two soundtracks
 at several points of the film, and where the offsets found lie on one straight
 line (:meth:`Offset.timing`) the two are one cut - a logo more or less in front
 is the line's start, and a copy running at another speed (24 against 23.976
-frames a second, or PAL's 25) is its slope. Where they do not
+frames a second, or PAL's 25) is its slope. Offsets that stray from the line by
+less than a scene (:attr:`Offset.one_cut`) are one cut too, from two masters that
+no single offset puts in sync. Where they stray further
 (:attr:`Offset.cut_inside`) they are two versions, however close their lengths.
 Only without that measurement do the lengths decide, a minute or more apart
 being two versions.
@@ -42,6 +46,10 @@ PAL_SPEEDUP = 25 / (24000 / 1001)
 # bound holds for how far any of them may stray from the straight line the
 # others make with it.
 CONSISTENT_MS = 40
+
+# How far the offsets of one cut may stray from their line: two masters of a film
+# wander against each other by a few frames, and no scene is this short.
+SCENE_MS = 250
 
 # How far two copies may drift apart over the whole film and still count as
 # running at one speed: below it a track is muxed across with an offset alone.
@@ -153,9 +161,24 @@ class Offset(NamedTuple):
     @property
     def cut_inside(self) -> bool:
         """Whether the offsets measured say that something was cut or added
-        inside the film: that they lie on no line. Of two alone, that they are
-        neither one offset nor as far apart as another speed puts them."""
-        if self.timing() is not None or len(self.measured) < 2:
+        inside the film: that they lie on no line, by more than two masters of
+        one cut wander. Of two alone, that they are neither one offset nor as far
+        apart as another speed puts them."""
+        return self._strays(SCENE_MS)
+
+    @property
+    def one_cut(self) -> bool:
+        """Whether the offsets measured show one cut, in sync or not."""
+        return self.timing(SCENE_MS) is not None
+
+    @property
+    def out_of_step(self) -> bool:
+        """Whether the offsets measured say that no one timing puts the two in
+        sync, whether for a scene or for two masters that wander."""
+        return self._strays(CONSISTENT_MS)
+
+    def _strays(self, tolerance_ms: int) -> bool:
+        if self.timing(tolerance_ms) is not None or len(self.measured) < 2:
             return False
         if len(self.measured) > 2:
             return True
@@ -163,7 +186,7 @@ class Offset(NamedTuple):
             point for point in zip(self.at, self.ms, strict=True)
             if point[1] is not None)
         drift = (other - ms) / 1000.0 / (later - at)
-        return not self.consistent and not _rates(1.0 / (1.0 - drift))
+        return abs(other - ms) > tolerance_ms and not _rates(1.0 / (1.0 - drift))
 
     def timing(self, tolerance_ms: int = CONSISTENT_MS) -> Timing | None:
         """Where the old file's moments fall in the new one, when the offsets
@@ -398,9 +421,13 @@ def _length(seconds: float) -> str:
     return "%.1fs" % seconds
 
 
-def editions_differ(new: Profile, old: Profile) -> str:
-    """Why the two are two editions of the film, or ""."""
+def editions_differ(new: Profile, old: Profile, one_cut: bool = False) -> str:
+    """Why the two are two editions of the film, or "". With ``one_cut``, that
+    their soundtracks show one cut, a file that names no edition is taken for the
+    other's."""
     if new.edition.casefold() == old.edition.casefold():
+        return ""
+    if one_cut and not (new.edition and old.edition):
         return ""
     return "editions differ: %s vs %s" % (new.edition or "no edition",
                                           old.edition or "no edition")
@@ -410,7 +437,7 @@ def worth_measuring(new: Profile, old: Profile) -> bool:
     """Whether the two could be one cut, as far as their editions and lengths
     say: what the offset is measured for. A minute apart is still measured
     where the ratio is PAL's, which the measurement then confirms."""
-    if editions_differ(new, old) or not (new.seconds and old.seconds):
+    if editions_differ(new, old, one_cut=True) or not (new.seconds and old.seconds):
         return False
     ratio = max(new.seconds, old.seconds) / min(new.seconds, old.seconds)
     return (abs(new.seconds - old.seconds) < VERSION_GAP
@@ -419,15 +446,17 @@ def worth_measuring(new: Profile, old: Profile) -> bool:
 
 def different_versions(new: Profile, old: Profile,
                        timing: Timing | None = None,
-                       cut_inside: str = "") -> list:
+                       cut_inside: str = "", one_cut: bool = False) -> list:
     """Why the two are not one cut - nothing, where they are. ``timing``, the
     measurement that the two soundtracks line up, settles it whatever the
-    lengths say, and so does ``cut_inside``, how they were found not to."""
+    lengths say, and so do ``one_cut``, that they do but for a few frames, and
+    ``cut_inside``, how they were found not to."""
     reasons = []
-    edition = editions_differ(new, old)
+    one_cut = one_cut or timing is not None
+    edition = editions_differ(new, old, one_cut)
     if edition:
         reasons.append(edition)
-    if timing is not None:
+    if one_cut:
         return reasons
     if cut_inside:
         reasons.append(cut_inside)
@@ -459,9 +488,9 @@ def needs_edition_names(new: Profile, old: Profile,
 
 
 def compare(new: Profile, old: Profile, timing: Timing | None = None,
-            cut_inside: str = "") -> Comparison:
-    """The two weighed against each other, ``timing`` and ``cut_inside`` as
-    :func:`different_versions` takes them."""
+            cut_inside: str = "", one_cut: bool = False) -> Comparison:
+    """The two weighed against each other, ``timing``, ``cut_inside`` and
+    ``one_cut`` as :func:`different_versions` takes them."""
     new_better: list = []
     old_better: list = []
 
@@ -508,7 +537,7 @@ def compare(new: Profile, old: Profile, timing: Timing | None = None,
           (old.chapters > 0, old.named_chapters),
           _chapters(new), _chapters(old))
 
-    versions = different_versions(new, old, timing, cut_inside)
+    versions = different_versions(new, old, timing, cut_inside, one_cut)
     if versions:
         verdict = "different"
     elif new_better and old_better:

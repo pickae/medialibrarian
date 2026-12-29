@@ -1363,7 +1363,7 @@ every such film again with its library copy beside it, MIXED first.
 | the existing file is better | the other way round |
 | equivalent | neither wins on anything |
 | **MIXED** | each has something the other lacks — these want you, and the run lists them first at its end, with what could not be carried over and why |
-| **different version** | the edition tags differ, the soundtracks show that the two are cut differently inside, or, where they do not say, the lengths differ by a minute or more (a 4% difference is called out as a PAL speed-up) |
+| **different version** | both files name an edition and the names differ, only one does and the soundtracks do not show one cut, the soundtracks show that the two are cut differently inside, or, where they do not say, the lengths differ by a minute or more (a 4% difference is called out as a PAL speed-up) |
 
 What is weighed: the resolution (2160p, 1080p, 720p, SD — by width as much as
 height, so a scope film's 1920×800 is 1080p), the HDR (Dolby Vision over HDR10+
@@ -1384,17 +1384,26 @@ five points of the film: the loudness of the two is matched first, which
 survives a different mix or codec, and then the waveform places it to the
 millisecond. Offsets that lie on one straight line, to within 40 ms, are one
 cut — a logo more or less in front, or another speed (24 against 23.976
-frames a second, or PAL) — whatever the lengths. Ones that do not mean the
+frames a second, or PAL) — whatever the lengths. Ones that stray from it by up
+to 250 ms are one cut as well, from two masters a few frames apart here and
+there: the verdict treats them as one, but no single offset puts their audio in
+sync, so none is carried on it. Ones that stray further mean the
 cuts differ inside the film: the two are different versions, however close
 their lengths, and neither can go for the other. The offset is measured whenever
 the existing file has something worth carrying over, or the lengths differ by
 half a second or more. Needs `curl`, `mkvmerge`, `mediainfo`, `ffprobe`,
 `ffmpeg`, and numpy for the offset.
 
+**A missing edition tag is not another edition.** Where only one of the two files
+names an edition and the soundtracks show one cut, they are compared as copies of
+one film, and the run says which edition was named. An edition that differs in the
+picture alone, such as a colorized one, sounds the same: tag both files to keep
+them apart.
+
 **Chapters fall back on the subtitles.** Where the soundtracks cannot be put
-in sync — one of them has none, or no stretch of them matched — the chapters
-are timed by a subtitle both copies have in one language instead: the full
-one beside each file, else one inside it, English first. At each of the five
+in sync — one of them has none, no stretch of them matched, or the offset wanders —
+the chapters are timed by a subtitle both copies have in one language instead: the
+full one beside each file, else one inside it, English first. At each of the five
 points the cue starts of the two are matched, and the offsets most cues agree
 on must lie on one line to within 300 ms: loose for audio, close enough for a
 chapter. The audio is never carried on that timing.

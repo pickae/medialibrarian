@@ -137,7 +137,7 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
          in_step: InStep = lambda _theirs, timing: timing,
          better_audio: str = "on",
          across: acrosscuts.Across | None = None,
-         fill: bool = False) -> Plan:
+         fill: bool = False, one_cut: bool = False) -> Plan:
     """What the new copy takes from ``old``. ``timing`` is the measured line
     between the two, None with ``untimed`` saying why there is none; ``keeps``
     says whether the improved copy keeps a soundtrack's language;
@@ -154,8 +154,9 @@ def plan(new: Profile, old: Profile, timing: Timing | None, untimed: str,
     them by its own language's pair. ``better_audio`` is the
     ``carryBetterAudio`` setting. ``across`` is how another cut goes into the
     new copy, None where the two are one cut or are not to be mapped, and
-    ``fill`` whether what it lacks may be filled with the new copy's sound."""
-    edition = editions_differ(new, old)
+    ``fill`` whether what it lacks may be filled with the new copy's sound.
+    ``one_cut`` says that the soundtracks show one cut even without a ``timing``."""
+    edition = editions_differ(new, old, one_cut or timing is not None)
     if edition and across is None:
         return NOTHING._replace(library=old.path, left=(
             "nothing: a different edition (%s), kept beside it" % edition,))

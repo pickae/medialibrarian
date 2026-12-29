@@ -147,6 +147,17 @@ class TestTheVerdicts:
         assert "  " + phase._VERDICTS["different"][0] in said
         assert not any("can go" in line or "would" in line for line in said)
 
+    @pytest.mark.parametrize("ms", [(0, 0, 0), (0, 110, 0)])
+    def test_an_edition_the_library_does_not_name_is_the_same_one(
+            self, twice, library, ms):
+        new, old = library["profiles"]
+        library["profiles"][new] = library["profiles"][new]._replace(
+            edition="Extended Cut")
+        said = twice(*ms)
+        assert "  " + phase._VERDICTS["mixed"][0] in said
+        assert ("    only one of them names its edition (Extended Cut), and their "
+                "soundtracks show one cut") in said
+
     def test_a_carry_over_made_is_said_rather_than_guessed(
             self, library, tmp_path):
         new = _film(tmp_path / "in", "Lantern (2007) {imdb-tt0101000}")
