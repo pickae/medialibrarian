@@ -17,6 +17,7 @@ from medialib import commands
 from medialib.lib import (
     aicomicpdf,
     census,
+    censusreuse,
     contentcensus,
     enums,
     ffmpegselect,
@@ -419,7 +420,7 @@ class Run:
 
     def __init__(self, lib_paths, lib_names, lib_roots, lib_out_dirs,
                  files, totals, starts, in_paths, scratch, separator,
-                 extension, book_jobs, parallel, total):
+                 extension, book_jobs, parallel, total, update=False):
         self.lib_paths = lib_paths
         self.lib_names = lib_names
         self.lib_roots = lib_roots
@@ -437,6 +438,7 @@ class Run:
         self.book_jobs = book_jobs
         self.parallel = parallel
         self.total = total
+        self.update = update
         self.index = 0                      # the serial run's own progress count
 
     # --- progress ---------------------------------------------------------
@@ -454,17 +456,32 @@ class Run:
                        sys.stderr)
             return
         with open(self.console_lock, "r+b") as handle, runlog.take_lock(handle):
-            try:
-                with open(self.counter) as counter:
-                    count = int(counter.read() or "0")
-            except (OSError, ValueError):
-                count = 0
-            count += 1
-            with open(self.counter, "w") as counter:
-                counter.write(str(count))
+            count = self._count_on(1)
             runlog.say("%s%s: %s\n" % (
                 runlog.counted_prefix(count, self.total), library, label),
                 sys.stderr)
+
+    def _count_on(self, files):
+        """The shared counter moved on by that many. The caller holds the
+        console lock."""
+        try:
+            with open(self.counter) as counter:
+                count = int(counter.read() or "0")
+        except (OSError, ValueError):
+            count = 0
+        count += files
+        with open(self.counter, "w") as counter:
+            counter.write(str(count))
+        return count
+
+    def pass_over(self, files):
+        """Move the progress on past files that need no reading, which get no
+        line of their own."""
+        if not self.parallel:
+            self.index += files
+            return
+        with open(self.console_lock, "r+b") as handle, runlog.take_lock(handle):
+            self._count_on(files)
 
     # --- one book, in a worker of the pool --------------------------------
     def book_one(self, file_index, path, shared_scratch, skipped,
@@ -517,17 +534,46 @@ class Run:
                          _skip_entry(path, reason))
         shutil.rmtree(work, ignore_errors=True)
 
-    def merge_book_results(self, scratch, start, count, rows_path, skipped):
-        """Fold the pool's per-worker files back into this library's report and
-        skip log, walking the library's file range in order - so the books
-        report comes out the way the sorted file list says rather than the order
-        the workers finished. Returns whether any row had to be sanitised."""
+    def report_path(self, library_index, content):
+        """Where that library's report of that type goes."""
+        return os.path.join(
+            self.lib_out_dirs[library_index],
+            "%s%s.%s" % (content, self.lib_names[library_index],
+                         self.extension))
+
+    def reuse_rows(self, library_index, rows):
+        """Put every row of the last census that still holds into <rows>, and
+        return the indexes of the files that got one."""
+        earlier = censusreuse.earlier_rows(
+            {content: self.report_path(library_index, content)
+             for content in CENSUS_TYPES}, self.separator)
+        adequacy_wanted = bool(runcontext.get("CENSUS_ADEQUACY", ""))
+        start = self.starts[library_index]
+        count = self.totals[library_index]
+        reused = set()
+        for file_index in range(start, start + count):
+            found = censusreuse.reusable_row(
+                self.files[file_index], earlier, self.separator,
+                adequacy_wanted)
+            if found is not None:
+                content, row = found
+                rows[content][file_index] = row + "\n"
+                reused.add(file_index)
+        self.pass_over(len(reused))
+        log('%d of %d file(s) under "%s" are unchanged since the last census, '
+            "%d to read" % (len(reused), count, self.lib_paths[library_index],
+                            count - len(reused)))
+        return reused
+
+    def merge_book_results(self, scratch, start, count, rows, skipped):
+        """Fold the pool's per-worker files back into this library's book rows
+        and skip log. Returns whether any row had to be sanitised."""
         sanitised = False
         for file_index in range(start, start + count):
             row_file = os.path.join(scratch, "bookrow.%d" % file_index)
             if os.path.exists(row_file):
-                with open(row_file) as handle, open(rows_path, "a") as rows:
-                    rows.write(handle.read())
+                with open(row_file, newline="") as handle:
+                    rows[file_index] = handle.read()
                 os.remove(row_file)
             skip_file = os.path.join(scratch, "bookskip.%d" % file_index)
             if os.path.exists(skip_file):
@@ -551,18 +597,17 @@ class Run:
         """
         path = self.lib_paths[library_index]
         report_name = self.lib_names[library_index]
-        out_dir = self.lib_out_dirs[library_index]
         count = self.totals[library_index]
         start = self.starts[library_index]
         if count == 0:
             return 0, 0, False
 
-        rows = {content: os.path.join(scratch, content)
-                for content in CENSUS_TYPES}
-        for target in rows.values():
-            open(target, "w").close()
-
-        censused = 0
+        # By the file's index, because rows do not arrive in the order of the
+        # file list and the reports are written in it: a report whose rows
+        # landed as they were found would not diff against the last one.
+        rows: dict = {content: {} for content in CENSUS_TYPES}
+        reused = self.reuse_rows(library_index, rows) if self.update else set()
+        censused = len(reused)
         sanitised = False
 
         def walk():
@@ -574,6 +619,8 @@ class Run:
             for file_index in range(start, start + count):
                 if safety.abort_requested():
                     break
+                if file_index in reused:
+                    continue
                 file_path = self.files[file_index]
                 label = file_path[len(path):].lstrip("/")
                 self.progress(report_name, label)
@@ -598,8 +645,7 @@ class Run:
                 row, reason = contentcensus.census_row(content, file_path,
                                                        self.separator, stats)
                 if row is not None:
-                    with open(rows[content], "a") as handle:
-                        handle.write(row + "\n")
+                    rows[content][file_index] = row + "\n"
                     if getattr(row, "sanitised", False):
                         sanitised = True
                 else:
@@ -631,20 +677,18 @@ class Run:
         # say less than one file does.
         written = 0
         for content in CENSUS_TYPES:
-            with open(rows[content]) as handle:
-                row_count = sum(1 for _ in handle)
+            row_count = len(rows[content])
             if row_count == 0:
                 continue
-            report = os.path.join(
-                out_dir, "%s%s.%s" % (content, report_name, self.extension))
+            report = self.report_path(library_index, content)
             if os.path.exists(report):
                 log("Replacing the existing %s" % os.path.basename(report))
             staged = os.path.join(scratch, content + ".report")
             with open(staged, "w") as out:
                 out.write((census.columns(content, self.separator) or "")
                           + "\n")
-                with open(rows[content]) as handle:
-                    shutil.copyfileobj(handle, out)
+                out.writelines(row for _, row
+                               in sorted(rows[content].items()))
             failure = safety.put_in_place(staged, report)
             if failure:
                 raise OSError("%s could not be written: %s"
@@ -732,7 +776,7 @@ def _cleanup(scratch, created_out_root):
 
 
 def run(arguments, depth, out_dir, run_bi, separator, extension,
-        script_dir, program, adequacy=False):
+        script_dir, program, adequacy=False, update=False):
     """Everything after the command line. Returns the process status."""
     in_paths, report_names = resolve_input_paths(arguments)
     lib_paths, lib_names, lib_roots = resolve_libraries(in_paths, report_names,
@@ -800,7 +844,7 @@ def run(arguments, depth, out_dir, run_bi, separator, extension,
         # headers from, and shadowing it here would be a trap for the next edit.
         state = Run(lib_paths, lib_names, lib_roots, lib_out_dirs, files,
                     totals, starts, in_paths, scratch, separator, extension,
-                    runlog.cpu_count(), parallel, total)
+                    runlog.cpu_count(), parallel, total, update=update)
         if parallel:
             with open(state.counter, "w") as handle:
                 handle.write("0")

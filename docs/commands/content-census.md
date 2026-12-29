@@ -18,6 +18,7 @@ With no options, a run:
 
 - treats each path given as one library, read recursively (`-d`)
 - writes a report per content type found into that library's folder, **replacing one left by an earlier run** (`-o`, `-t` for `.tsv`)
+- reads every file, whatever an earlier census already knows (`-u`)
 - does not judge file sizes (`-a`) and builds no cubes (`-b`)
 
 Every file whose suffix is in one of the central extension lists is included.
@@ -58,8 +59,35 @@ down into without a second census.
 | `-o <dir>` | writes the reports there. The folder is **made if it is not there yet** — pointing a run at a fresh `~/reports/tonight` needs no `mkdir` first — and given back again if the run then refuses, so "nothing was changed" stays true of directories too |
 | `-d <levels>` | takes the libraries from below the paths given ([above](#several-libraries-at-once)) |
 | `-a` | judges every file starved, adequate or generous ([below](#adequacy--a)) |
+| `-u` | reads only what is new or changed since the last census ([below](#updating-the-last-census--u)) |
 | `-b` | builds the cubes in the same command ([below](#building-the-cubes--b)) |
 | `-t` | writes `.tsv` instead of `.csv` |
+
+### Updating the last census (`-u`)
+
+**`-u` keeps the row of every file that has not changed**, and reads only the
+rest. The last census is the reports the run is about to replace, so give the
+same paths, `-d`, `-o` and `-t` as last time:
+
+```
+content-census -u -b -o ~/reports /mnt/discOne
+```
+
+- **Unchanged means the same full path and the same size in bytes.** The date is
+  not looked at, because a sync or a restore moves the dates of a whole library.
+  A file rewritten in place to exactly the size it had is therefore missed, and a
+  renamed or moved file is read again.
+- **A row with an empty column is read again**, in case a tool that was missing
+  then is installed now. That includes the verdicts: the first `-u -a` after a
+  census without `-a` reads every audio, video and image file.
+- **`Ctrl+C` keeps the rows of the unchanged files** along with those already
+  read, and another `-u` goes on from there. It also completes a census that was
+  interrupted without `-u`.
+- A report with other columns than this version writes is not used, and the run
+  says so.
+
+Leave `-u` out for a census that owes nothing to an earlier one, such as after
+an update that changed how a column is worked out.
 
 ### Building the cubes (`-b`)
 

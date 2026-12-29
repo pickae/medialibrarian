@@ -17,6 +17,9 @@ from the command's `-h`; read it before choosing options.
 
 ## Before a run
 
+- `content-census`: when reports of the same library already exist, add `-u` and
+  point `-o` at their folder, so only new and changed files are read
+  (docs/commands/content-census.md#updating-the-last-census--u).
 - `find-gaps` asks on standard input before replacing an earlier report
   (docs/output.md#overwriting-a-report); in a background run, decide that answer
   with the user before you start.
