@@ -86,6 +86,61 @@ def test_an_unmeasurable_source_synthesises_none(measured):
     assert settings.grain_level == "0"
 
 
+@pytest.fixture
+def removed(monkeypatch, tmp_path):
+    """The settings of a file at grain level 25, once its size is settled."""
+    def run(megabits=5.0, size=("3840", "2160"), **values):
+        source_dir = tmp_path / "in"
+        source_dir.mkdir(exist_ok=True)
+        (source_dir / "film.mkv").write_text("")
+        monkeypatch.setattr(run_module.pausecontrol, "wait_while_paused",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(videosource, "_media_duration", lambda path: 600.0)
+        monkeypatch.setattr(videosource, "video_dimensions",
+                            lambda path: (*size, "progressive", "1:1"))
+        monkeypatch.setattr(run_module.videograin, "grain_probe_level",
+                            lambda *a, **k: "25 0.5000")
+        monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        asked = []
+        monkeypatch.setattr(run_module.finetexture, "cost",
+                            lambda *a, **k: asked.append(a) or megabits)
+        settings = rules.Settings(
+            input_dir=str(source_dir), output_dir=str(tmp_path / "out"),
+            chunk_root=str(tmp_path / "chunks"), cores=1,
+            **{"grain_probe_wanted": True, **values})
+        seen = []
+
+        def stop(_self, plan, *_args):
+            seen.append(plan.settings)
+            raise run_module._NotConverted()
+
+        monkeypatch.setattr(run_module.Run, "_settle_picture", stop)
+        run_module.Run(settings).prepare("film.mkv")
+        return seen[0], asked
+    return run
+
+
+def test_a_clean_film_keeps_its_fine_texture(removed):
+    settings, _asked = removed(megabits=5.0)
+    assert (settings.grain_level, settings.softer) == ("4", 4)
+
+
+@pytest.mark.parametrize("megabits", [30.0, None])
+def test_a_grainy_or_unmeasured_film_is_denoised_as_measured(removed, megabits):
+    settings, asked = removed(megabits=megabits)
+    assert asked
+    assert (settings.grain_level, settings.softer) == ("25", 0)
+
+
+@pytest.mark.parametrize("values", [
+    {"size": ("1920", "1080")}, {"max_resolution": "1080p"},
+    {"grain_probe_wanted": False, "grain_level": "25"}])
+def test_only_a_2160p_encode_of_measured_grain_is_looked_at(removed, values):
+    settings, asked = removed(**values)
+    assert not asked
+    assert settings.softer == 0
+
+
 def test_the_bitrate_test_measures_the_source_on_its_own(measured):
     settings, judged, _plan = measured()
     # Nothing is being synthesised, so the run's own level is left alone and

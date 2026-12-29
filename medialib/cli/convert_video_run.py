@@ -41,6 +41,7 @@ from medialib.lib import (
     enums,
     errorlog,
     ffmpegselect,
+    finetexture,
     formatting,
     modelmeter,
     packetgaps,
@@ -342,7 +343,41 @@ class Run:
                 shutil.rmtree(directory, ignore_errors=True)
                 self.count("skipped")
                 return None
+        if (settings.grain_probe_wanted and not enlarged
+                and resolutions.tier_of(enc_width, enc_height) == "2160p"):
+            self._settle_removal(plan, width, height, whole_frames)
         return width, height, sar
+
+    def _settle_removal(self, plan: Plan, width, height, first: str) -> None:
+        """How much of the measured noise is taken out before the encode: less of
+        it where that would take out fine texture instead of grain."""
+        settings = plan.settings
+        level = int(settings.grain_level or 0)
+        if level <= finetexture.WEAK_LEVEL:
+            return
+        pausecontrol.wait_while_paused()
+        megabits = finetexture.cost(
+            plan.source, plan.duration, int(width), int(height),
+            rules.video_ffmpeg(settings), settings.decode_accel.split(), first,
+            runlog.jobs_per_core(3))
+        if megabits is None:
+            if not safety.abort_requested():
+                log("Noise removal: at full strength, what the noise costs could "
+                    "not be measured: %s" % plan.relative)
+            return
+        chosen = finetexture.removal(level, megabits)
+        settings.grain_level = str(chosen.level)
+        settings.softer = chosen.softer
+        if chosen.level == level:
+            log("Noise removal: at full strength, the noise costs %.1f Mbit/s: %s"
+                % (megabits, plan.relative))
+            return
+        log("Noise removal: weakened from %d to %d to keep fine texture, the noise "
+            "costs only %.1f Mbit/s%s: %s"
+            % (level, chosen.level, megabits,
+               "" if settings.quality_given or not chosen.softer
+               else ", and encoded %d levels softer" % chosen.softer,
+               plan.relative))
 
     def _settle_deinterlacing(self, plan: Plan) -> None:
         """Whether -D applies to this file, and the field order it is read in."""
@@ -553,7 +588,8 @@ class Run:
                                   settings.video_profile)
         if not rules.video_quality_flag(base):
             return
-        settled = rules.apply_video_quality(base, enc_width, enc_height)
+        settled = rules.apply_video_quality(base, enc_width, enc_height,
+                                            softer=settings.softer)
         before = rules._LEVEL.search(base)
         after = rules._LEVEL.search(settled)
         if not before or not after or before.group(2) == after.group(2):
@@ -563,7 +599,9 @@ class Run:
                 "encoded at"
                 % (relative, before.group(2), after.group(2), bias,
                    resolutions.tier_of(enc_width, enc_height)))
-        if int(after.group(2)) != int(before.group(2)) + bias:
+        if settings.softer:
+            line += " and %+d for the noise left in" % settings.softer
+        if int(after.group(2)) != int(before.group(2)) + bias + settings.softer:
             ceiling = rules.video_quality_max(base)
             kind = ("maximum" if int(after.group(2)) == ceiling
                     else "minimum")
