@@ -1,0 +1,18 @@
+<chapterInfo xml:lang="eng" version="2" extractor="ChapterGrabber 4.2" client="ChapterGrabber 4.2" confirmations="12" xmlns="http://example.test/chapters">
+  <title>Nordwind</title>
+  <ref>
+    <chapterSetId>7001</chapterSetId>
+  </ref>
+  <source>
+    <type>Blu-Ray</type>
+    <hash>00000000000000000000000000000000</hash>
+    <fps>23.976023976023978</fps>
+    <duration>02:16:17.961</duration>
+  </source>
+  <chapters>
+    <chapter time="00:00:00.000" name="Opening" />
+    <chapter time="00:15:00.000" name="&quot;The Harbour&quot;" />
+    <chapter time="00:50:00.000" name="Storm" />
+    <chapter time="01:40:00.000" name="Landfall" />
+  </chapters>
+</chapterInfo>

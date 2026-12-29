@@ -55,8 +55,10 @@ class TestTheChaptersAreAskedAhead:
         def archive(path, params=()):
             asked.append(path)
             if path == "/browse":
-                return ('<td>DVD</td><td><a href="/browse/42">Nordwind</a>'
-                        '</td><td>02:16.17</td>')
+                return '<script data-index="data/browse.json?v=1"></script>'
+            if path == "/data/browse.json?v=1":
+                return ('{"version": 1, "types": ["DVD"], "users": ["someone"],'
+                        ' "rows": [[42, "Nordwind", 0, 8177000, 0, 5, 2, 0]]}')
             return "<chapters/>"
 
         monkeypatch.setattr(chapterdb, "ask_archive", archive)
@@ -64,7 +66,8 @@ class TestTheChaptersAreAskedAhead:
         ahead = run._start_research(_state(tmp_path), str(library))
         ahead["chapters"].finish(lambda _line: None)
         before = list(asked)
-        assert before == ["/browse", "/browse/42.xml"]
+        assert before == ["/browse", "/data/browse.json?v=1",
+                          "/browse/42.xml"]
 
         run._chapter_phase(str(library), ahead)
         assert asked == before
