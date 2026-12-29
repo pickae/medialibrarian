@@ -111,43 +111,79 @@ class TestStatusRow:
             "  0.00x realtime")
 
 
+DONE_ROW = ("  encoding 80/80 jobs done: elapsed 3:07  encoded 3:14:08"
+            "  62.3x realtime")
+
+
 class TestEncodingDone:
-    """Every job counted and none still encoding: what is left is the covers
-    and tags hung on the last outputs, which is not encoding, so the row's
-    clock and speed stop where the last encode ended."""
+    """Every job past its encoding: what is left is the chapters, covers and
+    tags hung on the last outputs, so the row says its last word where the
+    encoding ended and is not drawn under what follows."""
+
+    @pytest.fixture
+    def last_job(self, counters):
+        """The run with every job counted and all but one past its encoding."""
+        counters.progress.write_text("80\n")
+        counters.console.set("past_encoding", 79)
+        return counters
 
     def test_the_clock_and_speed_stop_where_the_last_encode_ended(
-            self, counters, monkeypatch):
-        counters.progress.write_text("80\n")
-        with counters.encoding():
+            self, last_job, monkeypatch):
+        with last_job.job(), last_job.encoding():
             pass
         monkeypatch.setattr(ca.time, "time", lambda: float(NOW + 600))
-        assert counters.status_text() == (
-            "  encoding 80/80 jobs done: elapsed 3:07  encoded 3:14:08"
-            "  62.3x realtime  finishing chapters, covers and tags")
+        assert last_job.status_text() == DONE_ROW
 
-    def test_an_encode_still_in_flight_keeps_the_clock_running(
-            self, counters, monkeypatch):
-        counters.progress.write_text("80\n")
-        with counters.encoding():
+    def test_the_final_row_stands_above_what_the_job_does_next(
+            self, last_job, capsys, monkeypatch):
+        monkeypatch.setattr(statusline.state, "row", "1")
+        last_job.console.show(last_job.status_text)
+        capsys.readouterr()
+        with last_job.job():
+            with last_job.encoding():
+                pass
+            last_job.console.write("==> Improving chapters\n")
+        last_job.console.hide()
+        assert capsys.readouterr().err == (
+            "\r" + DONE_ROW + "\033[K\n"
+            "\r\033[K==> Improving chapters\n")
+
+    def test_off_a_terminal_the_final_row_is_said_once(
+            self, last_job, capsys, monkeypatch):
+        monkeypatch.setattr(statusline.state, "row", "")
+        last_job.console.show(last_job.status_text)
+        capsys.readouterr()
+        with last_job.job(), last_job.encoding():
             pass
-        counters.console.count("encoding")
+        last_job.console.tick()
+        last_job.console.hide()
+        assert capsys.readouterr().err == DONE_ROW + "\n"
+
+    def test_a_job_counted_but_not_yet_encoding_keeps_the_row(
+            self, last_job, monkeypatch):
+        """Another job's encode may end between a job's counted line and the
+        start of its own encode."""
+        last_job.console.set("past_encoding", 78)
+        with last_job.job(), last_job.encoding():
+            pass
         monkeypatch.setattr(ca.time, "time", lambda: float(NOW + 13))
-        assert counters.status_text() == (
+        assert last_job.status_text() == (
             "  encoding 80/80 jobs: elapsed 3:20  encoded 3:14:08"
             "  58.2x realtime")
 
-    def test_jobs_still_to_start_keep_the_clock_running(self, counters):
-        with counters.encoding():
+    def test_a_last_job_with_nothing_to_encode_ends_it_too(self, last_job):
+        last_job.console.set("past_encoding", 78)
+        with last_job.job(), last_job.encoding():
             pass
-        assert counters.status_text() == (
-            "  encoding 12/80 jobs: elapsed 3:07  encoded 3:14:08"
-            "  62.3x realtime")
+        with last_job.job():
+            assert "done" not in last_job.status_text()
+        assert last_job.status_text() == DONE_ROW
 
     def test_a_queue_of_nothing_but_skips_never_claims_an_encode_done(
-            self, counters):
-        counters.progress.write_text("80\n")
-        assert "done" not in counters.status_text()
+            self, last_job):
+        with last_job.job():
+            pass
+        assert "done" not in last_job.status_text()
 
 
 class TestPerFileLine:

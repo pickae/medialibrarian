@@ -10,7 +10,8 @@ worker processes - and keeps a status row pinned under what scrolls past. The
 - its COUNTERS are small files beside the lock, bumped under it, so a position
   in the queue is the same number whichever worker prints it;
 - its ROW is drawn under the same lock, erased for every line and drawn again
-  under it;
+  under it, until its render returns a :class:`LastWord`: that one is left
+  where it is drawn, and no process draws the row after it;
 - its BLOCKS keep a film's lines together. Work names what it is about with
   :func:`about` - the item, and the lane it runs in when several kinds of work
   run at once. On a terminal a lane's lines about one item are held and
@@ -31,9 +32,8 @@ import threading
 
 from medialib.lib import runcontext, runlog, statusline
 
-__all__ = ["Console", "LaneRow", "about", "active", "current", "hide_active",
-           "relay", "subject",
-           "write"]
+__all__ = ["Console", "LaneRow", "LastWord", "about", "active", "current",
+           "hide_active", "relay", "subject", "write"]
 
 
 # One lock per console directory in this process, with how deep the thread
@@ -103,6 +103,15 @@ def write(text: str) -> None:
         console.write(text)
 
 
+class LastWord(str):
+    """What a render returns when what the row reports on is over: drawn once
+    more, and left standing with later lines under it."""
+
+
+# The counter that says, to every process of the run, that the row is over.
+_ROW_OVER = "row-over"
+
+
 class Console:
     """One run's console. ``directory`` holds its lock and counters; "" is a
     console no other process shares, locked within this one only."""
@@ -116,6 +125,7 @@ class Console:
         self._init_local()
 
     def _init_local(self) -> None:
+        self._over = False
         self._local_render = None
         self._refresher: threading.Thread | None = None
         self._stop: threading.Event | None = None
@@ -264,28 +274,40 @@ class Console:
             return
         if self.geometry[0]:
             width = self.geometry[1] - statusline.STATUS_ROW_MARGIN
-            sys.stderr.write("\r%s\033[K" % text[:width])
+            sys.stderr.write("\r%s\033[K%s" % (
+                text[:width], "\n" if isinstance(text, LastWord) else ""))
         else:
             sys.stderr.write("%s\n" % text)
         sys.stderr.flush()
 
-    def _render(self):
+    def _row_over(self) -> bool:
+        return self._over or self.value(_ROW_OVER) > 0
+
+    def _set_row_over(self, over: bool) -> None:
+        self._over = over
+        if self.directory and over != (self.value(_ROW_OVER) > 0):
+            self.set(_ROW_OVER, int(over))
+
+    def _redraw(self) -> None:
+        """The row as its render has it now. Called with the lock held."""
         render = self._local_render or self.render
-        return None if render is None else render()
+        if render is None or self._row_over():
+            return
+        text = render()
+        if text is None:
+            return
+        self._draw(text)
+        if isinstance(text, LastWord):
+            self._set_row_over(True)
 
     def _repin(self) -> None:
-        if not (self.pinned and self._row()):
-            return
-        text = self._render()
-        if text is not None:
-            self._draw(text)
+        if self.pinned and self._row():
+            self._redraw()
 
     def tick(self) -> None:
         """One refresh of the row, under the lock."""
         with self.locked():
-            text = self._render()
-            if text is not None:
-                self._draw(text)
+            self._redraw()
 
     def activate(self) -> "Console":
         """Make this the console this process writes its lines through."""
@@ -303,6 +325,7 @@ class Console:
                 self.render = render
             else:
                 self._local_render = render
+        self._set_row_over(False)
         self.pinned = True
         self.activate()
         self.tick()
@@ -331,7 +354,7 @@ class Console:
         self.render = None
         self._local_render = None
         self.pinned = False
-        if self._row():
+        if self._row() and not self._row_over():
             sys.stderr.write("\n")
             sys.stderr.flush()
 
