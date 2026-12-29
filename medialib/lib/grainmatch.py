@@ -131,13 +131,13 @@ def _fine(plane: np.ndarray) -> np.ndarray:
     import numpy as np
 
     picture = plane.astype(np.float32)
-    left = picture
+    left: np.ndarray = picture
     for axis in (0, 1, 0, 1):
         padded = np.pad(left, [(_WIDE // 2, _WIDE // 2) if one == axis else (0, 0)
                                for one in (0, 1)], mode="edge")
         size = left.shape[axis]
-        left = sum(padded[at:at + size] if axis == 0 else padded[:, at:at + size]
-                   for at in range(_WIDE)) / _WIDE
+        left = np.sum([padded[at:at + size] if axis == 0 else padded[:, at:at + size]
+                       for at in range(_WIDE)], axis=0) / _WIDE
     return picture - left
 
 
