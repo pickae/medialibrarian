@@ -572,11 +572,11 @@ def quality_bias_spellings(max_resolution: str = "") -> str:
 
 
 def apply_video_quality(args: str, width="", height="", given: bool = False,
-                        quality: str = "") -> str:
+                        quality: str = "", softer: int = 0) -> str:
     """``applyVideoQuality``: that argument string with its level settled.
 
     The -Q value when one was given, or the profile's own level moved by the
-    resolution bias when it was not. The two dimensions are the size the file is
+    resolution bias and by ``softer`` when it was not. The two dimensions are the size the file is
     ENCODED at, not the size it arrived at: with -m in play those differ, and it is
     the encoded frame that decides whether a level is generous or mean. A profile
     with no quality flag comes back untouched.
@@ -592,8 +592,8 @@ def apply_video_quality(args: str, width="", height="", given: bool = False,
         # them rather than inventing a level for it.
         if not found:
             return args
-        level = str(min(max(int(found.group(2)) + quality_bias_for(width, height),
-                            0), video_quality_max(args)))
+        level = str(min(max(int(found.group(2)) + quality_bias_for(width, height)
+                            + softer, 0), video_quality_max(args)))
     return re.sub(r"%s [0-9]+" % re.escape(flag), "%s %s" % (flag, level), args,
                   count=1)
 
@@ -979,7 +979,8 @@ def build_video_args(base: str, path: str, settings) -> str:
         enc_width, enc_height = settings.upscale_size.split("x")
 
     base = apply_video_quality(base, enc_width, enc_height,
-                               settings.quality_given, settings.quality)
+                               settings.quality_given, settings.quality,
+                               settings.softer)
     base = apply_nvenc_tune(base, settings.nvenc_tune)
     encoder = encoder_of(base)
     if encoder == "libsvtav1" and settings.svt_av1_hdr:
@@ -1281,6 +1282,9 @@ class Settings:
         self.fast_decode = ""
         self.grain_option = ""
         self.grain_level = "0"
+        # How many levels softer a film is encoded whose noise is mostly left in
+        # (finetexture.py).
+        self.softer = 0
         self.grain_probe_wanted = False
         self.required_saving = DEFAULT_BITRATE_SAVING
         self.test_source_bitrate = False

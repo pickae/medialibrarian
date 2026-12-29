@@ -262,6 +262,22 @@ Each scene then gets as much as it lost, and a little more. This takes about a
 hundredth of the encode's work: some ten minutes for a film in 2160p on 32 threads,
 less at 1080p. The size stays the same to a thousandth.
 
+**Clean films keep their fine texture.** Noise removal cannot tell weave, wool or skin
+from grain. For a film encoded at 2160p, a second of picture at 15 places is therefore
+encoded very small with nothing removed, which takes under a minute. Grain stays
+expensive there and fine texture does not:
+
+| What the noise costs | Noise removal | Quality level |
+| --- | --- | --- |
+| up to 6 Mbit/s | weak | four levels softer |
+| 6 to 13 Mbit/s | weaker the less it costs | up to four levels softer |
+| from 13 Mbit/s | as strong as the grain measured | unchanged |
+
+The film's median decides for the whole of it, and one with little noise to begin with
+is encoded less softly than the table says. A clean film comes out larger than with
+its texture removed. `-Q` keeps the level it names, and `-g <level>` turns the measuring
+off. Smaller and enlarged (`-u`) encodes are not measured.
+
 It is AV1's standard film grain, which every AV1 decoder has to draw. Where the source
 cannot be compared, the encode keeps the encoder's own estimate, made ahead of it, and
 the run says so. That is also what a file enlarged with `-u` gets, whose picture is not

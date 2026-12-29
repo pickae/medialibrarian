@@ -502,6 +502,14 @@ class TestApplyVideoQuality:
         assert cv.apply_video_quality(self.NVENC, 3840, 2160) == \
             "-c:v hevc_nvenc -preset p7 -cq 26 -b:v 0"
 
+    def test_a_film_with_its_noise_left_in_is_encoded_softer(self):
+        assert cv.apply_video_quality(self.AV1, 3840, 2160, softer=4) == \
+            "-c:v libsvtav1 -crf 36 -preset 6"
+
+    def test_a_level_given_by_hand_is_not_made_softer(self):
+        assert "-crf 20 " in cv.apply_video_quality(
+            self.AV1, 3840, 2160, given=True, quality="20", softer=4)
+
     def test_the_bias_is_clamped_to_the_encoders_scale(self):
         """So the clamp and the -q validation cannot disagree about what the
         encoder will accept."""
