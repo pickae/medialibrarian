@@ -174,9 +174,10 @@ Videos are left out.
    model picks out the name: "Chapter twelve. The Ferry. It was late when ..." gives
    "The Ferry". Only words that were really heard are taken, so a chapter whose name
    is not read out keeps its number. Where fewer than half of a work's chapters seem to
-   say a name, none is taken: those few are mottoes or first sentences. This takes one
-   to two seconds a chapter on a fast graphics card, which matters for a collection of
-   a thousand chapters.
+   say a name, none is taken: those few are first sentences. Nor is a motto, which the
+   reader follows with the same source in most chapters. This takes one to two seconds a
+   chapter on a fast graphics card, which matters for a collection of a thousand
+   chapters.
 3. **The table of contents on the web**, with `-A` and a model that can search. The
    model gets the whole list with the names there are, finds out from it which work it
    is, and searches for that work's table of contents. The names show which entry

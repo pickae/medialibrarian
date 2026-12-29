@@ -18,6 +18,7 @@ import itertools
 import os
 import re
 import shutil
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
@@ -91,21 +92,34 @@ _ALIKE = 0.85
 
 _WORD = re.compile(r"[^\W_]+")
 
+# So many words are enough to know the source of a motto by, and so many chapters
+# in which they follow what was taken for the name, which is half of them at least.
+_SOURCE_WORDS = 3
+_MIN_QUOTED = 3
 
-def borne_out(name: str, said: str) -> bool:
-    """Whether ``name`` was heard, all of it and in one go. The two are compared
-    letter by letter, since whisper splits and spells names its own way."""
+
+def _after(name: str, said: str) -> list[str] | None:
+    """The words that follow ``name`` in what was ``said``, None where it was not
+    heard, all of it and in one go. The two are compared letter by letter, since
+    whisper splits and spells names its own way."""
     wanted = "".join(_WORD.findall(name.casefold()))
     words = _WORD.findall(said.casefold())
+    best, end = 0.0, 0
     for start in range(len(words) if wanted else 0):
         run = ""
-        for word in words[start:]:
+        for at, word in enumerate(words[start:], start + 1):
             run += word
             if len(run) > len(wanted) / _ALIKE:
                 break
-            if difflib.SequenceMatcher(None, wanted, run, False).ratio() >= _ALIKE:
-                return True
-    return False
+            alike = difflib.SequenceMatcher(None, wanted, run, False).ratio()
+            if alike > best:
+                best, end = alike, at
+    return words[end:] if best >= _ALIKE else None
+
+
+def borne_out(name: str, said: str) -> bool:
+    """Whether ``name`` was heard."""
+    return _after(name, said) is not None
 
 
 def _transcribed(source: str, spans: Sequence[tuple[int, int]],
@@ -199,20 +213,22 @@ def heard(titles: Sequence[str], openings: Sequence[str], about: str,
     return chaptertitles.calmed(names)
 
 
-def _believed(titles: Sequence[str], names: Mapping[int, str]) -> dict[int, str]:
-    """Those of ``names``, by their place in ``titles``, that are names of chapters.
-    A work names its chapters or it does not: where only a few seem to say one, it
-    is a motto or the first sentence of the text that was taken for it."""
-    kept = {}
-    for work in aicontents.works(titles):
-        asked = [at for at in work if at in names]
-        said = {at: names[at] for at in asked if names[at]}
-        if len(said) * 2 >= len(asked):
-            kept.update(said)
-        elif said:
-            runlog.detail("    Not taken for names, since most chapters around them "
-                          "say none: %s" % "; ".join(said.values()))
-    return kept
+def _unquoted(names: Sequence[str], openings: Sequence[str]) -> list[str]:
+    """``names`` without the mottoes: after those the reader says where they are
+    from, so the same words follow most of them, and never the text."""
+    follows = [tuple((_after(name, said) or [])[:_SOURCE_WORDS]) if name else ()
+               for name, said in zip(names, openings, strict=True)]
+    often = Counter(words for words in follows if len(words) == _SOURCE_WORDS)
+    enough = max(_MIN_QUOTED, sum(map(bool, names)) / 2)
+    return ["" if often[words] >= enough else name
+            for name, words in zip(names, follows, strict=True)]
+
+
+def _believed(names: Sequence[str]) -> bool:
+    """Whether what the chapters of one work seem to say, "" where that is nothing,
+    are their names. A work names its chapters or it does not: where only a few say
+    one, it is the first sentence of the text that was taken for it."""
+    return sum(map(bool, names)) * 2 >= len(names)
 
 
 def listen(rows: Sequence[str], source: str, transcript: str = "",
@@ -251,12 +267,20 @@ def named_rows(rows: Sequence[str], openings: Mapping[int, str], about: str = ""
     if not openings:
         return list(rows)
     titles = [title for _start, title in chapters._row_chapters(rows)]
-    places = sorted(openings)
-    names = heard([titles[at] for at in places], [openings[at] for at in places],
-                  about, ask)
-    named = _believed(titles, dict(zip(places, names, strict=True)))
-    for at, name in named.items():
-        titles[at] = "%s: %s" % (titles[at], name)
-        runlog.detail("    Heard: %s" % titles[at])
-    runlog.log("    %d of them say their name" % len(named))
+    count = 0
+    # One work at a time: whether it names its chapters shows in all of them.
+    for work in aicontents.works(list(titles)):
+        places = [at for at in work if at in openings]
+        said = [openings[at] for at in places]
+        names = _unquoted(heard([titles[at] for at in places], said, about, ask), said)
+        if not _believed(names):
+            runlog.detail("    Not taken for names, since most chapters around them "
+                          "say none: %s" % "; ".join(filter(None, names)))
+            continue
+        for at, name in zip(places, names, strict=True):
+            if name:
+                titles[at] = "%s: %s" % (titles[at], name)
+                runlog.detail("    Heard: %s" % titles[at])
+        count += sum(map(bool, names))
+    runlog.log("    %d of them say their name" % count)
     return aicontents.renamed(rows, titles)
