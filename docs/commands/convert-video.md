@@ -325,8 +325,8 @@ files beside the settings file — `~/.config/medialib/`, or
 `$XDG_CONFIG_HOME/medialib` where that is set — let a host keep its own beside
 them: one profile per line in the same `name|ffmpeg arguments` form, `#`
 comments and blank lines ignored. A line with a built-in's name replaces it,
-and a line with a new name adds to the list, so `-p` and `-a` accept either,
-and the refusal a typo gets lists the file's rows with the shipped ones:
+and a line with a new name adds to the list, so `-p` and `-a` accept either, and
+`-h` and the refusal a typo gets list the file's rows with the shipped ones:
 
     # ~/.config/medialib/video-profiles
     x264|-c:v libx264 -crf 18 -preset slow

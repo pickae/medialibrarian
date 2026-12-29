@@ -7,6 +7,7 @@ quality level and its resolution bias, the chunk plan, the argument string, and
 the -t decision.
 """
 
+import re
 import sys
 
 import pytest
@@ -14,7 +15,7 @@ import pytest
 from medialib.cli import convert_video as cv
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_source as videosource
-from medialib.lib import resolutions, toolcapture
+from medialib.lib import clioptions, resolutions, toolcapture
 
 pytestmark = pytest.mark.pure
 
@@ -123,6 +124,53 @@ class TestUserProfileFiles:
         text = raised.value.text()
         assert "video-profiles" in text
         assert "line 3" in text
+
+
+class TestTheHelpListsWhatAnOptionTakes:
+    """A user choosing a profile or a tier reads the names off -h."""
+
+    pytestmark = pytest.mark.fs
+
+    @pytest.fixture(autouse=True)
+    def profile_home(self, tmp_path, monkeypatch):
+        home = tmp_path / "config" / "medialib"
+        home.mkdir(parents=True)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        return home
+
+    @staticmethod
+    def _listed(letter):
+        """The names after "One of:" in that option's own help."""
+        page = clioptions.page(cv.spec("convert-video"))
+        entry = re.split(r"\n    -(?=[A-Za-z][, ])", page)
+        (text,) = [part for part in entry if part.startswith(letter + ",")]
+        names = re.search(r"One of: (.*?)\.(?:\s|$)", text, re.DOTALL)
+        return re.split(r",\s+", names.group(1))
+
+    def test_every_video_profile(self):
+        assert self._listed("p") == ["auto"] + [
+            name for name, _sep, _args in cv._rows(cv.VIDEO_PROFILES)]
+
+    def test_every_audio_profile(self):
+        assert self._listed("a") == [
+            name for name, _sep, _args in cv._rows(cv.AUDIO_PROFILES)]
+
+    @pytest.mark.parametrize("letter", ["m", "u"])
+    def test_every_tier_and_its_other_names(self, letter):
+        assert self._listed(letter) == [
+            name for tier in resolutions.TABLE
+            for name in (tier.name, *tier.aliases)]
+
+    def test_the_users_own_profiles_too(self, profile_home):
+        (profile_home / "video-profiles").write_text("x264|-c:v libx264\n")
+        (profile_home / "audio-profiles").write_text("myAac|-c:a aac\n")
+        assert self._listed("p")[-1] == "x264"
+        assert self._listed("a")[-1] == "myAac"
+
+    def test_a_malformed_profile_file_does_not_take_the_help_away(
+            self, profile_home):
+        (profile_home / "audio-profiles").write_text("not a row\n")
+        assert "opus" in self._listed("a")
 
 
 class TestEncodersTheRowsHaveNeverSeen:
