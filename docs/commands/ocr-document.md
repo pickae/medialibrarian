@@ -143,6 +143,33 @@ are turned straight. The run says how many: `3 page(s) straightened`.
 It adds one to two seconds of one core a page, and needs ImageMagick.
 `documentScanPrep="clean split"` switches it off, and `none` all three.
 
+## Cropping to the print (`-c`)
+
+`-c` hides the paper around the print, so that the pages of a document show the
+same, tight area. It is off by default; `crop` in `documentScanPrep` makes it
+standing, as in `documentScanPrep="clean split straighten crop"`.
+
+**What is hidden is still in the file.** Only the page's visible part is set, so
+no pixel changes, the file gets no smaller, and anyone can bring the margins
+back. It is no way to black out a name or a note.
+
+- **One size.** Upright pages get one size and landscape pages another, with 5 mm
+  of paper around the print. A page is shown where most have their print, and
+  moved only as far as its own needs. One with more on it is larger, and the run
+  names it, as it does empty pages, which are kept.
+- **What is cut** at the edges: plain paper, a black edge of up to 8 % of the
+  page, and punch holes.
+- **What stays in view:** every word that was read, and any other ink, as it could
+  be a note by hand. Not counted are a letter or two read into a black edge or
+  a hole. So a stamp, a smudge or a staple near the edge can keep a
+  page, or all of them, from getting smaller. A mark by hand that touches a black
+  edge can be taken for part of it.
+- **Left as they are:** pages that have their text already, a signed PDF, and
+  pages with a note, link or form field outside the area.
+
+It needs ImageMagick. `-l` has no scan margins and refuses `-c`; `ingest-papers`
+does not crop.
+
 ## Limiting the resolution (`-m`)
 
 Scans finer than 300 dpi are scaled down to that, and none is ever scaled up.

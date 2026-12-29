@@ -1,10 +1,9 @@
-"""The frame a set of pages shares, the pages that are off it, and the boxes
-that would bring them in line.
+"""The frame a set of pages shares, and the boxes that would bring a page in line
+with it.
 
 Pages made alike come out of a trim alike: the box of the majority, as a share
 of the page, is what a page of that set looks like. :func:`survey` finds it
-per orientation (upright and landscape pages are not alike), and :func:`outliers`
-names the pages whose box is off it by more than the set's own spread.
+per orientation (upright and landscape pages are not alike).
 
 For one page there are two boxes: :func:`around` its content, and the usual
 frame laid over the content (:func:`framed`), which gives a page holding one
@@ -22,21 +21,15 @@ from dataclasses import dataclass
 
 from medialib.lib.pageink import Box, Mask
 
-__all__ = ["BAND_DEPTH", "BAND_GAP_CELLS", "MIN_GROUP", "MIN_TOLERANCE",
+__all__ = ["BAND_DEPTH", "BAND_GAP_CELLS", "MIN_GROUP",
            "SAME_SIZE", "SIDES", "Band", "Frame", "Page", "area", "around", "bands",
-           "change", "cut", "framed", "outliers", "recropped", "survey"]
+           "change", "cut", "framed", "recropped", "survey"]
 
 SIDES = ("left", "top", "right", "bottom")
 
 # The fewest pages of one orientation a set needs before it has a usual frame
 # to be measured against: below it every page is as likely to be the odd one.
 MIN_GROUP = 5
-
-# How far, as a share of the page's edge, a box may differ from the usual
-# frame before the page stands out - at least this much, and at least half the
-# spread of the set's middle half, so that in a set whose pages vary anyway
-# not every page does.
-MIN_TOLERANCE = 0.01
 
 # A crop whose area differs from another's by at most this share is the same size: a
 # few pixels on a side.
@@ -51,16 +44,14 @@ BAND_GAP_CELLS = 3
 @dataclass(frozen=True)
 class Page:
     """One page: its size, the box it is to be cropped to (the whole page when
-    it is kept whole), the trim's own box, and the colour of its paper - ""
-    when it has none, its margin being part of the picture. ``plain`` is whether the
-    trim read what it takes off as paper."""
+    it is kept whole), and the trim's own box. ``plain`` is whether the trim read
+    what it takes off as paper."""
 
     name: str
     width: int
     height: int
     box: Box
     trim: Box | None = None
-    paper: str = ""
     plain: bool = False
 
     @property
@@ -80,14 +71,10 @@ class Page:
 @dataclass(frozen=True)
 class Frame:
     """The box most pages of one orientation have: its width and height as
-    shares of the page, and how far a page may be off each before it stands
-    out."""
+    shares of the page."""
 
     width: float
     height: float
-    tolerance_w: float
-    tolerance_h: float
-    pages: int
 
     def size(self, page: Page) -> tuple[int, int]:
         """The frame's width and height in <page>'s pixels."""
@@ -105,14 +92,6 @@ class Band:
     edge: int
 
 
-def _quartiles(values: list[float]) -> tuple[float, float, float]:
-    if len(values) < 4:
-        middle = statistics.median(values)
-        return middle, middle, middle
-    q1, q2, q3 = statistics.quantiles(values, n=4)
-    return q1, q2, q3
-
-
 def survey(pages: list[Page]) -> dict[bool, Frame]:
     """The usual frame of each orientation (landscape True or False) that has
     at least :data:`MIN_GROUP` pages."""
@@ -123,36 +102,7 @@ def survey(pages: list[Page]) -> dict[bool, Frame]:
             continue
         widths = [page.share(page.box)[0] for page in group]
         heights = [page.share(page.box)[1] for page in group]
-        w1, w2, w3 = _quartiles(widths)
-        h1, h2, h3 = _quartiles(heights)
-        found[landscape] = Frame(
-            w2, h2, max(MIN_TOLERANCE, (w3 - w1) / 2),
-            max(MIN_TOLERANCE, (h3 - h1) / 2), len(group))
-    return found
-
-
-def outliers(pages: list[Page], frames: dict[bool, Frame]
-             ) -> list[tuple[Page, Frame, str]]:
-    """The pages whose box stands out from their orientation's usual frame,
-    each with that frame and what stands out, in order. A page with no paper
-    (:attr:`Page.paper`) is never one."""
-    found = []
-    for page in pages:
-        frame = frames.get(page.landscape)
-        if frame is None or not page.paper:
-            continue
-        width, height = page.share(page.box)
-        off = []
-        if abs(width - frame.width) > frame.tolerance_w:
-            off.append("%s (%.0f%% of the page's width against %.0f%%)"
-                       % ("wider" if width > frame.width else "narrower",
-                          100 * width, 100 * frame.width))
-        if abs(height - frame.height) > frame.tolerance_h:
-            off.append("%s (%.0f%% of its height against %.0f%%)"
-                       % ("taller" if height > frame.height else "shorter",
-                          100 * height, 100 * frame.height))
-        if off:
-            found.append((page, frame, " and ".join(off)))
+        found[landscape] = Frame(statistics.median(widths), statistics.median(heights))
     return found
 
 

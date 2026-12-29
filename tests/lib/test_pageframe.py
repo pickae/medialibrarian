@@ -1,4 +1,4 @@
-"""Tests for medialib.lib.pageframe: which pages of a set stand out, the two
+"""Tests for medialib.lib.pageframe: the frame of a set of pages, the two
 boxes for one of them, and the bands at its edges - all on hand-made masks."""
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ pytestmark = pytest.mark.pure
 W, H = 1000, 1400
 
 
-def _page(output, name="p.jpg", trim=None, paper="white", size=(W, H)):
-    return Page(name, size[0], size[1], output, trim, paper)
+def _page(output, name="p.jpg", trim=None, size=(W, H)):
+    return Page(name, size[0], size[1], output, trim)
 
 
 def _mask(boxes, width=W // 4, height=H // 4, page=(W, H)):
@@ -27,7 +27,7 @@ def _mask(boxes, width=W // 4, height=H // 4, page=(W, H)):
     return Mask(width, height, bytes(data), page[0], page[1])
 
 
-_FRAME = Frame(0.90, 0.92, 0.01, 0.01, 40)
+_FRAME = Frame(0.90, 0.92)
 
 
 class TestSurvey:
@@ -38,31 +38,11 @@ class TestSurvey:
         assert set(found) == {False}
         assert found[False].width == pytest.approx(0.90)
         assert found[False].height == pytest.approx(0.92)
-        assert found[False].tolerance_w == pageframe.MIN_TOLERANCE
 
     def test_too_few_pages_of_an_orientation_have_no_frame(self):
         pages = [_page((0, 0, 2000, 1400), "s%d.jpg" % at, size=(2000, 1400))
                  for at in range(pageframe.MIN_GROUP - 1)]
         assert pageframe.survey(pages) == {}
-
-    def test_the_set_s_own_spread_widens_the_tolerance(self):
-        widths = [800, 820, 840, 860, 880, 900, 920, 940]
-        pages = [_page((0, 0, w, H), "%d.jpg" % w) for w in widths]
-        found = pageframe.survey(pages)[False]
-        assert found.tolerance_w > pageframe.MIN_TOLERANCE
-
-
-class TestOutliers:
-    def test_only_the_pages_off_the_frame_stand_out(self):
-        usual = _page((50, 56, 950, 1344))
-        speck = _page((50, 56, 990, 1344), "speck.jpg")
-        found = pageframe.outliers([usual, speck], {False: _FRAME})
-        assert [page.name for page, _m, _why in found] == ["speck.jpg"]
-        assert "wider" in found[0][2]
-
-    def test_a_page_without_paper_is_never_one(self):
-        dark = _page((0, 0, W, H), "dark.jpg", paper="")
-        assert pageframe.outliers([dark], {False: _FRAME}) == []
 
 
 class TestTheTwoBoxes:

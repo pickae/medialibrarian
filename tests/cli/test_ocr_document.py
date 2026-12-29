@@ -150,6 +150,25 @@ class TestSearchable:
         assert self._held(tmp_path) == {"report.pdf": "read x"}
         assert "failed: broken" in capsys.readouterr().err
 
+    def test_the_crop_is_passed_on_and_told(self, tmp_path, tools, monkeypatch,
+                                            capsys):
+        _touch(tmp_path / "in", "report.pdf")
+        given = []
+        read = pdfocr.add_text_layer
+
+        def cropping(src, dest, *, crop=None, **told):
+            given.append(crop)
+            if crop is not None:
+                crop.cropped, crop.larger, crop.empty = 9, [4], [6, 7]
+            return read(src, dest, **told)
+        monkeypatch.setattr(pdfocr, "add_text_layer", cropping)
+        assert self._run(tmp_path) == 0 and given == [None]
+        assert self._run(tmp_path, "-c", "-R", "output") == 0
+        assert ("9 page(s) cropped, larger than the rest: page 4, empty: "
+                "pages 6, 7") in capsys.readouterr().err
+        monkeypatch.setenv("documentScanPrep", "crop")
+        assert self._run(tmp_path, "-R", "output") == 0 and given[-1] is not None
+
     def test_what_is_there_is_made_again_only_when_told(self, tmp_path, tools):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report.pdf")
@@ -463,6 +482,16 @@ def test_latex_is_refused_without_a_model_s_leave(sandbox, option):
     done = sandbox.run("ocr-document", option, "in", "out",
                        env={runcontext.AI_VARIABLE: ""})
     assert done.returncode == 1 and "needs -A" in done.stderr
+    assert not (sandbox.work / "out").exists()
+
+
+@pytest.mark.fs
+@pytest.mark.parametrize("options,why", [
+    (("-A", "-l"), "Option -c hides"), (("-A", "-O", "ads"), "and -c does")])
+def test_the_crop_is_refused_where_there_is_no_margin(sandbox, options, why):
+    _touch(sandbox.work, "in/a.pdf")
+    done = sandbox.run("ocr-document", "-c", *options, "in", "out")
+    assert done.returncode == 1 and why in done.stderr
     assert not (sandbox.work / "out").exists()
 
 

@@ -191,8 +191,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("documentScanPrep", "What is done to the scanned pages of a "
             "document before they are read, any of `clean` (specks are covered "
             "with the colour of the paper), `split` (a sheet that shows "
-            "two facing pages becomes two pages) and `straighten` (crooked "
-            "pages are turned straight), or `none`", ("ocr-document",)),
+            "two facing pages becomes two pages), `straighten` (crooked "
+            "pages are turned straight) and `crop` (the paper around the print "
+            "is hidden, as with `-c`), or `none`", ("ocr-document",)),
     Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
             "papers of a library. Splitting changes the page numbers of a "
             "paper, which notes and citations may refer to",
@@ -992,14 +993,6 @@ SETTINGS: tuple[Setting, ...] = (
             "are never modified. When `off` or with no vision model, no "
             "pages are dropped as ads: `on` or `off`",
             ("ocr-document",), "on"),
-    Setting("comicCropReviewLlm", "Whether the pages of a comic whose crop "
-            "stands out from the rest of the book are cropped again from their "
-            "ink without specks, and shown to a vision model to judge bands at "
-            "their edges and review the new crop (the `comic-crop-review` "
-            "task, see docs/models.md): the strips of each such page that a "
-            "crop would cut off are sent to the model. When `off` or with "
-            "no vision model, every page keeps the trim's own crop: `on` or "
-            "`off`", ("convert-comics",), "on"),
     Setting("comicChapterLlm", "Whether, under -A, every page of a comic "
             "longer than `comicChapterMinPages` is shown to a vision model to "
             "find where the books it holds (an omnibus or anthology) or its "

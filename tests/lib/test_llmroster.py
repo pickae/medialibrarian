@@ -140,7 +140,7 @@ models = ["small-local", "claude"]
 
     def test_a_task_s_effort_goes_with_every_model(self, tmp_path):
         roster = _roster(tmp_path)
-        assert {llm.effort for llm in roster.ladder(llmroster.COMIC_CROP_REVIEW)} == {"low"}
+        assert {llm.effort for llm in roster.ladder(llmroster.LETTERBOXD_MATCH)} == {"low"}
         assert {llm.name: llm.effort for llm in roster.ladder(llmroster.SUBTITLE_OCR)} == {
             "big-local": "none", "small-local": "none", "claude": "low"}
         assert {llm.effort for llm in roster.ladder(llmroster.CHAPTERS_INSTRUCTED)} == {"medium"}

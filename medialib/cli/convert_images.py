@@ -984,7 +984,7 @@ class Run:
         top)``, rather than trimmed - by the card when there is a lane that
         takes it."""
         geometry = "%dx%d+%d+%d" % tuple(box)
-        note = "cropped to %s, as the crop review decided" % geometry
+        note = "cropped to %s, as the caller decided" % geometry
         cut = ["-crop", geometry, "+repage"]
         if self.options.get("gpuLane"):
             reason = self._to_lane(relative, out, tuple(box), "trimmed",
