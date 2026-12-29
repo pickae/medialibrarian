@@ -361,7 +361,8 @@ class TestComicPdfRow:
                           "jpeg  no        12  0   150   150  100K  1.0%\n")
         row, reason = cd.census_comic_pdf_row(pdf, "42 3 1")
         assert reason is None
-        assert row.split(",")[2:] == ["42", "1600x2400", "pdf", "jpeg"]
+        assert row.split(",")[2:] == ["42", "1600x2400", "pdf", "jpeg",
+                                      "3840000"]
 
     def test_a_smask_row_is_an_alpha_channel_not_an_image(self, doc):
         pdf = self._pdf(doc, self.HEADER
@@ -372,12 +373,31 @@ class TestComicPdfRow:
         row, _reason = cd.census_comic_pdf_row(pdf)
         assert row.split(",")[3] == "1600x2400"
 
+    def test_the_pixels_are_those_of_every_page(self, doc):
+        """Added up over the pages, while the resolution stays the first's."""
+        row_of = ("  %2d     0 %-7s %5d %5d  gray    1   8  "
+                  "jpeg  no        12  0   150   150  100K  1.0%%\n")
+        pdf = self._pdf(doc, self.HEADER + row_of % (1, "image", 100, 200)
+                        + row_of % (2, "smask", 900, 900)
+                        + row_of % (2, "image", 300, 100)
+                        + row_of % (12, "stencil", 10, 10))
+        row, _reason = cd.census_comic_pdf_row(pdf)
+        assert row.split(",")[3] == "100x200"
+        assert row.split(",")[6] == "50100"
+
+    def test_the_size_of_a_later_page_is_not_the_first_ones(self, doc):
+        pdf = self._pdf(doc, self.HEADER
+                        + "   2     0 image      10    20  gray    1   8  "
+                          "jpeg  no        12  0   150   150  1K  1.0%\n")
+        row, _reason = cd.census_comic_pdf_row(pdf)
+        assert row.split(",")[3:] == ["", "pdf", "", "200"]
+
     def test_a_stencil_row_is_a_page(self, doc):
         pdf = self._pdf(doc, self.HEADER
                         + "   1     0 stencil   100   200  gray    1   1  "
                           "ccitt no        12  0   150   150  1K  1.0%\n")
         row, _reason = cd.census_comic_pdf_row(pdf)
-        assert row.split(",")[3:] == ["100x200", "pdf", "ccitt"]
+        assert row.split(",")[3:] == ["100x200", "pdf", "ccitt", "20000"]
 
     def test_the_codec_is_lowercased(self, doc):
         pdf = self._pdf(doc, self.HEADER
@@ -416,7 +436,7 @@ class TestComicPdfRow:
         pdf.write_bytes(b"xx")
         row, reason = cd.census_comic_pdf_row(str(pdf), "7 3 1")
         assert reason is None
-        assert row.split(",")[2:] == ["7", "", "pdf", ""]
+        assert row.split(",")[2:] == ["7", "", "pdf", "", ""]
 
 
 class TestComicRowDispatch:

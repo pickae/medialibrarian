@@ -96,7 +96,7 @@ _MEASURES = {
     "video": "files sizeGigabytes durationHours chapters",
     "images": "files sizeGigabytes megapixels",
     "books": "files sizeGigabytes pages words characters",
-    "comics": "files sizeGigabytes pages",
+    "comics": "files sizeGigabytes pages megapixels",
 }
 
 # The bitrate BANDS, the frame's shape, and the codec's family and generation:
@@ -118,7 +118,7 @@ _OPENING_COLUMNS = {
     "video": "files durationHours sizeGigabytes",
     "images": "files megapixels sizeGigabytes",
     "books": "files words pages sizeGigabytes",
-    "comics": "files pages sizeGigabytes",
+    "comics": "files pages megapixels sizeGigabytes",
 }
 
 # The Perspective type each column is given, spelled out rather than sniffed: a
@@ -149,7 +149,8 @@ _MEASURE_SQL = {
     "images": ("    SUM(sizeBytes) / %s AS sizeGigabytes,\n"
                "    SUM(pixels) / " + MEGAPIXEL + " AS megapixels"),
     "comics": ("    SUM(sizeBytes) / %s AS sizeGigabytes,\n"
-               "    SUM(pages) AS pages"),
+               "    SUM(pages) AS pages,\n"
+               "    SUM(pixels) / " + MEGAPIXEL + " AS megapixels"),
 }
 
 

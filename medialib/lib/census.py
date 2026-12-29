@@ -47,7 +47,7 @@ COLUMNS = {
     "images": ("path", "sizeBytes", "sizeAdequacy", "resolution", "imageCodec"),
     "books": ("path", "sizeBytes", "pages", "words", "characters"),
     "comics": ("path", "sizeBytes", "pages", "firstPageResolution", "container",
-               "imageCodec"),
+               "imageCodec", "pixels"),
 }
 
 
