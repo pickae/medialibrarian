@@ -17,6 +17,7 @@ from medialib.lib import (
     llmroster,
     pdfocr,
     resolutionlimit,
+    runcontext,
 )
 from medialib.lib.pdftextlayer import Box, Word
 from tests import pdfs
@@ -107,6 +108,17 @@ class TestTranscribed:
         page = _page(_line(_LINE))
         assert _LINE in _work(tmp_path, llm)._transcribed(page)
         assert "- " + _LINE in llm.asked[1]
+
+    def test_the_user_s_instructions_are_in_both_requests(self, tmp_path):
+        llm = _Reader(lambda _prompt: "Something else.")
+        page = _page(_line(_LINE))
+        _work(tmp_path, llm)._transcribed(page)
+        assert llm.asked[0] == ailatex._PROMPT
+        runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, r"100% \vec{x}")
+        _work(tmp_path, llm)._transcribed(page)
+        for prompt in llm.asked[2:]:
+            assert prompt.startswith(ailatex._PROMPT) and r"100% \vec{x}" in prompt
+        assert "- " + _LINE in llm.asked[3]
 
     def test_no_better_answer_ends_it(self, tmp_path):
         llm = _Reader(lambda _prompt: "Something else.")

@@ -10,7 +10,7 @@ subfolder, with chapters and an embedded cover.
 | **Takes** | one subfolder per book, holding only one of mp3, opus, aac, m4a (incl. xHE-AAC), flac or wav, all of one channel layout and sample rate — in folders of any depth |
 | **Writes** | one audiobook file per subfolder into `<outputDir>` |
 | **Input** | untouched, unless pretreatment (`-p`) is opted into, which renames folders and files in place - except that a cover found online is added beside the audio (see [Chapters and cover](#chapters-and-cover)); nothing there is overwritten |
-| **Network** | none |
+| **Network** | Audible's chapter list for an audiobook with numbered chapters (`audibleChapters`) and the online cover search (`coverSearch`); under `-A` the language model's server |
 
 ## Default behavior
 
@@ -90,14 +90,11 @@ a [language model](../models.md) do so only when the run is given `-A`
 | **Chapters** | a `.cue` sheet — the only one, or else the one beside the audio sharing its name, or else the largest | one chapter per individual file | — |
 | **Cover** | an image file in the input folder | the first page of a PDF booklet (needs `pdftoppm`) | the art embedded in the audio files |
 
-Chapters made from the files are named after them. Where nearly all those
-names are only numbers (`01`, `Track 02`, `CD1 - 03`), a
-[language model](../models.md) that can **search the web** is asked for the
-book's table of contents (the `contents-search` task). It is told the same
-things as the cover search below, plus each chapter's start and length. Its
-titles are taken only when it gives exactly one for every chapter. Any other
-count means the files aren't cut where the book's chapters are, so the
-numbers stay. `contentsSearchLlm=off` skips this step.
+Chapters made from the files are named after them. Those that are only numbers
+(`01`, `Track 02`, `Chapter 3`) get
+[names where some can be found](generate-chapters.md#chapters-that-are-only-numbered):
+in Audible's list for the book, and under `-A` in what is read out where they start
+and in the table of contents a model finds on the web.
 
 Under `-A` a language model then looks over the titles, wherever they come from.
 It puts right misread ones and cuts off what all of them announce, such as
@@ -179,7 +176,7 @@ next run takes it from there.
 
 ## Books that are joined already (`-O`)
 
-`-O`, with `-A`, joins nothing. It works on the chapters of finished books, on
+`-O` joins nothing. It works on the chapters of finished books, on
 every audio file under `<inputDir>`:
 
     concat-audio -A -O add-chapters,improve-chapters books/ better/
@@ -187,7 +184,9 @@ every audio file under `<inputDir>`:
 - `add-chapters` gives chapters to those that have none, worked out from a
   transcript;
 - `improve-chapters` gives those that have some
-  [better titles](generate-chapters.md#better-titles).
+  [better titles](generate-chapters.md#better-titles). Without `-A` it only names
+  numbered chapters from
+  [Audible's list](generate-chapters.md#chapters-that-are-only-numbered).
 
 `<inputDir>` is left as it is. A book whose chapters change is copied into
 `<outputDir>` with the new ones and not encoded again; one that stays the same is
@@ -198,7 +197,10 @@ which changes files in place with `-w`.
 
 ## Metadata tags
 
-After chapters and cover are embedded, a [language model](../models.md) that
+A joined book gets the tags that all its files share, such as the album, the author
+or an Audible number. What is a track's own, such as its number, is not among them.
+
+Then, with `-A`, a [language model](../models.md) that
 can search the web can look up the recording's metadata tags - the `book-tags`
 task (`title`, `author`, `narrator`, `series`, `series_index`, `year`,
 `language`, and `abridged`). It is told the folder's file names, the tracks'

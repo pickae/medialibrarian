@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from medialib.lib import aipaper, llmclient, llmroster
+from medialib.lib import aipaper, llmclient, llmroster, runcontext
 from medialib.lib.papers import Creator, Paper
 from medialib.lib.papersources import Kept
 from medialib.lib.zotero import Collection, Item, Library
@@ -281,6 +281,29 @@ class TestChoosingCollections:
             items[:1], lib, models=[model], kept=kept,
             log=lambda _l: None) == [["C2"]]
         assert len(model.asked) == 1
+
+    def test_another_text_of_the_user_s_is_another_question(
+            self, monkeypatch, tmp_path):
+        monkeypatch.setenv(aipaper.COLLECTION_SWITCH_VARIABLE, "on")
+        systems = []
+
+        class Listening(_Model):
+            def ask(self, system, *args, **options):
+                systems.append(system)
+                return super().ask(system, *args, **options)
+        model = Listening(json.dumps({"items": [
+            {"paper": 1, "folders": [3], "confidence": "high"}]}))
+        kept = Kept(str(tmp_path))
+        for text in ("", "Surveys go into {Tides}.", "Surveys go into {Tides}.",
+                     "Surveys go nowhere."):
+            runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, text)
+            assert aipaper.choose_collections_batch(
+                [(self.PAPER, "")], self._library(), models=[model], kept=kept,
+                log=lambda _l: None) == [["C2"]]
+        plain, first, second = systems
+        assert plain == aipaper.COLLECTION_BATCH_SYSTEM
+        assert "Surveys go into {Tides}." in first
+        assert "Surveys go nowhere." in second
 
     def test_choose_collections_batch_empty_or_disabled(self, monkeypatch):
         model = _Model('{"items": []}')

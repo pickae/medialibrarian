@@ -317,7 +317,8 @@ def test_a_lane_that_measures_colour_is_left_the_question(run, tmp_path):
     lane = tmp_path / "lane"
     lane.mkdir()
     known = tmp_path / "gray.json"
-    known.write_text(json.dumps({"a/cover.jpg": False, "photo.jpeg": True}))
+    known.write_text(json.dumps({"a/cover.jpg": [False, "chroma 90"],
+                                 "photo.jpeg": [True, "chroma 2"]}))
     run("-c", imageGpuLane=str(lane), imageGpuLaneGray="1",
         imageGrayPages=str(known))
     entries = {os.path.relpath(entry["output"], tmp_path / "out"): entry
@@ -331,6 +332,10 @@ def test_a_lane_that_measures_colour_is_left_the_question(run, tmp_path):
     assert entries["photo.avif"]["grayscale"] is True
     assert "Gray" in entries["photo.avif"]["cpu"]
     assert "grayscale" not in entries["a/cover.avif"]
+    # What each was judged on goes along, for the lane to say.
+    assert entries["photo.avif"]["judged"] == [True, "chroma 2"]
+    assert entries["a/cover.avif"]["judged"] == [False, "chroma 90"]
+    assert "judged" not in entries["b/cover.avif"]
 
 
 def test_a_page_stored_as_greyscale_is_not_left_to_be_measured(run, tmp_path):
@@ -341,6 +346,7 @@ def test_a_page_stored_as_greyscale_is_not_left_to_be_measured(run, tmp_path):
     run("-c", imageGpuLane=str(lane), imageGpuLaneGray="1")
     entry = _manifest(lane)["gray.avif"]
     assert entry["grayscale"] is True and "cpuGray" not in entry
+    assert entry["judged"] == [True, "stored so"]
     assert "Gray" in entry["cpu"]
     assert "cpuGray" in _manifest(lane)["photo.avif"]
 

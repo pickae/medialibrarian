@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from medialib.lib.pageink import Box, Mask
 
 __all__ = ["BAND_DEPTH", "BAND_GAP_CELLS", "MIN_GROUP", "MIN_TOLERANCE",
-           "SIDES", "Band", "Frame", "Page", "around", "bands", "cut",
-           "framed", "outliers", "survey"]
+           "SAME_SIZE", "SIDES", "Band", "Frame", "Page", "area", "around", "bands",
+           "change", "cut", "framed", "outliers", "recropped", "survey"]
 
 SIDES = ("left", "top", "right", "bottom")
 
@@ -38,6 +38,10 @@ MIN_GROUP = 5
 # not every page does.
 MIN_TOLERANCE = 0.01
 
+# A crop whose area differs from another's by at most this share is the same size: a
+# few pixels on a side.
+SAME_SIZE = 0.003
+
 # Ink at an edge is a band when it is at most this share of the page's edge
 # deep, and the plain paper after it at least BAND_GAP_CELLS.
 BAND_DEPTH = 0.06
@@ -48,7 +52,8 @@ BAND_GAP_CELLS = 3
 class Page:
     """One page: its size, the box it is to be cropped to (the whole page when
     it is kept whole), the trim's own box, and the colour of its paper - ""
-    when it has none, its margin being part of the picture."""
+    when it has none, its margin being part of the picture. ``plain`` is whether the
+    trim read what it takes off as paper."""
 
     name: str
     width: int
@@ -56,6 +61,12 @@ class Page:
     box: Box
     trim: Box | None = None
     paper: str = ""
+    plain: bool = False
+
+    @property
+    def whole(self) -> bool:
+        """Whether it is kept whole."""
+        return self.box == (0, 0, self.width, self.height)
 
     @property
     def landscape(self) -> bool:
@@ -143,6 +154,36 @@ def outliers(pages: list[Page], frames: dict[bool, Frame]
         if off:
             found.append((page, frame, " and ".join(off)))
     return found
+
+
+def area(box: Box) -> int:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def change(before: Box, after: Box) -> str:
+    """Whether a page is "tighter" or "looser" in <after> than in <before>, by its
+    area, or the "same"."""
+    share = area(after) / area(before)
+    if abs(share - 1) <= SAME_SIZE:
+        return "same"
+    return "looser" if share > 1 else "tighter"
+
+
+def _size(box: Box) -> str:
+    return "%dx%d" % (box[2] - box[0], box[3] - box[1])
+
+
+def _place(box: Box) -> str:
+    return "%s+%d+%d" % (_size(box), box[0], box[1])
+
+
+def recropped(page: Page, box: Box, why: str) -> str:
+    """A page's new crop to <box> in words: its sizes, the reason and every box it
+    had."""
+    return "%s -> %s: %s - %s; the trim found %s and kept %s, the crop is %s" % (
+        _size(page.box), _size(box), change(page.box, box), why,
+        _place(page.trim) if page.trim else "no box",
+        "the whole page" if page.whole else _place(page.box), _place(box))
 
 
 def around(content: Box, margin: int, page: Page) -> Box:

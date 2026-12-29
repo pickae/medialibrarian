@@ -58,6 +58,7 @@ from medialib.lib import (
     gpu,
     headinglook,
     imagemagick,
+    instructions,
     llmbatch,
     llmclient,
     llmroster,
@@ -329,7 +330,8 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
         asked = _Headings(models) if models else None
         found = pdfstructure.study(
             whole, len(document.pages),
-            asked.choose if asked else None, asked.look if asked else None)
+            asked.choose if asked else None, asked.look if asked else None,
+            asked.steer if asked and instructions.given() else None)
         if "tags" in extras and models:
             found.pictures = scan.described(models, language)
         tagged = pdfstructure.apply(
@@ -399,6 +401,18 @@ class _Headings:
             return [one.level for one in found]
         return headinglook.levels(found, lambda prompt: self._answered(
             lambda served: self._ask(served, prompt)))
+
+    def steer(self, found: Sequence[headinglook.Shown]) -> list[int]:
+        """The level of each bookmark as the user's own instructions have it,
+        0 for one that is to go."""
+        def ask(prompt: str, shown: str) -> str | None:
+            prompt = instructions.after(prompt, llmroster.PDF_STRUCTURE,
+                                        headinglook.INSTRUCTED)
+            # Straight off, a model now and then says that nothing changes.
+            return self._answered(lambda served: served.at_effort("medium").ask(
+                "", prompt + "\n\n" + shown, None, queue_waits=_QUEUE_WAITS))
+
+        return headinglook.steered(found, ask)
 
     @staticmethod
     def _ask(served: llmclient.Llm, prompt: str) -> str:

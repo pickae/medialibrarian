@@ -21,6 +21,7 @@ fast-decode level and Dolby Vision mode all come from the run or the file.
 
 import os
 import re
+from typing import NamedTuple
 
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
@@ -52,6 +53,8 @@ While it runs:
                   something else. Their memory is NOT released, and the pause lasts
                   only as long as the run. Audio keeps encoding.
     r             Resume: every paused encoder carries on where it stopped.
+    i             End the run and keep what is encoded of the film beside where it
+                  will be: the same command goes on from there.
                   (Ctrl+C still ends the run, paused or not.)
 
 Options:"""
@@ -121,24 +124,22 @@ F | <tritium\|hdr\|essential\|mainline> | Which SVT-AV1 build every file is enco
                   ffmpeg builds on this machine can run the profile
                   (docs/requirements.md). Left out, each file gets the build best
                   for it: SVT-AV1-HDR or SVT-AV1-Tritium for av1Grain's grain tune
-                  and for PQ HDR sources with a pinned -g level, SVT-AV1-Tritium
-                  (else an SVT-AV1-Essential build with per-scene film grain
-                  analysis) for PQ sources whose grain is estimated, and the
-                  newest major.minor release for SDR. Refused when no build of
-                  that kind can run the profile. Only valid for the AV1 software
-                  profiles.
+                  and for PQ HDR sources, and the newest major.minor release for
+                  SDR. Refused when no build of that kind can run the profile.
+                  Only valid for the AV1 software profiles.
 f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
                   software profiles - x265 and the *Nvenc ones have no such setting.
 g | <level\|0\|off> | How much film grain to synthesise, in libsvtav1's 0-50 scale.
                   Left out, every grain-synthesising profile MEASURES each source
-                  and synthesises what it measured (av1Animation synthesises none,
-                  and av1Grain on an SVT-AV1-HDR ffmpeg keeps the real grain - any
-                  -g puts it back on synthesis).
+                  and, once it is encoded, synthesises the grain the encode lost,
+                  scene by scene (av1Animation synthesises none, and av1Grain on
+                  an SVT-AV1-HDR ffmpeg keeps the real grain - any -g puts it back
+                  on synthesis).
                   A number replaces that outright for every file - it is capped by
-                  nothing, so 35 means 35. A level of 0 asks for that same per-source
-                  probe explicitly, on a profile that would not otherwise run it;
+                  nothing, so 35 means 35. A level of 0 asks for that same
+                  measurement explicitly, on a profile that would not otherwise run it;
                   note that 0 therefore does NOT mean "none" - off is how none is
                   asked for.
                   Only valid for the AV1 software profiles. Note this is lossy: the
@@ -248,14 +249,6 @@ SVT_AV1_HDR_PROBE = "-c:v libsvtav1 -svtav1-params cdef-scaling=10"
 # against SVT-AV1-Essential.
 SVT_AV1_ESSENTIAL_PROBE = "-c:v libsvtav1 -svtav1-params distortion-bias-preset=0"
 
-# SVT-AV1-Essential v4.3.1+ internal per-scene automatic film grain analysis
-# and randomised per-frame film grain seed. Probed directly rather than
-# inferred from the version number so older Essential builds keep using
-# videograin.py.
-SVT_AV1_AUTO_GRAIN_PROBE = (
-    "-c:v libsvtav1 -svtav1-params film-grain=-1:fgs-multiplier=1:fgs-seed=-1"
-)
-
 # The profile that keeps the source's real grain on SVT-AV1-HDR, with the fork's
 # film grain tune, instead of denoising it away and synthesising it again.
 SVT_AV1_HDR_GRAIN_PROFILE = "av1Grain"
@@ -338,8 +331,23 @@ SVT_AV1_WORKER_GIB = {
 }
 SVT_AV1_RAM_HEADROOM = 0.80
 
-# The field separator the chunk queue joins on.
-UNIT = "\x1f"
+
+class Chunk(NamedTuple):
+    """One time-range of a source for one encoder, ``number`` from 0 out of ``total``:
+    ``span`` seconds from ``start``, and to the end of the stream for the ``final``
+    one."""
+
+    relative: str
+    number: int
+    start: str
+    span: str
+    final: bool
+    total: int
+
+    @property
+    def label(self) -> str:
+        return "%s (chunk %d of %d)" % (self.relative, self.number + 1, self.total)
+
 
 _ENCODER = re.compile(r"-c:v\s+(\S+)")
 _LEVEL = re.compile(r"(-crf|-cq)\s+([0-9]+)")
@@ -971,15 +979,8 @@ def build_video_args(base: str, path: str, settings) -> str:
         extra = ""
         # film-grain-accompanies-denoise: asking for synthesis without the denoise
         # would store the source's grain AND re-generate more on top of it.
-        synthesising = False
-        if settings.grain_auto:
-            extra += "film-grain=-1:film-grain-denoise=1:"
-            synthesising = True
-        elif int(settings.grain_level or 0) > 0:
+        if int(settings.grain_level or 0) > 0:
             extra += "film-grain=%s:film-grain-denoise=1:" % settings.grain_level
-            synthesising = True
-        if synthesising and settings.svt_av1_auto_grain:
-            extra += "fgs-seed=-1:"
         if settings.fast_decode:
             extra += "fast-decode=%s:" % settings.fast_decode
         if (settings.svt_av1_essential
@@ -1014,7 +1015,8 @@ def build_video_args(base: str, path: str, settings) -> str:
         elif encoder == "libsvtav1":
             base = merge_param(base, "-svtav1-params",
                                "mastering-display=%s:content-light=%s"
-                               % (display, light))
+                               % (videosource.svt_master_display(display),
+                                  light))
         elif "nvenc" in encoder and settings.nvenc_master_display:
             base += " -master_display %s -max_cll %s" % (display, light)
 
@@ -1116,6 +1118,25 @@ def sum_encode_progress(directory: str) -> tuple:
     return frames, micros, written
 
 
+def kept_progress_path(directory: str) -> str:
+    """The file that says how much of a film an earlier run encoded, in the words of
+    ffmpeg's progress files."""
+    return os.path.join(directory, "kept.progress")
+
+
+def _kept_progress(directory: str) -> tuple:
+    """That file's (microseconds, bytes)."""
+    said = {}
+    try:
+        with open(kept_progress_path(directory), encoding="ascii") as handle:
+            for line in handle:
+                key, _sep, value = line.strip().partition("=")
+                said[key] = _as_int(value)
+    except OSError:
+        pass
+    return said.get("out_time_us", 0), said.get("total_size", 0)
+
+
 def _as_int(value: str) -> int:
     """A numeric read: a field it cannot parse is 0."""
     try:
@@ -1180,7 +1201,7 @@ def conversion_worthwhile(relative: str, width, height, enc_width, enc_height,
     # (which -m may have lowered), at the same frame rate, with grain synthesised
     # whenever this run synthesises any.
     out_codec = codecs.encoder_codec(settings.encoder)
-    out_synth = ("1" if (settings.grain_auto or int(settings.grain_level or 0) > 0)
+    out_synth = ("1" if int(settings.grain_level or 0) > 0
                  else "0")
     out_tier = resolutions.tier_of(enc_width, enc_height)
     out_adequate = videobitrate.adequate_video_bitrate(
@@ -1245,7 +1266,6 @@ class Settings:
         self.grain_option = ""
         self.grain_level = "0"
         self.grain_probe_wanted = False
-        self.grain_auto = False
         self.required_saving = DEFAULT_BITRATE_SAVING
         self.test_source_bitrate = False
         # -k: the audio left alone, and every track but the video taken from
@@ -1263,14 +1283,12 @@ class Settings:
         self.dv_encoder_support = False
         # The chosen ffmpeg's libsvtav1 kind (probes.SVT_FORKS, "" when not an
         # SVT-AV1 run), whether it takes SVT-AV1-HDR's keys (SVT-AV1-HDR or
-        # SVT-AV1-Tritium) or is SVT-AV1-Essential, whether it supports
-        # internal automatic film grain analysis (film-grain=-1), and - on
-        # av1Grain with SVT-AV1-HDR and no -g - that the fork's film grain tune
-        # keeps the source's grain in place of synthesising it.
+        # SVT-AV1-Tritium) or is SVT-AV1-Essential, and - on av1Grain with
+        # SVT-AV1-HDR and no -g - that the fork's film grain tune keeps the
+        # source's grain in place of synthesising it.
         self.svt_av1_kind = ""
         self.svt_av1_hdr = False
         self.svt_av1_essential = False
-        self.svt_av1_auto_grain = False
         self.grain_tune = False
         # Why the run's SVT-AV1 build is the one it is, when that is not the
         # obvious answer: "" when there was no choice between a fork and a
@@ -1347,19 +1365,21 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
     minimum_label = 12
 
     frames, micros, written = sum_encode_progress(directory)
+    kept, kept_bytes = _kept_progress(directory)
     elapsed = max(0, now - start - max(0, paused_now - paused_at_start))
     total = formatting.awk_number(total_seconds)
 
-    percent = 0.0 if total <= 0 else min(micros / (total * 1000000) * 100, 100)
-    if percent > 0.5:
-        eta = formatting.fmt_clock("%d" % (elapsed * (100 - percent) / percent))
+    percent, new = (0.0 if total <= 0 else min(done / (total * 1000000) * 100, 100)
+                    for done in (micros + kept, micros))
+    if new > 0.5:
+        eta = formatting.fmt_clock("%d" % (elapsed * (100 - percent) / new))
     else:
         eta = "--:--"
     # Withheld for as long as the ETA is, and as rough as it is early on: the
     # opening of a film - titles, black - is cheaper than what follows.
-    if percent > 0.5 and written > 0:
+    if new > 0.5 and written > 0:
         estimate = "~" + formatting.fmt_bytes(
-            written * total * 1000000 / micros)
+            (written + kept_bytes) * total * 1000000 / (micros + kept))
     else:
         estimate = "--"
     fps = 0.0 if elapsed <= 0 else frames / elapsed

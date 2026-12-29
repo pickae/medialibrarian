@@ -64,6 +64,7 @@ COMMAND_TOOLS = {
 # run at all - tests/lib/test_tooldeps.py holds both of those to account.
 DECLARED_PACKAGES = {
     "mutagen": "writes the cover art and chapter marks ffmpeg cannot write",
+    "numpy": "measures the film grain an encode lost",
     "pycountry": "the ISO 639 language codes and names",
 }
 
