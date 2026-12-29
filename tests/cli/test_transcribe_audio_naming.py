@@ -13,7 +13,6 @@ import os
 import signal
 import sys
 import threading
-import time
 
 import pytest
 
@@ -159,9 +158,14 @@ def test_a_stopped_run_is_finished_by_the_next(machine):
     try:
         assert asked.wait(60)
         running.send_signal(signal.SIGTERM)
-        time.sleep(0.5)
+        # The answer is held back until the run knows that it was stopped.
+        said = ""
+        for line in running.stdout:
+            said += line
+            if "Interrupted" in line:
+                break
         answer.set()
-        said, _ = running.communicate(timeout=60)
+        said += running.communicate(timeout=60)[0]
     finally:
         answer.set()
         running.kill()
