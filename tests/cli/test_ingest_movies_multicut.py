@@ -8,7 +8,7 @@ import pytest
 
 from medialib.cli import ingest_movies_multicut as phase
 from medialib.cli.ingest_discs import Clips
-from medialib.lib import clioptions, cutmap
+from medialib.lib import clioptions, cutmap, plexnames
 
 pytestmark = pytest.mark.pure
 
@@ -28,6 +28,13 @@ class TestGroups:
     @pytest.mark.parametrize("other", [" {edition-AV1}", " {edition-Extended AV1}"])
     def test_a_converted_copy_is_no_cut(self, other):
         assert phase.groups(_paths(FILM, FILM + other)) == []
+
+    def test_the_file_with_every_cut_is_no_cut(self):
+        made = plexnames.multi_cut_stem(FILM + " {edition-Extended}")
+        assert made == FILM + " {edition-Multi-Cut}"
+        assert phase.groups(_paths(FILM, made)) == []
+        movie, copy, library = _paths(FILM, FILM + " {edition-Extended}", made)
+        assert phase.groups([movie], lambda _movie: [copy, library]) == [[movie, copy]]
 
     def test_the_parts_of_a_split_film_are_no_cuts(self):
         assert phase.groups(_paths(FILM + " - part1", FILM + " - part2")) == []
@@ -120,6 +127,6 @@ class TestTheSetting:
         assert phase.wanted() is on
 
     def test_another_value_is_refused(self, monkeypatch):
-        monkeypatch.setenv("multiCut", "insert")
-        with pytest.raises(clioptions.UsageError, match="off or report"):
+        monkeypatch.setenv("multiCut", "everything")
+        with pytest.raises(clioptions.UsageError, match="off, report or insert"):
             phase.wanted()

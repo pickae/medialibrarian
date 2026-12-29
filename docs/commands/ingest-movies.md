@@ -70,7 +70,7 @@ These are read from the environment:
 | `mediaServerNaming` | the server the names are written for, where it is not `mediaServer` | `mediaServer`; the names are then written and read the way that server spells them |
 | `subtitleOcrEngines` | the engines a picture subtitle is read with, in the order to try them | the order below |
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
-| `multiCut` | what a full ingest does about a film kept in [several cuts](#several-cuts-of-one-film): `off`, or `report` how they differ | `off` |
+| `multiCut` | what a full ingest does about a film kept in [several cuts](#several-cuts-of-one-film): `off`, `report` how they differ, or `insert`, which also writes [one file that plays them all](#one-file-that-plays-every-cut--wo-multicut) where the shorter ones are the longest with scenes left out | `off` |
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
@@ -106,7 +106,7 @@ pointed at a library.
 | [`-O chapters`](#chapters) | chapters from the ChapterDB archive | writes as it goes | left off | — | `-wO tagging` |
 | [`-O extras-chapters`](#chaptering-the-extras--a) | chapters for the extras, worked out by the language model; needs `-A` (`-P` adds instructions) | writes as it goes | left off | — | — |
 | [`-O plex`](#plex-comparison) | comparing with the Plex library | changes nothing | left off | — | `-wO tagging` |
-| [`-O multicut`](#several-cuts-of-one-film) | reporting how the cuts of one film differ | changes nothing | left off | `logs/ingest-movies/ingest-movies-multicut-<folder>.txt` | — |
+| [`-O multicut`](#several-cuts-of-one-film) | reporting how the cuts of one film differ, and writing one file that plays them all | dry run: reports, and says which films could be one file | [writes that file](#one-file-that-plays-every-cut--wo-multicut) beside the cuts, which stay as they are | `logs/ingest-movies/ingest-movies-multicut-<folder>.txt` | — |
 | [`-O backups`](#dropping-the-old-backups) | dropping the `(old)` originals the checks passed | dry run: says which would be dropped and which would stay, with the reason | tags the copies and drops the originals | `logs/ingest-movies/ingest-movies-backups-<folder>.txt` | `-wO tagging` |
 
 `-O subtitles`, `-O commentary`, `-O names` and `-O chapters` take the films in name order and open each with
@@ -115,10 +115,10 @@ shows up. What is said about that film follows, indented under it. For `-O comme
 that is one line per commentary track. A transcription or a chapter write
 that finishes later names its own film.
 
-**`-w` on its own is refused.** Without `-O` naming `layout`, `tagging`, `subtitles`, `names` or `backups` there is
-no dry run to carry out, and the run it would otherwise start is a full ingest.
-Named with `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters`, `plex` or `multicut` only, it is refused as well:
-the transcription and the chapter lookups are not dry runs and the comparisons change
+**`-w` on its own is refused.** Without `-O` naming `layout`, `tagging`, `subtitles`, `names`, `multicut` or `backups`
+there is no dry run to carry out, and the run it would otherwise start is a full ingest.
+Named with `roles`, `ocr`, `commentary`, `chapters`, `extras-chapters` or `plex` only, it is refused as well:
+the transcription and the chapter lookups are not dry runs and the comparison changes
 nothing, so there is nothing for `-w` to carry out. Beside a phase that has a dry
 run it is left off those.
 
@@ -1440,11 +1440,11 @@ cut.
 
 **`-O multicut` says how the cuts of a film differ, to the frame**: which stretches
 they share, which scenes only one of them has, and whether one Matroska file could
-play both. It reads the files and changes nothing.
+play both. Without `-w` it reads the files and changes nothing.
 
 It looks at every film there are several files of: in one folder, named as one film
 in several editions, or one here and one in the media server's library. The copies
-`-r` converted and the parts of a split film are left out. The longest cut is held
+`-r` converted, multi-cut files and the parts of a split film are left out. The longest cut is held
 against each of the others.
 
 ```
@@ -1468,8 +1468,47 @@ could be one file: the shorter cut is the longer one with scenes left out, so no
 - **What it costs.** Both files are read and decoded whole, which takes minutes a
   film.
 
-A full ingest does this last of all where the `multiCut` setting says `report`. It is
-`off` by default.
+A full ingest does this last of all where the `multiCut` setting says `report` or
+`insert`. It is `off` by default.
+
+### One file that plays every cut (`-wO multicut`)
+
+**`-wO multicut` writes one more file, which a player offers as separate cuts**, for
+the films whose shorter cuts are the longest one with scenes left out. The `multiCut`
+setting `insert` has a full ingest do it too.
+
+    Your Film (2020) {imdb-tt0000000} {edition-Multi-Cut}.mkv
+
+> **Try one film first.** mpv plays such a file as separate cuts, chosen with
+> `--edition` or the `E` key. Plex shows one film, as long as the longest cut. Other
+> players and TVs differ.
+
+- **Your files stay.** The cuts' own files are only read: they are not changed, renamed
+  or deleted, and nothing counts them as replaced.
+- **The picture** is the longest cut's, copied as it is. Nothing is encoded, so the
+  shorter cuts play in that file's resolution and quality.
+- **Sound and subtitles** are the longest cut's. Soundtracks only another cut has,
+  such as a commentary or a dub, are added,
+  [filled with the film's own sound](#plex-comparison) in the scenes they lack and named
+  for their cut: `Commentary: Director (Theatrical Cut, padded)`. Subtitles only another
+  cut has are not added.
+- **Sound at the joins.** Where a cut's own sound differs beside a scene left out, such
+  as music that runs on over it, that cut's soundtrack is added as well, for you to
+  choose while watching that cut.
+- **Chapters** are the longest cut's, or another cut's where only that has named ones.
+  Each cut lists those it plays.
+- **It is checked before it gets its name:** every frame of every cut against the cut's
+  own file, the length, the tracks, and the sound after every join. A file that fails is
+  not kept, and the report says why.
+- **A tenth of a second may be missing in mpv** where a scene left out begins on a
+  keyframe of an open-GOP encode, as most HEVC films are: mpv then skips up to three
+  frames before it. The file has them.
+- **Running it again** does nothing while the cuts are unchanged. If one was changed,
+  the file is written anew. A file of that name this command did not make is left alone,
+  and nothing is written.
+- **Not written:** films where the shorter cut has scenes of its own, and an interlaced
+  or VC-1 longest cut.
+- **Room:** it is as large as the longest cut, and needs that much free space beside it.
 
 ## Chaptering the extras (`-A`)
 
