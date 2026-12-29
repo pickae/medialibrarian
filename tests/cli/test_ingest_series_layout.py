@@ -136,6 +136,17 @@ class TestShowsAndSeasons:
             "Moss Harbour/Season 01/Moss.Harbour.1x01.mkv",
             "Moss Harbour/Season 04/Moss.Harbour.4x01.mkv"]
 
+    def test_a_season_written_se01_is_read_in_a_bare_number_folder(
+            self, tmp_path):
+        show = tmp_path / "Moss Harbour"
+        _touch(show, "1/Moss Harbour - SE01-E01 - Pilot.mkv",
+               "1/Moss Harbour - SE01-E02 - The Tide.mkv")
+        assert rules.shows_in(str(tmp_path)) == [str(show)]
+        rules.season_folders_named(str(show), SkipLog())
+        assert _files(show) == [
+            "Season 01/Moss Harbour - SE01-E01 - Pilot.mkv",
+            "Season 01/Moss Harbour - SE01-E02 - The Tide.mkv"]
+
     def test_loose_episodes_go_into_their_season_with_their_sidecars(
             self, tmp_path):
         show = tmp_path / "Moss Harbour"
@@ -171,6 +182,65 @@ class TestExtras:
             "Featurettes/Photo Gallery.mkv",
             "Season 01/Moss Harbour S01E02-deleted.mkv",
             "Season 01/Moss Harbour S01E02.mkv"]
+
+    @pytest.mark.parametrize("before,after", [
+        ("Featurettes/Season 2/Interviews/The Writer.mkv",
+         "Interviews/The Writer.mkv"),
+        ("Featurettes/Season 1/Deleted Scenes/The Second Letter.mkv",
+         "Season 01/Deleted Scenes/The Second Letter.mkv"),
+        ("Extras/interviews/Season 1/The Writer.mkv",
+         "Season 01/Interviews/The Writer.mkv"),
+        ("Extras/Bloopers/Take One.mkv", "Scenes/Take One.mkv"),
+        # The innermost of two, over what the file's own name says.
+        ("Extras/Trailers/Interviews/Making of the Pier.mkv",
+         "Interviews/Making of the Pier.mkv"),
+        # A folder for anything leaves it to the file's name.
+        ("Interviews/Featurettes/Making of the Pier.mkv",
+         "Behind The Scenes/Making of the Pier.mkv"),
+        ("Other/Harbour Trailer.mkv", "Trailers/Harbour Trailer.mkv"),
+        ("Other/Photo Gallery.mkv", "Other/Photo Gallery.mkv"),
+        # The show's own title is no category.
+        ("Short Pier Extras/Photo Gallery.mkv",
+         "Featurettes/Photo Gallery.mkv"),
+        ("Short.Pier.Bonus/Photo Gallery.mkv",
+         "Featurettes/Photo Gallery.mkv"),
+    ])
+    def test_the_innermost_folder_naming_a_category_decides(
+            self, tmp_path, before, after):
+        show = tmp_path / "Short Pier (2005)"
+        _touch(show, "Season 01/Short Pier S01E02.mkv", before)
+        for _run in range(2):
+            rules.extras_sorted(str(show), SkipLog())
+            assert _files(show) == sorted(
+                [after, "Season 01/Short Pier S01E02.mkv"])
+
+    def test_extras_kept_by_season_go_into_their_seasons_folder(
+            self, tmp_path):
+        show = tmp_path / "Moss Harbour"
+        episodes = ["Season 01/Moss Harbour S01E01.mkv",
+                    "Season 02/Moss Harbour S02E01.mkv"]
+        _touch(show, *episodes, "Featurettes/Season 1/Gag Reel.mkv",
+               "Featurettes/Season 2/Gag Reel.mkv",
+               "Moss Harbour S02 Bonus/Photo Gallery.mkv",
+               # No such season here, and more than one season.
+               "Featurettes/Season 3/Gag Reel.mkv",
+               "Featurettes/Seasons 1-2/Looking Back.mkv")
+        for _run in range(2):
+            rules.extras_sorted(str(show), SkipLog())
+            assert _files(show) == sorted([
+                *episodes, "Season 01/Scenes/Gag Reel.mkv",
+                "Season 02/Scenes/Gag Reel.mkv",
+                "Season 02/Featurettes/Photo Gallery.mkv",
+                "Scenes/Gag Reel.mkv", "Featurettes/Looking Back.mkv"])
+
+    def test_an_episodes_own_extra_is_named_after_its_category_folder(
+            self, tmp_path):
+        show = tmp_path / "Moss Harbour"
+        _touch(show, "Season 01/Moss Harbour S01E02.mkv",
+               "Extras/Interviews/S01E02 The Writer.mkv")
+        rules.extras_sorted(str(show), SkipLog())
+        assert _files(show) == ["Season 01/Moss Harbour S01E02-interview.mkv",
+                                "Season 01/Moss Harbour S01E02.mkv"]
 
     def test_an_extra_in_the_season_folder_beside_its_episode(self, tmp_path):
         show = tmp_path / "Moss Harbour"
