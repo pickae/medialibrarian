@@ -1,0 +1,611 @@
+{
+"asin": "B000000000",
+"brandIntroDurationMs": 3970,
+"brandOutroDurationMs": 4945,
+"chapters": [
+{
+"lengthMs": 59163,
+"startOffsetMs": 0,
+"startOffsetSec": 0,
+"title": "Opening Credits"
+},
+{
+"lengthMs": 8370,
+"startOffsetMs": 59163,
+"startOffsetSec": 59,
+"title": "Komogalugu"
+},
+{
+"lengthMs": 632444,
+"startOffsetMs": 67533,
+"startOffsetSec": 67,
+"title": "Gekinek ga led Pufamiboki Tinoset"
+},
+{
+"lengthMs": 2531657,
+"startOffsetMs": 699977,
+"startOffsetSec": 699,
+"title": "Prologue: Ga Netu"
+},
+{
+"lengthMs": 8840,
+"startOffsetMs": 3231634,
+"startOffsetSec": 3231,
+"title": "Part Peg: Furar Kirinon"
+},
+{
+"lengthMs": 1909662,
+"startOffsetMs": 3240474,
+"startOffsetSec": 3240,
+"title": "1: Pisubatemiri"
+},
+{
+"lengthMs": 2200462,
+"startOffsetMs": 5150136,
+"startOffsetSec": 5150,
+"title": "2: Lisul No Dotu"
+},
+{
+"lengthMs": 2166398,
+"startOffsetMs": 7350598,
+"startOffsetSec": 7350,
+"title": "3: Pako de Repan"
+},
+{
+"lengthMs": 1871063,
+"startOffsetMs": 9516996,
+"startOffsetSec": 9516,
+"title": "4: Led Lorotigal Gudiki"
+},
+{
+"lengthMs": 1727494,
+"startOffsetMs": 11388059,
+"startOffsetSec": 11388,
+"title": "5: Pasomun"
+},
+{
+"lengthMs": 3031713,
+"startOffsetMs": 13115553,
+"startOffsetSec": 13115,
+"title": "6: Defebo Lege"
+},
+{
+"lengthMs": 2647492,
+"startOffsetMs": 16147266,
+"startOffsetSec": 16147,
+"title": "7: Munifase Rabokekebe"
+},
+{
+"lengthMs": 2952092,
+"startOffsetMs": 18794758,
+"startOffsetSec": 18794,
+"title": "8: Sipako led Nerog"
+},
+{
+"lengthMs": 1066144,
+"startOffsetMs": 21746850,
+"startOffsetSec": 21746,
+"title": "9: Sodakebap"
+},
+{
+"lengthMs": 996879,
+"startOffsetMs": 22812994,
+"startOffsetSec": 22812,
+"title": "10: Tumebeb de Subabigu"
+},
+{
+"lengthMs": 1426123,
+"startOffsetMs": 23809873,
+"startOffsetSec": 23809,
+"title": "11: Furulosu"
+},
+{
+"lengthMs": 7000,
+"startOffsetMs": 25235996,
+"startOffsetSec": 25235,
+"title": "Interludes"
+},
+{
+"lengthMs": 884344,
+"startOffsetMs": 25242996,
+"startOffsetSec": 25242,
+"title": "B-1: Penen"
+},
+{
+"lengthMs": 575901,
+"startOffsetMs": 26127340,
+"startOffsetSec": 26127,
+"title": "B-2: Kuk Ripeb"
+},
+{
+"lengthMs": 871212,
+"startOffsetMs": 26703241,
+"startOffsetSec": 26703,
+"title": "B-3: Led Tudit de Mokipenod"
+},
+{
+"lengthMs": 10000,
+"startOffsetMs": 27574453,
+"startOffsetSec": 27574,
+"title": "Part Pir: Led Kosogudineta Bilegi"
+},
+{
+"lengthMs": 3326010,
+"startOffsetMs": 27584453,
+"startOffsetSec": 27584,
+"title": "12: Kumod"
+},
+{
+"lengthMs": 1470635,
+"startOffsetMs": 30910463,
+"startOffsetSec": 30910,
+"title": "13: Gol Derogadale"
+},
+{
+"lengthMs": 1698191,
+"startOffsetMs": 32381098,
+"startOffsetSec": 32381,
+"title": "14: Refete"
+},
+{
+"lengthMs": 3969543,
+"startOffsetMs": 34079289,
+"startOffsetSec": 34079,
+"title": "15: Led Nifeg"
+},
+{
+"lengthMs": 2275810,
+"startOffsetMs": 38048832,
+"startOffsetSec": 38048,
+"title": "16: Dafipok"
+},
+{
+"lengthMs": 2890094,
+"startOffsetMs": 40324642,
+"startOffsetSec": 40324,
+"title": "17: N Beligu, Kul Lenile"
+},
+{
+"lengthMs": 3598930,
+"startOffsetMs": 43214736,
+"startOffsetSec": 43214,
+"title": "18: Gimagogoga de Dad"
+},
+{
+"lengthMs": 2533250,
+"startOffsetMs": 46813666,
+"startOffsetSec": 46813,
+"title": "19: Natunagig"
+},
+{
+"lengthMs": 352920,
+"startOffsetMs": 49346916,
+"startOffsetSec": 49346,
+"title": "20: Kegirin"
+},
+{
+"lengthMs": 1854345,
+"startOffsetMs": 49699836,
+"startOffsetSec": 49699,
+"title": "21: Lir Fud Lun"
+},
+{
+"lengthMs": 2373520,
+"startOffsetMs": 51554181,
+"startOffsetSec": 51554,
+"title": "22: Kane, Kines, me Detibul?"
+},
+{
+"lengthMs": 2286213,
+"startOffsetMs": 53927701,
+"startOffsetSec": 53927,
+"title": "23: Mego Rubo"
+},
+{
+"lengthMs": 1461974,
+"startOffsetMs": 56213914,
+"startOffsetSec": 56213,
+"title": "24: Led Sabunak de Nifu"
+},
+{
+"lengthMs": 1334659,
+"startOffsetMs": 57675888,
+"startOffsetSec": 57675,
+"title": "25: Led Rabupub"
+},
+{
+"lengthMs": 2691633,
+"startOffsetMs": 59010547,
+"startOffsetSec": 59010,
+"title": "26: Kutadesof"
+},
+{
+"lengthMs": 3681686,
+"startOffsetMs": 61702180,
+"startOffsetSec": 61702,
+"title": "27: Nigot Beto"
+},
+{
+"lengthMs": 4052160,
+"startOffsetMs": 65383866,
+"startOffsetSec": 65383,
+"title": "28: Motadoki"
+},
+{
+"lengthMs": 8000,
+"startOffsetMs": 69436026,
+"startOffsetSec": 69436,
+"title": "Interludes"
+},
+{
+"lengthMs": 1196837,
+"startOffsetMs": 69444026,
+"startOffsetSec": 69444,
+"title": "B-4: Bapu"
+},
+{
+"lengthMs": 891762,
+"startOffsetMs": 70640863,
+"startOffsetSec": 70640,
+"title": "B-5: Togom led Monilukob"
+},
+{
+"lengthMs": 1476487,
+"startOffsetMs": 71532625,
+"startOffsetSec": 71532,
+"title": "B-6: N Doli de Son"
+},
+{
+"lengthMs": 9000,
+"startOffsetMs": 73009112,
+"startOffsetSec": 73009,
+"title": "Part Tefol: Lines"
+},
+{
+"lengthMs": 2878354,
+"startOffsetMs": 73018112,
+"startOffsetSec": 73018,
+"title": "29: Neteramala"
+},
+{
+"lengthMs": 1515984,
+"startOffsetMs": 75896466,
+"startOffsetSec": 75896,
+"title": "30: Kinufoko Kugogi"
+},
+{
+"lengthMs": 845786,
+"startOffsetMs": 77412450,
+"startOffsetSec": 77412,
+"title": "31: Paditud led Lama"
+},
+{
+"lengthMs": 1843896,
+"startOffsetMs": 78258236,
+"startOffsetSec": 78258,
+"title": "32: Gipu Budel"
+},
+{
+"lengthMs": 2445479,
+"startOffsetMs": 80102132,
+"startOffsetSec": 80102,
+"title": "33: Tatakisi"
+},
+{
+"lengthMs": 888256,
+"startOffsetMs": 82547611,
+"startOffsetSec": 82547,
+"title": "34: Rutapisab"
+},
+{
+"lengthMs": 796374,
+"startOffsetMs": 83435867,
+"startOffsetSec": 83435,
+"title": "35: N Lomal fu Remob ga Pel"
+},
+{
+"lengthMs": 2383923,
+"startOffsetMs": 84232241,
+"startOffsetSec": 84232,
+"title": "36: Led Lisere"
+},
+{
+"lengthMs": 2446338,
+"startOffsetMs": 86616164,
+"startOffsetSec": 86616,
+"title": "37: Nutap"
+},
+{
+"lengthMs": 810399,
+"startOffsetMs": 89062502,
+"startOffsetSec": 89062,
+"title": "38: Nusopedud"
+},
+{
+"lengthMs": 1582439,
+"startOffsetMs": 89872901,
+"startOffsetSec": 89872,
+"title": "39: Gosuri tode Gun"
+},
+{
+"lengthMs": 2204479,
+"startOffsetMs": 91455340,
+"startOffsetSec": 91455,
+"title": "40: Kane de Kul but Demi"
+},
+{
+"lengthMs": 906739,
+"startOffsetMs": 93659819,
+"startOffsetSec": 93659,
+"title": "41: De Febi but Kimo"
+},
+{
+"lengthMs": 2387777,
+"startOffsetMs": 94566558,
+"startOffsetSec": 94566,
+"title": "42: Pasubup but Degugika"
+},
+{
+"lengthMs": 2101220,
+"startOffsetMs": 96954335,
+"startOffsetSec": 96954,
+"title": "43: Led Tugipo"
+},
+{
+"lengthMs": 2096320,
+"startOffsetMs": 99055555,
+"startOffsetSec": 99055,
+"title": "44: Led Rakimir"
+},
+{
+"lengthMs": 3317179,
+"startOffsetMs": 101151875,
+"startOffsetSec": 101151,
+"title": "45: Garefekim"
+},
+{
+"lengthMs": 3156752,
+"startOffsetMs": 104469054,
+"startOffsetSec": 104469,
+"title": "46: Kipeg de Namogipo"
+},
+{
+"lengthMs": 2007597,
+"startOffsetMs": 107625806,
+"startOffsetSec": 107625,
+"title": "47: Lisuramukulimi"
+},
+{
+"lengthMs": 1457748,
+"startOffsetMs": 109633403,
+"startOffsetSec": 109633,
+"title": "48: Sigasopudu"
+},
+{
+"lengthMs": 1459606,
+"startOffsetMs": 111091151,
+"startOffsetSec": 111091,
+"title": "49: Ga Fupo"
+},
+{
+"lengthMs": 541350,
+"startOffsetMs": 112550757,
+"startOffsetSec": 112550,
+"title": "50: Defiromekug Pideko"
+},
+{
+"lengthMs": 835941,
+"startOffsetMs": 113092107,
+"startOffsetSec": 113092,
+"title": "51: Mak Suku"
+},
+{
+"lengthMs": 8500,
+"startOffsetMs": 113928048,
+"startOffsetSec": 113928,
+"title": "Interludes"
+},
+{
+"lengthMs": 539490,
+"startOffsetMs": 113936548,
+"startOffsetSec": 113936,
+"title": "B-7: Petad"
+},
+{
+"lengthMs": 632047,
+"startOffsetMs": 114476038,
+"startOffsetSec": 114476,
+"title": "B-8: Gesuses"
+},
+{
+"lengthMs": 1127746,
+"startOffsetMs": 115108085,
+"startOffsetSec": 115108,
+"title": "B-9: Dubur Tenur Gemus"
+},
+{
+"lengthMs": 11000,
+"startOffsetMs": 116235831,
+"startOffsetSec": 116235,
+"title": "Part Lege: Bulen's Mesipilusibir"
+},
+{
+"lengthMs": 2942346,
+"startOffsetMs": 116246831,
+"startOffsetSec": 116246,
+"title": "52: N Digalil ga led Tef"
+},
+{
+"lengthMs": 1051237,
+"startOffsetMs": 119189177,
+"startOffsetSec": 119189,
+"title": "53: Sesor"
+},
+{
+"lengthMs": 2427483,
+"startOffsetMs": 120240414,
+"startOffsetSec": 120240,
+"title": "54: Lonabidag"
+},
+{
+"lengthMs": 2528444,
+"startOffsetMs": 122667897,
+"startOffsetSec": 122667,
+"title": "55: Bi Momemak Torig"
+},
+{
+"lengthMs": 1923099,
+"startOffsetMs": 125196341,
+"startOffsetSec": 125196,
+"title": "56: Nobo Takolemi Book"
+},
+{
+"lengthMs": 4026525,
+"startOffsetMs": 127119440,
+"startOffsetSec": 127119,
+"title": "57: Nokiradegu"
+},
+{
+"lengthMs": 3194926,
+"startOffsetMs": 131145965,
+"startOffsetSec": 131145,
+"title": "58: Led Rubosod"
+},
+{
+"lengthMs": 2725442,
+"startOffsetMs": 134340891,
+"startOffsetSec": 134340,
+"title": "59: Bi Lisul"
+},
+{
+"lengthMs": 1901528,
+"startOffsetMs": 137066333,
+"startOffsetSec": 137066,
+"title": "60: Nobo Remob Ma Nedako Suri"
+},
+{
+"lengthMs": 1423499,
+"startOffsetMs": 138967861,
+"startOffsetSec": 138967,
+"title": "61: Turek dad Fikip"
+},
+{
+"lengthMs": 2103797,
+"startOffsetMs": 140391360,
+"startOffsetSec": 140391,
+"title": "62: Tefol Niniko"
+},
+{
+"lengthMs": 914912,
+"startOffsetMs": 142495157,
+"startOffsetSec": 142495,
+"title": "63: Gile"
+},
+{
+"lengthMs": 1367098,
+"startOffsetMs": 143410069,
+"startOffsetSec": 143410,
+"title": "64: N Kan de Gomikelu"
+},
+{
+"lengthMs": 1581209,
+"startOffsetMs": 144777167,
+"startOffsetSec": 144777,
+"title": "65: Led Kefip"
+},
+{
+"lengthMs": 1033868,
+"startOffsetMs": 146358376,
+"startOffsetSec": 146358,
+"title": "66: Sodim"
+},
+{
+"lengthMs": 3217008,
+"startOffsetMs": 147392244,
+"startOffsetSec": 147392,
+"title": "67: Kesuf"
+},
+{
+"lengthMs": 2738677,
+"startOffsetMs": 150609252,
+"startOffsetSec": 150609,
+"title": "68: Betosug"
+},
+{
+"lengthMs": 3383913,
+"startOffsetMs": 153347929,
+"startOffsetSec": 153347,
+"title": "69: Munosul"
+},
+{
+"lengthMs": 15000,
+"startOffsetMs": 156731842,
+"startOffsetSec": 156731,
+"title": "Part Ribo: Led Kirinon Furar"
+},
+{
+"lengthMs": 1013481,
+"startOffsetMs": 156746842,
+"startOffsetSec": 156746,
+"title": "70: Gas de Gisum"
+},
+{
+"lengthMs": 1250162,
+"startOffsetMs": 157760323,
+"startOffsetSec": 157760,
+"title": "71: Padubipe si Pites"
+},
+{
+"lengthMs": 379739,
+"startOffsetMs": 159010485,
+"startOffsetSec": 159010,
+"title": "72: Fofokibirapin"
+},
+{
+"lengthMs": 1513221,
+"startOffsetMs": 159390224,
+"startOffsetSec": 159390,
+"title": "73: Pegak"
+},
+{
+"lengthMs": 407524,
+"startOffsetMs": 160903445,
+"startOffsetSec": 160903,
+"title": "74: Tatagoropa"
+},
+{
+"lengthMs": 939837,
+"startOffsetMs": 161310969,
+"startOffsetSec": 161310,
+"title": "75: Si led Ruf Mifo"
+},
+{
+"lengthMs": 769625,
+"startOffsetMs": 162250806,
+"startOffsetSec": 162250,
+"title": "Epilogue: De Liku Dekum"
+},
+{
+"lengthMs": 104280,
+"startOffsetMs": 163020431,
+"startOffsetSec": 163020,
+"title": "Gulofam"
+},
+{
+"lengthMs": 647163,
+"startOffsetMs": 163124711,
+"startOffsetSec": 163124,
+"title": "Les Defekud"
+},
+{
+"lengthMs": 52847,
+"startOffsetMs": 163771874,
+"startOffsetSec": 163771,
+"title": "End Credits"
+}
+],
+"isAccurate": true,
+"region": "us",
+"runtimeLengthMs": 163824721,
+"runtimeLengthSec": 163824
+}

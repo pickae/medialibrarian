@@ -105,9 +105,11 @@ tests/
   treefiles.py     the `.tree` fixture format: a folder's whole shape as one
                    comparable value, shared by the two commands recorded in it
   data/            what the tests READ: the 261 recorded pages under
-                   cliContract/, the cue, name-cleaning, movie-matching and
-                   subtitle fixtures, the shared tool stub, and the Dolby
-                   Vision claim injector
+                   cliContract/, the cue, name-cleaning, movie-matching,
+                   series-layout, gap, server-name, chapter-title,
+                   PDF-outline, disc, caption and subtitle fixtures,
+                   the shared tool stub,
+                   and the Dolby Vision claim injector
 ```
 
 ## What is recorded rather than written
@@ -123,12 +125,13 @@ the diff proves otherwise.
 | `data/nameCleaning/` | `clean-folder-structure -s` | real folders that were wrong, and the layout the cleaner leaves |
 | `data/movieMatching/` | `REGEN=1` **and network** | what TheMovieDB really answers, and the library `ingest-movies` leaves |
 
-The third is the odd one out, because what it records is not this repository. The
-matching rule is unit-tested against a catalogue written for the case, which can
-say whether the rule is right and cannot say whether the *service*, asked the way
-`tmdblookup` asks it, hands back something the rule settles - TMDb's alternative
-titles, which countries it recorded a release in, and what its search puts first
-for a common word are facts about TMDb that no fixture written here can discover.
+The third of them is the odd one out, because what it records is not this
+repository. The matching rule is unit-tested against a catalogue written for the
+case, which can say whether the rule is right and cannot say whether the
+*service*, asked the way `tmdblookup` asks it, hands back something the rule
+settles - TMDb's alternative titles, which countries it recorded a release in,
+and what its search puts first for a common word are facts about TMDb that no
+fixture written here can discover.
 
 So `tests/lib/test_tmdblookup_recorded.py` runs its cases against the live
 service once and commits the requests, the responses and the two layouts:
@@ -172,6 +175,21 @@ way.
 
 The package ships without any of it: `medialib/` is the wheel, `tests/` is the
 repository.
+
+The rest are shaped like real material and have invented names or placeholder
+words, so there is nothing to rewrite them from: a change to one is made by hand,
+with its answer.
+
+| Fixture | What is real in it |
+| --- | --- |
+| `data/seriesLayout/` | how libraries and downloads name seasons, episodes and extras |
+| `data/gaps/` | the kinds of runs a library has, and their gaps |
+| `data/serverNames/` | how the versions of one film are named, as downloaded and for Plex |
+| `data/chapterTitles/` | how the chapters of a collection of novels are titled, and the times in a published chapter list |
+| `data/pdfOutline/` | where the words of a book's contents and headings stand |
+| `data/discInfo/` | MakeMKV's lines for a disc with a film in two cuts |
+| `data/captions/` | the timing and markup of speech-recognition captions |
+| `data/assSubtitles/` | the timing and markup of a styled subtitle |
 
 ## Host prerequisites
 
