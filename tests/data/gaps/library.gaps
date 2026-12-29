@@ -1,0 +1,15 @@
+library
+|-- Lamp Comics/
+|   `-- 03-04 (folder)
+|-- Moss Harbour/
+|   |-- Season 2 (folder)
+|   |-- Season 1/
+|   |   `-- S01E03
+|   `-- Season 3/
+|       `-- S03E01-E03
+|-- The Long Pier/
+|   `-- 09-13
+`-- Tide Report/
+    `-- 20230516-20230903 (nothing for 111 days, otherwise weekly)
+
+6 folder(s) with gaps, 12 missing, 1 date gap(s)

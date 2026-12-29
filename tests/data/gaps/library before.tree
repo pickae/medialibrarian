@@ -1,0 +1,71 @@
+library
+|-- Lamp Comics
+|   |-- 01 First Light
+|   |   |-- 01.cbz
+|   |   |-- 02.cbz
+|   |   `-- 03.cbz
+|   |-- 02 Low Oil
+|   |   |-- 01.cbz
+|   |   |-- 02.cbz
+|   |   `-- 03.cbz
+|   `-- 05 The Wick
+|       |-- 01.cbz
+|       |-- 02.cbz
+|       `-- 03.cbz
+|-- Moss Harbour
+|   |-- Season 1
+|   |   |-- Moss Harbour S01E01.mkv
+|   |   |-- Moss Harbour S01E02.mkv
+|   |   |-- Moss Harbour S01E04.mkv
+|   |   `-- Moss Harbour S01E05.mkv
+|   `-- Season 3
+|       |-- Moss Harbour S03E04.mkv
+|       |-- Moss Harbour S03E05.mkv
+|       `-- Moss Harbour S03E06.mkv
+|-- The Long Pier
+|   |-- 01 - Part 1.mp3
+|   |-- 02 - Part 2.mp3
+|   |-- 03 - Part 3.mp3
+|   |-- 04 - Part 4.mp3
+|   |-- 05 - Part 5.mp3
+|   |-- 06 - Part 6.mp3
+|   |-- 07 - Part 7.mp3
+|   |-- 08 - Part 8.mp3
+|   |-- 14 - Part 14.mp3
+|   `-- folder.jpg
+|-- Tide Report
+|   `-- 2023
+|       |-- 20230102 Tide Report.opus
+|       |-- 20230109 Tide Report.opus
+|       |-- 20230116 Tide Report.opus
+|       |-- 20230123 Tide Report.opus
+|       |-- 20230130 Tide Report.opus
+|       |-- 20230206 Tide Report.opus
+|       |-- 20230213 Tide Report.opus
+|       |-- 20230220 Tide Report.opus
+|       |-- 20230227 Tide Report.opus
+|       |-- 20230306 Tide Report.opus
+|       |-- 20230313 Tide Report.opus
+|       |-- 20230320 Tide Report.opus
+|       |-- 20230327 Tide Report.opus
+|       |-- 20230403 Tide Report.opus
+|       |-- 20230410 Tide Report.opus
+|       |-- 20230417 Tide Report.opus
+|       |-- 20230424 Tide Report.opus
+|       |-- 20230501 Tide Report.opus
+|       |-- 20230508 Tide Report.opus
+|       |-- 20230515 Tide Report.opus
+|       |-- 20230904 Tide Report.opus
+|       |-- 20230911 Tide Report.opus
+|       |-- 20230918 Tide Report.opus
+|       |-- 20230925 Tide Report.opus
+|       |-- 20231002 Tide Report.opus
+|       |-- 20231009 Tide Report.opus
+|       |-- 20231016 Tide Report.opus
+|       |-- 20231023 Tide Report.opus
+|       |-- 20231030 Tide Report.opus
+|       `-- 20231106 Tide Report.opus
+`-- Whole
+    |-- 01.mp3
+    |-- 02.mp3
+    `-- 03.mp3
