@@ -415,6 +415,13 @@ it was going: an output sub-folder deleted while the file was encoding is put
 back to write into, and a name taken in the meantime by something else gets the
 encode written beside it as `<name> (2).mkv` rather than over the top.
 
+**A finished file is read through once.** Where it lacks a second or more of sound or
+two seconds of picture, holds a track with nothing in it, or has its sound more than
+two seconds ahead of the picture, and its source does not, a warning says so and names
+the track and the time. It is also in the [error log](../output.md). The file stays.
+Nothing is decoded, so it takes as long as reading the file; the source is read only
+when there is something to compare.
+
 **A run can be paused and resumed from the keyboard.**
 
 | Key | Effect |

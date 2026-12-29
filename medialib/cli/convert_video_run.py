@@ -39,9 +39,11 @@ from medialib.lib import (
     editionchapters,
     encoderesume,
     enums,
+    errorlog,
     ffmpegselect,
     formatting,
     modelmeter,
+    packetgaps,
     pausecontrol,
     ramscratch,
     redo,
@@ -1074,6 +1076,8 @@ class Run:
             shutil.rmtree(directory, ignore_errors=True)
             return 1
 
+        self._warn_of_gaps(relative, output)
+
         # This run produced the complete file, so a failsafe left by an earlier
         # run for the same source is now just a duplicate of its video stream.
         safety.remove_quietly(rules.video_only_path_for(relative, settings.output_dir,
@@ -1123,6 +1127,18 @@ class Run:
                 return 1
             settings.redo.done(redo.OUTPUT, place)
         return 0
+
+    def _warn_of_gaps(self, relative: str, output: str) -> None:
+        """Say what the finished file lacks and its source has. The file stays:
+        what is wrong with it may be a second, and the encode was hours."""
+        if not durationcheck.checking():
+            return
+        for gap in packetgaps.added(
+                output, os.path.join(self.settings.input_dir, relative)):
+            said = "the output has a gap that its source does not: %s: %s" % (
+                gap, relative)
+            runlog.warn(said)
+            errorlog.record("output-check", said, files=[output])
 
     def footer(self) -> None:
         """The same figures the live row showed, aggregated over every file.
