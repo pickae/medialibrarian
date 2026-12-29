@@ -11,7 +11,7 @@ language model works out from a transcript of what is said.
 | **Writes** | per input, under `<outputDir>` in the same sub-folders: `<name>.chapters.txt` (OGM chapter rows) and `<name>.srt`, the transcript |
 | **Input** | never modified, unless `-w` writes the chapters into it, or beside it ([below](#into-the-files-themselves--w)) |
 | **Reruns** | a chapter file already present is kept ([`-R chapters`](#making-them-again--r) makes it again); a transcript already present is reused |
-| **Network** | the language model's server, wherever the settings point: on this machine or a hosted API |
+| **Network** | the language model's server, wherever the settings point: on this machine or a hosted API; with `-O improve-chapters` also `api.audnex.us` (`audibleChapters`) |
 
 ## Two phases
 
@@ -140,7 +140,8 @@ what they say: introductions, names, how they address each other.
 ## Only adding, or only improving (`-O`)
 
 Without `-O` every input gets new chapters. With it, and `-A`, what an input
-holds already decides:
+holds already decides. `improve-chapters` alone also runs without `-A`, and then only
+takes [the names Audible has](#chapters-that-are-only-numbered):
 
 | Phase | Inputs with chapters | Inputs without |
 | --- | --- | --- |
@@ -153,23 +154,45 @@ holds already decides:
 One chapter for the whole of a recording counts as none. `improve-chapters`
 never moves a start. `-P` says how you want the titles.
 
-**Chapters that are only numbered**, such as "Chapter 12", get the names that are
-read out in the recording. Half a minute around the start of each is transcribed,
-or taken from a transcript that is there already, and a model picks out the name:
-"Chapter twelve. The Ferry. It was late when ..." gives "The Ferry". Only words that were
-really heard are taken, so a chapter whose name is not read out keeps its number.
-This takes about a second a chapter on a fast graphics card. Files without
-such chapters are not transcribed, and neither are videos.
+### Chapters that are only numbered
 
-What still has no name after that is looked up on the web, as
-[`concat-audio`](concat-audio.md#chapters-and-cover) does. The model gets the whole
-list with the names that were heard, finds out from it which work it is, and
-searches for that work's table of contents. The heard names show which entry belongs
-to which chapter, so credits that the book does not list do no harm: they keep their
-number. The heard names take the spelling of the table of contents. A table
-of contents that does not agree with the heard names is not used. A collection of
-more than 300 chapters is looked up one work at a time. `contentsSearchLlm=off`
-turns the search off, and `chapterTitlesLlm=off` all of this.
+Chapters such as "Chapter 12" are given names in three steps, each for what the one
+before left without one. They are the same in `convert-audio`, `concat-audio` and
+`convert-and-concat`, and with `-O improve-chapters` here and in `concat-audio`.
+Videos are left out.
+
+1. **Audible's own list**, with or without `-A`. It is looked up under the
+   recording's Audible number (ASIN), which stands in a tag (`AUDIBLE_ASIN`, `ASIN`
+   or `CDEK`), or in brackets in the name of the file or its folder:
+   `A Book [B0XXXXXXXX].m4b`. The list comes from [Audnexus](https://audnex.us),
+   which is asked for each of Audible's countries until one has the book. It is
+   taken only if it is as long as the recording and has a chapter wherever the
+   recording has one. A heading above a chapter goes in front of it: "Book One:
+   Chapter 1". `audibleChapters=off` turns this off.
+2. **The names that are read out**, with `-A`. Half a minute around the start of each
+   chapter is transcribed, or taken from a transcript that is there already, and a
+   model picks out the name: "Chapter twelve. The Ferry. It was late when ..." gives
+   "The Ferry". Only words that were really heard are taken, so a chapter whose name
+   is not read out keeps its number. Where fewer than half of a work's chapters seem to
+   say a name, none is taken: those few are mottoes or first sentences. This takes one
+   to two seconds a chapter on a fast graphics card, which matters for a collection of
+   a thousand chapters.
+3. **The table of contents on the web**, with `-A` and a model that can search. The
+   model gets the whole list with the names there are, finds out from it which work it
+   is, and searches for that work's table of contents. The names show which entry
+   belongs to which chapter, so credits that the book does not list do no harm: they
+   keep their number. The heard names take the spelling of the table of contents. One
+   that does not agree with them is not used. Where all chapters are only numbered, one
+   is used if it has exactly as many entries. A collection of more than 300 chapters is
+   looked up one work at a time, for as long as `llmItemSeconds` allows.
+   `contentsSearchLlm=off` turns the search off.
+
+Titles from any of the three are made fit to show: characters that cannot be seen
+are taken out, and a list that is all in capitals is written as others are. Characters
+that a file name may not have on a phone, such as `:` and `?`, stay, since a title is no
+file name.
+
+`chapterTitlesLlm=off` turns off step 2 and the look over all titles.
 
 The same two words work in [`concat-audio`](concat-audio.md#books-that-are-joined-already--o)
 and [`convert-comics`](convert-comics.md#single-phase-sweeps--o).

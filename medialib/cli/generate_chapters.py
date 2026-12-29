@@ -24,6 +24,7 @@ chapter file is the OGM list mkvmerge, ffmpeg's ingest and convert-audio all
 read; convert-audio's -C writes the same chapters straight into what it encodes.
 """
 
+import contextlib
 import os
 import shutil
 import sys
@@ -33,11 +34,10 @@ from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
     aichapters,
-    aicontents,
     chapterimprove,
-    chapteropenings,
     chapterphases,
     chapters,
+    chaptersteps,
     clioptions,
     enums,
     instructions,
@@ -45,6 +45,7 @@ from medialib.lib import (
     llmroster,
     ramscratch,
     redo,
+    runcontext,
     runlog,
     safety,
     tooldeps,
@@ -79,8 +80,9 @@ O | <phases> | With -A: only these, comma-separated. add-chapters gives
                     chapters to the inputs that have none; improve-chapters
                     takes the chapters of those that have some and makes their
                     titles better: chapters that are only numbered get the
-                    names read out where they start. Without -O every
-                    input gets new chapters.
+                    names read out where they start. Without -A,
+                    improve-chapters alone takes the names Audible lists.
+                    Without -O every input gets new chapters.
 m | <minutes> | The shortest chapter, in minutes; a fraction is allowed,
                     0.5 being thirty seconds. Without it the opening of one
                     of several episodes may be shorter.
@@ -159,7 +161,8 @@ def main(argv: list, program: str = "generate-chapters",
     parts = redo.typed(declaration, result, REDO_PARTS)
     if parts is None:
         return 1
-    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"])
+    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"],
+                                 alone=True)
     if phases is None:
         return 1
     given = result.values["minMinutes"]
@@ -225,11 +228,11 @@ def _run(program: str, script_dir: str, input_dir: str, output_dir: str,
         llm = aichapters.model(program)
         if llm is None:
             return 1
-    if better:
+    if better and runcontext.get(runcontext.AI_VARIABLE):
         titler = llmroster.require(program, llmroster.CHAPTER_TITLES)
         if titler is None:
             return 1
-        instructions.announce([llmroster.CHAPTER_TITLES])
+        instructions.announce(chapterimprove.book_tasks())
     os.makedirs(output_dir, exist_ok=True)
     safety.init_abort_flag()
     safety.trap_run_abort()
@@ -268,36 +271,32 @@ def _improve(script_dir: str, input_dir: str, output_dir: str,
     changed = 0
     audio = {e.lower() for e in (*enums.AUDIO_EXTENSIONS,
                                  *enums.LOSSLESS_AUDIO_EXTENSIONS)}
-    openings: dict[str, dict[int, str]] = {}
+    ready: dict[str, chaptersteps.Prepared] = {}
     for relative in relatives:
         safety.exit_if_aborted()
+        source = os.path.join(input_dir, relative)
+        rows = chapters.rows_of(source)
         if os.path.splitext(relative)[1].lstrip(".").lower() in audio:
-            source = os.path.join(input_dir, relative)
             runlog.detail("%s\n" % relative)
-            openings[relative] = chapteropenings.listen(
-                chapters.rows_of(source), source,
-                _transcript(input_dir, output_dir, relative), script_dir)
-    with llm.serving(runlog.log) as served:
+            ready[relative] = chaptersteps.prepared(
+                rows, source, [source], script_dir=script_dir,
+                transcript=_transcript(input_dir, output_dir, relative))
+        else:
+            ready[relative] = chaptersteps.Prepared(rows, {})
+    with llm.serving(runlog.log) if llm is not None \
+            else contextlib.nullcontext() as served:
         for number, relative in enumerate(relatives, 1):
             safety.exit_if_aborted()
             source = os.path.join(input_dir, relative)
             runlog.say("[%d/%d] %s\n" % (number, len(relatives), relative))
             stem, extension = os.path.splitext(relative)
-            name = os.path.basename(stem)
             rows = chapters.rows_of(source)
-            made = rows
-            with llmclient.time_limit(llmroster.item_seconds()), \
-                    llmclient.guarded("the look over the chapter titles of %s"
-                                      % name, runlog.log):
-                if extension.lstrip(".").lower() in audio:
-                    made = chapteropenings.named_rows(
-                        made, openings.get(relative, {}), name, ask=served.ask)
-                    heard = [at for at, (old, new) in enumerate(zip(
-                        rows[1::2], made[1::2], strict=True)) if old != new]
-                    made = aicontents.book_titles(
-                        os.path.dirname(source), name, made, [source], source,
-                        heard=heard)
-                made = chapterimprove.improved_rows(made, name, models=[served])
+            with llmclient.time_limit(llmroster.item_seconds()):
+                made = chaptersteps.improved(
+                    ready[relative], source, os.path.basename(stem),
+                    os.path.dirname(source), [source],
+                    contents=extension.lstrip(".").lower() in audio,
+                    models=[served] if served is not None else None)
             target = chapter_file(relative)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             if not again.keep(relative, _lines(target)):

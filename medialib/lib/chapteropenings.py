@@ -77,7 +77,8 @@ keep every word that is said, and add none.
 the captain loses his hat". It is the name all the same.
 - The end of the chapter before may be heard first. It is not part of the name.
 - The name ends where the text begins. The first sentence of the text is not a \
-name. Neither is a date, a greeting or a place that belongs to the text.
+name. Neither is a date, a greeting or a place that belongs to the text, nor a \
+motto, a proverb or a quotation that the chapter opens with.
 - Many books number their chapters and name none. Leave out every chapter where no \
 name is said or where you are not sure.
 - Go by what is heard alone, never by what you know of the work.
@@ -195,7 +196,23 @@ def heard(titles: Sequence[str], openings: Sequence[str], about: str,
             if index in asked and not aicontents.says_nothing(name) \
                     and borne_out(name, openings[index]):
                 names[index] = name
-    return names
+    return chaptertitles.calmed(names)
+
+
+def _believed(titles: Sequence[str], names: Mapping[int, str]) -> dict[int, str]:
+    """Those of ``names``, by their place in ``titles``, that are names of chapters.
+    A work names its chapters or it does not: where only a few seem to say one, it
+    is a motto or the first sentence of the text that was taken for it."""
+    kept = {}
+    for work in aicontents.works(titles):
+        asked = [at for at in work if at in names]
+        said = {at: names[at] for at in asked if names[at]}
+        if len(said) * 2 >= len(asked):
+            kept.update(said)
+        elif said:
+            runlog.detail("    Not taken for names, since most chapters around them "
+                          "say none: %s" % "; ".join(said.values()))
+    return kept
 
 
 def listen(rows: Sequence[str], source: str, transcript: str = "",
@@ -219,8 +236,12 @@ def listen(rows: Sequence[str], source: str, transcript: str = "",
                % len(numbered))
     openings = _from_transcript(transcript, spans) if transcript \
         else _transcribed(source, spans, script_dir)
-    return {index: said for index, said in zip(numbered, openings, strict=False)
-            if said.strip()}
+    found = {index: said for index, said in zip(numbered, openings, strict=False)
+             if said.strip()}
+    if not found:
+        runlog.warn("Nothing could be heard where the chapters of %s start, so they get "
+                    "no names from there" % os.path.basename(source))
+    return found
 
 
 def named_rows(rows: Sequence[str], openings: Mapping[int, str], about: str = "", *,
@@ -233,9 +254,9 @@ def named_rows(rows: Sequence[str], openings: Mapping[int, str], about: str = ""
     places = sorted(openings)
     names = heard([titles[at] for at in places], [openings[at] for at in places],
                   about, ask)
-    for at, name in zip(places, names, strict=True):
-        if name:
-            titles[at] = "%s: %s" % (titles[at], name)
-            runlog.detail("    Heard: %s" % titles[at])
-    runlog.log("    %d of them say their name" % sum(map(bool, names)))
+    named = _believed(titles, dict(zip(places, names, strict=True)))
+    for at, name in named.items():
+        titles[at] = "%s: %s" % (titles[at], name)
+        runlog.detail("    Heard: %s" % titles[at])
+    runlog.log("    %d of them say their name" % len(named))
     return aicontents.renamed(rows, titles)

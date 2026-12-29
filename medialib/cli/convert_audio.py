@@ -60,6 +60,7 @@ from medialib.lib import (
     channellayout,
     chapterimprove,
     chapters,
+    chaptersteps,
     chunkdecision,
     clioptions,
     console,
@@ -78,11 +79,11 @@ from medialib.lib import (
     opuswiden,
     ramscratch,
     redo,
-    runcontext,
     runlog,
     safety,
     segments,
     statusline,
+    tagcarry,
     thumbnails,
     toolcapture,
     tooldeps,
@@ -99,7 +100,7 @@ if TYPE_CHECKING:
 # The uses of a model a track may make, whose servers the run holds for its
 # workers.
 _LLM_TASKS = (llmroster.AUDIO_CONTENT, llmroster.COVER_SEARCH,
-              llmroster.COVER_LOOK, llmroster.CHAPTER_TITLES)
+              llmroster.COVER_LOOK, *chaptersteps.TASKS)
 
 USAGE_HEAD = """Usage:
     {program} [options] <inputDir> <outputDir>
@@ -1510,7 +1511,8 @@ class Run:
             # from the extension it is handed.
             chapters.attach_chapters(source, out, tmp_dir, self.script_dir)
             self._say_chapters(relative, source)
-            self._better_chapter_titles(relative, out, tmp_dir)
+            self._better_chapter_titles(relative, source, out, tmp_dir)
+            self._carry_tags(relative, source, out)
             # Cover art often lives ONLY inside the source, so it is pulled from
             # there; a sidecar image sharing the track name overrides it below.
             # Not from a video, whose "video stream" is not cover art - but a
@@ -1588,23 +1590,37 @@ class Run:
             runlog.detail("    %s: no chapters - the source carried none"
                           % relative)
 
-    def _better_chapter_titles(self, relative: str, made: str,
+    def _carry_tags(self, relative: str, source: str, made: str) -> None:
+        """The tags of ``source`` that did not come through into ``made``. The
+        file's own go before its stream's: "English", not "eng"."""
+        if not tagcarry.carry(tagcarry.tags_of(source), made, replace=True):
+            runlog.warn("%s: its tags could not all be taken over" % relative)
+
+    def _better_chapter_titles(self, relative: str, source: str, made: str,
                                tmp_dir: str) -> None:
-        """-A: the titles of the chapters ``made`` took over from its source
-        made better (:mod:`medialib.lib.chapterimprove`). Not for a file of a
-        book, whose chapters are looked at once they are all together."""
-        if self.books is not None or not runcontext.get(runcontext.AI_VARIABLE):
+        """The titles of the chapters ``made`` took over from its source made
+        better (:mod:`medialib.lib.chaptersteps`). Not for a file of a book, whose
+        chapters are looked at once they are all together, nor where others take
+        their place: from a chapter file beside the source, or new ones (-R)."""
+        stem = os.path.splitext(source)[0]
+        if self.books is not None or chapters.read_sidecar(stem) \
+                or self.again.wants(redo.CHAPTERS):
             return
-        with llmclient.time_limit(llmroster.item_seconds()), llmclient.guarded(
-                "the look over the chapter titles of %s" % relative, log):
-            rows = chapters.rows_of(made)
-            better = chapterimprove.improved_rows(
-                rows, os.path.splitext(os.path.basename(relative))[0],
-                meter_file=self.model_meter)
-            if better != rows and chapters.write_chapters(
-                    made, better, tmp_dir) != 0:
-                runlog.error("%s: the better chapter titles could not be written "
-                             "into it" % relative)
+        rows = chapters.rows_of(made)
+        if not rows:
+            return
+        name = os.path.splitext(os.path.basename(relative))[0]
+        video = is_video_file(source)
+        ready = chaptersteps.Prepared(rows, {}) if video else chaptersteps.prepared(
+            rows, made, [source], transcript=aichapters.find_transcript(stem),
+            script_dir=self.script_dir, log=log)
+        with llmclient.time_limit(llmroster.item_seconds()):
+            better = chaptersteps.improved(
+                ready, made, name, os.path.dirname(source), [source],
+                contents=not video, meter_file=self.model_meter, log=log)
+        if better != rows and chapters.write_chapters(made, better, tmp_dir) != 0:
+            runlog.error("%s: the better chapter titles could not be written "
+                         "into it" % relative)
 
     def _online_cover(self, relative: str, source: str, tmp_dir: str,
                       seconds: float | None = None, mono: bool | None = None,
@@ -1727,7 +1743,8 @@ class Run:
 
             chapters.attach_chapters(source, stage, tmp_dir, self.script_dir)
             self._say_chapters(relative, source)
-            self._better_chapter_titles(relative, stage, tmp_dir)
+            self._better_chapter_titles(relative, source, stage, tmp_dir)
+            self._carry_tags(relative, source, stage)
             # A video source's "video stream" is not cover art, so it is not
             # pulled in - the online search and a sidecar image still apply,
             # the same rule a whole-file encode follows.
@@ -2021,7 +2038,7 @@ def main(argv: list, program: str = "convert-audio",
                              kind="usage", files=[output_dir])
 
     if "P" in result.given:
-        instructions.announce(aicover.tasks())
+        instructions.announce(chapterimprove.book_tasks() + aicover.tasks())
     script_dir = script_dir or commands.script_dir()
 
     try:

@@ -141,6 +141,10 @@ which is less obvious:
 - **`ingest-series`** asks TheMovieDB and TheTVDB what a show is and what its
   episodes are called, each only with its key set, and downloads subtitles from
   the same catalogues as `ingest-movies`.
+- **`convert-audio`**, **`concat-audio`**, **`convert-and-concat`** and
+  **`generate-chapters -O improve-chapters`** send the Audible number of an
+  audiobook whose chapters are only numbered to `api.audnex.us`, and nothing else
+  about it. `audibleChapters=off` turns that off.
 - **`find-covers`** sends the names of an album, book or show, taken from tags
   and folder names, to the catalogues of the `coverSearch` setting. Under `-A`
   the file's whole path goes to your language model and its web search instead

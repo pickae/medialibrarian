@@ -494,6 +494,11 @@ SETTINGS: tuple[Setting, ...] = (
             ("concat-audio", "convert-and-concat", "convert-audio",
              "convert-comics", "convert-video", "generate-chapters",
              "ingest-movies", "ingest-series", "ytdlp"), "on"),
+    Setting("audibleChapters", "Whether the numbered chapters of an audiobook that "
+            "carries its Audible number (ASIN) are named from Audible's chapter "
+            "list for it, which api.audnex.us gives out: `on` or `off`",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "generate-chapters"), "on"),
     Setting("contentsSearchLlm", "Whether a book whose chapters its file names "
             "only number is handed to a language model to search the web for "
             "its table of contents (the `contents-search` task, see "
@@ -501,7 +506,8 @@ SETTINGS: tuple[Setting, ...] = (
             "every chapter, or when they agree with the names that were heard "
             "in the recording. Only a model that can search is asked - Claude, "
             "or one behind `llmHarness`: `on` or `off`",
-            ("concat-audio", "convert-and-concat", "generate-chapters"), "on"),
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "generate-chapters"), "on"),
     Setting("bookTagsLlm", "Whether a joined book's empty metadata tags "
             "(title, author, narrator, series, series index, year, language, "
             "abridged) are looked up by a language model on the web (the "
@@ -659,6 +665,9 @@ SETTINGS: tuple[Setting, ...] = (
             ("ingest-movies",), "on"),
     Setting("chapterDbSite", "The chapter database's address", ("ingest-movies",),
             "`https://chapterdb.plex.tv`", tuning=True),
+    Setting("audibleChaptersSite", "The address Audible's chapter lists are asked at",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "generate-chapters"), "`https://api.audnex.us`", tuning=True),
     Setting("dvdCompareSite", "The disc database's address", ("ingest-movies",),
             "`http://www.dvdcompare.net/comparisons/`", tuning=True),
     Setting("imdbListsMaxAgeDays", "How old, in days, ingest-movies' copy "

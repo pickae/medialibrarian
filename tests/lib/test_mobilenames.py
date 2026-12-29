@@ -19,6 +19,7 @@ class TestMobileName:
         ("<Intro>.flac", "(Intro).flac"),
         ("a\\b.mp3", "a-b.mp3"),
         ("tab\there.mp3", "tabhere.mp3"),
+        ("turned\u202ehere.mp3", "turnedhere.mp3"),
     ])
     def test_what_a_phone_refuses_is_mapped(self, name, expected):
         assert mn.mobile_name(name) == expected

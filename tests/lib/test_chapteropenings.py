@@ -55,6 +55,16 @@ def test_a_number_is_no_name():
         ask=_answer(n1="Chapter 1", n2="Chapter 2")) == rows
 
 
+def test_a_motto_is_no_name_where_the_other_chapters_have_none():
+    """Of two works, the first names one chapter of four, and the second each."""
+    rows = _rows("1", "2", "3", "4", "A Second Work", "1", "2")
+    said = {at: "The sea is wide. The ferry." for at in (0, 1, 2, 3, 5, 6)}
+    made = chapteropenings.named_rows(
+        rows, said, ask=_answer(n2="The Sea Is Wide", n5="The Ferry", n6="The Sea"))
+    assert _titles(made) == ["1", "2", "3", "4", "A Second Work", "1: The Ferry",
+                             "2: The Sea"]
+
+
 @pytest.mark.parametrize("answer", ["", "no idea", '{"titles": [{"id": 9, "title": "x"}, 3]}'])
 def test_an_unusable_answer_changes_nothing(answer):
     rows = _rows("1", "2")
@@ -97,3 +107,11 @@ class TestListening:
         monkeypatch.setattr(chapteropenings, "_transcribed",
                             lambda *_args: pytest.fail("listened"))
         assert chapteropenings.listen(_rows(*titles), "book.m4b") == {}
+
+
+def test_a_recording_that_cannot_be_heard_is_said(monkeypatch, capsys):
+    monkeypatch.setattr(chapters, "duration_ms", lambda _path: 0)
+    monkeypatch.setattr(chapteropenings.tooldeps, "tool_present", lambda _tool: True)
+    monkeypatch.setattr(chapteropenings, "_transcribed", lambda *_a: [])
+    assert chapteropenings.listen(_rows("Chapter 1", "Chapter 2"), "/x/gone.m4b") == {}
+    assert "Nothing could be heard" in capsys.readouterr().err
