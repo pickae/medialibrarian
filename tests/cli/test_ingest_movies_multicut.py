@@ -8,7 +8,8 @@ import pytest
 
 from medialib.cli import ingest_movies_multicut as phase
 from medialib.cli.ingest_discs import Clips
-from medialib.lib import clioptions, cutmap, plexnames
+from medialib.lib import aieditions, clioptions, cutmap, plexnames
+from medialib.lib.dvdcompare import ListedCut
 
 pytestmark = pytest.mark.pure
 
@@ -123,6 +124,63 @@ class TestTheClipsOfADisc:
         assert found.evidence == ("sound", "picture")
         assert otherwise == ("the disc's clip lists say otherwise: 1 clip only in the "
                              "longer cut, 0 only in the shorter one")
+
+
+class TestWhatIsPublished:
+    OTHER = phase.Cut("/films/" + FILM + "/b.mkv", "")
+
+    def _looked_up(self, monkeypatch, listed, proposals, other=OTHER, longer=""):
+        film = [cutmap.Film(path, None, [0.0, seconds], None)
+                for path, seconds in (("a", 7000.0), ("b", 6400.0))]
+        pair = phase._Pair(_map(), phase.Cut("/films/" + FILM + "/a.mkv", longer), other,
+                           *film, 1.0, (0, 0))
+        site = type("Site", (), {"cuts": lambda *_asked: listed})()
+        monkeypatch.setattr(aieditions, "research_cuts", lambda *_a, **_k: proposals)
+        pairs, said, contradicted = phase._looked_up([pair], site, lambda _line: None)
+        return (pairs[0].backbone.edition, pairs[0].other.edition), said, contradicted
+
+    def test_a_cut_is_named_by_its_length(self, monkeypatch):
+        names, said, contradicted = self._looked_up(monkeypatch, [
+            ListedCut("Extended Cut", 7001.0), ListedCut("Theatrical Cut", 6399.0)], [])
+        assert names == ("Extended Cut", "Theatrical Cut") and not contradicted
+        assert said[0] == "dvdcompare lists a cut of this length as Extended Cut: a.mkv"
+
+    def test_a_name_the_file_has_stays(self, monkeypatch):
+        names, _said, _against = self._looked_up(
+            monkeypatch, [ListedCut("Extended Cut", 7001.0)],
+            [aieditions.CutProposal("b.mkv", "Short Cut")], longer="Restored")
+        assert names == ("Restored", "Short Cut")
+
+    def test_two_cuts_never_get_one_name(self, monkeypatch):
+        names, _said, _against = self._looked_up(monkeypatch, [], [
+            aieditions.CutProposal(name, "Uncut") for name in ("a.mkv", "b.mkv")])
+        assert names == ("", "")
+
+    def test_a_published_length_that_is_far_off_is_a_contradiction(self, monkeypatch):
+        _names, said, contradicted = self._looked_up(monkeypatch, [], [
+            aieditions.CutProposal("b.mkv", "", True, "", 3, 3000.0, "https://example.org/a")])
+        assert contradicted
+        assert said[-1].endswith("DOES NOT AGREE (https://example.org/a)")
+
+    @pytest.mark.parametrize("asked_for,written", [(True, True), (False, False)])
+    def test_then_only_a_user_s_own_word_writes_it(self, monkeypatch, tmp_path, asked_for,
+                                                   written):
+        pair = phase._Pair(_map(), phase.Cut("a", ""), phase.Cut("b", ""), *[None] * 4)
+        monkeypatch.setattr(phase, "groups", lambda *_a: [["/f/" + FILM + ".mkv"]])
+        monkeypatch.setattr(phase, "_standing", lambda _files: "")
+        monkeypatch.setattr(phase, "_mapped", lambda *_a: ([], [pair]))
+        monkeypatch.setattr(phase, "_looked_up", lambda pairs, *_a: (pairs, [], True))
+        monkeypatch.setattr(phase, "_write", lambda *_a: "written")
+        monkeypatch.setattr(phase.plexphase, "films", lambda _root: [])
+        monkeypatch.setenv(phase.runcontext.AI_VARIABLE, "1")
+        monkeypatch.setenv("multiCutLlm", "on")
+        monkeypatch.setattr(phase.commands, "logs_file",
+                            lambda _dir, name: str(tmp_path / os.path.basename(name)))
+        heard = []
+        phase.report("/f", "f", str(tmp_path), heard.append, library=False, write=True,
+                     asked_for=asked_for)
+        assert ("  written" in heard) is written
+        assert any("contradicts" in line for line in heard) is not written
 
 
 class TestTheSetting:

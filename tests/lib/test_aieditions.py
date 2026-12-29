@@ -224,6 +224,27 @@ class TestCutsPromptAndParsing:
                 reason="Unknown fan edit."),
         ]
 
+    def test_a_published_difference_needs_its_page(self):
+        answer = """{"cuts": [
+            {"file": "a.mkv", "edition": "Extended", "scenes": 3, "seconds": 700,
+             "source": "https://example.org/harbour"},
+            {"file": "b.mkv", "edition": "unsure", "scenes": 3, "seconds": 700,
+             "source": "from memory"},
+            {"file": "c.mkv", "edition": "Uncut", "scenes": true, "seconds": "long",
+             "source": "https://example.org/harbour"}]}"""
+        assert [(cut.edition, cut.scenes, cut.seconds, cut.source)
+                for cut in aieditions.parse_cuts(answer, ["a.mkv", "b.mkv", "c.mkv"])] == [
+            ("Extended", 3, 700.0, "https://example.org/harbour"), ("", 0, 0.0, ""),
+            ("Uncut", 0, 0.0, "https://example.org/harbour")]
+
+    def test_the_research_asks_for_the_differences(self, monkeypatch):
+        asked = []
+        monkeypatch.setattr(aieditions, "_ask", lambda system, request, **_more: (
+            asked.append((system, request)) or '{"cuts": []}'))
+        assert aieditions.research_cuts("Quiet Harbor", "1998", [
+            aieditions.CutInfo("a.mkv", 6000), aieditions.CutInfo("b.mkv", 5400)]) == []
+        assert '"seconds"' in asked[0][0] and "a.mkv" in asked[0][1]
+
     def test_needs_edition_names_predicate(self):
         def prof(seconds, edition=""):
             return plexcompare.Profile(

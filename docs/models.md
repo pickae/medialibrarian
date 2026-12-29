@@ -534,7 +534,7 @@ Every task:
 | `comic-crop-review` | no | yes, a book's pages | no | `convert-comics` |
 | `error-triage` | one request of up to 12 errors | no | no | no |
 | `curated-lists` | one request of up to 120 logged reasons | no | no | no |
-| `ambiguous-editions` | one request per folder | no | no | no |
+| `ambiguous-editions` | one request per folder, or per film whose cuts are compared | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | one request per work of a collection | no | no | `concat-audio`, `convert-audio`, `generate-chapters` |
