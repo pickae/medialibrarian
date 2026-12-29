@@ -6,9 +6,9 @@ belongs in and what its episode is called. One set of patterns, so the two can
 never disagree about what "S01E02" is.
 
 Four spellings of an episode are read - ``S01E02`` (with the range and list
-forms after it), ``1x02``, ``Season 1 Episode 2``, and a bare ``Episode 2`` /
-``Ep. 2`` when the folder already says which season it is - plus the dates a
-daily show is named by.
+forms after it, and also ``SE01-E02``), ``1x02``, ``Season 1 Episode 2``, and
+a bare ``Episode 2`` / ``Ep. 2`` when the folder already says which season it
+is - plus the dates a daily show is named by.
 And one is written: :func:`write_episode_token`, the token a server reads.
 """
 
@@ -26,9 +26,10 @@ __all__ = ["EPISODE", "MORE_EPISODES", "CROSS_EPISODE", "SEASON_FOLDER",
 
 # A season and episode anywhere in a name: "S01E02", "s1e2", "S02,E13",
 # "S01 E02", and the episodes after it of a file holding more than one -
-# "S01E01E02", "S01E01-E03". Not inside a word: "bs01e02" is not an episode.
+# "S01E01E02", "S01E01-E03" - or with the season written "SE01-E01". Not
+# inside a word: "bs01e02" is not an episode.
 EPISODE = re.compile(
-    r"(?<![A-Za-z0-9])[Ss]([0-9]{1,3})[ ._,-]*[Ee]([0-9]{1,4})"
+    r"(?<![A-Za-z0-9])[Ss][Ee]?([0-9]{1,3})[ ._,-]*[Ee]([0-9]{1,4})"
     r"((?:[ ._]*-?[ ._]*[Ee][0-9]{1,4})*)(?![0-9])")
 MORE_EPISODES = re.compile(r"(-?)[ ._]*[Ee]([0-9]{1,4})")
 # And the other spelling of the same: "1x05".

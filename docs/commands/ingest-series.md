@@ -71,9 +71,11 @@ With no options, a run goes through every phase over the folders given:
   named after what they are, with `-A`
   ([below](#extras-whose-names-say-nothing)); extras folders are sorted into the folders the
   servers read (`Behind The Scenes`, `Deleted Scenes`, `Featurettes`, …) at show
-  or season level, and an extra that names an episode is put beside it, named
-  after it; subtitles a release kept in a `Subs` folder go beside their episode
-  as `<episode>.<xx>.srt`
+  or season level - by the innermost folder that names a category
+  (`Featurettes/Season 2/Interviews/`), else by the file's name, and into
+  `Season 02` where a folder names a season the show has - and an extra that
+  names an episode is put beside it, named after it; subtitles a release kept in a
+  `Subs` folder go beside their episode as `<episode>.<xx>.srt`
 - with `-A`, splits a file holding several episodes ([below](#splitting-a-multi-episode-file-split))
 - refreshes track flags and finds the subtitle and audio roles and
   commentaries the file does not flag
@@ -111,7 +113,7 @@ a folder that holds a show, says so, and lists it at the end of its run.
 
 | Written | Read as |
 | --- | --- |
-| `S01E02`, `s1e2`, `S01E02-E03`, `1x02` | season 1, episode 2 (and 3) |
+| `S01E02`, `s1e2`, `SE01-E02`, `S01E02-E03`, `1x02` | season 1, episode 2 (and 3) |
 | `Season 1 Episode 2`, `S1 Ep. 2`, `2nd Season Episode 3`, `Season Two Episode Five`, `Episode 6 of Season 24` | the season and episode it says |
 | `Staffel 2 Folge 3`, `Saison 2 Épisode 5`, `Temporada 3 Capítulo 4`, and the Dutch, Italian, Portuguese, Scandinavian, Finnish, Polish, Czech, Hungarian and Turkish words | the same |
 | `Episode 4`, `Folge 4` in a season folder | that season's episode 4 |
