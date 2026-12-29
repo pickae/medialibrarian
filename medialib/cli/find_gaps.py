@@ -8,7 +8,8 @@ are not part of it. What that group is numbered by decides what is missing:
 * **episodes** - S01E01, s1e14, S02,E13, 1x05, Season 1 Episode 5: every
   episode from 1 up to the highest one a season has, and every season from 1
   up to the highest - unless the folder is itself named for its season
-  ("Season 2"), whose parent then says what is missing before it;
+  ("Season 2", or "2" when that is the season its files carry), whose parent
+  then says what is missing before it;
 * **dates** - a leading YYYYMMDD (or YYYY-MM-DD): the stretches with nothing in
   them that are conspicuous for how often the run otherwise comes - a week for a
   daily run, a month for a weekly one, two skipped months for a monthly one. The
@@ -83,6 +84,8 @@ _NAMES_SEASON = episodes.NAMES_SEASON
 _COMPACT_DATE = re.compile(r"^([12][0-9]{3})([01][0-9])([0-3][0-9])(?![0-9])")
 _SEPARATED_DATE = re.compile(DATE_PREFIX)
 _YEAR_FOLDER = re.compile(r"^[12][0-9]{3}$")
+# A folder called by a number alone, which may be the season it holds.
+_BARE_NUMBER = re.compile(r"^[0-9]{1,3}$")
 
 # How much of a run has to be there for it to be a run at all: three numbers out
 # of 1 to 2021 are years, not the three chapters left of two thousand.
@@ -151,6 +154,8 @@ def _listing(directory: str) -> tuple[list[str], list[str]]:
 
 def _run_files(files: list[str]) -> list[str]:
     """The files of the commonest kind: what the folder is a run OF."""
+    if len(files) < 2:
+        return files
     return [files[i] for i in prefixes.plurality_kind_indices(files)]
 
 
@@ -243,15 +248,9 @@ def _number_entries(missing: list[int], width: int, suffix: str = "") -> list[st
             for first, last in _blocks(missing)]
 
 
-def episode_gaps(names: list[str], folder: str = ""
-                 ) -> tuple[list[str], int] | None:
-    """What is missing from a folder of episodes: (entries, how many), or None
-    when the names are not episodes.
-
-    The seasons before the lowest one there are missing, unless ``folder`` - the
-    folder's own name - says which season it is: that folder is one season of a
-    show, and its parent reports the others.
-    """
+def _seasons_in(names: list[str]) -> dict[int, set[int]]:
+    """The episodes of each season a run of files holds, or {} when the names
+    are not episodes."""
     seasons: dict[int, set[int]] = {}
     matched = 0
     for name in names:
@@ -262,6 +261,27 @@ def episode_gaps(names: list[str], folder: str = ""
             seasons.setdefault(season, set()).add(episode)
     # One file is a run only on its own: S01E05 alone is missing E01 to E04.
     if not matched or matched < min(2, len(names)) or matched * 2 < len(names):
+        return {}
+    return seasons
+
+
+def _is_bare_season(folder: str, seasons: dict[int, set[int]]) -> bool:
+    """Whether ``folder`` is a number alone and that number is the one season
+    its files carry: "2" holding S02E01 on, not "2" holding S01 or S03."""
+    return bool(_BARE_NUMBER.match(folder)) and set(seasons) == {int(folder)}
+
+
+def episode_gaps(names: list[str], folder: str = ""
+                 ) -> tuple[list[str], int] | None:
+    """What is missing from a folder of episodes: (entries, how many), or None
+    when the names are not episodes.
+
+    The seasons before the lowest one there are missing, unless ``folder`` - the
+    folder's own name - says which season it is: that folder is one season of a
+    show, and its parent reports the others.
+    """
+    seasons = _seasons_in(names)
+    if not seasons:
         return None
 
     entries: list[str] = []
@@ -272,7 +292,8 @@ def episode_gaps(names: list[str], folder: str = ""
     if not numbered:
         whole = []
     else:
-        first = numbered[0] if _NAMES_SEASON.search(folder) else 1
+        named = _NAMES_SEASON.search(folder) or _is_bare_season(folder, seasons)
+        first = numbered[0] if named else 1
         whole = [s for s in range(first, numbered[-1]) if s not in seasons]
     for season in sorted(set(seasons) | set(whole)):
         label = "S%0*d" % (season_width, season)
@@ -392,7 +413,7 @@ def _file_gaps(files: list[str], year_dates: list[datetime.date],
     ``in_years`` is a year folder whose dates its parent has already counted,
     as one run with the other years'.
     """
-    run = _run_files(files) if len(files) >= 2 else files
+    run = _run_files(files)
     episodes = episode_gaps(run, os.path.basename(node.name)) if run else None
     if episodes is not None:
         node.entries += episodes[0]
@@ -443,15 +464,28 @@ def _file_gaps(files: list[str], year_dates: list[datetime.date],
                 sample_names=_sample_names(run)))
 
 
-def _folder_gaps(folders: list[str], node: Folder,
+def _bare_seasons(directory: str, folders: list[str]) -> list[str]:
+    """The sub-folders of ``directory`` that are a season called by its number
+    alone, which only the files in them can tell."""
+    found = []
+    for name in folders:
+        if _BARE_NUMBER.match(name):
+            files, _folders = _listing(os.path.join(directory, name))
+            if _is_bare_season(name, _seasons_in(_run_files(files))):
+                found.append(name)
+    return found
+
+
+def _folder_gaps(folders: list[str], bare: list[str], node: Folder,
                  runs: list[aigaps.RunSummary] | None = None,
                  rel: str = ".") -> None:
     """What is missing from the run the sub-folders form, into ``node``. A
-    single season folder is a run, one that is missing the seasons before it."""
+    single season folder is a run, one that is missing the seasons before it.
+    ``bare`` are the folders that are a season called by its number alone."""
     seasons = [_SEASON_FOLDER.match(name) for name in folders]
     matched = [match for match in seasons if match]
-    if matched and len(matched) * 2 >= len(folders):
-        present = {int(match.group(1)) for match in matched}
+    if matched and (len(matched) + len(bare)) * 2 >= len(folders):
+        present = {int(match.group(1)) for match in matched} | set(map(int, bare))
         missing = [n for n in range(1, max(present)) if n not in present]
         # Named the way the folders there are: "Season 1" is followed by a
         # missing "Season 2", "S01" by "S02".
@@ -468,16 +502,23 @@ def _folder_gaps(folders: list[str], node: Folder,
                 gaps=tuple(added),
                 sample_names=_sample_names(folders)))
         return
-    if len(folders) < 2:
+    if len(folders) < 2 and not bare:
         return
     values, width = numbers_of(folders, "folders")
     missing = missing_numbers(values)
+    if bare:
+        # Seasons count from 1 however few of them are there, which a run of
+        # plain numbers does not.
+        width = max(width, *map(len, bare))
+        values |= {int(name) for name in folders if _BARE_NUMBER.match(name)}
+        missing = sorted({n for n in range(1, max(map(int, bare)))
+                          if n not in values}.union(missing) - values)
     added = _number_entries(missing, width, " (folder)")
     node.entries += added
     node.missing += len(missing)
-    if runs is not None and _is_number_run(values):
+    if runs is not None and (bare or _is_number_run(values)):
         runs.append(aigaps.RunSummary(
-            folder=rel, shape="folders",
+            folder=rel, shape="seasons" if bare else "folders",
             present=_numbers_present(values, width),
             gaps=tuple(added),
             sample_names=_sample_names(folders)))
@@ -518,7 +559,8 @@ def analyse(directory: str, name: str, in_years: bool = False,
     # Year folders are not a numbered run with gaps where a year had nothing:
     # the gaps in the dates of the files in them are what is missing.
     if not (years and year_dates):
-        _folder_gaps(folders, node, runs=runs, rel=rel)
+        _folder_gaps(folders, _bare_seasons(directory, folders), node,
+                     runs=runs, rel=rel)
     for sub in folders:
         child_rel = sub if rel == "." else "%s/%s" % (rel, sub)
         child = analyse(os.path.join(directory, sub), sub,

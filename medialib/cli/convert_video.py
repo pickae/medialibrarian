@@ -21,6 +21,7 @@ fast-decode level and Dolby Vision mode all come from the run or the file.
 
 import os
 import re
+import textwrap
 from typing import NamedTuple
 
 from medialib.cli import convert_video_source as videosource
@@ -75,38 +76,45 @@ p | <profile> | Video encoding profile to use. av1BluRay, the default, suits
                   the GPU. "auto", the default under -A, asks a vision model
                   to classify each file from sampled frames and pick av1BluRay
                   or av1Animation (av1BluRay on any uncertainty); it needs -A.
-a | <profile> | Audio encoding profile to use (default: opus).
-b | <kbit/s> | Opus bitrate applied to every audio track, overriding the
-                  per-channel table. Implies -a opusCustom when no audio profile
-                  is given explicitly; required by, and only valid with, that
-                  profile.
+{videoProfiles}
+a | <profile> | Audio encoding profile to use (default: opus). opusCustom
+                  needs -b, and passthrough copies the audio as it is.
+{audioProfiles}
+b | <kbit/s> | Opus bitrate applied to every audio track, a whole number
+                  of 1 or more, overriding the per-channel table. Implies
+                  -a opusCustom when no audio profile is given explicitly;
+                  required by, and only valid with, that profile.
 d | <layout> | The widest channel layout of an audio track: {downmixes}. A wider
                   track is downmixed to it, a narrower one keeps its
                   channels; only mono changes every track. Not with -k, which
                   does not re-encode the audio at all. Default: {downmix}.
 e | <count> | NVENC engine count to parallelise hardware encoding across,
-                  overriding the built-in per-GPU guess. Only affects the *Nvenc
-                  profiles.
+                  a whole number of 1 or more, overriding the built-in per-GPU
+                  guess. Only affects the *Nvenc profiles.
 Q | <level> | Constant-quality level to encode at, overriding the one the
                   chosen video profile hardcodes: -crf for the software profiles,
-                  -cq for the *Nvenc ones. Lower means better quality and a bigger
-                  file, and the bitrate follows from it. Also turns OFF the
+                  -cq for the *Nvenc ones. A whole number from 0 to 63 for the
+                  AV1 software profiles, 0 to 51 for the x265 and *Nvenc ones.
+                  Lower means better quality and a bigger file, and the
+                  bitrate follows from it. Also turns OFF the
                   resolution bias and the softer level of clean 2160p films, so
                   the level given is the level used for every file. Only valid
                   for the constant-quality profiles - the av1Constrained* rows
                   target an average bitrate instead and have no quality level
                   to override.
 m | <tier> | Resolution ceiling: scale every video down to at most this tier,
-                  keeping its aspect ratio. A tier is named either by its line
-                  count (720p ... 4320p) or by a marketing name (fullHD, 2K, 4K,
-                  UltraHD, 8K, ...), in any case. A source already at or below the
-                  tier is encoded at its own size - -m never scales UP (-u does).
+                  keeping its aspect ratio. A tier is named by its line count or
+                  by a marketing name, in any case.
+{tiers}
+                  A source already at or below the tier is encoded at its own
+                  size - -m never scales UP (-u does).
                   Default: no ceiling, every source keeps its resolution.
 u | <tier> | Upscale: a video whose picture is SMALLER than this tier is
                   enlarged to fill it by a neural upscaler, keeping the shape
                   it is displayed at - an anamorphic DVD comes out with square
-                  pixels. Tiers as for -m, and not above -m. Needs the
-                  upscaler installed under $upscaleHome (default
+                  pixels. Not above -m.
+{tiers}
+                  Needs the upscaler installed under $upscaleHome (default
                   ~/vapoursynth), and is refused up front without a working
                   one. An interlaced source is skipped unless -D
                   deinterlaces it, a telecined one always, and
@@ -145,8 +153,8 @@ f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   software profiles - x265 and the *Nvenc ones have no such setting.
 g | <level\|0\|off> | How much film grain to synthesise. By default the grain
                   each encode lost of its source is measured and given back,
-                  scene by scene. A number, in libsvtav1's 0-50 scale, sets one
-                  level for every file instead, and off synthesises none.
+                  scene by scene. A number from 1 to 50, in libsvtav1's scale,
+                  sets one level for every file instead, and off synthesises none.
                   0 does NOT mean none: it asks for the measurement, for the
                   profiles that synthesise none by default (av1Animation,
                   av1Fast and av1Constrained). Only valid for the AV1 software
@@ -159,9 +167,10 @@ t | [percent] | Test each source before encoding it, and convert only the ones
                   that is already starved and is skipped (re-encoding it can only
                   make it worse), and one above it is converted only if the encode
                   this run would produce is still adequate after giving up
-                  <percent> of the source's video bitrate. Default 50, i.e. convert
-                  only what can be halved; a smaller number is a looser run (-t 30
-                  converts anything that can save 30%), and -t 0 keeps only the
+                  <percent> of the source's video bitrate, a whole number from
+                  0 to 99. Default 50, i.e. convert only what can be halved; a
+                  smaller number is a looser run (-t 30 converts anything that
+                  can save 30%), and -t 0 keeps only the
                   starved-source check. Audio is left out of the comparison.
                   Off by default: every source is converted.
 k |  | Keep every track but the video exactly as the source has it:
@@ -197,8 +206,6 @@ OPT_LONG = ("h:help j:cores p:profile a:audio-profile b:audio-bitrate "
             "P:prompt R:redo")
 
 USAGE_TAIL = r"""
-
-    Run with an unknown profile or tier name to have the valid names listed.
 
 Dependencies:
     ffmpeg (with libsvtav1/libx265/libopus) and ffprobe. Hardware
@@ -356,10 +363,46 @@ _ENCODER = re.compile(r"-c:v\s+(\S+)")
 _LEVEL = re.compile(r"(-crf|-cq)\s+([0-9]+)")
 
 
+# Where the help text of every option starts.
+_HELP_COLUMN = 18
+
+
+def _one_of(names: list[str]) -> str:
+    """The names an option takes, as help lines of their own."""
+    indent = " " * _HELP_COLUMN
+    return textwrap.fill("One of: %s." % ", ".join(names), width=80,
+                         initial_indent=indent, subsequent_indent=indent,
+                         break_long_words=False, break_on_hyphens=False)
+
+
+def _profile_names(table: str, path: str) -> list[str]:
+    """The profiles -h lists: the built-ins and those in the user's file at
+    ``path``. A file that cannot be read adds none, so -h always answers; a
+    run refuses such a file, naming its faulty line."""
+    try:
+        table = _profiles_over(table, path)
+    except (UserProfileError, OSError, UnicodeDecodeError):
+        pass
+    return [name for name, _sep, _args in _rows(table)]
+
+
+def _options() -> str:
+    """The option block with the names each option takes filled in from the
+    tables they are looked up in."""
+    video = _profile_names(VIDEO_PROFILES, video_profile_file())
+    audio = _profile_names(AUDIO_PROFILES, audio_profile_file())
+    tiers = [spelling for tier in resolutions.TABLE
+             for spelling in (tier.name, *tier.aliases)]
+    return (OPT_SPEC
+            .replace("{videoProfiles}", _one_of([AUTO_PROFILE, *video]))
+            .replace("{audioProfiles}", _one_of(audio))
+            .replace("{tiers}", _one_of(tiers)))
+
+
 def spec(program: str) -> "clioptions.Spec":
     return clioptions.with_shared_options(clioptions.Spec(
         head=USAGE_HEAD.format(program=program),
-        options=OPT_SPEC,
+        options=_options(),
         long=OPT_LONG,
         vars="j:CORES p:videoProfile a:audioProfile b:customAudioBitrate "
              "d:audioDownmix "
@@ -370,7 +413,7 @@ def spec(program: str) -> "clioptions.Spec":
         checks="d | enum:%s | channel layout"
                % "\\|".join(enums.AUDIO_DOWNMIXES),
         retired=(("s", "surround", "-d 7.1"),),
-        column=18,
+        column=_HELP_COLUMN,
         tail=USAGE_TAIL,
     ))
 

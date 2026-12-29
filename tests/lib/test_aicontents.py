@@ -335,6 +335,82 @@ def test_a_collection_divides_where_its_titles_name_another_work():
     assert aicontents.works(names) == [range(4), range(4, 8)]
 
 
+def _chapters(label, *numbers):
+    return ["%s %s: Scene %s" % (label, number, number) for number in numbers]
+
+
+@pytest.mark.parametrize("tale", [
+    ["Stave One: The Knock", "Stave Two: The First Visitor", "Stave Three: The End of It"],
+    ["Stave I", "Stave II", "Stave III"],
+    ["Stave 1", "Stave 2", "Stave 3"],
+    ["Chapter One", "Chapter Two", "Chapter Three"],
+    ["Kapitel Eins", "Kapitel Zwei", "Kapitel Drei", "Kapitel Vier", "Kapitel Fünf"],
+    ["I", "II", "III", "IV"],
+    ["Chapitre Un", "Chapitre Deux", "Chapitre Trois"],
+    ["Stave One", "Stave Two", "Stave Three", "Interlude", "Stave Four"]])
+def test_a_work_whose_numbers_are_no_digits_is_one_of_its_own(tale):
+    names = ["The Quiet Orchard, read by A. Reader", "Chapter 1", "Chapter 2", "Chapter 3",
+             "The Thaw at Hobb Lane, read by B. Reader", *tale,
+             "The Copper Weir at Dunmere, read by C. Reader", "Preface",
+             "Chapter 1", "Chapter 2", "Chapter 3"]
+    end = 5 + len(tale)
+    assert aicontents.works(names) == [range(4), range(4, end), range(end, len(names))]
+
+
+def test_works_of_a_single_chapter_stand_apart():
+    names = ["The Gate", "Chapter 1", "The Well", "Chapter 1",
+             "The Thaw at Hobb Lane", *_chapters("Chapter", "One", "Two", "Three"),
+             "The Copper Weir at Dunmere", "Chapter 1"]
+    assert aicontents.works(names) == [range(2), range(2, 4), range(4, 8), range(8, 10)]
+
+
+_SPELT = ("One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+          "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen",
+          "Eighteen", "Nineteen", "Twenty", "Twenty-One", "Twenty Two", "Twenty-Three")
+_GERMAN = ("Eins", "Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben", "Acht", "Neun",
+           "Zehn", "Elf", "Zwölf", "Dreizehn", "Vierzehn", "Fünfzehn", "Sechzehn",
+           "Siebzehn", "Achtzehn", "Neunzehn", "Zwanzig", "Einundzwanzig",
+           "Zweiundzwanzig", "Dreiundzwanzig")
+
+
+@pytest.mark.parametrize("label, numbers", [
+    ("Chapter ", _SPELT), ("", _SPELT), ("Kapitel ", _GERMAN)])
+def test_works_with_spelt_numbers_divide_where_those_begin_again(label, numbers):
+    novel = ["%s%s: The Gate" % (label, number) for number in numbers]
+    names = ["The Quiet Orchard", *novel, "The Copper Weir at Dunmere", *novel]
+    assert aicontents.works(names) == [range(24), range(24, 48)]
+
+
+@pytest.mark.parametrize("numbers", [("1", "2", "3"), ("One", "Two", "Three"),
+                                     ("I", "II", "III")])
+@pytest.mark.parametrize("books", [("Book One", "Book Two", "Book Three"),
+                                   ("Part I", "Part II", "Part III"),
+                                   ("Part 1", "Part 2", "Part 3"),
+                                   ("Book One: The Gate", "Book Two: The Well",
+                                    "Book Three: The Hill")])
+def test_the_books_of_a_novel_divide_with_their_chapters(books, numbers):
+    names = [name for book in books for name in (book, *_chapters("Chapter", *numbers))]
+    assert aicontents.works(names) == [range(4), range(4, 8), range(8, 12)]
+
+
+@pytest.mark.parametrize("names", [
+    # Chapters that count on through the parts.
+    ["Part One", *_chapters("Chapter", 1, 2, 3), "Part Two", *_chapters("Chapter", 4, 5, 6),
+     "Part Three", *_chapters("Chapter", 7, 8)],
+    ["Part I", *_chapters("Chapter", "I", "II", "III"), "Part II",
+     *_chapters("Chapter", "IV", "V", "VI")],
+    # Something with numbers of its own among them, or after them.
+    [*_chapters("Chapter", 1, 2, 3), *_chapters("Day", "One", "Two", "Three"),
+     *_chapters("Chapter", 4, 5)],
+    [*_chapters("Chapter", "One", "Two", "Three"), *_chapters("Day", "One", "Two", "Three"),
+     *_chapters("Chapter", "Four", "Five")],
+    [*_chapters("Chapter", 1, 2, 3), "Epilogue", "Appendix I", "Appendix II", "Appendix III"],
+    # Several chapters of a part, each with its name in front.
+    ["Part One: The Gate", "Part One: The Well", "Part Two", "Part Three", "Part Four"]])
+def test_a_list_numbered_straight_through_is_one_work(names):
+    assert aicontents.works(names) == [range(len(names))]
+
+
 def test_each_work_of_a_collection_is_looked_up_with_its_own_list(tmp_path, monkeypatch):
     monkeypatch.setattr(aicontents, "MOST_CHAPTERS", 5)
     model = _Model(json.dumps({"chapters": ["The Gate", "The Path", "The Well"]}))

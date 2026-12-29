@@ -33,6 +33,7 @@ from __future__ import annotations
 import difflib
 import itertools
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 
@@ -119,6 +120,25 @@ _FIRST_WORDS_SHARE = 0.2
 
 # A run of letters or a run of digits: "CD1" is "cd" and "1".
 _WORD = re.compile(r"[^\W\d_]+|\d+")
+
+# The tens that numbers from twenty on are spelt with: other languages write theirs
+# as one word, or with an "and", and those are not read.
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+         "seventy": 70, "eighty": 80, "ninety": 90}
+
+# Number words that are ordinary ones in a title, but not where names count on.
+_IN_A_COUNT = {**dict.fromkeys((
+    "un", "une", "uno", "una", "um", "uma", "ein", "een", "en", "et", "ett"), 1),
+    "due": 2, "sei": 6, "dix": 10, "elf": 11, "onze": 11, "once": 11, "seize": 16}
+
+# So many names have to count on, one right after the other, before numbers that are
+# not known to be those of chapters are taken for them. Fewer can be the parts of a
+# work, or a title that happens to end in a number.
+_MIN_COUNTING = 3
+
+# What is numbered at the back of a work, from one again, and begins no other.
+_AT_THE_BACK = frozenset((
+    "appendix", "anhang", "annexe", "annex", "appendice", "apendice", "bijlage"))
 
 SYSTEM = """You name the chapters of an audiobook in a personal audio \
 library. You can search the web and read pages. You are given what is known \
@@ -357,22 +377,114 @@ def filled(held: Sequence[str], found: Sequence[str],
     return made
 
 
+def _value(word: str) -> int:
+    """The number a word is, in digits, Roman or spelt out, or 0."""
+    if word.isdecimal():
+        return int(word)
+    if word in _IN_A_COUNT:
+        return _IN_A_COUNT[word]
+    if word and _ROMAN.fullmatch(word):
+        return titlematch.roman_value(word)
+    return titlematch.NUMBER_WORDS.get(word) or _TENS.get(word, 0)
+
+
+def _folded(name: str) -> list[str]:
+    """The words of a name in small letters without accents or punctuation, but
+    for the hyphens."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", name.casefold())
+                    if not unicodedata.combining(char))
+    return re.sub(r"[^\w\s-]|_", " ", plain).split()
+
+
+def _counted(name: str) -> tuple[str, int] | None:
+    """What a name counts, "" where it does not say, and the number: "Stave Two" is
+    the second stave. None for a name that is anything else."""
+    words = _folded(name)
+    spelt = " ".join(words).replace("-", " ").split()
+    if len(spelt) == 2 and spelt[0] in _TENS and 0 < _value(spelt[1]) < 10:
+        return "", _TENS[spelt[0]] + _value(spelt[1])
+    if len(words) == 1 and _value(words[0]):
+        return "", _value(words[0])
+    if len(words) > 1 and not _value(words[0]):
+        rest = _counted(" ".join(words[1:]))
+        if rest and not rest[0]:
+            return words[0], rest[1]
+    return None
+
+
+def _counting(firsts: Sequence[str]) -> dict[int, tuple[str, int]]:
+    """What the names count, by their place, where they show to be a work's chapters:
+    several count on with nothing else that is numbered between them. "Book One" and
+    "Book Two" with the chapters of each after them do not."""
+    read = [(at, *counted) for at, first in enumerate(firsts)
+            if (counted := _counted(first))]
+    # A name that several entries in a row have is that of a part they belong to.
+    parts = {one[1] for one, other in itertools.pairwise(read)
+             if other == (one[0] + 1, *one[1:])}
+    runs: list[list[int]] = []
+    latest: dict[str, list[int]] = {}
+    for place, (_at, label, number) in enumerate(read):
+        if label in parts or label in _AT_THE_BACK:
+            continue
+        run = latest.get(label)
+        if run is None or number != read[run[-1]][2] + 1:
+            run = latest[label] = []
+            runs.append(run)
+        run.append(place)
+    counting = [run for run in runs if _most_together(run) >= _MIN_COUNTING]
+    chapters_there = {place for run in counting for place in run}
+    found = {}
+    for run in counting:
+        before, after = run[0] - 1, run[-1] + 1
+        if before in chapters_there and after < len(read) \
+                and read[after][1:] == (read[before][1], read[before][2] + 1):
+            # The chapters around them count on: they stand within a work.
+            continue
+        found.update({read[place][0]: read[place][1:] for place in run})
+    return found
+
+
+def _most_together(places: Sequence[int]) -> int:
+    """How many of the ``places`` follow right after one another, at most."""
+    most = length = 1
+    for before, after in itertools.pairwise(places):
+        length = length + 1 if after == before + 1 else 1
+        most = max(most, length)
+    return most
+
+
 def works(names: Sequence[str]) -> list[range]:
     """The entries of each work in a collection: one begins where the titles start
     with the name of another, or where the numbers begin again. What stands before
-    the first number, such as the work's name and a preface, belongs to it."""
-    shared = Counter(name.split(": ")[0] for name in names if ": " in name)
-    starts, opening, work, last = [0], 0, "", 0
-    for index, name in enumerate(names):
-        first = name.split(": ")[0]
-        of = first if shared[first] >= MIN_CHAPTERS and not says_nothing(first) else ""
+    the first number, such as the work's name and a preface, belongs to it.
+
+    Numbers in digits count where the name says nothing else. Others, as in "Stave
+    One" or "Chapter IV", have to count on like chapters (:func:`_counting`)."""
+    firsts = [name.split(": ")[0] for name in names]
+    shared = Counter(first for first, name in zip(firsts, names, strict=True)
+                     if ": " in name)
+    counting = _counting(firsts)
+    starts, opening, work, last, label = [0], 0, "", 0, ""
+    for index, first in enumerate(firsts):
         digits = re.search(r"\d+", first) if says_nothing(first) else None
-        number = int(digits.group()) if digits else 0
+        counts, number = counting.get(index, ("", 0))
+        if digits:
+            number = int(digits.group())
+            ahead = counting.get(index + 1)
+            if index not in counting and ahead and ahead[1] == 1:
+                # "Part 2" right before its first chapter: a heading, no chapter.
+                continue
+        if label and not number and _folded(first)[:1] == [label]:
+            # A chapter of the same work, with a number that is not read.
+            opening = index + 1 if opening == index else opening
+            continue
+        of = first if shared[first] >= MIN_CHAPTERS and not number \
+            and not says_nothing(first) else ""
         if not of and not number:
             continue
         if of != work or number and number <= last:
             starts.append(opening)
-        work, last, opening = of, number, index + 1
+        work, last, opening, label = of, number, index + 1, counts
     return [range(start, end) for start, end in itertools.pairwise(
         [*sorted(set(starts)), len(names)])]
 

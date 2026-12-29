@@ -617,8 +617,12 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
         sync = timing_of(new, old)
     timing = sync.timing
     comparison = plexcompare.compare(new, old, timing,
-                                     sync.untimed if sync.cut_inside else "")
+                                     sync.untimed if sync.cut_inside else "",
+                                     sync.one_cut)
     log("  " + _VERDICTS[comparison.verdict][0])
+    if comparison.verdict != "different" and plexcompare.editions_differ(new, old):
+        log("    only one of them names its edition (%s), and their soundtracks "
+            "show one cut" % (new.edition or old.edition))
     for reason in comparison.versions:
         log("    " + reason)
     if (comparison.verdict == "different" and edition_ctx is not None
@@ -650,7 +654,7 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
             subtitle_timing=lambda: subtiming.timing_between(new, old),
             same=sound.same, in_step=sound.in_step,
             better_audio=trackmodel.better_audio(), across=across,
-            fill=trackmodel.across_cuts() == "padding")
+            fill=trackmodel.across_cuts() == "padding", one_cut=sync.one_cut)
         for line in would.carried:
             log("    an ingest would carry from it: " + line)
         for line in would.left:
@@ -661,7 +665,8 @@ def _against(movie: str, new, part: str, copy, log, keeps_for=None,
 class Sync(NamedTuple):
     """Where the old file's moments fall in the new one, or None and why the
     two cannot be put in sync; ``cut_inside`` where that is because they were
-    found to be cut differently. ``pair`` are the soundtracks it was measured
+    found to be cut differently, ``one_cut`` where they were found to be one cut
+    all the same. ``pair`` are the soundtracks it was measured
     on, and ``offset`` what was measured."""
 
     timing: plexcompare.Timing | None
@@ -669,6 +674,7 @@ class Sync(NamedTuple):
     cut_inside: bool = False
     pair: tuple = ()
     offset: plexcompare.Offset | None = None
+    one_cut: bool = False
 
 
 class Soundtracks:
@@ -707,7 +713,7 @@ class Soundtracks:
                             for at in (0.0, self._old.seconds))
                 close = apart * 1000 <= plexcompare.CONSISTENT_MS
                 return timing if close and not offset.same_recording else own
-        return None if any(offset.cut_inside for offset in offsets) else timing
+        return None if any(offset.out_of_step for offset in offsets) else timing
 
 
 def timing_of(new, old) -> Sync:
@@ -726,22 +732,26 @@ def timing_of(new, old) -> Sync:
         return Sync(None, "no stretch of the two soundtracks matched")
     timing = offset.timing()
     if timing is not None:
-        return Sync(timing, pair=pair, offset=offset)
+        return Sync(timing, pair=pair, offset=offset, one_cut=True)
     points = ", ".join(
         "%s at %s" % ("%+d ms" % ms if ms is not None else "no match", _clock(at))
         for at, ms in zip(offset.at, offset.ms, strict=True))
     if offset.cut_inside:
         return Sync(None, "the offset changes along the film (%s): cut "
                     "differently inside it" % points, cut_inside=True)
+    if offset.one_cut:
+        return Sync(None, "the offset wanders by a few frames along the film (%s), "
+                    "as between two masters of one cut" % points, one_cut=True)
     return Sync(None, "too few stretches of the two soundtracks matched (%s)"
                 % points)
 
 
 def across_of(new, old, sync: Sync, log) -> acrosscuts.Across | None:
     """How the old file goes into the new one where it is another cut of the film,
-    from every frame of both; None where there is no need, or no map."""
+    or one that no single offset puts in sync, from every frame of both; None where
+    there is no need, or no map."""
     if sync.timing is not None or not (
-            sync.cut_inside or plexcompare.editions_differ(new, old)
+            sync.cut_inside or sync.one_cut or plexcompare.editions_differ(new, old)
             or not plexcompare.worth_measuring(new, old)) \
             or not plexcarry.worth_mapping(new, old):
         return None

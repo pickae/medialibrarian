@@ -32,13 +32,18 @@ Options:
                   the GPU. "auto", the default under -A, asks a vision model
                   to classify each file from sampled frames and pick av1BluRay
                   or av1Animation (av1BluRay on any uncertainty); it needs -A.
+                  One of: auto, x265BluRay, x265Fast, av1BluRay, av1Animation,
+                  av1Fast, av1Constrained, av1ConstrainedGood,
+                  av1ConstrainedBad, av1ConstrainedBluRay, hevcNvenc, av1Nvenc.
     -a, --audio-profile <profile>
-                  Audio encoding profile to use (default: opus).
+                  Audio encoding profile to use (default: opus). opusCustom
+                  needs -b, and passthrough copies the audio as it is.
+                  One of: opus, opusCustom, aac, passthrough.
     -b, --audio-bitrate <kbit/s>
-                  Opus bitrate applied to every audio track, overriding the
-                  per-channel table. Implies -a opusCustom when no audio profile
-                  is given explicitly; required by, and only valid with, that
-                  profile.
+                  Opus bitrate applied to every audio track, a whole number
+                  of 1 or more, overriding the per-channel table. Implies
+                  -a opusCustom when no audio profile is given explicitly;
+                  required by, and only valid with, that profile.
     -d, --downmix <layout>
                   The widest channel layout of an audio track: mono, stereo, 5.1, 7.1. A wider
                   track is downmixed to it, a narrower one keeps its
@@ -46,13 +51,15 @@ Options:
                   does not re-encode the audio at all. Default: stereo.
     -e, --nvenc-engines <count>
                   NVENC engine count to parallelise hardware encoding across,
-                  overriding the built-in per-GPU guess. Only affects the *Nvenc
-                  profiles.
+                  a whole number of 1 or more, overriding the built-in per-GPU
+                  guess. Only affects the *Nvenc profiles.
     -Q, --quality <level>
                   Constant-quality level to encode at, overriding the one the
                   chosen video profile hardcodes: -crf for the software profiles,
-                  -cq for the *Nvenc ones. Lower means better quality and a bigger
-                  file, and the bitrate follows from it. Also turns OFF the
+                  -cq for the *Nvenc ones. A whole number from 0 to 63 for the
+                  AV1 software profiles, 0 to 51 for the x265 and *Nvenc ones.
+                  Lower means better quality and a bigger file, and the
+                  bitrate follows from it. Also turns OFF the
                   resolution bias and the softer level of clean 2160p films, so
                   the level given is the level used for every file. Only valid
                   for the constant-quality profiles - the av1Constrained* rows
@@ -60,17 +67,21 @@ Options:
                   to override.
     -m, --max-resolution <tier>
                   Resolution ceiling: scale every video down to at most this tier,
-                  keeping its aspect ratio. A tier is named either by its line
-                  count (720p ... 4320p) or by a marketing name (fullHD, 2K, 4K,
-                  UltraHD, 8K, ...), in any case. A source already at or below the
-                  tier is encoded at its own size - -m never scales UP (-u does).
+                  keeping its aspect ratio. A tier is named by its line count or
+                  by a marketing name, in any case.
+                  One of: 720p, HDready, 1080p, fullHD, FHD, 1440p, 2K, quadHD,
+                  QHD, 2160p, 4K, UltraHD, UHD, ultraHD4K, 4320p, 8K, UltraHD8K.
+                  A source already at or below the tier is encoded at its own
+                  size - -m never scales UP (-u does).
                   Default: no ceiling, every source keeps its resolution.
     -u, --upscale <tier>
                   Upscale: a video whose picture is SMALLER than this tier is
                   enlarged to fill it by a neural upscaler, keeping the shape
                   it is displayed at - an anamorphic DVD comes out with square
-                  pixels. Tiers as for -m, and not above -m. Needs the
-                  upscaler installed under $upscaleHome (default
+                  pixels. Not above -m.
+                  One of: 720p, HDready, 1080p, fullHD, FHD, 1440p, 2K, quadHD,
+                  QHD, 2160p, 4K, UltraHD, UHD, ultraHD4K, 4320p, 8K, UltraHD8K.
+                  Needs the upscaler installed under $upscaleHome (default
                   ~/vapoursynth), and is refused up front without a working
                   one. An interlaced source is skipped unless -D
                   deinterlaces it, a telecined one always, and
@@ -113,8 +124,8 @@ Options:
     -g, --grain <level|0|off>
                   How much film grain to synthesise. By default the grain
                   each encode lost of its source is measured and given back,
-                  scene by scene. A number, in libsvtav1's 0-50 scale, sets one
-                  level for every file instead, and off synthesises none.
+                  scene by scene. A number from 1 to 50, in libsvtav1's scale,
+                  sets one level for every file instead, and off synthesises none.
                   0 does NOT mean none: it asks for the measurement, for the
                   profiles that synthesise none by default (av1Animation,
                   av1Fast and av1Constrained). Only valid for the AV1 software
@@ -128,9 +139,10 @@ Options:
                   that is already starved and is skipped (re-encoding it can only
                   make it worse), and one above it is converted only if the encode
                   this run would produce is still adequate after giving up
-                  <percent> of the source's video bitrate. Default 50, i.e. convert
-                  only what can be halved; a smaller number is a looser run (-t 30
-                  converts anything that can save 30%), and -t 0 keeps only the
+                  <percent> of the source's video bitrate, a whole number from
+                  0 to 99. Default 50, i.e. convert only what can be halved; a
+                  smaller number is a looser run (-t 30 converts anything that
+                  can save 30%), and -t 0 keeps only the
                   starved-source check. Audio is left out of the comparison.
                   Off by default: every source is converted.
     -k, --keep-tracks
@@ -170,8 +182,6 @@ Options:
                   Override a setting for this run, over the settings file;
                   repeatable. A secret is refused - the settings file is where
                   it goes. The settings page lists the names.
-
-    Run with an unknown profile or tier name to have the valid names listed.
 
 Dependencies:
     ffmpeg (with libsvtav1/libx265/libopus) and ffprobe. Hardware

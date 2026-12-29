@@ -103,12 +103,48 @@ class TestChaptersFromCue:
             "    INDEX 01 00:00:00\n" % (n, n, n) for n in (1, 2, 3))
         assert cc.chapters_from_cue(_cue(tmp_path, text)) == []
 
-    def test_but_a_file_per_track_rip_with_real_offsets_is_kept(self, tmp_path):
+    def test_nor_does_one_whose_files_start_with_their_gap(self, tmp_path):
+        """Each time is the length of its own file's gap, not a position in a
+        joined file."""
         text = ('FILE "a.flac" WAVE\n  TRACK 01 AUDIO\n    TITLE "One"\n'
                 "    INDEX 01 00:00:00\n"
                 'FILE "b.flac" WAVE\n  TRACK 02 AUDIO\n    TITLE "Two"\n'
-                "    INDEX 01 01:00:00\n")
-        assert len(cc.chapters_from_cue(_cue(tmp_path, text))) == 4
+                "    INDEX 00 00:00:00\n    INDEX 01 00:01:10\n")
+        assert cc.chapters_from_cue(_cue(tmp_path, text)) == []
+
+    def test_nor_does_one_whose_gaps_end_the_file_before(self, tmp_path):
+        """A track's FILE line then stands between its two indexes."""
+        text = ('FILE "a.flac" WAVE\n  TRACK 01 AUDIO\n    TITLE "One"\n'
+                "    INDEX 00 00:00:00\n    INDEX 01 00:00:32\n"
+                '  TRACK 02 AUDIO\n    TITLE "Two"\n    INDEX 00 03:00:00\n'
+                'FILE "b.flac" WAVE\n    INDEX 01 00:00:00\n')
+        assert cc.chapters_from_cue(_cue(tmp_path, text)) == []
+
+    def test_files_of_several_tracks_describe_no_chapters(self, tmp_path):
+        """The second file's times count from its own start, and the sheet does
+        not say how long the first one is."""
+        text = JOINED + JOINED.replace("joined", "second")
+        assert cc.chapters_from_cue(_cue(tmp_path, text)) == []
+
+    def test_one_file_named_before_every_track_is_still_one(self, tmp_path):
+        text = JOINED.replace("  TRACK 02",
+                              'FILE "joined.flac" WAVE\n  TRACK 02')
+        assert (cc.chapters_from_cue(_cue(tmp_path, text))
+                == cc.chapters_from_cue(_cue(tmp_path, JOINED)))
+
+    def test_a_first_track_after_zero_does_not_shift_the_rest(self, tmp_path):
+        """The first chapter still covers the file from its start."""
+        text = JOINED.replace("    INDEX 01 00:00:00\n",
+                              "    INDEX 00 00:00:00\n"
+                              "    INDEX 01 00:00:32\n")
+        assert (cc.chapters_from_cue(_cue(tmp_path, text))
+                == cc.chapters_from_cue(_cue(tmp_path, JOINED)))
+
+    def test_a_track_without_a_title_lends_its_time_to_no_other(self, tmp_path):
+        text = JOINED.replace('    TITLE "Second"\n', "") + (
+            '  TRACK 03 AUDIO\n    TITLE "Third"\n    INDEX 01 06:00:00\n')
+        assert cc.chapters_from_cue(_cue(tmp_path, text))[2:] == [
+            "CHAPTER02=00:06:00.000", "CHAPTER02NAME=Third"]
 
     def test_a_data_track_never_becomes_a_chapter(self, tmp_path):
         text = ('FILE "disc.bin" BINARY\n  TRACK 01 MODE1/2352\n'

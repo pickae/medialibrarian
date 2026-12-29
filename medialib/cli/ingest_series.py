@@ -698,8 +698,10 @@ def extras_sorted(show: str, skips) -> int:
     """A show's extras put where the servers read them.
 
     At series and season level, a folder of extras ("Extras", "Bonus",
-    "Featurettes") is sorted into the category folders by the movie ingest's
-    keywords, what no keyword places staying in "Featurettes". An extra that
+    "Featurettes") is sorted into the category folders: by the innermost
+    folder that names a category, else by the movie ingest's keywords, what
+    neither places staying in "Featurettes". One kept by season in a show's
+    folder - "Featurettes/Season 2" - goes into that season's. An extra that
     names an episode - "S01E02 Deleted Scene" - is that episode's own, and is
     put beside it named after it, ``<episode>-deleted.mkv``. A video in a
     season folder that carries an episode token AND a bonus keyword, beside
@@ -745,9 +747,65 @@ def extras_sorted(show: str, skips) -> int:
     return moved
 
 
+# The categories that say no more than "an extra": in these folders the
+# file's own name is asked first.
+_ANY_EXTRA = ("Featurettes", "Other")
+
+
+def _category_of(show: str, level: str, path: str) -> str:
+    """The category folder an extra belongs in: what the innermost folder
+    between it and ``level`` names, else what its own name says."""
+    title, _year = show_title_of(os.path.basename(os.path.normpath(show)))
+    own = movies.bonus_category_for(os.path.basename(path))
+    folders = os.path.relpath(os.path.dirname(path), level).split(os.sep)
+    for folder in reversed(folders):
+        category = _category_named(folder, title)
+        if category in _ANY_EXTRA:
+            return own or category
+        if category:
+            return category
+    return own or "Featurettes"
+
+
+# "Seasons 1-3", "Season 1 & 2": the season a name gives is not the only one.
+_MORE_SEASONS = re.compile(r"\s*(?:[-–&+,]|to|and)\s*[0-9]{1,3}(?![0-9])",
+                           re.IGNORECASE)
+
+
+def _level_of(show: str, level: str, path: str) -> str:
+    """The folder an extra's category folder belongs in: the season folder of
+    the season a folder between it and the show names, where the show has
+    one, else ``level``."""
+    if level != show:
+        return level
+    held: dict[int, str] = {}
+    for season, folder in seriesfolders.season_folders(show):
+        held.setdefault(season, folder)
+    folders = os.path.relpath(os.path.dirname(path), level).split(os.sep)
+    for folder in reversed(folders):
+        match = episodes.NAMES_SEASON.search(folder)
+        if match:
+            if _MORE_SEASONS.match(folder, match.end()):
+                return level
+            return held.get(int(match.group(1)), level)
+    return level
+
+
+def _category_named(folder: str, title: str) -> str:
+    """The category a folder's name gives - "Interviews", "Bloopers" - or
+    "". The show's ``title`` in it is not read: "Short Pier Extras"."""
+    for category in movies.BONUS_FOLDER_NAMES:
+        if enums.shell_lower(folder) == enums.shell_lower(category):
+            return category
+    words = " ".join(re.split(r"[ ._]+", enums.shell_lower(folder)))
+    if title:
+        words = words.replace(enums.shell_lower(title), " ")
+    return movies.bonus_category_for(words)
+
+
 def _place_extra(show: str, level: str, path: str, name: str, skips) -> int:
     found = episodes.episodes_of(name)
-    category = movies.bonus_category_for(name) or "Featurettes"
+    category = _category_of(show, level, path)
     if found:
         season_folder = os.path.join(
             show, seriesnames.season_folder_name(found[0][0]))
@@ -755,7 +813,8 @@ def _place_extra(show: str, level: str, path: str, name: str, skips) -> int:
             if os.path.isdir(season_folder) else ""
         if episode:
             return _inline(path, episode, category, skips)
-    target = safety.unique_suffix_path(os.path.join(level, category, name))
+    target = safety.unique_suffix_path(os.path.join(
+        _level_of(show, level, path), category, name))
     if os.path.dirname(path) == os.path.dirname(target):
         return 0
     return 1 if _move(path, target, skips) else 0

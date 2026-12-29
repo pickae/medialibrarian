@@ -92,6 +92,7 @@ class _Found(NamedTuple):
     untimed: str
     sound: plexphase.Soundtracks
     across: acrosscuts.Across | None = None
+    one_cut: bool = False
 
 
 class LibraryCarry:
@@ -205,7 +206,8 @@ class LibraryCarry:
                                        "audio" in self._keep_parts)
                 across = plexphase.across_of(new, old, sync, self._said.append) \
                     if self._across_cuts else None
-            results.append(_Found(old, sync.timing, sync.untimed, sound, across))
+            results.append(_Found(old, sync.timing, sync.untimed, sound, across,
+                                  sync.one_cut))
         with self._guard:
             self._found[self._key(movie)] = results
 
@@ -289,7 +291,7 @@ class LibraryCarry:
                     subtiming.timing_between, new, item.old),
                 same=item.sound.same, in_step=item.sound.in_step,
                 better_audio=trackmodel.better_audio(), across=item.across,
-                fill=self._across_cuts == "padding")
+                fill=self._across_cuts == "padding", one_cut=item.one_cut)
             if best is None or len(plan.carried) > len(best.carried):
                 best = plan
         return best
