@@ -430,6 +430,13 @@ def test_a_lone_file_keeps_its_own_chapters():
                      "CHAPTER02=00:05:00.000", "CHAPTER02NAME=Middle"]
 
 
+@pytest.mark.parametrize("titles, told", [
+    (["ch0 ", "ch0 "], ["1", "2"]), (["", ""], ["1", "2"]),
+    (["ch0", "The Ferry"], ["ch0", "The Ferry"]), (["ch0"], ["ch0"])])
+def test_titles_that_are_all_the_same_are_counted(titles, told):
+    assert chapters.told_apart(titles) == told
+
+
 def test_inner_marks_outside_the_file_or_out_of_order_are_dropped():
     # One that does not move forward, or lies at or past the file's end, is
     # dropped; an untitled one is "Chapter nn" before the cleaning.

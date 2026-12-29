@@ -1356,7 +1356,7 @@ class Run:
 def report(run: Run, looked_for: list[str]) -> None:
     tally = run.tally
     spans, models = modelmeter.gathered(run.model_meter)
-    if models.requests > 1:
+    if models.requests:
         log("Cover model over the run: "
             + modelmeter.rate_line("all", spans.seconds, models))
     if tally.missed:
@@ -1419,7 +1419,7 @@ def report(run: Run, looked_for: list[str]) -> None:
 def report_judged(run: Run, held: list[Held]) -> None:
     tally = run.tally
     spans, models = modelmeter.gathered(run.model_meter)
-    if models.requests > 1:
+    if models.requests:
         log("Cover model over the run: "
             + modelmeter.rate_line("all", spans.seconds, models))
     if tally.unfit_images:

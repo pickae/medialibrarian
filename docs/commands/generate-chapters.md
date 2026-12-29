@@ -184,7 +184,12 @@ Videos are left out.
    belongs to which chapter, so credits that the book does not list do no harm: they
    keep their number. The heard names take the spelling of the table of contents. One
    that does not agree with them is not used. Where all chapters are only numbered, one
-   is used if it has exactly as many entries. A collection of more than 300 chapters is
+   is used if it has exactly as many entries. An entry that is only the first words of
+   its text ("The ladder gave way…"), as in many publishers' track lists, is no title:
+   that chapter keeps its number. The model is told so, and the list is held against
+   what is heard where the chapters start: after a title the reader pauses, and first
+   words run on into the text. Only where that shows for several entries, and a fifth
+   of them, are those left out. Any other list is taken as it is. A collection of more than 300 chapters is
    looked up one work at a time, for as long as `llmItemSeconds` allows.
    `contentsSearchLlm=off` turns the search off.
 
@@ -192,6 +197,9 @@ Titles from any of the three are made fit to show: characters that cannot be see
 are taken out, and a list that is all in capitals is written as others are. Characters
 that a file name may not have on a phone, such as `:` and `?`, stay, since a title is no
 file name.
+
+Chapters that all have the same title, such as "ch0", or none are counted from 1 first,
+so those that no step finds a name for have at least a number of their own.
 
 `chapterTitlesLlm=off` turns off step 2 and the look over all titles.
 

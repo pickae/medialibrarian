@@ -48,6 +48,7 @@ from medialib.lib import (
     chapterimprove,
     chapterreview,
     chaptertitles,
+    console,
     cuechapters,
     cuetimes,
     llmclient,
@@ -1127,7 +1128,8 @@ def chapter_rows(marks: Sequence[tuple[int, str]]) -> list[str]:
 
 
 def transcribe(items: Sequence[tuple[str, str]], stage_root: str,
-               transcript_root: str, script_dir: str = "") -> int:
+               transcript_root: str, script_dir: str = "",
+               step: bool = False) -> int:
     """Transcripts for ``items`` - (relative path, audio file) pairs - made by
     transcribe-audio, the first phase as that command already does it, each
     at ``<transcript_root>/<relative stem>.srt``.
@@ -1135,6 +1137,8 @@ def transcribe(items: Sequence[tuple[str, str]], stage_root: str,
     transcribe-audio takes a folder, so the files are linked into
     ``stage_root`` under their relative paths and that folder is handed over:
     only what still needs a transcript is transcribed, wherever it lives.
+    With ``step``, for files the user does not know and work the caller has
+    announced, only -v shows the command's progress.
     Returns the command's own exit status.
     """
     for relative, audio in items:
@@ -1148,7 +1152,9 @@ def transcribe(items: Sequence[tuple[str, str]], stage_root: str,
     return commands.run_command("transcribe-audio",
                                 ["-f", "srt", os.path.abspath(stage_root),
                                  os.path.abspath(transcript_root)],
-                                script_dir=script_dir,
+                                script_dir=script_dir, relay=console.relay(),
+                                env=({**os.environ, runlog.STEP_VARIABLE: "1"}
+                                     if step else None),
                                 cwd=commands.package_root()).returncode
 
 

@@ -32,7 +32,7 @@ import threading
 from medialib.lib import runcontext, runlog, statusline
 
 __all__ = ["Console", "LaneRow", "about", "active", "current", "hide_active",
-           "subject",
+           "relay", "subject",
            "write"]
 
 
@@ -83,6 +83,14 @@ def hide_active() -> None:
     console = runcontext.current().console
     if console is not None:
         console.hide()
+
+
+def relay():
+    """What a child command's lines are to go through (``commands.run_command``)
+    while this run has a row pinned, else None: written past it, they would land
+    on the end of the row."""
+    console = runcontext.current().console
+    return console.write if console is not None and console.pinned else None
 
 
 def write(text: str) -> None:
@@ -222,9 +230,10 @@ class Console:
             self.emit(text)
             runlog.keep(text, runlog.QUIET)
             return
-        if runlog.verbosity() >= runlog.NORMAL:
+        needs = runlog.needed(text)
+        if runlog.verbosity() >= needs:
             self.emit(text)
-        runlog.keep(text)
+        runlog.keep(text, needs)
 
     def emit(self, text: str) -> None:
         """A line of runlog's for the console: held for its item's block, or

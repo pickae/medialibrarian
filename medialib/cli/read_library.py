@@ -865,7 +865,7 @@ def footer(state: Run) -> None:
             ("Cover model:       ", getattr(state, "cover_meter", ""))):
         if meter_file:
             spans, tally = modelmeter.gathered(meter_file)
-            if tally.requests > 1:
+            if tally.requests:
                 runlog.say("%s%s\n" % (label, modelmeter.rate_line(
                     "all", spans.seconds, tally)))
 
