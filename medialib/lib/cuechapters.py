@@ -104,38 +104,30 @@ def _lines(cue_file: str) -> list[str]:
 
 
 def _describes_one_file(lines: list[str]) -> bool:
-    """Whether this cue describes chapters of ONE joined audio file.
+    """Whether this cue's audio tracks all start in ONE audio file.
 
-    A cue listing several separate audio files, each starting its single track at
-    00:00:00 - the classic "one FILE per track" rip - carries no chapter
-    positions relative to a joined file: every track is time 0 of its own. There
-    is nothing to turn into chapters, so the caller is told to ignore it rather
-    than handed a useless single 00:00:00 entry.
+    An INDEX counts from the start of the FILE it follows, and a sheet does not
+    say how long its files are. One that lists several - a FILE per track, or a
+    FILE per disc or record side with several tracks each - therefore carries no
+    positions in a joined file, and no chapters are better than wrong ones.
 
-    A FILE whose only track is a data/CD-ROM MODE track is not an audio file and
-    does not count towards the tally.
+    A file counts where an audio track's INDEX 01 is in it, so a data track's
+    file does not, and a FILE line between a track's two indexes does. The same
+    name given again is the same file.
     """
-    audio_files = 0
-    non_zero_index = False
-    file_has_audio = False
+    audio_files = set()
+    current_file = ""
     in_audio_track = False
 
     for line in lines:
         if line.startswith("FILE "):
-            file_has_audio = False
+            current_file = line.rstrip()
         elif line.startswith("TRACK "):
-            if "AUDIO" in line:
-                in_audio_track = True
-                if not file_has_audio:
-                    file_has_audio = True
-                    audio_files += 1
-            else:
-                in_audio_track = False
-        elif line.startswith("INDEX 01"):
-            if in_audio_track and _index_time(line) != 0:
-                non_zero_index = True
+            in_audio_track = "AUDIO" in line
+        elif line.startswith("INDEX 01") and in_audio_track:
+            audio_files.add(current_file)
 
-    return not (audio_files > 1 and not non_zero_index)
+    return len(audio_files) <= 1
 
 
 def chapters_from_cue(cue_file: str) -> list[str]:
@@ -144,6 +136,10 @@ def chapters_from_cue(cue_file: str) -> list[str]:
     Empty for a cue that describes no chapters of one joined file. Everything is
     gated on being inside an AUDIO track, so a data track's title - and the
     album header TITLE that precedes the first TRACK - never becomes a chapter.
+
+    The first audio track's chapter starts at 0 even where its INDEX 01 is
+    later, so that the chapters cover the file from its start: what comes before
+    that index is the track's own lead-in.
     """
     lines = _lines(cue_file)
     if not _describes_one_file(lines):
@@ -151,34 +147,34 @@ def chapters_from_cue(cue_file: str) -> list[str]:
 
     chapters: list[str] = []
     counter = 1
-    start_time = 0
-    title = ""
-    have_title = False
+    audio_tracks = 0
+    start_time: int | None = None
+    title: str | None = None
     in_audio_track = False
 
     for line in lines:
         if line.startswith("TRACK "):
             in_audio_track = "AUDIO" in line
+            audio_tracks += in_audio_track
+            # A title and a time belong to the track they are listed under.
+            title = None
+            start_time = 0 if audio_tracks == 1 else None
             continue
         if not in_audio_track:
             continue
 
         if line.startswith("TITLE "):
             title = line[len("TITLE "):]
-            have_title = True
-        elif "INDEX 01" in line:
-            start_time = _index_time(line)
+        elif "INDEX 01" in line and audio_tracks > 1:
+            # Only the first track can start at 0; a later one there has no
+            # position of its own.
+            start_time = _index_time(line) or None
 
-        # Within a track the cue order is TRACK -> TITLE -> INDEX, so a chapter
-        # is emitted once its title is known and either a real start time was
-        # read or it is the first chapter, which legitimately starts at 0.
-        if have_title and (start_time != 0 or counter <= 1):
+        if title is not None and start_time is not None:
             chapters.append(time_row(counter, start_time))
             chapters.append(name_row(counter,
                                      clean_names_individually(title)[1]))
-            start_time = 0
-            have_title = False
-            title = ""
+            title = start_time = None
             counter += 1
 
     return chapters

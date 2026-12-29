@@ -2,8 +2,8 @@
 
 The command drives no media tool, so these runs need no stubs and no audio - the
 fixtures are text. Two groups: three sheets written here, which pin the
-conversion itself, and three anonymised real-world sheets that tripped the
-converter up and are compared byte for byte against a committed answer.
+conversion itself, and the sheets in ``tests/data/cue``, which are compared byte
+for byte against a committed answer.
 """
 
 from __future__ import annotations
@@ -93,10 +93,11 @@ FILE "disc.flac" WAVE
             "CHAPTER04NAME=Fourth")
 
 
-class TestTheRealWorldSheets:
+class TestTheCommittedSheets:
     """Anonymised copies of sheets that tripped the converter up. The track split
     is theirs; performer, album, catalogue, disc id, ISRC and file name are
     placeholders, so the structure is in the repo and the release is not.
+    ``first_track_after_zero`` is invented.
 
     A committed answer changes only when the behaviour is meant to: regenerate
     with `cue-to-chapters fixtures/cue/<name>.cue fixtures/cue/<name>.chapters`
@@ -104,7 +105,7 @@ class TestTheRealWorldSheets:
     """
 
     NAMES = ("many_tracks_single_file", "mixed_mode_data_and_audio",
-             "separate_files_per_track")
+             "separate_files_per_track", "first_track_after_zero")
 
     @pytest.mark.parametrize("name", NAMES)
     def test_the_committed_answer_is_reproduced_byte_for_byte(
