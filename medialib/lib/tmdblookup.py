@@ -300,8 +300,9 @@ def _announce_folder_match(
         editions = plexnames.editions_in(base, respelled, edition)
         ed_note = (" - editions: " + ", ".join(editions)) if editions else ""
         reason = (" - " + model_match.reason) if model_match.reason else ""
-        log('  model matched (%s, runtime fits): "%s" -> %s%s%s'
-            % (model_match.confidence, base, tag, ed_note, reason))
+        log('  model matched (%s, %s): "%s" -> %s%s%s'
+            % (model_match.confidence, model_match.fits, base, tag, ed_note,
+               reason))
         return
     if not asked:
         return
@@ -490,7 +491,10 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                     found, verdict = aitmdb.name_film(
                         folder.path, base, names, offered, notes,
                         seconds=runtime_fn, written_year=written_fn,
-                        year=year, imdb=imdb, log=log, meter=model_meter)
+                        year=year, imdb=imdb,
+                        cut=bool(plexnames.editions_in(base, respelled,
+                                                       edition)),
+                        log=log, meter=model_meter)
                 except webqueue.NoAnswer as error:
                     _say_unanswered(log, base, error)
                     continue

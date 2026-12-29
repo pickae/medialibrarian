@@ -533,7 +533,8 @@ SETTINGS: tuple[Setting, ...] = (
             "suggestion in the unmatched list; `suggest` writes suggestions "
             "only; `off` never asks the model. Where no candidate was offered, "
             "the model is asked what the film is called, and TMDb is asked "
-            "again under that name",
+            "again under that name; a named cut, whose runtime says nothing, "
+            "is then accepted on its exact title and year",
             ("ingest-movies",), "on"),
     Setting("ambiguousEditionsLlm", "Whether ambiguous film folders and cuts "
             "differing by more than a minute are handed to a language model "
