@@ -96,10 +96,6 @@ class TestSvtAv1Hdr:
         'esac; exit 0'
     )
     HDR_FORK = 'exit 0'
-    # Every key SVT-AV1-HDR takes; only the banner names it.
-    TRITIUM = ('case "$*" in *"-loglevel info"*libsvtav1*) printf '
-               '"Svt[info]: SVT [version]:\\tSVT-AV1-Tritium Encoder Lib '
-               'v4.3.1-12-g4987a6e9 \\"Ratchet\\"\\n" >&2;; esac; exit 0')
 
     @pytest.fixture
     def video(self, sandbox, tmp_path):
@@ -192,23 +188,6 @@ class TestSvtAv1Hdr:
         log = self._run(video, self.HDR_FORK)
         assert ("Film grain: what the encode loses of the source's is measured "
                 "and synthesised, scene by scene, the av1BluRay default") in log
-
-    def test_svt_av1_tritium_is_named(self, video):
-        log = self._run(video, self.TRITIUM)
-        assert log.count("SVT-AV1-Tritium: this ffmpeg's libsvtav1 is "
-                         "SVT-AV1-Tritium, so the") == 1
-        assert "qm-min=0" not in log.split("Video profile:")[1].splitlines()[0]
-
-    def test_svt_fork_pins_tritium(self, video, monkeypatch):
-        ladder = video.work / "ladder-tritium"
-        ladder.mkdir(exist_ok=True)
-        tritium = ladder / "ffmpeg"
-        tritium.write_text("#!/usr/bin/env bash\n%s\n" % self.TRITIUM)
-        tritium.chmod(0o755)
-        monkeypatch.setenv("ffmpegLadder", str(ladder))
-        log = self._run(video, self.NEWER_MAINLINE, "-F", "tritium")
-        assert "Using ffmpeg: " + str(tritium) in log
-        assert "SVT-AV1-Tritium taken because -F tritium asks for it" in log
 
     ESSENTIAL = (
         'case "$*" in '

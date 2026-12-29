@@ -160,13 +160,13 @@ def svt_av1_essential_works(binary: str) -> bool:
 
 
 _SVT_AV1_BANNER = re.compile(
-    rb"SVT \[version\]:\s*(\S+) Encoder Lib v(\d+)\.(\d+)\.(\d+)")
+    rb"SVT \[version\]:\s*\S+ Encoder Lib v(\d+)\.(\d+)\.(\d+)")
 
 
-def svt_av1_banner(binary: str) -> tuple:
-    """The name that build's libsvtav1 gives itself and the SVT-AV1 release it
-    is built on, as ``(name, (major, minor, patch))``, or ``("", ())`` when it
-    does not say - no libsvtav1, or a library too old to log its banner.
+def svt_av1_release(binary: str) -> tuple:
+    """The SVT-AV1 release that build's libsvtav1 is built on, as ``(major,
+    minor, patch)``, or ``()`` when it does not say - no libsvtav1, or a library
+    too old to log its banner.
 
     Read from the banner the library itself logs, since ffmpeg's own version says
     nothing about it. The forks number their releases after the mainline one
@@ -179,26 +179,19 @@ def svt_av1_banner(binary: str) -> tuple:
                  "-c:v", "libsvtav1", "-frames:v", "1", "-f", "null", "-"],
                 capture=True)
     found = _SVT_AV1_BANNER.search(done.stderr or b"")
-    if not found:
-        return "", ()
-    return (found.group(1).decode("ascii", "replace"),
-            tuple(int(part) for part in found.groups()[1:]))
+    return tuple(int(part) for part in found.groups()) if found else ()
 
 
 class SvtBuildFacts(NamedTuple):
     """What a candidate ffmpeg's libsvtav1 build is."""
-    kind: str       # "tritium", "hdr", "essential", or "mainline"
+    kind: str       # "hdr", "essential", or "mainline"
     release: tuple  # (major, minor, patch) or ()
 
 
-# SVT-AV1-Tritium is SVT-AV1-HDR with SVT-AV1-Essential's scene detection merged
-# in: for what SVT-AV1-HDR is chosen for it is SVT-AV1-HDR.
-_HDR_TIER = {"tritium": 2, "hdr": 2, "essential": 1, "mainline": 0}
-_SDR_TIER = {"essential": 3, "tritium": 2, "hdr": 1, "mainline": 0}
-_KIND_LABEL = {"tritium": "SVT-AV1-Tritium", "hdr": "SVT-AV1-HDR",
-               "essential": "SVT-AV1-Essential", "mainline": "mainline"}
-# The kinds that take SVT-AV1-HDR's keys, and so its arguments.
-HDR_KINDS = ("tritium", "hdr")
+_HDR_TIER = {"hdr": 2, "essential": 1, "mainline": 0}
+_SDR_TIER = {"essential": 2, "hdr": 1, "mainline": 0}
+_KIND_LABEL = {"hdr": "SVT-AV1-HDR", "essential": "SVT-AV1-Essential",
+               "mainline": "mainline"}
 
 # What a file (or a run) needs of an SVT-AV1 build, which decides how the
 # builds are ranked for it:
@@ -211,7 +204,7 @@ USE_PQ = "pq"
 USE_SDR = ""
 
 # The values -F (--svt-fork) takes, as the build kinds they pin.
-SVT_FORKS = ("tritium", "hdr", "essential", "mainline")
+SVT_FORKS = ("hdr", "essential", "mainline")
 
 
 def svt_use(grain_tune: bool, pq: bool) -> str:
@@ -253,13 +246,12 @@ class SvtBuildRank:
     """The rank convert-video's ffmpeg ladder orders SVT-AV1 builds by.
 
     When the run uses what SVT-AV1-HDR excels at (PQ HDR sources, or av1Grain's
-    film grain tune), SVT-AV1-HDR and SVT-AV1-Tritium rank first,
-    SVT-AV1-Essential second (it has the PQ variance-boost curve too, but not
-    tune 6), and mainline third, with release breaking ties. Otherwise
-    (SDR), the newer major.minor release wins; on the same one
-    SVT-AV1-Essential ranks first (its SDR perceptual defaults), then
-    SVT-AV1-Tritium, SVT-AV1-HDR and mainline, and only then the newer patch
-    release. With ``fork_wanted`` (-F), a build of any other kind is not
+    film grain tune), SVT-AV1-HDR ranks first, SVT-AV1-Essential second (it
+    has the PQ variance-boost curve too, but not tune 6), and mainline third,
+    with release breaking ties. Otherwise (SDR), the newer major.minor release
+    wins; on the same one SVT-AV1-Essential ranks first (it takes some 5 % fewer
+    bits for the same picture), then SVT-AV1-HDR and mainline, and only then the
+    newer patch release. With ``fork_wanted`` (-F), a build of any other kind is not
     preferred at all. Each build's answers are kept, for the startup summary,
     for the per-file choice, and so the build that wins is not asked again.
     """
@@ -275,11 +267,9 @@ class SvtBuildRank:
     def facts(self, binary: str) -> SvtBuildFacts:
         """``SvtBuildFacts(kind, release)`` for that build."""
         if binary not in self.seen:
-            name, release = svt_av1_banner(binary)
+            release = svt_av1_release(binary)
             if svt_av1_hdr_works(binary):
-                # Tritium takes every SVT-AV1-HDR key; only its banner tells
-                # the two apart.
-                kind = "tritium" if name == "SVT-AV1-Tritium" else "hdr"
+                kind = "hdr"
             elif svt_av1_essential_works(binary):
                 kind = "essential"
             else:
@@ -301,7 +291,7 @@ class SvtBuildRank:
             return ("%s taken because -F %s asks for it"
                     % (_KIND_LABEL[f.kind], self.fork_wanted))
         others = [(b, other) for b, other in self.seen.items() if b != chosen]
-        hdrs = [(b, other) for b, other in others if other.kind in HDR_KINDS]
+        hdrs = [(b, other) for b, other in others if other.kind == "hdr"]
         if self.use == USE_SDR:
             # A build of another kind with a newer patch release lost on the
             # fork, which the reader would otherwise take for a mistake.
@@ -317,10 +307,9 @@ class SvtBuildRank:
                            _release_text(other.release), other_bin,
                            _KIND_LABEL[f.kind],
                            _release_text(f.release[:2])))
-        elif f.kind in HDR_KINDS:
+        elif f.kind == "hdr":
             newer = [(b, other) for b, other in others
-                     if other.kind not in HDR_KINDS
-                     and other.release > f.release]
+                     if other.kind != "hdr" and other.release > f.release]
             if not newer:
                 return ""
             other_bin, other = max(

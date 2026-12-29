@@ -2309,6 +2309,9 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
     # for the next run.
     with phaselog.Phase(startup.CONFORM_PHASE, log=log):
         layoutphase.conform_movie_names(root, state.skips)
+    # Before the converted copies, which take their title from the film's.
+    with phaselog.Phase(startup.TITLE_PHASE, log=log):
+        muxphase.retitle(root)
     # Asked again, now that the tagging has given the rest of the folders the
     # title they are looked up by: what was asked before is remembered, so this
     # is only the films the tagging named.

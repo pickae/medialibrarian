@@ -1097,4 +1097,5 @@ def _rename(source: str, target: str, skip_log: safety.SkipLog,
         long_names.refuse(os.path.dirname(source), os.path.basename(source),
                           str(error))
         return False
+    skip_log.renamed(source, target)
     return True

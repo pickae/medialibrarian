@@ -34,6 +34,7 @@ from typing import NamedTuple
 from medialib.lib import (
     bitrates,
     channellayout,
+    coverseek,
     formatting,
     mediaprobe,
     oggopus,
@@ -348,7 +349,8 @@ def _decoding(one: Piece, rate: int, target: int, before: float,
         filters.append("atrim=end_sample=%d" % ends)
     filters += ["apad=whole_len=%d" % samples,
                 "atrim=end_sample=%d" % samples]
-    return (["-ss", "%.6f" % seek, "-i", one.path], ",".join(filters))
+    return ([*coverseek.input_options(one.path, seek),
+             "-ss", "%.6f" % seek, "-i", one.path], ",".join(filters))
 
 
 def _bitrate(made: Plan) -> list[str]:
@@ -599,7 +601,8 @@ def _heard(path: str, track: int, start: float, seconds: float) -> array.array:
     skipped = max(0.0, start - first)
     try:
         raw = subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.6f" % skipped,
+            ["ffmpeg", "-nostdin", "-v", "error",
+             *coverseek.input_options(path, skipped), "-ss", "%.6f" % skipped,
              "-i", path, "-map", "0:a:%d" % track, "-af",
              "aresample=%d:async=1:first_pts=0" % _LISTEN_RATE, "-ac", "1",
              "-t", "%.6f" % seconds, "-f", "s16le", "-"],

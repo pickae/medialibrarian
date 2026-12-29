@@ -499,6 +499,7 @@ def _move(source: str, target: str, skips) -> bool:
         os.rename(source, target)
     except OSError:
         return False
+    skips.renamed(source, target)
     phaselog.worked()
     return True
 

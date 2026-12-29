@@ -129,7 +129,7 @@ def apply_svt_build(settings, facts) -> None:
     it, and the grain decision that follows from both. Used for the run's own
     build and again for each file's."""
     settings.svt_av1_kind = facts.kind if facts else ""
-    settings.svt_av1_hdr = bool(facts) and facts.kind in probes.HDR_KINDS
+    settings.svt_av1_hdr = bool(facts) and facts.kind == "hdr"
     settings.svt_av1_essential = bool(facts) and facts.kind == "essential"
     # An explicit -g is a request for synthesis (or for none), which the grain
     # tune does not do - so asking for it is also opting out of the tune.
@@ -294,13 +294,11 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         settings.nvenc_tune)
     if settings.svt_av1_hdr:
         settled = rules.svt_av1_hdr_args(settled, settings.grain_tune)
-        label = probes._KIND_LABEL[settings.svt_av1_kind]
-        log("%s: this ffmpeg's libsvtav1 is %s, so the "
+        log("SVT-AV1-HDR: this ffmpeg's libsvtav1 is SVT-AV1-HDR, so the "
             "profile runs without qm-min=0 (the fork keeps its own minimum) and "
             "a PQ source gets its PQ variance-boost curve. The quality levels "
             "are tuned for mainline SVT-AV1, so sizes will not match a mainline "
-            "encode."
-            % (label, label))
+            "encode.")
     elif settings.svt_av1_essential:
         settled = rules.svt_av1_essential_args(settled, settings.grain_tune)
         log("SVT-AV1-Essential: this ffmpeg's libsvtav1 is SVT-AV1-Essential, "

@@ -16,7 +16,7 @@ import shutil
 import stat
 import subprocess
 
-from medialib.lib import mediaprobe, runcontext, toolcapture
+from medialib.lib import coverseek, mediaprobe, runcontext, toolcapture
 from medialib.lib.booklanguage import book_language_code
 from medialib.lib.booknarration import _media_duration
 from medialib.lib.enums import lower_extension_of, shell_lower
@@ -198,7 +198,8 @@ def prepare_voice_sample(src, scratch_dir, log=None):
             log('Voice sample "%s" is %s long: taking %s of speech from %s'
                 % (os.path.basename(src), fmt_clock(duration), fmt_clock(take),
                    fmt_clock(start)))
-            cut_args = ["-ss", start, "-t", take]
+            cut_args = [*coverseek.input_options(src, awk_number(start)),
+                        "-ss", start, "-t", take]
     elif extension == "wav" and codec == _config("voiceSampleCodec"):
         return src
 

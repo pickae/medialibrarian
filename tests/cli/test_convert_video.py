@@ -1301,32 +1301,6 @@ class TestSvtBuildRank:
         assert probes.svt_build_for_file(
             builds, probes.USE_GRAIN_TUNE) == "/bin/hdr"
 
-    def test_tritium_stands_in_for_svt_av1_hdr(self):
-        """For what SVT-AV1-HDR is chosen for, Tritium is SVT-AV1-HDR: the
-        newer release of the two wins, a tie the earlier rung."""
-        from medialib.cli import convert_video_probes as probes
-        builds = self._facts({"/bin/hdr": ("hdr", (4, 3, 0)),
-                              "/bin/tritium": ("tritium", (4, 3, 1)),
-                              "/bin/essential": ("essential", (4, 4, 0))})
-        assert probes.svt_build_for_file(
-            builds, probes.USE_GRAIN_TUNE) == "/bin/tritium"
-        assert probes.svt_build_for_file(
-            builds, probes.USE_PQ) == "/bin/tritium"
-        tie = self._facts({"/bin/hdr": ("hdr", (4, 3, 1)),
-                           "/bin/tritium": ("tritium", (4, 3, 1))})
-        assert probes.svt_build_for_file(tie, probes.USE_PQ) == "/bin/hdr"
-        assert probes.svt_build_for_file(
-            tie, probes.USE_PQ, "tritium") == "/bin/tritium"
-
-    def test_tritium_takes_svt_av1_hdr_arguments(self):
-        from medialib.cli import convert_video_probes as probes
-        from medialib.cli import convert_video_startup as startup
-        settings = cv.Settings(encoder="libsvtav1", video_profile="av1Grain")
-        startup.apply_svt_build(
-            settings, probes.SvtBuildFacts("tritium", (4, 3, 1)))
-        assert settings.svt_av1_hdr and settings.svt_av1_kind == "tritium"
-        assert settings.grain_tune
-
     def test_sdr_a_newer_patch_release_does_not_outrank_a_better_fork(self):
         from medialib.cli import convert_video_probes as probes
         builds = {"/bin/mainline": ("mainline", (4, 3, 2)),
@@ -1417,8 +1391,7 @@ class TestSvtBuildRank:
 
     @pytest.mark.parametrize("profile,fork,refused", [
         ("av1BluRay", "essential", ""),
-        ("av1BluRay", "tritium", ""),
-        ("av1BluRay", "psy", "must be one of tritium, hdr, essential, mainline"),
+        ("av1BluRay", "psy", "must be one of hdr, essential, mainline"),
         ("x265Fast", "hdr", "only applies to the AV1 software profiles"),
     ])
     def test_svt_fork_is_validated(self, profile, fork, refused):

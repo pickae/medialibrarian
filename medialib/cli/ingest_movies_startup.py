@@ -29,6 +29,7 @@ from medialib.lib import (
 JUNK_PHASE = "cleaning up junk files"
 CONFORM_PHASE = "conforming mangled movie names to their folders'"
 TAGGING_PHASE = "tagging movies with IMDb ids (Plex/Jellyfin naming)"
+TITLE_PHASE = "setting mkv titles to the new names"
 TRANSCRIBE_PHASE = "extracting and transcribing commentary tracks"
 DOWNLOAD_PHASE = "downloading missing subtitles"
 NAMING_PHASE = "naming numbered commentary tracks"

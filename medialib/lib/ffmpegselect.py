@@ -111,7 +111,6 @@ def ffmpeg_candidates(path: str | None = None, home: str | None = None) -> list[
                  "/usr/local/bin",
                  "/opt/ffmpeg/bin",
                  "/opt/ffmpeg-essential/bin",
-                 "/opt/ffmpeg-tritium/bin",
                  "/usr/bin"]
     return toolladder.candidates("ffmpeg", path, rungs)
 

@@ -369,7 +369,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("ffmpegLadder", "The directories searched for ffmpeg after `PATH`, "
             "separated as `PATH` is", _FFMPEG,
             "`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/opt/ffmpeg/bin`, "
-            "`/opt/ffmpeg-essential/bin`, `/opt/ffmpeg-tritium/bin`, `/usr/bin`",
+            "`/opt/ffmpeg-essential/bin`, `/usr/bin`",
             tuning=True),
     Setting("helperLadder", "The directories searched for an installed "
             "whisper-ctranslate2, whisperx and subliminal, separated as `PATH` is; "

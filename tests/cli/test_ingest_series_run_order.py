@@ -29,6 +29,7 @@ def ingest(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "start_carry", phase("carry", types.SimpleNamespace(
         settle=phase("settle"), plans={})))
     monkeypatch.setattr(run.muxphase, "update_tags", phase("flags"))
+    monkeypatch.setattr(run.muxphase, "retitle", phase("retitle"))
     for name in ("_detect_commentaries", "_films_in_lanes",
                  "mux_what_is_left"):
         monkeypatch.setattr(run.movierun, name, phase(name))
@@ -66,6 +67,19 @@ def test_a_multi_episode_file_is_split_before_it_is_improved(ingest):
     names = _names(ingest())
     assert names.index("layout") < names.index("split") \
         < names.index("carry") < names.index("_films_in_lanes")
+
+
+def test_the_titles_are_set_once_the_episodes_have_their_names(
+        ingest, monkeypatch):
+    monkeypatch.setenv("tmdbApiKey", "stub")
+    order = []
+    monkeypatch.setattr(run, "tag_shows",
+                        lambda *_a, **_k: order.append("tag"))
+    monkeypatch.setattr(run, "_write_tag_lists", lambda *_a: None)
+    monkeypatch.setattr(run.muxphase, "retitle",
+                        lambda _root: order.append("retitle"))
+    ingest(tagged={})
+    assert order == ["tag", "retitle"]
 
 
 def test_the_subtitles_that_came_along_are_tested_ahead_of_the_remux(

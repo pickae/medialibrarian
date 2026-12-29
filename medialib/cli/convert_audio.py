@@ -64,6 +64,7 @@ from medialib.lib import (
     chunkdecision,
     clioptions,
     console,
+    coverseek,
     durationcheck,
     enums,
     errorlog,
@@ -682,6 +683,8 @@ class Counters:
         self.duration_file = duration_file
         self.total_file = total_file
         self.run_start_epoch = run_start_epoch
+        # Whether this process is in a job whose encoding is not over yet.
+        self._may_encode = False
 
     def _read(self, path: str, default=0):
         try:
@@ -713,25 +716,44 @@ class Counters:
                              name="progress")
 
     @contextlib.contextmanager
+    def job(self):
+        """Around one counted job: its encoding is over when its encode ends,
+        or with the job itself when it had nothing to encode."""
+        self._may_encode = True
+        try:
+            yield
+        finally:
+            self._encoding_over()
+
+    @contextlib.contextmanager
     def encoding(self):
-        """Around one job's encode alone, not the covers and tags hung on the
-        output after it: how many are in flight, and when the latest ended, is
-        what lets the row tell a queue still encoding from one that is only
-        finishing off its last outputs."""
-        self.console.count("encoding")
+        """Around one job's encode alone, not the chapters, covers and tags
+        hung on the output after it."""
         try:
             yield
         finally:
             with self.console.locked():
-                self.console.count("encoding", -1)
                 self.console.set("encoded_at", max(
                     self.console.value("encoded_at"), int(time.time())))
+            self._encoding_over()
 
-    def _encoding_done(self, current: int, total) -> bool:
-        """Every job counted, none of them still encoding, and at least one
-        that did: the queue is only finishing off what it already encoded."""
-        return (total is not None and current >= total
-                and self.console.value("encoding") <= 0
+    def _encoding_over(self) -> None:
+        """Count this process's job as past its encoding, once. The last one
+        of the queue has the row say its last word at once, above whatever the
+        job goes on to print."""
+        if not self._may_encode:
+            return
+        self._may_encode = False
+        with self.console.locked():
+            self.console.count("past_encoding")
+            if self._encoding_done(self._total()):
+                self.console.tick()
+
+    def _encoding_done(self, total) -> bool:
+        """Every job of the queue past its encoding, and at least one that had
+        any."""
+        return (total is not None
+                and self.console.value("past_encoding") >= total
                 and self.console.value("encoded_at") > 0)
 
     def tally_duration(self, add) -> None:
@@ -753,16 +775,17 @@ class Counters:
         Deliberately no ETA: the remaining jobs are files of unknown length - a
         queue with two jobs left can hold ten seconds of work or ten hours - so
         extrapolating from the position in it would be inventing a number.
+
+        A :class:`console.LastWord` once the encoding is over.
         """
         current = self.console.value("progress")
         with self.console.locked():
             duration = formatting.awk_number(self._read(self.duration_file, "0"))
 
         total = self._total()
-        # Once the encoding is over the clock stops where it ended: a cover
-        # search after the last encode is not encoding, and left running the
-        # clock would drag the speed down for as long as the search took.
-        done = self._encoding_done(current, total)
+        # Once the encoding is over the clock stops where it ended, however
+        # much later the row is drawn.
+        done = self._encoding_done(total)
         end = (self.console.value("encoded_at") if done
                else int(time.time()))
         elapsed = max(0, end - self.run_start_epoch)
@@ -779,10 +802,10 @@ class Counters:
             position = ("%d/%d jobs" % (current, total)
                         if runlog.have_flock()
                         else "%d jobs" % total)
-        return "  encoding %s%s: elapsed %s  encoded %s  %sx realtime%s" % (
+        text = "  encoding %s%s: elapsed %s  encoded %s  %sx realtime" % (
             position, " done" if done else "", formatting.fmt_clock(elapsed),
-            formatting.fmt_clock("%.3f" % duration), speed,
-            "  finishing chapters, covers and tags" if done else "")
+            formatting.fmt_clock("%.3f" % duration), speed)
+        return console.LastWord(text) if done else text
 
 
 class Run:
@@ -1044,10 +1067,11 @@ class Run:
             else:
                 self.books.join(token, self)
             return
-        if UNIT in token:
-            self.encode_chunk(token)
-            return
-        self.encode_whole(token)
+        with self.counters.job():
+            if UNIT in token:
+                self.encode_chunk(token)
+            else:
+                self.encode_whole(token)
 
     def chunk_path(self, directory: str, index: int) -> str:
         """Where one chunk of a split file is written.
@@ -1084,8 +1108,10 @@ class Run:
             codec_argv = (self._aac_codec(source, self.mono, bitrate)
                           if self.codec == "aac"
                           else self._opus_codec(source, self.mono, bitrate))
-            argv = ["ffmpeg", "-nostdin", "-y", "-ss", start, "-t", duration,
-                    "-i", source, "-map", "0:a:0", "-map_metadata", "-1"]
+            argv = ["ffmpeg", "-nostdin", "-y",
+                    *coverseek.input_options(source, formatting.awk_number(start)),
+                    "-ss", start, "-t", duration, "-i", source,
+                    "-map", "0:a:0", "-map_metadata", "-1"]
             argv += codec_argv + [out]
             self._run_tool(argv, out)
 
@@ -2526,7 +2552,7 @@ def _encode_all(state: Run, jobs: int, plan: dict) -> None:
         total_file += ".own"
     if preload or candidates or plan:
         # The live row, refreshed underneath the per-file lines for as long as
-        # the queue is draining, under the console lock the per-file lines are
+        # the queue is encoding, under the console lock the per-file lines are
         # printed under, so the two never interleave mid-line.
         state.counters.console.show(state.counters.status_text)
         producer = _encode_producer(state, planner, preload, candidates,
