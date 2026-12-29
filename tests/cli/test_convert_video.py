@@ -601,14 +601,14 @@ class TestBuildVideoArgs:
         assert "hdr-opt" not in built
         assert "master-display=G(8500,39850)" in built
 
-    def test_the_same_source_into_svtav1_uses_the_AV1_spelling(self, build):
+    def test_the_same_source_into_svtav1_uses_its_spelling_and_units(self, build):
         """Transfer-agnostic: there is no PQ-only switch on that side to
         withhold."""
         assert build("-c:v libsvtav1 -crf 30", colour=self.HLG,
                      display=self.DISPLAY) == (
             "-c:v libsvtav1 -crf 30 -svtav1-params mastering-display="
-            "G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)"
-            "L(10000000,1):content-light=1000,400 -pix_fmt yuv420p10le"
+            "G(0.17,0.797)B(0.131,0.046)R(0.708,0.292)WP(0.3127,0.329)"
+            "L(1000,0.0001):content-light=1000,400 -pix_fmt yuv420p10le"
             + self.HLG)
 
     @pytest.mark.parametrize("mode,switch", [

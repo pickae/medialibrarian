@@ -21,6 +21,7 @@ fast-decode level and Dolby Vision mode all come from the run or the file.
 
 import os
 import re
+from typing import NamedTuple
 
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
@@ -52,6 +53,8 @@ While it runs:
                   something else. Their memory is NOT released, and the pause lasts
                   only as long as the run. Audio keeps encoding.
     r             Resume: every paused encoder carries on where it stopped.
+    i             End the run and keep what is encoded of the film beside where it
+                  will be: the same command goes on from there.
                   (Ctrl+C still ends the run, paused or not.)
 
 Options:"""
@@ -338,8 +341,23 @@ SVT_AV1_WORKER_GIB = {
 }
 SVT_AV1_RAM_HEADROOM = 0.80
 
-# The field separator the chunk queue joins on.
-UNIT = "\x1f"
+
+class Chunk(NamedTuple):
+    """One time-range of a source for one encoder, ``number`` from 0 out of ``total``:
+    ``span`` seconds from ``start``, and to the end of the stream for the ``final``
+    one."""
+
+    relative: str
+    number: int
+    start: str
+    span: str
+    final: bool
+    total: int
+
+    @property
+    def label(self) -> str:
+        return "%s (chunk %d of %d)" % (self.relative, self.number + 1, self.total)
+
 
 _ENCODER = re.compile(r"-c:v\s+(\S+)")
 _LEVEL = re.compile(r"(-crf|-cq)\s+([0-9]+)")
@@ -1014,7 +1032,8 @@ def build_video_args(base: str, path: str, settings) -> str:
         elif encoder == "libsvtav1":
             base = merge_param(base, "-svtav1-params",
                                "mastering-display=%s:content-light=%s"
-                               % (display, light))
+                               % (videosource.svt_master_display(display),
+                                  light))
         elif "nvenc" in encoder and settings.nvenc_master_display:
             base += " -master_display %s -max_cll %s" % (display, light)
 
@@ -1114,6 +1133,25 @@ def sum_encode_progress(directory: str) -> tuple:
         micros += one_micros
         written += one_written
     return frames, micros, written
+
+
+def kept_progress_path(directory: str) -> str:
+    """The file that says how much of a film an earlier run encoded, in the words of
+    ffmpeg's progress files."""
+    return os.path.join(directory, "kept.progress")
+
+
+def _kept_progress(directory: str) -> tuple:
+    """That file's (microseconds, bytes)."""
+    said = {}
+    try:
+        with open(kept_progress_path(directory), encoding="ascii") as handle:
+            for line in handle:
+                key, _sep, value = line.strip().partition("=")
+                said[key] = _as_int(value)
+    except OSError:
+        pass
+    return said.get("out_time_us", 0), said.get("total_size", 0)
 
 
 def _as_int(value: str) -> int:
@@ -1347,19 +1385,21 @@ def video_status_text(directory: str, total_seconds, label: str, start: int,
     minimum_label = 12
 
     frames, micros, written = sum_encode_progress(directory)
+    kept, kept_bytes = _kept_progress(directory)
     elapsed = max(0, now - start - max(0, paused_now - paused_at_start))
     total = formatting.awk_number(total_seconds)
 
-    percent = 0.0 if total <= 0 else min(micros / (total * 1000000) * 100, 100)
-    if percent > 0.5:
-        eta = formatting.fmt_clock("%d" % (elapsed * (100 - percent) / percent))
+    percent, new = (0.0 if total <= 0 else min(done / (total * 1000000) * 100, 100)
+                    for done in (micros + kept, micros))
+    if new > 0.5:
+        eta = formatting.fmt_clock("%d" % (elapsed * (100 - percent) / new))
     else:
         eta = "--:--"
     # Withheld for as long as the ETA is, and as rough as it is early on: the
     # opening of a film - titles, black - is cheaper than what follows.
-    if percent > 0.5 and written > 0:
+    if new > 0.5 and written > 0:
         estimate = "~" + formatting.fmt_bytes(
-            written * total * 1000000 / micros)
+            (written + kept_bytes) * total * 1000000 / (micros + kept))
     else:
         estimate = "--"
     fps = 0.0 if elapsed <= 0 else frames / elapsed

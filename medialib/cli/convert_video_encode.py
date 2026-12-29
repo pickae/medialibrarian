@@ -84,6 +84,8 @@ def run_quiet_encode(argv: list, label: str = "",
     which is what makes one keypress reach all of them at once. One on the
     card (<card>, :func:`card_job`) runs in its turn there.
     """
+    if pausecontrol.save_requested():
+        return safety.INTERRUPTED_EXIT_STATUS
     output = toolcapture.ToolOutput()
     try:
         with (modelserver.card_turn(card[0], card[1], log) if card
@@ -91,8 +93,9 @@ def run_quiet_encode(argv: list, label: str = "",
             status = pausecontrol.run_pausable(argv, output=output)
     except gpu.TurnAborted:
         return 130
-    # An encode the interrupt ended is no failure of its own.
-    if status != 0 and not safety.abort_requested():
+    # An encode the interrupt ended, or the saving of the run, is no failure.
+    if status != 0 and not safety.abort_requested() \
+            and not pausecontrol.save_requested():
         toolcapture.report_failure(toolcapture.finished(
             argv, status, output, label=label, tool=tool))
     return status
@@ -118,14 +121,27 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
             args = rules.with_first_filter(args, FROM_FIRST_FRAME)
         args += " -output_ts_offset %.6f" % settings.first_frame
     if settings.upscale_size:
-        return run_upscaled_encode(settings, source, args, progress, out, 0, -1,
-                                   relative)
+        return _mark_finished(out, run_upscaled_encode(
+            settings, source, args, progress, out, 0, -1, relative))
     argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
              *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
              "-y"] + settings.decode_accel.split()
             + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
             + ["-f", "matroska", out])
-    return run_quiet_encode(argv, relative, card=card_job(settings, args))
+    return _mark_finished(out, run_quiet_encode(argv, relative,
+                                                card=card_job(settings, args)))
+
+
+def encode_one_frame(settings, source: str, args: str, out: str, label: str) -> int:
+    """The first frame of <source> encoded with <args> into <out>."""
+    if settings.upscale_size:
+        return run_upscaled_encode(settings, source, args, os.devnull, out, 0, 1, label)
+    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
+             *toolcapture.ffmpeg_loglevel(), "-nostats", "-y"]
+            + settings.decode_accel.split()
+            + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
+            + ["-frames:v", "1", "-f", "matroska", out])
+    return run_quiet_encode(argv, label, card=card_job(settings, args))
 
 
 def run_upscaled_encode(settings, source: str, args: str, progress: str,
@@ -137,7 +153,8 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     it is handed frame numbers, and its crop and resize replace ffmpeg's filter
     chain. A failure removes what was written, because the ffmpeg at the end of
     the pipe finishes cleanly on whatever it was given, and a chunk that stopped
-    a few frames short would otherwise pass for a whole one.
+    a few frames short would otherwise pass for a whole one. A run that is being
+    saved keeps it, and looks at how far it got.
     """
     encode = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
                *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
@@ -155,12 +172,12 @@ def run_upscaled_encode(settings, source: str, args: str, progress: str,
     status = run_quiet_encode(upscale.pipeline_argv(
         settings.upscale_stack, settings.upscale_script, values, encode),
         label, tool="vspipe | ffmpeg", card=card_job(settings, args))
-    if status != 0:
+    if status != 0 and not pausecontrol.save_requested():
         safety.remove_quietly(out)
     return status
 
 
-def encode_video_chunk(settings, token: str) -> int:
+def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
     """One time-range of a source into a video-only Matroska chunk: a single
     parallel job.
 
@@ -168,19 +185,18 @@ def encode_video_chunk(settings, token: str) -> int:
     keyframe-aligned, stream-copy-compatible piece.
     """
     safety.trap_worker_abort()
-    relative, index, total, start, duration = token.split(rules.UNIT)
+    relative, index, start, span = chunk[:4]
 
     source = rules.video_source_for(relative, settings.input_dir,
                                     settings.dolby_vision_source)
     directory = segments.chunk_dir_for(settings.chunk_root, relative)
     os.makedirs(directory, exist_ok=True)
-    out = os.path.join(directory, "%04d.mkv" % int(index))
+    out = os.path.join(directory, "%04d.mkv" % index)
 
     args = rules.build_video_args(
         rules.profile_args(rules.video_profiles(), settings.video_profile),
         source, settings)
-    progress = os.path.join(directory, "prog.%04d" % int(index))
-    chunk_label = "%s (chunk %d of %s)" % (relative, int(index) + 1, total)
+    progress = os.path.join(directory, "prog.%04d" % index)
     if settings.upscale_size:
         # The same boundaries in frames: each chunk ends at the frame the next
         # one starts at, and the last one runs to the end of the stream. The end
@@ -189,19 +205,21 @@ def encode_video_chunk(settings, token: str) -> int:
         # sum a hair either side of a half frame would round the other way.
         first = upscale.frame_at(start, settings.upscale_fps)
         end = "%.3f" % (formatting.awk_number(start)
-                        + formatting.awk_number(duration))
+                        + formatting.awk_number(span))
         last = (upscale.frame_at(end, settings.upscale_fps)
-                if int(index) < int(total) - 1 else -1)
+                if not chunk.final else -1)
         return _mark_finished(out, run_upscaled_encode(
-            settings, source, args, progress, out, first, last, chunk_label))
+            settings, source, args, progress, out, first, last,
+            chunk.label))
     # The last chunk runs to the end of the stream rather than to the container's
     # duration, so a final frame past that rounded figure is not lost.
-    span = duration if int(index) < int(total) - 1 else ""
+    if chunk.final:
+        span = ""
     ahead = ""
     if videosource.is_mpeg_stream(source):
         start, span, ahead = _seek_ahead(start, span,
                                          videosource.start_shift(source))
-    if not int(index) and settings.first_frame is not None:
+    if not index and settings.first_frame is not None:
         args = rules.with_first_filter(args, FROM_FIRST_FRAME)
     args = rules.with_chunk_end(args, span, ahead)
     argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
@@ -211,7 +229,7 @@ def encode_video_chunk(settings, token: str) -> int:
             + scenecuts.seek_args(formatting.awk_number(start))
             + ["-i", source, "-an", "-sn",
                "-map", "0:v:0"] + args.split() + ["-f", "matroska", out])
-    return _mark_finished(out, run_quiet_encode(argv, chunk_label,
+    return _mark_finished(out, run_quiet_encode(argv, chunk.label,
                                                 card=card_job(settings, args)))
 
 
