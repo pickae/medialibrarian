@@ -970,13 +970,15 @@ class _Parser:
             if not name:
                 self.i += 1
                 return ("mo", "\\")
-            saved = self.i
             node = self._macro(name, [], start)
-            if node is None and self.i > saved:
+            if node is None or not node:
                 return ("mrow", [])
-            return node or ("mrow", [])
+            return node
         self.i += 1
-        return self._character(char)
+        said = self._character(char)
+        if said is None or not said:
+            return ("mrow", [])
+        return said
 
 
 # --- the renderer -----------------------------------------------------------
@@ -995,8 +997,11 @@ def _array_columns(spec: str) -> list[str]:
         if char in "lcr":
             out.append({"l": "left", "c": "center", "r": "right"}[char])
             at += 1
-        elif char == "*" and re.match(r"\*\d+\{", spec[at:]):
+        elif char == "*":
             said = re.match(r"\*(\d+)\{([^{}]*)\}", spec[at:])
+            if not said:
+                at += 1
+                continue
             out.extend([{"l": "left", "c": "center", "r": "right"}.get(
                 one, "center") for one in said[2]])
             at += said.end()

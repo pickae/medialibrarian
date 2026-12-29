@@ -35,6 +35,7 @@ import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from html import unescape
+from typing import Any
 
 from medialib.lib import latexsource, mathtexml, runlog
 
@@ -259,7 +260,8 @@ def _word(language: str, at: int) -> str:
 # --- the sheet ----------------------------------------------------------------
 
 _CSS = """
-body{font-family:Georgia,'Times New Roman',serif;line-height:1.45;margin:0 auto;max-width:44em;padding:1em 1.2em 3em;color:#111;background:#fff}
+body{font-family:Georgia,'Times New Roman',serif;line-height:1.45;
+margin:0 auto;max-width:44em;padding:1em 1.2em 3em;color:#111;background:#fff}
 h1,h2,h3,h4,h5,h6{line-height:1.2;margin:1.4em 0 0.5em;font-weight:700}
 h1{font-size:1.5em}h2{font-size:1.25em}h3{font-size:1.1em}h4,h5,h6{font-size:1em}
 p{margin:0 0 0.7em;text-align:justify}
@@ -311,8 +313,11 @@ span.rule{vertical-align:middle}
 span.cap{font-style:italic;font-size:0.95em}
 div.flush-right{text-align:right}div.flush-left{text-align:left}
 span.fbox{border:1px solid currentcolor;padding:0 0.2em}
-pre.untyped{font-family:monospace;white-space:pre-wrap;font-size:0.85em;background:rgba(127,127,127,0.12);padding:0.5em 0.7em;margin:0.8em 0;overflow-x:auto}
-@media (prefers-color-scheme:dark){body{background:#111;color:#ddd}nav.toc{border-color:#555}table.rt,table.rb{border-color:#ddd}tbody tr.rule-top>td{border-color:#ddd}}
+pre.untyped{font-family:monospace;white-space:pre-wrap;font-size:0.85em;
+background:rgba(127,127,127,0.12);padding:0.5em 0.7em;margin:0.8em 0;overflow-x:auto}
+@media (prefers-color-scheme:dark){body{background:#111;color:#ddd}
+nav.toc{border-color:#555}table.rt,table.rb{border-color:#ddd}
+tbody tr.rule-top>td{border-color:#ddd}}
 """.strip() + "\n"
 
 _XML_DECL = '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -459,9 +464,9 @@ def _list_items(body: str) -> list[tuple[str, str]]:
             continue
         at += 1
     out: list[tuple[str, str]] = []
-    for at, (start, end, mark) in enumerate(starts):
+    for at, (_begin, stop_at, word) in enumerate(starts):
         stop = starts[at + 1][0] if at + 1 < len(starts) else len(body)
-        out.append((mark, body[end:stop]))
+        out.append((word, body[stop_at:stop]))
     return out
 
 
@@ -479,10 +484,10 @@ def _bib_items(body: str) -> list[tuple[str, str, str]]:
             at = hit.end()
             continue
         at += 1
-    out = []
-    for at, (start, end, shown, key) in enumerate(starts):
+    out: list[tuple[str, str, str]] = []
+    for at, (_begin, stop_at, shown, key) in enumerate(starts):
         stop = starts[at + 1][0] if at + 1 < len(starts) else len(body)
-        out.append((shown, key, body[end:stop]))
+        out.append((shown, key, body[stop_at:stop]))
     return out
 
 
@@ -831,12 +836,12 @@ class _Book:
                 if mark in said:
                     style = wear
                     break
-            began = re.search(r"start\s*=\s*(\d+)", said)
-            start = began[1] if began else ""
+            numbered = re.search(r"start\s*=\s*(\d+)", said)
+            start = numbered[1] if numbered else ""
         tag = "ul" if kind == "itemize" else "ol"
         wear = ' style="list-style-type:%s"' % style if style else ""
-        began = ' start="%s"' % start if start else ""
-        out = ['<%s class="i"%s%s>' % (tag, wear, began)]
+        lead = ' start="%s"' % start if start else ""
+        out = ['<%s class="i"%s%s>' % (tag, wear, lead)]
         for _mark, content in items:
             out.append("<li>%s</li>"
                        % self._flow_body(content, file, depth + 1))
@@ -872,8 +877,9 @@ class _Book:
             body = body[said.end():]
         rows = mathtexml.split_rows(body)
         widest = max((len(row) for row in rows), default=0) or 1
-        events = [{"top": [], "mid": False, "bottom": False, "above": False}
-                  for _ in rows]
+        events: list[dict[str, Any]] = [
+            {"top": [], "mid": False, "bottom": False, "above": False}
+            for _ in rows]
         clean: list[list[str]] = []
         for at, row in enumerate(rows):
             kept = []
@@ -1164,9 +1170,9 @@ class _Book:
         # \approx worn among the words, say - it stands as the formula it
         # is; else it stands as its source, arguments and all, and the run
         # counts it.
-        said = self._math_word(name, text, end)
-        if said is not None:
-            return said, end
+        formula = self._math_word(name, text, end)
+        if formula is not None:
+            return formula, end
         self.unknown_text.add("\\" + name)
         held = ""
         cursor = end
@@ -1227,6 +1233,7 @@ class _Book:
         if not said:
             return None
         mark, _grouped = said
+        base: str | None
         if text[end:end + 1] == "{":
             inner, past = _group(text, end)
             base = inner.strip()
@@ -1407,7 +1414,7 @@ class _Book:
 
     def _write_epub(self, fragments: Sequence[str], name: str) -> None:
         ident = str(uuid.uuid4())
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime(
+        stamp = datetime.datetime.now(datetime.UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
         lang = self.language or "und"
         title = self._untex(self.front.get("title") or self.title) \
