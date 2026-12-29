@@ -61,13 +61,13 @@ def _row(directory, total, label, start, paused_at_start=0, cols=110,
 
 class TestTheRow:
     """3.2 of 10 video seconds in 8 wall-clock seconds: 32%, 4 fps, 0.40x, and
-    320 kB written for them heads for 1 MB."""
+    320 kB written for them heads for 1 MB at 0.8 Mbps."""
 
     def test_it_reports_percent_elapsed_eta_fps_and_the_speed_up(self,
                                                                  progress):
         assert _row(progress, 10, "show/ep1.mkv", NOW - 8) == (
             "  encoding show/ep1.mkv: 32.0%  elapsed 0:08  ETA 0:17  "
-            "size ~1.0 MB  4.0 fps  0.40x realtime")
+            "size ~1.0 MB  0.8 Mbps  4.0 fps  0.40x realtime")
 
     def test_the_place_in_the_run_is_kept_when_the_name_gives_way(self,
                                                                   progress):
@@ -93,14 +93,15 @@ class TestTheRow:
             self, progress):
         assert _row(progress, 10, "show/ep1.mkv", NOW) == (
             "  encoding show/ep1.mkv: 32.0%  elapsed 0:00  ETA 0:00  "
-            "size ~1.0 MB  0.0 fps  0.00x realtime")
+            "size ~1.0 MB  0.8 Mbps  0.0 fps  0.00x realtime")
 
 
 class TestANarrowTerminal:
     """The columns come out of the FILE NAME, never out of the numbers - down to
     the floor of twelve characters the shortening is never asked to go below,
     which is what an 80-column terminal is left with once the figures have
-    theirs. Past that floor, the size estimate is what is dropped."""
+    theirs. Past that floor, the size figure - estimate and bitrate alike - is
+    what is dropped."""
 
     def test_the_name_is_shortened_and_the_figures_are_not(self, progress):
         assert _row(progress, 10,
@@ -112,7 +113,7 @@ class TestANarrowTerminal:
     def test_a_terminal_with_room_for_it_keeps_the_size(self, progress):
         assert "size ~1.0 MB" in _row(
             progress, 10, "Some/Deep/Folder/Tree/A Long Episode Title.mkv",
-            NOW - 8, cols=100)
+            NOW - 8, cols=110)
 
     def test_the_shortened_row_stays_inside_the_terminal(self, progress):
         row = _row(progress, 10,
@@ -131,7 +132,7 @@ class TestWhileTheRunIsPaused:
         assert _row(progress, 10, "show/ep1.mkv", NOW - 8, paused=True,
                     paused_now=5) == (
             "  paused   show/ep1.mkv: 32.0%  elapsed 0:03  ETA 0:06  "
-            "size ~1.0 MB  10.7 fps  1.07x realtime")
+            "size ~1.0 MB  0.8 Mbps  10.7 fps  1.07x realtime")
 
     def test_the_two_spellings_are_the_same_width(self, progress):
         """So pausing does not shift the rest of the row sideways."""
@@ -146,7 +147,7 @@ class TestWhileTheRunIsPaused:
         assert _row(progress, 10, "show/ep1.mkv", NOW - 8, paused_at_start=300,
                     paused_now=300) == (
             "  encoding show/ep1.mkv: 32.0%  elapsed 0:08  ETA 0:17  "
-            "size ~1.0 MB  4.0 fps  0.40x realtime")
+            "size ~1.0 MB  0.8 Mbps  4.0 fps  0.40x realtime")
 
     def test_a_banked_pause_still_comes_off_once_the_run_resumed(self,
                                                                 progress):
@@ -154,4 +155,4 @@ class TestWhileTheRunIsPaused:
         goes back to its ordinary spelling."""
         assert _row(progress, 10, "show/ep1.mkv", NOW - 8, paused_now=5) == (
             "  encoding show/ep1.mkv: 32.0%  elapsed 0:03  ETA 0:06  "
-            "size ~1.0 MB  10.7 fps  1.07x realtime")
+            "size ~1.0 MB  0.8 Mbps  10.7 fps  1.07x realtime")
