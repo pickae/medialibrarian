@@ -79,6 +79,7 @@ from medialib.lib import (
     opuswiden,
     ramscratch,
     redo,
+    runcontext,
     runlog,
     safety,
     segments,
@@ -781,7 +782,7 @@ class Counters:
         return "  encoding %s%s: elapsed %s  encoded %s  %sx realtime%s" % (
             position, " done" if done else "", formatting.fmt_clock(elapsed),
             formatting.fmt_clock("%.3f" % duration), speed,
-            "  finishing covers and tags" if done else "")
+            "  finishing chapters, covers and tags" if done else "")
 
 
 class Run:
@@ -1611,10 +1612,18 @@ class Run:
             return
         name = os.path.splitext(os.path.basename(relative))[0]
         video = is_video_file(source)
+        asks = bool(runcontext.get(runcontext.AI_VARIABLE))
+        if asks:
+            log("Improving chapters: " + relative)
         ready = chaptersteps.Prepared(rows, {}) if video else chaptersteps.prepared(
             rows, made, [source], transcript=aichapters.find_transcript(stem),
-            script_dir=self.script_dir, log=log)
-        with llmclient.time_limit(llmroster.item_seconds()):
+            script_dir=self.script_dir, name=relative, log=log)
+        # Several files are at this at once, so what is found for one is kept
+        # together.
+        with console.about(relative, "chapters" if asks else ""), \
+                llmclient.time_limit(llmroster.item_seconds()):
+            if asks:
+                log("Chapter names: " + relative)
             better = chaptersteps.improved(
                 ready, made, name, os.path.dirname(source), [source],
                 contents=not video, meter_file=self.model_meter, log=log)
@@ -1908,8 +1917,8 @@ def footer(state: Run) -> None:
     meter_file = getattr(state, "model_meter", "")
     if meter_file:
         spans, tally = modelmeter.gathered(meter_file)
-        if tally.requests > 1:
-            runlog.log("Cover model over the run: "
+        if tally.requests:
+            runlog.log("Language model over the run: "
                        + modelmeter.rate_line("all", spans.seconds, tally))
 
     sys.stderr.flush()
@@ -2235,7 +2244,6 @@ def _convert(input_dir: str, output_dir: str, probe_what: str, skips,
                 convert_audio_books.models() if plan else []),
             os.path.join(state.plan_root, "llmSlots"), log):
         _encode_all(state, jobs, plan)
-    report_cover_model(state.model_meter)
     if state.books is not None:
         convert_audio_books.finished(state.books)
     _add_transcripts_and_chapters(state, llm, again)
@@ -2477,18 +2485,6 @@ def _settle_scratch(state: Run, arriving: int = 0) -> bool:
     state.model_meter = os.path.join(plan_root, "coverModel.meter")
     ramscratch.add_exit_cleanup([chunk_root, plan_root])
     return True
-
-
-def report_cover_model(meter_file: str) -> None:
-    """What the cover model was asked over the whole run, added up from what
-    each track recorded - said only where more than one request was made,
-    since one line already stands under it."""
-    if not meter_file:
-        return
-    spans, tally = modelmeter.gathered(meter_file)
-    if tally.requests > 1:
-        log("Cover model over the run: "
-            + modelmeter.rate_line("all", spans.seconds, tally))
 
 
 def _encode_all(state: Run, jobs: int, plan: dict) -> None:

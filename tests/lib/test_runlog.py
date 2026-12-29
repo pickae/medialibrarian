@@ -328,3 +328,26 @@ class TestSayAndTheErrorsQuietKeeps:
         runlog.error("too long:", stream=out)
         runlog.error_continued("       the way out", stream=out)
         assert out.getvalue() == "==> ERROR: too long:\n==>        the way out\n"
+
+
+class TestAStepOfAnotherCommand:
+    @pytest.fixture(autouse=True)
+    def _step(self, monkeypatch):
+        monkeypatch.setenv(runlog.STEP_VARIABLE, "1")
+
+    def _said(self, capsys):
+        runlog.log("Transcribing: 00001.wav")
+        runlog.say("Stats\n")
+        runlog.log("WARNING: no GPU")
+        runlog.warn("slow")
+        runlog.error("lost", persist=False)
+        return capsys.readouterr().err
+
+    def test_only_its_warnings_and_errors_are_said(self, monkeypatch, capsys):
+        monkeypatch.delenv(runlog.VERBOSITY_VARIABLE, raising=False)
+        assert self._said(capsys) == ("==> WARNING: no GPU\n==> WARNING: slow\n"
+                                      "==> ERROR: lost\n")
+
+    def test_verbose_says_all_of_it(self, monkeypatch, capsys):
+        monkeypatch.setenv(runlog.VERBOSITY_VARIABLE, "verbose")
+        assert "00001.wav" in self._said(capsys)

@@ -481,7 +481,8 @@ def _ask_searchers(system: str, request: str,
         _log("    No cover from %s: %s" % (name, error))
         coverattempts.model_asked(name, str(error))
 
-    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
+    with llmladder.metered(PURPOSE, _detail if meter_file else _log, meter_file,
+                           indent="    ") as used:
         given = llmladder.ask(searchers,
                               instructions.after(system, llmroster.COVER_SEARCH),
                               request, used, PURPOSE,
@@ -968,7 +969,8 @@ def _ask_vision(paths: Sequence[str], system: str, user_prompt: str,
                     _log("    %s by %s: %s" % (fail_label, llm.name, error))
     finally:
         if tally.requests:
-            _log("    " + modelmeter.rate_line(LOOK_PURPOSE, spans.seconds, tally))
+            (_detail if meter_file else _log)(
+                "    " + modelmeter.rate_line(LOOK_PURPOSE, spans.seconds, tally))
         if meter_file:
             modelmeter.record(meter_file, spans, tally)
     return answer

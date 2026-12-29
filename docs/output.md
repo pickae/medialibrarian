@@ -12,7 +12,12 @@ same two options for how much of it to say.
 | **Results** — a report, a query's table, a preview of what would change | ✓ | ✓ | ✓ |
 
 `-v` and `-q` together are refused. A command that starts another one hands its
-level down, so a child says as much as its parent.
+level down, so a child says as much as its parent. The exception is a child that is only
+a step, such as `transcribe-audio` hearing how chapters begin: the parent announces the
+step, and the child's own progress is shown under `-v`. Its warnings and errors always are.
+
+What a language model was asked is added up in the closing figures; `-v` says it after
+each request too, in the commands that name chapters and look for covers.
 
 **Under `-v`, the run's lines carry a clock** - the time each was said - so
 which step is the slow one reads off the output instead of a stopwatch.

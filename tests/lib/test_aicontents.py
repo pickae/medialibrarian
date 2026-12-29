@@ -122,12 +122,63 @@ def test_titles_for_every_chapter_name_them(tmp_path):
     '{"chapters": ["The Gate", "The Orchard"]}',
     '{"chapters": ["The Gate", "The Orchard", "The Well", "The Wall"]}',
     '{"chapters": []}',
-    '{"chapters": ["The Gate", "", "The Well"]}',
+    '{"chapters": ["", "", ""]}',
+    '{"chapters": ["The ladder gave way…", "It was late...", "\'Who is there?…\'"]}',
     "I could not find it.",
 ])
 def test_anything_but_a_title_for_every_chapter_keeps_the_numbers(tmp_path, answer):
     rows = _rows("01", "02", "03")
     assert _ask(tmp_path, _Model(answer), rows) == rows
+
+
+def test_an_entry_of_first_words_keeps_its_number(tmp_path):
+    model = _Model(json.dumps({"chapters": [
+        "The Gate", "The ladder gave way…", "It was late...", "The Well",
+        "'Who is there?…'", "", "'Come in!' said he."]}))
+    assert _names(_ask(tmp_path, model, _rows(*"1234567"))) == [
+        "The Gate", "2", "3", "The Well", "5", "6", "7"]
+
+
+def test_a_single_name_may_break_off(tmp_path):
+    model = _Model(json.dumps({"chapters": ["The Gate", "And Then…", "The Well"]}))
+    assert _names(_ask(tmp_path, model, _rows("1", "2", "3"))) == [
+        "The Gate", "And Then…", "The Well"]
+
+
+_TEXTS = {0: "Chapter one. The Gate. It was late.",
+          1: "The ladder gave way with a loud noise. Nobody came.",
+          2: "They rowed on, and nobody spoke.",
+          3: "By noon the rain had stopped. It was late."}
+
+
+def test_entries_that_the_text_runs_on_from_are_not_taken():
+    assert aicontents.without_first_words(
+        ["The Gate", "The ladder gave way", "They rowed on", "By noon the rain"],
+        _TEXTS) == ["The Gate", "", "", ""]
+
+
+@pytest.mark.parametrize("names", [
+    # One or two that are found in the text are no such list.
+    ["The Gate", "The ladder gave way", "The Chair", "Later"],
+    # Names that break off, but are not in the text.
+    ["The Gate…", "The Noise…", "The Chair…", "Later…"]])
+def test_a_list_the_text_says_nothing_against_is_taken_whole(names):
+    assert aicontents.without_first_words(names, _TEXTS) == names
+
+
+def test_text_without_any_breaks_shows_nothing():
+    names = ["The Gate", "The Door", "The Chair"]
+    assert aicontents.without_first_words(names, {
+        at: "chapter %d %s it was late" % (at, name.lower())
+        for at, name in enumerate(names)}) == names
+
+
+def test_what_is_heard_is_held_against_the_list(tmp_path):
+    model = _Model(json.dumps({"chapters": [
+        "The Gate", "The ladder gave way", "They rowed on", "By noon the rain"]}))
+    rows = _rows("1", "2", "3", "4")
+    assert _names(_ask(tmp_path, model, rows, openings=_TEXTS)) == [
+        "The Gate", "2", "3", "4"]
 
 
 def test_named_chapters_are_not_asked_about(tmp_path):
