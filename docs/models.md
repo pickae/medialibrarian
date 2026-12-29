@@ -285,8 +285,8 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `chapter-titles` (putting right the misread titles of a chapter list and cutting off what all of them announce, such as "Chapter Three:"; for a recording the model that found its chapters does it) | - | - | light | the titles of the chapters a work has already |
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
-| `pdf-structure` (its headings and figures) | vision | local, cheap | light | - |
-| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | - |
+| `pdf-structure` (its headings and figures) | vision | local, cheap | light | which headings of a scanned PDF become bookmarks, and on which level |
+| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | how a document recreated in LaTeX is written |
 | `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
 | `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | which pages of a document are ads |
 | `scan-sheets` (whether a scanned sheet shows two pages, `ocr-document -A`) | vision | - | light | - |
@@ -310,7 +310,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `film-year` | web | reasoning | balanced | - |
 | `paper-read` (a paper's title and authors, read off its first pages, `ingest-papers -A`) | vision | - | light | - |
 | `paper-identify` (which paper a PDF is, from its opening page, `ingest-papers -A`) | web | reasoning | balanced | - |
-| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced | - |
+| `paper-collection` (which existing Zotero collections a new or unfiled paper naturally fits into, `ingest-papers -A`) | - | reasoning | balanced | which existing Zotero collections a paper is filed in |
 | `paper-date` (missing or fuller publication date for an item in Zotero, `ingest-papers -O dates -A`) | web | reasoning | balanced | - |
 | `film-identify` | - | web, reasoning | precise | - |
 | `ambiguous-editions` | web | reasoning | balanced | - |

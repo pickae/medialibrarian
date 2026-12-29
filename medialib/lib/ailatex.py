@@ -45,6 +45,7 @@ from medialib.lib import (
     headinglook,
     headings,
     imagemagick,
+    instructions,
     latexbuild,
     latexsource,
     llmclient,
@@ -163,6 +164,12 @@ References
 
 Output LaTeX only: no preamble, no \begin{document}, no comments, no code fences. For
 a page with nothing printed on it output only %%EMPTY."""
+
+# What the user's own instructions leave as it is: the marks the project is made
+# from, and the text, which is held against what tesseract read.
+_INSTRUCTED = r"""They say how the page is written in LaTeX, not what is left out: all
+of its text stays. The lines %%CONTENTS and %%EMPTY and the \scan{...}{...} of a figure
+stay as described above. Only commands of the packages named above typeset."""
 
 _PASSED_OVER = """
 
@@ -397,7 +404,9 @@ class _Work:
     def _transcribed(self, page: _Page) -> str:
         """The page in LaTeX, with nothing passed over as far as tesseract
         can tell."""
-        best = latexsource.cleaned(self._ask(_PROMPT, [page.picture]))
+        prompt = instructions.after(_PROMPT, llmroster.DOCUMENT_LATEX,
+                                    _INSTRUCTED)
+        best = latexsource.cleaned(self._ask(prompt, [page.picture]))
         missing = _passed_over(page, best)
         for _turn in range(_REREADS):
             if not missing:
@@ -407,7 +416,7 @@ class _Work:
                                                 len(missing)))
             try:
                 again = latexsource.cleaned(self._ask(
-                    _PROMPT + _PASSED_OVER + "\n".join(
+                    prompt + _PASSED_OVER + "\n".join(
                         "- " + passage for passage in missing), [page.picture]))
             except llmclient.RunInterruptedError:
                 raise
@@ -594,7 +603,9 @@ class _Work:
 
         def ask(prompt: str) -> str | None:
             try:
-                return self._ask(prompt, [])
+                return self._ask(instructions.after(
+                    prompt, llmroster.DOCUMENT_LATEX,
+                    headinglook.INSTRUCTED), [])
             except llmclient.RunInterruptedError:
                 raise
             except llmclient.LlmError as error:

@@ -63,3 +63,23 @@ def test_what_comes_back_has_the_level_it_was_given_most():
         ("Silt", 1), ("Exercises 3", 2))]
     assert [(one.level, one.sure) for one in headinglook.settled(found)] == [
         (1, False), (2, True)] * 3
+
+
+def test_what_the_user_asks_for_changes_any_bookmark():
+    said = []
+
+    def ask(prompt, shown):
+        said.append((prompt, shown))
+        return "2|0\n4|2\n5|7\n9|1\n3|9|1|2 Sand"
+    assert headinglook.steered(_BOOK, ask) == [1, 0, 1, 2, 2]
+    (_prompt, shown), = said
+    assert shown.startswith("1|3|1|1 Mud\n2|4|2|Slow Mud\n")
+    assert headinglook.steered(_BOOK, lambda *_asked: None) == [1, 2, 1, 3, 2]
+
+
+def test_a_long_list_is_gone_through_in_parts():
+    found = [Shown("Mud", 1, at, False) for at in range(250)]
+    told = iter(["1|0\n121|0", "121|2", "250|0"])
+    levels = headinglook.steered(found, lambda *_asked: next(told))
+    assert (levels[0], levels[120], levels[249]) == (0, 2, 0)
+    assert levels.count(1) == 247

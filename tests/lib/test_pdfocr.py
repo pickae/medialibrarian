@@ -13,7 +13,15 @@ import zlib
 
 import pytest
 
-from medialib.lib import headinglook, llmclient, llmroster, ocrengines, pdfobjects, pdfocr
+from medialib.lib import (
+    headinglook,
+    llmclient,
+    llmroster,
+    ocrengines,
+    pdfobjects,
+    pdfocr,
+    runcontext,
+)
 from medialib.lib.pdftextlayer import Box, Line, Word
 from tests import pdfs
 
@@ -534,3 +542,25 @@ def test_headings_seen_in_one_request_are_not_looked_at_again(
     look = told.look([headinglook.Shown("1 Mud", 1, 1, True),
                       headinglook.Shown("Sand", 2, 2, False)])
     assert len(asked) == requests and look == ([1, 1] if requests > 1 else [1, 2])
+
+
+@pytest.mark.pure
+def test_the_user_s_instructions_are_for_the_finished_bookmarks(monkeypatch):
+    asked = []
+
+    def ask(_model, _system, prompt, *_args, **_kwargs):
+        asked.append(prompt)
+        return "1|0" if "|bookmark" in prompt else "1|1\n2|2"
+    monkeypatch.setattr(_Model, "ask", ask)
+    monkeypatch.setattr(_Model, "serving", lambda model, *_a, **_k:
+                        contextlib.nullcontext(model))
+    monkeypatch.setattr(_Model, "at_effort", lambda model, effort:
+                        asked.append(effort) or model)
+    runcontext.settle(runcontext.INSTRUCTIONS_VARIABLE, "100% {chapters}")
+    told = pdfocr._Headings([_Model()])
+    told.choose([pdfocr.pdfstructure.Candidate((page, 0), 2.0, "Mud")
+                 for page in (1, 2)])
+    assert told.steer([headinglook.Shown("1 Mud", 1, 1, True)]) == [0]
+    headings, effort, bookmarks = asked
+    assert "100% {chapters}" not in headings and "100% {chapters}" in bookmarks
+    assert effort == "medium" and bookmarks.endswith("\n\n1|1|1|1 Mud")
