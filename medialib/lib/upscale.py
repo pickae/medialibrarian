@@ -20,11 +20,12 @@ networks only, so a half-precision engine needs a half-precision model, and
 half precision is where the speed is. The two agree to a fraction of a 10-bit
 code value.
 
-A frame goes decode -> crop -> RGB -> network -> resize to the target -> 10-bit
-4:2:0, all inside VapourSynth, and comes out of ``vspipe`` as y4m into the ffmpeg
-that encodes it. The resize after the network is what turns the network's fixed
-factor into the size the tier asks for, and it is also where an anamorphic
-source gets its square pixels: the target is computed from the DISPLAYED shape.
+A frame goes decode -> deinterlacing, for an interlaced source -> crop -> RGB -> network
+-> resize to the target -> 10-bit 4:2:0, all inside VapourSynth, and comes out of
+``vspipe`` as y4m into the ffmpeg that encodes it. The resize after the network is what
+turns the network's fixed factor into the size the tier asks for, and it is also where
+an anamorphic source gets its square pixels: the target is computed from the DISPLAYED
+shape.
 """
 
 from __future__ import annotations
@@ -122,7 +123,8 @@ clip = core.std.BlankClip(width=int(sys.argv[3]), height=int(sys.argv[3]), forma
 out = core.trt.Model(clip, engine_path=sys.argv[2])
 out.get_frame(0)
 print(json.dumps({"tensorrt": tensorrt.__version__, "scale": out.width // clip.width,
-                  "bestsource": hasattr(core, "bs")}))
+                  "bestsource": hasattr(core, "bs"),
+                  "bwdif": hasattr(core, "bwdif")}))
 """
 
 # The index bestsource needs before it can seek, built once per file so the
@@ -143,6 +145,9 @@ core = vs.core
 core.std.LoadPlugin(plugin)
 clip = core.bs.VideoSource(source, cachemode=3, cachepath=cache, rff=0,
                            fpsnum=int(fpsnum), fpsden=int(fpsden))
+if fields != "none":
+    clip = core.bwdif.Bwdif(clip, field=1 if fields == "tff" else 0)
+    clip = core.std.SetFieldBased(clip, 0)
 last = int(end) if int(end) >= 0 else clip.num_frames
 clip = clip[int(start):last]
 left, right, top, bottom = (int(edge) for edge in crop.split(","))
@@ -174,6 +179,7 @@ class Stack:
         self.gpu = ""
         self.tensorrt = ""
         self.scale = 0
+        self.bwdif = False
         self.__dict__.update(values)
 
     def describe(self) -> str:
@@ -309,6 +315,7 @@ def settle(gpu: str) -> tuple[Stack | None, str]:
         return None, ("VapourSynth has no bestsource, which reads the videos "
                       "(pip install vapoursynth-bestsource)")
     stack.tensorrt = str(answer.get("tensorrt", tensorrt))
+    stack.bwdif = bool(answer.get("bwdif"))
     stack.scale = int(answer.get("scale", 0) or 0)
     if stack.scale < 2:
         return None, ("%s does not enlarge (it scaled a test frame by %d)"

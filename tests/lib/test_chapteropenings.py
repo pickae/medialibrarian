@@ -55,6 +55,45 @@ def test_a_number_is_no_name():
         ask=_answer(n1="Chapter 1", n2="Chapter 2")) == rows
 
 
+def test_a_motto_whose_source_is_said_each_time_is_no_name():
+    rows = _rows("1", "2", "3", "4")
+    mottoes = ["The sea is wide", "No rope is long enough", "Salt keeps", "Rest early"]
+    said = {at: "Chapter %d. %s. The Harbour Almanac. It was day %d." % (at + 1, motto, at)
+            for at, motto in enumerate(mottoes)}
+    ask = _answer(**{"n%d" % (at + 1): motto for at, motto in enumerate(mottoes)})
+    assert chapteropenings.named_rows(rows, said, ask=ask) == rows
+
+
+def test_names_stay_where_only_some_chapters_go_on_alike():
+    rows = _rows(*map(str, range(1, 9)))
+    names = ["Salt", "Rope", "Sand", "Tar", "Oak", "Ash", "Elm", "Fir"]
+    said = {at: "%s. %s" % (name, "From my diary." if at < 3 else "Day %d began." % at)
+            for at, name in enumerate(names)}
+    ask = _answer(**{"n%d" % (at + 1): name for at, name in enumerate(names)})
+    assert _titles(chapteropenings.named_rows(rows, said, ask=ask)) == [
+        "%d: %s" % (at + 1, name) for at, name in enumerate(names)]
+
+
+def test_each_work_is_asked_about_on_its_own():
+    requests = []
+    chapteropenings.named_rows(
+        _rows("1", "2", "A Second Work", "1", "2"), dict.fromkeys((0, 1, 3, 4), "Salt."),
+        ask=lambda _system, request: requests.append(request.count("heard:")) or "")
+    assert requests == [2, 2]
+
+
+def test_a_sentence_is_no_name_where_the_other_chapters_have_none():
+    """Of two works, the first names one chapter of four, and the second each."""
+    rows = _rows("1", "2", "3", "4", "A Second Work", "1", "2")
+    said = {at: "The sea is wide. The ferry." for at in (0, 1, 2, 3, 5, 6)}
+    made = chapteropenings.named_rows(
+        rows, said, ask=lambda system, request: (
+            _answer(n2="The Sea Is Wide") if "[4]" in request
+            else _answer(n1="The Ferry", n2="The Sea"))(system, request))
+    assert _titles(made) == ["1", "2", "3", "4", "A Second Work", "1: The Ferry",
+                             "2: The Sea"]
+
+
 @pytest.mark.parametrize("answer", ["", "no idea", '{"titles": [{"id": 9, "title": "x"}, 3]}'])
 def test_an_unusable_answer_changes_nothing(answer):
     rows = _rows("1", "2")
@@ -97,3 +136,11 @@ class TestListening:
         monkeypatch.setattr(chapteropenings, "_transcribed",
                             lambda *_args: pytest.fail("listened"))
         assert chapteropenings.listen(_rows(*titles), "book.m4b") == {}
+
+
+def test_a_recording_that_cannot_be_heard_is_said(monkeypatch, capsys):
+    monkeypatch.setattr(chapters, "duration_ms", lambda _path: 0)
+    monkeypatch.setattr(chapteropenings.tooldeps, "tool_present", lambda _tool: True)
+    monkeypatch.setattr(chapteropenings, "_transcribed", lambda *_a: [])
+    assert chapteropenings.listen(_rows("Chapter 1", "Chapter 2"), "/x/gone.m4b") == {}
+    assert "Nothing could be heard" in capsys.readouterr().err

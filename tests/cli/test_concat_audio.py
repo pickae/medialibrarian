@@ -567,7 +567,7 @@ class TestABooksModelStepsShareOneTimeLimit:
         monkeypatch.setattr(ca, "concat_format", fake_concat_format)
         monkeypatch.setattr(ca.chapters, "chapters_from_files",
                             lambda _list: ["one", "two"])
-        monkeypatch.setattr(ca.aicontents, "book_titles", titles)
+        monkeypatch.setattr(ca.chaptersteps.aicontents, "book_titles", titles)
         monkeypatch.setattr(ca.chapters, "embed_chapters", embed)
         monkeypatch.setattr(ca.thumbnails, "embed_thumbnail", lambda *a, **k: "")
         monkeypatch.setattr(ca.aibooktags, "enabled", lambda: False)

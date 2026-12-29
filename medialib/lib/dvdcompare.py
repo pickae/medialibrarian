@@ -42,8 +42,10 @@ __all__ = [
     "BASE",
     "PACER",
     "SearchEntry",
+    "ListedCut",
     "cached_extras",
     "directory",
+    "parse_cuts",
     "parse_extras",
     "parse_film_page",
     "parse_search",
@@ -287,6 +289,57 @@ def parse_extras(text: str) -> list[str]:
                 seen.add(clean)
                 found.append(clean)
     return found
+
+
+class ListedCut(NamedTuple):
+    """A cut of a film as a page lists it: what it is called, "" where the page gives
+    only its length, and how long it runs, in seconds."""
+
+    name: str
+    seconds: float
+
+
+# "* The Film: Director's Cut 1.66:1 (82:20)", and one release in the page's list of
+# cuts, "Blu-ray ALL America - Lantern House - No cuts (118:12).".
+_FEATURE = re.compile(r"^\*\s*(?P<film>.+?)\s*\((?P<minutes>\d+):(?P<seconds>\d\d)\)")
+_CUTS_HEADING = re.compile(r"<h3>\s*CUTS:\s*</h3>\s*<ul[^>]*>(?P<listed>.*?)</ul>",
+                           re.IGNORECASE | re.DOTALL)
+_RUNS = re.compile(r"\((\d{2,3}):(\d\d)\)")
+_SHAPE = re.compile(r"\b\d(?:\.\d+)?:1\b")
+_PART = re.compile(r"^(?:part|disc|side)\b", re.IGNORECASE)
+
+
+def _cut_name(feature: str, names: list[str]) -> str:
+    """What a film's line in a release's extras calls the cut: what it says beside
+    "The Film" or the film's own name."""
+    said = _SHAPE.sub("", feature)
+    for name in ("The Film", *names):
+        if said.casefold().startswith(name.casefold()):
+            said = said[len(name):]
+            break
+    return " ".join(said.split()).strip(" -:,()[]\"“”")
+
+
+def parse_cuts(text: str) -> list[ListedCut]:
+    """Every cut of the film a page gives a length for, each once. A film's part on a
+    disc of its own is no cut."""
+    page = _Page()
+    page.feed(text or "")
+    names, _kind = _page_title(page.title)
+    found = []
+    for line in parse_extras(text):
+        match = _FEATURE.match(line)
+        if not match or not (_is_this_film(match["film"], names) or any(
+                match["film"].casefold().startswith(name.casefold()) for name in names)):
+            continue
+        name = _cut_name(match["film"], names)
+        if not _PART.match(name):
+            found.append(ListedCut(name, int(match["minutes"]) * 60.0
+                                   + int(match["seconds"])))
+    for block in _CUTS_HEADING.finditer(text or ""):
+        found += [ListedCut("", int(minutes) * 60.0 + int(seconds))
+                  for minutes, seconds in _RUNS.findall(block["listed"])]
+    return list(dict.fromkeys(found))
 
 
 def cached_extras(where: str, title: str, year: str) -> list[str]:
@@ -558,6 +611,19 @@ class Site:
         this is. A 4K set's extras are mostly on the Blu-ray it carries, so
         a 4K disc is looked for on the Blu-ray page too, and a Blu-ray on
         the 4K one."""
+        texts = self._film_pages(title, year, kind)
+        return None if texts is None else list(dict.fromkeys(
+            line for text in texts for line in parse_extras(text)))
+
+    def cuts(self, title: str, year: str, kind: str) -> list[ListedCut] | None:
+        """The cuts of this film the site gives a length for (:func:`parse_cuts`), or
+        None when it cannot say which film this is."""
+        texts = self._film_pages(title, year, kind)
+        return None if texts is None else list(dict.fromkeys(
+            cut for text in texts for cut in parse_cuts(text)))
+
+    def _film_pages(self, title: str, year: str, kind: str) -> list[str] | None:
+        """The film's page for this kind of disc, and the other of Blu-ray and 4K."""
         kinds = {"uhd": ("uhd", "bluray"), "bluray": ("bluray", "uhd"),
                  "dvd": ("dvd",)}.get(kind, ())
         query = search_query(title)
@@ -566,8 +632,7 @@ class Site:
         entries = self._search(query)
         if entries is None:
             return None
-        found: list[str] = []
-        answered = False
+        texts: list[str] = []
         for page_kind in kinds:
             fid = pick(entries, title, year, page_kind)
             if not fid:
@@ -576,9 +641,8 @@ class Site:
                               None, FILM_PAGE_DAYS)
             if text is None:
                 return None
-            answered = True
-            found += [line for line in parse_extras(text) if line not in found]
-        return found if answered else None
+            texts.append(text)
+        return texts or None
 
     def _search(self, query: str) -> list | None:
         if query not in self._searches:

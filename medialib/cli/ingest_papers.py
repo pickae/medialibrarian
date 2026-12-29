@@ -39,6 +39,7 @@ from medialib.lib import (
     aiscansheets,
     clioptions,
     console,
+    instructions,
     llmclient,
     llmroster,
     papergraph,
@@ -96,13 +97,19 @@ O | <phases> | Run these phases over the library instead of ingesting
           folders, pdfs, ocr, retracted and tags. A dry run unless
           -w is given.
 w |  | With -O: carry out what the dry run only prints.
+P | <text> | With -A: your own instructions for which of your existing
+          collections a paper is filed in, e.g. "surveys go into Reading
+          list only", and for which headings of a scanned paper become
+          bookmarks. Not used for finding out which paper a PDF is, its
+          date or its text. With -O, folders or ocr has to be among the
+          phases.
 """
 
 OPT_VARS = ("p:preview c:collection d:discover a:everyPdf j:jobs m:moveUsed "
-            "i:overrides O:onlyPhases w:write")
+            "i:overrides O:onlyPhases w:write P:instructions")
 OPT_COLUMN = 10
 OPT_LONG = ("h:help p:preview c:collection d:discover a:all j:jobs "
-            "m:move-used i:overrides O:only w:write")
+            "m:move-used i:overrides O:only w:write P:prompt")
 
 USAGE_TAIL = """
 
@@ -140,6 +147,13 @@ _WANTED = ("date", "abstractNote", "DOI")
 # The types the metadata phase looks up: what a catalogue of papers holds.
 _LOOKED_UP = frozenset({"journalArticle", "conferencePaper", "preprint",
                         "bookSection", "thesis", "report", "document"})
+
+
+def _steered(phases: Sequence[str]) -> list[llmroster.Task]:
+    """What ``phases`` do that -P has a say in."""
+    return [task for phase, task in (
+        ("folders", llmroster.PAPER_COLLECTION),
+        ("ocr", llmroster.PDF_STRUCTURE)) if phase in phases]
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -1440,6 +1454,12 @@ def main(argv: list, program: str = "ingest-papers",
     except clioptions.UsageError as error:
         clioptions.refuse_usage(declaration, error.message)
         return 1
+    steered = _steered(phases if only else ["folders"])
+    if clioptions.refuse_instructions(
+            declaration, result,
+            bool(steered and runcontext.get(runcontext.AI_VARIABLE)),
+            "needs -A, and folders or ocr among the phases of an -O"):
+        return 1
 
     if only and result.positionals:
         sys.stdout.write(clioptions.no_args_text(declaration))
@@ -1521,6 +1541,7 @@ def main(argv: list, program: str = "ingest-papers",
         run = Run(store, library, sources, scratch, writing=writing,
                   every_pdf="a" in result.given, collection=collection,
                   jobs=jobs, move_used=move_used, overrides=overrides)
+        instructions.announce(steered)
         models = llmroster.run_models((llmroster.PAPER_READ,
                                       llmroster.PAPER_IDENTIFY,
                                       llmroster.PAPER_COLLECTION,

@@ -35,7 +35,7 @@ import sys
 from collections.abc import Mapping, Sequence
 
 __all__ = ["BOOK_TAG_FIELDS", "CLASSICAL_TAG_FIELDS", "COVER_SUFFIXES", "VORBIS_SUFFIXES",
-           "MP4_SUFFIXES", "MUSIC_TAG_FIELDS", "embed_chapters", "embed_cover",
+           "MP4_SUFFIXES", "MUSIC_TAG_FIELDS", "add_tags", "embed_chapters", "embed_cover",
            "fill_book_tags", "has_tag", "read_book_tags", "remove_cover",
            "set_tag", "tag"]
 
@@ -489,6 +489,88 @@ def fill_book_tags(audio: str, tags: Mapping[str, str],
         return 1
     if written is not None:
         written.extend(added)
+    return 0
+
+
+# ffprobe's names for the tags that have a place of their own, per container.
+# Every other one goes in under its own name.
+_VORBIS_NAMES = {"album_artist": "ALBUMARTIST", "track": "TRACKNUMBER",
+                 "disc": "DISCNUMBER", "comment": "DESCRIPTION"}
+_MP4_ATOMS = {"title": "\xa9nam", "artist": "\xa9ART", "album_artist": "aART",
+              "album": "\xa9alb", "composer": "\xa9wrt", "date": "\xa9day",
+              "genre": "\xa9gen", "comment": "\xa9cmt", "copyright": "cprt",
+              "description": "desc", "synopsis": "ldes", "grouping": "\xa9grp",
+              "lyrics": "\xa9lyr", "show": "tvsh", "sort_name": "sonm",
+              "sort_artist": "soar", "sort_album": "soal",
+              "sort_album_artist": "soaa", "sort_composer": "soco"}
+_MP4_COUNTS = {"track": "trkn", "disc": "disk"}
+_MP3_FRAMES = {"title": "TIT2", "artist": "TPE1", "album_artist": "TPE2",
+               "album": "TALB", "composer": "TCOM", "date": "TDRC",
+               "genre": "TCON", "copyright": "TCOP", "publisher": "TPUB",
+               "language": "TLAN", "performer": "TPE3", "encoded_by": "TENC",
+               "grouping": "TIT1", "track": "TRCK", "disc": "TPOS",
+               "title-sort": "TSOT", "artist-sort": "TSOP", "album-sort": "TSOA"}
+
+
+def _count(text: str) -> tuple[int, int] | None:
+    """"3/12" as (3, 12), and None for what is no count."""
+    number, _, total = text.partition("/")
+    try:
+        pair = int(number), int(total or 0)
+    except ValueError:
+        return None
+    return pair if all(0 <= part < 65536 for part in pair) else None
+
+
+def add_tags(audio: str, tags: Mapping[str, str]) -> int:
+    """Write ``tags``, by ffprobe's names in lower case, into an Opus, FLAC, Ogg,
+    MP4 or MP3 file, each over what it held under that name."""
+    lower = audio.lower()
+    try:
+        if lower.endswith(VORBIS_SUFFIXES):
+            handle = _open(audio)
+            for name, text in tags.items():
+                handle[_VORBIS_NAMES.get(name, name.upper())] = text
+            handle.save()
+        elif lower.endswith(MP4_SUFFIXES):
+            from mutagen.mp4 import MP4, MP4FreeForm
+
+            mp4 = MP4(audio)
+            if mp4.tags is None:
+                mp4.add_tags()
+            for name, text in tags.items():
+                count = _count(text) if name in _MP4_COUNTS else None
+                if count:
+                    mp4[_MP4_COUNTS[name]] = [count]
+                elif name in _MP4_ATOMS:
+                    mp4[_MP4_ATOMS[name]] = [text]
+                else:
+                    mp4["----:com.apple.iTunes:" + name.upper()] = [
+                        MP4FreeForm(text.encode("utf-8"))]
+            mp4.save()
+        elif lower.endswith(MP3_SUFFIXES):
+            from mutagen import id3
+            from mutagen.mp3 import MP3
+
+            mp3 = MP3(audio)
+            if mp3.tags is None:
+                mp3.add_tags()
+            frames = mp3.tags
+            if frames is None:
+                return 1
+            for name, text in tags.items():
+                if name == "comment":
+                    frames.add(id3.COMM(encoding=3, lang="und", desc="", text=[text]))
+                elif name in _MP3_FRAMES:
+                    frames.add(getattr(id3, _MP3_FRAMES[name])(
+                        encoding=3, text=[text]))
+                else:
+                    frames.add(id3.TXXX(encoding=3, desc=name.upper(), text=[text]))
+            mp3.save()
+        else:
+            return 1
+    except Exception:
+        return 1
     return 0
 
 

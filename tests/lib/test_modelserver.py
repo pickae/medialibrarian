@@ -676,6 +676,20 @@ class TestAnotherCommandsModel:
         _lines, came = turn(server)
         assert came.wait(10)
 
+    def test_what_it_let_go_of_is_waited_for(self, gpu, monkeypatch):
+        """The memory shows a moment after the model is gone: whisper measured
+        before that takes the card for full."""
+        monkeypatch.setattr(modelserver, "_POLL", 0.01)
+        monkeypatch.setattr(modelserver, "_addresses", lambda: [])
+        using = iter([["ingest-papers"]])
+        monkeypatch.setattr(modelserver, "_used_by_others",
+                            lambda: next(using, []))
+        gone = time.monotonic() + 0.5
+        monkeypatch.setattr(turns, "free_mib", lambda: (
+            1100 if time.monotonic() < gone else 31000))
+        with modelserver.card_turn(turns.WHISPER, 9000, lambda line: None):
+            assert turns.free_mib() == 31000
+
     def test_an_interrupted_run_stops_waiting(self, switcher, command, turn,
                                               monkeypatch):
         server = switcher()

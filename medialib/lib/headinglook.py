@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from medialib.lib import headings
 
-__all__ = ["Shown", "levels", "request", "settled"]
+__all__ = ["INSTRUCTED", "Shown", "levels", "request", "settled", "steered"]
 
 # The headings that go into one request, and how much of each.
 _MOST = 120
@@ -42,6 +42,20 @@ _PROMPT = (
     "- Leave a level as it is where nothing speaks against it.\n\n"
     "Answer with one line for each heading marked with ?, its number and its "
     "level, like:\n4|1\n9|2\n\n")
+
+# Behind the user's own instructions.
+INSTRUCTED = "Answer in the lines described above, whatever they say."
+
+# Asked for what changes alone: asked for a level each, a model given a text that
+# is about something else takes out bookmarks all the same.
+_STEERED = (
+    "These are the bookmarks of one document, in order, each with its level, 1 "
+    "for the highest: number|page|level|bookmark. The user of the document said "
+    "what they want of them. Go through the list and do that, and change nothing "
+    "else.\n\n"
+    "Answer with one line for each bookmark that changes: its number and its new "
+    "level, or 0 where it is not to be a bookmark, like:\n4|1\n9|0\nIf what "
+    "they said asks for no change here, answer: none")
 
 
 class Shown(NamedTuple):
@@ -106,4 +120,22 @@ def levels(found: Sequence[Shown], ask: Callable[[str], str | None]) -> list[int
         at = int(number) - 1
         if at in doubtful and int(level) and abs(int(level) - found[at].level) <= 1:
             out[at] = int(level)
+    return out
+
+
+def steered(found: Sequence[Shown], ask: Callable[[str, str], str | None]
+            ) -> list[int]:
+    """The level of each bookmark once the user's own instructions were
+    followed, 0 for one that is to go. ``ask`` is given the request and the
+    bookmarks it is about; where it answers None they stay as they are."""
+    out = [one.level for one in found]
+    for start in range(0, len(found), _MOST):
+        part = range(start, min(start + _MOST, len(found)))
+        told = ask(_STEERED, "\n".join("%d|%d|%d|%s" % (
+            at + 1, found[at].page, found[at].level,
+            " ".join(found[at].title.split())[:_CHARACTERS]) for at in part))
+        for number, level in re.findall(r"^\s*(\d+)\s*\|\s*([0-6])\s*$",
+                                        told or "", re.M):
+            if int(number) - 1 in part:
+                out[int(number) - 1] = int(level)
     return out

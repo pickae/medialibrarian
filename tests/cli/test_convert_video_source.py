@@ -51,6 +51,17 @@ class TestTheMasteringDisplayOfASource:
         assert display("smpte2084", [HDR10PLUS, MASTERING, LIGHT]) == (
             MASTER + " 1000,400")
 
+    def test_an_av1_source_is_read_in_the_same_units(self, display):
+        """Its fractions have a denominator of their own."""
+        assert display("smpte2084", [{
+            "side_data_type": "Mastering display metadata",
+            "red_x": "46399/65536", "red_y": "19137/65536",
+            "green_x": "11141/65536", "green_y": "52232/65536",
+            "blue_x": "8585/65536", "blue_y": "3015/65536",
+            "white_point_x": "20493/65536", "white_point_y": "21561/65536",
+            "min_luminance": "82/16384", "max_luminance": "1024000/256"}]) == (
+            MASTER + " 0,0")
+
     def test_no_light_level_record_is_zero_zero(self, display):
         assert display("smpte2084", [MASTERING]) == MASTER + " 0,0"
 

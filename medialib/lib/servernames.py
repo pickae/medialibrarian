@@ -53,9 +53,10 @@ class Renames(NamedTuple):
 class Layout(NamedTuple):
     """What one server needs of the names in a library."""
 
-    # A film's folder and the names in it; and whether to write version labels
-    # as editions, where the server has those.
-    film: Callable[[str, Sequence[str], bool], Renames]
+    # A film's folder and the names in it; whether to write version labels as
+    # editions, where the server has those; and whether the names are to be read
+    # by the other server as well.
+    film: Callable[[str, Sequence[str], bool, bool], Renames]
     # A show's folder, as the server reads it.
     show: Callable[[str], str]
     # What is wrong with an episode's name that no rename puts right, "" for
@@ -138,10 +139,11 @@ def _taken_along(names: Sequence[str], stems: dict[str, str]) -> tuple[list, str
 
 
 def to_jellyfin(folder: str, names: Sequence[str],
-                _editions: bool = False) -> Renames:
+                _editions: bool = False, both: bool = False) -> Renames:
     """The renames after which Jellyfin takes the versions in a film's folder
     for versions of one film: none where it does already, or where there is
-    only one."""
+    only one. With ``both`` an edition keeps Plex's tag, which Plex reads after a
+    dash as well, and which Jellyfin shows as it is written."""
     videos = [name for name in names if plexnames.is_video_name(name)]
     base, tag = plexnames.untagged_base(folder)
     if not tag:
@@ -155,9 +157,15 @@ def to_jellyfin(folder: str, names: Sequence[str],
     if not _several(versions):
         return Renames(folder)
     head = plexnames.folder_name(base, tag)
+
+    def written(name: str, one: _Version) -> str:
+        tag = plexnames.EDITION_RE.search(name) if both else None
+        return head + "".join(" - " + word for word in (
+            tag.group(0) if tag else one.edition, one.part) if word) \
+            + (plexnames.OLD_LABEL if one.kept else "")
+
     files, why = _taken_along(names, {
-        name: head + "".join(" - " + word for word in (one.edition, one.part) if word)
-        + (plexnames.OLD_LABEL if one.kept else "") for name, one in versions.items()})
+        name: written(name, one) for name, one in versions.items()})
     return Renames(folder, why=why) if why else Renames(head, files)
 
 
@@ -173,9 +181,11 @@ def _is_edition(label: str) -> bool:
         and not _RESOLUTION.match(label)
 
 
-def to_plex(folder: str, names: Sequence[str], editions: bool = False) -> Renames:
+def to_plex(folder: str, names: Sequence[str], editions: bool = False,
+            both: bool = False) -> Renames:
     """The renames after which Plex reads the id of a film's folder and files,
-    and with ``editions`` its versions as editions, where it has several."""
+    and with ``editions`` its versions as editions, where it has several. With
+    ``both`` these keep the dashes that Jellyfin tells them by."""
     stems = {name: _curly(plexnames.video_stem(name)) for name in names
              if plexnames.is_video_name(name)}
     notes = []
@@ -193,8 +203,8 @@ def to_plex(folder: str, names: Sequence[str], editions: bool = False) -> Rename
                          "characters" % (one.edition, PLEX_EDITION_MAX))
             continue
         tag = "".join(plexnames.ID_TAG_RE.findall(stems[name])[:1])
-        stems[name] = " ".join(filter(None, (
-            base, tag, "{edition-%s}" % one.edition, one.part)))
+        stems[name] = (" - " if both else " ").join(filter(None, (
+            " ".join(filter(None, (base, tag))), "{edition-%s}" % one.edition, one.part)))
     files, why = _taken_along(names, stems)
     return Renames(folder, why=why) if why \
         else Renames(_curly(folder), files, notes=notes)

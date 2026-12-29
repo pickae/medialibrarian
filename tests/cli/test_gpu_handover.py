@@ -94,9 +94,15 @@ def test_another_command_is_using_the_model(machine, switcher):
     other = subprocess.Popen(
         [sys.executable, "-c",
          "import sys, time, urllib.request\n"
-         "from medialib.lib import modelserver\n"
+         "from medialib.lib import gpu, modelserver\n"
          "modelserver.note_asked(sys.argv[1]); " + ask + "\n"
-         "print('asked', flush=True); time.sleep(6)\n"
+         "print('asked', flush=True)\n"
+         # In use until the run has come for the card, and seen that it is.
+         "until = time.monotonic() + 60\n"
+         "while not gpu.records(modelserver._WANTING) "
+         "and time.monotonic() < until:\n"
+         "    time.sleep(0.1)\n"
+         "time.sleep(4)\n"
          # Whoever took the model away would have it load again here.
          + ask, server.url], env=env, stdout=subprocess.PIPE, text=True)
     try:

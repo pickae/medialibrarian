@@ -217,12 +217,15 @@ PDF_STRUCTURE = Task(
     requires=("vision",), prefers=("local", "cheap"), lean="light",
     effort="none", window=4096,
     batching=llmbatch.Batching(PDF_STRUCTURE_BATCH_VARIABLE, item_tokens=40,
-                               answer_tokens=8, base_tokens=400))
+                               answer_tokens=8, base_tokens=400),
+    instructed="which headings of a scanned PDF become bookmarks, and on "
+    "which level")
 DOCUMENT_LATEX = Task(
     "document-latex", "transcribe the pages of a scanned document into LaTeX",
     # one page to a request (ailatex's measurement): its picture, the
     # instructions and up to 6,000 tokens back
-    requires=("vision",), lean="precise", effort="none", window=12000)
+    requires=("vision",), lean="precise", effort="none", window=12000,
+    instructed="how a document recreated in LaTeX is written")
 DOCUMENT_TIKZ = Task(
     "document-tikz", "redraw a scanned document's drawings in TikZ, and tell "
     "whether they match", requires=("vision",), prefers=("reasoning",),
@@ -344,7 +347,8 @@ PAPER_COLLECTION = Task(
     batching=llmbatch.Batching(PAPER_COLLECTION_BATCH_VARIABLE,
                                item_tokens=300, answer_tokens=80,
                                base_tokens=7000),
-    effort="low")
+    effort="low",
+    instructed="which existing Zotero collections a paper is filed in")
 PAPER_DATE = Task(
     "paper-date", "search the web for a paper's missing or fuller publication "
     "date (year, month and day)",

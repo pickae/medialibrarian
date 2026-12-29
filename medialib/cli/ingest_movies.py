@@ -45,6 +45,7 @@ from medialib.lib import (
     diskturn,
     durationcheck,
     editionchapters,
+    encoderesume,
     enums,
     filmrecord,
     languages,
@@ -120,8 +121,9 @@ P | <text> | with -A: your own instructions for the chapters and for
                   They make no step ask a model that would not, and no other
                   step is given them. With -O, one of layout, commentary,
                   names, chapters and extras-chapters has to be named.
-w |  | with -O layout, tagging, subtitles, names or backups: carry
-                  out what their dry run only lists. On its own it is refused.
+w |  | with -O layout, tagging, subtitles, names, multicut or backups:
+                  carry out what their dry run only lists. On its own it is
+                  refused.
 i | <file> | a list a dry run left, read back: with -O tagging the
                   unmatched list, filled in with ids; with -O layout the
                   layout plan, as you edited it. A dry run unless -w is
@@ -143,7 +145,8 @@ ONLY_PHASES = ("layout", "roles", "ocr", "tagging", "subtitles", "commentary",
                "backups")
 
 # Of those, the ones whose dry run -w carries out.
-ONLY_WRITES = ("layout", "tagging", "subtitles", "names", "backups")
+ONLY_WRITES = ("layout", "tagging", "subtitles", "names", "multicut",
+               "backups")
 
 # Of those, the ones that ask a language model, and so need -A.
 ONLY_NEEDS_AI = ("extras-chapters",)
@@ -181,8 +184,8 @@ USAGE_TAIL = """
     extras-chapters  chapters the extras by the language model (-A)
     plex             compares each film with the Plex library's copy, and
                      carries over what it lacks
-    multicut         reports how the cuts of one film differ, and whether they
-                     could be one file
+    multicut         reports how the cuts of one film differ, and with -w
+                     writes one file that plays them all
     backups          drops the (old) originals whose copies pass the checks
 
     Dependencies
@@ -1481,9 +1484,11 @@ def _names_in(directory: str) -> list:
 
 def _prune_held_out(parent: str, dirs: list) -> None:
     """An os.walk's next folders, less the ones the run holds out (the shows
-    ingest-series is for, see :func:`treewalk.holding_out`)."""
+    ingest-series is for, see :func:`treewalk.holding_out`) and what is kept
+    there of a half-encoded film."""
     dirs[:] = [name for name in dirs
-               if not treewalk.is_held_out(os.path.join(parent, name))]
+               if not encoderesume.is_folder(name)
+               and not treewalk.is_held_out(os.path.join(parent, name))]
 
 
 def _folders_below(root: str, min_depth: int = 1) -> list:

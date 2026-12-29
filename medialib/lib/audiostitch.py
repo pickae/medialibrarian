@@ -666,7 +666,9 @@ def verify(made: Plan, path: str) -> list[str]:
     place = 0.0
     for step in made.steps:
         one = step.piece
-        # Past what the join itself may cost, and where there is a sound.
+        # Past what the join itself may cost, and where there is a sound. A decoder that
+        # has just begun can give another one, so a single place says nothing.
+        nowhere = False
         for into in (0.1, one.seconds / 2, one.seconds * 0.9):
             if into < _LISTEN_REACH or \
                     into + _LISTEN_SECONDS + _LISTEN_REACH > one.seconds:
@@ -677,12 +679,16 @@ def verify(made: Plan, path: str) -> list[str]:
                 _heard(path, 0, place + into - _LISTEN_REACH,
                        _LISTEN_SECONDS + 2 * _LISTEN_REACH))
             if off is None:
-                wrong.append("the piece at %.3f s is not in its place" % place)
-            elif off != off:
+                nowhere = True
                 continue
-            elif abs(off) > 0.025:
+            if off != off:
+                continue
+            nowhere = False
+            if abs(off) > 0.025:
                 wrong.append("the piece at %.3f s is %.0f ms off"
                              % (place, off * 1000))
             break
+        if nowhere:
+            wrong.append("the piece at %.3f s is not in its place" % place)
         place += one.seconds
     return wrong

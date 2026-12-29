@@ -11,7 +11,7 @@ carrying over chapters and cover art.
 | **Writes** | the converted files under `<outputDir>`; with `-c`, the rest copied verbatim beside them |
 | **Input** | file extensions lower-cased and `.jpeg` renamed to `.jpg`; nothing else is changed |
 | **Reruns** | an up-to-date output is skipped (`-R output` encodes it again) |
-| **Network** | online cover lookup for standalone tracks without a cover (`coverSearch`), and under `-A` the language model's server (the cover search and chapters) |
+| **Network** | online cover lookup for standalone tracks without a cover (`coverSearch`), Audible's chapter list for an audiobook with numbered chapters (`audibleChapters`), and under `-A` the language model's server (the cover search and chapters) |
 
 ## Default behavior
 
@@ -20,7 +20,9 @@ With no options, a run:
 - writes **Opus at 46 kbps**, in mono or stereo as the source is, wider sources downmixed (`-e`, `-b`, `-d`, `-a`)
 - re-encodes only what is at or above 90 kbps (50 kbps in a mono run; `-T`), or in a format not worth keeping, and **leaves smaller files out of the output** ([below](#what-gets-re-encoded); `-c` copies them)
 - **splits long files** into chunks that encode in parallel, when that finishes the run sooner ([below](#what-gets-re-encoded))
+- keeps the source's tags, those of the maker's own among them, such as `AUDIBLE_ASIN`
 - carries chapters and cover art over, and copies images across ([below](#cover-art))
+- names chapters that are only numbered from Audible's list, where the source says which audiobook it is ([how](generate-chapters.md#chapters-that-are-only-numbered))
 - writes a transcript found beside a source into its output ([below](#transcripts)), and a chapter file found beside it ([below](#a-chapter-file-beside-a-source))
 - **lower-cases file extensions in the input**, and renames `.jpeg` to `.jpg`
 - runs one encoder per CPU thread (`-j`)
@@ -175,7 +177,9 @@ settings. The transcript is the sidecar where there is one. Otherwise the
 outputs are transcribed by `transcribe-audio` once all the encoding is done, and
 that transcript goes into the output with the chapters. A source with chapters
 of its own keeps them, with [better titles](generate-chapters.md#better-titles)
-in the output. A rerun tries again only for
+in the output, and those that are only numbered
+[get names](generate-chapters.md#chapters-that-are-only-numbered). That happens
+as each file is encoded; for files converted already it is `-O`'s work, as below. A rerun tries again only for
 outputs that still have none. Without a usable model, `-A` is refused before
 anything is encoded.
 
