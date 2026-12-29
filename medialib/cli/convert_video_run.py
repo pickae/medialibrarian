@@ -307,8 +307,8 @@ class Run:
         if enlarged:
             enc_width, enc_height = enlarged
 
-        # Film grain: measure THIS source, so a clean file is not given grain it
-        # never had and a grainy one gets as much as it actually has.
+        # Film grain: measure THIS source, which is how strongly the encoder
+        # denoises it. What the encode then lost is given back in finish().
         source_grain = ""
         if settings.grain_probe_wanted:
             pausecontrol.wait_while_paused()
@@ -378,9 +378,8 @@ class Run:
             and not settings.grain_option
             and settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
         )
-        (settings.grain_level, settings.grain_probe_wanted,
-         settings.grain_auto) = startup._settle_grain(
-            settings, settings.grain_option)
+        settings.grain_level, settings.grain_probe_wanted = \
+            startup._settle_grain(settings, settings.grain_option)
 
     def _settle_svt_build(self, plan: Plan) -> None:
         """Pick the SVT-AV1 build THIS file is encoded with, from the builds
@@ -401,9 +400,7 @@ class Run:
         use = probes.svt_use(
             settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
             and not settings.grain_option,
-            pq,
-            startup.grain_estimated(settings.video_profile,
-                                    settings.grain_option))
+            pq)
         binary = probes.svt_build_for_file(builds, use, settings.svt_fork)
         if not binary:
             return
@@ -1027,6 +1024,9 @@ class Run:
             shutil.rmtree(directory, ignore_errors=True)
             return 1
 
+        if settings.grain_probe_wanted and not settings.upscale_size:
+            encode.match_grain(relative, directory, settings)
+
         # Written into the video before the mux rather than into the finished
         # file, so a failure here costs nothing but the HDR10+ itself.
         kept_hdr10plus = bool(hdr10plus_metadata) and hdr.restore_hdr10plus(
@@ -1348,9 +1348,7 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
             use = probes.USE_GRAIN_TUNE
         elif probes.pq_source_to_convert(settings):
             fork_use = "its PQ variance-boost curve on a PQ source"
-            use = (probes.USE_PQ_AUTO_GRAIN
-                   if startup.grain_estimated(settings.video_profile, grain)
-                   else probes.USE_PQ)
+            use = probes.USE_PQ
         else:
             use = probes.USE_SDR
         rank = probes.SvtBuildRank(fork_use, use, settings.svt_fork)

@@ -24,8 +24,10 @@ from medialib.lib import (
     enums,
     formatting,
     gpu,
+    grainmatch,
     modelserver,
     pausecontrol,
+    ramscratch,
     runlog,
     safety,
     scenecuts,
@@ -666,6 +668,58 @@ def _mux_with_mkvmerge(relative: str, directory: str, source: str,
     except OSError:
         pass
     return 0
+
+
+def match_grain(relative: str, directory: str, settings) -> bool:
+    """The grain the finished video-only intermediate lost of its source,
+    measured and written into it as AV1's own, in place of what the encoder
+    guessed ahead of the encode (:mod:`medialib.lib.grainmatch`). The picture is
+    not encoded again. True when it was; a failure leaves the encode with the
+    encoder's own grain, and never costs it."""
+    video = os.path.join(directory, "video.mkv")
+    source = os.path.join(settings.input_dir, relative)
+    width, height, _order, _sar = videosource.video_dimensions(source)
+    filters = rules.video_filter_args(
+        width, height, settings.max_resolution, settings.crop,
+        settings.dolby_vision_to_hdr10).removeprefix(" -vf ")
+    try:
+        need = str(os.path.getsize(video))
+    except OSError:
+        need = ""
+    scratch, _on_disk, status = ramscratch.ram_scratch_dir_for(
+        need, "convertVideoGrain", settings.output_dir)
+    if status != 0:
+        log("WARNING: Film grain: no scratch directory could be created, keeping "
+            "the encoder's own estimate: %s" % relative)
+        return False
+    ramscratch.add_exit_cleanup([scratch])
+    log("Film grain: measuring what the encode lost: %s" % relative)
+    matched = os.path.join(scratch, "video.mkv")
+    reason = ""
+    try:
+        found = grainmatch.match(source, video, matched, filters=filters)
+    except grainmatch.Failed as failed:
+        reason = str(failed)
+    else:
+        if videosource._media_duration(matched) \
+                < videosource._media_duration(video) - 1:
+            reason = "the rewritten video came out shorter than the encode"
+        else:
+            failure = safety.put_in_place(matched, video)
+            if failure:
+                reason = "the rewritten video could not replace the encode (%s)" \
+                    % failure
+    ramscratch.release_exit_cleanup([scratch])
+    if reason:
+        if not safety.abort_requested():
+            log("WARNING: Film grain: %s, keeping the encoder's own estimate: %s"
+                % (reason, relative))
+        return False
+    log("Film grain: %s, measured in %d places and given back in %d scene(s): %s"
+        % ("none was lost" if not found.share
+           else "%d %% of the source's was lost" % round(100 * found.share),
+           found.places, found.scenes, relative))
+    return True
 
 
 def write_video_only(relative: str, directory: str, reason: str,
