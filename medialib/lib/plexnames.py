@@ -56,10 +56,15 @@ def _naming() -> "mediaserver.Naming":
     return mediaserver.naming().naming
 
 
-def _labels_editions() -> bool:
-    """Whether the server writes an edition as a version label after the
-    name, rather than as a tag."""
-    return _naming().edition == "label"
+def _dashed() -> bool:
+    """Whether an edition and a part are each held off the name with a dash, which
+    is what a server that reads version labels tells them by."""
+    return _naming().edition != "tag"
+
+
+def _edition_text(edition: str) -> str:
+    """An edition as the name writes it: a version label, or the tag."""
+    return edition if _naming().edition == "label" else "{edition-%s}" % edition
 
 
 # A film's id tag, anywhere in the name, written either way. The server reads
@@ -454,10 +459,10 @@ def converted_stem(stem: str) -> str:
     at = _part_start(stem)
     head, part = stem[:at].rstrip(), stem[at:].strip()
     span = _edition_span(stem)
-    if not span and not _labels_editions():
-        return "%s {edition-%s}%s" % (head, CONVERTED_EDITION,
-                                      " " + part if part else "")
-    label = CONVERTED_EDITION
+    if not span and not _dashed():
+        return "%s %s%s" % (head, _edition_text(CONVERTED_EDITION),
+                            " " + part if part else "")
+    label = _edition_text(CONVERTED_EDITION)
     if span:
         head = stem[:span[0]].rstrip()
         label = "%s %s" % (" ".join(span[2].split()), CONVERTED_EDITION)
@@ -607,16 +612,14 @@ def plex_stem(base: str, tag: str, edition: str, part: str) -> str:
     """The name the server wants, assembled in the one order that works: the
     film, its id, its edition, and the stacking token last. The edition is
     written the way the mediaServerNaming setting writes editions - the
-    server's own tag, or its version label after the name. A server that reads
-    labels takes the part for the end of one, and is given the same dash."""
+    server's own tag, or its version label after the name, or the tag held off
+    like a label, which both read. A server that reads labels takes the part for
+    the end of one, and is given the same dash."""
     stem = base + " " + tag if tag else base
     if edition:
-        if _labels_editions():
-            stem += " - " + edition
-        else:
-            stem += " {edition-" + edition + "}"
+        stem += (" - " if _dashed() else " ") + _edition_text(edition)
     if part:
-        stem += (" - " if _labels_editions() else " ") + part
+        stem += (" - " if _dashed() else " ") + part
     return stem
 
 
