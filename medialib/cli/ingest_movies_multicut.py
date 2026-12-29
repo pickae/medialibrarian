@@ -1,11 +1,10 @@
 """How the cuts of one film differ, and whether they could be one file: the films
 kept in several cuts, in one folder or as one here and one in the library, mapped
 against each other (:mod:`medialib.lib.cutmap`) and reported, and written as one file
-that plays each of them (:mod:`medialib.lib.multicut`) where the shorter ones are the
-longest with scenes left out.
+that plays each of them (:mod:`medialib.lib.multicut`).
 
 It runs on ``-O multicut``, which writes only with ``-w``, or in a full ingest where
-the ``multiCut`` setting says ``report`` or ``insert``.
+the ``multiCut`` setting says ``report``, ``insert`` or ``all``.
 
 The films' own files are opened for reading and nothing else, whatever happens: not
 deleted, renamed, or marked as replaced. The new file is made in a scratch folder,
@@ -14,6 +13,7 @@ checked frame by frame, and only then given its name.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from collections.abc import Callable, Iterable, Sequence
@@ -35,6 +35,7 @@ from medialib.lib import (
     mediaprobe,
     mediaserver,
     multicut,
+    ownscenes,
     padding,
     phaselog,
     plexcarry,
@@ -43,13 +44,14 @@ from medialib.lib import (
     ramscratch,
     safety,
     settings,
+    subtitletracks,
     toolcapture,
 )
 
-__all__ = ["LIST", "PHASE", "Cut", "groups", "how_joined", "lines", "report", "wanted",
-           "writes"]
+__all__ = ["LIST", "PHASE", "Cut", "adds_scenes", "groups", "how_joined", "lines",
+           "report", "wanted", "writes"]
 
-CHOICES = ("off", "report", "insert")
+CHOICES = ("off", "report", "insert", "all")
 
 PHASE = "comparing the cuts of one film"
 
@@ -68,13 +70,18 @@ def wanted() -> bool:
     value = (settings.value("multiCut") or "off").casefold()
     if value not in CHOICES:
         raise clioptions.UsageError(
-            'The multiCut setting says "%s". It is off, report or insert.' % value)
+            'The multiCut setting says "%s". It is off, report, insert or all.' % value)
     return value != "off"
 
 
 def writes() -> bool:
     """Whether a full ingest writes the multi-cut files too."""
-    return wanted() and settings.value("multiCut").casefold() == "insert"
+    return wanted() and settings.value("multiCut").casefold() in ("insert", "all")
+
+
+def adds_scenes() -> bool:
+    """Whether a full ingest writes them for cuts with scenes of their own too."""
+    return wanted() and settings.value("multiCut").casefold() == "all"
 
 
 class Cut(NamedTuple):
@@ -184,6 +191,19 @@ def _barred(backbone: Cut) -> str:
     return ""
 
 
+def _cannot_be_added(backbone: Cut, other: Cut) -> str:
+    """Why the shorter cut's own scenes cannot be put behind the longer cut, "" where
+    they can."""
+    if backbone.dolby_vision:
+        return "the longer cut is Dolby Vision, and the shorter one has scenes of its own"
+    if other.interlaced:
+        return "the shorter cut is interlaced, and has scenes of its own"
+    if backbone.codec != other.codec and backbone.codec not in ownscenes.CODECS:
+        return "the shorter cut has scenes of its own, which nothing encodes as %s" % (
+            backbone.codec or "the longer one")
+    return ""
+
+
 def how_joined(found: cutmap.CutMap, backbone: Cut, other: Cut) -> list[str]:
     """Whether one file could play both cuts, and what would have to be done to the
     scenes only the shorter one has."""
@@ -195,9 +215,8 @@ def how_joined(found: cutmap.CutMap, backbone: Cut, other: Cut) -> list[str]:
     if found.insert:
         said = ["could be one file: the shorter cut is the longer one with scenes left "
                 "out, so no picture has to be added"]
-    elif backbone.dolby_vision:
-        said = ["could not be one file: the longer cut is Dolby Vision, and the shorter "
-                "one has scenes of its own"]
+    elif why := _cannot_be_added(backbone, other):
+        said = ["could not be one file: " + why]
     else:
         differs = [what for what, mine, theirs in (
             ("codec", backbone.codec, other.codec),
@@ -365,16 +384,22 @@ def _standing(files: Sequence[str]) -> str:
     return ""
 
 
-def _joinable(pairs: Sequence[_Pair]) -> list[_Pair]:
-    """The cuts that go into one file with the longest: it with scenes left out."""
-    return [pair for pair in pairs if pair.found.insert and pair.found.only_backbone
+def _joinable(pairs: Sequence[_Pair], scenes: bool) -> list[_Pair]:
+    """The cuts that go into one file with the longest: it with scenes left out, and
+    with ``scenes`` also those that have scenes of their own."""
+    return [pair for pair in pairs
+            if (pair.found.only_backbone or pair.found.only_other)
+            and (pair.found.insert or (scenes and not _cannot_be_added(
+                pair.backbone, pair.other)))
             and not _barred(pair.backbone)
             and pair.backbone.path == pairs[0].backbone.path]
 
 
-def _marks(pairs: Sequence[_Pair]) -> list[tuple[float, str]]:
-    """The film's chapters in the time of the longest cut: its own, or another cut's
-    where only that has names, or any at all."""
+def _marks(pairs: Sequence[_Pair], added: _Added | None = None
+           ) -> list[tuple[float, str]]:
+    """The film's chapters in the time of the file: the longest cut's own, or another
+    cut's where only that has names, or any at all; and those that begin in the
+    ``added`` scenes."""
     longest = pairs[0].backbone.path
     own = chapterdb.existing_chapters(longest)
     best = own if own and own.names else None
@@ -387,11 +412,249 @@ def _marks(pairs: Sequence[_Pair]) -> list[tuple[float, str]]:
         across = acrosscuts.across(pair.found, pair.other.path)
         best = theirs
         marks = list(acrosscuts.chapters(theirs, across.passages, across.seconds).chapters)
+    for one in added.scenes if added else ():
+        theirs = chapterdb.existing_chapters(one.pair.other.path)
+        for start, name in zip(theirs.starts, theirs.names, strict=False) if theirs else ():
+            if one.start <= start < one.stop:
+                marks.append((one.at + start - one.start, name))
     return marks
 
 
-def _tracks(pairs: Sequence[_Pair], scratch: str, log: Callable[[str], None]
-            ) -> list[_Track]:
+# --- scenes only a shorter cut has ------------------------------------------------------
+
+
+class _Scene(NamedTuple):
+    """A scene of one of the shorter cuts, from ``start`` to ``stop`` in its file, and
+    where it is in the finished one: ``at``, in seconds, and its ``frames``."""
+
+    pair: _Pair
+    start: float
+    stop: float
+    at: float
+    frames: tuple[int, int]
+
+
+class _Added(NamedTuple):
+    """The ``scenes`` behind the film in its new ``picture``, when the film itself
+    ``ends``, and what the file has in place of tracks of the longest cut that do not
+    go on through the scenes: a file for each by the track's id."""
+
+    picture: ownscenes.Picture
+    scenes: tuple[_Scene, ...]
+    ends: float
+    instead: dict[int, str]
+
+
+def _with_scenes(pairs: Sequence[_Pair], scratch: str, log: Callable[[str], None]
+                 ) -> _Added | None:
+    """The scenes only the shorter cuts have, added to the picture; None where there
+    are none."""
+    own = [(pair, span) for pair in pairs for span in pair.found.only_other]
+    if not own:
+        return None
+    wanted = [ownscenes.Wanted(pair.other.path, span.first, span.end, pair.film.times)
+              for pair, span in own]
+    returns = [next((shared.backbone.first for shared in pair.found.shared
+                     if shared.other.first == span.end), None) for pair, span in own]
+    longest = pairs[0].backbone.path
+    with diskturn.turn(longest):
+        try:
+            picture = ownscenes.add(longest, wanted, returns, scratch)
+        except ownscenes.NotAdded as why:
+            raise _NotWritten("the shorter cut's own scenes could not be added: %s"
+                              % why) from why
+    late = {pair.other.path: multicut.begins(pair.other.path) for pair in pairs}
+    scenes = tuple(_Scene(
+        pair, span.start + late[pair.other.path], span.stop + late[pair.other.path],
+        float(picture.times[place[0]]), place)
+        for (pair, span), place in zip(own, picture.places, strict=True))
+    for scene, made in zip(scenes, picture.scenes, strict=True):
+        log("  adding %s - %s of the %s, %s" % (
+            _clock(scene.start), _clock(scene.stop), scene.pair.other.edition or "shorter cut",
+            "encoded anew: " + made.why if made.why else "copied as it is"))
+    count = len(pairs[0].longest.times)
+    ends = multicut.ranges(picture.times, ((0, count),))[0][1]
+    return _Added(picture, scenes, ends, {})
+
+
+def _heard_in(track: plexcompare.Audio, theirs: plexcompare.Profile,
+              ordinary: bool) -> plexcompare.Audio | None:
+    """What is heard in a scene of another cut where ``track`` of the longest one plays:
+    its soundtrack in that language, else the first. ``ordinary`` is whether the track
+    is a soundtrack, and no commentary, whose own words the other cut has not."""
+    same = [one for one in theirs.audio
+            if ordinary and one.language == track.language and not one.padded]
+    same.sort(key=lambda one: (one.codec != track.codec, one.channels != track.channels))
+    return (same or list(theirs.audio) or [None])[0]
+
+
+def _sound_goes_on(pairs: Sequence[_Pair], added: _Added, scratch: str,
+                   log: Callable[[str], None]) -> None:
+    """The longest cut's soundtracks continued through the added scenes, into
+    ``added.instead``. The packets of the film are never encoded for it: a track that
+    would need that ends with the film, and without the default one there is no file."""
+    longest = pairs[0].backbone
+    mine = plexcompare.read_profile(longest.path, longest.edition)
+    others = {pair.other.path: plexcompare.read_profile(pair.other.path, pair.other.edition)
+              for pair in pairs}
+    if mine is None or any(one is None for one in others.values()):
+        raise _NotWritten("the soundtracks could not be read")
+    default = plexcarry.filling(mine)
+    if default is None:
+        return
+    whole = {track.stream: audiostitch.piece(longest.path, track.stream)
+             for track in (*mine.audio, *mine.commentaries, *mine.others)}
+    for track in sorted((*mine.audio, *mine.commentaries, *mine.others),
+                        key=lambda one: one.stream != default.stream):
+        scenes = []
+        for one in added.scenes:
+            theirs = others[one.pair.other.path]
+            assert theirs is not None
+            heard = _heard_in(track, theirs, track in mine.audio)
+            if heard is not None:
+                scenes.append(padding.Added(
+                    audiostitch.piece(one.pair.other.path, heard.stream),
+                    one.start, one.stop, one.at))
+        try:
+            if len(scenes) < len(added.scenes):
+                raise audiostitch.NotJoined("the shorter cut has no sound")
+            made = audiostitch.plan(padding.continued(
+                whole[track.stream], whole[default.stream], added.ends, scenes))
+            first = made.steps[0]
+            if first.way != audiostitch.COPY and made.codec != "flac":
+                raise audiostitch.NotJoined("the film's part would have to be encoded")
+            dest = os.path.join(scratch, "goes-on%d.mka" % track.stream)
+            with diskturn.turn(longest.path):
+                audiostitch.build(made, dest + ".part.mka", scratch)
+            wrong = audiostitch.verify(made, dest + ".part.mka")
+            if wrong:
+                raise audiostitch.NotJoined("; ".join(wrong))
+            _on_the_clock(dest + ".part.mka", first.piece.start, dest)
+        except audiostitch.NotJoined as why:
+            if track.stream == default.stream:
+                raise _NotWritten("the sound does not go on in the shorter cut's own "
+                                  "scenes: %s" % why) from why
+            log("  %s ends with the longest cut: %s" % (track.name or track.language, why))
+            continue
+        added.instead[track.track] = dest
+
+
+def _on_the_clock(path: str, starts: float, dest: str) -> None:
+    """``path`` moved to ``dest``, with its first sound at ``starts`` seconds."""
+    done = toolcapture.watched(
+        ["mkvmerge", "-q", "-o", dest, "--sync", "0:%d" % round(starts * 1000), path],
+        skipped="no multi-cut file was written", stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL)
+    if not toolcapture.warnings_at_most(done.returncode):
+        raise audiostitch.NotJoined("it could not be put in its place")
+    os.remove(path)
+
+
+def _text_tracks(path: str) -> list[dict]:
+    return [track for track in _identified(path) if track["type"] == "subtitles"
+            and subtitletracks.subtitle_form(track["properties"]["codec_id"]) == "text"]
+
+
+def _identified(path: str) -> list[dict]:
+    said = toolcapture.stdout_of(["mkvmerge", "-J", path])
+    try:
+        return json.loads(said).get("tracks") or []
+    except ValueError:
+        return []
+
+
+def _subtitle_goes_on(pairs: Sequence[_Pair], added: _Added, scratch: str,
+                      log: Callable[[str], None]) -> None:
+    """The longest cut's text subtitles with the lines of the added scenes, into
+    ``added.instead``."""
+    def kind(track: dict) -> tuple:
+        about = track["properties"]
+        return (about["codec_id"], about.get("language"), subtitletracks.subtitle_role(
+            about.get("track_name") or "", forced=bool(about.get("forced_track")),
+            hearing_impaired=bool(about.get("flag_hearing_impaired")),
+            commentary=bool(about.get("flag_commentary"))))
+
+    longest = pairs[0].backbone.path
+    lines: dict[int, str] = {}
+    mine = _text_tracks(longest)
+    for number, pair in enumerate(pairs):
+        passages = [acrosscuts.Passage(one.start, one.stop, one.at)
+                    for one in added.scenes if one.pair is pair]
+        theirs = {kind(track): track["id"] for track in reversed(_text_tracks(pair.other.path))}
+        wanted = {track["id"]: theirs[kind(track)] for track in mine if kind(track) in theirs}
+        if not passages or not wanted:
+            continue
+        texts = _extracted(pair.other.path, sorted(set(wanted.values())),
+                           os.path.join(scratch, "lines%d-" % number))
+        for track in mine:
+            text = texts.get(wanted.get(track["id"], -1))
+            if text:
+                moved = acrosscuts.moved_transcript(text, passages, _form(track))
+                lines[track["id"]] = lines.get(track["id"], "") + "".join(
+                    line for line in moved.splitlines(keepends=True)
+                    if _form(track) != "ass" or line.lstrip().startswith("Dialogue"))
+    own = _extracted(longest, [at for at, said in lines.items() if said.strip()],
+                     os.path.join(scratch, "film-"))
+    for at, text in own.items():
+        dest = os.path.join(scratch, "goes-on%d.%s" % (
+            at, "ass" if "[Script Info]" in text else "srt"))
+        with open(dest, "w", encoding="utf-8") as out:
+            out.write(text.rstrip("\n") + ("\n" if dest.endswith("ass") else "\n\n")
+                      + lines[at])
+        added.instead[at] = dest
+    left = [track for track in _identified(longest) if track["type"] == "subtitles"
+            and track["id"] not in added.instead]
+    if left:
+        log("  %s no lines in the added scenes" % _count(
+            len(left), "subtitle track has", "subtitle tracks have"))
+
+
+def _form(track: dict) -> str:
+    return "srt" if track["properties"]["codec_id"] == "S_TEXT/UTF8" else "ass"
+
+
+def _extracted(path: str, tracks: Sequence[int], stem: str) -> dict[int, str]:
+    """The text of subtitle ``tracks`` of a file, by their ids."""
+    if not tracks:
+        return {}
+    with diskturn.turn(path):
+        toolcapture.watched(
+            ["mkvextract", "-q", path, "tracks",
+             *("%d:%s%d.txt" % (at, stem, at) for at in tracks)],
+            skipped="the added scenes get no lines", stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL)
+    texts = {}
+    for at in tracks:
+        if os.path.isfile("%s%d.txt" % (stem, at)):
+            with open("%s%d.txt" % (stem, at), encoding="utf-8", errors="replace") as said:
+                texts[at] = said.read()
+    return texts
+
+
+def _in_the_file(across: acrosscuts.Across, pair: _Pair, added: _Added,
+                 whole: audiostitch.Piece) -> acrosscuts.Across:
+    """How the ``whole`` sound of a shorter cut goes into the file with the ``added``
+    scenes, by the clocks of the two files."""
+    theirs = multicut.begins(pair.other.path)
+    mine = multicut.begins(pair.backbone.path)
+    passages = [acrosscuts.Passage(one.start + theirs, one.stop + theirs, one.at + mine)
+                for one in across.passages]
+    passages += [acrosscuts.Passage(one.start, one.stop, one.at)
+                 for one in added.scenes if one.pair is pair]
+    kept = []
+    for one in passages:
+        start, stop = max(one.start, whole.start), min(one.stop, whole.end)
+        if stop > start:
+            kept.append(acrosscuts.Passage(start, stop, one.at + start - one.start))
+    ends = max(one.at + one.stop - one.start for one in added.scenes)
+    return acrosscuts.Across(tuple(kept), (cutmap.Span(0, 0, added.ends, ends),))
+
+
+# --- the soundtracks to add ---------------------------------------------------------------
+
+
+def _tracks(pairs: Sequence[_Pair], scratch: str, log: Callable[[str], None],
+            added: _Added | None = None) -> list[_Track]:
     """The soundtracks to add: those only another cut has, and a cut's own where what
     is heard at one of its joins is not the longest cut's."""
     longest = pairs[0].backbone
@@ -436,47 +699,102 @@ def _tracks(pairs: Sequence[_Pair], scratch: str, log: Callable[[str], None]
             log("  adding %s" % (track.name or track.language))
             dest = os.path.join(scratch, "track%d.mka" % len(done))
             whole = audiostitch.piece(pair.other.path, track.stream)
+            filled = audiostitch.piece(longest.path, filling.stream) if filling else None
+            goes = across
+            if added and fill:
+                # Every track goes through every scene of the file.
+                goes = _in_the_file(across, pair, added, whole)
+                filling, filled = fill, audiostitch.piece(added.instead[fill.track])
             with diskturn.turn(pair.other.path):
-                starts = padding.build(
-                    across, whole, whole, 0.0,
-                    audiostitch.piece(longest.path, filling.stream) if filling else None,
-                    filling.language if filling else "", dest)
+                starts = padding.build(goes, whole, whole, 0.0, filled,
+                                       filling.language if filling else "", dest)
             done.append(_Track(dest, track.name, track.language, starts,
                                kind == "commentary"))
     return done
 
 
-def _plays(pairs: Sequence[_Pair]) -> list[multicut.Play]:
+def _plays(pairs: Sequence[_Pair], added: _Added | None = None) -> list[multicut.Play]:
     """The editions of the file: the longest cut whole, and the others."""
-    times = pairs[0].longest.times
+    count = len(pairs[0].longest.times)
+    times = added.picture.times if added else \
+        pairs[0].longest.times + multicut.begins(pairs[0].backbone.path)
     names = multicut.edition_names([pairs[0].backbone.edition,
                                     *(pair.other.edition for pair in pairs)])
-    marks = _marks(pairs)
-    late = multicut.begins(pairs[0].backbone.path)
+    marks = _marks(pairs, added)
+    film_ends = multicut.ranges(times, ((0, count),))[0][1]
 
     def play(name: str, frames: tuple[tuple[int, int], ...]) -> multicut.Play:
-        ranges = [(multicut.edge(times, first) + (late if first else 0.0),
-                   multicut.edge(times, end) + late) for first, end in frames]
-        return multicut.Play(name, frames, multicut.atoms(ranges, marks))
+        return multicut.Play(name, frames, multicut.atoms(
+            multicut.ranges(times, frames), marks, film_ends))
 
-    return [play(names[0], ((0, len(times)),))] + [
-        play(name, multicut.played(pair.found))
+    return [play(names[0], ((0, count),))] + [
+        play(name, multicut.played(pair.found, [
+            one.frames for one in added.scenes if one.pair is pair] if added else ()))
         for name, pair in zip(names[1:], pairs, strict=True)]
 
 
+_FLAGS = (("default_track", "--default-track-flag"), ("forced_track", "--forced-display-flag"),
+          ("enabled_track", "--track-enabled-flag"),
+          ("flag_commentary", "--commentary-flag"),
+          ("flag_hearing_impaired", "--hearing-impaired-flag"),
+          ("flag_visual_impaired", "--visual-impaired-flag"),
+          ("flag_original", "--original-flag"))
+
+
+def _as_it_was(track: dict) -> list[str]:
+    """The options that give the only track of a file what ``track`` has beside its
+    packets: name, language and flags."""
+    about = track["properties"]
+    said = ["--language", "0:" + str(about.get("language_ietf") or about.get("language")
+                                     or "und")]
+    if about.get("track_name"):
+        said += ["--track-name", "0:" + about["track_name"]]
+    for name, option in _FLAGS:
+        if name in about:
+            said += [option, "0:%d" % bool(about[name])]
+    return said
+
+
+def _film_with(backbone: str, added: _Added) -> list[str]:
+    """What mkvmerge takes for the longest cut with the ``added`` scenes: the new
+    picture, the tracks that go on, and the rest from the cut's own file, in its order."""
+    had = _identified(backbone)
+    video = next(track for track in had if track["type"] == "video")
+    others = [track for track in had if track["type"] != "video"]
+    argv = [*_as_it_was(video), "--no-chapters", "--no-global-tags", added.picture.path,
+            "--no-video"]
+    for kind, option in (("audio", "audio"), ("subtitles", "subtitle")):
+        kept = [str(track["id"]) for track in others
+                if track["type"] == kind and track["id"] not in added.instead]
+        argv += ["--%s-tracks" % option, ",".join(kept)] if kept else [
+            "--no-audio" if kind == "audio" else "--no-subtitles"]
+    argv += ["--no-chapters", backbone]
+    order, number = ["0:0"], 2
+    for track in others:
+        if track["id"] in added.instead:
+            argv += [*_as_it_was(track), "--no-chapters", "--no-global-tags",
+                     added.instead[track["id"]]]
+            order.append("%d:0" % number)
+            number += 1
+        else:
+            order.append("1:%d" % track["id"])
+    return ["--track-order", ",".join(order), *argv]
+
+
 def _muxed(backbone: str, tracks: Sequence[_Track], plays: Sequence[multicut.Play],
-           files: Sequence[str], scratch: str) -> str:
+           files: Sequence[str], scratch: str, added: _Added | None = None) -> str:
     made = os.path.join(scratch, "film.mkv")
     written = {"chapters.xml": multicut.chapters_xml(plays),
                "tags.xml": multicut.tags_xml(plays, files, plexnames.film_key(
-                   os.path.splitext(os.path.basename(files[0]))[0]))}
+                   os.path.splitext(os.path.basename(files[0]))[0]),
+                   [made.why for made in added.picture.scenes] if added else ())}
     for name, text in written.items():
         with open(os.path.join(scratch, name), "w", encoding="utf-8") as out:
             out.write(text)
     argv = ["mkvmerge", "-q", "-o", made,
             "--chapters", os.path.join(scratch, "chapters.xml"),
             "--global-tags", os.path.join(scratch, "tags.xml"),
-            "--no-chapters", backbone]
+            *(_film_with(backbone, added) if added else ("--no-chapters", backbone))]
     for track in tracks:
         argv += ["--sync", "0:%d" % round(track.starts * 1000),
                  "--language", "0:" + (track.language or "und"),
@@ -515,10 +833,12 @@ def _wrong(made: str, pairs: Sequence[_Pair], plays: Sequence[multicut.Play],
     return said
 
 
-def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None]) -> str:
+def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None],
+           own_scenes: bool = True) -> str:
     """The multi-cut file of a film made, checked and put beside its cuts; what to say
-    of it. The scratch folder is all that is ever removed."""
-    joined = _joinable(pairs)
+    of it. The scratch folder is all that is ever removed. ``own_scenes`` is whether cuts
+    with scenes of their own are joined too."""
+    joined = _joinable(pairs, own_scenes)
     if not joined:
         return ""
     backbone = joined[0].backbone.path
@@ -527,8 +847,10 @@ def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None])
     target = target_of(files)
     folder = os.path.dirname(target)
     size = os.path.getsize(backbone)
-    scratch, on_disk, status = ramscratch.ram_scratch_dir_for(
-        str(round(size * 1.1)), "multiCut", folder)
+    # With scenes added, the new picture is there beside the finished file.
+    branched = any(not pair.found.insert for pair in joined)
+    scratch, _on_disk, status = ramscratch.ram_scratch_dir_for(
+        str(round(size * (3.3 if branched else 1.1))), "multiCut", folder)
     if status:
         return "not written: no scratch folder could be made"
     ramscratch.add_exit_cleanup([scratch])
@@ -536,11 +858,15 @@ def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None])
         if ramscratch.free_bytes(folder) < size * 1.1:
             raise _NotWritten("there is not enough room for another %.1f GB"
                               % (size / 1e9))
-        plays = _plays(joined)
-        tracks = _tracks(joined, scratch, log)
+        added = _with_scenes(joined, scratch, log)
+        plays = _plays(joined, added)
+        if added:
+            _sound_goes_on(joined, added, scratch, log)
+            _subtitle_goes_on(joined, added, scratch, log)
+        tracks = _tracks(joined, scratch, log, added)
         safety.exit_if_aborted()
         log("  writing one file with %s" % " and ".join(play.name for play in plays))
-        made = _muxed(backbone, tracks, plays, files, scratch)
+        made = _muxed(backbone, tracks, plays, files, scratch, added)
         safety.exit_if_aborted()
         log("  checking every frame of it against the cuts")
         wrong = _wrong(made, joined, plays, len(tracks))
@@ -564,10 +890,10 @@ def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None])
 
 
 def report(root: str, name: str, script_dir: str, log: Callable[[str], None], *,
-           library: bool = True, write: bool = False) -> int:
+           library: bool = True, write: bool = False, own_scenes: bool = True) -> int:
     """The films under ``root`` that there are several cuts of, mapped and written to
-    this folder's list and the screen, and with ``write`` as one file each; how many
-    there are."""
+    this folder's list and the screen, and with ``write`` as one file each, those with
+    ``own_scenes`` in a shorter cut only where that says so; how many there are."""
     named = _library(log) if library else lambda _movie: []
     several = groups(plexphase.films(root), named)
     written: list[str] = []
@@ -581,7 +907,8 @@ def report(root: str, name: str, script_dir: str, log: Callable[[str], None], *,
             said, pairs = ([], []) if standing else _mapped(files, ripped)
             for line in said:
                 log("  " + line)
-            end = standing or (_write(files, pairs, log) if write else "")
+            end = standing or (_write(files, pairs, log, own_scenes) if write
+                               else "")
             if end:
                 log("  " + end)
                 said.append(end)

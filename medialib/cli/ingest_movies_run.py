@@ -2396,7 +2396,8 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
 
     if multicutphase.wanted():
         multicutphase.report(root, name, state.script_dir, log,
-                             write=multicutphase.writes())
+                             write=multicutphase.writes(),
+                             own_scenes=multicutphase.adds_scenes())
         safety.exit_if_aborted()
 
     if "junk" not in omit:

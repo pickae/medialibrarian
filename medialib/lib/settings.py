@@ -302,7 +302,8 @@ SETTINGS: tuple[Setting, ...] = (
             "and writes how they differ, as `-O multicut` does by hand; or "
             "`insert`, which also writes one more file that plays every cut, as "
             "`-wO multicut` does, where the shorter ones are the longest with "
-            "scenes left out. It reads the files whole, several minutes a film",
+            "scenes left out; or `all`, which writes that file too where they have "
+            "scenes of their own. It reads the files whole, several minutes a film",
             ("ingest-movies",), "off"),
     Setting("joinFilmParts", "Whether ingest-movies joins a split film's "
             "stacked parts (`Part1`, `Part2`, … or `cd1`, `cd2`, …) into one "

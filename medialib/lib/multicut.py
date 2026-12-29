@@ -1,8 +1,8 @@
 """One Matroska file that plays several cuts of a film.
 
 The longest cut is stored whole, and each cut is an *ordered edition*: a list of the
-ranges the player shows one after the other. This is for films whose other cuts are
-the longest one with scenes left out, so that no picture has to be added.
+ranges the player shows one after the other. Scenes only another cut has are stored
+behind the end of the longest one (:mod:`medialib.lib.ownscenes`).
 
   editions   :func:`played` says which frames a cut plays, :func:`atoms` turns them and
              the film's chapters into an edition's ranges. A range starts and ends half
@@ -31,7 +31,7 @@ from medialib.lib import cutmap, editionchapters, mediaprobe
 from medialib.lib.chapterdb import _stamp
 
 __all__ = ["TAG", "Atom", "Play", "atoms", "begins", "chapters_xml", "edition_names", "identity",
-           "made_from", "other_at_joins", "played", "tags_xml", "wrong"]
+           "made_from", "other_at_joins", "played", "ranges", "tags_xml", "wrong"]
 
 TAG = "MEDIALIB_MULTICUT"
 
@@ -70,8 +70,8 @@ class Atom(NamedTuple):
 
 
 class Play(NamedTuple):
-    """One cut: its ``name``, the ``frames`` of the longest cut it plays, as (first,
-    end) with ``end`` past the last, and its ``atoms``."""
+    """One cut: its ``name``, the ``frames`` of the file it plays, as (first, end) with
+    ``end`` past the last, and its ``atoms``."""
 
     name: str
     frames: tuple[tuple[int, int], ...]
@@ -81,12 +81,16 @@ class Play(NamedTuple):
 # --- the editions -------------------------------------------------------------------
 
 
-def played(found: cutmap.CutMap) -> tuple[tuple[int, int], ...]:
-    """The frames of the longest cut the other one plays, those that follow each other
-    in both as one range."""
+def played(found: cutmap.CutMap, places: Sequence[tuple[int, int]] = ()
+           ) -> tuple[tuple[int, int], ...]:
+    """The frames of the file the other cut plays, those that follow each other in both
+    as one range. ``places`` are the frames in the file of each scene only it has."""
+    parts = [(shared.other.first, shared.backbone.first, shared.backbone.end)
+             for shared in found.shared]
+    parts += [(span.first, *place) for span, place in
+              zip(found.only_other, places, strict=False)]
     ranges: list[tuple[int, int]] = []
-    for shared in found.shared:
-        first, end = shared.backbone.first, shared.backbone.end
+    for _at, first, end in sorted(parts):
         if ranges and ranges[-1][1] == first:
             ranges[-1] = (ranges[-1][0], end)
         else:
@@ -114,22 +118,33 @@ def edge(times, frame: int) -> float:
     return (float(times[frame - 1]) + float(times[frame])) / 2
 
 
-def atoms(ranges: Sequence[tuple[float, float]], marks: Sequence[tuple[float, str]]
-          ) -> tuple[Atom, ...]:
+def ranges(times, frames: Sequence[tuple[int, int]]) -> list[tuple[float, float]]:
+    """From when to when the ``frames`` of a file are played. No range reaches past the
+    time its last frame is shown for, where something else is stored after it."""
+    step = cutmap._middle_step(times)
+    return [(max(edge(times, first), float(times[first]) - step) if first else 0.0,
+             min(edge(times, end), float(times[end - 1]) + step))
+            for first, end in frames]
+
+
+def atoms(ranges: Sequence[tuple[float, float]], marks: Sequence[tuple[float, str]],
+          film_ends: float = float("inf")) -> tuple[Atom, ...]:
     """The ranges of an edition, in seconds, divided at the chapters ``marks``. A
     chapter that begins in a scene the cut has not begins where the film goes on, and
-    one that a join interrupts goes on hidden."""
+    one that a join interrupts goes on hidden. A range behind ``film_ends`` is a scene
+    of the cut's own: the chapter before it goes on in it."""
     done: list[Atom] = []
     listed: set[int] = set()
     for start, end in ranges:
         running = max((at for at, mark in enumerate(marks)
-                       if mark[0] <= start + _AT_START), default=-1)
+                       if mark[0] <= start + _AT_START
+                       and (start < film_ends or mark[0] >= film_ends)), default=-1)
         begins = [(start, running)] + [
             (mark[0], at) for at, mark in enumerate(marks)
-            if at > running and mark[0] < end - _AT_START]
+            if at > running and start + _AT_START < mark[0] < end - _AT_START]
         for (begin, at), (stop, _after) in zip(
                 begins, [*begins[1:], (end, -1)], strict=True):
-            name = marks[at][1] if at >= 0 else ""
+            name = marks[at][1] if at >= 0 else done[-1].name if done else ""
             done.append(Atom(begin, stop, name, at < 0 or at in listed))
             listed.add(at)
     return tuple(done)
@@ -188,10 +203,12 @@ def identity(path: str) -> list:
     return [os.path.basename(path), about.st_size, about.st_mtime_ns]
 
 
-def tags_xml(plays: Sequence[Play], files: Sequence[str], title: str) -> str:
+def tags_xml(plays: Sequence[Play], files: Sequence[str], title: str,
+             added: Sequence[str] = ()) -> str:
     """The tags as a Matroska tag file: each edition's title, the film's own ``title``,
     and what the file was made from: all the ``files`` of the film that were looked at,
-    and what each cut plays."""
+    and what each cut plays. ``added`` says of each scene behind the film why it was
+    encoded, "" for a copied one."""
     tags = ET.Element("Tags")
     for number, play in enumerate(plays):
         tag = ET.SubElement(tags, "Tag")
@@ -205,7 +222,8 @@ def tags_xml(plays: Sequence[Play], files: Sequence[str], title: str) -> str:
     _simple(tag, "TITLE", title)
     _simple(tag, TAG, json.dumps({
         "files": sorted(identity(path) for path in files),
-        "cuts": [{"name": play.name, "frames": play.frames} for play in plays]}))
+        "cuts": [{"name": play.name, "frames": play.frames} for play in plays],
+        **({"added": [why or "copied" for why in added]} if added else {})}))
     return _written(tags)
 
 
@@ -376,9 +394,12 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
 
 
 def _sound_wrong(made: cutmap.Film, longest: cutmap.Film, found: cutmap.CutMap,
-                 later: float = 0.0) -> str:
+                 later: float = 0.0, own: cutmap.Film | None = None,
+                 scenes: Sequence[cutmap.Shared] = ()) -> str:
     """Whether the sound after a join is not at its place, which is where the longest
-    cut's file has it. That file starts ``later`` than the finished one, in seconds."""
+    cut's file has it. That file starts ``later`` than the finished one, in seconds.
+    The sound of the cut's ``own`` ``scenes``, by where they are in the finished file
+    and in the cut, is held against the cut's."""
     if made.loudness is None or longest.loudness is None:
         return ""
     for one in found.shared:
@@ -386,7 +407,34 @@ def _sound_wrong(made: cutmap.Film, longest: cutmap.Film, found: cutmap.CutMap,
         if by is not None and abs(by - _hop(later)) > _IN_STEP:
             return "its sound is %d ms off after %s" % (
                 (by - _hop(later)) * 10, _clock(one.other.start))
+    if own is None or own.loudness is None:
+        return ""
+    lags = sorted(by for one in found.shared
+                  if (by := _apart(longest.loudness, own.loudness, one)) is not None)
+    usual = lags[len(lags) // 2] if lags else 0
+    for one in scenes:
+        by = _apart(made.loudness, own.loudness, one)
+        if by is not None and abs(by - usual) > _IN_STEP:
+            return "its sound is %d ms off in its own scene at %s" % (
+                (by - usual) * 10, _clock(one.other.start))
     return ""
+
+
+def _scenes_in(found: cutmap.CutMap, frames: Sequence[tuple[int, int]], times,
+               ) -> list[cutmap.Shared]:
+    """The scenes only the other cut has, by where the file has them, when its edition
+    plays ``frames`` and they are shown at ``times``."""
+    done, played_so_far = [], 0
+    starts: dict[int, int] = {}
+    for first, end in frames:
+        starts[played_so_far] = first
+        played_so_far += end - first
+    for span in found.only_other:
+        if (there := starts.get(span.first)) is not None:
+            at = float(times[there])
+            done.append(cutmap.Shared(
+                cutmap.Span(there, there + span.frames, at, at + span.seconds), span))
+    return done
 
 
 def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
@@ -407,7 +455,9 @@ def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
     later = begins(longest.path) - starts
     own: list[tuple[cutmap.CutMap | None, cutmap.Film]] = [(None, longest), *others]
     compared = [editions[at] for at in which] if which else editions
-    for edition, (found, film) in zip(compared, own, strict=True):
+    frames = [plays[at].frames for at in which] if which else [
+        play.frames for play in plays]
+    for edition, played_frames, (found, film) in zip(compared, frames, own, strict=True):
         shown = _shown(edition, times)
         why = _picture_wrong(made, shown, film, found)
         frame = cutmap._middle_step(film.times)
@@ -417,7 +467,8 @@ def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
         if not why and abs(edition.seconds - length) > 2 * frame + 0.001 * len(plays):
             why = "it plays %s, not %s" % (_clock(edition.seconds), _clock(length))
         if not why and found is not None:
-            why = _sound_wrong(made, longest, found, later)
+            why = _sound_wrong(made, longest, found, later, film,
+                               _scenes_in(found, played_frames, made.times))
         if why:
             said.append("%s: %s" % (edition.name, why))
     return said

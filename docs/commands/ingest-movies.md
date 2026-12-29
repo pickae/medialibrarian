@@ -70,7 +70,7 @@ These are read from the environment:
 | `mediaServerNaming` | the server the names are written for, where it is not `mediaServer` | `mediaServer`; the names are then written and read the way that server spells them |
 | `subtitleOcrEngines` | the engines a picture subtitle is read with, in the order to try them | the order below |
 | `llmModels`, `llmUrl`, … | the language-model roster (see [Language models](../models.md)): a model that sees pictures serves the `vision` OCR engine (`subtitle-ocr` task) | `vision` is not tried; paddle and tesseract still are |
-| `multiCut` | what a full ingest does about a film kept in [several cuts](#several-cuts-of-one-film): `off`, `report` how they differ, or `insert`, which also writes [one file that plays them all](#one-file-that-plays-every-cut--wo-multicut) where the shorter ones are the longest with scenes left out | `off` |
+| `multiCut` | what a full ingest does about a film kept in [several cuts](#several-cuts-of-one-film): `off`, `report` how they differ, `insert`, which also writes [one file that plays them all](#one-file-that-plays-every-cut--wo-multicut) where the shorter ones are the longest with scenes left out, or `all`, which writes it too where they have scenes of their own | `off` |
 | `joinFilmParts` | joining a split film's stacked parts into one file ([details](#split-films)) | `on`; `off` leaves the parts stacked, as the server stacks them |
 | `losslessAudioTarget` | the codec the lossless audio is converted to | `opus`, at a per-channel target bitrate; `flac` takes the channels as they are, up to eight of them |
 | `carryBetterAudio` | taking a [better soundtrack](#plex-comparison) from the library's copy in a language the film has: `on`, `add` or `off` | `on` |
@@ -1468,14 +1468,15 @@ could be one file: the shorter cut is the longer one with scenes left out, so no
 - **What it costs.** Both files are read and decoded whole, which takes minutes a
   film.
 
-A full ingest does this last of all where the `multiCut` setting says `report` or
-`insert`. It is `off` by default.
+A full ingest does this last of all where the `multiCut` setting says `report`,
+`insert` or `all`. It is `off` by default.
 
 ### One file that plays every cut (`-wO multicut`)
 
-**`-wO multicut` writes one more file, which a player offers as separate cuts**, for
-the films whose shorter cuts are the longest one with scenes left out. The `multiCut`
-setting `insert` has a full ingest do it too.
+**`-wO multicut` writes one more file, which a player offers as separate cuts.** The
+`multiCut` setting has a full ingest do it too: with `insert` for the films whose
+shorter cuts are the longest one with scenes left out, with `all` also for those whose
+shorter cuts have scenes of their own.
 
     Your Film (2020) {imdb-tt0000000} {edition-Multi-Cut}.mkv
 
@@ -1485,9 +1486,17 @@ setting `insert` has a full ingest do it too.
 
 - **Your files stay.** The cuts' own files are only read: they are not changed, renamed
   or deleted, and nothing counts them as replaced.
-- **The picture** is the longest cut's, copied as it is. Nothing is encoded, so the
+- **The picture** is the longest cut's, copied as it is and never encoded, so the
   shorter cuts play in that file's resolution and quality.
-- **Sound and subtitles** are the longest cut's. Soundtracks only another cut has,
+- **Scenes only a shorter cut has** are stored after the end of the longest one, where
+  only that cut plays them. They are copied where codec, size, bit depth and dynamic
+  range are the film's. Otherwise those scenes alone are encoded in its format: scaled
+  and padded to its frame, and brought to its dynamic range. The report names each
+  scene, and why it was encoded.
+- **Sound and subtitles** are the longest cut's, and go on through the added scenes in
+  that cut's own sound and, for text subtitles, its lines. A soundtrack that would have
+  to be encoded whole for that ends with the longest cut; where it is the default one,
+  no file is written. Soundtracks only another cut has,
   such as a commentary or a dub, are added,
   [filled with the film's own sound](#plex-comparison) in the scenes they lack and named
   for their cut: `Commentary: Director (Theatrical Cut, padded)`. Subtitles only another
@@ -1506,9 +1515,11 @@ setting `insert` has a full ingest do it too.
 - **Running it again** does nothing while the cuts are unchanged. If one was changed,
   the file is written anew. A file of that name this command did not make is left alone,
   and nothing is written.
-- **Not written:** films where the shorter cut has scenes of its own, and an interlaced
-  or VC-1 longest cut.
+- **Not written:** an interlaced or VC-1 longest cut; and, where the shorter cut has
+  scenes of its own, a longest cut in Dolby Vision or in a codec other than H.264, HEVC
+  and AV1, unless the other is the same, and an interlaced shorter one.
 - **Room:** it is as large as the longest cut, and needs that much free space beside it.
+  With scenes added it needs about three times as much while it is made.
 
 ## Chaptering the extras (`-A`)
 
