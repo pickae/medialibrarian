@@ -17,12 +17,17 @@ Providers:
                         public feed holds the fifty or so latest diary entries.
                         The first run needs an export. As the target, it gets a
                         file to upload.
+    trakt[=<account>]   A Trakt account: the one signed in, or the one named. The
+                        first run, in a terminal, gives a code to enter on
+                        Trakt's site.
 Environment:
     plexUrl             The Plex server, e.g. http://192.168.1.10:32400
     plexToken           Its X-Plex-Token.
     jellyfinUrl         The Jellyfin server, e.g. http://192.168.1.10:8096
     jellyfinApiKey      An API key it made (Dashboard > API Keys).
     jellyfinUser        The user whose library this is.
+    traktClientId       The client id of an application made at
+                        https://app.trakt.tv/settings/apps/api/new
     tmdbApiKey          Finds films the two sides have under other titles.
 Options:
     -f, --from <provider>
