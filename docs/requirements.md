@@ -131,7 +131,9 @@ Along the way:
 - **the old binary is kept** beside the new one as `<name>.<old version>.bak`,
   and the swap is a rename, so a run that is using the old one carries on;
 - **a pipx venv in use is left alone**, to be updated once the run is over;
-- **major releases are held** for cargo tools and DuckDB until `--allow-major`.
+- **major releases are held** for cargo tools and DuckDB until `--allow-major`;
+- **a pinned pipx venv stays as it is**: one held with `pipx pin`, or installed
+  with a version bound such as `ruff==0.16.5`.
 
 Besides the tools a command checks for, it also updates the packages beets'
 plugins need for `ingest-music`: the Discogs client, as the

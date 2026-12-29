@@ -38,6 +38,8 @@ How it behaves, and why:
   * **Major versions are held** for the sources that use semantic versions
     (cargo crates, DuckDB) until ``--allow-major``; a major release is the one
     allowed to break what the commands ask of it.
+  * **A pinned pipx venv stays pinned**, whether by ``pipx pin`` or by the
+    version bound it was installed with.
   * **One failure does not stop the rest.** Each step's outcome is in the
     summary at the end, and the exit status is 1 when any step failed.
 """
@@ -448,6 +450,19 @@ def normalise(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def pipx_hold(name: str, main: dict) -> str | None:
+    """Why the venv's version is to stay as it is: ``pipx pin``, or an install
+    from a spec with an upper or exact bound. ``pipx upgrade`` drops the bound,
+    so it has to be left out here."""
+    if main.get("pinned"):
+        return "pinned (pipx unpin %s releases it)" % name
+    spec = main["package_or_url"]
+    requirement = spec.split(";", 1)[0]  # a marker's comparisons bound nothing
+    if "://" not in requirement and re.search(r"==|~=|!=|<", requirement):
+        return "installed as %s" % spec
+    return None
+
+
 def check_pipx_venv(name: str, meta: dict, venv_dir: Path) -> list[Row]:
     main = meta["metadata"]["main_package"]
     pip_args = main.get("pip_args") or []
@@ -476,6 +491,9 @@ def check_pipx_venv(name: str, meta: dict, venv_dir: Path) -> list[Row]:
     installed = main.get("package_version", "")
     for p in outdated:
         if normalise(p["name"]) == package:
+            held = pipx_hold(name, main)
+            if held:
+                return [Row("pipx", name, installed, p["latest_version"], HELD, held)]
             bound = helper_upper_bound(name) if name in PIPX_RUN_PACKAGES.values() \
                 else None
             if bound is not None and version_key(p["latest_version"])[0] >= bound:
