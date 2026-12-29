@@ -104,6 +104,30 @@ def test_once_the_row_is_gone_lines_are_written_plainly(capsys):
     assert _stderr(capsys) == "==> after\n"
 
 
+def test_a_last_word_ends_the_row_for_every_process(tmp_path, capsys):
+    _on_a_terminal()
+    said = ["counted"]
+    shown = console.Console(str(tmp_path))
+    shown.show(lambda: said[0], travels=False)
+    worker = pickle.loads(pickle.dumps(shown))
+    worker.render = lambda: "drawn by a worker"
+    said[0] = console.LastWord("done")
+    capsys.readouterr()
+    shown.tick()
+    worker.write("a line\n")
+    shown.tick()
+    shown.hide()
+    assert _stderr(capsys) == "\rdone\033[K\n\r\033[Ka line\n"
+
+
+def test_a_row_shown_again_after_its_last_word_is_drawn(tmp_path, capsys):
+    _on_a_terminal()
+    shown = console.Console(str(tmp_path))
+    shown.show(lambda: console.LastWord("done"))
+    shown.show(lambda: "again")
+    assert _stderr(capsys) == "\rdone\033[K\n\ragain\033[K"
+
+
 def test_off_a_terminal_a_line_brings_no_row_with_it(capsys):
     """Off a terminal the row is a periodic heartbeat, so a line neither erases
     anything nor prints the row again after itself."""
