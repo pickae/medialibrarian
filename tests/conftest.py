@@ -383,6 +383,9 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # And a settings file that is not there, so no case - nor a command a case
     # starts - reads the settings of the machine the suite runs on.
     monkeypatch.setenv("CLI_SETTINGS_FILE", str(scratch / "no-settings-file"))
+    # The cache likewise. The lock WhisperX is installed under is in it: a case whose
+    # stub takes its time under that lock would keep every other case waiting.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.mktemp("cache")))
 
     # The ffmpeg ladder's rungs past PATH are absolute paths into the MACHINE -
     # /opt/ffmpeg/bin, /usr/local/bin, /usr/bin, $HOME/.local/bin - and a caller
@@ -407,6 +410,7 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # listens on: a CLI case that runs a whole ingest over tagged folders would
     # otherwise ask the real ones about every film in its fixture.
     monkeypatch.setenv("chapterDbSite", "http://127.0.0.1:9")
+    monkeypatch.setenv("audibleChaptersSite", "http://127.0.0.1:9")
     monkeypatch.setenv("dvdCompareSite", "http://127.0.0.1:9/")
     # And no cover is looked for online: a fixture book or track without one
     # would otherwise ask the real catalogues. The search's own cases turn it
@@ -433,8 +437,11 @@ def private_workspace(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("zoteroDataDir", str(scratch / "no-zotero"))
     # Nor is a language model asked to settle an unmatched film folder.
     monkeypatch.setenv("filmIdentifyLlm", "off")
+    # Nor to read the episode names no rule can.
+    monkeypatch.setenv("episodeNamesLlm", "off")
     # Nor is a language model asked about ambiguous film folders or cuts.
     monkeypatch.setenv("ambiguousEditionsLlm", "off")
+    monkeypatch.setenv("multiCutLlm", "off")
     # Nor for commentary naming or disc-page disambiguation.
     monkeypatch.setenv("commentaryNamesLlm", "off")
     # Nor is a language model asked to sort unmatched movie extras.

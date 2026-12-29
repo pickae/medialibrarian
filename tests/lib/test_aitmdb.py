@@ -448,7 +448,9 @@ class TestTmdbLookupIntegration:
         )
         assert unmatched == []
         assert near_misses == []
-        assert suggestions == {}
+        # Kept for the id list, so the run that writes need not ask again.
+        assert suggestions == {"Mirage (2001)": (
+            "tt0101001", "high", "May festival release matches file clues.")}
         assert len(planned) == 2
         assert any("model matched (high, runtime fits)" in line for line in lines)
         assert folder.exists()
@@ -573,3 +575,121 @@ class TestTmdbLookupIntegration:
         renamed = library / "Mirage (2001) {imdb-tt0101001}"
         assert renamed.is_dir()
         assert (renamed / "Mirage (2001) {imdb-tt0101001}.mkv").is_file()
+
+
+class TestAFilmNothingWasOfferedFor:
+    """The folder's name brings nothing up; the model says what the film is
+    called, and TMDb is asked under that."""
+
+    @pytest.fixture
+    def library(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("tmdbApiKey", "test-key")
+        monkeypatch.setenv(aitmdb.SWITCH_VARIABLE, "on")
+
+        def fake_curl(url: str, params):
+            if url.endswith("/search/movie"):
+                hit = dict(params).get("query", "").lower() == "mirage"
+                return json.dumps({"results": [
+                    {"id": 101, "title": "Mirage", "original_title": "Mirage",
+                     "release_date": "2001-05-10"}] if hit else []})
+            if url.endswith("/movie/101"):
+                return json.dumps({
+                    "id": 101, "title": "Mirage", "original_title": "Mirage",
+                    "release_date": "2001-05-10", "runtime": 100,
+                    "external_ids": {"imdb_id": "tt0101001"},
+                    "alternative_titles": {"titles": []},
+                    "translations": {"translations": []},
+                    "release_dates": {"results": []}})
+            return "{}"
+
+        monkeypatch.setattr(tmdbclient, "_curl", fake_curl)
+        monkeypatch.setattr(tmdbidentify, "_written_year", lambda _files: "2020")
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 6060.0)
+        folder = tmp_path / "Luftbild Xq (2001)"
+        folder.mkdir()
+        (folder / "Luftbild Xq (2001).mkv").write_bytes(b"movie")
+        return tmp_path
+
+    def _tag(self, library, monkeypatch, answer):
+        stub = _StubModel("test-llm", json.dumps(answer))
+        monkeypatch.setattr(llmroster, "optional", lambda _task: ([stub], ""))
+        unmatched: list[str] = []
+        lines: list[str] = []
+        tmdblookup.tag_plex_ids(str(library), lines.append, unmatched=unmatched)
+        return sorted(path.name for path in library.iterdir()), unmatched, stub
+
+    def test_takes_the_catalogues_name_and_id(self, library, monkeypatch):
+        folders, unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": "Mirage", "year": 2001, "confidence": "high"})
+        assert folders == ["Mirage (2001) {imdb-tt0101001}"]
+        assert [path.name for path in (library / folders[0]).iterdir()] == [
+            "Mirage (2001) {imdb-tt0101001}.mkv"]
+        assert unmatched == []
+
+    @pytest.mark.parametrize("answer", [
+        {"title": "Mirage", "year": 2001, "confidence": "medium"},
+        {"title": "No Such Film", "year": 2001, "confidence": "high"},
+        {"title": None},
+    ])
+    def test_an_unsure_or_unknown_name_changes_nothing(
+            self, library, monkeypatch, answer):
+        folders, unmatched, _stub = self._tag(library, monkeypatch, answer)
+        assert folders == ["Luftbild Xq (2001)"]
+        assert unmatched == ["Luftbild Xq (2001)"]
+
+    def test_a_running_time_that_does_not_fit_is_refused(
+            self, library, monkeypatch):
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 9000.0)
+        folders, _unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": "Mirage", "year": 2001, "confidence": "high"})
+        assert folders == ["Luftbild Xq (2001)"]
+
+    def test_a_folder_of_another_year_is_refused(self, library, monkeypatch):
+        (library / "Luftbild Xq (2001)").rename(library / "Luftbild Xq (1974)")
+        (library / "Luftbild Xq (1974)" / "Luftbild Xq (2001).mkv").rename(
+            library / "Luftbild Xq (1974)" / "Luftbild Xq (1974).mkv")
+        folders, _unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": "Mirage", "year": 2001, "confidence": "high"})
+        assert folders == ["Luftbild Xq (1974)"]
+
+    @pytest.mark.parametrize("year, said, taken", [
+        ("2001", "Mirage", True),
+        ("2002", "Mirage", False),
+        ("2001", "Mirages", False),
+    ])
+    def test_a_named_cut_needs_the_exact_title_and_year(
+            self, library, monkeypatch, year, said, taken):
+        name = "Luftbild Xq (%s)" % year
+        folder = library / "Luftbild Xq (2001)"
+        (folder / "Luftbild Xq (2001).mkv").rename(
+            folder / (name + " Extended Cut.mkv"))
+        folder.rename(library / name)
+        if said == "Mirages":
+            # Settled on a film that carries another title than the one given.
+            real = tmdbidentify.identify
+            monkeypatch.setattr(
+                tmdbidentify, "identify", lambda title, *args, **kwargs: real(
+                    "Mirage" if title == said else title, *args, **kwargs))
+        folders, unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": said, "year": 2001, "confidence": "high"})
+        if not taken:
+            assert folders == [name]
+            assert unmatched == [name]
+            return
+        assert folders == ["Mirage (2001) {imdb-tt0101001}"]
+        assert [path.name for path in (library / folders[0]).iterdir()] == [
+            "Mirage (2001) {imdb-tt0101001} {edition-Extended Cut}.mkv"]
+        assert unmatched == []
+
+    def test_an_unreadable_runtime_is_no_named_cut(self, library, monkeypatch):
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 0.0)
+        folders, _unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": "Mirage", "year": 2001, "confidence": "high"})
+        assert folders == ["Luftbild Xq (2001)"]
+
+    def test_off_asks_nothing(self, library, monkeypatch):
+        monkeypatch.setenv(aitmdb.SWITCH_VARIABLE, "off")
+        folders, _unmatched, stub = self._tag(library, monkeypatch, {
+            "title": "Mirage", "year": 2001, "confidence": "high"})
+        assert folders == ["Luftbild Xq (2001)"]
+        assert stub.calls == []

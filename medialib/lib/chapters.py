@@ -30,6 +30,7 @@ from medialib.lib import (
     mutagentags,
     runlog,
     safety,
+    tagcarry,
     toolcapture,
 )
 from medialib.lib.census import three_decimals
@@ -820,6 +821,10 @@ def write_chapters(target: str, chapter_lines: Sequence[str], tmp_dir: str,
         cannot = chapter_lines and not _flat_entries(probe(staged))
         safety.remove_quietly(staged)
         return CANNOT_HOLD if cannot else 1
+    if not book and _is_mp4(target) \
+            and not tagcarry.carry(tagcarry.tags_of(target), staged):
+        safety.remove_quietly(staged)
+        return 1
     return _move_over(staged, target)
 
 

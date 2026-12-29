@@ -73,7 +73,7 @@ __all__ = ["MODELS_VARIABLE", "LEAN_VARIABLE", "LEANS", "Task", "TASKS", "CHAPTE
            "COMIC_PAGE_CHECK", "COMIC_ADS", "COMIC_CROP_REVIEW", "COMIC_PDF_JUDGE",
            "COMIC_CHAPTERS", "COMIC_CONTENTS", "BOOK_TAGS", "AUDIO_CONTENT",
            "FILM_YEAR", "PAPER_READ", "PAPER_IDENTIFY", "PAPER_COLLECTION",
-           "PAPER_DATE", "FILM_IDENTIFY",
+           "PAPER_DATE", "FILM_IDENTIFY", "EPISODE_NAMES",
            "AMBIGUOUS_EDITIONS",
            "COMMENTARY_NAMES", "SPEAKER_NAMES", "DISC_EXTRAS",
            "BONUS_CATEGORY", "TRACK_ROLE",
@@ -217,12 +217,15 @@ PDF_STRUCTURE = Task(
     requires=("vision",), prefers=("local", "cheap"), lean="light",
     effort="none", window=4096,
     batching=llmbatch.Batching(PDF_STRUCTURE_BATCH_VARIABLE, item_tokens=40,
-                               answer_tokens=8, base_tokens=400))
+                               answer_tokens=8, base_tokens=400),
+    instructed="which headings of a scanned PDF become bookmarks, and on "
+    "which level")
 DOCUMENT_LATEX = Task(
     "document-latex", "transcribe the pages of a scanned document into LaTeX",
     # one page to a request (ailatex's measurement): its picture, the
     # instructions and up to 6,000 tokens back
-    requires=("vision",), lean="precise", effort="none", window=12000)
+    requires=("vision",), lean="precise", effort="none", window=12000,
+    instructed="how a document recreated in LaTeX is written")
 DOCUMENT_TIKZ = Task(
     "document-tikz", "redraw a scanned document's drawings in TikZ, and tell "
     "whether they match", requires=("vision",), prefers=("reasoning",),
@@ -350,13 +353,15 @@ PAPER_COLLECTION = Task(
     batching=llmbatch.Batching(PAPER_COLLECTION_BATCH_VARIABLE,
                                item_tokens=300, answer_tokens=80,
                                base_tokens=7000),
-    effort="low")
+    effort="low",
+    instructed="which existing Zotero collections a paper is filed in")
 PAPER_DATE = Task(
     "paper-date", "search the web for a paper's missing or fuller publication "
     "date (year, month and day)",
     requires=("web",), prefers=("reasoning",), effort="medium")
 FILM_IDENTIFY = Task(
-    "film-identify", "pick which offered film matches an unmatched folder",
+    "film-identify", "pick which offered film matches an unmatched folder, "
+    "or name the film where none was offered",
     prefers=("web", "reasoning"), lean="precise", effort="medium")
 AMBIGUOUS_EDITIONS = Task(
     "ambiguous-editions", "classify stray movie files and identify film "
@@ -406,6 +411,10 @@ SUBTITLE_ADS = Task("subtitle-ads", "spot advert cues in a subtitle",
                     batching=llmbatch.Batching(SUBTITLE_ADS_BATCH_VARIABLE,
                                                item_tokens=1500, answer_tokens=150,
                                                base_tokens=1500), effort="none")
+EPISODE_NAMES = Task(
+    "episode-names", "read which show, season and episode a video is where "
+    "its name cannot be read by rule", prefers=("web", "reasoning"),
+    effort="medium")
 EPISODE_SEAM = Task("episode-seam", "confirm where one episode ends and the "
                     "next begins in a file holding several",
                     prefers=("reasoning",), effort="low")
@@ -437,7 +446,7 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       DISC_EXTRAS, BONUS_CATEGORY,
                                       TRACK_ROLE, COMMENTARY_JUDGE,
                                       SUBTITLE_ADS, CURATED_LISTS,
-                                      EPISODE_SEAM)}
+                                      EPISODE_SEAM, EPISODE_NAMES)}
 
 
 def chapters_task(instructions: str) -> Task:

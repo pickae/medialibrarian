@@ -13,6 +13,7 @@ complete track in its place replaces it.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Sequence
 from typing import NamedTuple
@@ -20,8 +21,8 @@ from xml.sax.saxutils import escape
 
 from medialib.lib import acrosscuts, audiostitch, audiotracks, toolcapture
 
-__all__ = ["LEAST", "Stretch", "covers", "layout", "mark",
-           "padded_name", "pieces", "said"]
+__all__ = ["LEAST", "Added", "Stretch", "build", "continued", "covers", "layout",
+           "mark", "padded_name", "pieces", "said"]
 
 # How much of the receiving film a track must have its own sound for.
 LEAST = 0.7
@@ -134,6 +135,67 @@ def pieces(stretches: Sequence[Stretch], track: audiostitch.Piece,
         elif number == 0:
             starts = stretches[1].at
     return done, starts
+
+
+def build(across: acrosscuts.Across, whole: audiostitch.Piece, track: audiostitch.Piece,
+          begins: float, filling: audiostitch.Piece | None, language: str,
+          dest: str) -> float:
+    """Write to ``dest`` the sound ``track`` of another cut in the time of the film,
+    filled from ``filling``, whose ``language`` that is, where there is one; and where
+    in the film it starts. ``whole`` is the track in its own file, and ``begins`` as
+    :func:`pieces` takes it. NotJoined where it cannot be made or is not right."""
+    stretches = layout(across.passages, across.seconds, whole.start, whole.end,
+                       filling is not None)
+    if not stretches:
+        raise audiostitch.NotJoined("it has nothing in the film's scenes")
+    parts, starts = pieces(stretches, track, filling, begins)
+    made = audiostitch.plan(parts)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    audiostitch.build(made, dest, os.path.dirname(dest))
+    wrong = audiostitch.verify(made, dest)
+    if wrong:
+        raise audiostitch.NotJoined("; ".join(wrong))
+    if filling is not None:
+        mark(dest, said(stretches, language))
+    return starts
+
+
+class Added(NamedTuple):
+    """A scene behind the end of a film: the ``sound`` of the cut it is from, whole, where
+    the scene is in that from ``start`` to ``stop``, and ``at`` where in the film's file.
+    In seconds."""
+
+    sound: audiostitch.Piece
+    start: float
+    stop: float
+    at: float
+
+
+def continued(track: audiostitch.Piece, default: audiostitch.Piece, film_ends: float,
+              scenes: Sequence[Added]) -> list[audiostitch.Piece]:
+    """The pieces of a film's ``track`` that goes on through the ``scenes`` behind the
+    film. Where the track ends well before ``film_ends``, the film's ``default`` sound
+    goes on for it. What lies between two scenes is in no cut, and is filled with what
+    is heard before the later one."""
+    done = [track._replace(end=min(track.end, film_ends))]
+    here = done[0].end
+    if film_ends - here > _WHOLE and default.end > here:
+        done.append(default._replace(start=here, end=min(default.end, film_ends),
+                                     loose=True))
+        here = done[-1].end
+    for one in scenes:
+        gap = one.at - here
+        start = one.start - gap
+        if start < one.sound.start:
+            lacks = min(one.sound.start - start, default.seconds)
+            if lacks > _SMALL:
+                done.append(default._replace(end=default.start + lacks, loose=True))
+            start = one.sound.start
+        stop = min(one.stop, one.sound.end)
+        if stop > start:
+            done.append(one.sound._replace(start=start, end=stop, loose=True))
+        here = one.at + stop - one.start
+    return done
 
 
 # --- the mark -----------------------------------------------------------------------

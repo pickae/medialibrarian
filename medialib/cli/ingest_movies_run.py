@@ -1330,7 +1330,7 @@ def _main_one(declaration, result, program: str, script_dir: str,
         clioptions.refuse_usage(
             declaration,
             "-w on its own does nothing to carry out: it is what turns the dry "
-            "run of the\ntagging, subtitles, names and backups phases of -O "
+            "run of the\nlayout, tagging, subtitles, names and backups phases of -O "
             "into the real thing, and none was\ngiven. Without one this is a "
             "FULL INGEST - converting, transcribing and remuxing -\nwhich -w "
             "has no part in.\n\nDid you mean -wO tagging?")
@@ -1440,8 +1440,10 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
             return 1
         return _commentary_only(program, script_dir, roots, fragments_file)
     if phase == "layout":
-        return _layout_only(program, script_dir, roots, fragments_file,
-                            result.values["again"])
+        return _layout_only(program, script_dir, roots, names, fragments_file,
+                            result.values["again"],
+                            bool(result.values.get("writeTags")),
+                            str(result.values.get("idList") or ""))
     if phase == "roles":
         return phasemodes._roles_only(program, roots)
     if phase == "ocr":
@@ -1471,12 +1473,13 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
                                            keep_languages=kept).carry_keeps)
     if phase == "multicut":
         if tooldeps.require_tools(program, ["ffmpeg", "ffprobe", "mkvmerge",
-                                            "mediainfo"]):
+                                            "mkvpropedit", "mediainfo"]):
             return 1
         if not phasemodes._may_overwrite(script_dir, names, (multicutphase.LIST,)):
             return 1
         for root, name in zip(roots, names, strict=True):
-            multicutphase.report(root, name, script_dir, log)
+            multicutphase.report(root, name, script_dir, log,
+                                 write=bool(result.values.get("writeTags")))
         return 0
     if phase == "backups":
         if not phasemodes._may_overwrite(script_dir, names,
@@ -1700,24 +1703,34 @@ def _subtitles_only(program: str, script_dir: str, roots: list, names: list,
         list_pattern=phasemodes.SUBTITLES_LIST, log=log, again=again)
 
 
-def _layout_only(program: str, script_dir: str, roots: list,
-                 fragments_file: str,
-                 again: redo.Redo = redo.NOTHING) -> int:
-    """The layout phase on its own for films."""
-    def run_root(state: "Run", root: str) -> None:
-        _lay_out(state, root)
+def _layout_only(program: str, script_dir: str, roots: list, names: list,
+                 fragments_file: str, again: redo.Redo = redo.NOTHING,
+                 write: bool = False, plan: str = "") -> int:
+    """The layout on its own for films: a dry run that leaves its plan, or
+    with ``write`` the layout itself - by ``plan``, where one is handed
+    back."""
+    def lay(state: "Run", root: str, names_only: bool = False) -> None:
+        _lay_out(state, root, names_only=names_only)
         with phaselog.Phase("moving and renaming pre-existing subtitles",
                             log=log):
             subtitlefiles.move_subs(root)
             subtitlefiles.rename_subs(root, state.skips)
         layoutphase.cleanup(root)
-        with phaselog.Phase("checking for folders without a movie", log=log):
-            check_folders(root)
+        if not names_only:
+            with phaselog.Phase("checking for folders without a movie",
+                                log=log):
+                check_folders(root)
 
-    return ingest_only.layout_only(
-        program, script_dir, roots, run_root, ram_prefix="ingestMovies",
-        fragments_file=fragments_file,
-        tools=[discphase.TOOL] if discphase.has_discs(roots) else [],
+    def finish(root: str) -> None:
+        muxphase.mkv_mux(root)
+        joinphase.join_split_films(root)
+
+    return ingest_only.layout_phase(
+        program, script_dir, roots, names, write=write, plan=plan,
+        listing=phasemodes.LAYOUT_LIST, lay=lay,
+        lay_names=lambda state, root: lay(state, root, names_only=True),
+        finish=finish, ram_prefix="ingestMovies",
+        fragments_file=fragments_file, disc_tool=discphase.TOOL,
         extra_state=lambda ram_root: {
             "bonus_meter": os.path.join(ram_root, "bonusCategoryMeter.jsonl"),
         },
@@ -2073,7 +2086,7 @@ def _report_shows(shows: list) -> None:
 
 
 def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
-            remux_ahead: bool = False) -> set:
+             remux_ahead: bool = False, names_only: bool = False) -> set:
     """The layout phases of a full ingest, which -O layout runs on their own:
     the junk gone, every video a Matroska file, each film in a folder of its
     own, the bonus material in the folders Plex reads, and the names cleaned.
@@ -2083,7 +2096,10 @@ def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
     ``remux_ahead`` is the full ingest, whose improve remux writes each main
     movie into Matroska as part of the one copy it makes: those are left as
     they are, and only the rest is muxed - once the layout has said which
-    files the main movies are."""
+    files the main movies are.
+
+    ``names_only`` is the dry run, on a stand-in with nothing in its files:
+    what reads or writes a video is left out."""
     if "junk" in omit:
         phaselog.omitted(startup.JUNK_PHASE, "-o junk", log)
     else:
@@ -2091,8 +2107,9 @@ def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
             layoutphase.cleanup(root)
     # Before anything looks for films: what a disc image holds is one once
     # it is ripped, and its extras are sorted with the rest below.
-    discphase.rip_discs(state, root)
-    if not remux_ahead:
+    if not names_only:
+        discphase.rip_discs(state, root)
+    if not remux_ahead and not names_only:
         with phaselog.Phase("muxing non-Matroska videos into Matroska",
                             log=log):
             muxphase.mkv_mux(root)
@@ -2129,7 +2146,8 @@ def _lay_out(state: "Run", root: str, omit: frozenset = frozenset(),
     # Once the names have settled, so the parts are read by the names they
     # keep, and before anything works on a film: a split film is one film to
     # every phase after this.
-    joinphase.join_split_films(root)
+    if not names_only:
+        joinphase.join_split_films(root)
     if remux_ahead:
         mux_all_but_main(state, root)
     return named_remuxes
@@ -2377,7 +2395,9 @@ def _ingest(state: "Run", root: str, subtitle_work: bool, name: str) -> None:
         phaselog.not_opted_in(convertphase.PHASE, convertphase.OPTION, log)
 
     if multicutphase.wanted():
-        multicutphase.report(root, name, state.script_dir, log)
+        multicutphase.report(root, name, state.script_dir, log,
+                             write=multicutphase.writes(),
+                             own_scenes=multicutphase.adds_scenes(), asked_for=False)
         safety.exit_if_aborted()
 
     if "junk" not in omit:

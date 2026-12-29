@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from medialib.lib import (
+    instructions,
     llmbatch,
     llmclient,
     llmroster,
@@ -591,7 +592,10 @@ def choose_collections_batch(
         return results
     uncached: list[tuple[int, Paper, str, str]] = []
     for idx, (paper, excerpt) in enumerate(items):
-        question = COLLECTION_SYSTEM + collection_prompt(paper, text, excerpt)
+        # Another text of the user's own is another question.
+        question = instructions.after(
+            COLLECTION_SYSTEM, llmroster.PAPER_COLLECTION) \
+            + collection_prompt(paper, text, excerpt)
         known = parse_collections(kept.get(question) or "", folders) if kept else None
         if known is not None:
             results[idx] = known
@@ -609,8 +613,12 @@ def choose_collections_batch(
     if not models:
         return results
     batching = llmroster.PAPER_COLLECTION.batching
-    batch_size = llmbatch.size(batching, models[0]) if batching is not None else 1
+    batch_size = llmbatch.size(
+        batching, models[0], instructions.tokens(llmroster.PAPER_COLLECTION)
+        ) if batching is not None else 1
     lanes = models[0].lanes()
+    system = instructions.after(COLLECTION_BATCH_SYSTEM,
+                                llmroster.PAPER_COLLECTION)
     key_to_num = {key: num for num, (key, _path) in enumerate(folders, 1)}
 
     def _run_chunk(chunk: Sequence[tuple[int, Paper, str, str]]) -> None:
@@ -620,7 +628,7 @@ def choose_collections_batch(
         def _ask(llm: llmclient.Llm, tally: modelmeter.Tally,
                  spans: modelmeter.Spans) -> str:
             with llm.serving(runlog.detail) as bound, spans.timing():
-                return bound.ask(COLLECTION_BATCH_SYSTEM, user, tally)
+                return bound.ask(system, user, tally)
 
         with llmclient.time_limit(llmroster.item_seconds() * max(2, len(chunk))):
             picked_batch = _run_models(

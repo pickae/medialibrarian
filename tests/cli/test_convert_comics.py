@@ -489,17 +489,19 @@ class TestTheClosingReport:
     """What the footer says follows what the run did: books an earlier run
     packaged are counted apart, and a single repackaged book is one book."""
 
-    def _footer(self, tmp_path, capsys, monkeypatch, **counts):
+    def _footer(self, tmp_path, capsys, monkeypatch, crop_meter="",
+                stats="", **counts):
         monkeypatch.setattr(cc.safety, "report_safety_skips", lambda: None)
         counters = tmp_path / "counters"
         counters.mkdir()
         for name, count in counts.items():
             (counters / name).write_text(str(count))
-        stats = counters / "pageStats"
-        stats.write_text("")
+        stats_file = counters / "pageStats"
+        stats_file.write_text(stats)
         state = cc.Run(counters=cc.Counters(str(counters)),
                        out_path=str(tmp_path / "absent"), total=4,
-                       stats_file=str(stats), phase_start=0.0, phase_end=8.0)
+                       stats_file=str(stats_file), phase_start=0.0,
+                       phase_end=8.0, crop_meter=crop_meter)
         cc.footer(state)
         return capsys.readouterr().err
 
@@ -514,12 +516,95 @@ class TestTheClosingReport:
         assert out.rstrip().endswith(
             "2 already packaged by an earlier run, skipped")
 
+    def test_what_the_crop_review_changed_is_added_up(
+            self, tmp_path, capsys, monkeypatch):
+        monkeypatch.setattr(
+            cc.modelmeter, "gathered",
+            lambda _path: (cc.modelmeter.Spans(), cc.modelmeter.Tally(6)))
+        out = self._footer(tmp_path, capsys, monkeypatch, crop_meter="meter",
+                           cropsLookedAt=14, cropsTighter=9)
+        assert ("Crops: 14 page(s) looked at again, 9 tighter, 0 looser, 5 as "
+                "they were; 6 model request(s)\n") in out
+
+    def test_a_run_whose_crops_were_not_looked_at_does_not_mention_them(
+            self, tmp_path, capsys, monkeypatch):
+        assert "Crops:" not in self._footer(tmp_path, capsys, monkeypatch,
+                                            packaged=4)
+
+    def test_the_pages_in_greys_and_in_colour_are_added_up(
+            self, tmp_path, capsys, monkeypatch):
+        out = self._footer(tmp_path, capsys, monkeypatch,
+                           stats="200 200 0 0 0 0 0 0\n",
+                           pagesInGreys=182, pagesInColour=6)
+        assert "of those written in greys: 182/200 (91.0%)" in out
+        assert "of those written in colour: 6/200 (3.0%)" in out
+
     def test_a_run_with_nothing_found_done_does_not_mention_it(
             self, tmp_path, capsys, monkeypatch):
         out = self._footer(tmp_path, capsys, monkeypatch, packaged=4)
         assert "Converted and packaged 4 of 4 book(s)" in out
         assert "already packaged" not in out
         assert "repackaged" not in out
+
+
+class TestThePagesInGreys:
+    def _run(self, tmp_path):
+        (tmp_path / "counters").mkdir()
+        return cc.Run(counters=cc.Counters(str(tmp_path / "counters")), total=1)
+
+    def test_they_are_counted_from_what_was_written(self, tmp_path, capsys):
+        """A page whose header cannot be read is in neither count."""
+        book = tmp_path / "book"
+        book.mkdir()
+        for name, head in (("01", b"av1C\x81\x08\x5c"),
+                           ("02", b"av1C\x81\x08\x5c"),
+                           ("03", b"av1C\x81\x28\x40"), ("04", b"")):
+            (book / (name + ".avif")).write_bytes(head)
+        state = self._run(tmp_path)
+        state._count_greys(str(book), "Some Comic 01.cbz")
+        assert ("    Some Comic 01.cbz: 2 page(s) in greys, 1 in colour\n"
+                in capsys.readouterr().err)
+        assert state.counters.read("pagesInGreys") == 2
+        assert state.counters.read("pagesInColour") == 1
+
+    def test_what_convert_images_judged_is_said_by_the_book(
+            self, tmp_path, monkeypatch):
+        said = []
+        monkeypatch.setattr(cc.runlog, "detail", said.append)
+        reasons = tmp_path / "book.gray-reasons"
+        reasons.write_text('["004.jpg", "greys (stored so)"]\n')
+        cc._say_gray_reasons(str(reasons), "Some Comic 01.cbz")
+        assert said == ["Some Comic 01.cbz: 004.jpg - greys (stored so)"]
+        assert not reasons.exists()
+        cc._say_gray_reasons(str(reasons), "Some Comic 01.cbz")
+        cc._say_gray_reasons("", "Some Comic 01.cbz")
+        assert len(said) == 1
+
+    def test_the_reasons_are_asked_for_only_when_they_are_said(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cc.runlog, "verbosity", lambda: cc.runlog.NORMAL)
+        assert cc._gray_reasons_file(str(tmp_path)) == ""
+        monkeypatch.setattr(cc.runlog, "verbosity", lambda: cc.runlog.VERBOSE)
+        assert os.path.dirname(cc._gray_reasons_file(str(tmp_path))) \
+            == str(tmp_path)
+        assert cc._gray_reasons_file(str(tmp_path / "full")) == ""
+
+    def test_the_reasons_are_asked_for_when_only_the_info_log_keeps_them(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cc.runlog, "verbosity", lambda: cc.runlog.NORMAL)
+        monkeypatch.setattr(cc.runlog, "info_level", lambda: cc.runlog.VERBOSE)
+        assert cc._gray_reasons_file(str(tmp_path))
+
+    def test_a_count_that_cannot_be_kept_costs_no_book(self, tmp_path,
+                                                       monkeypatch):
+        (tmp_path / "01.avif").write_bytes(b"av1C\x81\x08\x5c")
+        state = self._run(tmp_path)
+
+        def full(*_a):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(state.counters, "bump", full)
+        state._count_greys(str(tmp_path), "Some Comic 01.cbz")
 
 
 class TestTheQueueIsFedOnlyUnfinishedBooks:

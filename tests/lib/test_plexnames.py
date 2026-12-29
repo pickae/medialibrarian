@@ -11,7 +11,7 @@ already named.
 
 import pytest
 
-from medialib.lib import clioptions, plexnames
+from medialib.lib import clioptions, mediaserver, plexnames
 
 pytestmark = pytest.mark.pure
 
@@ -1177,12 +1177,46 @@ class TestTheNamingSetting:
         monkeypatch.setenv("mediaServer", "jellyfin")
         assert plexnames.naming_style() == "plex"
 
+    def test_both_is_a_way_to_write_names_and_no_server(self, monkeypatch):
+        monkeypatch.setenv("mediaServerNaming", "both")
+        assert plexnames.naming_style() == "both"
+        monkeypatch.setenv("mediaServer", "both")
+        with pytest.raises(clioptions.UsageError):
+            mediaserver.provider()
+
     def test_a_media_server_the_registry_does_not_know_is_refused(self, monkeypatch):
         monkeypatch.delenv("mediaServerNaming", raising=False)
         monkeypatch.setenv("mediaServer", "kodi")
         with pytest.raises(clioptions.UsageError) as error:
             plexnames.naming_style()
         assert "mediaServer setting" in error.value.message
+
+
+class TestWritingForBoth:
+    """Names that Plex and Jellyfin both read."""
+
+    FILM = "Film (2020) {imdb-tt0120737}"
+
+    @pytest.fixture(autouse=True)
+    def both(self, monkeypatch):
+        monkeypatch.setenv("mediaServerNaming", "both")
+
+    @pytest.mark.parametrize("edition", ["", "Colorized", "Colorized AV1"])
+    @pytest.mark.parametrize("part", ["", "Part1"])
+    def test_a_name_is_read_back_as_it_was_written(self, edition, part):
+        tag = plexnames.id_tag("imdb", "tt0120737")
+        stem = plexnames.plex_stem("Film (2020)", tag, edition, part)
+        assert stem == self.FILM + (" - {edition-%s}" % edition if edition else "") \
+            + (" - " + part if part else "")
+        assert plexnames.read_stem("Film (2020)", stem) == (edition, part)
+        assert plexnames.film_key(stem) == "Film (2020)"
+
+    def test_the_converted_copy_is_marked_with_the_tag(self):
+        for stem, copy in (
+                ("", " - {edition-AV1}"), (" - Part1", " - {edition-AV1} - Part1"),
+                (" - {edition-Colorized}", " - {edition-Colorized AV1}")):
+            assert plexnames.converted_stem(self.FILM + stem) == self.FILM + copy
+            assert plexnames.is_converted_copy(self.FILM + copy + ".mkv")
 
 
 class TestWritingForJellyfin:

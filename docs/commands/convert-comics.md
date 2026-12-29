@@ -153,11 +153,42 @@ decoders in phones and tablets do not, so check your reader app.
 | `off` | never | keep colour planes on every page |
 
 A page stored as single-channel greyscale needs no measuring: its header says
-so. With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
+so.
+
+**A page with a small coloured area stays in colour** under `auto`: a stamp, a
+signature or one yellow figure on a black-and-white page. An area counts from
+about 16×16 pixels of clear colour. The fringes a scanner leaves around black
+print are not one.
+
+**What monochrome is worth:** it makes grey pages encode about a fifth faster,
+and it plays on devices that lack AV1's High profile. It hardly makes them
+smaller: at equal quality, by less than 1% on scans of black-and-white pages,
+since colour planes without colour cost next to nothing. Scans with strong
+colour fringes around the print count as colour, and `always` saves about 4% on
+them.
+
+With an av1gpu that has `--identify-chroma`, `auto` measures the other pages
 the GPU encodes on the GPU: together with the crop review's measuring under `-A`,
 otherwise in calls that take pages from several books. Pages the GPU cannot
 read or does not answer for are measured on the CPU, as every page is without
 that option.
+
+The run says how each book it converts went out, `Some Comic 01.cbz: 182 page(s)
+in greys, 6 in colour`, and the closing report adds the books up. A book
+repackaged with its own pages ([starved scans](#starved-scans)) is not counted.
+The finished pages are read for this, and they do not always follow `-g`: a page
+stored as single-channel greyscale can be written without colour under `-g off`,
+and ImageMagick writes some grey pages in colour, such as transparent ones.
+Under `-v`, `auto` says of each page how it went out and what it was judged on:
+
+| Said | The page |
+| --- | --- |
+| `greys (stored so)` | has a single channel |
+| `greys (chroma 6)`, `colour (chroma 36)` | was measured on the GPU: all but its 1% most colourful pixels have at most this chroma, and up to 16 is grey |
+| `greys (0.4% of it coloured)`, `colour (12.0% of it coloured)` | was measured on the CPU: this share of it is above that chroma, and up to 1% is grey |
+| `colour (a coloured area)` | is grey but for an area with colour |
+| `colour (it could not be measured)` | could not be read for measuring, so it keeps its colour |
+| `colour, though judged greys (…)` | is grey, but was written in colour all the same |
 
 ## Starved scans
 
@@ -240,34 +271,45 @@ up to `comicAdsBatch` pages (unless `-k pages` is given):
 
 ## Crop review
 
-Each page's margins are trimmed on its own, so a page can come out cropped
-differently from the rest of its book: a mark in the margin too big to be a
-speck (a hair, a scanner's edge) stops the trim on that side, leaving a wide
-margin there and a narrow one opposite; a page whose art runs off one edge keeps
-the paper on the other three; and a page holding one small picture is kept
-whole.
+Each page's margins are trimmed on its own, and a page is left whole where that would
+take more than 20% of it, or next to nothing in one direction. So a page holding one
+small picture, or one whose art runs off an edge, comes out cropped differently from
+the rest of its book. Such pages are looked at again before the book is encoded:
+
+- The size most pages come out at is taken as the book's frame, separately for
+  single pages and spreads. A book needs five pages of a kind to have one.
+- **A page the trim cut keeps that crop.** Nothing adds paper back to it.
+- **A page it left whole is cropped to its ink**, specks left out, with the same
+  thin margin. Content well inside the book's frame (under 85% of it in one
+  direction) gets that frame around it instead, so it is cropped like the pages
+  around it. A change of less than 1% of the page is left out.
+- Pages with dark margins are never touched: their edge is part of the picture.
+
+This needs no model. It takes a card a few seconds a book. Without one, every page is
+decoded once more for it. `-k pages` keeps the pages as they are.
 
 Under `-A`, when a vision model is configured and `comicCropReviewLlm` is on
 (the `comic-crop-review` task in [language models](../models.md), needing
-`vision` and leaning `light`), every book is measured before it is encoded -
-on the card where there is one, which measures a book's pages in seconds:
+`vision` and leaning `light`), the pages whose crop is off the book's frame by more
+than the book's own spread are shown to the model, a few a book:
 
-- The size most pages come out at is taken as the book's frame, separately for
-  single pages and spreads. Only the pages whose crop is off it by more than the
-  book's own spread are looked at again, so the model sees a few pages per book
-  rather than all of them.
-- Each of those is cropped again from its ink with the specks left out. Content
-  that fits well inside the book's frame - a single small picture, a short last
-  page - gets that frame around it instead, so it is cropped like the pages
-  around it.
-- Where the crop still stands out, a band at an edge set apart from the rest by
-  plain paper is shown to the model enlarged, and cut off only if it is marks
-  (a hair, a scanner edge) rather than content (a page number, a signature).
+- A mark in the margin too big to be a speck (a hair, a scanner's edge) stops the
+  trim on that side. Such a band at an edge, set apart from the rest by plain paper,
+  is shown to the model enlarged, and cut off only if it is marks rather than content
+  (a page number, a signature).
 - The model then sees what the new crop cuts off, one strip per side. Each side
   where it finds content goes back to where it was.
-- A page the model cannot be asked about, or does not answer for, keeps the
-  trim's own crop. Pages with dark corners are never touched: their edge is part
-  of the picture.
+- A page the model cannot be asked about, or does not answer for, keeps the crop it
+  had without it.
+
+Each page whose crop the model changes is named, the others under `-v`, and whether it is `tighter` or `looser`
+than the trim's by its area, or the `same` (within 0.3%); then what was done and
+why, the box the trim found, what the trim kept of the page and the new crop. The
+closing report adds them up, a page of the same size as one that is as it was:
+
+```
+Crops: 14 page(s) looked at again, 9 tighter, 0 looser, 5 as they were; 6 model request(s)
+```
 
 ## Chapters of long books
 

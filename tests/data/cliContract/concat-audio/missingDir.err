@@ -22,7 +22,8 @@ Usage:
             books that are joined already, comma-separated:
             add-chapters gives chapters to those that have none,
             from a transcript; improve-chapters makes the titles of
-            those that have some better. <inputDir> is left as it is:
+            those that have some better, and without -A only takes
+            the names Audible lists. <inputDir> is left as it is:
             a book whose chapters change is copied into <outputDir>
             with the new ones.
     -P, --prompt <text>
@@ -31,9 +32,7 @@ Usage:
             joined file, e.g. "the year of the first edition", and for
             which cover is preferred where one is looked for. Which
             file starts a chapter stays as it is, and so does a tag
-            that is already filled. Where a book's files only number
-            its chapters, only an answer with one title for every
-            chapter is taken.
+            that is already filled.
     -h, --help
             print this help page.
     -R, --redo <parts>

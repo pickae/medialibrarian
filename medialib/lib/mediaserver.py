@@ -17,7 +17,7 @@ from __future__ import annotations
 import datetime
 import importlib
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from medialib.lib import clioptions
@@ -138,8 +138,8 @@ class Naming(NamedTuple):
 
     ``imdb`` and ``tmdb`` are the id tag, with ``%s`` for the number.
     ``edition`` is ``"tag"`` - ``{edition-Name}`` - or ``"label"``, a
-    `` - Name`` after the whole name. ``tvdb`` is the tag a series named
-    from TheTVDB carries; films never do.
+    `` - Name`` after the whole name, or ``"both"``, the tag held off with that
+    dash. ``tvdb`` is the tag a series named from TheTVDB carries; films never do.
     """
 
     imdb: str
@@ -251,27 +251,38 @@ PROVIDERS: dict[str, Provider] = {
 
 DEFAULT = "plex"
 
+# The names that every server above reads: Plex's own, which Jellyfin 12 reads as
+# well, but for the dash it needs ahead of an edition to take it for a version of
+# the same film. A way of writing names, and no server to talk to.
+BOTH = PROVIDERS["plex"]._replace(
+    name="both", display="Plex and Jellyfin",
+    naming=PROVIDERS["plex"].naming._replace(edition="both"))
 
-def _named(variable: str, value: str) -> Provider:
+
+def _named(variable: str, value: str, known: Mapping[str, Provider]) -> Provider:
     name = shell_lower(value.strip())
-    if name not in PROVIDERS:
+    if name not in known:
         raise clioptions.UsageError(
             'The %s setting names "%s". It is one of %s.'
-            % (variable, value.strip(), ", ".join(PROVIDERS)))
-    return PROVIDERS[name]
+            % (variable, value.strip(), ", ".join(known)))
+    return known[name]
 
 
 def provider() -> Provider:
     """The server the ``mediaServer`` setting names - refused, like a bad
     option, where it names none medialib knows."""
-    return _named("mediaServer", os.environ.get("mediaServer", "") or DEFAULT)
+    return _named("mediaServer", os.environ.get("mediaServer", "") or DEFAULT,
+                  PROVIDERS)
 
 
 def naming() -> Provider:
     """The server the names are written for: ``mediaServerNaming`` where it
-    is set, and the server the commands talk to where it is not."""
+    is set - which may name :data:`BOTH` - and the server the commands talk to
+    where it is not."""
     value = os.environ.get("mediaServerNaming", "")
-    return _named("mediaServerNaming", value) if value.strip() else provider()
+    if not value.strip():
+        return provider()
+    return _named("mediaServerNaming", value, {**PROVIDERS, BOTH.name: BOTH})
 
 
 # --- the cache a library read is kept in --------------------------------------

@@ -270,3 +270,16 @@ def test_a_paragraph_ends_at_a_gap_or_an_indent():
 def test_labels_are_told_in_ranges():
     assert pdfstructure._label_ranges({1: "i", 2: "ii", 3: "1", 4: "2"}) == [
         0, {"/S": "/r", "/St": 1}, 2, {"/S": "/D", "/St": 1}]
+
+
+def test_a_bookmark_taken_out_leaves_the_heading():
+    page = _body((110, "1 Mud", 40), (200, "1.1 Slow Mud"), (300, "2 Sand", 40))
+    shown = []
+
+    def steer(found):
+        shown.extend((one.level, one.title) for one in found)
+        return [1, 0, 1]
+    found = pdfstructure.study({1: page}, 1, steer=steer)
+    assert shown == [(1, "1 Mud"), (2, "1.1 Slow Mud"), (1, "2 Sand")]
+    assert [mark.text for mark in found.bookmarks] == ["1 Mud", "2 Sand"]
+    assert len(found.headings) == 3

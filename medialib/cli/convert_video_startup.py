@@ -123,24 +123,14 @@ def _positive(value: str) -> bool:
     return value.isdigit() and int(value) > 0
 
 
-def grain_estimated(profile: str, grain: str) -> bool:
-    """Whether a file on ``profile`` with ``-g grain`` has its grain level
-    estimated (by the pre-encode probe or the build's per-scene analysis)
-    rather than pinned, turned off, or left at a fixed profile default."""
-    if grain == "0":
-        return True
-    return grain == "" and videograin.grain_default_for(profile) == "probe"
-
-
 def apply_svt_build(settings, facts) -> None:
     """Make ``settings`` encode with the SVT-AV1 build ``facts`` describes
-    (None: not an SVT-AV1 run): its fork, its auto-grain support, the grain
-    tune that follows from them, and the grain decision that follows from
-    all of it. Used for the run's own build and again for each file's."""
+    (None: not an SVT-AV1 run): its fork, the grain tune that follows from
+    it, and the grain decision that follows from both. Used for the run's own
+    build and again for each file's."""
     settings.svt_av1_kind = facts.kind if facts else ""
     settings.svt_av1_hdr = bool(facts) and facts.kind in probes.HDR_KINDS
     settings.svt_av1_essential = bool(facts) and facts.kind == "essential"
-    settings.svt_av1_auto_grain = bool(facts) and facts.auto_grain
     # An explicit -g is a request for synthesis (or for none), which the grain
     # tune does not do - so asking for it is also opting out of the tune.
     # SVT-AV1-Essential uses distortion-bias-preset=4 in place of HDR's tune=6.
@@ -149,44 +139,35 @@ def apply_svt_build(settings, facts) -> None:
         and not settings.grain_option
         and settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
     )
-    (settings.grain_level, settings.grain_probe_wanted,
-     settings.grain_auto) = _settle_grain(settings, settings.grain_option)
+    settings.grain_level, settings.grain_probe_wanted = _settle_grain(
+        settings, settings.grain_option)
 
 
 def _settle_grain(settings, grain: str) -> tuple:
     """The grain decision for the whole run, as
-    ``(grain_level, grain_probe_wanted, grain_auto)``.
+    ``(grain_level, grain_probe_wanted)``.
 
     No -g leaves the profile's own default in force, an explicit level is what
-    every file gets, "off" is none, and 0 is what asks for automatic grain
-    estimation. When the chosen build supports SVT-AV1-Essential's internal
-    automatic film grain analysis (film-grain=-1), that replaces the pre-encode
-    probe; otherwise videograin.py measures each file. An explicit -g 0 is NOT
-    skipped on any AV1 profile, whatever that profile's own default says.
+    every file gets, "off" is none, and 0 is what asks for the measurement: of
+    each source before its encode (videograin.py), and of what the encode lost
+    of it after (grainmatch.py). An explicit -g 0 is NOT skipped on any AV1
+    profile, whatever that profile's own default says.
     """
     software_av1 = settings.encoder == "libsvtav1"
     # The source's own grain is kept, so there is none to synthesise and nothing
     # to measure for it; -t still measures a source it tests, on its own.
     if settings.grain_tune:
-        return "0", False, False
+        return "0", False
     if grain == "":
         default = videograin.grain_default_for(settings.video_profile)
         if default != "probe":
-            return default, False, False
-        if not software_av1:
-            return "0", False, False
-        if settings.svt_av1_auto_grain:
-            return "0", False, True
-        return "0", True, False
+            return default, False
+        return "0", software_av1
     if grain == "0":
-        if not software_av1:
-            return "0", False, False
-        if settings.svt_av1_auto_grain:
-            return "0", False, True
-        return "0", True, False
+        return "0", software_av1
     if grain == "off":
-        return "0", False, False
-    return grain, False, False
+        return "0", False
+    return grain, False
 
 
 def _detect_hardware(settings, engines_override: str) -> None:
@@ -314,21 +295,17 @@ def _summarise(settings, video_args: str, grain: str) -> None:
     if settings.svt_av1_hdr:
         settled = rules.svt_av1_hdr_args(settled, settings.grain_tune)
         label = probes._KIND_LABEL[settings.svt_av1_kind]
-        log("%s: this ffmpeg's libsvtav1 is %s%s, so the "
+        log("%s: this ffmpeg's libsvtav1 is %s, so the "
             "profile runs without qm-min=0 (the fork keeps its own minimum) and "
             "a PQ source gets its PQ variance-boost curve. The quality levels "
             "are tuned for mainline SVT-AV1, so sizes will not match a mainline "
             "encode."
-            % (label, label,
-               " (with internal automatic film grain analysis as well)"
-               if settings.svt_av1_auto_grain else ""))
+            % (label, label))
     elif settings.svt_av1_essential:
         settled = rules.svt_av1_essential_args(settled, settings.grain_tune)
-        log("SVT-AV1-Essential: this ffmpeg's libsvtav1 is SVT-AV1-Essential%s, "
+        log("SVT-AV1-Essential: this ffmpeg's libsvtav1 is SVT-AV1-Essential, "
             "so the profile runs without qm-min=0 (the fork keeps its own "
-            "default)."
-            % (" (with internal automatic film grain analysis)"
-               if settings.svt_av1_auto_grain else ""))
+            "default).")
     elif settings.encoder == "libsvtav1" and not settings.svt_build_note:
         log("SVT-AV1-HDR: not found, encoding with this ffmpeg's own "
             "libsvtav1.")
@@ -338,10 +315,8 @@ def _summarise(settings, video_args: str, grain: str) -> None:
     if (settings.encoder == "libsvtav1" and len(kinds) > 1
             and not settings.svt_fork):
         log("SVT-AV1 build: chosen per file among %d builds (%s) - "
-            "SVT-AV1-HDR for av1Grain's grain tune and for PQ sources with a "
-            "pinned grain level, per-scene film grain analysis (best with "
-            "SVT-AV1-HDR's tuning, as in SVT-AV1-Tritium) for PQ sources whose "
-            "grain is estimated, the newest major.minor release for SDR; a "
+            "SVT-AV1-HDR for av1Grain's grain tune and for PQ sources, the "
+            "newest major.minor release for SDR; a "
             "file encoded on another build than the one above says so. -F "
             "pins one."
             % (len(settings.svt_builds),
@@ -494,18 +469,12 @@ def _summarise(settings, video_args: str, grain: str) -> None:
             "scaled to %d core(s) (files run one at a time)." % settings.cores)
 
 
-def _auto_grain_label(settings) -> str:
-    """The build film-grain=-1 runs on, as the log names it."""
-    return probes._KIND_LABEL.get(settings.svt_av1_kind, "SVT-AV1")
-
-
 def _summarise_grain(settings, grain: str) -> None:
     if settings.encoder != "libsvtav1":
         log("Film grain: not available with %s, none synthesised."
             % settings.encoder)
     elif settings.auto_video_profile and not grain:
-        auto_label = ("automatic per-scene (%s)" % _auto_grain_label(settings)
-                      if settings.svt_av1_auto_grain else "measured per file")
+        auto_label = "as much as the encode loses"
         if settings.svt_av1_hdr:
             grain_label = ("kept with %s tune 6"
                            % probes._KIND_LABEL[settings.svt_av1_kind])
@@ -530,26 +499,13 @@ def _summarise_grain(settings, grain: str) -> None:
             "and synthesising it again; nothing is measured for it (-g puts "
             "the profile back on synthesis)."
             % settings.video_profile)
-    elif settings.grain_auto and grain:
-        log("Film grain: -g 0 - automatic per-scene analysis and synthesis "
-            "(%s film-grain=-1; lossy: the source grain is "
-            "denoised away and re-generated at playback)."
-            % _auto_grain_label(settings))
-    elif settings.grain_auto:
-        log("Film grain: automatic per-scene analysis and synthesis "
-            "(%s film-grain=-1), the %s default (-g pins one "
-            "level for every file, -g off none). Lossy: the source grain is "
-            "denoised away and re-generated at playback."
-            % (_auto_grain_label(settings), settings.video_profile))
-    elif settings.grain_probe_wanted and grain:
-        log("Film grain: -g 0 - measured per file and synthesised as measured "
-            "(lossy: the source grain is denoised away and re-generated at "
-            "playback).")
     elif settings.grain_probe_wanted:
-        log("Film grain: measured per file and synthesised as measured, the %s "
-            "default (-g pins one level for every file, -g off none). Lossy: "
-            "the source grain is denoised away and re-generated at playback."
-            % settings.video_profile)
+        log("Film grain: what the encode loses of the source's is measured and "
+            "synthesised, scene by scene, %s. Lossy: the source grain is "
+            "denoised away and re-generated at playback."
+            % ("as -g 0 asks" if grain else
+               "the %s default (-g pins one level for every file, -g off none)"
+               % settings.video_profile))
     elif int(settings.grain_level or 0) > 0 and grain:
         log("Film grain: level %s for every file (-g), regardless of source or "
             "profile (lossy: the source grain is denoised away and re-generated "

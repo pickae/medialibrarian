@@ -217,7 +217,8 @@ def titles(answer: str, count: int | None = None) -> tuple[list[str] | None, str
         found = found.get("chapters")
     if not isinstance(found, list) or not found:
         return None, "it found no table of contents it was sure of"
-    names = [chaptertitles.clean(item, MAX_TITLE_CHARS) for item in found]
+    names = chaptertitles.calmed(
+        [chaptertitles.clean(item, MAX_TITLE_CHARS) for item in found])
     if count is not None and len(names) != count:
         return None, "it gave %d titles for %d chapters" % (len(names), count)
     if not (all(names) if count is not None else any(names)):
