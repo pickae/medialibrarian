@@ -45,6 +45,31 @@ class TestVersions:
 
 
 @pytest.mark.pure
+class TestPipxPins:
+    @staticmethod
+    def check(monkeypatch, spec, **main):
+        outdated = '[{"name": "ruff", "version": "0.16.5", "latest_version": "0.17.8"}]'
+        monkeypatch.setattr(u, "run", lambda cmd, **kwargs: outdated)
+        main.update(package="ruff", package_or_url=spec, package_version="0.16.5")
+        meta = {"metadata": {"main_package": main}}
+        (row,) = u.check_pipx_venv("ruff", meta, u.Path("/nowhere"))
+        return row
+
+    @pytest.mark.parametrize("spec", ["ruff==0.16.5", "ruff<0.17", "ruff~=0.16.5"])
+    def test_a_bounded_spec_is_held(self, monkeypatch, spec):
+        row = self.check(monkeypatch, spec)
+        assert row.status == u.HELD and row.apply is None
+
+    def test_pipx_pin_is_held(self, monkeypatch):
+        assert self.check(monkeypatch, "ruff", pinned=True).status == u.HELD
+
+    @pytest.mark.parametrize("spec", [
+        "ruff", "ruff[default]", "ruff>=0.16", 'ruff; python_version < "4"'])
+    def test_anything_else_is_updated(self, monkeypatch, spec):
+        assert self.check(monkeypatch, spec).status == u.UPDATE
+
+
+@pytest.mark.pure
 class TestParsing:
     def test_apt_simulation(self):
         text = ("NOTE: This is only a simulation!\n"
