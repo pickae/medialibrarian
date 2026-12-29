@@ -34,13 +34,13 @@ from medialib.cli import concat_audio_chapters
 from medialib.launch import launch
 from medialib.lib import (
     aibooktags,
-    aicontents,
     aicover,
     audiostitch,
     bookformat,
     chapterimprove,
     chapterphases,
     chapters,
+    chaptersteps,
     cleannamescollectively,
     cleannamesindividually,
     clioptions,
@@ -62,6 +62,7 @@ from medialib.lib import (
     runcontext,
     runlog,
     safety,
+    tagcarry,
     thumbnails,
     toolcapture,
     tooldeps,
@@ -100,7 +101,8 @@ O | <phases> | with -A: join nothing, and only work on the chapters of
             books that are joined already, comma-separated:
             add-chapters gives chapters to those that have none,
             from a transcript; improve-chapters makes the titles of
-            those that have some better. <inputDir> is left as it is:
+            those that have some better, and without -A only takes
+            the names Audible lists. <inputDir> is left as it is:
             a book whose chapters change is copied into <outputDir>
             with the new ones.
 P | <text> | With -A: your own instructions for the chapter titles, e.g.
@@ -108,9 +110,7 @@ P | <text> | With -A: your own instructions for the chapter titles, e.g.
             joined file, e.g. "the year of the first edition", and for
             which cover is preferred where one is looked for. Which
             file starts a chapter stays as it is, and so does a tag
-            that is already filled. Where a book's files only number
-            its chapters, only an answer with one title for every
-            chapter is taken.
+            that is already filled.
 h |  | print this help page.
 {redo}
 """.format(redo=redo.option(REDO_PARTS).replace(" " * 20, " " * 12))
@@ -981,50 +981,47 @@ class Run:
         # model holds the book up for that long at most and never costs it:
         # what is not found by then is left out, and the book is written.
         # And all of them share one reading of what the book is.
-        with llmclient.time_limit(llmroster.item_seconds()), \
-                onlinecover.one_subject_per_book():
-            return self._finish(scan, input_path, output_path, fmt, label,
-                                scratch, concat_list, joined, produced)
+        with onlinecover.one_subject_per_book():
+            tracks = [chapters._entry_path(entry) for entry in concat_list]
+            # Listening is no model's step, and as long as the book has chapters.
+            ready = chaptersteps.prepared(
+                self._chapter_rows(scan, input_path, label, concat_list), joined,
+                tracks, script_dir=self.script_dir, log=log)
+            with llmclient.time_limit(llmroster.item_seconds()):
+                return self._finish(input_path, output_path, fmt, scratch,
+                                    tracks, joined, produced, ready)
 
-    def _finish(self, scan: "Scan", input_path: str, output_path: str,
-                fmt: str, label: str, scratch: str, concat_list: list,
-                joined: str, produced: float) -> str:
-        """The joined book given its chapters, cover and tags."""
-        chapter_file = output_path + ".ch"
-        name = os.path.basename(output_path)
+    def _chapter_rows(self, scan: "Scan", input_path: str, label: str,
+                      concat_list: list) -> list[str]:
+        """The chapters the book's cue sheet or its files give it."""
         step = runlog.detail
-        chapter_lines = []
         if scan.cues and scan.audio_files == 1:
             cue, why = select_cue_sheet(scan.cues, scan.audio_file)
             step("    Reading chapters from %s: %s"
                  % (os.path.relpath(cue, input_path), why))
-            chapter_lines = cuechapters.chapters_from_cue(cue)
-        elif scan.audio_files >= 1:
-            if scan.cues:
-                step("    Building chapters from individual files: a cue "
-                     "sheet describes one file, and the input holds %d %s "
-                     "files" % (scan.audio_files, label))
-            else:
-                step("    Building chapters from individual files")
-            chapter_lines = chapters.chapters_from_files(concat_list)
-            if scan.audio_files == 1 and len(chapter_lines) < 4:
-                chapter_lines = []
-            # Files that only number the book give chapters that only number
-            # it: a model that can search may find the book's own titles.
-            numbered = chapter_lines
-            with llmclient.guarded("the chapter-name search for %s" % name,
-                                   log):
-                chapter_lines = aicontents.book_titles(
-                    input_path, name, numbered,
-                    [chapters._entry_path(entry) for entry in concat_list],
-                    joined, meter_file=self.contents_meter)
+            return cuechapters.chapters_from_cue(cue)
+        if scan.audio_files < 1:
+            return []
+        if scan.cues:
+            step("    Building chapters from individual files: a cue "
+                 "sheet describes one file, and the input holds %d %s "
+                 "files" % (scan.audio_files, label))
+        else:
+            step("    Building chapters from individual files")
+        rows = chapters.chapters_from_files(concat_list)
+        return [] if scan.audio_files == 1 and len(rows) < 4 else rows
 
+    def _finish(self, input_path: str, output_path: str, fmt: str, scratch: str,
+                tracks: list, joined: str, produced: float,
+                ready: chaptersteps.Prepared) -> str:
+        """The joined book given its chapters, cover and tags."""
+        chapter_file = output_path + ".ch"
+        name = os.path.basename(output_path)
+        step = runlog.detail
+        chapter_lines = chaptersteps.improved(
+            ready, joined, name, input_path, tracks,
+            meter_file=self.contents_meter, log=log)
         if chapter_lines:
-            with llmclient.guarded("the look over the chapter titles of %s"
-                                   % name, log):
-                chapter_lines = chapterimprove.improved_rows(
-                    chapter_lines, os.path.splitext(name)[0],
-                    meter_file=self.contents_meter)
             step("    Embedding chapters")
             chapters.embed_chapters(chapter_file, chapter_lines, scratch)
 
@@ -1040,6 +1037,8 @@ class Run:
             self.record_failure(name, "the book was lost while its chapters "
                                       "and cover were written into it.")
             return ""
+        if not tagcarry.carry(tagcarry.shared(tracks), joined):
+            runlog.warn("%s: the tags its files share could not be taken over" % name)
         if aibooktags.enabled():
             step("    Filling empty book tags")
             with llmclient.guarded("the tag search for %s" % name, log):
@@ -1193,7 +1192,8 @@ def main(argv: list, program: str = "concat-audio",
     if safety.require_separate_output(input_dir, output_dir):
         return 1
 
-    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"])
+    phases = chapterphases.typed(declaration, result, result.values["onlyPhases"],
+                                 alone=True)
     if phases is None:
         return 1
     for letter in "pukR" if phases else "":

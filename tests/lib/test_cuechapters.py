@@ -149,6 +149,19 @@ class TestChaptersFromCue:
         assert "CHAPTER01NAME=Intro" in cc.chapters_from_cue(_cue(tmp_path, text))
 
 
+    def test_a_file_of_hundreds_of_hours_keeps_every_digit(self, tmp_path):
+        """266 hours are 15965 minutes, five digits in the sheet's time."""
+        cue = _cue(tmp_path, """FILE "a.m4b" MP4
+  TRACK 1 AUDIO
+    TITLE "Opening"
+    INDEX 01 0:00:00
+  TRACK 2 AUDIO
+    TITLE "Closing"
+    INDEX 01 15965:20:27
+""")
+        assert cc.chapters_from_cue(cue)[2] == "CHAPTER02=266:05:20.360"
+
+
 class TestWriteChaptersFromCue:
     def test_the_rows_are_written_one_per_line(self, tmp_path):
         out = tmp_path / "out.chapters"

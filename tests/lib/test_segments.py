@@ -53,6 +53,10 @@ class TestTheChunkPlan:
     def test_a_leading_zero_is_decimal_and_not_octal(self):
         assert segments.seg_plan("3600", "07") == "7 514.285714 257.142857"
 
+    def test_a_very_long_file_is_only_searched_near_its_cuts(self):
+        """Half a chunk either side would decode all 300 hours of it."""
+        assert segments.seg_plan("1080000", "32") == "32 33750.000000 300.000000"
+
 
 class TestTheChunkCount:
     def test_a_long_file_gets_one_chunk_per_core(self):
@@ -72,6 +76,10 @@ class TestTheChunkCount:
 
 
 class TestChoosingTheBoundaries:
+    def test_a_silence_too_far_from_a_cut_does_not_move_it(self):
+        assert segments.select_boundaries(["49000"], "100000", "2") == ["50000.000"]
+        assert segments.select_boundaries(["49800"], "100000", "2") == ["49800.000"]
+
     def test_a_boundary_moves_to_the_nearest_silence(self):
         assert segments.select_boundaries(["905.5", "890.0"], "3600", "4")[0] == "905.500"
 
@@ -133,27 +141,27 @@ class TestTheTwoGuards:
     """
 
     def test_a_cut_is_measured_from_where_the_last_one_ENDED_UP(self):
-        """1350 is exactly half a segment past the first boundary, so it is taken
-        and the mark moves there. 1500 is then inside a fifth of a segment of the
+        """135 is exactly half a segment past the first boundary, so it is taken
+        and the mark moves there. 150 is then inside a fifth of a segment of the
         mark, and the second boundary stays where the arithmetic put it."""
-        assert segments.select_boundaries(["1350", "1500"], "3600", "4") == [
-            "1350.000", "1800.000", "2700.000"]
+        assert segments.select_boundaries(["135", "150"], "360", "4") == [
+            "135.000", "180.000", "270.000"]
 
     def test_and_a_candidate_past_that_fifth_is_taken(self):
-        assert segments.select_boundaries(["1350", "1600"], "3600", "4") == [
-            "1350.000", "1600.000", "2700.000"]
+        assert segments.select_boundaries(["135", "160"], "360", "4") == [
+            "135.000", "160.000", "270.000"]
 
     def test_the_guard_at_the_end_needs_a_fractional_core_count(self):
         """The loop runs while k < n, so the last boundary sits at ceil(n)-1
         segments. For a whole n that is n-1, whose window reaches n-0.5 segments
         and stops short of the guard at n-0.2 - the guard cannot fire at all. A
         fractional n pushes the last boundary further out and the window past it,
-        and 3450 is then refused for being too near the end."""
-        assert segments.select_boundaries(["3450"], "3600", "3.5") == [
-            "1028.571", "2057.143", "3085.714"]
+        and 345 is then refused for being too near the end."""
+        assert segments.select_boundaries(["345"], "360", "3.5") == [
+            "102.857", "205.714", "308.571"]
 
     def test_and_a_whole_core_count_never_reaches_it(self):
         """cpuCount only ever produces a whole number, so in a real run the guard
         at the end is unreachable. Kept because it is what the shell does."""
-        assert segments.select_boundaries(["3450"], "3600", "4") == [
-            "900.000", "1800.000", "2700.000"]
+        assert segments.select_boundaries(["345"], "360", "4") == [
+            "90.000", "180.000", "270.000"]

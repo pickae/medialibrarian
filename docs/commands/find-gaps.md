@@ -24,7 +24,7 @@ What the files are numbered by decides what is missing:
 
 | Numbered by | Examples | Reported missing |
 | --- | --- | --- |
-| season and episode | `S01E01`, `s1e14`, `S02,E13`, `S01E01-E03`, `1x05` | every episode from 1 up to a season's highest, and every whole season from 1 up to the highest |
+| season and episode | `S01E01`, `s1e14`, `S02,E13`, `S01E01-E03`, `1x05`, `Season 1 Episode 5` | every episode from 1 up to a season's highest, and every whole season from 1 up to the highest |
 | a leading date | `20240105 …`, `2024-01-05 …` | the stretches with nothing in them that stand out for how often the run comes |
 | a number | `1`, `01`, `001`, `Chapter 7`, `(03)` | every number from 1 up to the highest |
 

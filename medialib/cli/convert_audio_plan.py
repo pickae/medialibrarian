@@ -225,10 +225,13 @@ class Planner:
         encode in one go.
         """
         state = self.state
-        if state.codec != "xheaac":
+        if state.codec == "opus":
             return 0, 0, 0
         source = state.source_of(track)
         rate = state.encoded_rate(source)
+        if state.codec == "aac":
+            return xheaac.ffmpeg_aac_timing(
+                rate, 1 if state.mono else state.encoded_channels(source))
         channels = state.encoded_channels(source)
         preset = xheaac.exhale_preset(
             rules.resolve_bitrate(state.bitrate, state.mono, state.codec),
@@ -300,9 +303,9 @@ class Planner:
             return
 
         # What the pieces have to obey to join without a seam. Nothing for Opus,
-        # which joins wherever it is cut; a frame and a priming for xhe-aac.
+        # which joins wherever it is cut; a frame and a priming for both AACs.
         rate, priming, frame = self.join_rules(track)
-        if state.codec == "xheaac" and frame <= 0:
+        if state.codec != "opus" and frame <= 0:
             # Nothing said how the pieces would have to be placed, so they are
             # not cut. Too long to encode whole is then refused by name rather
             # than joined on a guess.
