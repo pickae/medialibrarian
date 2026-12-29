@@ -169,3 +169,41 @@ class TestGoingOn:
         found = measuring.film(film, [self.ONE, other])
         assert {name: len(held) for name, held in found.items()} == {
             "one": len(m.STEPS), "other": len(m.STEPS)}
+
+
+@pytest.mark.pure
+class TestALevelPastThoseTried:
+    """The levels are tried on one side until the one looked for lies among them."""
+
+    @staticmethod
+    def _asked(better):
+        seen = []
+
+        class Measuring:
+            def film(self, _film, variants):
+                seen.append(variants[1].levels())
+                return {one.name: [scored for scored in (
+                    m.Scored(level, int(1e6 * 2 ** (-(level - 24) / 6)), 10 ** 6,
+                             40 + (better if one.name == "2160p" else 0) - (level - 24) / 2,
+                             None) for level in one.levels())] for one in variants}
+        reference, other = (m.Variant(name, 24, "-crf 24", (1920, 1080))
+                            for name in ("1080p", "2160p"))
+        measuring = Measuring()
+        found = m.answer(measuring, None, reference, other,
+                         measuring.film(None, [reference, other]))
+        return found, seen
+
+    def test_one_that_lies_among_them(self):
+        found, seen = self._asked(2)
+        assert found.level == pytest.approx(28) and len(seen) == 1
+
+    def test_one_that_lies_higher(self):
+        found, seen = self._asked(6)
+        assert found.level == pytest.approx(36)
+        assert seen[1:] == [[17, 20, 23, 26, 29, 32, 35, 38, 41]]
+
+    def test_one_that_is_never_reached(self):
+        found, seen = self._asked(-60)
+        assert found.level is None and found.past == -1
+        # No level is below 1.
+        assert seen[-1][0] == 1 and len(seen) <= m.TIMES + 1
