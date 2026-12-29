@@ -299,9 +299,16 @@ REFERENCE_CORES = 32
 # SD every pixel is on show. A signed number to ADD, so positive is softer and
 # smaller. "unknown" is deliberately 0 - a file whose size could not be read gets
 # the level its profile asked for rather than a guess in either direction.
+#
+# The third field is SVT-AV1's own, whose scale is a longer one. On five live-action
+# films in 2160p it had to go up by 11 to 17 for the score that 1080p has at 0, seen
+# on the same screen. That is with fine detail lost that a large screen can show, so
+# it goes about halfway: some 14 to 29 % smaller than at 2. Scans of old film and
+# grainy scenes were checked at that level too. 4320p was not measured and stays one
+# above it.
 QUALITY_BIAS_TABLE = """
-4320p    3
-2160p    2
+4320p    3   7
+2160p    2   6
 1440p    1
 1080p    0
 720p    -1
@@ -521,38 +528,36 @@ def video_quality_max(args: str) -> int:
     return 63 if "libsvtav1" in args else 51
 
 
-def quality_bias_for(width, height) -> int:
+def _quality_biases(args: str) -> dict[str, int]:
+    """How far each tier moves the level of a profile with these arguments."""
+    rows = [row.split() for row in QUALITY_BIAS_TABLE.split("\n") if row.strip()]
+    svt_av1 = "libsvtav1" in args
+    return {row[0]: int(row[-1] if svt_av1 else row[1]) for row in rows}
+
+
+def quality_bias_for(width, height, args: str) -> int:
     """``qualityBiasFor``: how far to move a profile's level for a frame this size.
 
     A tier with no row biases by nothing, so a ladder that grows a rung cannot
     quietly start moving quality levels it has no tuning for.
     """
-    tier = resolutions.tier_of(width, height)
-    for row in QUALITY_BIAS_TABLE.split("\n"):
-        fields = row.split()
-        if len(fields) == 2 and fields[0] == tier:
-            return int(fields[1])
-    return 0
+    return _quality_biases(args).get(resolutions.tier_of(width, height), 0)
 
 
-def quality_bias_spellings(max_resolution: str = "") -> str:
+def quality_bias_spellings(args: str, max_resolution: str = "") -> str:
     """The table as "2160p +2, 1080p 0, ..." for the startup summary, generated
     from it so the run cannot describe a bias it will not apply - and without
     the tiers above a -m <max_resolution> ceiling, which no file of the run is
     encoded at."""
     cap = resolutions.ceiling(max_resolution) if max_resolution else None
     parts = []
-    for row in QUALITY_BIAS_TABLE.split("\n"):
-        fields = row.split()
-        if len(fields) != 2:
-            continue
-        box = resolutions.ceiling(fields[0])
+    for tier, bias in _quality_biases(args).items():
+        box = resolutions.ceiling(tier)
         if cap and box and (box[0] > cap[0] or box[1] > cap[1]):
             continue
-        bias = int(fields[1])
         # +2 / -1 say "moved" where a bare 2 would read as the level itself; 0 is
         # written plainly, because "+0" only looks like a decision that was made.
-        parts.append("%s %s" % (fields[0], bias if bias == 0 else "%+d" % bias))
+        parts.append("%s %s" % (tier, bias if bias == 0 else "%+d" % bias))
     return ", ".join(parts)
 
 
@@ -577,7 +582,7 @@ def apply_video_quality(args: str, width="", height="", given: bool = False,
         # them rather than inventing a level for it.
         if not found:
             return args
-        level = str(min(max(int(found.group(2)) + quality_bias_for(width, height),
+        level = str(min(max(int(found.group(2)) + quality_bias_for(width, height, args),
                             0), video_quality_max(args)))
     return re.sub(r"%s [0-9]+" % re.escape(flag), "%s %s" % (flag, level), args,
                   count=1)

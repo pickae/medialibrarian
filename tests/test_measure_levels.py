@@ -86,7 +86,7 @@ class TestWhatIsCompared:
         reference, others = m.by_resolution(self._film(3840, 1600))
         assert reference.size == (1920, 800) and reference.today == 24
         assert {one.name: (one.size, one.today) for one in others} == {
-            "2160p": ((3840, 1600), 26), "1440p": ((2560, 1066), 25),
+            "2160p": ((3840, 1600), 30), "1440p": ((2560, 1066), 25),
             "720p": ((1280, 534), 23), "SD": ((854, 356), 22)}
         whole = others[0]
         assert whole.before == whole.after == "" and "-vf" not in whole.args

@@ -935,7 +935,7 @@ class TestTheVerbosePreparation:
 
     def test_a_file_the_bias_moved_is_said_with_its_tier(self, prepared):
         _plan, details = prepared(dims=("3840", "2160", "progressive", "1:1"))
-        assert ("clip.mkv: quality 24 -> 26, biased +2 for the 2160p tier "
+        assert ("clip.mkv: quality 24 -> 30, biased +6 for the 2160p tier "
                 "it is encoded at" in details)
 
     def test_a_file_the_bias_only_capped_is_said_with_the_ceiling(
@@ -945,7 +945,7 @@ class TestTheVerbosePreparation:
                                     "-preset 5")
         _plan, details = prepared(dims=("7680", "4320", "progressive", "1:1"),
                                   video_profile="testHigh")
-        assert ("clip.mkv: quality 61 -> 63, biased +3 for the 4320p tier "
+        assert ("clip.mkv: quality 61 -> 63, biased +7 for the 4320p tier "
                 "it is encoded at, stopped at 63, the encoder's maximum"
                 in details)
 

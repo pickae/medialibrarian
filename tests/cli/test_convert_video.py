@@ -155,22 +155,28 @@ class TestQualityBias:
     smaller. The tier comes from the shared ladder, which is why a non-16:9 source
     that fills only one axis is still biased as the tier it does the work of."""
 
+    X265 = "-c:v libx265 -crf 20"
+    AV1 = "-c:v libsvtav1 -crf 24"
+
     @pytest.mark.parametrize("width,height,expected", [
         (7680, 4320, 3), (3840, 2160, 2), (2560, 1440, 1),
         (1920, 1080, 0), (1280, 720, -1), (854, 480, -2),
     ])
     def test_each_tier_moves_the_level_by_its_row(self, width, height,
                                                   expected):
-        assert cv.quality_bias_for(width, height) == expected
+        assert cv.quality_bias_for(width, height, self.X265) == expected
+        # SVT-AV1 moves further, and only where it was measured to have room.
+        assert cv.quality_bias_for(width, height, self.AV1) \
+            == expected + (4 if height >= 2160 else 0)
 
     @pytest.mark.parametrize("width,height", [(2880, 2160), (3840, 1600)])
     def test_a_non_16_9_source_is_biased_as_the_tier_it_reaches(self, width,
                                                                height):
-        assert cv.quality_bias_for(width, height) == 2
+        assert cv.quality_bias_for(width, height, self.X265) == 2
 
     def test_an_unreadable_size_is_not_biased_in_either_direction(self):
         """The profile's own level stands rather than a guess."""
-        assert cv.quality_bias_for("", "") == 0
+        assert cv.quality_bias_for("", "", self.AV1) == 0
 
 
 class TestQualityBiasSpellings:
@@ -178,22 +184,24 @@ class TestQualityBiasSpellings:
     apply."""
 
     def test_it_leads_with_the_top_tier(self):
-        assert cv.quality_bias_spellings().startswith("4320p +3, 2160p +2")
+        assert cv.quality_bias_spellings("-c:v libx265").startswith("4320p +3, 2160p +2")
+        assert cv.quality_bias_spellings("-c:v libsvtav1").startswith(
+            "4320p +7, 2160p +6, 1440p +1")
 
     def test_the_neutral_rung_is_not_written_as_plus_zero(self):
         """Which would only look like a decision that was made."""
-        assert "1080p 0," in cv.quality_bias_spellings()
+        assert "1080p 0," in cv.quality_bias_spellings("-c:v libsvtav1")
 
     def test_every_tier_is_spelled_with_the_bias_it_gets(self):
         """Every rung of the ladder, the floor below it and a size nobody could
         read, each with the sign of the bias a file that size is encoded with."""
-        spelled = cv.quality_bias_spellings().split(", ")
+        spelled = cv.quality_bias_spellings("-c:v libsvtav1").split(", ")
         sizes = [(tier.name, tier.width, tier.height)
                  for tier in resolutions.TABLE]
         sizes += [(resolutions.SUB_TIER, 640, 360),
                   (resolutions.UNKNOWN_TIER, None, None)]
         for name, width, height in sizes:
-            bias = cv.quality_bias_for(width, height)
+            bias = cv.quality_bias_for(width, height, "-c:v libsvtav1")
             assert "%s %s" % (name, "%+d" % bias if bias else "0") in spelled
 
 
@@ -491,7 +499,7 @@ class TestApplyVideoQuality:
                 "-c:v libsvtav1 -crf 18 -preset 6"
 
     @pytest.mark.parametrize("width,height,expected", [
-        (3840, 2160, 32), (1920, 1080, 30), (854, 480, 28),
+        (3840, 2160, 36), (1920, 1080, 30), (854, 480, 28),
     ])
     def test_without_one_the_rows_level_moves_with_the_tier(self, width,
                                                             height, expected):
@@ -665,7 +673,7 @@ class TestBuildVideoArgs:
     def test_and_the_bias_when_there_is_none(self, build):
         assert build("-c:v libsvtav1 -crf 30",
                      dimensions=("3840", "2160")) == \
-            "-c:v libsvtav1 -crf 32 -pix_fmt yuv420p10le"
+            "-c:v libsvtav1 -crf 36 -pix_fmt yuv420p10le"
 
     def test_the_grain_level_and_fast_decode_are_merged_for_svtav1(self,
                                                                    build):
