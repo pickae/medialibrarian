@@ -522,7 +522,7 @@ class TestWhereTheQualityLevelComesFrom:
 
     @pytest.mark.parametrize("options,summary", [
         (["-p", "av1Grain"],
-         "biased per file by the tier it is ENCODED at (4320p +7, 2160p +6, "
+         "biased per file by the tier it is ENCODED at (4320p +3, 2160p +2, "
          "1440p +1, 1080p 0, 720p -1, SD -2, unknown 0; override with -Q)"),
         (["-p", "av1Grain", "-Q", 22],
          "Video quality: -crf 22 for every file (-Q), so no resolution bias is "

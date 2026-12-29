@@ -227,10 +227,9 @@ on its picture rather than on its bands.
 
 **How hard each file is encoded is decided per file, not per preset.** A preset
 states one quality level, and that level is then moved by the tier the file is
-*encoded* at — a 2160p file six levels softer on SVT-AV1 (two on the other encoders),
-an SD file two levels harder — since the same number does not buy the same visible
-quality across the ladder. A source capped by `-m` is judged by the size it comes out
-at, not the one it arrived at.
+*encoded* at — a 2160p file two levels softer, an SD file two levels harder — since
+the same number does not buy the same visible quality across the ladder. A source
+capped by `-m` is judged by the size it comes out at, not the one it arrived at.
 `-Q` names a level yourself and turns the bias off.
 
 **Film grain follows the source.** Every preset that synthesises grain measures each

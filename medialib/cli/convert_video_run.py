@@ -485,7 +485,7 @@ class Run:
         after = rules._LEVEL.search(settled)
         if not before or not after or before.group(2) == after.group(2):
             return
-        bias = rules.quality_bias_for(enc_width, enc_height, base)
+        bias = rules.quality_bias_for(enc_width, enc_height)
         line = ("%s: quality %s -> %s, biased %+d for the %s tier it is "
                 "encoded at"
                 % (relative, before.group(2), after.group(2), bias,

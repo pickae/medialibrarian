@@ -172,7 +172,7 @@ def variant(name: str, film: Film, profile: str = REFERENCE, *,
     level = _LEVEL.search(base)
     if not level:
         raise ValueError("%s has no quality level" % profile)
-    today = int(level[0].split()[1]) + rules.quality_bias_for(*size, base)
+    today = int(level[0].split()[1]) + rules.quality_bias_for(*size)
     before = after = ""
     if size != whole:
         args += " -vf scale=%d:%d" % size

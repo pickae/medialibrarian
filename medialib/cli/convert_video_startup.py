@@ -405,12 +405,12 @@ def _summarise(settings, video_args: str, grain: str) -> None:
     elif settings.auto_video_profile:
         log("Video quality: each file's chosen profile default, biased per "
             "file by the tier it is ENCODED at (%s; override with -Q)."
-            % rules.quality_bias_spellings(settled, settings.max_resolution))
+            % rules.quality_bias_spellings(settings.max_resolution))
     else:
         log("Video quality: the %s profile default above, biased per file by "
             "the tier it is ENCODED at (%s; override with -Q)."
             % (settings.video_profile,
-               rules.quality_bias_spellings(settled, settings.max_resolution)))
+               rules.quality_bias_spellings(settings.max_resolution)))
 
     if settings.audio_profile in rules.user_audio_profile_names():
         log("Audio profile: %s - the audio-profiles file defines it."
