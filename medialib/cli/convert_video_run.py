@@ -438,11 +438,6 @@ class Run:
             ).profile
         # Raises UnknownProfile for one the profile table does not have.
         rules.profile_args(rules.video_profiles(), settings.video_profile)
-        settings.grain_tune = (
-            (settings.svt_av1_hdr or settings.svt_av1_essential)
-            and not settings.grain_option
-            and settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
-        )
         settings.grain_level, settings.grain_probe_wanted = \
             startup._settle_grain(settings, settings.grain_option)
 
@@ -451,8 +446,8 @@ class Run:
         that can run the profile, and re-settle the grain for it.
 
         The run's own build was ranked for the run as a whole; a folder of HDR
-        and SDR films, or of grainy and clean ones, has files a different build
-        suits better. A file whose best build is the run's own changes nothing.
+        and SDR films has files a different build suits better. A file whose
+        best build is the run's own changes nothing.
         """
         settings = plan.settings
         builds = settings.svt_builds
@@ -461,12 +456,9 @@ class Run:
         if rules.encoder_of(rules.profile_args(
                 rules.video_profiles(), settings.video_profile)) != "libsvtav1":
             return
-        pq = videosource.encoded_transfer(plan.source) == "smpte2084"
-        use = probes.svt_use(
-            settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE
-            and not settings.grain_option,
-            pq)
-        binary = probes.svt_build_for_file(builds, use, settings.svt_fork)
+        hdr_source = probes.is_hdr(plan.source)
+        binary = probes.svt_build_for_file(builds, hdr_source,
+                                           settings.svt_fork)
         if not binary:
             return
         startup.apply_svt_build(settings, builds[binary])
@@ -475,7 +467,7 @@ class Run:
         if settings.svt_ffmpeg:
             log("  SVT-AV1 build for this file: %s (%s, %s source): %s"
                 % (binary, probes._KIND_LABEL[builds[binary].kind],
-                   "PQ" if pq else "non-PQ", plan.relative))
+                   "HDR" if hdr_source else "SDR", plan.relative))
 
     def _settle_picture(self, plan: Plan, geometry: tuple) -> None:
         """The crop, the upscale, the HDR10+ and the chunk boundaries, once the
@@ -1420,24 +1412,12 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     # This script asks ffmpeg for things a distribution's package is often too old
     # to do, so the shared ladder is given a probe that answers "can this build do
     # what THIS run's profile asks". An SVT-AV1 profile also ranks the builds that
-    # can: SVT-AV1-HDR first when the run uses what only it does, the newest
-    # SVT-AV1 release first otherwise. Any other encoder has nothing to rank.
+    # can, for HDR sources where the run has any and for SDR ones otherwise. Any
+    # other encoder has nothing to rank.
     rank = None
     if rules.encoder_of(video_args) == "libsvtav1":
-        fork_use = ""
-        if settings.video_profile == rules.SVT_AV1_HDR_GRAIN_PROFILE and not grain:
-            fork_use = "its film grain tune for %s" % settings.video_profile
-        elif settings.auto_video_profile and not grain:
-            fork_use = ("its film grain tune when -p auto selects %s"
-                        % rules.SVT_AV1_HDR_GRAIN_PROFILE)
-        if fork_use:
-            use = probes.USE_GRAIN_TUNE
-        elif probes.pq_source_to_convert(settings):
-            fork_use = "its PQ variance-boost curve on a PQ source"
-            use = probes.USE_PQ
-        else:
-            use = probes.USE_SDR
-        rank = probes.SvtBuildRank(fork_use, use, settings.svt_fork)
+        rank = probes.SvtBuildRank(probes.hdr_source_to_convert(settings),
+                                   settings.svt_fork)
     ffmpegselect.select_ffmpeg(
         _takes_profile(video_args),
         prefer=rank)

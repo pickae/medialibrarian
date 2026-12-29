@@ -109,7 +109,6 @@ class TestParseAnswerAndMapping:
             ("live_action", "av1BluRay"),
             ("animation_2d", "av1Animation"),
             ("cgi_3d", "av1BluRay"),
-            ("heavy_grain", "av1Grain"),
         ],
     )
     def test_valid_kinds_map_to_exact_convert_video_profiles(
@@ -289,7 +288,7 @@ class TestClassifyAndMetering:
         blind = _FakeBound(name="blind", sees_images=False)
         sighted = _FakeBound(
             name="sighted", sees_images=True,
-            answer='{"kind": "heavy_grain", "why": "coarse 16mm grain"}',
+            answer='{"kind": "animation_2d", "why": "flat colours"}',
         )
         extractor, _seen = _fake_extractor()
         messages: list[str] = []
@@ -299,7 +298,7 @@ class TestClassifyAndMetering:
             models=[blind, sighted], extractor=extractor, log=messages.append,
         )
 
-        assert pick.profile == "av1Grain"
+        assert pick.profile == "av1Animation"
         assert pick.fallback is False
         assert blind.calls == []
         assert len(sighted.calls) == 1
@@ -379,21 +378,8 @@ class TestConvertVideoIntegration:
         assert anim_plan.settings.video_profile == "av1Animation"
         assert anim_plan.settings.grain_probe_wanted is False
         assert anim_plan.settings.grain_level == "0"
-        assert anim_plan.settings.grain_tune is False
 
-        # 2) Heavy grain on SVT-AV1-HDR -> av1Grain with grain_tune=True, no probe
-        monkeypatch.setattr(
-            aivideoprofile, "classify",
-            lambda *a, **kw: aivideoprofile.Pick("av1Grain", "heavy_grain", "16mm"),
-        )
-        grain_plan = cv_run.Plan("scan.mkv", cv.Settings(**run.settings.__dict__))
-        grain_plan.duration = 5400.0
-        run._settle_auto_profile(grain_plan)
-        assert grain_plan.settings.video_profile == "av1Grain"
-        assert grain_plan.settings.grain_tune is True
-        assert grain_plan.settings.grain_probe_wanted is False
-
-        # 3) Live action -> av1BluRay with grain_probe_wanted=True
+        # 2) Live action -> av1BluRay with grain_probe_wanted=True
         monkeypatch.setattr(
             aivideoprofile, "classify",
             lambda *a, **kw: aivideoprofile.Pick("av1BluRay", "live_action", "film"),
@@ -402,10 +388,9 @@ class TestConvertVideoIntegration:
         film_plan.duration = 6000.0
         run._settle_auto_profile(film_plan)
         assert film_plan.settings.video_profile == "av1BluRay"
-        assert film_plan.settings.grain_tune is False
         assert film_plan.settings.grain_probe_wanted is True
 
-        # 4) Explicit -g off overrides the picked profile's default
+        # 3) Explicit -g off overrides the picked profile's default
         explicit_settings = cv.Settings(**run.settings.__dict__)
         explicit_settings.grain_option = "off"
         off_plan = cv_run.Plan("movie2.mkv", explicit_settings)

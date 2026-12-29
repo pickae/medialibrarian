@@ -69,15 +69,13 @@ j | <cores> | Logical-core count to size the per-file chunking for
                   (default: the number of CPU cores). Parallelism comes from
                   chunking one file at a time, not from encoding files in
                   parallel, so this scales the chunk count up or down.
-p | <profile> | Video encoding profile to use (default: av1BluRay). Selecting a
-                  *Nvenc profile (hevcNvenc, av1Nvenc) encodes on the GPU.
-                  With an SVT-AV1-HDR ffmpeg, av1Grain KEEPS the source's own
-                  grain (SVT-AV1-HDR's film grain tune) instead of synthesising
-                  it; without one it synthesises it like av1BluRay. "auto",
-                  the default under -A, asks a vision model to classify each
-                  file from sampled frames and pick av1BluRay, av1Animation or
-                  av1Grain per file (falling back to av1BluRay on any
-                  uncertainty); it needs -A.
+p | <profile> | Video encoding profile to use. av1BluRay, the default, suits
+                  most films and shows, grainy ones too; av1Animation is for
+                  drawn animation, and av1Fast encodes faster at a lower
+                  quality. A *Nvenc profile (hevcNvenc, av1Nvenc) encodes on
+                  the GPU. "auto", the default under -A, asks a vision model
+                  to classify each file from sampled frames and pick av1BluRay
+                  or av1Animation (av1BluRay on any uncertainty); it needs -A.
 {videoProfiles}
 a | <profile> | Audio encoding profile to use (default: opus). opusCustom
                   needs -b, and passthrough copies the audio as it is.
@@ -99,10 +97,11 @@ Q | <level> | Constant-quality level to encode at, overriding the one the
                   AV1 software profiles, 0 to 51 for the x265 and *Nvenc ones.
                   Lower means better quality and a bigger file, and the
                   bitrate follows from it. Also turns OFF the
-                  resolution bias, so the level given is the level used for every
-                  file. Only valid for the constant-quality profiles - the
-                  av1Constrained* rows target an average bitrate instead and have
-                  no quality level to override.
+                  resolution bias and the softer level of clean 2160p films, so
+                  the level given is the level used for every file. Only valid
+                  for the constant-quality profiles - the av1Constrained* rows
+                  target an average bitrate instead and have no quality level
+                  to override.
 m | <tier> | Resolution ceiling: scale every video down to at most this tier,
                   keeping its aspect ratio. A tier is named by its line count or
                   by a marketing name, in any case.
@@ -135,31 +134,33 @@ c |  | Crop the black bands off the picture. The source is measured
                   always symmetric: the same lines off the top and the bottom, the
                   same columns off each side. Off by default, and the -m ceiling
                   then applies to what is left.
-F | <hdr\|essential\|mainline> | Which SVT-AV1 build every file is encoded with, when several
-                  ffmpeg builds on this machine can run the profile
-                  (docs/requirements.md). Left out, each file gets the build best
-                  for it: SVT-AV1-HDR for av1Grain's grain tune and for PQ HDR
-                  sources, and the newest major.minor release for SDR,
-                  SVT-AV1-Essential before the others there. Refused when no build of that kind can run the profile.
-                  Only valid for the AV1 software profiles.
+F | <hdr\|essential\|mainline> | Which SVT-AV1 build to encode with, when several are installed
+                  (docs/requirements.md).
+                  hdr (SVT-AV1-HDR) is tuned for HDR pictures.
+                  essential (SVT-AV1-Essential) makes smaller files at the
+                  same quality, and starts a keyframe at every scene change,
+                  so that seeking lands on it.
+                  mainline is SVT-AV1 as it is released.
+                  Default: hdr for HDR sources and essential for SDR ones, or
+                  mainline where that build is missing. -F essential gives HDR
+                  sources the scene keyframes in place of the HDR tuning.
+                  The film grain is the same with each of them (-g). Refused
+                  when no build of that kind can run the profile. Only valid
+                  for the AV1 software profiles.
 f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
                   software profiles - x265 and the *Nvenc ones have no such setting.
-g | <level\|0\|off> | How much film grain to synthesise, in libsvtav1's 0-50 scale.
-                  Left out, every grain-synthesising profile MEASURES each source
-                  and, once it is encoded, synthesises the grain the encode lost,
-                  scene by scene (av1Animation synthesises none, and av1Grain on
-                  an SVT-AV1-HDR ffmpeg keeps the real grain - any -g puts it back
-                  on synthesis).
-                  A number from 1 to 50 replaces that outright for every file.
-                  A level of 0 asks for that same measurement explicitly,
-                  on a profile that would not otherwise run it;
-                  note that 0 therefore does NOT mean "none" - off is how none is
-                  asked for.
-                  Only valid for the AV1 software profiles. Note this is lossy: the
-                  encoder denoises before encoding, so the source's real grain is
-                  not in the output either way.
+g | <level\|0\|off> | How much film grain to synthesise. By default the grain
+                  each encode lost of its source is measured and given back,
+                  scene by scene. A number from 1 to 50, in libsvtav1's scale,
+                  sets one level for every file instead, and off synthesises none.
+                  0 does NOT mean none: it asks for the measurement, for the
+                  profiles that synthesise none by default (av1Animation,
+                  av1Fast and av1Constrained). Only valid for the AV1 software
+                  profiles. Note this is lossy: the encoder denoises before
+                  encoding, so the source's real grain is not in the output
+                  either way.
 t | [percent] | Test each source before encoding it, and convert only the ones
                   with room to save. A file is measured against the bitrate its
                   codec, frame size, frame rate and grain make ADEQUATE: one below
@@ -241,7 +242,6 @@ VIDEO_PROFILES = f"""
 x265BluRay|-c:v libx265 -crf 20 -preset slow -x265-params profile=main10
 x265Fast|-c:v libx265 -crf 24 -preset medium -x265-params profile=main10
 av1BluRay|-c:v libsvtav1 -crf 24 -preset 5 -svtav1-params {SVT_PSY_PARAMS}
-av1Grain|-c:v libsvtav1 -crf 26 -preset 6 -svtav1-params {SVT_PSY_PARAMS}
 av1Animation|-c:v libsvtav1 -crf 30 -preset 5 -svtav1-params {SVT_PSY_PARAMS_ANIMATION}
 av1Fast|-c:v libsvtav1 -crf 30 -preset 8 -svtav1-params {SVT_PSY_PARAMS}
 av1Constrained|-c:v libsvtav1 -b:v 3000k -qmin 30 -preset 8 -svtav1-params {SVT_PSY_PARAMS}
@@ -262,10 +262,6 @@ SVT_AV1_HDR_PROBE = "-c:v libsvtav1 -svtav1-params cdef-scaling=10"
 # SVT-AV1-HDR has it - so a build that parses it without complaint is linked
 # against SVT-AV1-Essential.
 SVT_AV1_ESSENTIAL_PROBE = "-c:v libsvtav1 -svtav1-params distortion-bias-preset=0"
-
-# The profile that keeps the source's real grain on SVT-AV1-HDR, with the fork's
-# film grain tune, instead of denoising it away and synthesising it again.
-SVT_AV1_HDR_GRAIN_PROFILE = "av1Grain"
 
 # The -p spelling that opts in to per-file vision profile selection.
 AUTO_PROFILE = aivideoprofile.AUTO_PROFILE
@@ -932,7 +928,7 @@ def warn_source_geometry(relative: str, verdict: str, sar: str, log=log) -> None
 
 # --- the arguments for one file -----------------------------------------------
 
-def svt_av1_hdr_args(args: str, grain_tune: bool = False) -> str:
+def svt_av1_hdr_args(args: str) -> str:
     """``svtAv1HdrArgs``: a libsvtav1 row as SVT-AV1-HDR is given it.
 
     The row minus the one key that overrules a deliberate SVT-AV1-HDR default:
@@ -941,30 +937,17 @@ def svt_av1_hdr_args(args: str, grain_tune: bool = False) -> str:
     already or a tuning of ours worth keeping. Nothing is ADDED for HDR: the fork
     switches a PQ source to its PQ variance-boost curve by itself, from the
     transfer the colour signalling already hands it.
-
-    ``grain_tune`` swaps tune=0 for the fork's film grain tune, which keeps the
-    source's grain by turning its temporal filter, CDEF and restoration off -
-    what a run does instead of the denoise-and-synthesise, not on top of it.
     """
-    args = args.replace("qm-min=0:", "").replace(":qm-min=0", "")
-    if grain_tune:
-        args = args.replace("tune=0", "tune=6", 1)
-    return args
+    return args.replace("qm-min=0:", "").replace(":qm-min=0", "")
 
 
-def svt_av1_essential_args(args: str, grain_tune: bool = False) -> str:
+def svt_av1_essential_args(args: str) -> str:
     """A libsvtav1 row as SVT-AV1-Essential is given it.
 
     Drops ``qm-min=0`` so Essential keeps its own tuned minimum quantisation
-    matrix default (``qm-min=2``). When ``grain_tune`` is set (``av1Grain``
-    without ``-g``, only reached when SVT-AV1-HDR is not installed), adds
-    ``distortion-bias-preset=4`` so Essential preserves real film grain rather
-    than denoising and synthesising it.
+    matrix default (``qm-min=2``).
     """
-    args = args.replace("qm-min=0:", "").replace(":qm-min=0", "")
-    if grain_tune:
-        args = merge_param(args, "-svtav1-params", "distortion-bias-preset=4")
-    return args
+    return args.replace("qm-min=0:", "").replace(":qm-min=0", "")
 
 
 def svt_av1_low_memory_needed(width, height, cores: int,
@@ -1027,9 +1010,9 @@ def build_video_args(base: str, path: str, settings) -> str:
     base = apply_nvenc_tune(base, settings.nvenc_tune)
     encoder = encoder_of(base)
     if encoder == "libsvtav1" and settings.svt_av1_hdr:
-        base = svt_av1_hdr_args(base, settings.grain_tune)
+        base = svt_av1_hdr_args(base)
     elif encoder == "libsvtav1" and settings.svt_av1_essential:
-        base = svt_av1_essential_args(base, settings.grain_tune)
+        base = svt_av1_essential_args(base)
 
     # The libsvtav1 settings the profile row deliberately leaves out, merged
     # in here rather than written into the row so the row cannot carry a stale
@@ -1310,7 +1293,7 @@ class Settings:
         self.cores = 1
         self.video_profile = "av1BluRay"
         # -p auto: a vision model classifies each file from sampled frames and
-        # picks av1BluRay, av1Animation or av1Grain on its own copy of Settings.
+        # picks av1BluRay or av1Animation on its own copy of Settings.
         self.auto_video_profile = False
         self.audio_profile = "opus"
         self.custom_audio_bitrate = ""
@@ -1344,17 +1327,12 @@ class Settings:
         self.nvenc_master_display = False
         self.decode_accel = ""
         self.dv_encoder_support = False
-        # The chosen ffmpeg's libsvtav1 kind (probes.SVT_FORKS, "" when not an
-        # SVT-AV1 run), whether it is SVT-AV1-HDR or SVT-AV1-Essential, and - on av1Grain with
-        # SVT-AV1-HDR and no -g - that the fork's film grain tune keeps the
-        # source's grain in place of synthesising it.
-        self.svt_av1_kind = ""
+        # Whether the chosen ffmpeg's libsvtav1 is SVT-AV1-HDR or
+        # SVT-AV1-Essential.
         self.svt_av1_hdr = False
         self.svt_av1_essential = False
-        self.grain_tune = False
-        # Why the run's SVT-AV1 build is the one it is, when that is not the
-        # obvious answer: "" when there was no choice between a fork and a
-        # mainline build to explain.
+        # Why the run's SVT-AV1 build is the one it is: "" when there was no
+        # other to choose.
         self.svt_build_note = ""
         # -F: the build kind every file is pinned to ("" for the per-file
         # choice), every build that can run the profile (binary ->

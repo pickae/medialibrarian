@@ -741,7 +741,7 @@ class TestWhetherAFileIsUpscaled:
         assert settle()[1].upscale_range == "limited"
 
 
-class TestThePqSourceThatHoldsTheFork:
+class TestTheHdrSourceThatHoldsTheFork:
     @pytest.fixture
     def folder(self, monkeypatch, tmp_path):
         """An input folder and the transfer each source reports, keyed by name."""
@@ -762,23 +762,24 @@ class TestThePqSourceThatHoldsTheFork:
         make.out = tmp_path / "out"
         return make
 
-    def test_a_pq_source_holds_it(self, folder):
-        assert probes.pq_source_to_convert(folder(**{"a.mkv": "bt709",
-                                                  "b.mkv": "smpte2084"}))
+    @pytest.mark.parametrize("transfer", ["smpte2084", "arib-std-b67"])
+    def test_an_hdr_source_holds_it(self, folder, transfer):
+        assert probes.hdr_source_to_convert(folder(**{"a.mkv": "bt709",
+                                                  "b.mkv": transfer}))
 
-    def test_hlg_and_sdr_do_not(self, folder):
-        assert not probes.pq_source_to_convert(folder(**{"a.mkv": "bt709",
-                                                      "b.mkv": "arib-std-b67"}))
+    def test_sdr_does_not(self, folder):
+        assert not probes.hdr_source_to_convert(folder(**{"a.mkv": "bt709",
+                                                      "b.mkv": "bt709"}))
 
-    def test_a_pq_source_already_converted_does_not(self, folder):
+    def test_an_hdr_source_already_converted_does_not(self, folder):
         settings = folder(**{"a.mkv": "bt709", "b.mkv": "smpte2084"})
         (folder.out / "b.mkv").write_text("")
-        assert not probes.pq_source_to_convert(settings)
+        assert not probes.hdr_source_to_convert(settings)
 
     def test_without_ffprobe_the_fork_is_kept(self, folder, monkeypatch):
         settings = folder(**{"a.mkv": "bt709"})
         monkeypatch.setattr(probes, "_has_tool", lambda name: False)
-        assert probes.pq_source_to_convert(settings)
+        assert probes.hdr_source_to_convert(settings)
 
 
 class TestWhichFilesAreSources:

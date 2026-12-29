@@ -123,24 +123,12 @@ class TestSvtAv1Hdr:
 
     def test_without_it_the_profile_is_the_one_it_always_was(self, video):
         log = self._run(video, self.MAINLINE)
-        assert log.count("SVT-AV1-HDR: not found") == 1
+        assert log.count("SVT-AV1 build: mainline, the only one found") == 1
         assert "qm-min=0" in log.split("Video profile:")[1].splitlines()[0]
 
-    def test_av1Grain_on_the_fork_keeps_the_grain(self, video):
-        log = self._run(video, self.HDR_FORK, "-p", "av1Grain")
-        assert "Film grain: KEPT - av1Grain on SVT-AV1-HDR" in log
-        assert "tune=6" in log
-
-    def test_av1Grain_on_mainline_synthesises_as_before(self, video):
-        log = self._run(video, self.MAINLINE, "-p", "av1Grain")
-        assert ("Film grain: what the encode loses of the source's is measured "
-                "and synthesised, scene by scene, the av1Grain default") in log
-        assert "tune=6" not in log
-
-    def test_a_grain_level_puts_av1Grain_back_on_synthesis(self, video):
-        log = self._run(video, self.HDR_FORK, "-p", "av1Grain", "-g", 20)
+    def test_a_grain_level_is_synthesised_on_the_fork(self, video):
+        log = self._run(video, self.HDR_FORK, "-g", 20)
         assert "Film grain: level 20 for every file (-g)" in log
-        assert "tune=6" not in log
 
     # Two builds at once: mainline on PATH with the newer SVT-AV1, and the fork
     # one rung further down the ladder with the older one.
@@ -161,22 +149,22 @@ class TestSvtAv1Hdr:
         monkeypatch.setenv("ffmpegLadder", str(ladder))
         return self._run(video, self.NEWER_MAINLINE, *options), str(fork)
 
-    def test_a_run_needing_nothing_of_the_fork_takes_the_newer_svt_av1(
-            self, video, monkeypatch):
+    PQ = ('case "$*" in *json*) echo \'{"streams": [{"color_transfer": '
+          '"smpte2084"}]}\';; *) echo 1.0;; esac')
+
+    def test_an_sdr_run_passes_the_hdr_fork_over(self, video, monkeypatch):
         log, fork = self._run_both(video, monkeypatch)
-        assert ("SVT-AV1 build: passed over (%s, SVT-AV1 4.2.0)" % fork) in log
-        assert "SVT-AV1 4.3.0 is newer" in log
+        assert "SVT-AV1 build: mainline 4.3.0, the best one here for SDR" in log
+        assert "SVT-AV1-HDR 4.2.0 in " + fork in log
         assert "Using ffmpeg: " + fork not in log
         assert "qm-min=0" in log.split("Video profile:")[1].splitlines()[0]
 
-    def test_av1Grain_keeps_the_fork_over_a_newer_svt_av1(self, video,
-                                                         monkeypatch):
-        log, fork = self._run_both(video, monkeypatch, "-p", "av1Grain")
-        assert ("SVT-AV1 build: chosen over the newer mainline SVT-AV1 4.3.0"
-                in log)
-        assert "because this run uses its film grain tune for av1Grain" in log
+    def test_an_hdr_run_takes_the_fork_over_a_newer_svt_av1(self, video,
+                                                           monkeypatch):
+        video.with_tool("ffprobe", self.PQ)
+        log, fork = self._run_both(video, monkeypatch)
+        assert "SVT-AV1 build: SVT-AV1-HDR 4.2.0, the best one here for HDR" in log
         assert "Using ffmpeg: " + fork in log
-        assert "tune=6" in log
 
     def test_a_profile_without_svt_av1_does_not_reach_for_the_fork(
             self, video, monkeypatch):
@@ -221,20 +209,6 @@ class TestSvtAv1Hdr:
         log = self._run(video, mainline_431)
         assert "Using ffmpeg: " + str(ess) in log
         assert "SVT-AV1-Essential:" in log
-
-    def test_svt_av1_hdr_still_wins_av1Grain_over_essential(
-            self, video, monkeypatch):
-        ladder = video.work / "ladder-hdr-vs-ess"
-        ladder.mkdir(exist_ok=True)
-        fork = ladder / "ffmpeg"
-        fork.write_text("#!/usr/bin/env bash\n%s\n" % self.OLDER_FORK)
-        fork.chmod(0o755)
-        monkeypatch.setenv("ffmpegLadder", str(ladder))
-        log = self._run(video, self.ESSENTIAL, "-p", "av1Grain")
-        assert "Using ffmpeg: " + str(fork) in log
-        assert ("SVT-AV1 build: chosen over the newer SVT-AV1-Essential "
-                "SVT-AV1 4.3.1") in log
-        assert "tune=6" in log
 
 
 @pytest.fixture
@@ -373,16 +347,15 @@ class TestFlagsOnlySomeProfilesCanUse:
         (["-p", "x265Fast"],
          "Film grain: not available with libx265, none synthesised."),
         # The run with no -p: av1BluRay is the default, and it synthesises
-        # whatever build the host has. av1Grain's own default depends on the
-        # build, so it has cases of its own with the build stubbed.
+        # whatever build the host has.
         ([],
          "Film grain: what the encode loses of the source's is measured and "
          "synthesised, scene by scene, the "
          "av1BluRay default"),
-        (["-p", "av1Grain", "-g", 35],
+        (["-p", "av1BluRay", "-g", 35],
          "Film grain: level 35 for every file (-g), regardless of source or "
          "profile"),
-        (["-p", "av1Grain", "-g", 0],
+        (["-p", "av1BluRay", "-g", 0],
          "Film grain: what the encode loses of the source's is measured and "
          "synthesised, scene by scene, as -g 0 asks"),
         (["-p", "av1Fast"],
@@ -413,7 +386,7 @@ class TestTheBitrateTest:
         (["-t"], "would still be adequate on 50% less bitrate"),
         (["-t", 30], "would still be adequate on 30% less bitrate"),
         (["-t", 0], "would still be adequate on 0% less bitrate"),
-        (["-p", "av1Grain"], "bitrate test (-t)."),
+        (["-p", "av1BluRay"], "bitrate test (-t)."),
     ], ids=["-t alone", "the default saving", "a percentage", "-t 0",
             "without -t"])
     def test_what_the_summary_reports(self, video_cli, options, summary):
@@ -491,17 +464,17 @@ class TestWhereTheQualityLevelComesFrom:
     so a summary that drifted from the tiers a run applies is caught here too."""
 
     @pytest.mark.parametrize("options,summary", [
-        (["-p", "av1Grain"],
+        (["-p", "av1BluRay"],
          "biased per file by the tier it is ENCODED at (4320p +3, 2160p +2, "
          "1440p +1, 1080p 0, 720p -1, SD -2, unknown 0; override with -Q)"),
-        (["-p", "av1Grain", "-Q", 22],
+        (["-p", "av1BluRay", "-Q", 22],
          "Video quality: -crf 22 for every file (-Q), so no resolution bias is "
          "applied."),
         (["-p", "av1Constrained"],
          "Video quality: none to set - av1Constrained targets an average "
          "bitrate, not a quality level."),
         # A tier above the -m ceiling is one no file is encoded at.
-        (["-p", "av1Grain", "-m", "1080p"],
+        (["-p", "av1BluRay", "-m", "1080p"],
          "(1080p 0, 720p -1, SD -2, unknown 0; override with -Q)"),
     ], ids=["the bias ladder", "-l turns it off", "a bitrate-capped profile",
             "under a ceiling"])
@@ -518,7 +491,7 @@ class TestWhichFfmpegTheRunUses:
     build, and say which one was used."""
 
     def test_the_run_says_which_one(self, video_cli):
-        _, log = video_cli.start("-p", "av1Grain")
+        _, log = video_cli.start("-p", "av1BluRay")
         assert "Using ffmpeg: " in log
 
     def test_one_placed_on_path_wins_and_is_not_second_guessed(self, video_cli):
@@ -528,7 +501,7 @@ class TestWhichFfmpegTheRunUses:
 
         video_cli.with_tool("ffmpeg", "exit 0")
         video_cli.with_tool("ffprobe", "echo 1.0")
-        _, log = video_cli.start("-p", "av1Grain")
+        _, log = video_cli.start("-p", "av1BluRay")
         chosen = [line for line in log.splitlines() if "Using ffmpeg" in line]
         assert chosen and str(video_cli.bin / "ffmpeg") in chosen[0], chosen
 
@@ -541,7 +514,7 @@ class TestWhichFfmpegTheRunUses:
         video_cli.with_tool("ffmpeg", "exit 0")
         video_cli.with_tool("ffprobe", "echo 1.0")
         pinned = str(video_cli.bin / "ffmpeg")
-        _, log = video_cli.start("-p", "av1Grain",
+        _, log = video_cli.start("-p", "av1BluRay",
                                  env=dict(_os.environ, ffmpegOverride=pinned))
         assert "Using ffmpeg: %s" % pinned in log
 
@@ -552,7 +525,7 @@ class TestWhichFfmpegTheRunUses:
         import os as _os
 
         status, log = video_cli.start(
-            "-p", "av1Grain",
+            "-p", "av1BluRay",
             env=dict(_os.environ, ffmpegOverride="/nonexistent/ffmpeg"))
         assert status == 1
         assert ('ffmpegOverride names "/nonexistent/ffmpeg", which is not an '

@@ -51,9 +51,11 @@ measured.
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
 | `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
-| `-F <hdr\|essential\|mainline>` | pins every file to one SVT-AV1 build instead of choosing per file | [Which ffmpeg build](#which-ffmpeg) |
+| `-F <hdr\|essential\|mainline>` | names the SVT-AV1 build to encode with; by default HDR sources get the HDR one and SDR sources Essential | [Which ffmpeg build](#which-ffmpeg) |
+| `-f <1\|2>` | makes AV1 cheaper to decode, for weak players, at some cost in size; 2 is the cheaper one | — |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
 | `-k` | keeps every track except the video as the source has it (below) | — |
+| `-j <cores>`, `-e <count>` | the CPU cores and the NVENC engines to encode with, where the numbers found are not wanted | [Hardware and parallelism](#hardware-and-parallelism) |
 | `-A` | lets language models help: picks the profile per file (`-p auto`) unless `-p` names one, adds chapters to a video that has none, and lets the track-role check ask a model | [Chapters](#chapters--a) |
 | `-P "<text>"` | with `-A`: your own instructions for the chapters | [Chapters](#chapters--a) |
 
@@ -61,7 +63,7 @@ measured.
 finished video is combined with the source's audio, subtitles, attachments,
 chapters and tags by `mkvmerge`, which keeps each track's name, language and flags
 (commentary, forced, …) unchanged. It needs `mkvmerge` and is refused together
-with `-a`, `-b` or `-s`.
+with `-a`, `-b` or `-d`.
 
 **A file that holds several cuts keeps them.** Such a Matroska file has an
 *ordered edition* for each cut, with chapters of its own. Its converted copy is
@@ -285,26 +287,25 @@ the source's.
 
 | Preset | Grain |
 | --- | --- |
-| `av1BluRay` (default) | what the encode lost, synthesised scene by scene |
-| `av1Grain` | for grainy sources: on an SVT-AV1-HDR build it **keeps the real grain**, with the fork's film grain tune, instead of synthesising it; without one it synthesises it like `av1BluRay` at a lower quality level |
-| `av1Animation` | none — the one case where grain is actively wrong |
-| `auto` | chosen per file from its vision-selected profile (`av1BluRay`, `av1Animation` or `av1Grain`) |
-| any, with `-g <level>` | that level, and nothing caps it |
+| `av1BluRay` (default), `av1ConstrainedGood`, `av1ConstrainedBad`, `av1ConstrainedBluRay` | what the encode lost, synthesised scene by scene |
+| `av1Animation` | none, since drawings have no grain |
+| `av1Fast`, `av1Constrained` | none, to stay fast and small |
+| `auto` | that of the profile picked for the file (`av1BluRay` or `av1Animation`) |
+| any, with `-g 0` | what the encode lost, also for a preset that synthesises none |
+| any, with `-g <level>` | that level, from 1 to 50 |
 | any, with `-g off` | none |
 
 **Automatic per-file profile selection (`-p auto`, the default under
-`-A`).** In a mixed folder of live action, 2D animation and grainy film scans,
-`-p auto` samples representative
+`-A`).** In a mixed folder of live action and 2D animation, `-p auto` samples representative
 frames across each video (skipping opening logos and closing credits) and asks a
 vision model (`video-profile` in [Language models](../models.md)) to classify
 the material:
 
 | Content kind | Profile picked |
 | --- | --- |
-| `live_action` | `av1BluRay` |
+| `live_action`, however grainy | `av1BluRay` |
 | `animation_2d` | `av1Animation` (skips the grain probe unless `-g` is given) |
 | `cgi_3d` | `av1BluRay` |
-| `heavy_grain` | `av1Grain` (uses SVT-AV1-HDR grain tune when available and `-g` is unset) |
 
 This runs only under `-A`, where it is the default unless `-p` names a
 profile; `-p auto` without `-A` is refused, and fixed profiles never call a
@@ -401,36 +402,37 @@ the preset's own arguments, and the first that takes all of them is used. The ru
 says which build it settled on and warns when that build cannot do everything the
 preset asks.
 
-**An AV1 preset picks between SVT-AV1-HDR, SVT-AV1-Essential and mainline
-SVT-AV1.**
+**HDR sources are encoded with SVT-AV1-HDR and SDR ones with SVT-AV1-Essential**,
+where those builds are installed, and with mainline SVT-AV1 where they are not.
 [SVT-AV1-HDR](https://github.com/juliobbv-p/svt-av1-hdr) and
 [SVT-AV1-Essential](https://github.com/nekotrix/SVT-AV1-Essential) are
-perceptually tuned SVT-AV1 forks shipped inside community ffmpeg builds rather
-than as separate encoders. **Each file gets the build that suits it**, from
-every build that takes the whole preset, so a folder of HDR and SDR films is
-not held to one build:
+perceptually tuned SVT-AV1 forks that come inside community ffmpeg builds rather
+than as encoders of their own.
 
-- **`av1Grain` without `-g`:** SVT-AV1-HDR wins (its `tune=6` keeps the real grain), followed by SVT-AV1-Essential (`distortion-bias-preset=4` does the
-  same), then mainline.
-- **PQ HDR:** SVT-AV1-HDR wins for its HDR-specific tuning,
-  then SVT-AV1-Essential, which carries the PQ variance-boost curve too, with
-  `luminance-qp-bias=0` passed explicitly on HDR sources, then mainline.
-- **SDR:** the newest SVT-AV1 release wins, but only by its major and minor
-  version: a newer patch release does not outrank a better fork. On the same
-  major.minor, SVT-AV1-Essential is preferred, as it takes some 5 % fewer bits for
-  the same picture, then SVT-AV1-HDR and mainline, and only then the newer patch
-  release.
+| `-F` | What it is good at | Used by default for |
+| --- | --- | --- |
+| `hdr` | tuned for HDR pictures, with a curve of its own for PQ | HDR sources (PQ and HLG) |
+| `essential` | some 5 % smaller at the same quality, and a keyframe at every scene change, so that seeking lands on it | SDR sources |
+| `mainline` | SVT-AV1 as it is released | either, where the build for it is missing |
 
-The run's own build — the one on `PATH`, which `ffprobe` and every
-other step use — is ranked by the same rules for the folder as a whole; a file
-whose video is encoded on another build says so in a line of its own. **`-F
-hdr|essential|mainline` pins every file to that kind of build** instead, and the
-run stops before touching a file when no build of that kind can run the preset.
+**`-F` names one build for every file.** `-F essential` on an HDR source trades the
+HDR tuning for the scene keyframes. The run stops before touching a file when no build
+of that kind can run the preset.
+
+The film grain does not depend on the build: every one gets the grain that is
+[measured after the encode](#quality-and-grain), and the forks' own grain settings stay
+off.
+
+The choice is made for each file, so a folder may mix HDR and SDR films. The run's own
+build, the one on `PATH` that `ffprobe` and every other step use, is the one for HDR if
+any source is HDR; a file whose video is encoded on another says so in a line of its
+own. Of two builds of the same kind the newer release is taken.
 
 The startup summary says which build was chosen and why. Every other preset
-takes the first build that can run it. On SVT-AV1-HDR and SVT-AV1-Essential, the AV1 presets drop `qm-min=0` so each fork keeps its own
-quantisation-matrix floor, and a PQ source gets its PQ-specific curve by
-itself. On SVT-AV1-Essential, `low-memory=1` is enabled per file only when
+takes the first build that can run it. On SVT-AV1-HDR and SVT-AV1-Essential, the
+AV1 presets drop `qm-min=0` so each fork keeps its own quantisation-matrix floor.
+SVT-AV1-Essential's extra bits for dark areas, meant for SDR, is switched off on HDR
+sources. On SVT-AV1-Essential, `low-memory=1` is enabled per file only when
 probed available host RAM (including reclaimable OS page cache) is tight for
 the file's encoded resolution and chunk concurrency. The quality levels are
 still the ones tuned for mainline SVT-AV1, and the forks spend bits

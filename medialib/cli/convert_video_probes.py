@@ -188,79 +188,57 @@ class SvtBuildFacts(NamedTuple):
     release: tuple  # (major, minor, patch) or ()
 
 
-_HDR_TIER = {"hdr": 2, "essential": 1, "mainline": 0}
-_SDR_TIER = {"essential": 2, "hdr": 1, "mainline": 0}
+# How the kinds rank for an HDR source and for an SDR one: the fork made for it
+# first, and the one made for the other last.
+_HDR_TIER = {"hdr": 2, "mainline": 1, "essential": 0}
+_SDR_TIER = {"essential": 2, "mainline": 1, "hdr": 0}
 _KIND_LABEL = {"hdr": "SVT-AV1-HDR", "essential": "SVT-AV1-Essential",
                "mainline": "mainline"}
-
-# What a file (or a run) needs of an SVT-AV1 build, which decides how the
-# builds are ranked for it:
-#   GRAIN_TUNE      av1Grain keeping the source's grain - SVT-AV1-HDR's tune 6
-#   PQ              a PQ source - SVT-AV1-HDR's PQ tuning
-#   SDR             the newest major.minor release, the fork breaking a tie
-#                   there before a newer patch release does
-USE_GRAIN_TUNE = "grain"
-USE_PQ = "pq"
-USE_SDR = ""
 
 # The values -F (--svt-fork) takes, as the build kinds they pin.
 SVT_FORKS = ("hdr", "essential", "mainline")
 
-
-def svt_use(grain_tune: bool, pq: bool) -> str:
-    """What a file needs of its SVT-AV1 build, as one of the ``USE_*``."""
-    if grain_tune:
-        return USE_GRAIN_TUNE
-    return USE_PQ if pq else USE_SDR
+# The transfers an HDR picture is stored with: PQ and HLG.
+_HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
 
 
-def svt_build_key(facts: SvtBuildFacts, use: str) -> tuple:
-    """How good a build is for ``use``: higher is better.
-
-    Where a use needs what only some forks do, the fork comes first and the
-    release only breaks a tie. For SDR the release comes first, but only its
-    major.minor: a newer feature release is worth more than a better fork, a
-    newer patch release is not, so it breaks a tie between builds of one kind.
-    """
-    if use in (USE_GRAIN_TUNE, USE_PQ):
-        return (_HDR_TIER[facts.kind], facts.release)
-    return (facts.release[:2], _SDR_TIER[facts.kind], facts.release[2:])
+def is_hdr(source: str) -> bool:
+    """Whether the picture of ``source`` is encoded as HDR."""
+    return videosource.encoded_transfer(source) in _HDR_TRANSFERS
 
 
-def svt_build_for_file(builds: dict, use: str, fork_wanted: str = "") -> str:
+def svt_build_key(facts: SvtBuildFacts, hdr: bool) -> tuple:
+    """How good a build is for an HDR or an SDR source: higher is better. The
+    release only decides between builds of one kind."""
+    return ((_HDR_TIER if hdr else _SDR_TIER)[facts.kind], facts.release)
+
+
+def svt_build_for_file(builds: dict, hdr: bool, fork_wanted: str = "") -> str:
     """The build among ``builds`` (binary -> :class:`SvtBuildFacts`, in ladder
-    order) that is best for ``use``, a tie going to the earlier rung; only
-    builds of the kind ``fork_wanted`` names when it names one. "" when none
-    qualifies."""
+    order) that is best for an HDR or an SDR source, a tie going to the earlier
+    rung; only builds of the kind ``fork_wanted`` names when it names one. ""
+    when none qualifies."""
     best, best_key = "", None
     for binary, facts in builds.items():
         if fork_wanted and facts.kind != fork_wanted:
             continue
-        key = svt_build_key(facts, use)
+        key = svt_build_key(facts, hdr)
         if best_key is None or key > best_key:
             best, best_key = binary, key
     return best
 
 
 class SvtBuildRank:
-    """The rank convert-video's ffmpeg ladder orders SVT-AV1 builds by.
+    """The rank convert-video's ffmpeg ladder orders SVT-AV1 builds by: that of
+    :func:`svt_build_key`, for a run with HDR sources or for one without.
 
-    When the run uses what SVT-AV1-HDR excels at (PQ HDR sources, or av1Grain's
-    film grain tune), SVT-AV1-HDR ranks first, SVT-AV1-Essential second (it
-    has the PQ variance-boost curve too, but not tune 6), and mainline third,
-    with release breaking ties. Otherwise (SDR), the newer major.minor release
-    wins; on the same one SVT-AV1-Essential ranks first (it takes some 5 % fewer
-    bits for the same picture), then SVT-AV1-HDR and mainline, and only then the
-    newer patch release. With ``fork_wanted`` (-F), a build of any other kind is not
-    preferred at all. Each build's answers are kept, for the startup summary,
-    for the per-file choice, and so the build that wins is not asked again.
+    With ``fork_wanted`` (-F), a build of any other kind is not preferred at
+    all. Each build's answers are kept, for the startup summary, for the
+    per-file choice, and so the build that wins is not asked again.
     """
 
-    def __init__(self, fork_use: str, use: str | None = None,
-                 fork_wanted: str = "") -> None:
-        # What the run would use SVT-AV1-HDR for, "" when nothing.
-        self.fork_use = fork_use
-        self.use = (USE_PQ if fork_use else USE_SDR) if use is None else use
+    def __init__(self, hdr: bool, fork_wanted: str = "") -> None:
+        self.hdr = hdr
         self.fork_wanted = fork_wanted
         self.seen: dict[str, SvtBuildFacts] = {}
 
@@ -281,67 +259,32 @@ class SvtBuildRank:
         f = self.facts(binary)
         if self.fork_wanted and f.kind != self.fork_wanted:
             return False
-        return svt_build_key(f, self.use)
+        return svt_build_key(f, self.hdr)
 
     def note(self, chosen: str) -> str:
-        """Why the chosen build won over another that was able to run the
-        profile too, when that is not obvious; "" otherwise."""
+        """Why the chosen build won over the others that can run the profile;
+        "" when there are none."""
         f = self.facts(chosen)
         if self.fork_wanted:
             return ("%s taken because -F %s asks for it"
                     % (_KIND_LABEL[f.kind], self.fork_wanted))
-        others = [(b, other) for b, other in self.seen.items() if b != chosen]
-        hdrs = [(b, other) for b, other in others if other.kind == "hdr"]
-        if self.use == USE_SDR:
-            # A build of another kind with a newer patch release lost on the
-            # fork, which the reader would otherwise take for a mistake.
-            newer = [(b, other) for b, other in others
-                     if other.release > f.release]
-            if newer:
-                other_bin, other = max(newer,
-                                       key=lambda pair: pair[1].release)
-                return ("chosen over the newer %s SVT-AV1 %s in %s: a newer "
-                        "patch release does not outrank %s on the same "
-                        "SVT-AV1 %s, only a newer major or minor one does"
-                        % (_KIND_LABEL[other.kind],
-                           _release_text(other.release), other_bin,
-                           _KIND_LABEL[f.kind],
-                           _release_text(f.release[:2])))
-        elif f.kind == "hdr":
-            newer = [(b, other) for b, other in others
-                     if other.kind != "hdr" and other.release > f.release]
-            if not newer:
-                return ""
-            other_bin, other = max(
-                newer,
-                key=lambda pair: (pair[1].release, _SDR_TIER[pair[1].kind]))
-            return ("chosen over the newer %s SVT-AV1 %s in %s, "
-                    "because this run uses %s"
-                    % (_KIND_LABEL[other.kind], _release_text(other.release),
-                       other_bin, self.fork_use))
-        if not hdrs:
+        others = ["%s %s in %s" % (_KIND_LABEL[other.kind],
+                                   _release_text(other.release), binary)
+                  for binary, other in self.seen.items() if binary != chosen]
+        if not others:
             return ""
-        other_bin, other = max(hdrs, key=lambda pair: pair[1].release)
-        if f.release[:2] > other.release[:2]:
-            return ("passed over (%s, SVT-AV1 %s): this run uses neither its "
-                    "PQ curve (no PQ source left to convert) nor av1Grain's "
-                    "film grain tune, and this build's SVT-AV1 %s is newer"
-                    % (other_bin, _release_text(other.release),
-                       _release_text(f.release)))
-        return ("passed over (%s, SVT-AV1 %s): this run uses neither its PQ "
-                "curve (no PQ source left to convert) nor av1Grain's film "
-                "grain tune, and %s is preferred for SDR"
-                % (other_bin, _release_text(other.release),
-                   _KIND_LABEL[f.kind]))
+        return ("%s %s, the best one here for %s sources (also found: %s)"
+                % (_KIND_LABEL[f.kind], _release_text(f.release),
+                   "HDR" if self.hdr else "SDR", ", ".join(others)))
 
 
 def _release_text(release: tuple) -> str:
     return ".".join(str(part) for part in release) if release else "of unknown release"
 
 
-def pq_source_to_convert(settings) -> bool:
-    """Whether any source this run still has to convert is PQ HDR - the one kind
-    of file SVT-AV1-HDR encodes differently by itself.
+def hdr_source_to_convert(settings) -> bool:
+    """Whether any source this run still has to convert is HDR, which is what
+    SVT-AV1-HDR is preferred for.
 
     A source whose output already exists is passed over: it is usually finished,
     and a finished HDR file in the folder must not hold every new SDR one to the
@@ -355,7 +298,7 @@ def pq_source_to_convert(settings) -> bool:
         if os.path.isfile(output):
             continue
         source = os.path.join(settings.input_dir, relative)
-        if videosource.encoded_transfer(source) == "smpte2084":
+        if is_hdr(source):
             return True
     return False
 

@@ -157,7 +157,7 @@ def film_of(number: int, path: str) -> Film | None:
                 int(top) / int(bottom))
 
 
-_facts = probes.SvtBuildRank("").facts
+_facts = probes.SvtBuildRank(hdr=False).facts
 
 
 def variant(name: str, film: Film, profile: str = REFERENCE, *,
