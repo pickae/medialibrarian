@@ -707,6 +707,17 @@ def test_what_the_target_forgets_of_a_renamed_film_is_told_to_it_again(cuts):
     assert cuts.plex.movies["/data/%s/%s.mkv" % (MOSS_NAME, AS_PLEX[1])].played
 
 
+def test_names_for_both_servers(cuts, capsys, monkeypatch):
+    assert cuts.run("plex", "jellyfin", "-wrk", str(cuts.dir / "films")) == 0
+    assert _names(cuts) == (MOSS_NAME, MOSS_NAME + " - {edition-DC}")
+    said = capsys.readouterr().err
+    assert "Set mediaServerNaming to both" in said and "Set mediaServer to" not in said
+    monkeypatch.setenv("mediaServerNaming", "both")
+    assert cuts.run("plex", "jellyfin", "-wrk", str(cuts.dir / "films")) == 0
+    said = capsys.readouterr().err
+    assert "Nothing to rename" in said and "Set media" not in said
+
+
 def test_a_part_not_carried_yet_keeps_what_is_known(cuts):
     cuts.run("plex", "jellyfin", "-wr", str(cuts.folder))
     cuts.scan_plex()
@@ -761,6 +772,7 @@ def test_a_jellyfin_that_does_not_read_the_names_is_refused(cuts, capsys):
     ("plex", "jellyfin", ["-r"], "needs the <path>"),
     ("plex", "EXPORT", ["-r"], "Letterboxd keeps none"),
     ("plex", "jellyfin", ["-E"], "-E needs -r"),
+    ("plex", "jellyfin", ["-k"], "-k needs -r"),
     ("plex", "jellyfin", ["-rE", "PATH"], "Jellyfin does not have")])
 def test_a_renaming_that_cannot_be_done_is_refused(cuts, capsys, source, target,
                                                    options, message):

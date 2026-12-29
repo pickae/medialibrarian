@@ -5,7 +5,7 @@ The encoders are the stubs the other convert-audio cases use, so an output is
 an empty file and nothing can be written into it; what is checked is which
 files reach whisper and the model, and that a run without a model is refused
 before anything is encoded. ffprobe says a source whose name holds
-"chaptered" has two chapters of its own.
+"chaptered" has two chapters of its own, with names.
 """
 
 from __future__ import annotations
@@ -25,7 +25,9 @@ for a in "$@"; do
   if [[ "$a" == "-show_chapters" ]]; then
     if [[ "$last" == *chaptered* ]]; then
       printf 'chapters.chapter.0.start_time="0.000000"\\n'
+      printf 'chapters.chapter.0.tags.title="Salt"\\n'
       printf 'chapters.chapter.1.start_time="60.000000"\\n'
+      printf 'chapters.chapter.1.tags.title="Rope"\\n'
     fi
     exit 0
   fi

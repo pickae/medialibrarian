@@ -45,7 +45,7 @@ from medialib.lib import (
 )
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "STRIP_GEOMETRY", "STRIP_SYSTEM",
-           "REVIEW_SYSTEM", "Outcome", "Plan", "enabled", "resolve_models",
+           "REVIEW_SYSTEM", "Outcome", "Plan", "Review", "enabled", "resolve_models",
            "strip_prompt", "review_prompt", "parse_strip", "parse_review",
            "restored", "review_book"]
 
@@ -95,31 +95,43 @@ _detail = runlog.detail
 
 @dataclass
 class Plan:
-    """What a page's crop becomes: <box>, and the bands that could still come
-    off it. <framed> when the box is the book's usual frame around content
-    smaller than it."""
+    """What a page's crop becomes: <box>, how that was found, and the bands that
+    could still come off it."""
 
     page: pageframe.Page
-    content: pageink.Box
     box: pageink.Box
-    framed: bool = False
+    how: str = ""
     bands: list[pageframe.Band] = field(default_factory=list)
 
 
-# The crop that brings a page in line with the frame, from its ink; None when
-# there is no ink.
+# The crop of a page that stands out from the frame; None when there is no ink.
 Planner = Callable[[pageframe.Page, pageframe.Frame, pageink.Mask],
                    "Plan | None"]
 
 
 @dataclass
 class Outcome:
-    """What the review made of one page: <box> when its crop changes (None
-    when the trim's stands), and the words for the log."""
+    """What the review made of one page: <box> where it decided its crop (None
+    where the one it had stands), and the words for the log."""
 
     page: pageframe.Page
     box: pageink.Box | None
     note: str
+
+    @property
+    def change(self) -> str:
+        """The crop against the trim's (:func:`pageframe.change`)."""
+        return ("same" if self.box is None
+                else pageframe.change(self.page.box, self.box))
+
+
+@dataclass
+class Review:
+    """What the review made of one book: the crops it decided, by page name, and
+    the pages it looked at."""
+
+    boxes: dict[str, pageink.Box] = field(default_factory=dict)
+    looked_at: list[str] = field(default_factory=list)
 
 
 def enabled() -> bool:
@@ -222,10 +234,6 @@ def cut_regions(page: pageframe.Page, keep: pageink.Box
     return found
 
 
-def _size(box: pageink.Box) -> str:
-    return "%dx%d" % (box[2] - box[0], box[3] - box[1])
-
-
 class _Asker:
     """One bound model, asked one picture at a time and counted."""
 
@@ -256,8 +264,7 @@ def _review_page(path: str, page: pageframe.Page,
     if found is None:
         return Outcome(page, None, "kept the trim's crop (no ink found)")
     box = found.box
-    steps = ["framed like the book's other pages" if found.framed
-             else "cropped to its ink without specks"]
+    steps = [found.how] if found.how else []
     before_strips = box
     for strip in found.bands:
         dest = "%s.strip-%s.jpg" % (path, strip.side)
@@ -305,10 +312,10 @@ def _review_page(path: str, page: pageframe.Page,
         steps.append("put back the %s side(s) the review found content on (%s)"
                      % (", ".join(sorted(lost)), why))
     if box == page.box:
-        return Outcome(page, None, "the trim's crop stands (%s)"
+        return Outcome(page, box, "the trim's crop stands (%s)"
                        % "; ".join(steps))
-    return Outcome(page, box, "%s -> %s: %s (%s)"
-                   % (_size(page.box), _size(box), "; ".join(steps), reason))
+    return Outcome(page, box, pageframe.recropped(
+        page, box, "%s (%s)" % ("; ".join(steps), reason)))
 
 
 def restored(box: pageink.Box, original: pageink.Box,
@@ -337,27 +344,27 @@ def review_book(
     models: Sequence[llmclient.Llm] | None = None,
     meter_file: str = "",
     review: Callable[..., Outcome] | None = None,
-) -> dict[str, pageink.Box]:
-    """The crops that change, by page name, for the book whose pages are
-    ``(path, page)`` - see the module. <plan> works out the crop of a page
-    that stands out, from its ink without the areas of fewer than <least>
-    cells (:func:`pageink.ink_mask`). Empty when nothing stands out, when the
-    review is off, or when no model can be had."""
+) -> Review:
+    """What the review makes of the book whose pages are ``(path, page)`` - see
+    the module. <plan> works out the crop of a page that stands out, from its
+    ink without the areas of fewer than <least> cells
+    (:func:`pageink.ink_mask`). Empty when nothing stands out, when the review
+    is off, or when no model can be had."""
     review = review or functools.partial(_review_page, plan=plan, least=least)
     plain = [page for _path, page in pages]
     frames = pageframe.survey(plain)
     odd = pageframe.outliers(plain, frames)
     label = book_name or "book"
+    found = Review()
     if not odd:
-        return {}
+        return found
     if models is None:
         models = resolve_models()
     if not models:
-        return {}
+        return found
     where = {page.name: path for path, page in pages}
     _detail("    %s: %d of %d page(s) cropped out of line with the rest - "
             "looked at again" % (label, len(odd), len(plain)))
-    changed: dict[str, pageink.Box] = {}
     tally, spans = modelmeter.Tally(), modelmeter.Spans()
     try:
         for llm in models:
@@ -379,20 +386,22 @@ def review_book(
                                            "(the model failed: %s)" % error)
 
                     outcomes = llmclient.at_once(odd, one, bound.lanes())
+                    found.looked_at = [outcome.page.name for outcome in outcomes]
                     for outcome in outcomes:
                         name = os.path.splitext(outcome.page.name)[0]
                         if outcome.box is not None:
-                            changed[outcome.page.name] = outcome.box
+                            found.boxes[outcome.page.name] = outcome.box
+                        if outcome.box not in (None, outcome.page.box):
                             _log("%s: %s recropped %s" % (label, name,
                                                           outcome.note))
                         else:
                             _detail("    %s: %s %s" % (label, name,
                                                        outcome.note))
-                    return changed
+                    return found
             except llmclient.LlmError as error:
                 _log("%s: the crop review failed on %s: %s"
                      % (label, llm.name, error))
-        return changed
+        return found
     finally:
         if tally.requests:
             _detail("    " + modelmeter.rate_line(PURPOSE, spans.seconds, tally))

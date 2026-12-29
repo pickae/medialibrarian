@@ -164,6 +164,34 @@ def test_a_mux_that_fails_with_the_generated_chapters_is_done_without(
     assert Path(written).read_text() == "muxed"
 
 
+def test_a_gap_in_the_finished_file_is_told_and_the_file_stays(
+        tree, tmp_path, monkeypatch):
+    directory = tmp_path / "chunks"
+    directory.mkdir()
+    (directory / "video.mkv").write_text("video")
+    monkeypatch.delenv(run_module.durationcheck.SKIP_VARIABLE, raising=False)
+    monkeypatch.setattr(rules, "video_intermediate_complete", lambda *a, **k: True)
+    monkeypatch.setattr(run_module.durationcheck, "verify", lambda *a, **k: True)
+    monkeypatch.setattr(dolbyvision, "normalise_config_level", lambda *a, **k: None)
+    monkeypatch.setattr(encode, "mux_final", lambda _relative, _directory, _settings,
+                        output, _chaptered=None: Path(output).write_text("muxed") and 0)
+    asked, told, kept = [], [], []
+    monkeypatch.setattr(run_module.packetgaps, "added", lambda *pair: asked.append(pair)
+                        or [run_module.packetgaps.Gap("missing", "audio", 1, 61.0, 4.0)])
+    monkeypatch.setattr(run_module.runlog, "warn", lambda *said: told.append(said[0]))
+    monkeypatch.setattr(run_module.errorlog, "record",
+                        lambda kind, said, files: kept.append((kind, said, files)))
+
+    assert run_module.Run(tree).finish(
+        "Films/film.mkv", str(directory), 600.0, 0) == 0
+    written = os.path.join(tree.output_dir, "Films", "film.mkv")
+    assert Path(written).read_text() == "muxed"
+    assert asked == [(written, os.path.join(tree.input_dir, "Films/film.mkv"))]
+    assert told == ["the output has a gap that its source does not: audio track 2 "
+                    "has nothing for 4.0 s at 0:01:01: Films/film.mkv"]
+    assert kept == [("output-check", told[0], [written])]
+
+
 class TestAFinishThatFailsAfterTheVideoKeepsTheEncode:
     """Once the video is complete, a cheaper step that fails afterwards still
     writes the encode out on its own. The file at the output path is the one
@@ -228,3 +256,70 @@ class TestAFinishThatFailsAfterTheVideoKeepsTheEncode:
                                              600.0, 0)
 
         self._assert_kept_alone(tree, finished, status)
+
+
+class TestTheGrainOfTheEncode:
+    """What the encode lost of its grain is written into it before the mux, for the files
+    whose grain is measured, and a failure of that costs nothing else."""
+
+    @pytest.fixture
+    def finish(self, tree, tmp_path, monkeypatch):
+        monkeypatch.setattr(rules, "video_intermediate_complete",
+                            lambda *a, **k: True)
+        monkeypatch.setattr(run_module.durationcheck, "verify",
+                            lambda *a, **k: True)
+        monkeypatch.setattr(dolbyvision, "normalise_config_level",
+                            lambda *a, **k: None)
+        monkeypatch.setattr(encode.videosource, "video_dimensions",
+                            lambda path: ("1920", "1080", "", ""))
+        monkeypatch.setattr(encode.videosource, "_media_duration",
+                            lambda path: 600.0)
+        said, asked = [], []
+        monkeypatch.setattr(encode, "log", said.append)
+
+        def fake_mux(relative, chunk_dir, settings, output, chaptered=None):
+            Path(output).write_text(Path(chunk_dir, "video.mkv").read_text())
+            return 0
+        monkeypatch.setattr(encode, "mux_final", fake_mux)
+
+        def finish(found=None, **settings):
+            def match(source, video, dest, **options):
+                asked.append((source, options["filters"]))
+                Path(dest).write_text("half")
+                if isinstance(found, Exception):
+                    raise found
+                Path(dest).write_text("with its grain")
+                return encode.grainmatch.Matched(5.0, 0.8, 12, 300)
+            monkeypatch.setattr(encode.grainmatch, "match", match)
+            for name, value in settings.items():
+                setattr(tree, name, value)
+            directory = tmp_path / "chunks"
+            directory.mkdir()
+            (directory / "video.mkv").write_text("as encoded")
+            assert run_module.Run(tree).finish(
+                "Films/film.mkv", str(directory), 600.0, 0) == 0
+            return Path(tree.output_dir, "Films", "film.mkv").read_text()
+        finish.said, finish.asked = said, asked
+        return finish
+
+    def test_it_is_measured_against_the_source_as_it_was_encoded(self, finish, tree):
+        assert finish(grain_probe_wanted=True, crop="1920:800:0:140",
+                      max_resolution="720p") == "with its grain"
+        (source, filters), = finish.asked
+        assert source == os.path.join(tree.input_dir, "Films/film.mkv")
+        assert filters.startswith("crop=1920:800:0:140,scale=1280:")
+        assert any("80 % of the source's was lost" in line for line in finish.said)
+
+    @pytest.mark.parametrize("settings", [
+        {"grain_probe_wanted": False}, {"grain_level": "12"},
+        {"grain_probe_wanted": True, "upscale_size": "3840x2160"}])
+    def test_not_where_the_grain_is_settled_or_the_picture_is_another(
+            self, finish, settings):
+        assert finish(**settings) == "as encoded"
+        assert not finish.asked
+
+    def test_a_failure_keeps_the_encode(self, finish):
+        assert finish(encode.grainmatch.Failed("there is no flat area"),
+                      grain_probe_wanted=True) == "as encoded"
+        assert any("WARNING: Film grain: there is no flat area" in line
+                   for line in finish.said)

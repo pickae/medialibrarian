@@ -45,6 +45,7 @@ from medialib.lib import (
     diskturn,
     durationcheck,
     editionchapters,
+    encoderesume,
     enums,
     filmrecord,
     languages,
@@ -1483,9 +1484,11 @@ def _names_in(directory: str) -> list:
 
 def _prune_held_out(parent: str, dirs: list) -> None:
     """An os.walk's next folders, less the ones the run holds out (the shows
-    ingest-series is for, see :func:`treewalk.holding_out`)."""
+    ingest-series is for, see :func:`treewalk.holding_out`) and what is kept
+    there of a half-encoded film."""
     dirs[:] = [name for name in dirs
-               if not treewalk.is_held_out(os.path.join(parent, name))]
+               if not encoderesume.is_folder(name)
+               and not treewalk.is_held_out(os.path.join(parent, name))]
 
 
 def _folders_below(root: str, min_depth: int = 1) -> list:

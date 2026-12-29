@@ -82,7 +82,7 @@ finishes the download in flight before stopping.
 ## Pausing a run
 
 Stopping is not the only way out of "I need this machine back". `convert-video`,
-whose runs are the long ones, also takes `p` and `r` from the console: `p` stops every
+whose runs are the long ones, also takes `p`, `r` and `i` from the console: `p` stops every
 video encoder of the moment where it is and `r` has them all carry on. The pause
 reaches every encoder whatever the run is doing — a whole file, the chunks of one
 spread across the CPU, or the engines of a GPU. What it frees is **computation, not memory**: a stopped encoder
@@ -91,6 +91,10 @@ while, not for freeing them. It also lasts only as long as the run, and the run'
 own report keeps the waiting out of its throughput figures. `Ctrl+C` still
 works while paused — the encoders are continued first, so that a stopped one is never
 left behind holding the memory the pause never released.
+
+`i` gives the machine back altogether, memory included: the run ends, and what is
+encoded of the film stays in a hidden folder beside where it will be, for the same command
+to [go on from](commands/convert-video.md) later, also after a reboot.
 
 ## The output folder must not sit inside the input
 
@@ -141,6 +145,10 @@ which is less obvious:
 - **`ingest-series`** asks TheMovieDB and TheTVDB what a show is and what its
   episodes are called, each only with its key set, and downloads subtitles from
   the same catalogues as `ingest-movies`.
+- **`convert-audio`**, **`concat-audio`**, **`convert-and-concat`** and
+  **`generate-chapters -O improve-chapters`** send the Audible number of an
+  audiobook whose chapters are only numbered to `api.audnex.us`, and nothing else
+  about it. `audibleChapters=off` turns that off.
 - **`find-covers`** sends the names of an album, book or show, taken from tags
   and folder names, to the catalogues of the `coverSearch` setting. Under `-A`
   the file's whole path goes to your language model and its web search instead

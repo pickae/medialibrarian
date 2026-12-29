@@ -211,6 +211,26 @@ class TestThePackaging:
         assert blackbox.tree_of(base) == []
 
 
+class TestALongName:
+    """The run's own files about a book must fit beside one whose name is
+    nearly as long as a name can be."""
+
+    @pytest.mark.parametrize("name", ["L" * 239 + ".cbz",
+                                      "\u00e9" * 119 + "x.cbz"])
+    def test_the_book_is_converted_under_v_too(self, comics, name):
+        assert len(name.encode()) == 243
+        comics.with_tool("identify", _IDENTIFY_FLAT)
+        comics.with_tool("convert", _CONVERT_STAMPING)
+        comics.with_tool("fdupes", "exit 0")
+        _cbz(comics.inputs, "short.cbz", {"01.jpg": "one", "02.jpg": "two"})
+        (comics.inputs / "short.cbz").rename(comics.inputs / name)
+        done = comics.run("convert-comics", "-v", comics.inputs, comics.outputs)
+        log = done.stdout + done.stderr
+        assert done.returncode == 0, log
+        assert len(blackbox.tree_of(comics.outputs)) == 1
+        assert log.count("(it could not be measured)") == 2
+
+
 class TestAnArchiveThatCannotBeTrusted:
     """A book whose archive asks to write outside its folder, or cannot even be
     read, is not unpacked at all - and the good book beside it is still made."""

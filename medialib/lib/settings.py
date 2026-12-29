@@ -286,9 +286,11 @@ SETTINGS: tuple[Setting, ...] = (
             "scenes, filled with the film's own sound; both files are read whole to compare "
             "them, several minutes a film", ("ingest-movies",), "off"),
     Setting("mediaServerNaming", "The server the names are written for: "
-            "`plex` or `jellyfin`. The id tag is written the way that server "
-            "reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as its "
-            "tag, or its version label after the name; names written either "
+            "`plex`, `jellyfin` or `both`. The id tag is written the way that "
+            "server reads it - `{imdb-tt…}` and `[imdbid-tt…]` - and an edition as "
+            "its tag, or its version label after the name; `both` writes Plex's "
+            "tags, which Jellyfin 12 reads too, and holds an edition off with a "
+            "dash, ` - {edition-…}`, which Jellyfin needs; names written either "
             "way are read back whatever it says, so a library can be "
             "switched, and episodes already named for the other keep their "
             "names", ("ingest-movies", "ingest-series"),
@@ -504,6 +506,11 @@ SETTINGS: tuple[Setting, ...] = (
             ("concat-audio", "convert-and-concat", "convert-audio",
              "convert-comics", "convert-video", "generate-chapters",
              "ingest-movies", "ingest-series", "ytdlp"), "on"),
+    Setting("audibleChapters", "Whether the numbered chapters of an audiobook that "
+            "carries its Audible number (ASIN) are named from Audible's chapter "
+            "list for it, which api.audnex.us gives out: `on` or `off`",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "generate-chapters"), "on"),
     Setting("contentsSearchLlm", "Whether a book whose chapters its file names "
             "only number is handed to a language model to search the web for "
             "its table of contents (the `contents-search` task, see "
@@ -511,7 +518,8 @@ SETTINGS: tuple[Setting, ...] = (
             "every chapter, or when they agree with the names that were heard "
             "in the recording. Only a model that can search is asked - Claude, "
             "or one behind `llmHarness`: `on` or `off`",
-            ("concat-audio", "convert-and-concat", "generate-chapters"), "on"),
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "generate-chapters"), "on"),
     Setting("bookTagsLlm", "Whether a joined book's empty metadata tags "
             "(title, author, narrator, series, series index, year, language, "
             "abridged) are looked up by a language model on the web (the "
@@ -543,7 +551,8 @@ SETTINGS: tuple[Setting, ...] = (
             "suggestion in the unmatched list; `suggest` writes suggestions "
             "only; `off` never asks the model. Where no candidate was offered, "
             "the model is asked what the film is called, and TMDb is asked "
-            "again under that name",
+            "again under that name; a named cut, whose runtime says nothing, "
+            "is then accepted on its exact title and year",
             ("ingest-movies",), "on"),
     Setting("ambiguousEditionsLlm", "Whether ambiguous film folders and cuts "
             "differing by more than a minute are handed to a language model "
@@ -669,6 +678,9 @@ SETTINGS: tuple[Setting, ...] = (
             ("ingest-movies",), "on"),
     Setting("chapterDbSite", "The chapter database's address", ("ingest-movies",),
             "`https://chapterdb.plex.tv`", tuning=True),
+    Setting("audibleChaptersSite", "The address Audible's chapter lists are asked at",
+            ("concat-audio", "convert-and-concat", "convert-audio",
+             "generate-chapters"), "`https://api.audnex.us`", tuning=True),
     Setting("dvdCompareSite", "The disc database's address", ("ingest-movies",),
             "`http://www.dvdcompare.net/comparisons/`", tuning=True),
     Setting("imdbListsMaxAgeDays", "How old, in days, ingest-movies' copy "
@@ -1101,6 +1113,7 @@ INTERNAL = frozenset((
     "narrationVoiceMap", "narrationEngine", "censusVideoExtensions",
     "censusPageExtensions", "censusAllExtensions", "imageStatsFile",
     "imageGpuLane", "imageCropBoxes", "imageGpuLaneGray", "imageGrayPages",
+    "imageGrayReasons",
     # The usage text a refusal prints after itself, which only a shell caller
     # ever set.
     "usage",

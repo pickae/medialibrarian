@@ -37,6 +37,15 @@ class TestGroups:
         movie, copy, library = _paths(FILM, FILM + " {edition-Extended}", made)
         assert phase.groups([movie], lambda _movie: [copy, library]) == [[movie, copy]]
 
+    @pytest.mark.parametrize("naming, edition", [
+        ("jellyfin", " - Multi-Cut"), ("both", " - {edition-Multi-Cut}")])
+    def test_nor_is_it_in_the_other_ways_to_write_names(self, monkeypatch, naming, edition):
+        monkeypatch.setenv("mediaServerNaming", naming)
+        for stem in (FILM, plexnames.plex_stem(FILM, "", "Extended", "")):
+            made = plexnames.multi_cut_stem(stem)
+            assert made == FILM + edition
+            assert phase.groups(_paths(FILM, made)) == []
+
     def test_the_parts_of_a_split_film_are_no_cuts(self):
         assert phase.groups(_paths(FILM + " - part1", FILM + " - part2")) == []
 

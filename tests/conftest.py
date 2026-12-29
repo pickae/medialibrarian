@@ -410,6 +410,7 @@ def private_workspace(tmp_path_factory, monkeypatch):
     # listens on: a CLI case that runs a whole ingest over tagged folders would
     # otherwise ask the real ones about every film in its fixture.
     monkeypatch.setenv("chapterDbSite", "http://127.0.0.1:9")
+    monkeypatch.setenv("audibleChaptersSite", "http://127.0.0.1:9")
     monkeypatch.setenv("dvdCompareSite", "http://127.0.0.1:9/")
     # And no cover is looked for online: a fixture book or track without one
     # would otherwise ask the real catalogues. The search's own cases turn it

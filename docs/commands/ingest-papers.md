@@ -25,7 +25,8 @@ With no options, a run:
   record where its preprint has since come out; the arXiv number stays in Extra.
   With `-A`, where the library already has collections, a language model
   (`paper-collection`) also files each new paper into the collection(s) it
-  naturally fits into, from the folder structure and what is already in them
+  naturally fits into, from the folder structure and what is already in them;
+  `-P` [says more](#your-own-instructions--p)
 - **replaces a PDF the library has** only with a [better one](#which-pdf-is-better)
 - leaves out what does not read like a paper - an invoice, a letter - without
   looking it up (`-a` takes every PDF for one)
@@ -236,6 +237,22 @@ too; 58 of them took a third less space that way (95 to 65 MB). An image that
 would not get smaller, or whose tool is missing, stays as it is; without
 `opj_compress`, `jpeg2000` does what `lossless` does.
 JBIG2 is used without its symbol mode, which can swap one digit for another.
+
+## Your own instructions (`-P`)
+
+With `-A`, `-P "<text>"` says in your own words how you file papers and what you want
+of a scan's bookmarks: "surveys go into Reading list only; no bookmarks below
+chapters" ([what `-P` does and does not
+do](../models.md#your-own-instructions--p)).
+
+- **Collections:** it chooses among those the library has, for new papers and in the
+  `folders` phase. None is made, and a paper that is in one already stays there. A
+  paper is asked about again when the text changes.
+- **Scans:** which headings become bookmarks, in the `ocr` phase
+  ([more](ocr-document.md#your-own-bookmarks--p)).
+
+It is not used for finding out which paper a PDF is, for dates or for reading text.
+With `-O`, `folders` or `ocr` has to be among the phases.
 
 ## How it reaches Zotero
 

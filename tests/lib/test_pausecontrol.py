@@ -48,6 +48,7 @@ def pause_state(tmp_path, monkeypatch):
         "PAUSE_KILL_RECORD": "1",
         "PAUSE_KILL_LOG": str(kill_log),
         "PAUSE_TTY_STATE": "",
+        "SAVE_FLAG": str(tmp_path / "saving"),
     }
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -442,6 +443,50 @@ def test_key_reader_a_second_r_says_nothing_more(pause_state):
     assert "Resumed - " in out
     out = _read_keys(pause_state, b"r")  # already resumed
     assert "Resumed - " not in out
+
+
+def test_i_means_nothing_where_no_saving_is_offered(pause_state):
+    assert _read_keys(pause_state, b"i") == ""
+    assert not pc.save_requested()
+
+
+@pytest.fixture
+def offered():
+    said = [""]
+    pc.offer_saving(lambda: said[0])
+    yield said
+    pc.offer_saving(None)
+
+
+def test_i_asks_every_job_to_finish_a_paused_one_too(pause_state, offered, monkeypatch):
+    monkeypatch.setattr(pc, "SAVE_GRACE_SECONDS", 0.0)
+    asked = []
+    monkeypatch.setattr(pc, "pausable_job_pids", lambda: [4, 5])
+    monkeypatch.setattr(pc, "_process_identity", lambda _pid: "")
+    monkeypatch.setattr(pc, "signal_job_tree",
+                        lambda name, pid: asked.append((name, pid)))
+    out = _read_keys(pause_state, b"pii")
+    assert pc.save_requested() and not pc.pause_requested()
+    assert out.count(pc.SAVE_ANNOUNCE) == 1
+    assert [one for one in asked if one[0] == "INT"] == [("INT", 4), ("INT", 5)]
+    assert asked.index(("CONT", 5)) < asked.index(("INT", 4))
+
+
+def test_a_run_that_cannot_be_saved_is_paused_and_says_why(pause_state, offered):
+    offered[0] = "no room"
+    out = _read_keys(pause_state, b"i")
+    assert out.strip() == "no room"
+    assert pc.pause_requested() and not pc.save_requested()
+
+
+def test_a_job_that_starts_once_the_run_is_being_saved_is_ended(pause_state, offered,
+                                                                 monkeypatch):
+    sent = []
+    monkeypatch.setattr(pc, "signal_job_tree", lambda name, pid: sent.append((name, pid)))
+    monkeypatch.setattr(pc, "pausable_job_pids", lambda: [])
+    pc.save_jobs(1)
+    pc.register_pausable_job(77)
+    assert sent[-1] == ("KILL", 77)
 
 
 def test_key_reader_ignores_a_key_that_means_nothing_here(pause_state):

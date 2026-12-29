@@ -652,6 +652,41 @@ class TestAFilmNothingWasOfferedFor:
             "title": "Mirage", "year": 2001, "confidence": "high"})
         assert folders == ["Luftbild Xq (1974)"]
 
+    @pytest.mark.parametrize("year, said, taken", [
+        ("2001", "Mirage", True),
+        ("2002", "Mirage", False),
+        ("2001", "Mirages", False),
+    ])
+    def test_a_named_cut_needs_the_exact_title_and_year(
+            self, library, monkeypatch, year, said, taken):
+        name = "Luftbild Xq (%s)" % year
+        folder = library / "Luftbild Xq (2001)"
+        (folder / "Luftbild Xq (2001).mkv").rename(
+            folder / (name + " Extended Cut.mkv"))
+        folder.rename(library / name)
+        if said == "Mirages":
+            # Settled on a film that carries another title than the one given.
+            real = tmdbidentify.identify
+            monkeypatch.setattr(
+                tmdbidentify, "identify", lambda title, *args, **kwargs: real(
+                    "Mirage" if title == said else title, *args, **kwargs))
+        folders, unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": said, "year": 2001, "confidence": "high"})
+        if not taken:
+            assert folders == [name]
+            assert unmatched == [name]
+            return
+        assert folders == ["Mirage (2001) {imdb-tt0101001}"]
+        assert [path.name for path in (library / folders[0]).iterdir()] == [
+            "Mirage (2001) {imdb-tt0101001} {edition-Extended Cut}.mkv"]
+        assert unmatched == []
+
+    def test_an_unreadable_runtime_is_no_named_cut(self, library, monkeypatch):
+        monkeypatch.setattr(durationcheck, "running_time", lambda _files: 0.0)
+        folders, _unmatched, _stub = self._tag(library, monkeypatch, {
+            "title": "Mirage", "year": 2001, "confidence": "high"})
+        assert folders == ["Luftbild Xq (2001)"]
+
     def test_off_asks_nothing(self, library, monkeypatch):
         monkeypatch.setenv(aitmdb.SWITCH_VARIABLE, "off")
         folders, _unmatched, stub = self._tag(library, monkeypatch, {

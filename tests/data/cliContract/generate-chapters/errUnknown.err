@@ -25,8 +25,9 @@ Options:
                     chapters to the inputs that have none; improve-chapters
                     takes the chapters of those that have some and makes their
                     titles better: chapters that are only numbered get the
-                    names read out where they start. Without -O every
-                    input gets new chapters.
+                    names read out where they start. Without -A,
+                    improve-chapters alone takes the names Audible lists.
+                    Without -O every input gets new chapters.
     -m, --min-length <minutes>
                     The shortest chapter, in minutes; a fraction is allowed,
                     0.5 being thirty seconds. Without it the opening of one

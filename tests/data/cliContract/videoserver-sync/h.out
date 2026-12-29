@@ -45,6 +45,10 @@ Options:
                     it the new names are only listed.
     -E, --editions  With -r and --to plex: write the version labels of a
                     film kept in several cuts as Plex's {edition-...}.
+    -k, --both-names
+                    With -r: write names that Plex and Jellyfin both read,
+                    ' - {edition-...}' for a cut. For a library that both
+                    serve. Jellyfin shows the braces.
     -o, --output <file>
                     Where a provider that takes a file gets it. Default:
                     logs/<provider>-import-<date>.csv in the medialib data

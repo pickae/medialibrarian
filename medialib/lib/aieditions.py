@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import os
 import re
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -45,6 +44,7 @@ from medialib.lib import (
     runlog,
     settings,
 )
+from medialib.lib.visibletext import one_line
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -209,24 +209,10 @@ def _detail(message: str) -> None:
         runlog.detail(message)
 
 
-def _strip_controls(text: str) -> str:
-    """Replace line/tab whitespace with spaces and drop all other control
-    characters."""
-    out: list[str] = []
-    for ch in text:
-        if ch in ("\r", "\n", "\t"):
-            out.append(" ")
-        elif ord(ch) < 32 or ord(ch) == 127 or unicodedata.category(ch).startswith("C"):
-            continue
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
 def _clean_reason(value: object) -> str:
     if not isinstance(value, str):
         return ""
-    cleaned = " ".join(_strip_controls(value).split())
+    cleaned = one_line(value)
     if len(cleaned) > MAX_REASON_CHARS:
         cleaned = cleaned[:MAX_REASON_CHARS].rstrip()
     return cleaned
@@ -243,7 +229,7 @@ def sanitize_edition(value: object) -> str:
     """
     if not isinstance(value, str):
         return ""
-    text = _strip_controls(value).strip()
+    text = one_line(value)
     wrapped = _WRAPPED_EDITION_RE.match(text)
     if wrapped:
         text = wrapped.group(1).strip()
