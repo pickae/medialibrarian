@@ -926,6 +926,8 @@ what the film is called instead. TMDb is asked again under the titles it gives,
 by the same rules as any folder. The film is accepted only with `on`, when the
 model is sure, the running time fits, and the folder's own year, if it has one,
 is within a year of the film's; the folder then takes the catalogue's title.
+A folder of a named cut has no running time to compare, so there TMDb must have
+one film of that exact title and exactly the folder's year.
 Otherwise the candidates that lookup brought up go through the pick above.
 
 Every model decision is printed in the run's output and recorded in the reports
