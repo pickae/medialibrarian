@@ -88,7 +88,10 @@ without speakers.
 
 ## A TeX for `ocr-document`
 
-Only `ocr-document -l` needs one, and it takes whichever is there. On Debian
+Only `ocr-document -l` needs one, and it takes whichever is there - also for
+the HTML page and the EPUB 3 book `-l html`/`-l epub` writes, whose formulas
+are MathML and need no TeX of their own: the TeX typesets every page once to
+check what the model wrote before anything is rendered. On Debian
 and Ubuntu:
 
 ```bash

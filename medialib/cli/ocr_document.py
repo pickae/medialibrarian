@@ -55,7 +55,7 @@ from medialib.lib import (
     tooldeps,
 )
 
-CREDITS = "searchable PDFs and LaTeX from scanned documents"
+CREDITS = "searchable PDFs, LaTeX, HTML and EPUB from scanned documents"
 
 USAGE_HEAD = """Usage:
     {program} [options] <input> <outputDir>
@@ -70,6 +70,11 @@ PDFs. <input> can also be one PDF or archive. With -l each document gets a
 folder with its LaTeX project instead:
     <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
+With -l html or -l epub it gets a folder with an HTML page or an EPUB 3 book
+instead, the formulas as MathML and never pictures; -l tex,html,epub writes
+all three:
+    <input>/a/report.pdf         ->   <outputDir>/a/report/index.html
+                                      <outputDir>/a/report/report.epub
 
 Options:"""
 
@@ -82,13 +87,17 @@ ONLY_PHASES = (ADS,)
 
 OPT_SPEC = """
 h |  | Print this help page.
-l |  | Recreate each document in LaTeX: text, formulas, tables,
-                    headings and references as source, figures cut out of
-                    the scan. Needs -A, with a vision model that can read a
-                    page (docs/models.md), and a TeX.
+l | [what] | Recreate each document: text, formulas, tables, headings
+                    and references as source, figures cut out of the scan.
+                    Needs -A, with a vision model that can read a page
+                    (docs/models.md), and a TeX. What it becomes: no value,
+                    the LaTeX project; "html", a page with the formulas as
+                    MathML, as arXiv's papers carry them; "epub", an EPUB 3
+                    book with the formulas MathML natively; comma-separated
+                    for any mix, "tex" naming the project itself.
 t |  | Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
-                    Includes -l.
+                    Includes -l, and needs tex among what -l names.
 m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     none is scaled up: a page's height in pixels (2960h or
                     2960) or width (2000w), a resolution (300dpi), or none
@@ -124,6 +133,11 @@ m | resolution | maximum resolution
 # The setting -m overrides.
 MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
+# What -l may name: the LaTeX project, the HTML page, the EPUB book.
+_FORMATS = ("tex", "html", "epub")
+_FORMAT_REGEX = "^(" + "|".join(_FORMATS) + ")(,(" + "|".join(_FORMATS) \
+                + "))*$"
+
 OPT_VARS = "l:latex t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
 OPT_LONG = ("h:help l:latex t:tikz c:crop m:max-resolution O:only P:prompt "
@@ -156,6 +170,7 @@ def spec(program: str) -> clioptions.Spec:
         options=OPT_SPEC,
         long=OPT_LONG,
         vars=OPT_VARS,
+        flags="optionalArg:l:" + _FORMAT_REGEX,
         checks=OPT_CHECKS,
         column=OPT_COLUMN,
         credits=CREDITS,
@@ -175,6 +190,9 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     tikz = "t" in result.given
     latex = tikz or "l" in result.given
     only_ads = "O" in result.given
+    wanted = (result.values.get("latex") or "").strip()
+    formats = tuple(dict.fromkeys(one for one in wanted.split(",") if one)) \
+        or ("tex",)
     if only_ads and not _ads_can_be_all(declaration, result):
         return 1
     if clioptions.refuse_instructions(declaration, result,
@@ -190,6 +208,12 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
             declaration, "Option -c hides a scan's margins, and what -%s makes has "
             "none.\nDrop one." % ("t" if tikz else "l"))
         return 1
+    if tikz and "tex" not in formats:
+        clioptions.refuse_usage(
+            declaration, "-t redraws the drawings into the LaTeX project,\n"
+            "which -l %s does not ask for. Name tex, or drop -t."
+            % ", ".join(formats))
+        return 1
     input_dir, output_dir = paths
     if not (os.path.isdir(input_dir) or _is_a_file_to_read(input_dir)):
         clioptions.refuse_missing_dir(declaration, result.positionals[0])
@@ -204,6 +228,7 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
         return 1
     try:
         return _run(program, input_dir, output_dir, latex, tikz, only_ads,
+                    formats,
                     redo.Redo(program, script_dir, parts, (
                         input_dir, output_dir, ADS if only_ads else str(latex))),
                     resolutionlimit.asked(result.values["maxRes"],
@@ -328,16 +353,29 @@ def _steered(latex: bool, only_ads: bool) -> list[llmroster.Task]:
     return [*ads, llmroster.DOCUMENT_LATEX if latex else llmroster.PDF_STRUCTURE]
 
 
-def _made(output_dir: str, document: Document, latex: bool) -> str:
-    """What is there of a document once it is done."""
+def _made(output_dir: str, document: Document, latex: bool,
+          formats: Sequence[str]) -> list[str]:
+    """What is there of a document once it is done: the searchable PDF, or
+    a file for each form the recreation was asked for."""
     place = os.path.join(output_dir, document.target)
-    return os.path.join(place, "main.tex") if latex else place + ".pdf"
+    if not latex:
+        return [place + ".pdf"]
+    made = []
+    if "tex" in formats:
+        made.append(os.path.join(place, "main.tex"))
+    if "html" in formats:
+        made.append(os.path.join(place, "index.html"))
+    if "epub" in formats:
+        made.append(os.path.join(place,
+                                 os.path.basename(document.target) + ".epub"))
+    return made
 
 
 # --- the run
 
 def _run(program: str, input_dir: str, output_dir: str, latex: bool,
-         tikz: bool, only_ads: bool, again: redo.Redo,
+         tikz: bool, only_ads: bool, formats: Sequence[str],
+         again: redo.Redo,
          limit: resolutionlimit.Limit, crop: bool) -> int:
     if only_ads and not aiads.enabled(aidocumentads.KIND):
         runlog.say("The %s setting is off, so no page is looked at and nothing "
@@ -357,9 +395,11 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
             else "PDFs, page images (%s) or archives of them"
             % enums.extension_list(sorted(_IMAGES)))
     there = [one for one in found
-             if os.path.exists(_made(output_dir, one, latex))]
+             if all(os.path.exists(path) for path
+                    in _made(output_dir, one, latex, formats))]
     todo = [one for one in found if one not in there
-            or again.again(redo.OUTPUT, _made(output_dir, one, latex))]
+            or any(again.again(redo.OUTPUT, path) for path
+                   in _made(output_dir, one, latex, formats))]
     if len(todo) < len(found):
         runlog.say("%d document(s) are in the output already.\n"
                    % (len(found) - len(todo)))
@@ -404,8 +444,11 @@ def _run(program: str, input_dir: str, output_dir: str, latex: bool,
     safety.init_abort_flag()
     safety.trap_run_abort()
     ramscratch.init_ram_base()
-    again.announce(redo.OUTPUT, [_made(output_dir, one, latex) for one in there])
-    run = _Run(output_dir, latex, tikz, only_ads, limit, len(todo), again, crop)
+    again.announce(redo.OUTPUT, [path for one in there
+                                 for path in _made(output_dir, one, latex,
+                                                   formats)])
+    run = _Run(output_dir, latex, tikz, only_ads, limit, len(todo), again,
+              crop, formats)
     llmclient.at_once(todo, run.one, at_once)
     safety.exit_if_aborted()
     again.finish()
@@ -417,7 +460,8 @@ class _Run:
 
     def __init__(self, output_dir: str, latex: bool, tikz: bool,
                  only_ads: bool, limit: resolutionlimit.Limit, total: int,
-                 again: redo.Redo, crop: bool = False) -> None:
+                 again: redo.Redo, crop: bool = False,
+                 formats: Sequence[str] = ("tex",)) -> None:
         self.output_dir = output_dir
         self.latex = latex
         self.tikz = tikz
@@ -426,6 +470,7 @@ class _Run:
         self.total = total
         self.again = again
         self.crop = crop
+        self.formats = formats
         self.done = 0
         self.copied = 0
         self.failed: list[str] = []
@@ -452,8 +497,9 @@ class _Run:
         else:
             if said:
                 self.done += 1
-                self.again.done(redo.OUTPUT, _made(self.output_dir, document,
-                                                   self.latex))
+                paths = _made(self.output_dir, document, self.latex,
+                              self.formats)
+                self.again.done(redo.OUTPUT, paths[0], *paths[1:])
                 runlog.say("Done: %s (%s)\n" % (document.target, said))
         finally:
             ramscratch.release_exit_cleanup([scratch])
@@ -491,12 +537,19 @@ class _Run:
                                        limit=self.limit,
                                        turned=prepared.turned,
                                        slanted=prepared.straightened,
+                                       formats=self.formats,
+                                       web_name=os.path.basename(
+                                           document.target),
                                        tally=self.tally)
             if outcome is None:
                 self._fail(document, "it could not be recreated")
                 return ""
             _put_folder(made, place)
-            return _said(outcome) + notes
+            forms = [name for name, flag in (("HTML", "html"),
+                                             ("EPUB", "epub"))
+                     if flag in self.formats]
+            return _said(outcome) + notes + (
+                "; %s written" % " and ".join(forms) if forms else "")
         made = os.path.join(scratch, "made.pdf")
         crop = scancrop.Crop() if self.crop else None
         engine = pdfocr.add_text_layer(source, made, title=title,

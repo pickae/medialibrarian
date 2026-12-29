@@ -218,6 +218,16 @@ def test_an_underline_read_as_underscores(told, heading):
 
 
 @pytest.mark.pure
+def test_the_preamble_defines_the_environments_papers_name():
+    text = latexsource.preamble(book=False)
+    assert r"\newenvironment{statement}" in text
+    assert r"\newtheorem{lemma}{Lemma}" in text
+    assert r"\newtheorem{corollary}{Corollary}" in text
+    assert r"\newtheorem*{lemma*}{Lemma}" in text
+    assert r"\newtheorem*{proposition*}{Proposition}" in text
+
+
+@pytest.mark.pure
 def test_headings_change_their_level_and_nothing_else():
     text = "\\chapter{1 Mud}\nText.\n\\section*{\\textbf{Slow} Tides}\nMore.\n"
     assert latexsource.outline(text) == [("1 Mud", 1, True), ("Slow Tides", 2, False)]

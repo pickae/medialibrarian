@@ -1007,6 +1007,21 @@ def preamble(*, book: bool, language: str = "", paper: str = "a4",
         r"{\par\addvspace{\medskipamount}\noindent\textbf{#1.}\enspace\itshape"
         r"\ignorespaces}{\par\addvspace{\medskipamount}}",
         "",
+        # The environments papers name their results with, so that a
+        # transcription writing \begin{lemma} typesets instead of staying
+        # source: numbered where the paper numbers them, unnumbered beside.
+        *(["% The named results, numbered as the paper prints them."]
+          + [r"\newtheorem{%s}{%s}" % (name, name[:1].upper() + name[1:])
+             for name in ("theorem", "lemma", "corollary", "proposition",
+                          "conjecture", "axiom", "claim", "fact",
+                          "definition", "problem", "exercise", "assumption",
+                          "property", "remark", "example", "convention",
+                          "notation")]
+          + [r"\newtheorem*{%s*}{%s}" % (name, name[:1].upper() + name[1:])
+             for name in ("theorem", "lemma", "corollary", "proposition",
+                          "definition", "example", "remark", "assumption",
+                          "conjecture", "property", "claim", "fact")]),
+        "",
         "% Numbers as they are printed.",
         *(setup.splitlines() or []),
         r"\allowdisplaybreaks",

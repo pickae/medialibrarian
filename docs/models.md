@@ -50,7 +50,9 @@ Several commands ask a language model for something:
   - the text of scanned PDFs, for a searchable text layer, with their headings
     and a description of their figures (`-O ocr`).
 - **`ocr-document`**: the text of scanned PDFs, as for `ingest-papers`; with
-  `-l` their pages transcribed into LaTeX, with `-t` their drawings into TikZ.
+  `-l` their pages transcribed into LaTeX, with `-t` their drawings into TikZ;
+  the same transcription serves `-l html` and `-l epub`, the HTML page and the
+  EPUB 3 book whose formulas are MathML.
 - **`convert-comics`**:
   - whether a small comic page is worth keeping;
   - where a long comic's books or chapters start and what they are called.

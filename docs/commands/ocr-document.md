@@ -1,15 +1,15 @@
 # `ocr-document`
 
 Makes scanned documents searchable - or, with `-l`, recreates them as LaTeX
-projects, with the drawings redrawn in TikZ if you like. With `-O ads` it only
-takes the advertisement pages out of PDFs.
+projects, HTML pages or EPUB 3 books, with the drawings redrawn in TikZ if you
+like. With `-O ads` it only takes the advertisement pages out of PDFs.
 
     ocr-document [options] <input> <outputDir>
 
 | At a glance | |
 | --- | --- |
 | **Takes** | a folder tree of PDFs, folders of page images, and archives of page images or PDFs; or a single PDF or archive |
-| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` with a text layer, or with `-l` a folder `<name>/` with a LaTeX project and its PDF |
+| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` with a text layer, or with `-l` a folder `<name>/` with what `-l` names - a LaTeX project and its PDF, an `index.html` page, or a `<name>.epub` book |
 | **Input** | never modified |
 | **Reruns** | a document already in the output is skipped (`-R output` makes it again) |
 | **Network** | none without `-A`; with it, the language model's server, wherever the settings point: on this machine or a hosted API |
@@ -259,9 +259,23 @@ one above.
 - Needs only `pdfinfo`, `pdftoppm` and `qpdf`, and what unpacks an archive.
 - A PDF already in the output is skipped, also one a run without `-O` made.
 
-## LaTeX projects (`-l`)
+## Recreated documents (`-l`)
 
-Needs `-A` with a vision model, and a TeX. Each document becomes a folder:
+Needs `-A` with a vision model, and a TeX. Each document becomes a folder, and
+what is in it is what `-l` names:
+
+| `-l` | In the folder |
+| --- | --- |
+| no value, or `tex` | the LaTeX project below, and its typeset PDF |
+| `html` | `index.html`: the document as one HTML page, the formulas as MathML |
+| `epub` | `<name>.epub`: an EPUB 3 book, the formulas MathML natively |
+| any mix, comma-separated | all of them, beside each other |
+
+    ocr-document -A -l tex,html,epub scans/ out/
+
+A rerun skips a document only where every form asked for is there.
+
+### The LaTeX project
 
 | File | Holds |
 | --- | --- |
@@ -362,6 +376,42 @@ what your server does best; it is the one number that matters here.
 Pages are read without reasoning (the `document-latex` task), which the model
 must be able to switch off or it is slow. Drawings take a low effort
 (`document-tikz`): without it 6 of 27 came out, with it 15.
+
+### The HTML page and the EPUB 3 book
+
+The page carries its pictures folded into itself, as base64 data, so that
+`index.html` travels and opens as the one file it is; the book holds them
+as files of its own under `OEBPS/figures`. Formulas stand as MathML with
+their TeX held in an `<annotation>` inside a `<semantics>`, the way
+arXiv's papers carry theirs: readers that know MathML show the formula,
+readers that do not still have its source, and assistive technology finds
+both where the specification tells it to look.
+
+The page and the book are the one source rendered instead of typeset:
+
+- **The formulas are MathML**, with the TeX they were made from inside each
+  one as an annotation - how arXiv carries its own HTML papers. Every browser
+  and reading system holding MathML Core (all of them since 2023) shows them
+  as mathematics: navigable, reflowing, searchable, and never a picture. No
+  script runs and nothing is fetched, and there is nothing new to install -
+  an EPUB being a zip of XHTML.
+- **EPUB 3, and not 2**, because 3 is the version whose content documents may
+  hold MathML natively, and whose navigation document readers open as the
+  table of contents. The book is one file per chapter, so a reader turns by
+  chapter and the navigation leads to each.
+- Figures are the pictures cut out of the scan, at the width the scan gave
+  them. In these two forms every drawing stands as its picture, redrawn in
+  TikZ or not: the TikZ lives in the LaTeX project.
+- Headings keep the numbers that are printed; the contents stand where the
+  document prints them and lead to each heading; references to figures,
+  tables, equations and bibliography entries lead too, across the chapters of
+  a book; footnotes gather at the end of each chapter of a book, or of the
+  page. "Contents", "Proof", "Figure" and the like are in the document's
+  language where one is known, English otherwise.
+- A TeX is still needed for these forms alone: every page is typeset once to
+  check what the model wrote, as [above](#how-it-is-checked) says of the
+  project, and what cannot be put right stands as source here as there. `-P`
+  says how the source is written, for all three forms alike.
 
 ---
 

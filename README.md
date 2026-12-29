@@ -50,7 +50,7 @@ apply to it.
 | --- | --- |
 | [`ingest-books`](docs/commands/ingest-books.md) | E-books → clean, uniform epub/pdf library |
 | [`ingest-papers`](docs/commands/ingest-papers.md) | Folder of PDFs → Zotero library: identified, named, no duplicates |
-| [`ocr-document`](docs/commands/ocr-document.md) | Scanned PDFs and page images → searchable PDFs, or LaTeX projects with the drawings in TikZ |
+| [`ocr-document`](docs/commands/ocr-document.md) | Scanned PDFs and page images → searchable PDFs, or LaTeX projects, HTML pages or EPUB 3 books, with the drawings in TikZ |
 | [`read-library`](docs/commands/read-library.md) | E-books → audiobooks (Opus + lossless), read aloud by a TTS engine |
 | [`convert-comics`](docs/commands/convert-comics.md) | `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba`, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` of page images and comic PDFs → `.cbz` of AVIF pages |
 | [`convert-images`](docs/commands/convert-images.md) | Batch image → AVIF / WebP / JPEG XL (or back to JPEG) |
@@ -155,6 +155,9 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
 - `ocr-document` needs what `ingest-papers -O ocr` does, and for LaTeX (`-l`) a
   vision model and any TeX: TeX Live, MacTeX, MiKTeX, TinyTeX or Tectonic (see
   [A TeX for `ocr-document`](docs/requirements.md#a-tex-for-ocr-document)).
+  The HTML page and the EPUB 3 book `-l` can write too need no tool of their
+  own - an EPUB is a zip of XHTML - but they ask the same vision model and the
+  same TeX, which checks every page before it is rendered.
 - `convert-audio -o xheaac` additionally needs
   [exhale](https://gitlab.com/ecodis/exhale), which ffmpeg cannot stand in for:
   it decodes the codec but does not encode it. No distribution packages exhale,
