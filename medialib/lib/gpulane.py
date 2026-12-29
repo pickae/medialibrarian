@@ -156,15 +156,6 @@ def _unwritten(path: str) -> str:
     return "" if _written(path) else "exited 0 but wrote no image"
 
 
-def _settle_gray(entry: dict, gray: bool) -> None:
-    """The answer to a page listed undecided (``"cpuGray"``): the ImageMagick
-    call that fits it stays, and the card is told of a greyscale one."""
-    argv = entry.pop("cpuGray")
-    if gray:
-        entry["grayscale"] = True
-        entry["cpu"] = argv
-
-
 class _Book:
     def __init__(self, folder: str, item) -> None:
         self.folder = folder
@@ -310,6 +301,16 @@ class Lane:
         if entry.get("note"):
             lines.append("%s: %s - %s" % (book_name, page, entry["note"]))
         return lines
+
+    def _say_colour(self, book: _Book, entry: dict) -> None:
+        """Whether an encoded page went out in greys, and what that was judged
+        on. Said before the page is counted done: the book is packaged, and its
+        pages gone, as soon as the last one is."""
+        if "judged" in entry and runlog.tells_details():
+            runlog.detail("%s: %s - %s" % (
+                self.name_of(book.item), self._page_name(entry),
+                imagegray.went_out(imagegray.Verdict(*entry["judged"]),
+                                   entry["output"])))
 
     def _card_blank_line(self, book: _Book, entry, reason: str) -> str:
         """A page the encoder's own trim found blank: dropped with what the
@@ -564,6 +565,17 @@ class Lane:
         under the lock."""
         return bool(self.undecided) or self.deciding
 
+    @staticmethod
+    def _settle_gray(entry: dict, verdict: imagegray.Verdict) -> None:
+        """The answer to a page listed undecided (``"cpuGray"``): the
+        ImageMagick call that fits it stays, and the card is told of a
+        greyscale one."""
+        argv = entry.pop("cpuGray")
+        if verdict.gray:
+            entry["grayscale"] = True
+            entry["cpu"] = argv
+        entry["judged"] = list(verdict)
+
     def _decide_gray(self) -> None:
         """Settle the undecided pages, those waiting in one call of at most
         a chunk's pixels, and queue them for their encode. Part of the card's
@@ -594,20 +606,19 @@ class Lane:
                 self.log("WARNING: the card could not measure the pages' "
                          "colour: %s" % error)
                 measured = {}
-            on_cpu = []
-            for _book, entry in taken:
-                gray = imagegray.from_identify(measured.get(entry["input"]))
-                if gray is None:
-                    on_cpu.append(entry)
-                else:
-                    _settle_gray(entry, gray)
-            if on_cpu and not safety.abort_requested():
+            on_cpu = [entry for _book, entry in taken
+                      if imagegray.from_identify(
+                          measured.get(entry["input"])) is None]
+            if not safety.abort_requested():
                 with ThreadPoolExecutor(self.cpu_jobs) as pool:
                     verdicts = list(pool.map(
-                        lambda entry: imagegray.is_grayscale_cpu(
-                            entry["input"]), on_cpu))
-                for entry, gray in zip(on_cpu, verdicts, strict=True):
-                    _settle_gray(entry, gray)
+                        lambda path, told: imagegray.judge(path, "auto", told),
+                        [entry["input"] for _book, entry in taken],
+                        [measured.get(entry["input"])
+                         for _book, entry in taken]))
+                for (_book, entry), verdict in zip(taken, verdicts,
+                                                   strict=True):
+                    self._settle_gray(entry, verdict)
             runlog.detail(
                 "greyscale check: %d page(s) in %.1f s, %d of them on the CPU"
                 % (len(taken), time.time() - started, len(on_cpu)))
@@ -711,6 +722,8 @@ class Lane:
             # that the card cannot encode: it keeps the run's other pages.
             scratch_full = scratch_full or bool(report.get("write_failures"))
             done = set(written)
+            for index in written:
+                self._say_colour(*chunk[index])
             blank = set(report.get("blank", ()))
             blank_lines = report.get("blank_lines", {})
             finished = []
@@ -779,7 +792,7 @@ class Lane:
                 break
             book, entry = taken
             if "cpuGray" in entry:
-                _settle_gray(entry, imagegray.is_grayscale_cpu(entry["input"]))
+                self._settle_gray(entry, imagegray.judge_on_cpu(entry["input"]))
             argv, verdict, note = entry.get("cpu"), "", ""
             if entry.get("trim") and self.resolve is not None:
                 try:
@@ -821,6 +834,8 @@ class Lane:
             except Exception as error:
                 self.log("WARNING: could not encode %s: %s"
                          % (page or "a page", error))
+            if ok:
+                self._say_colour(book, entry)
             with self.room:
                 self._cpu_running -= 1
                 if self._cpu_running == 0:

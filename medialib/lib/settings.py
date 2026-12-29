@@ -1101,6 +1101,7 @@ INTERNAL = frozenset((
     "narrationVoiceMap", "narrationEngine", "censusVideoExtensions",
     "censusPageExtensions", "censusAllExtensions", "imageStatsFile",
     "imageGpuLane", "imageCropBoxes", "imageGpuLaneGray", "imageGrayPages",
+    "imageGrayReasons",
     # The usage text a refusal prints after itself, which only a shell caller
     # ever set.
     "usage",
