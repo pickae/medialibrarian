@@ -88,6 +88,10 @@ def look_for(plan) -> tuple[State | None, str]:
     options = encoderesume.differing(state.options, options_of(plan.settings))
     if options:
         return None, "it was started with another " + " and ".join(options)
+    try:
+        rules.profile_args(rules.video_profiles(), state.profile)
+    except rules.UnknownProfile:
+        return None, "the profile it was started with, %s, is gone" % state.profile
     return state, ""
 
 

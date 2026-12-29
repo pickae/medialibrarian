@@ -70,7 +70,6 @@ def sample(cols=COLS, rows=ROWS):
 
 class TestGrainDefaultFor:
     @pytest.mark.parametrize("profile,expected", [
-        ("av1Grain", "probe"),
         ("av1BluRay", "probe"),
         ("av1ConstrainedGood", "probe"),
         ("av1ConstrainedBad", "probe"),

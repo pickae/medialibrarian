@@ -32,7 +32,7 @@ def plan(tmp_path):
                                  output=str(tmp_path / "out" / "film.mkv"),
                                  directory=str(tmp_path / "chunks"))
     state = State(source=encoderesume.source_of(str(source), 20.0),
-                  options=resume.options_of(settings), args="", profile="",
+                  options=resume.options_of(settings), args="", profile="av1BluRay",
                   end="20.000",
                   parts=[Part("0", 0.0, None, True, "kept", 25, 20.0)])
     encoderesume.save(encoderesume.folder_for(plan.output), state,
@@ -95,3 +95,12 @@ def test_ingest_leaves_the_folder_alone(tmp_path):
     (tmp_path / "Some Film (2020)" / ".Some Film (2020).resume").mkdir(parents=True)
     assert ingest_movies._folders_below(str(tmp_path)) \
         == [str(tmp_path / "Some Film (2020)")]
+
+
+def test_a_profile_that_is_gone_is_said(plan):
+    folder = encoderesume.folder_for(plan.output)
+    state = encoderesume.load(folder)
+    state.profile = "noSuchProfile"
+    encoderesume.save(folder, state, {})
+    assert resume.look_for(plan) == (
+        None, "the profile it was started with, noSuchProfile, is gone")

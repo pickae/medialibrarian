@@ -51,7 +51,6 @@ __all__ = [
 # synthesise grain at all).
 _GRAIN_DEFAULTS_TABLE = (
     ("av1BluRay", "probe"),
-    ("av1Grain", "probe"),
     ("av1Animation", "0"),
     ("av1ConstrainedGood", "probe"),
     ("av1ConstrainedBad", "probe"),

@@ -1,18 +1,17 @@
 """Asking a vision model to pick a video's encoding profile from sampled frames:
 ``convert-video -p auto``.
 
-A mixed folder holds live-action films, 2D cel animation, 3D CGI and heavy-grain
-film scans side by side. With a fixed profile, cel animation pays for a grain
-probe and live action gets animation settings. Behind the explicit ``-p auto``
+A mixed folder holds live-action films, 2D cel animation and 3D CGI side by side.
+With a fixed profile, either cel animation pays for a grain probe or live action
+gets animation settings. Behind the explicit ``-p auto``
 opt-in, a handful of frames sampled across each video (skipping opening logos
 and closing credits) are shown to a vision model (:data:`llmroster.VIDEO_PROFILE`,
 requiring ``vision`` and leaning ``light``), which classifies the material into
-one of four content kinds mapped to ``convert-video``'s AV1 profiles:
+one of three content kinds mapped to ``convert-video``'s AV1 profiles:
 
   * ``live_action``  -> ``av1BluRay``
   * ``animation_2d`` -> ``av1Animation``
   * ``cgi_3d``       -> ``av1BluRay``
-  * ``heavy_grain``  -> ``av1Grain``
 
 Any uncertainty, unrecognised answer, frame extraction failure or model error
 falls back cleanly to :data:`DEFAULT_PROFILE` (``av1BluRay``). Every pick is
@@ -60,7 +59,6 @@ CONTENT_PROFILES: dict[str, str] = {
     "live_action": "av1BluRay",
     "animation_2d": "av1Animation",
     "cgi_3d": "av1BluRay",
-    "heavy_grain": "av1Grain",
 }
 
 # What the model's requests are counted as in modelmeter.
@@ -79,21 +77,19 @@ FRAME_EXTRACT_TIMEOUT = 60
 SYSTEM = """You classify video material from representative frames so a video \
 encoder can pick the right encoding profile.
 
-Classify the video into exactly one of these four kinds:
+Classify the video into exactly one of these three kinds:
 - "live_action": camera-shot live action (films, TV, documentaries, concerts, \
-screencasts) with clean or normal film grain.
+screencasts), however grainy or noisy it is.
 - "animation_2d": 2D animation (hand-drawn cel animation, anime, cartoons, \
 vector/flash animation with flat colours and drawn outlines).
 - "cgi_3d": 3D computer-generated animation (3D rendered characters and \
 environments such as Pixar/DreamWorks-style features).
-- "heavy_grain": live-action footage or a film scan with conspicuously heavy, \
-coarse film grain or analog noise (e.g. grainy 16mm/35mm film scans).
 
 If the frames are too dark, ambiguous or mixed to be confident, answer with \
 "kind": null rather than guessing.
 
 Answer with JSON only, in this form:
-{"kind": "live_action" | "animation_2d" | "cgi_3d" | "heavy_grain" | null, \
+{"kind": "live_action" | "animation_2d" | "cgi_3d" | null, \
 "why": "<one short sentence>"}"""
 
 _detail = runlog.detail
@@ -194,9 +190,9 @@ def prompt(frame_count: int) -> str:
     """The user prompt paired with the ``frame_count`` sampled frames."""
     return (
         "Look at the %d frame(s) above sampled across this video. "
-        "Is it live action, 2D animation, 3D CGI or a heavy-grain film scan?\n\n"
+        "Is it live action, 2D animation or 3D CGI?\n\n"
         'Answer with JSON only: {"kind": "live_action" | "animation_2d" | '
-        '"cgi_3d" | "heavy_grain" | null, "why": "<one short sentence>"}'
+        '"cgi_3d" | null, "why": "<one short sentence>"}'
         % frame_count
     )
 
