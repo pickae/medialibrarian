@@ -216,8 +216,15 @@ class Client:
         if not sys.stdin.isatty():
             raise TraktError("nobody is signed in to Trakt: run this once in a "
                              "terminal")
-        code = self._send(_AUTH + "/oauth/device/code", method="POST",
-                          body={"client_id": self._client_id})
+        try:
+            code = self._send(_AUTH + "/oauth/device/code", method="POST",
+                              body={"client_id": self._client_id})
+        except TraktError as error:
+            if error.status not in (401, 403):
+                raise
+            raise TraktError("Trakt knows no application with the client id in "
+                             "traktClientId, or has not approved it",
+                             error.status) from error
         try:
             device, wait = code["device_code"], max(float(code["interval"]), 1.0)
             until = time.monotonic() + float(code["expires_in"])

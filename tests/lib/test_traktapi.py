@@ -86,6 +86,13 @@ def test_a_code_that_is_refused_ends_the_wait(monkeypatch, path, waits, status, 
     assert not os.path.exists(path)
 
 
+def test_an_application_trakt_does_not_know_is_named_by_its_setting(
+        monkeypatch, path, waits):
+    _Site(monkeypatch, 401)
+    with pytest.raises(TraktError, match="traktClientId"):
+        Client("app", path).get("/some")
+
+
 def test_nobody_is_waited_for_without_a_terminal(monkeypatch, path):
     site = _Site(monkeypatch)
     monkeypatch.setattr(traktapi.sys.stdin, "isatty", lambda: False, raising=False)
