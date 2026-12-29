@@ -148,6 +148,13 @@ def _missing_pdf_tools():
     return captured.getvalue().strip()
 
 
+def may_be_comic_pdf(path):
+    """Is this one of the files whose report only its pages can decide?"""
+    comic_pdf = os.environ.get(
+        "comicPdfExtensions", " ".join(enums.COMIC_PDF_EXTENSIONS)).split()
+    return lower_extension_of(path) in [shell_lower(e) for e in comic_pdf]
+
+
 def census_classify(path):
     """Which report this file belongs in - "audio", "video", "images", "books",
     "comics", or "" for a suffix no list claims - and the PDF probe's numbers
@@ -165,9 +172,7 @@ def census_classify(path):
     if not extension:
         return "", ""
 
-    comic_pdf = os.environ.get(
-        "comicPdfExtensions", " ".join(enums.COMIC_PDF_EXTENSIONS)).split()
-    if extension in [shell_lower(e) for e in comic_pdf]:
+    if may_be_comic_pdf(path):
         if not runcontext.get("CENSUS_HAVE_POPPLER", ""):
             return "books", ""
         # is_comic_pdf PRINTS its stats whichever way it votes, precisely so one

@@ -337,6 +337,62 @@ class TestTheBookPool:
         assert _progress_order(log) == order
 
 
+class TestUpdatingTheLastCensus:
+    """`-u` reads only what is not in the last census under the same path and
+    size. A kept row is told from a read one by doctoring the report between the
+    two runs: the word count written into it survives only if nobody counted."""
+
+    @pytest.fixture
+    def shelf(self, census):
+        shelf = census.work / "Shelf"
+        for name in ("a.txt", "b.txt", "c.txt"):
+            _write(shelf / name, "one two three\n")
+        census.census(shelf)
+        report = shelf / "booksShelf.csv"
+        report.write_text(report.read_text().replace(",3,", ",777,"))
+        return shelf
+
+    @staticmethod
+    def _words(shelf):
+        return {row.split(",")[0].rpartition("/")[2]: row.split(",")[3]
+                for row in _rows(shelf / "booksShelf.csv")}
+
+    def test_only_new_and_changed_files_are_read(self, census, shelf):
+        (shelf / "a.txt").unlink()
+        _write(shelf / "b.txt", "one two three four\n")
+        _write(shelf / "bb.txt", "one\n")
+        log = census.census("-u", shelf)
+        assert _progress_order(log) == ["b.txt", "bb.txt"]
+        assert list(self._words(shelf).items()) == [
+            ("b.txt", "4"), ("bb.txt", "1"), ("c.txt", "777")]
+
+    def test_a_newer_date_alone_is_no_change(self, census, shelf):
+        (shelf / "a.txt").touch()
+        assert _progress_order(census.census("-u", shelf)) == []
+        assert self._words(shelf)["a.txt"] == "777"
+
+    def test_without_it_every_file_is_read(self, census, shelf):
+        census.census(shelf)
+        assert set(self._words(shelf).values()) == {"3"}
+
+    def test_with_no_last_census_every_file_is_read(self, census):
+        films = census.work / "Films"
+        census.census("-u", films)
+        assert len(_rows(films / "booksFilms.csv")) == 1
+
+    def test_several_libraries_are_each_updated_from_their_own(self, census):
+        paths = [census.work / name for name in ("Films", "Series", "Music")]
+        out = census.work / "reports"
+        census.census("-o", out, *paths)
+        before = {p.name: p.read_text() for p in out.iterdir()}
+        _write(census.work / "Music" / "new.txt", "one\n")
+        log = census.census("-u", "-o", out, *paths)
+        assert re.findall(r"^\[(\d+/\d+)\] Music: new.txt$", log, re.M)
+        assert "a.txt" not in "".join(_progress_order(log))
+        assert (out / "booksFilms.csv").read_text() == before["booksFilms.csv"]
+        assert len(_rows(out / "booksMusic.csv")) == 2
+
+
 class TestTheReportFolder:
     """`-o` makes a folder that is not there yet - "mkdir it first" is a step
     that exists only to be forgotten - and takes it back when the run then

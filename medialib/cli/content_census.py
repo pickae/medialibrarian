@@ -51,6 +51,13 @@ a |  | Also judge each file's size: the audio, video and images
                     it is worth re-encoding. Off by default because the reading
                     behind it costs a decode of every picture, which over a
                     library of scans is a run of its own.
+u |  | Update the last census instead of repeating it: a file whose
+                    path and size are the ones in the reports this run is about
+                    to replace keeps its row, and only the others are read. Files
+                    that are gone lose theirs. A row with an empty column is read
+                    again, in case a tool that was missing then is here now.
+                    Point -o at the folder the last reports went to. With no
+                    report there, everything is read.
 b |  | Also build the DuckDB hypercubes from the reports this run
                     writes, by handing them to content-census-bi. Only a
                     shorthand: that command can always be run on its own over
@@ -68,9 +75,9 @@ OPT_CHECKS = """
 d | nonNegInt | depth in levels
 """
 
-OPT_VARS = "d:depth o:outDir a:judgeSize b:runBI"
+OPT_VARS = "d:depth o:outDir a:judgeSize u:updateLast b:runBI"
 OPT_COLUMN = 20
-OPT_LONG = "d:depth o:output-dir a:adequacy b:build-cubes t:tsv h:help"
+OPT_LONG = "d:depth o:output-dir a:adequacy u:update b:build-cubes t:tsv h:help"
 
 
 def spec(program: str) -> clioptions.Spec:
@@ -118,6 +125,7 @@ def main(argv: list[str], program: str = "content-census",
             script_dir=script_dir,
             program=program,
             adequacy=bool(result.values["judgeSize"]),
+            update=bool(result.values["updateLast"]),
         )
     except census_run.Refusal as refusal:
         sys.stderr.write(refusal.text)

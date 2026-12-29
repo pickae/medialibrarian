@@ -36,6 +36,13 @@ Options:
                     it is worth re-encoding. Off by default because the reading
                     behind it costs a decode of every picture, which over a
                     library of scans is a run of its own.
+    -u, --update    Update the last census instead of repeating it: a file whose
+                    path and size are the ones in the reports this run is about
+                    to replace keeps its row, and only the others are read. Files
+                    that are gone lose theirs. A row with an empty column is read
+                    again, in case a tool that was missing then is here now.
+                    Point -o at the folder the last reports went to. With no
+                    report there, everything is read.
     -b, --build-cubes
                     Also build the DuckDB hypercubes from the reports this run
                     writes, by handing them to content-census-bi. Only a
