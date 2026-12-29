@@ -236,9 +236,9 @@ capped by `-m` is judged by the size it comes out at, not the one it arrived at.
 grain, and AV1 has every player draw some back. Every preset that synthesises grain
 measures how much the encode really lost, by comparing it with the source once it is
 done: at up to 400 places in the film, by brightness, and with the grain's own texture.
-Each scene then gets as much as it lost, and a little more. The step takes a few
-minutes for a film, beside the next film's encode, and changes the size by next to
-nothing.
+Each scene then gets as much as it lost, and a little more. This takes about a
+hundredth of the encode's work: some ten minutes for a film in 2160p on 32 threads,
+less at 1080p. The size stays the same to a thousandth.
 
 It is AV1's standard film grain, which every AV1 decoder has to draw. Where the source
 cannot be compared, the encode keeps the encoder's own estimate, made ahead of it, and

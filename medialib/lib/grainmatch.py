@@ -6,7 +6,7 @@ grain the encode has lost, scene by scene and by brightness, and writes a descri
 just that much, in place of any the encoder wrote. The picture data stays as it is.
 
 How it is measured. The same frames of the source and of the encode, without the grain
-a decoder would add, are compared in the flattest blocks of the picture, where what varies
+a decoder would add, are compared in the flat blocks of the picture, where what varies
 is grain and not detail. Only what a blur a few pixels wide takes away is looked at, so
 that neither a shift in brightness nor the shading of a wall is taken for grain. What the
 source's variance has over the encode's is what was lost. It is the variances that are
@@ -53,8 +53,12 @@ _PLACES = 400
 _FRAMES = 3
 
 _BLOCK = 32
-# The share of a frame's blocks that is measured, in each of the bands of brightness it
-# has, and the spread, in 10 bits, above which a block is never flat.
+# The share of a frame's blocks that is measured in any case, in each of the bands of
+# brightness it has, and the spread, in 10 bits, above which a block is never flat.
+# Grain differs from place to place, most in old film, and the flattest blocks are the
+# ones with the least of it. So a block is measured as well when the encode's spread in
+# it is within the source's grain: what little detail it can have lost there does not
+# count beside the grain.
 _FLAT = 0.25
 _FLAT_LIMIT = 24.0
 _BANDS = 8
@@ -137,8 +141,9 @@ def _fine(plane: np.ndarray) -> np.ndarray:
     return picture - left
 
 
-def _flat(luma: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Which blocks of a picture are its flattest, and how bright each is."""
+def _flat(luma: np.ndarray, had: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Which blocks of an encode are flat, and how bright each is. ``had`` is the
+    variance of the source's grain in each."""
     import numpy as np
 
     mean = luma.mean(axis=(1, 2))
@@ -149,7 +154,8 @@ def _flat(luma: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     for one in range(_BANDS):
         among = usable & (band == one)
         if among.any():
-            chosen |= among & (spread <= np.quantile(spread[among], _FLAT))
+            flattest = among & (spread <= np.quantile(spread[among], _FLAT))
+            chosen |= flattest | (among & (spread <= np.sqrt(had[flattest].mean())))
     return np.flatnonzero(chosen), mean
 
 
@@ -199,7 +205,8 @@ def _sums(source: list, encode: list) -> _Sums:
     import numpy as np
 
     out = _none()
-    chosen, mean = _flat(_blocks(encode[0], _BLOCK))
+    chosen, mean = _flat(_blocks(encode[0], _BLOCK),
+                         (_blocks(_fine(source[0]), _BLOCK) ** 2).mean(axis=(1, 2)))
     if not len(chosen):
         return out
     step = np.clip(mean[chosen] / 16, 0, _LEVELS - 1).astype(int)
@@ -414,11 +421,11 @@ def _described(sums: _Sums, film: _Sums, colour: bool) -> av1frames.Grain | None
 
 # --- the whole ----------------------------------------------------------------
 
-def _scene_starts(encode: str, times: list, lanes: int, decode_accel: str) -> list[int]:
+def _scene_starts(encode: str, times: list, lanes: int) -> list[int]:
     """The first frame of each scene."""
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
         frames = itertools.chain.from_iterable(scenecuts.film_frames(
-            encode, times[-1] + 1, pool, lanes, decode_accel))
+            encode, times[-1] + 1, pool, lanes))
         cuts = [frame.time for frame, new in scenecuts.changes(frames) if new]
     # The scorer's times are rounded to the millisecond.
     return sorted({0, *(bisect.bisect_left(times, cut - 0.005) for cut in cuts
@@ -439,7 +446,7 @@ def _of_scenes(starts: list[int], measured: dict) -> list:
 
 
 def match(source: str, encode: str, dest: str, *, filters: str = "",
-          decode_accel: str = "", lanes: int = 0) -> Matched:
+          lanes: int = 0) -> Matched:
     """``encode``, a Matroska file with an AV1 picture alone, written as ``dest`` with
     the grain that it lost of ``source``. ``filters`` are those the encode put the source
     through. :class:`Failed` where that cannot be done, or where the run is being
@@ -459,7 +466,7 @@ def match(source: str, encode: str, dest: str, *, filters: str = "",
         raise Failed("only 4:2:0 pictures can be measured")
     film = _Film(source, filters, encode, sequence.width, sequence.height, times)
     keys = [at for at, coded in enumerate(frames) if any(one.key for one in coded)]
-    starts = _scene_starts(encode, times, lanes, decode_accel)
+    starts = _scene_starts(encode, times, lanes)
     places = _places(keys, len(times))
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
         got = pool.map(lambda first: _measure(film, first), places)

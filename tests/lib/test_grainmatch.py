@@ -115,3 +115,23 @@ def test_the_places_lie_in_the_film(keys, count):
     places = grainmatch._places(keys, count)
     assert places == sorted(set(places)) and 0 < len(places) <= 400
     assert places[0] >= 1 and places[-1] + grainmatch._FRAMES < count
+
+
+def test_grain_that_differs_from_place_to_place_is_not_taken_for_its_weakest():
+    """What an encode keeps of strong grain makes its blocks less flat, so its flattest
+    ones are those with the least grain."""
+    uneven = np.repeat(np.repeat(np.random.default_rng(5).uniform(6, 14, (16, 16)), 32, 0), 32, 1)
+    grain = uneven * _grain(1.0)
+    found = grainmatch._sums(_frame(400.0, grain), _frame(400.0, 0.4 * grain))
+    assert _a_block(found, grainmatch._HAD) > 0.75 * (grainmatch._fine(grain) ** 2).mean()
+
+
+def test_detail_that_an_encode_lost_is_no_grain():
+    """Where the encode shows more than the source's grain, it is a picture."""
+    draw = np.random.default_rng(6)
+    detail = np.zeros((512, 512))
+    detail[256:] = np.repeat(np.repeat(draw.normal(0, 12, (64, 128)), 4, 0), 4, 1)
+    grain = _grain(2.0)
+    found = grainmatch._sums(_frame(400.0, 1.5 * detail + grain), _frame(400.0, detail))
+    assert _a_block(found, grainmatch._LOST) == pytest.approx(
+        (grainmatch._fine(grain) ** 2).mean(), rel=0.2)

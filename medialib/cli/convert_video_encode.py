@@ -697,8 +697,7 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     matched = os.path.join(scratch, "video.mkv")
     reason = ""
     try:
-        found = grainmatch.match(source, video, matched, filters=filters,
-                                 decode_accel=settings.decode_accel)
+        found = grainmatch.match(source, video, matched, filters=filters)
     except grainmatch.Failed as failed:
         reason = str(failed)
     else:
