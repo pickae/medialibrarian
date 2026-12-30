@@ -22,7 +22,7 @@ __all__ = [
     "judge_pairs",
 ]
 
-SWITCH_VARIABLE = "aiPaperDedup"
+SWITCH_VARIABLE = "paperDedupLlm"
 PURPOSE = "paper-dedup"
 CHOICES = ("duplicate", "distinct")
 

@@ -20,7 +20,7 @@ __all__ = [
     "classify_extensions",
 ]
 
-SWITCH_VARIABLE = "aiCensusClassify"
+SWITCH_VARIABLE = "censusClassifyLlm"
 PURPOSE = "census-classify"
 BUCKETS = (
     "video", "audio", "image", "ebook", "comic", "document",

@@ -25,7 +25,7 @@ __all__ = [
     "review",
 ]
 
-SWITCH_VARIABLE = "aiCleanNames"
+SWITCH_VARIABLE = "cleanNamesLlm"
 PURPOSE = "clean-names"
 CHOICES = ("accept", "keep_original")
 
@@ -48,7 +48,7 @@ class RenameProposal:
 
     original: str
     proposed: str
-    kind: str = "file"
+    item_type: str = "file"
 
 
 def enabled() -> bool:
@@ -91,7 +91,7 @@ def review(
     by_id = {idx: p for idx, p in enumerate(ambiguous, 1)}
 
     def render_item(idx: int, p: RenameProposal) -> str:
-        return '%d. [%s] "%s" -> "%s"' % (idx, p.kind, p.original, p.proposed)
+        return '%d. [%s] "%s" -> "%s"' % (idx, p.item_type, p.original, p.proposed)
 
     verdicts = llmjudge.ask_items(
         llmroster.CLEAN_NAMES,

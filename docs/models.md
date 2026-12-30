@@ -325,6 +325,10 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `curated-lists` | - | reasoning, local | balanced | - |
 | `episode-seam` (`ingest-series -A`, splitting a multi-episode file) | - | reasoning | balanced | - |
 | `episode-names` (episodes and shows whose names no rule can read, `ingest-series -A`) | - | web, reasoning | balanced | - |
+| `clean-names` (reviewing borderline file/folder renames) | - | - | light | - |
+| `cue-titles` (tidying messy `.cue` sheet track titles) | - | - | light | - |
+| `paper-dedup` (judging borderline paper duplicate pairs) | - | reasoning | balanced | - |
+| `census-classify` (bucketing unknown file extensions in a folder census) | - | - | light | - |
 
 `error-triage` prefers a local model because error logs carry library paths,
 and is strictly advisory: it never retries commands, deletes files or changes

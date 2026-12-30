@@ -250,7 +250,7 @@ def _apply(directory: str, item_prefixes, clean_names, extensions, items,
             proposals.append(aicleannames.RenameProposal(
                 original=old_base,
                 proposed=new_base,
-                kind="folder" if not extension and os.path.isdir(items[index]) else "file",
+                item_type="folder" if not extension and os.path.isdir(items[index]) else "file",
             ))
 
     reviewed = aicleannames.review(proposals) if proposals else {}

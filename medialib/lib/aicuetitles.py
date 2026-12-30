@@ -12,7 +12,7 @@ from medialib.lib import llmclient, llmjudge, llmroster, settings
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "tidy_titles"]
 
-SWITCH_VARIABLE = "aiCueTitles"
+SWITCH_VARIABLE = "cueTitlesLlm"
 PURPOSE = "cue-titles"
 
 SYSTEM = (
