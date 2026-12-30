@@ -154,3 +154,27 @@ class TestTheSoundAtAJoin:
         long.loudness[5500:6000] = long.loudness[8000:8500] = -5.0
         short.loudness[5500:6500] = -4.3
         assert multicut.other_at_joins(self.FOUND, long, short) == []
+
+
+def test_a_fade_graded_apart_is_the_cuts_own_and_another_shot_is_not():
+    np = pytest.importorskip("numpy")
+    size = cutmap.WIDTH * cutmap.HEIGHT
+    rng = np.random.default_rng(3)
+    shot, another, faded = (rng.normal(110, 30, size) for _ in range(3))
+    frames = np.tile(shot, (300, 1))
+    # As the other master has it: it turns into something else and back, bit by bit.
+    turned = frames.copy()
+    share = np.interp(np.arange(300), (100, 130, 150, 180), (0, 1, 1, 0))[:, None]
+    turned = turned * (1 - share) + faded * share
+    swapped = frames.copy()
+    swapped[100:150] = another
+    times = np.arange(300) / 24
+
+    def film(name, pictures):
+        return cutmap.Film(name, pictures.clip(0, 255).astype(np.uint8), times, None)
+
+    found = _map(((0, 300), (0, 300)))
+    own, numbers = film("own", frames), np.arange(300)
+    assert multicut._picture_wrong(film("made", turned), numbers, own, found) == ""
+    assert multicut._picture_wrong(film("made", swapped), numbers, own, found) \
+        == "50 frames at 00:00:04.166 are not the cut's own"

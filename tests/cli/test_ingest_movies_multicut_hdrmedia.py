@@ -1,7 +1,7 @@
 """-wO multicut where the film is HDR and the shorter cut's own scene is an untagged
 SDR picture of near-white content: the scene has to be encoded into the film's dynamic
-range, which lands it in other code values however well it renders, so it is held to
-its order, length and sound rather than to a frame-for-frame likeness."""
+range, which gives it other brightnesses, so it is compared with its source converted
+the same way."""
 
 from __future__ import annotations
 
@@ -67,6 +67,5 @@ def test_an_untagged_bright_scene_is_written_and_says_what_it_was_read_as(tmp_pa
     joined = "\n".join(said)
     assert "encoded anew" in joined and "read as bt709" in joined, joined
     assert any("written: " + MADE in line for line in said), joined
-    assert any("not to a frame-for-frame likeness" in line for line in said), joined
     made = folder / FILM / MADE
     assert len(editionchapters.editions(str(made))) == 2

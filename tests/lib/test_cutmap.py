@@ -143,3 +143,63 @@ def test_a_dark_scene_treated_otherwise_is_no_other_scene():
     for dark, stretches in ((True, [(0, 300)]), (False, apart)):
         assert cutmap._without_dips(apart, alike, change, change,
                                     np.full(300, dark), cutmap.FLOOR) == stretches
+
+
+def _flat(seconds, level, number=0, contrast=1.5):
+    """A flash or a fade: next to nothing to see, at one brightness, and noise."""
+    count = round(seconds * FPS)
+    frames = level + np.random.default_rng(number).normal(
+        0, contrast, (count, cutmap.WIDTH * cutmap.HEIGHT))
+    return frames.astype(np.float32), _scene(50, seconds)[1]
+
+
+def _seen_flash(seconds, level):
+    """The same flash where the other master still shows a picture in it."""
+    return _flat(seconds, level, number=1, contrast=12)
+
+
+@pytest.mark.parametrize("ours,theirs", [(225, 200), (6, 10)])
+def test_a_flash_or_fade_one_master_washes_out_is_shared(ours, theirs):
+    found = cutmap.mapped(_film("one", A, _flat(4, ours), C, D),
+                          _film("two", A, _seen_flash(4, theirs), C, dim=0.9))
+    assert _frames(found.only_backbone) == [(_n(A, _flat(4, 0), C),
+                                             _n(A, _flat(4, 0), C, D))]
+    assert found.insert
+
+
+def test_a_white_scene_is_not_a_black_one():
+    white, black = _flat(4, 240), _seen_flash(4, 20)
+    found = cutmap.mapped(_film("one", A, white, C, D), _film("two", A, black, C))
+    assert _frames(found.only_other) == [(_n(A), _n(A, black))]
+
+
+def _credits(number, seconds):
+    """Lines of text that roll up, and what they say by ``number``."""
+    count = round(seconds * FPS)
+    rng = np.random.default_rng(number)
+    roll = np.repeat(rng.uniform(0, 90, (count // 12 + 40, 8)), 4, axis=1)
+    at = np.arange(count) / 12
+    rows = at[:, None] + np.arange(cutmap.HEIGHT)
+    low = rows.astype(int)
+    part = (rows - low)[..., None]
+    frames = roll[low] * (1 - part) + roll[low + 1] * part
+    return frames.reshape(count, -1).astype(np.float32), _scene(51, seconds)[1]
+
+
+def _judged(ours, theirs, alike):
+    """Whether two pictures between two shared stretches are the same footage, when
+    every frame of them is as ``alike``."""
+    films = [_film(name, A, scene, C) for name, scene in (("one", ours), ("two", theirs))]
+    one, other = (cutmap._levelled(film.frames, film.times) for film in films)
+    partners = np.arange(len(one.times))
+    each = np.full(len(partners), alike, np.float32)
+    return cutmap._same_footage(one, other, partners, each,
+                                np.zeros(len(partners), bool), _n(A), _n(A, ours))
+
+
+def test_rolling_credits_are_the_same_only_at_their_own_place():
+    """Blurred text is alike whatever it says; the same text is most alike in step."""
+    mine = _credits(1, 20)
+    assert _judged(mine, mine, 0.87)
+    still = _credits(1, 20)[0][:1].repeat(len(mine[0]), 0), mine[1]
+    assert not _judged(still, still, 0.87)

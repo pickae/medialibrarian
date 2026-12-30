@@ -365,12 +365,16 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
                    found: cutmap.CutMap | None,
                    exempt: Sequence[tuple[int, int]] = ()) -> str:
     """Whether the frames ``shown`` of the finished file are the frames of a cut's own
-    file, one for one. ``exempt`` gives stretches of the finished file -- scenes it had
-    to encode anew -- held to their order, length and sound rather than to this."""
+    file, one for one. ``exempt`` gives the stretches of the finished file that were
+    encoded anew, which :func:`ownscenes.encoded_wrong` compares."""
     import numpy as np
 
     if len(shown) != len(own.times):
         return "it plays %d frames, not %d" % (len(shown), len(own.times))
+
+    def within_a_shot(first: int, end: int) -> bool:
+        return False
+
     if found is None:
         # The picture was copied: the same frames, not alike ones.
         apart = np.concatenate([
@@ -384,11 +388,19 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
                   for one in found.shared]
         places.sort(key=lambda place: -place.held)
         mine, theirs = cutmap._in_one_shape(made, own, places)
-        alike = cutmap._likeness(mine, theirs, np.arange(len(shown)), shown)
-        unlike = alike < cutmap.DIP * mine.floor
+        numbers = np.arange(len(shown))
+        alike = cutmap._likeness(mine, theirs, numbers, shown)
+        # What one of two masters washes out is no other scene, as in the map.
+        unlike = cutmap._unlike(mine, theirs, numbers, alike, shown)
+
+        def within_a_shot(first: int, end: int) -> bool:
+            """Whether no cut parts frames ``first`` to ``end`` from those around them
+            in either: a fade the two masters grade apart, not another scene."""
+            return end - first <= cutmap.LONGEST_DIP and all(
+                0 < at < len(shown)
+                and 1 - float(mine.unit[shown[at]] @ mine.unit[shown[at - 1]]) <= cutmap.SHOT
+                and float(theirs.change[at]) <= cutmap.SHOT for at in (first, end))
     if exempt:
-        # An encode of another dynamic range lands in other code values however well
-        # it renders: those stretches are judged by what an encode cannot fake.
         held = np.zeros(len(shown), bool)
         for start, stop in exempt:
             held |= (shown >= start) & (shown < stop)
@@ -396,7 +408,7 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
     # A flash or a damaged frame is no other scene.
     edges = np.flatnonzero(np.diff(np.concatenate([[0], unlike.astype(np.int8), [0]])))
     for first, end in edges.reshape(-1, 2):
-        if end - first >= cutmap.SWAPPED:
+        if end - first >= cutmap.SWAPPED and not within_a_shot(first, end):
             return "%d frames at %s are not the cut's own" % (
                 end - first, _clock(float(own.times[first])))
     return ""
