@@ -28,13 +28,13 @@ from __future__ import annotations
 
 import base64
 import datetime
+import html as _html
 import os
 import re
 import unicodedata
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
-from html import unescape
 from typing import Any
 
 from medialib.lib import latexsource, mathtexml, runlog
@@ -334,12 +334,11 @@ _CONTAINER = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def _escape(text: str) -> str:
-    return (text.replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;"))
+    return _html.escape(text, quote=False)
 
 
 def _attr(text: str) -> str:
-    return _escape(text).replace('"', "&quot;")
+    return _html.escape(text, quote=True).replace("&#x27;", "'")
 
 
 def _safe(name: str, taken: set[str], fallback: str) -> str:
@@ -361,7 +360,7 @@ def _plain(text: str) -> str:
     said = re.sub(r"<[^>]+>", " ", said)
     said = re.sub(r"\\[A-Za-z]+\*?", " ", said)
     said = re.sub(r"[{}\\&%$#_~^]", " ", said)
-    said = unescape(said)
+    said = _html.unescape(said)
     return re.sub(r"\s+", " ", said).strip()
 
 
@@ -372,20 +371,7 @@ def _group(text: str, at: int) -> tuple[str, int]:
     goes on past it. ``("", at)`` where there is no group there."""
     if at >= len(text) or text[at] != "{":
         return "", at
-    depth, start = 0, at + 1
-    while at < len(text):
-        char = text[at]
-        if char == "\\":
-            at += 2
-            continue
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if not depth:
-                return text[start:at], at + 1
-        at += 1
-    return text[start:], len(text)
+    return _upto(text, at, "{", "}")
 
 
 def _upto(text: str, at: int, opening: str, closing: str) -> tuple[str, int]:
@@ -453,7 +439,7 @@ def _list_items(body: str) -> list[tuple[str, str]]:
             hit = _LISTY.match(body, at)
             if hit:
                 depth += 1 if hit[0].startswith("\\begin") else -1
-                at += hit.end()
+                at = hit.end()
                 continue
             mark = step.match(body, at)
             if mark and not depth:
@@ -475,43 +461,11 @@ def _bib_items(body: str) -> list[tuple[str, str, str]]:
     its text."""
     step = re.compile(r"\\bibitem(?![A-Za-z])\s*(?:\[([^\]]*)\])?\s*"
                       r"(?:\{([^}]*)\})?")
-    starts: list[tuple[int, int, str, str]] = []
-    at = 0
-    while at < len(body):
-        hit = step.match(body, at)
-        if hit:
-            starts.append((at, hit.end(), hit[1] or "", hit[2] or ""))
-            at = hit.end()
-            continue
-        at += 1
+    hits = list(step.finditer(body))
     out: list[tuple[str, str, str]] = []
-    for at, (_begin, stop_at, shown, key) in enumerate(starts):
-        stop = starts[at + 1][0] if at + 1 < len(starts) else len(body)
-        out.append((shown, key, body[stop_at:stop]))
-    return out
-
-
-def _columns(spec: str) -> list[str]:
-    """What a tabular's column spec says of each column."""
-    out: list[str] = []
-    at = 0
-    while at < len(spec):
-        char = spec[at]
-        if char in "lcr":
-            out.append({"l": "left", "c": "center", "r": "right"}[char])
-            at += 1
-        elif spec[at:].startswith("*"):
-            said = re.match(r"\*(\d+)\{([^{}]*)\}", spec[at:])
-            if not said:
-                at += 1
-                continue
-            out.extend([{"l": "left", "c": "center", "r": "right"}.get(
-                one, "center") for one in said[2]])
-            at += said.end()
-        elif char == "@":
-            _said, at = _upto(spec, at, "{", "}")
-        else:
-            at += 1
+    for idx, hit in enumerate(hits):
+        stop = hits[idx + 1].start() if idx + 1 < len(hits) else len(body)
+        out.append((hit[1] or "", hit[2] or "", body[hit.end():stop]))
     return out
 
 
@@ -873,7 +827,7 @@ class _Book:
         specs = ["center"]
         said = re.match(r"\s*\{([^{}]*)\}", body)
         if said:
-            specs = _columns(said[1]) or ["center"]
+            specs = mathtexml.column_alignments(said[1]) or ["center"]
             body = body[said.end():]
         rows = mathtexml.split_rows(body)
         widest = max((len(row) for row in rows), default=0) or 1
@@ -1075,16 +1029,13 @@ class _Book:
         if name in ("mbox", "hbox", "mathrm", "text"):
             inner, after = _group(text, end)
             return self._inline(inner, file, depth + 1), after
-        if name in ("footnote", "footnotetext"):
+        if name in ("footnote", "footnotetext", "thanks"):
             inner, after = _group(text, end)
             return self._footnote(inner, file, depth), after
         if name == "footnotemark":
             mark, after = _upto(text, end, "[", "]")
             return '<sup class="fnref">%s</sup>' % _escape(mark or "?"), \
                 after
-        if name == "thanks":
-            inner, after = _group(text, end)
-            return self._footnote(inner, file, depth), after
         if name in ("ref", "eqref", "autoref", "pageref", "Cref", "Vref",
                     "autopageref", "fullref", "Hyperref"):
             key, after = _group(text, end)
@@ -1172,7 +1123,7 @@ class _Book:
         # counts it.
         formula = self._math_word(name, text, end)
         if formula is not None:
-            return formula, end
+            return formula
         self.unknown_text.add("\\" + name)
         held = ""
         cursor = end
@@ -1186,9 +1137,10 @@ class _Book:
             held += "{" + piece + "}"
         return "<code>\\%s%s</code>" % (_escape(name), _escape(held)), cursor
 
-    def _math_word(self, name: str, text: str, end: int) -> str | None:
-        """A command from the formulas worn among the words, as MathML;
-        ``None`` where no table of them knows the command."""
+    def _math_word(self, name: str, text: str,
+                   end: int) -> tuple[str, int] | None:
+        """A command from the formulas worn among the words, as ``(MathML,
+        next_index)``; ``None`` where no table of them knows the command."""
         try:
             if name == "sqrt":
                 at = end
@@ -1196,15 +1148,16 @@ class _Book:
                     at += 1
                 inner, after = _group(text, at)
                 if after > at:
-                    return mathtexml.convert("\\sqrt{%s}" % inner,
-                                             unknown=self.unknown_math.add)
+                    return (mathtexml.convert("\\sqrt{%s}" % inner,
+                                              unknown=self.unknown_math.add),
+                            after)
                 return None
             probe = mathtexml.convert("\\" + name)
         except Exception:  # a malformed command degrades, never breaks
             return None
         if ("<mtext>\\%s</mtext>" % name) in probe:
             return None
-        return probe
+        return probe, end
 
     def _note_untyped(self, match) -> str:
         """A paragraph the repair loop could not typeset: its words,

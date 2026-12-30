@@ -601,3 +601,29 @@ class TestWithoutAFrenchBook:
         page = _read(tmp_path, "index.html")
         assert "Contents" in page and "Proof." in page
         assert '<html lang="und">' in page
+
+    def test_nested_list_keeps_following_outer_items(self, tmp_path):
+        said: list[str] = []
+        text = (
+            "\\begin{itemize}\n"
+            "\\item First\n"
+            "\\begin{itemize}\n"
+            "\\item Inner\n"
+            "\\end{itemize}\n"
+            "\\item Second\n"
+            "\\end{itemize}\n"
+        )
+        latexweb.write(str(tmp_path), [("front", text)], front={},
+                       title="", language="", figures="", html=True,
+                       epub=False, log=said.append)
+        page = _read(tmp_path, "index.html")
+        assert "First" in page and "Inner" in page and "Second" in page
+
+    def test_sqrt_in_prose_consumes_its_argument(self, tmp_path):
+        said: list[str] = []
+        latexweb.write(str(tmp_path), [("front", r"Value \sqrt{2} done.")],
+                       front={}, title="", language="", figures="",
+                       html=True, epub=False, log=said.append)
+        page = _read(tmp_path, "index.html")
+        assert "<msqrt>" in page
+        assert "</math> 2" not in page and "</math>2" not in page

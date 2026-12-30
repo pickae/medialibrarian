@@ -24,10 +24,11 @@ No program is run and nothing is fetched: the tables are the work.
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Callable, Sequence
 
-__all__ = ["anchor", "convert", "split_rows"]
+__all__ = ["anchor", "column_alignments", "convert", "split_rows"]
 
 # A formula's printed number, wherever the model put it.
 _TAG = re.compile(r"\\tag\*?\s*\{([^{}]*)\}")
@@ -281,8 +282,7 @@ _ENCLOSE = {"boxed": "box", "cancel": "updiagonalstrike",
             "phase": "slash"}
 
 def _escape(text: str) -> str:
-    return (text.replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;"))
+    return html.escape(text, quote=False)
 
 
 # --- splitting a table's body -------------------------------------------------
@@ -687,7 +687,7 @@ class _Parser:
         if base == "array":
             said = re.match(r"\s*\{([^{}]*)\}", body)
             body = body[said.end():] if said else body
-            specs = _array_columns(said[1] if said else "")
+            specs = column_alignments(said[1] if said else "") or ["center"]
         shape = _TABLES.get(name)
         if shape is None and specs is None:
             if self.unknown:
@@ -987,30 +987,47 @@ _ALIGNMENTS = {"rl": ["right", "left"], "left": ["left"],
                "right": ["right"], "center": ["center"]}
 
 
-def _array_columns(spec: str) -> list[str]:
-    """What an array's column spec says of each column: l, c and r, with
-    *N{…} spread out and the rest (p{}, @{}, |) taken for a plain column."""
+_COL_ALIGN = {"l": "left", "c": "center", "r": "right"}
+
+
+def column_alignments(spec: str) -> list[str]:
+    """What an array or tabular column spec says of each column: l, c and r,
+    with ``*N{...}`` expanded ``N`` times and ``@{...}`` skipped."""
     out: list[str] = []
     at = 0
     while at < len(spec):
         char = spec[at]
-        if char in "lcr":
-            out.append({"l": "left", "c": "center", "r": "right"}[char])
+        if char in _COL_ALIGN:
+            out.append(_COL_ALIGN[char])
             at += 1
         elif char == "*":
-            said = re.match(r"\*(\d+)\{([^{}]*)\}", spec[at:])
+            said = re.match(r"\*\{?(\d+)\}?\{([^{}]*)\}", spec[at:])
             if not said:
                 at += 1
                 continue
-            out.extend([{"l": "left", "c": "center", "r": "right"}.get(
-                one, "center") for one in said[2]])
+            out.extend(column_alignments(said[2]) * int(said[1]))
             at += said.end()
-        elif char in "@|":
-            end = spec.find("}", at) if char == "@" else -1
-            at = end + 1 if char == "@" and end >= 0 else at + 1
+        elif char == "@":
+            at += 1
+            while at < len(spec) and spec[at] in " \t":
+                at += 1
+            if at < len(spec) and spec[at] == "{":
+                depth = 0
+                while at < len(spec):
+                    if spec[at] == "\\":
+                        at += 2
+                        continue
+                    if spec[at] == "{":
+                        depth += 1
+                    elif spec[at] == "}":
+                        depth -= 1
+                        if not depth:
+                            at += 1
+                            break
+                    at += 1
         else:
             at += 1
-    return out or ["center"]
+    return out
 
 
 def _columns(align, count: int) -> list[str]:

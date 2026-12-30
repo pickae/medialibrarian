@@ -286,3 +286,13 @@ class TestTheAnchor:
         assert mathtexml.anchor("a'b.2") == "eq-ab.2"
         assert mathtexml.anchor("") == "eq-x"
         assert mathtexml.anchor("3 (iv)") == "eq-3iv"
+
+
+class TestColumnAlignments:
+    def test_repeat_spec_expands_n_times(self):
+        assert mathtexml.column_alignments("l*{3}{r}") == [
+            "left", "right", "right", "right"]
+
+    def test_at_expression_is_skipped_without_hanging(self):
+        assert mathtexml.column_alignments(r"l@{ }c@{\extracolsep{\fill}}r") == [
+            "left", "center", "right"]
