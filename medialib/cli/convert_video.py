@@ -166,9 +166,10 @@ g | <level\|0\|scrub\|film\|off> | How much film grain to synthesise. By default
                   wherever a working card and filter are found, in the
                   encoder otherwise - so the source's real grain is not in
                   the output either way.
-                  av1Nvenc adds no grain unless asked to. 0 encodes as without
-                  -g and gives back what was lost; scrub takes the grain out
-                  on the GPU before the encode instead, for smaller files.
+                  av1Nvenc defaults to scrub: the grain is taken out on the
+                  GPU before the encode, for smaller files, and what was lost
+                  is given back. 0 encodes without scrubbing and gives back
+                  what was lost; off adds no grain.
                   It takes no level, and on a software profile asks for what
                   0 asks: there the GPU or the encoder does the taking out,
                   whichever this machine answers for. Only valid for the AV1

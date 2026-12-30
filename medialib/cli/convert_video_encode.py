@@ -148,13 +148,23 @@ def _encode_argv(settings, source: str, args: str, out: str, *, progress: str = 
         return [*into, *decode, *seek, *picture, *args.split(),
                 *frames, "-f", "matroska", out]
     filters, args = rules.without_filters(args)
-    read = [*ffmpeg, *decode, *seek, *picture, *frames,
-            "-vf", ",".join(filter(None, (filters, grainscrub.PIXEL_FORMAT))),
+    # NVDEC outputs p010le natively for 10-bit sources; letting grainscrub unpack
+    # p010le on the GPU avoids a CPU libswscale conversion on the decode side.
+    p010 = settings.nvdec and not settings.dolby_vision_to_hdr10
+    pipe_format = grainscrub.P010_FORMAT if p010 else grainscrub.PIXEL_FORMAT
+    # Cap filter/swscale threads on the pipe ffmpegs so parallel chunks on a
+    # high-core host do not oversubscribe the CPU with competing swscale pools.
+    filter_threads = ["-filter_threads", "4"]
+    read = [*ffmpeg, *filter_threads, *decode, *seek, *picture, *frames,
+            "-vf", ",".join(filter(None, (filters, pipe_format))),
             *grainscrub.WRITE_ARGS]
+    encode_threads = (filter_threads if "nvenc" in rules.encoder_of(args)
+                      else [])
     return grainscrub.pipeline_argv(
         settings.scrub_binary, settings.grain_level, read,
-        [*into, *grainscrub.READ_ARGS, "-map", "0:v:0", *args.split(),
-         "-f", "matroska", out])
+        [*into, *encode_threads, *grainscrub.READ_ARGS, "-map", "0:v:0",
+         *args.split(), "-f", "matroska", out],
+        input_format="p010le" if p010 else "")
 
 
 def encode_video_whole(relative: str, directory: str, settings) -> int:

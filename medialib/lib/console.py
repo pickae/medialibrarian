@@ -214,6 +214,11 @@ class Console:
         """``text`` on rows of its own: the row erased first and drawn again
         under it, all under the console's lock."""
         out = sys.stderr if out is None else out
+        # A held look-ahead stream buffers this thread's lines for later; do
+        # not erase or repin the live row into its buffer.
+        if getattr(out, "holding", lambda: False)():
+            out.write(text)
+            return
         with self.locked():
             self._erase()
             out.write(text)
@@ -349,14 +354,15 @@ class Console:
         if self._stop is not None:
             self._stop.set()
         self._refresher.join()
-        self._refresher = None
-        self._stop = None
-        self.render = None
-        self._local_render = None
-        self.pinned = False
-        if self._row() and not self._row_over():
-            sys.stderr.write("\n")
-            sys.stderr.flush()
+        with self.locked():
+            self._refresher = None
+            self._stop = None
+            self.render = None
+            self._local_render = None
+            self.pinned = False
+            if self._row() and not self._row_over():
+                sys.stderr.write("\n")
+                sys.stderr.flush()
 
 
 def _lane_entry(stack):

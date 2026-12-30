@@ -160,7 +160,7 @@ def _settle_grain(settings, grain: str) -> tuple:
     """
     settings.grain_whole_film = grain == "film"
     if settings.encoder == "av1_nvenc":
-        return "0", grain in ("0", "scrub", "film")
+        return "0", grain != "off"
     software_av1 = settings.encoder == "libsvtav1"
     if grain == "":
         default = videograin.grain_default_for(settings.video_profile)
@@ -245,12 +245,16 @@ def _detect_hardware(settings, engines_override: str) -> None:
             log("NVENC tuning: -tune %s - this ffmpeg/driver/GPU will not take "
                 "-tune %s, so the profile falls back to it."
                 % (settings.nvenc_tune, rules.NVENC_TUNE_WANTED))
-        if settings.grain_option == "scrub":
+        if settings.encoder == "av1_nvenc" and settings.grain_option in ("", "scrub"):
             try:
                 settings.scrub_binary = grainscrub.settle()
             except grainscrub.Unavailable as why:
-                log("-g scrub cannot be used here: %s" % why)
-                raise SystemExit(1) from why
+                if settings.grain_option == "scrub":
+                    log("-g scrub cannot be used here: %s" % why)
+                    raise SystemExit(1) from why
+                log("Film grain: not taken out on the GPU (%s) - encoding "
+                    "without scrubbing, and synthesising what is lost "
+                    "(pass -g off for none)." % why)
         settings.nvenc_master_display = probes.encoder_takes_master_display(
             settings.encoder)
 
@@ -592,18 +596,18 @@ def _summarise_grain(settings, grain: str) -> None:
     if settings.encoder == "av1_nvenc":
         if settings.scrub_binary:
             log("Film grain: taken out on the GPU before the encode, and what was "
-                "lost of the source's is synthesised, scene by scene (-g scrub).")
+                "lost of the source's is synthesised, scene by scene (%s)."
+                % ("-g scrub" if grain
+                   else "the %s default" % settings.video_profile))
         elif settings.grain_probe_wanted:
             log("Film grain: what the encode loses of the source's is measured and "
-                "synthesised, %s (-g %s)."
+                "synthesised, %s%s."
                 % ("once for the whole film" if settings.grain_whole_film
                    else "scene by scene",
-                   "film" if settings.grain_whole_film else "0"))
+                   " (-g %s)" % ("film" if settings.grain_whole_film else "0")
+                   if grain else ""))
         else:
-            log("Film grain: none added.")
-            if not grain:
-                runlog.detail("Film grain: -g 0 gives back what the encode "
-                              "loses, -g scrub also takes it out before.")
+            log("Film grain: none added (-g off).")
     elif settings.encoder != "libsvtav1":
         log("Film grain: not available with %s, none synthesised."
             % settings.encoder)

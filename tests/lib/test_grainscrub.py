@@ -89,14 +89,25 @@ def test_the_filters_run_before_it_and_the_encoder_after():
                                "/out.mkv", seek=("-ss", "5"), progress="/prog")
     assert argv[:2] == ["bash", "-c"]
     read, scrub, write = argv[2].split("; ")[-1].split(" | ")
-    assert "-hwaccel cuda -ss 5 -i '/a film.mkv'" in read
-    assert "-vf crop=2:2,format=yuv420p10le" in read and "av1_nvenc" not in read
-    assert scrub == "/bin/scrub 33"
+    assert "-filter_threads 4 -hwaccel cuda -ss 5 -i '/a film.mkv'" in read
+    assert "-vf crop=2:2,format=p010le" in read and "av1_nvenc" not in read
+    assert scrub == "/bin/scrub 33 p010le"
+    assert "-filter_threads 4" in write
     assert "-c:v av1_nvenc -cq 30" in write and "-vf" not in write
     assert "-progress /prog" in write and "-progress" not in read
+    # Dolby Vision -> HDR10 uses libplacebo with format=yuv420p10le, so stay planar.
+    settings.dolby_vision_to_hdr10 = True
+    dv_read, dv_scrub, _ = encode._encode_argv(
+        settings, "/film.mkv", "-c:v av1_nvenc", "/out.mkv")[2].split("; ")[-1].split(" | ")
+    assert "-vf format=yuv420p10le" in dv_read
+    assert dv_scrub == "/bin/scrub 33"
+    settings.dolby_vision_to_hdr10 = False
     settings.nvdec = False
     argv = encode._encode_argv(settings, "/film.mkv", "-c:v av1_nvenc", "/out.mkv")
-    assert "-hwaccel vaapi" in argv[2] and "cuda" not in argv[2]
+    vaapi_read, vaapi_scrub, _ = argv[2].split("; ")[-1].split(" | ")
+    assert "-hwaccel vaapi" in vaapi_read and "cuda" not in vaapi_read
+    assert "-vf format=yuv420p10le" in vaapi_read
+    assert vaapi_scrub == "/bin/scrub 33"
     settings.grain_level = "0"
     plain = encode._encode_argv(settings, "/a film.mkv", "-c:v av1_nvenc", "/out.mkv")
     assert plain[0] == "ffmpeg" and "vaapi" in plain

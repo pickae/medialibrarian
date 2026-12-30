@@ -94,6 +94,39 @@ def test_a_log_line_while_the_row_is_pinned_lands_on_its_own_row(capsys):
         "\n")                              # finished off when it is hidden
 
 
+def test_held_lookahead_lines_do_not_buffer_the_status_row(monkeypatch):
+    """A look-ahead thread logging through HeldOutput while a row is pinned
+    must not capture an un-newlined status row that later glues onto the next
+    log line."""
+    import io
+    import sys
+
+    from medialib.lib import workerpool
+
+    _on_a_terminal()
+    buf = io.StringIO()
+    held = workerpool.HeldOutput(buf)
+    monkeypatch.setattr(sys, "stderr", held)
+    run = console.Console()
+    run.show(lambda: "1.5x realtime")
+    held.live(False)
+
+    def producer():
+        held.ahead = threading.get_ident()
+        runlog.log("Lookahead: prepared next")
+
+    t = threading.Thread(target=producer)
+    t.start()
+    t.join()
+
+    run.hide()
+    held.live(True)
+    runlog.log("Film grain: measuring")
+    text = buf.getvalue()
+    assert "1.5x realtime==> Film grain: measuring" not in text
+    assert "\n==> Lookahead: prepared next\n==> Film grain: measuring\n" in text
+
+
 def test_once_the_row_is_gone_lines_are_written_plainly(capsys):
     _on_a_terminal()
     run = console.Console()

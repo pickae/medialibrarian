@@ -322,7 +322,7 @@ the source's.
 | `av1Animation` | none, since drawings have no grain |
 | `av1Fast`, `av1Constrained` | none, to stay fast and small |
 | `auto` | that of the profile picked for the file (`av1BluRay` or `av1Animation`) |
-| `av1Nvenc` | none, unless asked for ([below](#grain-on-nvenc)) |
+| `av1Nvenc` | taken out on the GPU and synthesised scene by scene (default `-g scrub`; [below](#grain-on-nvenc)) |
 | any AV1 one, with `-g 0` | what the encode lost, also for a preset that synthesises none |
 | a software AV1 one, with `-g <level>` | that level, from 1 to 50 |
 | any, with `-g off` | none |
@@ -354,16 +354,17 @@ imitation of it.
 ### Grain on NVENC
 
 NVENC neither takes grain out nor synthesises any, so `av1Nvenc` does it around the
-encode, when asked to:
+encode — defaulting to `-g scrub`:
 
 | `av1Nvenc` with | Before the encode | After it |
 | --- | --- | --- |
-| no `-g`, or `-g off` | nothing | nothing |
-| `-g 0` | nothing | what the encode lost is measured and given back |
-| `-g scrub` | the grain is taken out on the GPU, as strongly as the source measures | the same |
+| no `-g`, or `-g scrub` | the grain is taken out on the GPU, as strongly as the source measures | what the encode lost is measured and given back, scene by scene |
+| `-g 0` | nothing | the same |
+| `-g film` | nothing | what the encode lost is measured and given back once for the whole film |
+| `-g off` | nothing | nothing |
 
 Giving the grain back is the same step as for the software encoders, and takes as long.
-`-g 0` encodes the same picture as without `-g`. `-g scrub` makes smaller files at
+`-g 0` encodes without scrubbing first. `-g scrub` (the default) makes smaller files at
 nearly the same encoding speed, as NVENC no longer spends bits on what it keeps of the grain: on three grainy
 2160p clips they were a third to a half smaller. The filter blurs some fine texture
 along with the grain. A film that measures as clean is not filtered, and in 2160p one
@@ -371,7 +372,8 @@ whose noise costs little only weakly, as in the table above; its quality level s
 it is. Files enlarged with `-u` are neither filtered nor given grain.
 
 The filter is built the first time with the CUDA toolkit's `nvcc`, from `PATH` or
-`/usr/local/cuda/bin`; without it, `-g scrub` is refused.
+`/usr/local/cuda/bin`; an explicit `-g scrub` is refused without it, while the default
+falls back to encoding without scrubbing and still gives back what was lost.
 
 ### Grain out on the GPU for the software encoders
 
