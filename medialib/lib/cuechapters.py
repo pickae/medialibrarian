@@ -7,6 +7,7 @@ carried between, and every constant here is one of the factors that gets them
 there and back.
 """
 
+from medialib.lib import aicuetitles
 from medialib.lib.cleannamesindividually import clean_names_individually
 
 MS_PER_SECOND = 1000
@@ -145,11 +146,11 @@ def chapters_from_cue(cue_file: str) -> list[str]:
     if not _describes_one_file(lines):
         return []
 
-    chapters: list[str] = []
-    counter = 1
+    entries: list[tuple[int, str]] = []
     audio_tracks = 0
     start_time: int | None = None
     title: str | None = None
+    album_title = ""
     in_audio_track = False
 
     for line in lines:
@@ -161,6 +162,8 @@ def chapters_from_cue(cue_file: str) -> list[str]:
             start_time = 0 if audio_tracks == 1 else None
             continue
         if not in_audio_track:
+            if not album_title and audio_tracks == 0 and line.startswith("TITLE "):
+                album_title = line[len("TITLE "):].strip().strip('"')
             continue
 
         if line.startswith("TITLE "):
@@ -171,11 +174,18 @@ def chapters_from_cue(cue_file: str) -> list[str]:
             start_time = _index_time(line) or None
 
         if title is not None and start_time is not None:
-            chapters.append(time_row(counter, start_time))
-            chapters.append(name_row(counter,
-                                     clean_names_individually(title)[1]))
+            entries.append((start_time, clean_names_individually(title)[1]))
             title = start_time = None
-            counter += 1
+
+    if not entries:
+        return []
+    titles = aicuetitles.tidy_titles([t for _ms, t in entries],
+                                     album=album_title)
+    chapters: list[str] = []
+    for counter, ((ms, _orig), clean_title) in enumerate(
+            zip(entries, titles, strict=True), 1):
+        chapters.append(time_row(counter, ms))
+        chapters.append(name_row(counter, clean_title))
 
     return chapters
 

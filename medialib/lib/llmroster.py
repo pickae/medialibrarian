@@ -415,6 +415,18 @@ EPISODE_SEAM = Task("episode-seam", "confirm where one episode ends and the "
 CURATED_LISTS = Task("curated-lists", "propose additions to hand-kept word "
                      "and extension lists from logged ingest-movies reasons",
                      prefers=("reasoning", "local"), lean="balanced", effort="low")
+CLEAN_NAMES = Task("clean-names", "review ambiguous file or folder renames "
+                   "where deterministic cleaning may have stripped real title words",
+                   lean="light", effort="none")
+CUE_TITLES = Task("cue-titles", "tidy messy or truncated track titles from a "
+                  "cue sheet before writing chapters",
+                  lean="light", effort="none")
+PAPER_DEDUP = Task("paper-dedup", "confirm whether two borderline paper "
+                   "records are the same work or distinct editions",
+                   prefers=("reasoning",), lean="balanced", effort="low")
+CENSUS_CLASSIFY = Task("census-classify", "classify unknown or ambiguous file "
+                       "types in a media library census",
+                       lean="light", effort="none")
 
 TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       CHAPTERDB_CHOOSE, COVER_SEARCH,
@@ -439,7 +451,9 @@ TASKS = {task.name: task for task in (CHAPTERS, CHAPTERS_INSTRUCTED,
                                       DISC_EXTRAS, BONUS_CATEGORY,
                                       TRACK_ROLE, COMMENTARY_JUDGE,
                                       SUBTITLE_ADS, CURATED_LISTS,
-                                      EPISODE_SEAM, EPISODE_NAMES)}
+                                      EPISODE_SEAM, EPISODE_NAMES,
+                                      CLEAN_NAMES, CUE_TITLES,
+                                      PAPER_DEDUP, CENSUS_CLASSIFY)}
 
 
 def chapters_task(instructions: str) -> Task:

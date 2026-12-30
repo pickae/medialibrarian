@@ -586,6 +586,22 @@ SETTINGS: tuple[Setting, ...] = (
             "title and year, and any disc extras listing already cached from "
             "dvdcompare.net: `on` or `off`",
             ("ingest-movies",), "on"),
+    Setting("cleanNamesLlm", "Whether drastically shortened or borderline "
+            "file and folder renames are reviewed by a light language model "
+            "(the `clean-names` task, see docs/models.md): `on` or `off`",
+            ("clean-folder-structure",), "on"),
+    Setting("cueTitlesLlm", "Whether messy .cue sheet track titles are "
+            "cleaned up by a light language model (the `cue-titles` task, "
+            "see docs/models.md): `on` or `off`",
+            ("cue-to-chapters",), "on"),
+    Setting("paperDedupLlm", "Whether borderline paper duplicate pairs are "
+            "judged by a language model (the `paper-dedup` task, see "
+            "docs/models.md): `on` or `off`",
+            ("ingest-papers",), "on"),
+    Setting("censusClassifyLlm", "Whether unknown file extensions in a "
+            "folder census are bucketed by a light language model (the "
+            "`census-classify` task, see docs/models.md): `on` or `off`",
+            ("content-census",), "on"),
     Setting("discExtrasLlm", "Whether extras whose file names say nothing "
             "- a disc's rips the disc and dvdcompare.net's listing left "
             "unnamed, and files named only by a ripper - are handed to a "
