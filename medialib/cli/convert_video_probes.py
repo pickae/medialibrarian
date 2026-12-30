@@ -263,19 +263,29 @@ class SvtBuildRank:
 
     def note(self, chosen: str) -> str:
         """Why the chosen build won over the others that can run the profile;
-        "" when there are none."""
+        "" when there are none - nothing was chosen between, and the startup
+        summary says so instead. The builds passed over are NOT in it: they
+        are what :func:`passed_over` adds under -v, the choice itself being
+        said without it."""
         f = self.facts(chosen)
         if self.fork_wanted:
             return ("%s taken because -F %s asks for it"
                     % (_KIND_LABEL[f.kind], self.fork_wanted))
-        others = ["%s %s in %s" % (_KIND_LABEL[other.kind],
-                                   _release_text(other.release), binary)
-                  for binary, other in self.seen.items() if binary != chosen]
-        if not others:
+        if not self._others(chosen):
             return ""
-        return ("%s %s, the best one here for %s sources (also found: %s)"
+        return ("%s %s, the best one here for %s sources"
                 % (_KIND_LABEL[f.kind], _release_text(f.release),
-                   "HDR" if self.hdr else "SDR", ", ".join(others)))
+                   "HDR" if self.hdr else "SDR"))
+
+    def passed_over(self, chosen: str) -> str:
+        """The builds that can run the profile but were not taken, and where
+        each lives; "" when there are none."""
+        return ", ".join(self._others(chosen))
+
+    def _others(self, chosen: str) -> list:
+        return ["%s %s in %s" % (_KIND_LABEL[other.kind],
+                                 _release_text(other.release), binary)
+                for binary, other in self.seen.items() if binary != chosen]
 
 
 def _release_text(release: tuple) -> str:

@@ -18,6 +18,7 @@ from medialib.lib import (
     grainscrub,
     hostos,
     resolutions,
+    runlog,
     videocrop,
     videograin,
 )
@@ -208,9 +209,13 @@ def _detect_hardware(settings, engines_override: str) -> None:
             name = _gpu_name()
             settings.nvenc_engines = rules.nvenc_engines_for(name)
             if name:
+                # Where the number came from is said; how to overrule the
+                # guess is what -v adds.
                 log('Hardware encode: %s on NVENC across %d engine(s) (guessed '
-                    'for "%s"; override with -e).'
+                    'for "%s").'
                     % (settings.encoder, settings.nvenc_engines, name))
+                runlog.detail("NVENC engines: guessed for the card - size the "
+                              "parallelism for it with -e <count>.")
             else:
                 log("WARNING: nvidia-smi is unavailable - the NVENC engine "
                     "count is a blind guess of %d." % settings.nvenc_engines)
@@ -219,9 +224,16 @@ def _detect_hardware(settings, engines_override: str) -> None:
                 log("Hardware encode: %s on NVENC across %d engine(s) (the "
                     "guess above)." % (settings.encoder, settings.nvenc_engines))
         if settings.nvenc_tune == rules.NVENC_TUNE_WANTED:
-            log("NVENC tuning: -tune %s, which enables lookahead and the "
-                "temporal filter by itself." % settings.nvenc_tune)
+            # The profile asked for this tune and this build took it: the
+            # ordinary case, whose settled arguments the summary dumps anyway.
+            # What the tune buys is -v's.
+            runlog.detail("NVENC tuning: -tune %s, which enables lookahead and "
+                          "the temporal filter by itself."
+                          % settings.nvenc_tune)
         else:
+            # A deviation from the profile row, so said: without this line the
+            # summary's dump of the settled arguments would carry a tune nobody
+            # asked for, and say nothing.
             log("NVENC tuning: -tune %s - this ffmpeg/driver/GPU will not take "
                 "-tune %s, so the profile falls back to it."
                 % (settings.nvenc_tune, rules.NVENC_TUNE_WANTED))
@@ -323,10 +335,17 @@ def _gpu_name() -> str:
 def _summarise(settings, video_args: str, grain: str) -> None:
     """Restate the decisions taken, so a run is self-explanatory.
 
-    Stated unconditionally where the other scripts only speak up when a choice
-    overruled PATH: a build that silently drops the psychovisual keys produces a
-    perfectly good encode that is simply not the one that was asked for, and the
-    alternative to this line is finding that out from the file.
+    The ingest-movies discipline (docs/output.md): a default run is told what
+    is IN EFFECT - each option chosen, and why, briefly - while a knob never
+    asked for stays silent and ``-v`` names those along with the ladders, the
+    tables and the full reason behind a policy. What a FILE rules out - a crop
+    a Dolby Vision RPU forbids, an upscale an HDR source refuses - is said
+    when that file is prepared, not here.
+
+    Which SVT-AV1 build runs is stated at every verbosity though: a build that
+    silently drops the psychovisual keys produces a perfectly good encode that
+    is simply not the one that was asked for, and the alternative to saying so
+    is finding that out from the file.
     """
     ffmpegselect.report_ffmpeg_selection(always=True)
     if ffmpegselect.selected_full() != 1:
@@ -342,30 +361,42 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         settings.nvenc_tune)
     if settings.svt_av1_hdr:
         settled = rules.svt_av1_hdr_args(settled)
-        log("SVT-AV1-HDR: this ffmpeg's libsvtav1 is SVT-AV1-HDR, so the "
-            "profile runs without qm-min=0 (the fork keeps its own minimum) and "
-            "a PQ source gets its PQ variance-boost curve. The quality levels "
-            "are tuned for mainline SVT-AV1, so sizes will not match a mainline "
-            "encode.")
+        log("SVT-AV1-HDR: this ffmpeg's libsvtav1 is the HDR fork, so the "
+            "profile runs on it without qm-min=0.")
+        runlog.detail("SVT-AV1-HDR: the fork keeps its own minimum "
+                      "quantisation matrix, and a PQ source gets its PQ "
+                      "variance-boost curve. The quality levels are tuned for "
+                      "mainline SVT-AV1, so sizes will not match a mainline "
+                      "encode.")
     elif settings.svt_av1_essential:
         settled = rules.svt_av1_essential_args(settled)
-        log("SVT-AV1-Essential: this ffmpeg's libsvtav1 is SVT-AV1-Essential, "
-            "so the profile runs without qm-min=0 (the fork keeps its own "
-            "default).")
-    elif settings.encoder == "libsvtav1" and not settings.svt_build_note:
-        log("SVT-AV1 build: mainline, the only one found (SVT-AV1-HDR suits "
-            "HDR sources better, SVT-AV1-Essential SDR ones).")
-    if settings.encoder == "libsvtav1" and settings.svt_build_note:
-        log("SVT-AV1 build: " + settings.svt_build_note + ".")
+        log("SVT-AV1-Essential: this ffmpeg's libsvtav1 is the Essential fork, "
+            "so the profile runs on it without qm-min=0.")
+        runlog.detail("SVT-AV1-Essential: the fork keeps its own default "
+                      "minimum quantisation matrix.")
+    if settings.encoder == "libsvtav1":
+        if settings.svt_build_note:
+            # The build chosen and why it won; the builds passed over are
+            # what -v adds to that.
+            log("SVT-AV1 build: %s." % settings.svt_build_note)
+            if settings.svt_builds_passed:
+                runlog.detail("SVT-AV1 builds passed over: %s."
+                              % settings.svt_builds_passed)
+        elif not settings.svt_av1_hdr and not settings.svt_av1_essential:
+            log("SVT-AV1 build: mainline, the only one found.")
+            runlog.detail("SVT-AV1 builds: mainline is the only one found - "
+                          "SVT-AV1-HDR suits HDR sources better, "
+                          "SVT-AV1-Essential SDR ones.")
     kinds = sorted({facts.kind for facts in settings.svt_builds.values()})
     if (settings.encoder == "libsvtav1" and len(kinds) > 1
             and not settings.svt_fork):
-        log("SVT-AV1 build: chosen per file among %d builds (%s) - "
-            "SVT-AV1-HDR for HDR sources, SVT-AV1-Essential for SDR ones, "
-            "mainline where that one is missing; a file encoded on another "
-            "build than the one above says so. -F pins one."
-            % (len(settings.svt_builds),
-               ", ".join(probes._KIND_LABEL[kind] for kind in kinds)))
+        log("SVT-AV1 build: chosen per file - SVT-AV1-HDR for HDR sources, "
+            "SVT-AV1-Essential for SDR ones, mainline where those are "
+            "missing.")
+        runlog.detail("SVT-AV1 builds: %d (%s); a file encoded on another "
+                      "build than the run's says so, and -F pins one."
+                      % (len(settings.svt_builds),
+                         ", ".join(probes._KIND_LABEL[kind] for kind in kinds)))
     # A profile the built-ins do not ship is the user's own: said, because the
     # rows the summary restates - the level, the encoder the hardware settles
     # on - then run on arguments the run was not built around.
@@ -379,17 +410,19 @@ def _summarise(settings, video_args: str, grain: str) -> None:
     else:
         log("Video profile: %s -> %s" % (settings.video_profile, settled))
 
-    # What the run leaves alone is named on one row, with the flag that turns
-    # each on: a row apiece would bury the few that change the encode.
+    # What the run leaves alone is named under -v only: a default run is told
+    # what is in effect, and a knob never asked for is not part of that. One
+    # row there, with the flag that turns each on.
     off = []
 
     if settings.crop_wanted:
-        log("Crop: on (-c) - each source is measured at %d moments across its "
-            "running time and only the smallest black bands any of them found "
-            "come off, symmetrically.%s"
-            % (videocrop.CROP_PROBE_SAMPLES,
-               " A file keeping its Dolby Vision RPU is left whole."
-               if settings.dv_encoder_support else ""))
+        log("Crop: on (-c) - the smallest black bands any moment of a source "
+            "finds come off, symmetrically.")
+        runlog.detail("Crop: each source is measured at %d moments across its "
+                      "whole running time.%s"
+                      % (videocrop.CROP_PROBE_SAMPLES,
+                         " A file keeping its Dolby Vision RPU is left whole."
+                         if settings.dv_encoder_support else ""))
     else:
         off.append("crop (-c)")
 
@@ -408,13 +441,17 @@ def _summarise(settings, video_args: str, grain: str) -> None:
 
     if settings.upscale_stack is not None:
         target = resolutions.ceiling(settings.upscale_resolution) or (0, 0)
-        log("Upscale: a picture smaller than %s (%dx%d) is enlarged to fill it "
-            "with %s, at the shape it is displayed at and with square pixels. "
-            "%s source is skipped, and an HDR one keeps its own size."
+        log("Upscale: on (-u) - a picture smaller than %s (%dx%d) is enlarged "
+            "to fill it with %s."
             % (settings.upscale_resolution, target[0], target[1],
-               settings.upscale_stack.describe(),
-               "A telecined" if settings.deinterlace_wanted
-               else "An interlaced or telecined"))
+               settings.upscale_stack.describe()))
+        # What the enlargement spares is said when a file meets it; the rules
+        # behind them are -v's.
+        runlog.detail("Upscale: at the shape the picture is displayed at and "
+                      "with square pixels; %s source is skipped, and an HDR "
+                      "one keeps its own size."
+                      % ("A telecined" if settings.deinterlace_wanted
+                         else "An interlaced or telecined"))
     else:
         off.append("upscale (-u)")
 
@@ -430,7 +467,8 @@ def _summarise(settings, video_args: str, grain: str) -> None:
 
     # Where the quality level comes from, stated because the bias is otherwise
     # invisible: the profile row above shows the unbiased level, not the one a
-    # 2160p file will get.
+    # 2160p file will get. The policy is the default's; the ladder itself and
+    # the way to overrule it are -v's.
     if not rules.video_quality_flag(settled):
         log("Video quality: none to set - %s targets an average bitrate, not a "
             "quality level." % settings.video_profile)
@@ -438,15 +476,14 @@ def _summarise(settings, video_args: str, grain: str) -> None:
         log("Video quality: %s %s for every file (-Q), so no resolution bias "
             "is applied." % (rules.video_quality_flag(settled),
                              settings.quality))
-    elif settings.auto_video_profile:
-        log("Video quality: each file's chosen profile default, biased per "
-            "file by the tier it is ENCODED at (%s; override with -Q)."
-            % rules.quality_bias_spellings(settings.max_resolution))
     else:
-        log("Video quality: the %s profile default above, biased per file by "
-            "the tier it is ENCODED at (%s; override with -Q)."
-            % (settings.video_profile,
-               rules.quality_bias_spellings(settings.max_resolution)))
+        log("Video quality: %s, biased per file by the tier it is ENCODED "
+            "at." % ("each file's chosen profile default"
+                     if settings.auto_video_profile else
+                     "the %s profile default above" % settings.video_profile))
+        runlog.detail("Video quality: the bias ladder is %s; -Q pins the "
+                      "level instead."
+                      % rules.quality_bias_spellings(settings.max_resolution))
 
     if settings.audio_profile in rules.user_audio_profile_names():
         log("Audio profile: %s - the audio-profiles file defines it."
@@ -455,24 +492,25 @@ def _summarise(settings, video_args: str, grain: str) -> None:
     _summarise_grain(settings, grain)
 
     if settings.fast_decode:
-        log("Fast decode: level %s, trading some compression for a cheaper "
-            "decode." % settings.fast_decode)
+        log("Fast decode: level %s (-f), trading some compression for a "
+            "cheaper decode." % settings.fast_decode)
     # The one encoder that has the setting; for the others it is not "off".
     elif settings.encoder == "libsvtav1":
         off.append("fast decode (-f)")
 
     if settings.test_source_bitrate:
-        log("Bitrate test: on (-t) - each source is measured first, and only a "
-            "video that is not already starved AND whose %s encode would still "
-            "be adequate on %s%% less bitrate is converted. Everything else is "
-            "skipped with its figures."
+        log("Bitrate test: on (-t) - each source is measured, and only one "
+            "that is not already starved and whose %s encode would still be "
+            "adequate on %s%% less bitrate is converted."
             % (codecs.encoder_codec(settings.encoder),
                settings.required_saving))
+        runlog.detail("Bitrate test: everything else is skipped with its "
+                      "figures; audio is left out of the comparison.")
     else:
         off.append("bitrate test (-t)")
 
     if off:
-        log("Off: %s." % ", ".join(off))
+        runlog.detail("Off: %s." % ", ".join(off))
 
     # Dolby Vision and HDR10+ are not summarised here: whether they can be kept
     # depends on what a source carries, so each file that has either says on
@@ -499,22 +537,31 @@ def _summarise(settings, video_args: str, grain: str) -> None:
     if settings.hardware_encode:
         engines = settings.nvenc_engines
         log("Video parallelism: hardware - %d NVENC engine(s), so %d chunk(s) "
-            "per file (files run one at a time), with split encode disabled so "
-            "the engines are not also striping single frames."
-            % (engines, engines))
-        # Said up front so an allocation failure reads as a memory ceiling
-        # rather than a broken profile - and only where there is both more than
-        # one session and a 4K encode for them to run out on.
+            "per file; files run one at a time." % (engines, engines))
+        # Why the sessions are arranged so, and the memory ceiling they run
+        # into, is -v's - and only where there is both more than one session
+        # and a 4K encode for it to run out on.
         if engines > 1 and (not ceiling or ceiling[1] >= 2160):
-            log("Note: %d encode session(s) run at once, so GPU memory is the "
-                "ceiling on 4K sources - a driver allocation failure there "
-                "means lowering -e, not a broken profile." % engines)
+            runlog.detail("Video parallelism: split encode disabled so the "
+                          "engines are not also striping single frames. Note: "
+                          "%d encode session(s) run at once, so GPU memory is "
+                          "the ceiling on 4K sources - a driver allocation "
+                          "failure there means lowering -e, not a broken "
+                          "profile." % engines)
     else:
         log("Video parallelism: software - resolution-driven chunks per file, "
             "scaled to %d core(s) (files run one at a time)." % settings.cores)
 
 
+# The caveat on every grain synthesis, said in full under -v only: the one
+# word "lossy" travels with the default's line.
+_LOSSY = ("lossy - the encoder denoises the source's grain away before "
+          "encoding, and it is re-generated at playback")
+
+
 def _summarise_grain(settings, grain: str) -> None:
+    """What the run will do of film grain: the choice and its reason by
+    default, the lossy caveat in full and the other -g spellings under -v."""
     # Where the card answers for it, the taking out is the GPU's: said beside
     # whichever policy line stands, because the policy is what -g settled and
     # the place is what this machine settled. An enlargement with -u keeps the
@@ -531,35 +578,36 @@ def _summarise_grain(settings, grain: str) -> None:
             log("Film grain: what the encode loses of the source's is measured and "
                 "synthesised, scene by scene (-g 0).")
         else:
-            log("Film grain: none added%s."
-                % ("" if grain else " (-g 0 gives back what the encode loses, "
-                   "-g scrub also takes it out before)"))
+            log("Film grain: none added.")
+            if not grain:
+                runlog.detail("Film grain: -g 0 gives back what the encode "
+                              "loses, -g scrub also takes it out before.")
     elif settings.encoder != "libsvtav1":
         log("Film grain: not available with %s, none synthesised."
             % settings.encoder)
     elif settings.auto_video_profile and not grain:
         log("Film grain: settled per file from its chosen profile "
-            "(av1BluRay: as much as the encode loses; av1Animation: none). "
-            "Give -g to pin or turn off for every file.")
+            "(av1BluRay: as much as the encode loses; av1Animation: none).")
+        runlog.detail("Film grain: -g pins a level or turns it off for every "
+                      "file.")
     elif settings.grain_probe_wanted:
-        asked = ("as -g 0 asks" if grain else
-                 "the %s default (-g pins one level for every file, -g off "
-                 "none)" % settings.video_profile)
         log("Film grain: what the encode loses of the source's is measured and "
-            "synthesised, scene by scene, %s. Lossy: the source grain is "
-            "denoised away and re-generated at playback.%s"
-            % (asked, gpu_note))
-    elif int(settings.grain_level or 0) > 0 and grain:
-        log("Film grain: level %s for every file (-g), regardless of source or "
-            "profile (lossy: the source grain is denoised away and re-generated "
-            "at playback).%s" % (settings.grain_level, gpu_note))
+            "synthesised, scene by scene (%s; lossy).%s"
+            % ("as -g 0 asks" if grain
+               else "the %s default" % settings.video_profile, gpu_note))
+        runlog.detail("Film grain: %s. -g pins one level for every file, "
+                      "-g off synthesises none." % _LOSSY)
     elif int(settings.grain_level or 0) > 0:
-        log("Film grain: level %s for every file, the %s default (-g pins "
-            "another level, -g 0 measures each source, -g off none). Lossy: the "
-            "source grain is denoised away and re-generated at playback."
-            % (settings.grain_level, settings.video_profile))
+        log("Film grain: level %s for every file (%s; lossy).%s"
+            % (settings.grain_level,
+               "-g" if grain else "the %s default" % settings.video_profile,
+               gpu_note))
+        runlog.detail("Film grain: %s, regardless of source or profile."
+                      % _LOSSY)
     elif not grain:
-        log("Film grain: none - the %s default is 0 (-g 0 measures each source "
-            "instead)." % settings.video_profile)
+        log("Film grain: none - the %s default synthesises none."
+            % settings.video_profile)
+        runlog.detail("Film grain: -g 0 asks for the per-source measurement "
+                      "instead.")
     else:
         log("Film grain: off (-g off), none synthesised.")
