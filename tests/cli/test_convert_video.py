@@ -439,6 +439,13 @@ class TestNvencEngines:
         not an error."""
         assert cv.nvenc_engines_for(name) == 2
 
+    def test_nvenc_chunk_count_subdivides_for_tail_latency(self):
+        assert cv.nvenc_chunk_count(1, 600.0) == 1
+        assert cv.nvenc_chunk_count(3, 600.0) == 9
+        assert cv.nvenc_chunk_count(3, 300.0) == 5
+        assert cv.nvenc_chunk_count(3, 120.0) == 3
+        assert cv.nvenc_chunk_count(2, 600.0) == 6
+
 
 class TestDolbyVisionArgs:
     """Mode 1 carries the source's RPU through, 0 explicitly strips it so ffmpeg's

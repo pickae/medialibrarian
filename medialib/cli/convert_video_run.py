@@ -542,11 +542,13 @@ class Run:
 
         self._settle_decoding(plan)
 
-        # A hardware encode uses one chunk per NVENC engine so the GPU's engines
-        # all stay busy; a software encode uses the resolution-driven count that
-        # fills the CPU cores.
+        # A hardware encode cuts more chunks than NVENC engines (queued
+        # nvenc_engines at a time) so faster engines pick up the next chunk
+        # instead of idling behind one slow section; a software encode uses the
+        # resolution-driven count that fills the CPU cores.
         count = (
-            settings.nvenc_engines if settings.hardware_encode
+            rules.nvenc_chunk_count(settings.nvenc_engines, plan.duration)
+            if settings.hardware_encode
             else rules.chunk_count_for(enc_width, enc_height, settings.cores))
         if not settings.hardware_encode:
             # The count is the file's own: the run's summary names the policy,
@@ -1117,11 +1119,14 @@ class Run:
                              - formatting.awk_number(start))
             chunks.append(rules.Chunk(relative, index, start, span,
                                       index == total - 1, total))
-        # -P is the CHUNK count, not the core count: the count is already sized to
-        # fill the encoder, so this is the one place video parallelism lives.
+        # -P is the worker pool width: on hardware it is capped at the card's
+        # NVENC engines while extra chunks wait in the queue; on software the
+        # chunk count is already sized to fill the CPU cores.
         left = [chunk for chunk in chunks if chunk.number not in encoded]
         if left:
-            _run_chunk_pool(settings, left, len(left))
+            width = (min(len(left), max(1, settings.nvenc_engines))
+                     if settings.hardware_encode else len(left))
+            _run_chunk_pool(settings, left, width)
         # An interrupt must not fall through into the re-concatenation of a
         # half-encoded chunk set.
         if safety.abort_requested() or (pausecontrol.save_requested()

@@ -353,13 +353,20 @@ def aligned_bounds(source: str, bounds: list, decode_accel_args: str = "",
                 frames_of(source, start, span, decode_accel_args))
 
     # A damaged first shot can leave the first frame well into the chunk.
-    opening = read(values[0], late + min(SCENE_WINDOW, values[1]))
+    windows = ([(values[0], late + min(SCENE_WINDOW, values[1]))]
+               + [(target - window, 2 * window) for target in values[1:-1]])
+    if frames_of is window_frames and len(windows) > 1:
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(len(windows), 4)) as pool:
+            probed = list(pool.map(lambda w: read(*w), windows))
+    else:
+        probed = [read(*w) for w in windows]
+    opening, interior = probed[0], probed[1:]
     out = [bounds[0]]
     kinds = []
     starts: list = [None]
     lasts: list = []
-    for target in values[1:-1]:
-        frames = read(target - window, 2 * window)
+    for target, frames in zip(values[1:-1], interior, strict=True):
         cut = pick_cut(frames, target) or _nearest_frame(frames, target)
         if cut is None:
             out.append("%.3f" % target)

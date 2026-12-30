@@ -716,6 +716,23 @@ def nvenc_engines_for(gpu_name: str) -> int:
     return 3 if "5090" in (gpu_name or "") else 2
 
 
+# Hardware encodes cut more chunks than NVENC engines so faster engines pick up
+# the next chunk instead of idling behind one slow scene, while keeping every
+# extra chunk long enough that startup and scene-cut probing pay for themselves.
+NVENC_CHUNKS_PER_ENGINE = 3
+NVENC_MIN_CHUNK_SECONDS = 60.0
+
+
+def nvenc_chunk_count(engines: int, duration: float) -> int:
+    """How many chunks a hardware encode of ``duration`` seconds is cut into
+    for ``engines`` concurrent NVENC sessions."""
+    if engines <= 1:
+        return max(1, engines)
+    target = engines * NVENC_CHUNKS_PER_ENGINE
+    by_length = int(duration // NVENC_MIN_CHUNK_SECONDS)
+    return max(engines, min(target, by_length))
+
+
 # --- the video argument string ------------------------------------------------
 # Every profile is turned into a full output-argument string here rather than
 # baked into the table, so one place guarantees 10-bit output and correct
