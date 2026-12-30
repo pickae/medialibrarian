@@ -1296,10 +1296,17 @@ class TestSvtBuildRank:
             "/bin/" + kind for kind in order]
         note = rank.note("/bin/" + order[0])
         assert "best one here for %s sources" % ("HDR" if hdr else "SDR") in note
-        assert "mainline 4.4.0 in /bin/mainline" in note
+        # The choice says nothing of the builds it beat; those are what -v
+        # adds, from passed_over.
+        assert "/bin/" not in note
+        passed = rank.passed_over("/bin/" + order[0])
+        assert "mainline 4.4.0 in /bin/mainline" in passed
+        assert "/bin/" + order[0] not in passed
 
     def test_a_build_without_rivals_needs_no_reason(self):
-        assert self._rank(False, {"/bin/a": ("hdr", (4, 3, 1))}).note("/bin/a") == ""
+        rank = self._rank(False, {"/bin/a": ("hdr", (4, 3, 1))})
+        assert rank.note("/bin/a") == ""
+        assert rank.passed_over("/bin/a") == ""
 
     def test_settle_grain(self):
         from medialib.cli import convert_video_startup as startup

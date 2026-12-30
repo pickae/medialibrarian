@@ -62,10 +62,15 @@ class TestTheNvencEngineCount:
         assert log.count("blind guess of 2") == 1
         assert log.count("Use -e <count>") == 1
 
-    def test_and_the_tuning_line_is_still_stated(self, video):
-        """The warning adds to the summary rather than replacing it."""
-        log = self._run(video, "-p", "hevcNvenc")
-        assert log.count("NVENC tuning: -tune ") == 1
+    def test_the_tune_the_profile_asked_for_is_what_the_dump_shows(self, video):
+        """The profile asked for this tune and this build took it: the settled
+        arguments the summary dumps carry it already, so the row about it is
+        -v's. A build that will NOT take the tune is the deviation, and that
+        one is said at every verbosity."""
+        log = self._run(video, "-v", "-p", "hevcNvenc")
+        assert log.count("NVENC tuning: -tune uhq") == 1
+        plain = self._run(video, "-p", "hevcNvenc", count=1)
+        assert "NVENC tuning:" not in plain
 
     def test_a_readable_model_is_read_rather_than_guessed_at(self, video):
         """The RTX 5090 is the one model the table knows by name: three
@@ -117,8 +122,8 @@ class TestSvtAv1Hdr:
 
     def test_the_fork_is_named_and_given_its_own_matrix_floor(self, video):
         log = self._run(video, self.HDR_FORK)
-        assert log.count("SVT-AV1-HDR: this ffmpeg's libsvtav1 is "
-                         "SVT-AV1-HDR") == 1
+        assert log.count("SVT-AV1-HDR: this ffmpeg's libsvtav1 is the HDR "
+                         "fork") == 1
         assert "qm-min=0" not in log.split("Video profile:")[1].splitlines()[0]
 
     def test_without_it_the_profile_is_the_one_it_always_was(self, video):
@@ -128,7 +133,7 @@ class TestSvtAv1Hdr:
 
     def test_a_grain_level_is_synthesised_on_the_fork(self, video):
         log = self._run(video, self.HDR_FORK, "-g", 20)
-        assert "Film grain: level 20 for every file (-g)" in log
+        assert "Film grain: level 20 for every file (-g; lossy)" in log
 
     # Two builds at once: mainline on PATH with the newer SVT-AV1, and the fork
     # one rung further down the ladder with the older one.
@@ -155,9 +160,17 @@ class TestSvtAv1Hdr:
     def test_an_sdr_run_passes_the_hdr_fork_over(self, video, monkeypatch):
         log, fork = self._run_both(video, monkeypatch)
         assert "SVT-AV1 build: mainline 4.3.0, the best one here for SDR" in log
-        assert "SVT-AV1-HDR 4.2.0 in " + fork in log
         assert "Using ffmpeg: " + fork not in log
         assert "qm-min=0" in log.split("Video profile:")[1].splitlines()[0]
+        # The build passed over is named under -v only: the choice itself -
+        # which won, and for what - is said without it.
+        assert "SVT-AV1-HDR 4.2.0 in " + fork not in log
+        # A second run of the same setup under -v. The tools are already
+        # linked and the ladder env is already set, so it goes straight in.
+        loud = video.run("convert-video", "-v", video.inputs,
+                         video.work / "out-v", timeout=180)
+        assert "SVT-AV1 builds passed over: SVT-AV1-HDR 4.2.0 in " + fork \
+            in loud.stderr
 
     def test_an_hdr_run_takes_the_fork_over_a_newer_svt_av1(self, video,
                                                            monkeypatch):
@@ -175,7 +188,8 @@ class TestSvtAv1Hdr:
     def test_the_default_profile_synthesises_on_the_fork_too(self, video):
         log = self._run(video, self.HDR_FORK)
         assert ("Film grain: what the encode loses of the source's is measured "
-                "and synthesised, scene by scene, the av1BluRay default") in log
+                "and synthesised, scene by scene (the av1BluRay default; "
+                "lossy)") in log
 
     ESSENTIAL = (
         'case "$*" in '
@@ -188,9 +202,8 @@ class TestSvtAv1Hdr:
 
     def test_svt_av1_essential_is_named(self, video):
         log = self._run(video, self.ESSENTIAL)
-        assert "SVT-AV1-Essential: this ffmpeg's libsvtav1 is " \
-               "SVT-AV1-Essential, so the profile runs without qm-min=0 " \
-               "(the fork keeps its own default)." in log
+        assert "SVT-AV1-Essential: this ffmpeg's libsvtav1 is the Essential " \
+               "fork, so the profile runs on it without qm-min=0." in log
 
     def test_svt_av1_essential_wins_sdr_over_same_release_mainline(
             self, video, monkeypatch):
@@ -350,22 +363,18 @@ class TestFlagsOnlySomeProfilesCanUse:
         # whatever build the host has.
         ([],
          "Film grain: what the encode loses of the source's is measured and "
-         "synthesised, scene by scene, the "
-         "av1BluRay default"),
+         "synthesised, scene by scene (the av1BluRay default; lossy)"),
         (["-p", "av1BluRay", "-g", 35],
-         "Film grain: level 35 for every file (-g), regardless of source or "
-         "profile"),
+         "Film grain: level 35 for every file (-g; lossy)"),
         (["-p", "av1BluRay", "-g", 0],
          "Film grain: what the encode loses of the source's is measured and "
-         "synthesised, scene by scene, as -g 0 asks"),
+         "synthesised, scene by scene (as -g 0 asks; lossy)"),
         (["-p", "av1Fast"],
-         "Film grain: none - the av1Fast default is 0 (-g 0 measures each "
-         "source instead)."),
+         "Film grain: none - the av1Fast default synthesises none."),
         # Animation opts out of the measurement rather than merely defaulting
         # low: a measurement is only worth taking where it would be acted on.
         (["-p", "av1Animation"],
-         "Film grain: none - the av1Animation default is 0 (-g 0 measures each "
-         "source instead)."),
+         "Film grain: none - the av1Animation default synthesises none."),
     ], ids=["x265 without -g", "the grain default", "a level outright",
             "the probe outright", "an AV1 profile that defaults to none",
             "animation"])
@@ -373,6 +382,16 @@ class TestFlagsOnlySomeProfilesCanUse:
                                                           options, summary):
         _, log = video_cli.start(*options)
         assert summary in log
+
+    def test_under_verbose_the_caveat_and_the_other_spellings_are_added(
+            self, video_cli):
+        """The lossy caveat in full and the -g spellings not taken are what -v
+        adds to the choice."""
+        _, log = video_cli.start("-v")
+        assert ("Film grain: lossy - the encoder denoises the source's grain "
+                "away before encoding, and it is re-generated at playback. -g "
+                "pins one level for every file, -g off synthesises none.") \
+            in log
 
 
 class TestTheBitrateTest:
@@ -386,9 +405,9 @@ class TestTheBitrateTest:
         (["-t"], "would still be adequate on 50% less bitrate"),
         (["-t", 30], "would still be adequate on 30% less bitrate"),
         (["-t", 0], "would still be adequate on 0% less bitrate"),
-        (["-p", "av1BluRay"], "bitrate test (-t)."),
+        (["-v", "-p", "av1BluRay"], "bitrate test (-t)."),
     ], ids=["-t alone", "the default saving", "a percentage", "-t 0",
-            "without -t"])
+            "off, named under -v"])
     def test_what_the_summary_reports(self, video_cli, options, summary):
         _, log = video_cli.start(*options)
         assert summary in log
@@ -404,9 +423,11 @@ class TestTheBitrateTest:
 
 
 class TestTheSummaryOnlySpeaksOfWhatApplies:
-    """The startup summary is read before every run, so a row about something
-    the run cannot meet is one the reader learns to skip - along with the rows
-    that matter."""
+    """The startup summary is read before every run, so a default run names
+    only what is IN EFFECT - each option chosen, and why, briefly. A knob
+    never asked for is silent until -v, which names those on one row along
+    with the ladders and the full reasons; what a FILE rules out is said when
+    that file is prepared."""
 
     def test_what_depends_on_the_source_is_left_to_the_files(self, video_cli):
         """Whether Dolby Vision or HDR10+ survive is a per-file question, and a
@@ -415,14 +436,20 @@ class TestTheSummaryOnlySpeaksOfWhatApplies:
         assert "Dolby Vision" not in log
         assert "HDR10+" not in log
 
-    def test_what_is_off_shares_one_row(self, video_cli):
-        _, log = video_cli.start()
+    def test_a_knob_never_asked_for_is_silent_until_verbose(self, video_cli):
+        _, plain = video_cli.start()
+        assert "Off:" not in plain
+        for knob in ("crop (-c)", "resolution ceiling (-m)", "upscale (-u)",
+                     "deinterlacing (-D)", "fast decode (-f)",
+                     "bitrate test (-t)"):
+            assert knob not in plain
+        _, loud = video_cli.start("-v")
         assert ("Off: crop (-c), resolution ceiling (-m), upscale (-u), "
                 "deinterlacing (-D), "
-                "fast decode (-f), bitrate test (-t).") in log
+                "fast decode (-f), bitrate test (-t).") in loud
 
     def test_a_setting_the_encoder_lacks_is_not_called_off(self, video_cli):
-        _, log = video_cli.start("-p", "x265Fast")
+        _, log = video_cli.start("-v", "-p", "x265Fast")
         assert "Off: crop (-c)" in log
         assert "fast decode" not in log
 
@@ -439,12 +466,13 @@ class TestTheCrop:
 
     @pytest.mark.parametrize("options,summary", [
         (["-c"], "Crop: on (-c)"),
-        (["-c"], "only the smallest black bands any of them found come off"),
+        (["-c"], "the smallest black bands any moment of a source finds come "
+                 "off"),
         (["-c", "--"], "Crop: on (-c)"),
         (["--crop"], "Crop: on (-c)"),
-        ([], "Off: crop (-c), "),
+        (["-v"], "Off: crop (-c), "),
     ], ids=["-c alone", "what it says it does", "after --", "the long name",
-            "without -c"])
+            "absent, named under -v"])
     def test_what_the_summary_reports(self, video_cli, options, summary):
         _, log = video_cli.start(*options)
         assert summary in log
@@ -460,13 +488,17 @@ class TestTheCrop:
 class TestWhereTheQualityLevelComesFrom:
     """The resolution bias is otherwise invisible: the profile row and the
     summary both show the unbiased level, and a 2160p file is then encoded two
-    levels away from it. The ladder in the line is generated from the bias table,
-    so a summary that drifted from the tiers a run applies is caught here too."""
+    levels away from it. The default says the policy; -v says the ladder,
+    which is generated from the bias table, so a summary that drifted from the
+    tiers a run applies is caught here too."""
 
     @pytest.mark.parametrize("options,summary", [
         (["-p", "av1BluRay"],
-         "biased per file by the tier it is ENCODED at (4320p +3, 2160p +2, "
-         "1440p +1, 1080p 0, 720p -1, SD -2, unknown 0; override with -Q)"),
+         "Video quality: the av1BluRay profile default above, biased per file "
+         "by the tier it is ENCODED at."),
+        (["-v", "-p", "av1BluRay"],
+         "the bias ladder is 4320p +3, 2160p +2, "
+         "1440p +1, 1080p 0, 720p -1, SD -2, unknown 0"),
         (["-p", "av1BluRay", "-Q", 22],
          "Video quality: -crf 22 for every file (-Q), so no resolution bias is "
          "applied."),
@@ -474,10 +506,10 @@ class TestWhereTheQualityLevelComesFrom:
          "Video quality: none to set - av1Constrained targets an average "
          "bitrate, not a quality level."),
         # A tier above the -m ceiling is one no file is encoded at.
-        (["-p", "av1BluRay", "-m", "1080p"],
-         "(1080p 0, 720p -1, SD -2, unknown 0; override with -Q)"),
-    ], ids=["the bias ladder", "-l turns it off", "a bitrate-capped profile",
-            "under a ceiling"])
+        (["-v", "-p", "av1BluRay", "-m", "1080p"],
+         "the bias ladder is 1080p 0, 720p -1, SD -2, unknown 0"),
+    ], ids=["the policy", "the ladder under -v", "-Q turns it off",
+            "a bitrate-capped profile", "under a ceiling"])
     def test_the_summary_states_it(self, video_cli, options, summary):
         _, log = video_cli.start(*options)
         assert summary in log
@@ -865,11 +897,17 @@ class TestUpscale:
         assert "libvstrt.so" in done.stderr
         assert not outputs.exists()
 
-    def test_without_it_the_summary_names_it_among_what_is_off(self, video):
+    def test_without_it_the_summary_is_silent_until_verbose(self, video):
+        """A knob never asked for is not part of what a default run is told is
+        in effect; -v names it among the ones left off."""
         done, _outputs = self._run(video)
         log = done.stdout + done.stderr
         assert "Upscale:" not in log
-        assert log.count("upscale (-u)") == 1
+        assert "upscale (-u)" not in log
+        loud = video.run("convert-video", "-v", video.inputs,
+                         video.work / "out-v", timeout=180)
+        assert "upscale (-u)" in loud.stderr
+        assert "Off: " in loud.stderr
 
 
 class TestWhatCountsAsInput:

@@ -1334,6 +1334,9 @@ class Settings:
         # Why the run's SVT-AV1 build is the one it is: "" when there was no
         # other to choose.
         self.svt_build_note = ""
+        # The builds that could have run the profile but were not taken, and
+        # where each lives: "" when there were none. Only -v names them.
+        self.svt_builds_passed = ""
         # -F: the build kind every file is pinned to ("" for the per-file
         # choice), every build that can run the profile (binary ->
         # SvtBuildFacts, in ladder order), and the binary THIS file's video is

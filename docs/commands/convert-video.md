@@ -28,6 +28,15 @@ With no options, a run:
 - keeps HDR10, Dolby Vision and HDR10+ where the tools allow ([details](#hdr-and-dolby-vision))
 - converts every file, whether or not it saves much (`-t`)
 
+**What the run says of its decisions** follows the discipline of
+[`ingest-movies`](../output.md#phases): at the default verbosity it is told
+only what is IN EFFECT — each option chosen, and why, briefly — and a knob
+never asked for stays silent. `-v` adds the ones left off, on one row, along
+with the bias ladder behind the quality level, the SVT-AV1 builds passed over
+and the full reason behind a policy. What a *file* rules out — a crop a Dolby
+Vision RPU forbids, an upscale an HDR source refuses — is said when that file
+is prepared, not in the summary.
+
 **Contents:** [Default behavior](#default-behavior) · [Options that change the encode](#options-that-change-the-encode) ·
 [Hardware and parallelism](#hardware-and-parallelism) ·
 [Picture size](#picture-size--m-and--u) · [Setting up the upscaler](#setting-up-the-upscaler) ·

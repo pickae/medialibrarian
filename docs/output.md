@@ -42,6 +42,13 @@ have and could not. A phase that finds its work as it goes says its line
 when it first has something to say, or first changes a file - not before -
 and one that ends having done neither says `nothing to do`.
 
+`convert-video` works file by file rather than in phases, but its startup
+summary holds to the same discipline: a default run is told what is in
+effect - each option chosen, and why, briefly - and what a knob never asked
+for would do is silent until `-v`, which names those on one row along with
+the ladders and the full reason behind a policy. What a file rules out is
+said when that file is prepared.
+
 ## The tools a command runs
 
 ffmpeg, whisper, yt-dlp and the rest never print while they work: several run at

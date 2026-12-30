@@ -1483,6 +1483,7 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     if rank is not None and chosen:
         facts = rank.facts(chosen)
         settings.svt_build_note = rank.note(chosen)
+        settings.svt_builds_passed = rank.passed_over(chosen)
         # Every build that can run the profile, for the per-file choice: the
         # ladder only asks the preference of the builds its probe accepted.
         settings.svt_builds = dict(rank.seen)
