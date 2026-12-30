@@ -39,6 +39,7 @@ from medialib.cli import ingest_movies_tracks as trackmodel
 from medialib.lib import (
     audiotracks,
     bitrates,
+    bonuscategories,
     channellayout,
     clioptions,
     commentarytranscription,
@@ -219,114 +220,13 @@ MAX_SYNC_QUALITY_OFFSET = "60"
 # offset is ~0: one tight number serves as both window and credibility limit.
 MAX_WHISPER_SYNC_OFFSET = "5"
 
-# Plex bonus-material categories and the keywords that identify them, in priority
-# order - the first matching row wins. A keyword is found anywhere in the name, in
-# any case, with or without its accents (:func:`languages.unaccented`), and is
-# spelled as the disc of its language spells it; the English ones come first.
-# https://support.plex.tv/articles/local-files-for-trailers-and-extras/
-BONUS_CATEGORIES = (
-    ("Behind The Scenes", (
-        "behind the scene", "behind-the-scene", "making of", "making-of",
-        "inside", "revealed", "filming", "backstage", "behind the camera",
-        "on the set", "on location", "set visit", "set tour", "b-roll",
-        "production diar", "video diar", "effects breakdown", "vfx breakdown",
-        # German, Dutch, Swedish, Danish, Norwegian
-        "hinter den kulissen", "dreharbeiten", "entstehung",
-        "achter de schermen", "bakom kulisserna", "bag kulisserne",
-        "bak kulissene",
-        # French, Spanish, Portuguese, Italian
-        "coulisses", "tournage", "detrás de las cámaras", "detrás de cámaras",
-        "así se hizo", "cómo se hizo", "rodaje", "bastidores",
-        "por trás das câmeras", "dietro le quinte",
-        # Polish, Czech, Hungarian, Finnish, Turkish
-        "za kulisami", "zákulisí", "z natáčení", "így készült",
-        "kulissien takana", "kamera arkası",
-        # Russian, Japanese, Korean, Chinese
-        "за кадром", "как снимали", "о съёмках", "メイキング", "메이킹",
-        "幕后", "幕後")),
-    ("Deleted Scenes", (
-        "deleted scene", "delete scene", "extended scene", "alternate",
-        "deleted footage", "deleted sequence", "unused scene", "unused footage",
-        "additional scene", "lost scene", "omitted scene", "alternative ending",
-        "alternative opening", "alternative scene", "extended ending",
-        # German, Dutch, Swedish, Danish and Norwegian
-        "entfallene szene", "gelöschte szene", "geschnittene szene",
-        "erweiterte szene", "alternatives ende", "verwijderde scène",
-        "borttagna scener", "bortklippta scener", "slettede scener",
-        # French, Spanish and Portuguese, Italian
-        "scène coupée", "scènes coupées", "scène supprimée",
-        "scènes supprimées", "fin alternative", "escena eliminada",
-        "escenas eliminadas", "final alternativo", "cenas deletadas",
-        "cenas cortadas", "cenas excluídas", "cenas eliminadas",
-        "scena eliminata", "scene eliminate", "scene tagliate",
-        "finale alternativo",
-        # Polish, Czech, Hungarian, Finnish, Turkish
-        "usunięte sceny", "sceny usunięte", "vymazané scény",
-        "vystřižené scény", "kimaradt jelenet", "törölt jelenet",
-        "poistetut kohtaukset", "silinmiş sahne", "silinen sahne",
-        # Russian, Japanese, Korean, Chinese
-        "удалённые сцены", "вырезанные сцены", "未公開シーン", "削除シーン",
-        "삭제 장면", "삭제장면", "删减片段", "刪減片段")),
-    ("Interviews", languages.SPOKEN_KEYWORDS + languages.SPOKEN_TITLE_KEYWORDS),
-    ("Shorts", (
-        "short", "kurzfilm", "korte film", "kortfilm", "court métrage",
-        "court-métrage", "courts métrages", "courts-métrages", "cortometraje",
-        "curta-metragem", "curta metragem", "cortometragg", "krótkometraż",
-        "krátký film", "rövidfilm", "lyhytelokuva", "kısa film",
-        "короткометраж", "短編", "단편", "短片")),
-    ("Trailers", (
-        "trailer", "teaser", "preview", "spot", "promo", "sneak peek",
-        "tv commercial", "coming attraction", "vorschau", "bande-annonce",
-        "bande annonce", "zwiastun", "upoutávka", "előzetes", "fragman",
-        "трейлер", "тизер", "予告", "예고", "预告", "預告")),
-    ("Scenes", (
-        "test", "blooper", "outtake", "gag", "reel", "out-take", "goof",
-        "flubs", "audition", "drehpannen", "versprecher", "probeaufnahmen",
-        "bêtisier", "tomas falsas", "erros de gravação", "errori sul set",
-        "papere", "кинопробы", "неудачные дубли", "ng集", "ngシーン")),
-    ("Other", (
-        "review", "trivia", "rezension", "filmkritik", "recensie", "recension",
-        "reseña", "recenzja", "recenze", "рецензия", "レビュー", "리뷰",
-        "影评", "影評")),
-)
-
-# Longer words that contain a short bonus keyword as a false substring.
-# Blanked out before checking that keyword so run-together names like "TVSpot"
-# and "Screentest" still match while "Spotlight", "Contest" or "Chateau" do not.
-_BONUS_EXCLUSIONS: dict[str, tuple[str, ...]] = {
-    "talk": ("stalk",),
-    "chat": ("chateau",),
-    "spot": ("spotlight", "hotspot", "despot", "spotting", "spotted",
-             "spotless"),
-    "promo": ("promotional", "promontor"),
-    "test": ("contest", "protest", "detest", "attest", "latest", "greatest",
-             "hottest", "fastest", "brightest", "darkest", "sweetest",
-             "smartest", "shortest", "fittest", "slightest", "tightest",
-             "lightest", "quietest", "softest", "swiftest", "cutest",
-             "neatest", "politest", "testament", "testimon", "testif",
-             "intestin"),
-    "gag": ("gaga", "engag", "luggage", "baggage", "mortgage"),
-    "reel": ("freelanc", "reelect"),
-    "review": ("preview",),
-}
-
-# "short" is matched as a standalone word (singular or plural) so
-# "Shortened Opening" does not land in Shorts while "A Short", "Animated
-# Shorts" and "Short_Film" do.
-_SHORT_WORD = re.compile(r"(?<![a-z])shorts?(?![a-z])")
-
+# Canonical Plex bonus-material categories, exclusions, and folder names live
+# in :mod:`medialib.lib.bonuscategories` so library modules and ingest-series
+# share the exact same table without importing from ``cli``.
+BONUS_CATEGORIES = bonuscategories.BONUS_CATEGORIES
+_BONUS_EXCLUSIONS = bonuscategories.BONUS_EXCLUSIONS
 _TRAILING_YEAR = re.compile(r"\s*\(?([12][0-9]{3})\)?\s*$")
-
-# The folder names that hold bonus material rather than a film: every category
-# above, plus Featurettes - the folder extras land in before they are sorted.
-# DERIVED, because a category added above but missing here would have its folder
-# treated as a film folder and each featurette in it remuxed as a feature.
-#
-# The same list lives in :data:`plexnames.BONUS_FOLDERS`, which is where the
-# rest of the library asks what may sit inside a film's folder; only a category
-# added here that Plex's own list has not caught up with is this script's alone.
-BONUS_FOLDER_NAMES = ("Featurettes",) + tuple(
-    name for name, _keywords in BONUS_CATEGORIES)
+BONUS_FOLDER_NAMES = bonuscategories.BONUS_FOLDER_NAMES
 
 # The first four bytes of an EBML document, which is what a Matroska file
 # starts with. Releases do ship an MP4 under a ".mkv" name, and mkvpropedit
@@ -388,32 +288,12 @@ def is_bonus_folder(path: str) -> bool:
     return any(name.endswith(candidate) for candidate in BONUS_FOLDER_NAMES)
 
 
-def _keyword_matches(keyword: str, folded: str) -> bool:
-    """Whether ``keyword`` matches ``folded``, after blanking false-positive
-    superstrings for short keywords and anchoring ``short`` as a whole word."""
-    if keyword == "short":
-        return _SHORT_WORD.search(folded) is not None
-    exclusions = _BONUS_EXCLUSIONS.get(keyword)
-    if exclusions:
-        cleaned = folded
-        for word in exclusions:
-            if word in cleaned:
-                cleaned = cleaned.replace(word, " ")
-        return keyword in cleaned
-    return keyword in folded
-
-
 def bonus_category_for(name: str) -> str:
     """Which Plex bonus folder an extra belongs in, or "" for one that stays put.
 
-    The table's order is the priority: the first matching category wins.
+    Delegates to :func:`medialib.lib.bonuscategories.category_for`.
     """
-    folded = languages.unaccented(name)
-    for subfolder, keywords in BONUS_CATEGORIES:
-        if any(_keyword_matches(languages.unaccented(keyword), folded)
-               for keyword in keywords):
-            return subfolder
-    return ""
+    return bonuscategories.category_for(name)
 
 
 def _film_title_year(folder: str) -> tuple[str, str]:
