@@ -279,12 +279,14 @@ def grain_level_of(sigma: float) -> int:
 
 def grain_level_for(input: str, label, media_duration, video_dimensions,
                     jobs_per_core, decode_accel_args: str = "",
-                    first: str = "") -> str:
+                    first: str = "", *, scrub: bool = False) -> str:
     """The grain level to encode this file at, the reasoning logged.
 
     Asking for the probe (``-g 0``) is asking to be told what the SOURCE has, so
     the measurement stands as measured and nothing caps it. An unmeasurable
-    source synthesises none. Returns the level and logs one line to stderr.
+    source synthesises (or scrubs) none. When ``scrub`` is true the level only
+    sets the pre-encode GPU scrub strength; synthesis is measured after the
+    encode. Returns the level and logs one line to stderr.
     """
     label = label or input
     line = grain_probe_level(input, media_duration, video_dimensions,
@@ -292,12 +294,25 @@ def grain_level_for(input: str, label, media_duration, video_dimensions,
     level, _, sigma = line.partition(" ")
     if not sigma:
         runlog.say(
-            "Film grain: could not measure the source, synthesising none: "
-            "{}\n".format(label), sys.stderr)
+            "Film grain: could not measure the source, {} none: "
+            "{}\n".format("scrubbing" if scrub else "synthesising", label),
+            sys.stderr)
     elif int(level) <= 0:
+        if scrub:
+            runlog.say(
+                "Film grain: source measured {} sigma -> too little to "
+                "scrub, none scrubbed: {}\n".format(sigma, label),
+                sys.stderr)
+        else:
+            runlog.say(
+                "Film grain: source measured {} sigma -> too little to "
+                "synthesise, none synthesised: {}\n".format(sigma, label),
+                sys.stderr)
+    elif scrub:
         runlog.say(
-            "Film grain: source measured {} sigma -> too little to "
-            "synthesise, none synthesised: {}\n".format(sigma, label),
+            "Film grain: source measured {} sigma -> scrubbing at level {} "
+            "(synthesis measured after encode): {}\n".format(
+                sigma, int(level), label),
             sys.stderr)
     else:
         runlog.say(

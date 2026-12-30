@@ -344,7 +344,8 @@ class Run:
             settings.grain_level = videograin.grain_level_for(
                 source, relative, videosource._media_duration,
                 videosource._dimensions_line, runlog.jobs_per_core,
-                settings.decode_accel, whole_frames)
+                settings.decode_accel, whole_frames,
+                scrub=bool(settings.scrub_binary))
             source_grain = settings.grain_level
 
         if settings.test_source_bitrate:

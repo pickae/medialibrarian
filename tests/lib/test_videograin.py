@@ -278,6 +278,31 @@ class TestCallerWording:
         assert log == ("Film grain: could not measure the source, "
                        "synthesising none: the label\n")
 
+    def test_grain_level_for_scrub_measured(self):
+        level, log = _wrapper(
+            lambda *a: videograin.grain_level_for(*a, scrub=True),
+            "20 0.3400", "the label")
+        assert level == "20"
+        assert log == ("Film grain: source measured 0.3400 sigma -> "
+                       "scrubbing at level 20 (synthesis measured after "
+                       "encode): the label\n")
+
+    def test_grain_level_for_scrub_too_little(self):
+        level, log = _wrapper(
+            lambda *a: videograin.grain_level_for(*a, scrub=True),
+            "0 0.0207", "the label")
+        assert level == "0"
+        assert log == ("Film grain: source measured 0.0207 sigma -> too "
+                       "little to scrub, none scrubbed: the label\n")
+
+    def test_grain_level_for_scrub_unmeasurable(self):
+        level, log = _wrapper(
+            lambda *a: videograin.grain_level_for(*a, scrub=True),
+            "0", "the label")
+        assert level == "0"
+        assert log == ("Film grain: could not measure the source, "
+                       "scrubbing none: the label\n")
+
     def test_source_grain_for_measured(self):
         level, log = _wrapper(videograin.source_grain_for,
                               "20 0.3400", "the label")
