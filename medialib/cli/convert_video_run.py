@@ -516,6 +516,8 @@ class Run:
             reframed=bool(settings.crop) or (str(enc_width), str(enc_height))
             != (str(width), str(height)))
 
+        self._settle_decoding(plan)
+
         # A hardware encode uses one chunk per NVENC engine so the GPU's engines
         # all stay busy; a software encode uses the resolution-driven count that
         # fills the CPU cores.
@@ -536,6 +538,18 @@ class Run:
         else:
             self._settle_chunks(plan, count)
         self._settle_quality_note(plan, enc_width, enc_height)
+
+    def _settle_decoding(self, plan: Plan) -> None:
+        """Whether an NVENC encode is decoded on its own card, which saves the way
+        through the iGPU, or as everything else is."""
+        settings = plan.settings
+        if not settings.hardware_encode or settings.upscale_size:
+            return
+        settings.nvdec = probes.nvdec_decodes(rules.video_source_for(
+            plan.relative, settings.input_dir, settings.dolby_vision_source))
+        if not settings.nvdec and not safety.abort_requested():
+            log("Hardware decode: the NVIDIA GPU cannot decode this one, using %s: %s"
+                % ("the iGPU" if settings.decode_accel else "software", plan.relative))
 
     def _settle_chunks(self, plan: Plan, count: int) -> None:
         """Where the file is cut into its ``count`` chunks, each cut on a change of picture

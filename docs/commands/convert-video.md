@@ -117,8 +117,8 @@ correctly on a server and at the desktop:
 
 | Found | Used for |
 | --- | --- |
-| an NVIDIA GPU with NVENC, plus a hardware profile | encoding on NVENC |
-| an Intel iGPU | decoding, even for software profiles; the NVIDIA GPU decodes for `-g scrub` |
+| an NVIDIA GPU with NVENC, plus a hardware profile | encoding on NVENC, and decoding for it on the same GPU (NVDEC), for each file it can decode |
+| an Intel iGPU | decoding everything else, even for software profiles |
 | neither | software, gracefully |
 
 **Parallelism is per file, not across files** — one file already saturates the

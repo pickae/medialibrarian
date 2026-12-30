@@ -46,8 +46,9 @@ from medialib.lib.runlog import log
 # upscaler's TensorRT streams or the Dolby Vision conversion on top.
 NVENC_MIB = 1024
 UPSCALE_MIB = 3072
-# The grain filter beside an encode of its own, at 4K.
-SCRUB_MIB = 2048
+# The grain filter, and decoding on the card, beside an encode of its own, at 4K.
+SCRUB_MIB = 1024
+NVDEC_MIB = 1280
 
 # How far ahead of its cut a chunk is sought to in a source whose seeks can miss
 # the keyframe they need (`videosource.is_mpeg_stream`), in seconds. Longer
@@ -72,6 +73,8 @@ def card_job(settings, args: str) -> tuple[str, int] | None:
         need, kind = need + NVENC_MIB, kind or gpu.NVENC
     if rules.scrubs_grain(settings):
         need += SCRUB_MIB
+    if settings.nvdec and not settings.upscale_size:
+        need += NVDEC_MIB
     return (kind, need) if kind else None
 
 
@@ -136,11 +139,12 @@ def _encode_argv(settings, source: str, args: str, out: str, *, progress: str = 
               *toolcapture.ffmpeg_loglevel(), "-nostats"]
     into = [*ffmpeg, *(["-progress", progress] if progress else []), "-y"]
     picture = ["-i", source, "-an", "-sn", "-map", "0:v:0"]
+    decode = rules.encode_decode_args(settings)
     if not rules.scrubs_grain(settings):
-        return [*into, *settings.decode_accel.split(), *seek, *picture, *args.split(),
+        return [*into, *decode, *seek, *picture, *args.split(),
                 *frames, "-f", "matroska", out]
     filters, args = rules.without_filters(args)
-    read = [*ffmpeg, *grainscrub.DECODE_ARGS, *seek, *picture, *frames,
+    read = [*ffmpeg, *decode, *seek, *picture, *frames,
             "-vf", ",".join(filter(None, (filters, grainscrub.PIXEL_FORMAT))),
             *grainscrub.WRITE_ARGS]
     return grainscrub.pipeline_argv(

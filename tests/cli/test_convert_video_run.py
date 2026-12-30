@@ -277,6 +277,30 @@ class TestTheHardwareDecodeLadder:
         assert (flags, probed) == ("", [])
 
 
+class TestDecodingForNvenc:
+    """An NVENC encode is decoded on its own card where that can decode the file."""
+
+    pytestmark = pytest.mark.pure
+
+    @pytest.mark.parametrize("values, decodes, flags, said", [
+        ({"hardware_encode": True}, True, ["-hwaccel", "cuda"], ""),
+        ({"hardware_encode": True}, False, ["-hwaccel", "vaapi"], "using the iGPU"),
+        ({"hardware_encode": True, "decode_accel": ""}, False, [], "using software"),
+        ({}, True, ["-hwaccel", "vaapi"], ""),
+        ({"hardware_encode": True, "upscale_size": "1920x1080"}, True,
+         ["-hwaccel", "vaapi"], ""),
+    ])
+    def test_which_decoder_a_file_gets(self, monkeypatch, values, decodes, flags, said):
+        lines = []
+        monkeypatch.setattr(run_module, "log", lines.append)
+        monkeypatch.setattr(probes, "nvdec_decodes", lambda path: decodes)
+        settings = rules.Settings(**{"decode_accel": "-hwaccel vaapi", **values})
+        plan = types.SimpleNamespace(relative="film.mkv", settings=settings)
+        run_module.Run(settings)._settle_decoding(plan)
+        assert rules.encode_decode_args(settings) == flags
+        assert said in "".join(lines) and bool(lines) == bool(said)
+
+
 class TestTheArgumentsOfOneChunk:
     """Where a chunk starts and stops. The frames each argv selects are asserted
     against real video in `test_convert_video_chunks_media.py`; this pins the

@@ -18,12 +18,8 @@ import subprocess
 from medialib import commands
 from medialib.lib import safety
 
-__all__ = ["DECODE_ARGS", "PIXEL_FORMAT", "READ_ARGS", "WRITE_ARGS", "Unavailable",
+__all__ = ["PIXEL_FORMAT", "READ_ARGS", "WRITE_ARGS", "Unavailable",
            "pipeline_argv", "settle"]
-
-# The filter's pictures come from system memory either way, and the NVIDIA decoder
-# puts them there several times faster than the Intel one.
-DECODE_ARGS = ("-hwaccel", "cuda")
 
 PIXEL_FORMAT = "format=yuv420p10le"
 

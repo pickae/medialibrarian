@@ -55,7 +55,7 @@ def test_without_the_toolkit_it_is_unavailable(home, monkeypatch):
 @pytest.mark.pure
 def test_the_filters_run_before_it_and_the_encoder_after():
     settings = rules.Settings(encoder="av1_nvenc", scrub_binary="/bin/scrub",
-                              grain_level="33", decode_accel="-hwaccel vaapi")
+                              grain_level="33", decode_accel="-hwaccel vaapi", nvdec=True)
     argv = encode._encode_argv(settings, "/a film.mkv", "-c:v av1_nvenc -vf crop=2:2 -cq 30",
                                "/out.mkv", seek=("-ss", "5"), progress="/prog")
     assert argv[:2] == ["bash", "-c"]
@@ -65,6 +65,9 @@ def test_the_filters_run_before_it_and_the_encoder_after():
     assert scrub == "/bin/scrub 33"
     assert "-c:v av1_nvenc -cq 30" in write and "-vf" not in write
     assert "-progress /prog" in write and "-progress" not in read
+    settings.nvdec = False
+    argv = encode._encode_argv(settings, "/film.mkv", "-c:v av1_nvenc", "/out.mkv")
+    assert "-hwaccel vaapi" in argv[2] and "cuda" not in argv[2]
     settings.grain_level = "0"
     plain = encode._encode_argv(settings, "/a film.mkv", "-c:v av1_nvenc", "/out.mkv")
     assert plain[0] == "ffmpeg" and "vaapi" in plain

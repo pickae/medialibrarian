@@ -172,11 +172,15 @@ def _detect_hardware(settings, engines_override: str) -> None:
 
     Two independent things: NVENC encoding on a dedicated NVIDIA GPU, only when a
     *Nvenc profile is selected, and VAAPI decoding on an Intel iGPU, used whenever
-    available for BOTH paths because hardware decode is a pure time win with no
+    available for BOTH paths - but for the NVENC encodes of files the NVIDIA GPU can
+    decode itself (Run._settle_decoding) - because hardware decode is a pure time win with no
     quality tradeoff.
     """
     settings.decode_accel, said = _decode_accel()
     log(said)
+    if "nvenc" in settings.encoder:
+        log("Hardware decode: the encodes themselves on the NVIDIA GPU (NVDEC), for the "
+            "files it can decode.")
 
     if "nvenc" not in settings.encoder:
         settings.hardware_encode = False

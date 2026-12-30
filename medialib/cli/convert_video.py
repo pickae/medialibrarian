@@ -838,6 +838,12 @@ def measures_noise(settings) -> bool:
         settings.encoder != "av1_nvenc" or bool(settings.scrub_binary))
 
 
+def encode_decode_args(settings) -> list:
+    """The hardware decode flags of the file's own encode. NVDEC only there: an
+    encode on NVENC holds its share of the card, and the probes do not."""
+    return ["-hwaccel", "cuda"] if settings.nvdec else settings.decode_accel.split()
+
+
 def scrubs_grain(settings) -> bool:
     """Whether the file's grain is taken out on the GPU ahead of its encoder."""
     return (bool(settings.scrub_binary) and not settings.upscale_size
@@ -1358,6 +1364,8 @@ class Settings:
         self.nvenc_tune = NVENC_TUNE_WANTED
         self.nvenc_master_display = False
         self.decode_accel = ""
+        # Per file: whether its NVENC encode is decoded on the same card.
+        self.nvdec = False
         self.dv_encoder_support = False
         # Whether the chosen ffmpeg's libsvtav1 is SVT-AV1-HDR or
         # SVT-AV1-Essential.

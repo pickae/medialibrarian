@@ -41,6 +41,11 @@ def test_the_grain_filter_takes_its_share_of_the_card():
         gpu.NVENC, encode.NVENC_MIB + encode.SCRUB_MIB)
 
 
+def test_decoding_beside_the_encode_takes_its_share_of_the_card():
+    assert encode.card_job(rules.Settings(nvdec=True), _NVENC) == (
+        gpu.NVENC, encode.NVENC_MIB + encode.NVDEC_MIB)
+
+
 def test_converting_dolby_vision_to_hdr10_is_a_job_on_the_card():
     """libplacebo runs on it whichever encoder follows."""
     settings = _settings(to_hdr10=True)
