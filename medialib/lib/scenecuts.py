@@ -177,7 +177,8 @@ def seek_args(start: float) -> list:
 
 
 def window_frames(source: str, start: float, span: float,
-                  decode_accel_args: str = "") -> list:
+                  decode_accel_args: str = "",
+                  extra_flags: str = "") -> list:
     """Every frame of ``span`` seconds of ``source`` from ``start``, scored.
 
     The times the filter prints are measured from the seek point, which is the
@@ -187,7 +188,9 @@ def window_frames(source: str, start: float, span: float,
     ffmpeg prints them with still resolve a single frame.
 
     Nothing comes back from a decode that failed, which leaves every cut in the
-    window where it was.
+    window where it was. A window read on a hardware decoder that comes back
+    empty is read again on the CPU's: an empty span would quietly leave every
+    cut in it unfound, and a cut missed costs more than a cut read slowly.
     """
     # The value the seek is written with, so the times are measured from the
     # point the seek really went to.
@@ -203,21 +206,30 @@ def window_frames(source: str, start: float, span: float,
         "blackframe=amount=%d:threshold=%d" % (BLACK_AMOUNT, BLACK_PIXEL),
         "metadata=mode=print:file=-",
     ])
-    argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-nostats",
-            *shlex.split(decode_accel_args),
-            *seek_args(start), "-t", "%.3f" % span, "-i", source,
-            "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", chain,
-            "-f", "null", "-"]
-    try:
-        ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return []
-    # -t counts from the first frame there is, so a window the picture has not
-    # started in yet comes back with what follows it.
-    return [frame for frame in
-            _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
-            if frame.time <= start + span]
+    extra = shlex.split(extra_flags)
+
+    def score(flags: list) -> list:
+        argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-nostats",
+                *flags, *extra,
+                *seek_args(start), "-t", "%.3f" % span, "-i", source,
+                "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", chain,
+                "-f", "null", "-"]
+        try:
+            ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return []
+        # -t counts from the first frame there is, so a window the picture has not
+        # started in yet comes back with what follows it.
+        return [frame for frame in
+                _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
+                if frame.time <= start + span]
+
+    flags = shlex.split(decode_accel_args)
+    frames = score(flags)
+    if flags and not frames:
+        frames = score([])
+    return frames
 
 
 def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
@@ -236,7 +248,7 @@ def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
             return []
         early = max(0.0, start - SPAN_LEAD)
         return frames_of(source, early, min(start + span, end) - early,
-                         ("%s %s" % (decode_accel_args, _SPAN_FLAGS)).strip())
+                         decode_accel_args, _SPAN_FLAGS)
 
     starts = iter(range(max(1, math.ceil(end / span))))
     waiting = collections.deque(pool.submit(read, at * span)

@@ -749,7 +749,9 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     matched = os.path.join(scratch, "video.mkv")
     reason = ""
     try:
-        found = grainmatch.match(source, video, matched, filters=filters)
+        found = grainmatch.match(source, video, matched, filters=filters,
+                                 decode_accel=settings.decode_accel,
+                                 whole_film=settings.grain_whole_film)
     except grainmatch.Failed as failed:
         reason = str(failed)
     else:
@@ -766,10 +768,14 @@ def match_grain(relative: str, directory: str, settings) -> bool:
         if not safety.abort_requested():
             log("WARNING: Film grain: %s, %s: %s" % (reason, instead, relative))
         return False
-    log("Film grain: %s, measured in %d places and given back in %d scene(s): %s"
+    log("Film grain: %s, measured in %d places and %s: %s"
         % ("none was lost" if not found.share
            else "%d %% of the source's was lost" % round(100 * found.share),
-           found.places, found.scenes, relative))
+           found.places,
+           "given back once for the whole film"
+           if settings.grain_whole_film
+           else "given back in %d scene(s)" % found.scenes,
+           relative))
     return True
 
 

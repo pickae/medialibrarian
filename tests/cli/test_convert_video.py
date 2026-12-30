@@ -1324,10 +1324,17 @@ class TestSvtBuildRank:
         assert startup._settle_grain(settings, "scrub") == ("0", True)
         assert startup._settle_grain(settings, "off") == ("0", False)
         assert startup._settle_grain(settings, "15") == ("15", False)
+        # -g film measures as 0 asks, and says so of the whole film: the flag
+        # is settled afresh by every call, whatever came before it.
+        assert startup._settle_grain(settings, "film") == ("0", True)
+        assert settings.grain_whole_film
+        startup._settle_grain(settings, "0")
+        assert not settings.grain_whole_film
         settings.video_profile = "av1Animation"
         assert startup._settle_grain(settings, "") == ("0", False)
         assert startup._settle_grain(settings, "0") == ("0", True)
         assert startup._settle_grain(settings, "scrub") == ("0", True)
+        assert startup._settle_grain(settings, "film") == ("0", True)
         settings.encoder = "libx265"
         assert startup._settle_grain(settings, "0") == ("0", False)
 
@@ -1338,11 +1345,13 @@ class TestSvtBuildRank:
         assert startup._settle_grain(settings, "off") == ("0", False)
         assert startup._settle_grain(settings, "0") == ("0", True)
         assert startup._settle_grain(settings, "scrub") == ("0", True)
+        assert startup._settle_grain(settings, "film") == ("0", True)
 
     @pytest.mark.parametrize("profile, grain, refused", [
         ("av1Nvenc", "", ""), ("av1Nvenc", "0", ""), ("av1Nvenc", "scrub", ""),
-        ("av1Nvenc", "off", ""), ("av1Nvenc", "12", "takes -g 0, scrub or off"),
-        ("av1BluRay", "scrub", ""),
+        ("av1Nvenc", "off", ""), ("av1Nvenc", "film", ""),
+        ("av1Nvenc", "12", "takes -g 0, scrub, film or off"),
+        ("av1BluRay", "scrub", ""), ("av1BluRay", "film", ""),
         ("hevcNvenc", "0", "only applies to the AV1 profiles"),
     ])
     def test_which_grain_a_profile_takes(self, profile, grain, refused):

@@ -293,6 +293,65 @@ class TestTheHardwareDecodeLadder:
         assert (flags, probed) == ("", [])
 
 
+class TestWhichDecoderReadsAFilm:
+    """The ladder's top rung, settled per file: whether the card's decode
+    units are asked of, carried for the whole run once they answer, and given
+    up on when they never do."""
+
+    pytestmark = pytest.mark.pure
+
+    def test_the_card_that_answers_is_carried_for_the_whole_run(
+            self, monkeypatch):
+        from medialib.lib import gpu
+        monkeypatch.setattr(gpu, "card_mib", lambda: 32768)
+        asked = []
+
+        def answers(path):
+            asked.append(path)
+            return True
+
+        monkeypatch.setattr(probes, "nvdec_decodes", answers)
+        run = run_module.Run(types.SimpleNamespace())
+        plans = [types.SimpleNamespace(source=name,
+                                       settings=types.SimpleNamespace(
+                                           decode_accel=""))
+                 for name in ("a.mkv", "b.mkv", "c.mkv")]
+        for plan in plans:
+            run._settle_file_decode(plan)
+        assert all(plan.settings.decode_accel == probes.NVDEC_DECODE
+                   for plan in plans)
+        assert asked == ["a.mkv"]
+
+    def test_a_card_that_never_answers_is_given_up_on(self, monkeypatch):
+        from medialib.lib import gpu
+        monkeypatch.setattr(gpu, "card_mib", lambda: 32768)
+        asked = []
+        monkeypatch.setattr(probes, "nvdec_decodes",
+                            lambda path: bool(asked.append(path)))
+        run = run_module.Run(types.SimpleNamespace())
+        for number in range(run_module.Run._NVDEC_GIVE_UP + 2):
+            plan = types.SimpleNamespace(
+                source="%d.mkv" % number,
+                settings=types.SimpleNamespace(decode_accel="-hwaccel vaapi"))
+            run._settle_file_decode(plan)
+            assert plan.settings.decode_accel == "-hwaccel vaapi"
+        assert len(asked) == run_module.Run._NVDEC_GIVE_UP
+
+    def test_without_a_card_nothing_is_asked(self, monkeypatch):
+        from medialib.lib import gpu
+        monkeypatch.setattr(gpu, "card_mib", lambda: None)
+        asked = []
+        monkeypatch.setattr(probes, "nvdec_decodes",
+                            lambda path: asked.append(path) or True)
+        run = run_module.Run(types.SimpleNamespace())
+        plan = types.SimpleNamespace(source="a.mkv",
+                                     settings=types.SimpleNamespace(
+                                         decode_accel=""))
+        run._settle_file_decode(plan)
+        assert plan.settings.decode_accel == ""
+        assert not asked
+
+
 class TestDecodingForNvenc:
     """An NVENC encode is decoded on its own card where that can decode the file."""
 
@@ -302,6 +361,8 @@ class TestDecodingForNvenc:
         ({"hardware_encode": True}, True, ["-hwaccel", "cuda"], ""),
         ({"hardware_encode": True}, False, ["-hwaccel", "vaapi"], "using the iGPU"),
         ({"hardware_encode": True, "decode_accel": ""}, False, [], "using software"),
+        ({"hardware_encode": True, "decode_accel": probes.NVDEC_DECODE,
+          "decode_machine_accel": ""}, False, [], "using software"),
         ({}, True, ["-hwaccel", "vaapi"], ""),
         ({"hardware_encode": True, "upscale_size": "1920x1080"}, True,
          ["-hwaccel", "vaapi"], ""),
@@ -315,6 +376,29 @@ class TestDecodingForNvenc:
         run_module.Run(settings)._settle_decoding(plan)
         assert rules.encode_decode_args(settings) == flags
         assert said in "".join(lines) and bool(lines) == bool(said)
+
+    def test_the_encoders_own_input_stays_on_the_machines_rung(self):
+        """Reads promoted onto the card govern the run's probes, planning and
+        grain measure; the encode's own input keeps the machine's rung - a
+        read that fails falls back and measures again, an encode that died on
+        a decoder failing mid-film costs the film."""
+        vaapi = "-hwaccel vaapi -hwaccel_device /dev/dri/renderD128"
+        settings = rules.Settings(decode_accel=probes.NVDEC_DECODE,
+                                  decode_machine_accel=vaapi)
+        assert rules.encode_decode_args(settings) == vaapi.split()
+        # A machine with no iGPU / VideoToolbox settled on software (""), so
+        # promoting reads onto the card must still leave the encode on CPU.
+        settings = rules.Settings(decode_accel=probes.NVDEC_DECODE,
+                                  decode_machine_accel="")
+        assert rules.encode_decode_args(settings) == []
+        # Without the settled rung recorded - settings assembled by hand
+        # anywhere else - whatever decode_accel holds is what the encode reads
+        # on, exactly as it always was.
+        settings = rules.Settings(decode_accel=vaapi)
+        assert rules.encode_decode_args(settings) == vaapi.split()
+        # The NVENC path answers for itself, as it always has.
+        settings.nvdec = True
+        assert rules.encode_decode_args(settings) == ["-hwaccel", "cuda"]
 
 
 class TestTheArgumentsOfOneChunk:

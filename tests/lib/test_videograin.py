@@ -111,6 +111,22 @@ class TestGrainProbeSample:
         ffmpeg.give(block_map(20000, [0]))
         assert sample() == ""
 
+    def test_hardware_decode_failure_falls_back_to_cpu(self, monkeypatch):
+        import types
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append(list(argv))
+            if "-hwaccel" in argv:
+                return types.SimpleNamespace(stdout=b"")
+            return types.SimpleNamespace(stdout=block_map(20000, [257]))
+
+        monkeypatch.setattr(videograin.subprocess, "run", run)
+        assert videograin.grain_probe_sample(
+            "in.mkv", "0", COLS, ROWS, "-hwaccel cuda") == "0.886227"
+        assert len(seen) == 2
+        assert "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]
+
     def test_too_few_usable_blocks_is_a_skip(self, ffmpeg):
         # 201 of the 400 blocks hold no picture: 199 usable in the one frame
         # decoded, under the 200 the sample needs to have an opinion.

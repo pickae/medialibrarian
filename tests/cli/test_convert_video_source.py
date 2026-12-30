@@ -189,3 +189,23 @@ class TestWhetherDolbyVisionIsTheOnlyPicture:
                             lambda path: path == "p5.mkv")
         assert videosource.encoded_transfer("p5.mkv") == "smpte2084"
         assert videosource.encoded_transfer("sdr.mkv") == ""
+
+
+class TestInterlaceCountsFallback:
+
+    def test_hardware_decode_failure_falls_back_to_cpu(self, monkeypatch):
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append(list(argv))
+            if "-hwaccel" in argv:
+                return subprocess.CompletedProcess(argv, 1, b"", b"")
+            return subprocess.CompletedProcess(
+                argv, 0, b"",
+                b"Multi frame detection: TFF: 10 BFF: 0 Progressive: 90\n")
+
+        monkeypatch.setattr(videosource.subprocess, "run", run)
+        assert videosource.interlace_counts("film.mkv", "-hwaccel cuda") == (
+            10, 0, 90)
+        assert len(seen) == 2
+        assert "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]

@@ -112,14 +112,15 @@ def _validate(settings, video_args: str, grain: str,
     if grain and encoder not in ("libsvtav1", "av1_nvenc"):
         return ("The -g film grain only applies to the AV1 profiles (got -p %s, "
                 "which encodes with %s)." % (settings.video_profile, encoder))
-    if encoder == "av1_nvenc" and grain not in ("", "0", "scrub", "off"):
-        return ('-p %s takes -g 0, scrub or off, and no level (got "%s").'
-                % (settings.video_profile, grain))
-    if grain and grain not in ("off", "scrub") and not (grain.isdigit()
-                                         and 0 <= int(grain) <= 50):
-        return ('The -g film grain level must be off, or an integer between 0 '
-                'and 50 - where 0 asks for the per-source probe (got "%s").'
-                % grain)
+    if encoder == "av1_nvenc" and grain not in ("", "0", "scrub", "film",
+                                                "off"):
+        return ('-p %s takes -g 0, scrub, film or off, and no level (got '
+                '"%s").' % (settings.video_profile, grain))
+    if grain and grain not in ("off", "scrub", "film") and not (
+            grain.isdigit() and 0 <= int(grain) <= 50):
+        return ('The -g film grain level must be off, film, or an integer '
+                'between 0 and 50 - where 0 asks for the per-source probe '
+                '(got "%s").' % grain)
     settings.encoder = encoder
     return ""
 
@@ -140,7 +141,12 @@ def apply_svt_build(settings, facts) -> None:
 
 def _settle_grain(settings, grain: str) -> tuple:
     """The grain decision for the whole run, as
-    ``(grain_level, grain_probe_wanted)``.
+    ``(grain_level, grain_probe_wanted)``, and the setting of
+    ``grain_whole_film``: "film" asks for the measurement too, and has what
+    it measures described once for the whole film rather than scene by
+    scene - the reading that finds where the scenes begin, the whole encode
+    once through, is then not done at all, at some loss of each scene's own
+    share of the grain (:mod:`medialib.lib.grainmatch`).
 
     No -g leaves the profile's own default in force, an explicit level is what
     every file gets, "off" is none, and 0 is what asks for the measurement: of
@@ -152,15 +158,16 @@ def _settle_grain(settings, grain: str) -> tuple:
     then happens on the GPU or in the encoder is the hardware's answer, not
     the flag's.
     """
+    settings.grain_whole_film = grain == "film"
     if settings.encoder == "av1_nvenc":
-        return "0", grain in ("0", "scrub")
+        return "0", grain in ("0", "scrub", "film")
     software_av1 = settings.encoder == "libsvtav1"
     if grain == "":
         default = videograin.grain_default_for(settings.video_profile)
         if default != "probe":
             return default, False
         return "0", software_av1
-    if grain in ("0", "scrub"):
+    if grain in ("0", "scrub", "film"):
         return "0", software_av1
     if grain == "off":
         return "0", False
@@ -181,6 +188,7 @@ def _detect_hardware(settings, engines_override: str) -> None:
     which moves the encoder's denoise off its cores.
     """
     settings.decode_accel, said = _decode_accel()
+    settings.decode_machine_accel = settings.decode_accel
     log(said)
     if "nvenc" in settings.encoder:
         log("Hardware decode: the encodes themselves on the NVIDIA GPU (NVDEC), for the "
@@ -308,7 +316,11 @@ def _decode_accel() -> tuple[str, str]:
 
     The macOS rung is asked only on macOS: the probe costs an ffmpeg start,
     and no other platform has the framework to find.
-    """
+
+    Above this ladder sits the NVIDIA card's own decode units, asked of per
+    file where the reading matters (:func:`convert_video_probes.decode_ladder`,
+    settled per run by ``Run._settle_file_decode``); what is left of the run's
+    value stays the rung beneath them."""
     node = probes.intel_render_node()
     if node:
         return ("-hwaccel vaapi -hwaccel_device " + node,
@@ -317,6 +329,13 @@ def _decode_accel() -> tuple[str, str]:
         return ("-hwaccel videotoolbox",
                 "Hardware decode: the GPU via VideoToolbox.")
     return ("", "Hardware decode: no usable iGPU found, decoding in software.")
+
+
+def machine_decode_rung() -> str:
+    """:func:`_decode_accel`'s flags without its saying: the machine's own
+    decode rung, for callers that settle the ladder themselves rather than
+    going through a run's startup."""
+    return _decode_accel()[0]
 
 
 def _gpu_name() -> str:
@@ -576,7 +595,10 @@ def _summarise_grain(settings, grain: str) -> None:
                 "lost of the source's is synthesised, scene by scene (-g scrub).")
         elif settings.grain_probe_wanted:
             log("Film grain: what the encode loses of the source's is measured and "
-                "synthesised, scene by scene (-g 0).")
+                "synthesised, %s (-g %s)."
+                % ("once for the whole film" if settings.grain_whole_film
+                   else "scene by scene",
+                   "film" if settings.grain_whole_film else "0"))
         else:
             log("Film grain: none added.")
             if not grain:
@@ -592,11 +614,21 @@ def _summarise_grain(settings, grain: str) -> None:
                       "file.")
     elif settings.grain_probe_wanted:
         log("Film grain: what the encode loses of the source's is measured and "
-            "synthesised, scene by scene (%s; lossy).%s"
-            % ("as -g 0 asks" if grain
-               else "the %s default" % settings.video_profile, gpu_note))
-        runlog.detail("Film grain: %s. -g pins one level for every file, "
-                      "-g off synthesises none." % _LOSSY)
+            "synthesised, %s (%s; lossy).%s"
+            % ("once for the whole film" if settings.grain_whole_film
+               else "scene by scene",
+               "as -g film asks" if settings.grain_whole_film
+               else ("as -g 0 asks" if grain
+                     else "the %s default" % settings.video_profile),
+               gpu_note))
+        if settings.grain_whole_film:
+            runlog.detail("Film grain: described once for the whole film, "
+                          "which skips the reading that finds the scenes' "
+                          "boundaries - about twice as quick; each scene gets "
+                          "the film's grain instead of its own.")
+        else:
+            runlog.detail("Film grain: %s. -g pins one level for every file, "
+                          "-g off synthesises none." % _LOSSY)
     elif int(settings.grain_level or 0) > 0:
         log("Film grain: level %s for every file (%s; lossy).%s"
             % (settings.grain_level,

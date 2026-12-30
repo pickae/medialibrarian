@@ -153,22 +153,30 @@ def grain_probe_sample(input: str, t: str, cols: int, rows: int,
     decode that fails outright prints nothing, which is exactly the skipped
     sample the caller wants.
     """
-    argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
-            *shlex.split(decode_accel_args),
-            "-ss", t, "-i", input,
-            "-filter_complex", _filter_graph(cols, rows, first),
-            "-map", "[out]", "-frames:v", str(GRAIN_PROBE_FRAMES),
-            "-an", "-sn", "-dn",
-            "-f", "rawvideo", "-pix_fmt", "gray16le", "-"]
-    try:
-        ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL)
-    except OSError:
-        return ""
+    def read(flags: list) -> bytes:
+        argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
+                *flags,
+                "-ss", t, "-i", input,
+                "-filter_complex", _filter_graph(cols, rows, first),
+                "-map", "[out]", "-frames:v", str(GRAIN_PROBE_FRAMES),
+                "-an", "-sn", "-dn",
+                "-f", "rawvideo", "-pix_fmt", "gray16le", "-"]
+        try:
+            ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+        except OSError:
+            return b""
+        return ran.stdout
+
+    flags = shlex.split(decode_accel_args)
     # Each frame of the stacked map is the luma block average over the residual
     # block average: 16-bit little-endian, luma plane first.
-    raw = ran.stdout
+    raw = read(flags)
+    if flags and not raw:
+        raw = read([])
+    if not raw:
+        return ""
     values = struct.unpack("<{n}H".format(n=len(raw) // 2), raw[:len(raw) - len(raw) % 2])
     blocks = cols * rows
     frames = len(values) // (blocks * 2)

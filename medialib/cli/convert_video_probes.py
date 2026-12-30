@@ -25,6 +25,28 @@ INTEL_PCI_VENDOR = "0x8086"
 # What a one-frame NVENC test encode takes of the card, in MiB.
 PROBE_MIB = 256
 
+# The flags that put decoding on the NVIDIA card's own units.
+NVDEC_DECODE = "-hwaccel cuda"
+
+
+def decode_ladder(path: str, below: str = "") -> str:
+    """The decode flags for reading THIS file's pictures: the top of the
+    machine's ladder is the NVIDIA card's decode units, asked of the card for
+    this very file - which codecs, bit depths and sizes it takes differ by
+    generation - and ``below`` is the rung beneath it, whatever the caller
+    settled on for the machine (the iGPU's VAAPI, macOS VideoToolbox) or ""
+    for the CPU.
+
+    Preference only: wherever a read on the chosen decoder comes up short,
+    the callers that measure things read them again without any hardware
+    flags at all - the CPU's decoder being the one rung that cannot fail to
+    answer - so a file the card cannot take costs time at worst, never
+    correctness."""
+    from medialib.lib import gpu
+    if gpu.card_mib() is not None and nvdec_decodes(path):
+        return NVDEC_DECODE
+    return below
+
 
 def _run_on_card(argv: list):
     """:func:`_run` in the card's turn for NVENC (:mod:`medialib.lib.gpu`): a

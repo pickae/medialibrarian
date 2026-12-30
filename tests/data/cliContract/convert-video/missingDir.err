@@ -121,11 +121,15 @@ Options:
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
                   software profiles - x265 and the *Nvenc ones have no such setting.
-    -g, --grain <level|0|scrub|off>
+    -g, --grain <level|0|scrub|film|off>
                   How much film grain to synthesise. By default the grain
                   each encode lost of its source is measured and given back,
                   scene by scene. A number from 1 to 50, in libsvtav1's scale,
-                  sets one level for every file instead, and off synthesises none.
+                  sets one level for every file instead; film asks for the same
+                  measuring but describes what it finds once for the whole
+                  film, which skips the reading that finds the scenes'
+                  boundaries - about twice as quick, at some loss of each
+                  scene's own share of the grain; and off synthesises none.
                   0 does NOT mean none: it asks for the measurement, for the
                   profiles that synthesise none by default (av1Animation,
                   av1Fast and av1Constrained). Note this is lossy: the

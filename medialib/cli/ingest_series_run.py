@@ -702,6 +702,24 @@ def multi_episode_files(root: str) -> list[str]:
             if len(episodes.episodes_of(os.path.basename(path))) > 1]
 
 
+# What reads an episode's pictures while its cuts are planned, settled once
+# per process on the ladder's terms: the NVIDIA card's decode units where they
+# answer for it (:func:`convert_video_probes.decode_ladder`), else the
+# machine's own rung - iGPU, VideoToolbox, software. Where a read on the
+# chosen decoder comes up short the span is read again on the CPU's
+# (:func:`scenecuts.window_frames`), so this decides preference only.
+_split_decode: list = []
+
+
+def _episode_decode(path: str) -> str:
+    if not _split_decode:
+        from medialib.cli import convert_video_probes as probes
+        from medialib.cli import convert_video_startup as cvstartup
+        _split_decode.append(
+            probes.decode_ladder(path, cvstartup.machine_decode_rung()))
+    return _split_decode[0]
+
+
 def split_file(path: str, ram_root: str, say, meter_file: str = "",
                choose=None) -> str:
     """One multi-episode file cut into one file per episode, the original
@@ -731,9 +749,11 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     existing = chapterdb.existing_chapters(path)
     chapters = [float(start) for start in existing.starts] if existing else []
 
+    accel = _episode_decode(path)
+
     def read_window(start: float, span: float):
         from medialib.lib import scenecuts
-        return (scenecuts.window_frames(path, start, span),
+        return (scenecuts.window_frames(path, start, span, accel),
                 seriessplit.silences(path, start, span))
 
     transcript = _transcript_reader(path)

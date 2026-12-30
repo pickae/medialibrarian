@@ -136,34 +136,40 @@ def extract_frame(source: str, timestamp: str, dest: str,
         ":force_original_aspect_ratio=decrease"
         % (MAX_FRAME_SIDE, MAX_FRAME_SIDE)
     )
-    argv = [
-        "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
-        *shlex.split(decode_accel_args),
-        "-ss", timestamp, "-i", source,
-        "-map", "0:v:0",
-        "-frames:v", "1",
-        "-vf", scale,
-        "-q:v", "3",
-        "-an", "-sn", "-dn",
-        "-y", dest,
-    ]
-    try:
-        subprocess.run(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=FRAME_EXTRACT_TIMEOUT,
-        )
-    except (OSError, subprocess.SubprocessError):
+    def run(flags: list) -> bool:
+        argv = [
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
+            *flags,
+            "-ss", timestamp, "-i", source,
+            "-map", "0:v:0",
+            "-frames:v", "1",
+            "-vf", scale,
+            "-q:v", "3",
+            "-an", "-sn", "-dn",
+            "-y", dest,
+        ]
+        try:
+            subprocess.run(
+                argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=FRAME_EXTRACT_TIMEOUT,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        try:
+            if os.path.isfile(dest) and os.path.getsize(dest) > 0:
+                return True
+        except OSError:
+            return False
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
         return False
-    try:
-        if os.path.isfile(dest) and os.path.getsize(dest) > 0:
-            return True
-    except OSError:
-        return False
-    try:
-        os.remove(dest)
-    except OSError:
-        pass
-    return False
+
+    flags = shlex.split(decode_accel_args)
+    if run(flags):
+        return True
+    return bool(flags) and run([])
 
 
 def extract_frames(source: str, duration: float, frames_dir: str, *,

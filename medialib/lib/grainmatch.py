@@ -30,6 +30,7 @@ import itertools
 import math
 import os
 import random
+import shlex
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -48,9 +49,13 @@ STRENGTH = 1.2
 
 # How many places of a film are measured, and how many frames at each. They are the
 # first after a keyframe of the encode, which are read at once; the keyframe itself
-# keeps more of the grain than the frames around it.
+# keeps more of the grain than the frames around it. Two frames at a place rather
+# than three: a third less reading and computing per place - measured on real
+# films as 6 to 14 % off the phase's wall time and a third off its CPU - while
+# the grain that comes back out renders within a few percent of what three frames
+# describe.
 _PLACES = 400
-_FRAMES = 3
+_FRAMES = 2
 
 _BLOCK = 32
 # The share of a frame's blocks that is measured in any case, in each of the bands of
@@ -247,7 +252,8 @@ def _decoded(argv: list[str], width: int, height: int, count: int) -> list:
 
 class _Film(NamedTuple):
     """What a place is read from: the source and the filters its encode went
-    through, the encode, its size, and the times of its frames."""
+    through, the encode, its size, the times of its frames, and the decoder
+    flags this file settled on ("" for the CPU's)."""
 
     source: str
     filters: str
@@ -255,6 +261,21 @@ class _Film(NamedTuple):
     width: int
     height: int
     times: list
+    accel: str = ""
+
+
+def _read(argv: list, film: _Film, count: int) -> list:
+    """:func:`_decoded` of ``count`` frames, on the decoder the file settled
+    on where there is one, and on the CPU's wherever that read comes up
+    short: the ladder decides which decoder is preferred, never whether the
+    measurement is right."""
+    if film.accel:
+        at = argv.index("-i")
+        got = _decoded(argv[:at] + shlex.split(film.accel) + argv[at:],
+                       film.width, film.height, count)
+        if len(got) >= count:
+            return got
+    return _decoded(argv, film.width, film.height, count)
 
 
 def _measure(film: _Film, first: int) -> _Sums | None:
@@ -270,13 +291,13 @@ def _measure(film: _Film, first: int) -> _Sums | None:
     before = (film.times[first - 1] + film.times[first]) / 2
     earlier = film.times[first - 1] - (film.times[first] - film.times[first - 1]) / 2
     chain = ",".join(filter(None, (film.filters, "format=yuv420p10le")))
-    source = _decoded(["-ss", "%.4f" % max(0.0, earlier), "-i", film.source,
-                       "-map", "0:v:0", "-vf", chain],
-                      film.width, film.height, _FRAMES + 2)
-    encode = _decoded(["-export_side_data", "film_grain", "-seek_timestamp", "1",
-                       "-ss", "%.4f" % before, "-i", film.encode,
-                       "-map", "0:v:0", "-pix_fmt", "yuv420p10le"],
-                      film.width, film.height, _FRAMES)
+    source = _read(["-ss", "%.4f" % max(0.0, earlier), "-i", film.source,
+                    "-map", "0:v:0", "-vf", chain],
+                   film, _FRAMES + 2)
+    encode = _read(["-export_side_data", "film_grain", "-seek_timestamp", "1",
+                    "-ss", "%.4f" % before, "-i", film.encode,
+                    "-map", "0:v:0", "-pix_fmt", "yuv420p10le"],
+                   film, _FRAMES)
     if len(encode) < _FRAMES or len(source) < _FRAMES + 2:
         return None
     theirs, ours = [_low(one[0]) for one in source], [_low(one[0]) for one in encode]
@@ -421,11 +442,37 @@ def _described(sums: _Sums, film: _Sums, colour: bool) -> av1frames.Grain | None
 
 # --- the whole ----------------------------------------------------------------
 
-def _scene_starts(encode: str, times: list, lanes: int) -> list[int]:
+# How much of a film one ffmpeg scores when the whole of it is read. The
+# standing share (scenecuts.FILM_SPAN) leaves a SHORT film reading as one or
+# two spans on three threads each, most of the machine idle beside it - a
+# minute of 2160p took longer to look for its cuts than the measurement beside
+# it (quarter-minute spans found the same cuts in well under half the time,
+# fifth-minute ones in rather more than that, and every one described the same
+# grain). But once a film is long enough that the standing share alone fills
+# the lanes, shrinking only multiplies the reads' starting costs: measured at
+# 600 s, every span finer than the standing one came out level or slower. So
+# the span shrinks toward a quarter of the film - never finer than a quarter
+# of a minute - ONLY where the standing share would leave the lanes unfilled.
+_MIN_SCENE_SPAN = 15.0
+
+
+def _scene_span(duration: float, lanes: int) -> float:
+    """How much of a ``duration``-second film one reader scores: the standing
+    share whenever that alone fills the lanes, otherwise down toward a quarter
+    of the film and no finer than :data:`_MIN_SCENE_SPAN`."""
+    if duration >= lanes * scenecuts.FILM_SPAN:
+        return scenecuts.FILM_SPAN
+    return min(scenecuts.FILM_SPAN, max(_MIN_SCENE_SPAN, duration / 4))
+
+
+def _scene_starts(encode: str, times: list, lanes: int,
+                  decode_accel: str = "") -> list[int]:
     """The first frame of each scene."""
+    end = times[-1] + 1
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
         frames = itertools.chain.from_iterable(scenecuts.film_frames(
-            encode, times[-1] + 1, pool, lanes))
+            encode, end, pool, lanes, decode_accel_args=decode_accel,
+            span=_scene_span(end, lanes)))
         cuts = [frame.time for frame, new in scenecuts.changes(frames) if new]
     # The scorer's times are rounded to the millisecond.
     return sorted({0, *(bisect.bisect_left(times, cut - 0.005) for cut in cuts
@@ -446,11 +493,17 @@ def _of_scenes(starts: list[int], measured: dict) -> list:
 
 
 def match(source: str, encode: str, dest: str, *, filters: str = "",
-          lanes: int = 0) -> Matched:
+          lanes: int = 0, decode_accel: str = "",
+          whole_film: bool = False) -> Matched:
     """``encode``, a Matroska file with an AV1 picture alone, written as ``dest`` with
     the grain that it lost of ``source``. ``filters`` are those the encode put the source
-    through. :class:`Failed` where that cannot be done, or where the run is being
-    stopped."""
+    through. ``decode_accel`` are the hardware decode flags this file settled on (see
+    :func:`convert_video_startup._decode_accel`'s ladder): the reads go on whichever
+    decoder answers for them, and fall back to the CPU's wherever one comes up short.
+    ``whole_film`` (``-g film``) describes what is measured once for the whole film
+    instead of scene by scene, and the reading that finds where the scenes begin is
+    not done at all. :class:`Failed` where that cannot be done, or where the run is
+    being stopped."""
     lanes = lanes or max(2, (os.cpu_count() or 4) // 4)
     stream, times, frames = av1frames.Stream(), [], []
     try:
@@ -464,9 +517,13 @@ def match(source: str, encode: str, dest: str, *, filters: str = "",
         raise Failed("the encode does not hold one frame in each packet")
     if sequence.sub_x != 1 or sequence.sub_y != 1:
         raise Failed("only 4:2:0 pictures can be measured")
-    film = _Film(source, filters, encode, sequence.width, sequence.height, times)
+    film = _Film(source, filters, encode, sequence.width, sequence.height, times,
+                 decode_accel)
     keys = [at for at, coded in enumerate(frames) if any(one.key for one in coded)]
-    starts = _scene_starts(encode, times, lanes)
+    # -g film: no scene boundaries are sought at all - the whole film's
+    # measure is the description of every scene it covers.
+    starts = ([0] if whole_film else
+              _scene_starts(encode, times, lanes, decode_accel))
     places = _places(keys, len(times))
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
         got = pool.map(lambda first: _measure(film, first), places)

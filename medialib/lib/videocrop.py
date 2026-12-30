@@ -114,29 +114,35 @@ def crop_probe_sample(input: str, t: str,
     itself, so one setting covers 8- and 10-bit sources, and it is the threshold
     every other tool's autocrop is calibrated against.
     """
-    argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "info", "-nostats",
-            *shlex.split(decode_accel_args),
-            "-ss", t, "-i", input, "-map", "0:v:0",
-            "-vf", "cropdetect=round=%d:reset=0:skip=0" % CROP_ROUND,
-            "-frames:v", str(CROP_PROBE_FRAMES), "-an", "-sn", "-dn",
-            "-f", "null", "-"]
-    try:
-        ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE)
-    except OSError:
-        return None
-    # What the filter PRINTED stands, and the decode's status is not consulted:
-    # a seek that ended badly still measured the frames it reached, and a decode
-    # that failed outright printed nothing, which is the skipped sample already.
-    # Only the filter's own lines are read, because at this log level ffmpeg also
-    # prints the input's name, and a file may be called anything at all.
-    found = [match.groups()
-             for match in (_CROP_RECT.search(line) for line
-                           in ran.stderr.decode("utf-8",
-                                                "surrogateescape").splitlines()
-                           if "cropdetect" in line)
-             if match]
+    def probe(flags: list) -> list:
+        argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "info", "-nostats",
+                *flags,
+                "-ss", t, "-i", input, "-map", "0:v:0",
+                "-vf", "cropdetect=round=%d:reset=0:skip=0" % CROP_ROUND,
+                "-frames:v", str(CROP_PROBE_FRAMES), "-an", "-sn", "-dn",
+                "-f", "null", "-"]
+        try:
+            ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE)
+        except OSError:
+            return []
+        # What the filter PRINTED stands, and the decode's status is not consulted:
+        # a seek that ended badly still measured the frames it reached, and a decode
+        # that failed outright printed nothing, which is the skipped sample already.
+        # Only the filter's own lines are read, because at this log level ffmpeg also
+        # prints the input's name, and a file may be called anything at all.
+        return [match.groups()
+                for match in (_CROP_RECT.search(line) for line
+                              in ran.stderr.decode("utf-8",
+                                                   "surrogateescape").splitlines()
+                              if "cropdetect" in line)
+                if match]
+
+    flags = shlex.split(decode_accel_args)
+    found = probe(flags)
+    if flags and not found:
+        found = probe([])
     if not found:
         return None
     width, height, x, y = (int(value) for value in found[-1])
