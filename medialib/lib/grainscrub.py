@@ -93,8 +93,13 @@ def works(binary: str) -> None:
     ]
     line = "set -o pipefail; %s | %s > /dev/null" % (
         shlex.join(source), shlex.join([binary, _PROBE_LEVEL]))
-    done = subprocess.run(["bash", "-c", line], stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        done = subprocess.run(["bash", "-c", line], stdin=subprocess.DEVNULL,
+                              capture_output=True)
+    except OSError as failed:
+        raise Unavailable(
+            "its filter could not be tested on this machine's card: %s"
+            % failed) from failed
     if done.returncode != 0:
         said = done.stderr.decode("utf-8", "replace").strip().splitlines()
         raise Unavailable(
