@@ -72,7 +72,11 @@ def card_job(settings, args: str) -> tuple[str, int] | None:
     if "nvenc" in rules.encoder_of(args):
         need, kind = need + NVENC_MIB, kind or gpu.NVENC
     if rules.scrubs_grain(settings):
+        # A software encode's filter is the only thing of its job on the
+        # card, so it is a job of its own kind; beside an NVENC session it
+        # takes its share of that one's claim.
         need += SCRUB_MIB
+        kind = kind or gpu.SCRUB
     if settings.nvdec and not settings.upscale_size:
         need += NVDEC_MIB
     return (kind, need) if kind else None

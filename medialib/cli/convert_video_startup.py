@@ -14,6 +14,7 @@ from medialib.lib import (
     codecs,
     enums,
     ffmpegselect,
+    gpu,
     grainscrub,
     hostos,
     resolutions,
@@ -110,9 +111,6 @@ def _validate(settings, video_args: str, grain: str,
     if grain and encoder not in ("libsvtav1", "av1_nvenc"):
         return ("The -g film grain only applies to the AV1 profiles (got -p %s, "
                 "which encodes with %s)." % (settings.video_profile, encoder))
-    if grain == "scrub" and encoder != "av1_nvenc":
-        return ("-g scrub only applies to av1Nvenc (got -p %s): the software "
-                "encoders take the grain out themselves." % settings.video_profile)
     if encoder == "av1_nvenc" and grain not in ("", "0", "scrub", "off"):
         return ('-p %s takes -g 0, scrub or off, and no level (got "%s").'
                 % (settings.video_profile, grain))
@@ -148,7 +146,10 @@ def _settle_grain(settings, grain: str) -> tuple:
     each source before its encode (videograin.py), and of what the encode lost
     of it after (grainmatch.py). An explicit -g 0 is NOT skipped on any AV1
     profile, whatever that profile's own default says. NVENC takes no grain out by
-    itself, so there only "scrub" has the source measured.
+    itself, so there only "scrub" has the source measured; on the software
+    profiles "scrub" asks for the same measuring as 0 - whether the taking out
+    then happens on the GPU or in the encoder is the hardware's answer, not
+    the flag's.
     """
     if settings.encoder == "av1_nvenc":
         return "0", grain in ("0", "scrub")
@@ -158,7 +159,7 @@ def _settle_grain(settings, grain: str) -> tuple:
         if default != "probe":
             return default, False
         return "0", software_av1
-    if grain == "0":
+    if grain in ("0", "scrub"):
         return "0", software_av1
     if grain == "off":
         return "0", False
@@ -170,11 +171,13 @@ def _detect_hardware(settings, engines_override: str) -> None:
     than trusting a capability list: only a functional test reflects what this box
     can really do right now - drivers loaded, device reachable, engine present.
 
-    Two independent things: NVENC encoding on a dedicated NVIDIA GPU, only when a
-    *Nvenc profile is selected, and VAAPI decoding on an Intel iGPU, used whenever
+    Three things here: NVENC encoding on a dedicated NVIDIA GPU, only when a
+    *Nvenc profile is selected; VAAPI decoding on an Intel iGPU, used whenever
     available for BOTH paths - but for the NVENC encodes of files the NVIDIA GPU can
     decode itself (Run._settle_decoding) - because hardware decode is a pure time win with no
-    quality tradeoff.
+    quality tradeoff; and the film-grain filter on the NVIDIA GPU for the software
+    AV1 profiles, wherever the card answers for it (:func:`_settle_software_scrub`),
+    which moves the encoder's denoise off its cores.
     """
     settings.decode_accel, said = _decode_accel()
     log(said)
@@ -186,6 +189,7 @@ def _detect_hardware(settings, engines_override: str) -> None:
         settings.hardware_encode = False
         settings.nvenc_engines = 1
         log("Software encode: %s on the CPU." % settings.encoder)
+        _settle_software_scrub(settings)
     else:
         settings.hardware_encode = True
         if not probes.nvenc_works(settings.encoder):
@@ -232,6 +236,45 @@ def _detect_hardware(settings, engines_override: str) -> None:
 
     settings.dv_encoder_support = probes.encoder_takes_dolby_vision(
         settings.encoder)
+
+
+def _grain_work_possible(settings) -> bool:
+    """Whether this run will have any grain to take out at all: asked before
+    the filter is built and proven, so a run that can never scrub - grain
+    turned off, or a profile that synthesises none by default with no -g to
+    say otherwise - pays neither."""
+    grain = settings.grain_option
+    if grain == "off":
+        return False
+    if grain:
+        return True
+    return videograin.grain_default_for(settings.video_profile) == "probe"
+
+
+def _settle_software_scrub(settings) -> None:
+    """Whether a software encode's grain comes out on the GPU instead of in
+    the encoder, which is what frees the encoder's cores for the coding
+    itself. The card is asked for the way every piece of hardware here is -
+    by exercising it: nvidia-smi for the card, and the built filter run on a
+    moment of synthetic pictures. Left unset wherever any of that fails, and
+    said so: the encoder denoises as it encodes, as it always has, because
+    unlike -g scrub on av1Nvenc there is always the other way."""
+    if settings.encoder != "libsvtav1" or not _grain_work_possible(settings):
+        return
+    why = ""
+    if gpu.card_mib() is None:
+        why = "no NVIDIA card was found"
+    else:
+        try:
+            binary = grainscrub.settle()
+            grainscrub.works(binary)
+            settings.scrub_binary = binary
+        except grainscrub.Unavailable as failed:
+            why = str(failed)
+    if why:
+        log("Film grain: not taken out on the GPU (%s) - the %s encoder "
+            "denoises as it encodes, as it always has." % (why,
+                                                           settings.encoder))
 
 
 def _decode_accel() -> tuple[str, str]:
@@ -472,6 +515,14 @@ def _summarise(settings, video_args: str, grain: str) -> None:
 
 
 def _summarise_grain(settings, grain: str) -> None:
+    # Where the card answers for it, the taking out is the GPU's: said beside
+    # whichever policy line stands, because the policy is what -g settled and
+    # the place is what this machine settled. An enlargement with -u keeps the
+    # encoder's own denoise, and a source measured clean has no grain to take
+    # out either way; the docs say both.
+    gpu_note = (" The GPU takes the grain out ahead of the encode; the "
+                "encoder denoises nothing itself."
+                if settings.scrub_binary else "")
     if settings.encoder == "av1_nvenc":
         if settings.scrub_binary:
             log("Film grain: taken out on the GPU before the encode, and what was "
@@ -491,16 +542,17 @@ def _summarise_grain(settings, grain: str) -> None:
             "(av1BluRay: as much as the encode loses; av1Animation: none). "
             "Give -g to pin or turn off for every file.")
     elif settings.grain_probe_wanted:
+        asked = ("as -g 0 asks" if grain else
+                 "the %s default (-g pins one level for every file, -g off "
+                 "none)" % settings.video_profile)
         log("Film grain: what the encode loses of the source's is measured and "
             "synthesised, scene by scene, %s. Lossy: the source grain is "
-            "denoised away and re-generated at playback."
-            % ("as -g 0 asks" if grain else
-               "the %s default (-g pins one level for every file, -g off none)"
-               % settings.video_profile))
+            "denoised away and re-generated at playback.%s"
+            % (asked, gpu_note))
     elif int(settings.grain_level or 0) > 0 and grain:
         log("Film grain: level %s for every file (-g), regardless of source or "
             "profile (lossy: the source grain is denoised away and re-generated "
-            "at playback)." % settings.grain_level)
+            "at playback).%s" % (settings.grain_level, gpu_note))
     elif int(settings.grain_level or 0) > 0:
         log("Film grain: level %s for every file, the %s default (-g pins "
             "another level, -g 0 measures each source, -g off none). Lossy: the "

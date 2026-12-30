@@ -1,5 +1,6 @@
 """Film grain taken out of a video on the GPU, ahead of an encoder that cannot do it
-itself (convert-video's ``-g scrub``).
+itself (convert-video's ``-g scrub``), or ahead of a software encoder whose card has
+answered for the step (its denoise moved off the CPU).
 
 The filter is a small CUDA program, ``config/grainscrub.cu``, that stands in a pipe
 between the ffmpeg that decodes and the one that encodes. It is built with the CUDA
@@ -19,7 +20,7 @@ from medialib import commands
 from medialib.lib import safety
 
 __all__ = ["PIXEL_FORMAT", "READ_ARGS", "WRITE_ARGS", "Unavailable",
-           "pipeline_argv", "settle"]
+           "pipeline_argv", "settle", "works"]
 
 PIXEL_FORMAT = "format=yuv420p10le"
 
@@ -72,6 +73,39 @@ def settle() -> str:
     finally:
         safety.remove_quietly(made)
     return binary
+
+
+# The level the proof-run below asks for: any level will do, as long as the
+# filter is asked to do real work at one.
+_PROBE_LEVEL = "10"
+
+
+def works(binary: str) -> None:
+    """Raise :class:`Unavailable` unless ``binary`` really runs on this
+    machine's card. A moment of synthetic pictures is put through it - small
+    enough that a card with little free still has room for it - because a
+    filter built for another generation of card, or against a runtime the
+    driver does not speak, builds fine and fails only here."""
+    source = [
+        "ffmpeg", "-nostdin", "-hide_banner", "-v", "error",
+        "-f", "lavfi", "-i", "color=c=black:s=256x256:r=5:d=0.4",
+        "-vf", PIXEL_FORMAT, *WRITE_ARGS,
+    ]
+    line = "set -o pipefail; %s | %s > /dev/null" % (
+        shlex.join(source), shlex.join([binary, _PROBE_LEVEL]))
+    try:
+        done = subprocess.run(["bash", "-c", line], stdin=subprocess.DEVNULL,
+                              capture_output=True)
+    except OSError as failed:
+        raise Unavailable(
+            "its filter could not be tested on this machine's card: %s"
+            % failed) from failed
+    if done.returncode != 0:
+        said = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Unavailable(
+            "its filter is built but does not run on this machine's card: %s"
+            % (said[0] if said else "it ended with status %d"
+               % done.returncode))
 
 
 def pipeline_argv(binary: str, level: str, read: list, encode: list) -> list:

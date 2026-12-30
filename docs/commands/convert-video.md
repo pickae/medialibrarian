@@ -50,7 +50,7 @@ measured.
 | `-D <auto\|tff\|bff>` | deinterlaces the files that are interlaced | [Deinterlacing](#deinterlacing--d) |
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
-| `-g <level\|0\|scrub\|off>` | names the film grain yourself, asks for it on `av1Nvenc`, or turns it off | [Quality and grain](#quality-and-grain) |
+| `-g <level\|0\|scrub\|off>` | names the film grain yourself, asks for the per-source measuring, or turns it off; on the software AV1 presets the taking out happens on the GPU wherever a card answers for it | [Quality and grain](#quality-and-grain) |
 | `-F <hdr\|essential\|mainline>` | names the SVT-AV1 build to encode with; by default HDR sources get the HDR one and SDR sources Essential | [Which ffmpeg build](#which-ffmpeg) |
 | `-f <1\|2>` | makes AV1 cheaper to decode, for weak players, at some cost in size; 2 is the cheaper one | — |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
@@ -262,7 +262,10 @@ measures how much the encode really lost, by comparing it with the source once i
 done: at up to 400 places in the film, by brightness, and with the grain's own texture.
 Each scene then gets as much as it lost, and a little more. This takes about a
 hundredth of the encode's work: some ten minutes for a film in 2160p on 32 threads,
-less at 1080p. The size stays the same to a thousandth.
+less at 1080p. The size stays the same to a thousandth. The taking out that comes
+before it happens on the GPU wherever this machine has a card that answers for it
+([below](#grain-out-on-the-gpu-for-the-software-encoders)), and in the encoder
+otherwise.
 
 **Clean films keep their fine texture.** Noise removal cannot tell weave, wool or skin
 from grain. For a film encoded at 2160p, a second of picture at 15 places is therefore
@@ -341,6 +344,32 @@ it is. Files enlarged with `-u` are neither filtered nor given grain.
 
 The filter is built the first time with the CUDA toolkit's `nvcc`, from `PATH` or
 `/usr/local/cuda/bin`; without it, `-g scrub` is refused.
+
+### Grain out on the GPU for the software encoders
+
+The software AV1 encoders take the source's grain out inside the encode, on the
+CPU. Wherever an NVIDIA card answers for it, that step is moved to the GPU
+instead: the filter above runs ahead of the encode, and the encoder then
+synthesises the grain it measures without denoising again — its cores go to
+the coding itself. What comes back is the same film the encoder-only path
+makes, including the weaker removal and the softer level a clean 2160p film
+gets: the same command makes the same file on any machine.
+
+The card is asked for the way every piece of hardware here is, by exercising
+it: `nvidia-smi` for the card, and the built filter put through a moment of
+synthetic pictures before a single source is touched. Where any of that fails,
+the run says so once and carries on: the encoder denoises as it encodes,
+exactly as it always did. A run that synthesises no grain at all (`-g off`, or
+`av1Animation`'s default) never builds or touches the filter, and files
+enlarged with `-u` are still not filtered.
+
+The chunks of a file run in parallel as usual, and each filter takes its share
+of the card in turn, so a full card waits for room rather than overfilling it.
+
+`-g scrub` on a software profile asks for what `-g 0` asks — the per-source
+measuring; whether the taking out then happens on the GPU or in the encoder is
+the hardware's answer, not the flag's. On `av1Nvenc` the flag still means what
+it always meant.
 
 ## User profiles
 

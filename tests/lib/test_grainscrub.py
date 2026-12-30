@@ -52,6 +52,35 @@ def test_without_the_toolkit_it_is_unavailable(home, monkeypatch):
         grainscrub.settle()
 
 
+@pytest.mark.stubbed
+def test_it_is_proven_to_run_on_the_card_before_it_is_trusted(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stderr = b""
+
+    def fake_run(argv, **kwargs):
+        seen["line"] = argv[-1]
+        return Done()
+
+    monkeypatch.setattr(grainscrub.subprocess, "run", fake_run)
+    grainscrub.works("/bin/scrub")
+    assert "pipefail" in seen["line"]
+    assert "format=yuv420p10le" in seen["line"]
+    assert "/bin/scrub" in seen["line"]
+
+    class Failed:
+        returncode = 1
+        stderr = b"grainscrub: the GPU: invalid device function\nmore\n"
+
+    monkeypatch.setattr(grainscrub.subprocess, "run",
+                        lambda argv, **kwargs: Failed())
+    with pytest.raises(grainscrub.Unavailable,
+                       match="invalid device function"):
+        grainscrub.works("/bin/scrub")
+
+
 @pytest.mark.pure
 def test_the_filters_run_before_it_and_the_encoder_after():
     settings = rules.Settings(encoder="av1_nvenc", scrub_binary="/bin/scrub",
