@@ -367,8 +367,14 @@ class Run:
             return
         chosen = finetexture.removal(level, megabits)
         settings.grain_level = str(chosen.level)
-        # How much softer is in libsvtav1's levels.
-        settings.softer = 0 if settings.scrub_binary else chosen.softer
+        # How much softer is in libsvtav1's levels: what the denoise leaves
+        # in has to be paid for, by whichever denoised. A GPU filter ahead of
+        # a software encode leaves its synthesis and rate control exactly as
+        # they are, so it pays for what it keeps as always; av1Nvenc's scrub
+        # is a pipeline around the encode of its own, calibrated without the
+        # softer level.
+        settings.softer = (0 if settings.encoder == "av1_nvenc"
+                           else chosen.softer)
         if chosen.level == level:
             log("Noise removal: at full strength, the noise costs %.1f Mbit/s: %s"
                 % (megabits, plan.relative))

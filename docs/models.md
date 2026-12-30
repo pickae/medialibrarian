@@ -581,8 +581,9 @@ medialib side knows about the agent's requests:
   long agent session and many short medialib requests fit together; use it
   where it is offered. vLLM shares one cache across requests already.
 - **The model and the other GPU work take turns.** Whisper, the av1gpu image
-  encoder (`convert-images`, `convert-comics`), NVENC and the upscaler
-  (`convert-video`), paddle OCR of picture subtitles and scanned PDFs, and book narration
+  encoder (`convert-images`, `convert-comics`), NVENC, the upscaler and the
+  grain filter ahead of a software encode (`convert-video`), paddle OCR of
+  picture subtitles and scanned PDFs, and book narration
   (`read-library`) each take the card in turn with the model
   ([`gpu`](../medialib/lib/gpu.py)), across every medialib command running
   on the machine. Work that fits in what the model leaves free runs beside it

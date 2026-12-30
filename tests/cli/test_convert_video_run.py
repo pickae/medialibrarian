@@ -125,6 +125,22 @@ def test_a_clean_film_keeps_its_fine_texture(removed):
     assert (settings.grain_level, settings.softer) == ("4", 4)
 
 
+def test_a_software_encode_pays_for_what_it_keeps_on_the_GPU_as_always(
+        removed):
+    """The GPU filter stands in for the encoder's denoise; the texture it
+    leaves in is paid for exactly as the encoder's own denoise would have,
+    so the same command makes the same film on any machine."""
+    settings, _asked = removed(megabits=5.0, encoder="libsvtav1",
+                               scrub_binary="/bin/scrub")
+    assert (settings.grain_level, settings.softer) == ("4", 4)
+
+
+def test_av1Nvencs_scrub_is_calibrated_without_the_softer_level(removed):
+    settings, _asked = removed(megabits=5.0, encoder="av1_nvenc",
+                               scrub_binary="/bin/scrub")
+    assert (settings.grain_level, settings.softer) == ("4", 0)
+
+
 @pytest.mark.parametrize("megabits", [30.0, None])
 def test_a_grainy_or_unmeasured_film_is_denoised_as_measured(removed, megabits):
     settings, asked = removed(megabits=megabits)

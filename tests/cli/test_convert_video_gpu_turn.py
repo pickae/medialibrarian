@@ -2,7 +2,9 @@
 
 An NVENC encode, and one through the upscaler, run in the GPU's turn for
 their kind (:mod:`medialib.lib.gpu`), so a language model is not loaded onto
-the card under them; a software encode waits for nothing.
+the card under them; a software encode waits for nothing - unless its grain
+filter runs on the card, which is a job of its own kind and takes its turn
+like any other.
 """
 
 import contextlib
@@ -39,6 +41,14 @@ def test_the_grain_filter_takes_its_share_of_the_card():
     settings = rules.Settings(scrub_binary="/bin/scrub", grain_level="20")
     assert encode.card_job(settings, _NVENC) == (
         gpu.NVENC, encode.NVENC_MIB + encode.SCRUB_MIB)
+
+
+def test_a_software_encode_that_scrubs_is_a_job_on_the_card():
+    """The filter is the only thing of that encode on the card, so it is
+    waited for by free memory like any other job."""
+    settings = rules.Settings(scrub_binary="/bin/scrub", grain_level="20")
+    assert encode.card_job(settings, _SOFTWARE) == (gpu.SCRUB,
+                                                    encode.SCRUB_MIB)
 
 
 def test_decoding_beside_the_encode_takes_its_share_of_the_card():
