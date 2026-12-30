@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from medialib.lib import grainmatch
+from medialib.lib import grainmatch, scenecuts
 
 pytestmark = pytest.mark.pure
 
@@ -115,6 +115,65 @@ def test_the_places_lie_in_the_film(keys, count):
     places = grainmatch._places(keys, count)
     assert places == sorted(set(places)) and 0 < len(places) <= 400
     assert places[0] >= 1 and places[-1] + grainmatch._FRAMES < count
+
+
+@pytest.mark.parametrize("duration, lanes, expected", [
+    # A minute of film leaves the standing share's one span on three threads
+    # most of the machine idle: it reads as quarter-minute spans instead,
+    # which is what the measurements on real 60 s 2160p films settled on.
+    (60.0, 8, 15.0),
+    (10.0, 8, 15.0),
+    (60.0, 2, 15.0),
+    # Below the line where the standing share alone fills the lanes, the
+    # shrink still stops at the standing share.
+    (470.0, 8, scenecuts.FILM_SPAN),
+    (200.0, 8, 50.0),
+    # At and beyond that line - measured at 600 s, where every finer span
+    # came out level or slower - the standing share stands.
+    (600.0, 8, scenecuts.FILM_SPAN),
+    (7200.0, 8, scenecuts.FILM_SPAN),
+    (3600.0, 32, scenecuts.FILM_SPAN),
+])
+def test_the_scene_span_fills_the_lanes_without_outlasting_it(duration, lanes,
+                                                              expected):
+    assert grainmatch._scene_span(duration, lanes) == expected
+
+
+def test_the_reads_go_on_the_settled_decoder_and_fall_back_to_the_cpus(
+        monkeypatch):
+    """_read splices the flags a file settled on in ahead of its input, and
+    reads again on the CPU's wherever that decoder comes up short - the
+    ladder decides preference, never correctness."""
+    seen = []
+
+    def short_on_cards(argv, width, height, count):
+        seen.append((list(argv), count))
+        return [None] * (count if "-hwaccel" not in argv else count - 1)
+
+    monkeypatch.setattr(grainmatch, "_decoded", short_on_cards)
+    film = grainmatch._Film("s.mkv", "", "e.mkv", 64, 64, [0.0, 1.0],
+                            accel="-hwaccel cuda")
+    argv = ["-ss", "0.5", "-i", "e.mkv"]
+    assert len(grainmatch._read(argv, film, 3)) == 3
+    assert seen[0][0][:6] == ["-ss", "0.5", "-hwaccel", "cuda", "-i", "e.mkv"]
+    assert len(seen) == 2 and "-hwaccel" not in seen[1][0]
+
+    seen.clear()
+
+    def whole_reads(argv, width, height, count):
+        seen.append((list(argv), count))
+        return [None] * count
+
+    monkeypatch.setattr(grainmatch, "_decoded", whole_reads)
+    whole = grainmatch._Film("s.mkv", "", "e.mkv", 64, 64, [0.0, 1.0],
+                             accel="-hwaccel vaapi")
+    assert len(grainmatch._read(argv, whole, 2)) == 2
+    assert len(seen) == 1 and "-hwaccel" in seen[0][0]
+
+    seen.clear()
+    plain = grainmatch._Film("s.mkv", "", "e.mkv", 64, 64, [0.0, 1.0])
+    assert len(grainmatch._read(argv, plain, 2)) == 2
+    assert len(seen) == 1 and seen[0][0] == argv
 
 
 def test_grain_that_differs_from_place_to_place_is_not_taken_for_its_weakest():

@@ -59,7 +59,7 @@ measured.
 | `-D <auto\|tff\|bff>` | deinterlaces the files that are interlaced | [Deinterlacing](#deinterlacing--d) |
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
-| `-g <level\|0\|scrub\|off>` | names the film grain yourself, asks for the per-source measuring, or turns it off; on the software AV1 presets the taking out happens on the GPU wherever a card answers for it | [Quality and grain](#quality-and-grain) |
+| `-g <level\|0\|scrub\|film\|off>` | names the film grain yourself, asks for the per-source measuring, has what is measured described once for the whole film (`film`), or turns it off; on the software AV1 presets the taking out happens on the GPU wherever a card answers for it | [Quality and grain](#quality-and-grain) |
 | `-F <hdr\|essential\|mainline>` | names the SVT-AV1 build to encode with; by default HDR sources get the HDR one and SDR sources Essential | [Which ffmpeg build](#which-ffmpeg) |
 | `-f <1\|2>` | makes AV1 cheaper to decode, for weak players, at some cost in size; 2 is the cheaper one | — |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
@@ -122,13 +122,23 @@ needs `-A`. Picking the profile and telling a track's role are not given them
 ## Hardware and parallelism
 
 **Hardware acceleration** is detected at runtime, so the same command behaves
-correctly on a server and at the desktop:
+correctly on a server and at the desktop. Every video read a converted film
+gets — the probes that judge it, the chunk planning, the grain measure that
+follows the encode — goes through one ladder, best rung first:
 
-| Found | Used for |
+| Found | Films' pictures are read on |
 | --- | --- |
-| an NVIDIA GPU with NVENC, plus a hardware profile | encoding on NVENC, and decoding for it on the same GPU (NVDEC), for each file it can decode |
-| an Intel iGPU | decoding everything else, even for software profiles |
-| neither | software, gracefully |
+| an NVIDIA GPU | its decode units (NVDEC), per file where they answer for it; an NVENC profile encodes on the same card, as it always has |
+| an Intel iGPU | VAAPI, for everything the card did not answer for |
+| macOS with a GPU | VideoToolbox |
+| neither | the CPU, gracefully |
+
+A read on the rung above that comes up short — a file beyond the card's
+reach, a card busy with the language model — is read again on the rung below,
+so the ladder decides preference and never what a film measures as. An
+encode's own input is the one read kept beneath the promotions: it stays on
+the machine's rung, since a read that fails measures again while an encode
+that dies on its decoder costs the film.
 
 **Parallelism is per file, not across files** — one file already saturates the
 encoder, so files are processed one at a time and cut into chunks that are
@@ -269,10 +279,19 @@ capped by `-m` is judged by the size it comes out at, not the one it arrived at.
 grain, and AV1 has every player draw some back. Every preset that synthesises grain
 measures how much the encode really lost, by comparing it with the source once it is
 done: at up to 400 places in the film, by brightness, and with the grain's own texture.
-Each scene then gets as much as it lost, and a little more. This takes about a
-hundredth of the encode's work: some ten minutes for a film in 2160p on 32 threads,
-less at 1080p. The size stays the same to a thousandth. The taking out that comes
-before it happens on the GPU wherever this machine has a card that answers for it
+Each scene then gets as much as it lost, and a little more. `-g film` has what
+is measured described once for the whole film instead of scene by scene: the
+reading that finds where the scenes begin is skipped altogether, and every
+scene carries the film's grain rather than its own — about twice as quick, at
+some loss where a film's grain changes markedly from scene to scene. Finding
+where the scenes begin (when they are found) reads the whole encode once, in
+spans sized to fill the machine instead of one per minute of film, and the
+comparisons ride the [decode ladder](#hardware-and-parallelism). This takes
+about a hundredth of the encode's work: some ten minutes for a film in 2160p
+on 32 threads, less at 1080p, and markedly less on short files, which used to
+look for their cuts as one span on three threads. The size stays the same to a
+thousandth. The taking out that comes before it happens on the GPU wherever
+this machine has a card that answers for it
 ([below](#grain-out-on-the-gpu-for-the-software-encoders)), and in the encoder
 otherwise.
 

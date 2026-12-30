@@ -336,16 +336,16 @@ class TestFlagsOnlySomeProfilesCanUse:
          "The -g film grain only applies to the AV1 profiles "
          "(got -p hevcNvenc, which encodes with hevc_nvenc)."),
         (["-g", 51],
-         "The -g film grain level must be off, or an integer between 0 and 50 "
-         '- where 0 asks for the per-source probe (got "51").'),
+         "The -g film grain level must be off, film, or an integer between 0 "
+         'and 50 - where 0 asks for the per-source probe (got "51").'),
         (["-g", "some"],
-         "The -g film grain level must be off, or an integer between 0 and 50 "
-         '- where 0 asks for the per-source probe (got "some").'),
+         "The -g film grain level must be off, film, or an integer between 0 "
+         'and 50 - where 0 asks for the per-source probe (got "some").'),
         # Refused rather than taken as a synonym, so an invocation asking for
         # "auto" is told to say -g 0 instead of silently getting the default.
         (["-g", "auto"],
-         "The -g film grain level must be off, or an integer between 0 and 50 "
-         '- where 0 asks for the per-source probe (got "auto").'),
+         "The -g film grain level must be off, film, or an integer between 0 "
+         'and 50 - where 0 asks for the per-source probe (got "auto").'),
     ], ids=["-f on x265", "-f on nvenc", "-f out of range", "-g on x265",
             "-g off on nvenc", "-g above the scale", "-g a word",
             "-g auto"])
@@ -369,6 +369,9 @@ class TestFlagsOnlySomeProfilesCanUse:
         (["-p", "av1BluRay", "-g", 0],
          "Film grain: what the encode loses of the source's is measured and "
          "synthesised, scene by scene (as -g 0 asks; lossy)"),
+        (["-p", "av1BluRay", "-g", "film"],
+         "Film grain: what the encode loses of the source's is measured and "
+         "synthesised, once for the whole film (as -g film asks; lossy)"),
         (["-p", "av1Fast"],
          "Film grain: none - the av1Fast default synthesises none."),
         # Animation opts out of the measurement rather than merely defaulting
@@ -376,8 +379,8 @@ class TestFlagsOnlySomeProfilesCanUse:
         (["-p", "av1Animation"],
          "Film grain: none - the av1Animation default synthesises none."),
     ], ids=["x265 without -g", "the grain default", "a level outright",
-            "the probe outright", "an AV1 profile that defaults to none",
-            "animation"])
+            "the probe outright", "film-wide", "an AV1 profile that defaults "
+            "to none", "animation"])
     def test_and_the_summary_says_what_the_run_settled_on(self, video_cli,
                                                           options, summary):
         _, log = video_cli.start(*options)

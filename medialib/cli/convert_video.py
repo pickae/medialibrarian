@@ -151,10 +151,14 @@ f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
                   software profiles - x265 and the *Nvenc ones have no such setting.
-g | <level\|0\|scrub\|off> | How much film grain to synthesise. By default the grain
+g | <level\|0\|scrub\|film\|off> | How much film grain to synthesise. By default the grain
                   each encode lost of its source is measured and given back,
                   scene by scene. A number from 1 to 50, in libsvtav1's scale,
-                  sets one level for every file instead, and off synthesises none.
+                  sets one level for every file instead; film asks for the same
+                  measuring but describes what it finds once for the whole
+                  film, which skips the reading that finds the scenes'
+                  boundaries - about twice as quick, at some loss of each
+                  scene's own share of the grain; and off synthesises none.
                   0 does NOT mean none: it asks for the measurement, for the
                   profiles that synthesise none by default (av1Animation,
                   av1Fast and av1Constrained). Note this is lossy: the
@@ -847,8 +851,13 @@ def measures_noise(settings) -> bool:
 
 def encode_decode_args(settings) -> list:
     """The hardware decode flags of the file's own encode. NVDEC only there: an
-    encode on NVENC holds its share of the card, and the probes do not."""
-    return ["-hwaccel", "cuda"] if settings.nvdec else settings.decode_accel.split()
+    encode on NVENC holds its share of the card, and the probes do not. Where
+    the run's READS were promoted onto the card per file, the encoder's input
+    still reads on the machine's own rung (``decode_machine_accel``): a read
+    that fails falls back and measures again, an encode that dies on a decoder
+    failing mid-film loses the film."""
+    rung = settings.decode_machine_accel or settings.decode_accel
+    return ["-hwaccel", "cuda"] if settings.nvdec else rung.split()
 
 
 def scrubs_grain(settings) -> bool:
@@ -1364,6 +1373,10 @@ class Settings:
         # AV1 profile whose card answers for the step.
         self.scrub_binary = ""
         self.grain_probe_wanted = False
+        # -g film: what the encode lost is described once for the whole film
+        # instead of scene by scene, and the reading that finds where the
+        # scenes begin is not done at all.
+        self.grain_whole_film = False
         self.required_saving = DEFAULT_BITRATE_SAVING
         self.test_source_bitrate = False
         # -k: the audio left alone, and every track but the video taken from
@@ -1378,6 +1391,11 @@ class Settings:
         self.nvenc_tune = NVENC_TUNE_WANTED
         self.nvenc_master_display = False
         self.decode_accel = ""
+        # The machine's own decode rung (iGPU, VideoToolbox, software), kept
+        # beside decode_accel: the RUN's reads may be promoted onto the NVIDIA
+        # card per file, and the encoder's own input stays on this rung
+        # whatever the promotion says (encode_decode_args).
+        self.decode_machine_accel = ""
         # Per file: whether its NVENC encode is decoded on the same card.
         self.nvdec = False
         self.dv_encoder_support = False

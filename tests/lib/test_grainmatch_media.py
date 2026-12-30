@@ -75,6 +75,24 @@ def test_another_film_is_refused(film):
     assert not (folder / "none.mkv").exists()
 
 
+def test_the_whole_film_mode_describes_once_and_still_gives_it_back(film):
+    """-g film: one description for the whole film, and as much grain back as
+    the scene-by-scene measure gives - on a film whose scenes share their
+    grain, the two come to the same picture."""
+    source, encode, folder = film
+    dest = folder / "matched-film.mkv"
+    found = grainmatch.match(str(source), str(encode), str(dest),
+                             whole_film=True)
+    assert found.scenes == 1
+    assert found.share > 0.7 and found.places > 1
+    # The picture under the grain is the encoded one, untouched as always.
+    without = ("-export_side_data", "film_grain")
+    assert np.array_equal(_luma(dest, *without), _luma(encode, *without))
+    # And its grain is there: as strong as the source's, within the band the
+    # scene-by-scene mode is held to.
+    assert 0.95 < _strength(_luma(dest)) / _strength(_luma(source)) < 1.35
+
+
 def test_a_source_that_is_deinterlaced_first(film, tmp_path):
     source, _encode, _folder = film
     woven, encode, dest = (tmp_path / name for name in ("woven.mkv", "encode.mkv", "dest.mkv"))

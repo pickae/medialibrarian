@@ -274,7 +274,7 @@ class TestTheGrainOfTheEncode:
                             lambda path: ("1920", "1080", "", ""))
         monkeypatch.setattr(encode.videosource, "_media_duration",
                             lambda path: 600.0)
-        said, asked = [], []
+        said, asked, accels, wholes = [], [], [], []
         monkeypatch.setattr(encode, "log", said.append)
 
         def fake_mux(relative, chunk_dir, settings, output, chaptered=None):
@@ -285,6 +285,8 @@ class TestTheGrainOfTheEncode:
         def finish(found=None, **settings):
             def match(source, video, dest, **options):
                 asked.append((source, options["filters"]))
+                accels.append(options.get("decode_accel"))
+                wholes.append(options.get("whole_film"))
                 Path(dest).write_text("half")
                 if isinstance(found, Exception):
                     raise found
@@ -300,6 +302,7 @@ class TestTheGrainOfTheEncode:
                 "Films/film.mkv", str(directory), 600.0, 0) == 0
             return Path(tree.output_dir, "Films", "film.mkv").read_text()
         finish.said, finish.asked = said, asked
+        finish.accels, finish.wholes = accels, wholes
         return finish
 
     def test_it_is_measured_against_the_source_as_it_was_encoded(self, finish, tree):
@@ -314,6 +317,21 @@ class TestTheGrainOfTheEncode:
         finish(grain_probe_wanted=True, deinterlace="tff")
         (_source, filters), = finish.asked
         assert filters == rules.deinterlace_filter("tff")
+
+    def test_the_reads_go_on_the_decoder_the_file_settled_on(self, finish):
+        """The grain phase measures on whichever decoder the ladder settled
+        for this file - the card's where it answers for it, and the machine's
+        rung beneath."""
+        assert finish(grain_probe_wanted=True,
+                      decode_accel="-hwaccel cuda") == "with its grain"
+        assert finish.accels == ["-hwaccel cuda"]
+
+    def test_film_wide_is_asked_for_when_g_film_says_so(self, finish):
+        """-g film: the measurement runs as it always does, and the encoding
+        of what it found is described once for the whole film."""
+        assert finish(grain_probe_wanted=True,
+                      grain_whole_film=True) == "with its grain"
+        assert finish.wholes == [True]
 
     @pytest.mark.parametrize("settings", [
         {"grain_probe_wanted": False}, {"grain_level": "12"},

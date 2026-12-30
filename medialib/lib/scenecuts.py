@@ -187,7 +187,9 @@ def window_frames(source: str, start: float, span: float,
     ffmpeg prints them with still resolve a single frame.
 
     Nothing comes back from a decode that failed, which leaves every cut in the
-    window where it was.
+    window where it was. A window read on a hardware decoder that comes back
+    empty is read again on the CPU's: an empty span would quietly leave every
+    cut in it unfound, and a cut missed costs more than a cut read slowly.
     """
     # The value the seek is written with, so the times are measured from the
     # point the seek really went to.
@@ -203,21 +205,29 @@ def window_frames(source: str, start: float, span: float,
         "blackframe=amount=%d:threshold=%d" % (BLACK_AMOUNT, BLACK_PIXEL),
         "metadata=mode=print:file=-",
     ])
-    argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-nostats",
-            *shlex.split(decode_accel_args),
-            *seek_args(start), "-t", "%.3f" % span, "-i", source,
-            "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", chain,
-            "-f", "null", "-"]
-    try:
-        ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    except OSError:
-        return []
-    # -t counts from the first frame there is, so a window the picture has not
-    # started in yet comes back with what follows it.
-    return [frame for frame in
-            _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
-            if frame.time <= start + span]
+
+    def score(flags: list) -> list:
+        argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-nostats",
+                *flags,
+                *seek_args(start), "-t", "%.3f" % span, "-i", source,
+                "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", chain,
+                "-f", "null", "-"]
+        try:
+            ran = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return []
+        # -t counts from the first frame there is, so a window the picture has not
+        # started in yet comes back with what follows it.
+        return [frame for frame in
+                _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
+                if frame.time <= start + span]
+
+    flags = shlex.split(decode_accel_args)
+    frames = score(flags)
+    if flags and not frames:
+        frames = score([])
+    return frames
 
 
 def film_frames(source: str, end: float, pool: concurrent.futures.Executor,

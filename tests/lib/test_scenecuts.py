@@ -92,6 +92,38 @@ class TestWindowFrames:
         assert asked == ["7.333"]
         assert frames[0].time == 7.333
 
+    def test_a_window_the_hardware_could_not_read_is_read_on_the_cpus(
+            self, monkeypatch):
+        """An empty span would quietly leave every cut in it unfound, so a
+        hardware read that comes back empty is read again on the CPU's."""
+        asked = []
+
+        def run(argv, **_kwargs):
+            hard = "-hwaccel" in argv
+            asked.append(hard)
+            if hard:
+                return types.SimpleNamespace(stdout=b"")
+            return types.SimpleNamespace(
+                stdout=b"frame:0    pts:0       pts_time:1\n")
+
+        monkeypatch.setattr(scenecuts.subprocess, "run", run)
+        frames = scenecuts.window_frames("s", 2.0, 3.0, "-hwaccel cuda")
+        assert asked == [True, False]
+        assert len(frames) == 1 and frames[0].time == 3.0
+
+    def test_a_window_that_reads_is_read_once(self, monkeypatch):
+        asked = []
+
+        def run(argv, **_kwargs):
+            asked.append("-hwaccel" in argv)
+            return types.SimpleNamespace(
+                stdout=b"frame:0    pts:0       pts_time:0.5\n")
+
+        monkeypatch.setattr(scenecuts.subprocess, "run", run)
+        frames = scenecuts.window_frames("s", 2.0, 3.0, "-hwaccel cuda")
+        assert asked == [True]
+        assert len(frames) == 1
+
 
 class TestAlignedBounds:
     @pytest.fixture

@@ -146,6 +146,12 @@ class _NotConverted(Exception):
 class Run:
     """The run's mutable state: what the closing report is read out of."""
 
+    # How many consecutive files the card may fail to decode before its answer
+    # stops being asked of: a driver that cannot take these pictures rarely
+    # starts taking them mid-run, and every question costs an ffmpeg and a
+    # turn on the card.
+    _NVDEC_GIVE_UP = 4
+
     def __init__(self, settings) -> None:
         self.settings = settings
         # -A's language model, and the lock that has one file chaptered at a
@@ -170,6 +176,12 @@ class Run:
         # The file whose video is being encoded.
         self.encoding: Plan | None = None
         self.tally = threading.Lock()
+        # Which decoder reads films' pictures, settled on the card's answer
+        # for the first file asked and carried from there: how many times the
+        # card said no along the way, and whether the run has said so.
+        self.nvdec_reads = False
+        self.nvdec_no_answers = 0
+        self.nvdec_said = False
 
     def prepare(self, relative: str) -> "Plan | None":
         """ONE video's preparation: resume-skip an up-to-date output, ask -t
@@ -289,6 +301,11 @@ class Run:
 
         directory = plan.directory
         os.makedirs(directory, exist_ok=True)
+
+        # Which decoder reads this file's pictures from here on, so that every
+        # decode downstream of it - the probes, the chunk planning, the grain
+        # measure in finish() - goes through the ladder settled for this file.
+        self._settle_file_decode(plan)
 
         if settings.auto_video_profile:
             self._settle_auto_profile(plan)
@@ -544,6 +561,42 @@ class Run:
         else:
             self._settle_chunks(plan, count)
         self._settle_quality_note(plan, enc_width, enc_height)
+
+    def _settle_file_decode(self, plan: Plan) -> None:
+        """Which decoder reads this file's pictures.
+
+        The ladder's top rung is the NVIDIA card's own decode units, asked
+        about THIS source - which codecs, bit depths and sizes they take
+        differs by generation - and the rung beneath it is whatever
+        :func:`convert_video_startup._decode_accel` settled on for the machine
+        (the iGPU's VAAPI, macOS VideoToolbox) or software. A yes is carried
+        for the whole run: the question is as much about the machine and its
+        driver as about the file, and asking it afresh per file would take a
+        turn on the card - pushing the language model off a full one - over
+        and over. What the promotion governs is the RUN's READS - the probes,
+        the chunk planning, the grain measure - where a read that comes up
+        short is read again without hardware flags at spawn time
+        (:func:`grainmatch._read`, :func:`scenecuts.window_frames`). The
+        encoder's own input does not ride the promotion
+        (:func:`convert_video.encode_decode_args` keeps it on the machine's
+        rung): a read falls back and measures again, an encode that died on
+        a decoder failing mid-film costs the film."""
+        settings = plan.settings
+        if self.nvdec_reads:
+            settings.decode_accel = probes.NVDEC_DECODE
+            return
+        if self.nvdec_no_answers >= self._NVDEC_GIVE_UP:
+            return
+        if probes.decode_ladder(plan.source, "") == probes.NVDEC_DECODE:
+            self.nvdec_reads = True
+            settings.decode_accel = probes.NVDEC_DECODE
+            if not self.nvdec_said:
+                self.nvdec_said = True
+                runlog.detail("Hardware decode: films' pictures are read on "
+                              "the NVIDIA card (NVDEC) wherever it answers "
+                              "for them.")
+        else:
+            self.nvdec_no_answers += 1
 
     def _settle_decoding(self, plan: Plan) -> None:
         """Whether an NVENC encode is decoded on its own card, which saves the way
