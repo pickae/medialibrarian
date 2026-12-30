@@ -28,6 +28,12 @@ __all__ = [
     "COMMENTARY_MIN_SPEECH_GAIN",
     "COMMENTARY_MIN_NEW_WORDS",
     "AUDIO_ROLES",
+    "CONFIDENCE_LEVELS",
+    "AUDIO_CONTENT_KINDS",
+    "AUDIO_ROLE_KEYWORDS",
+    "SUBTITLE_ROLE_KEYWORDS",
+    "MUSIC_BONUS_KEYWORDS",
+    "MUSIC_EDITION_KEYWORDS",
     "BRACKET_OPEN",
     "BRACKET_CLOSE",
     "PART_WORDS",
@@ -269,6 +275,48 @@ COMMENTARY_MIN_NEW_WORDS = 0.5
 # Effects" is effects before it is music.
 AUDIO_ROLES = ("commentary", "description", "effects", "score", "interview",
                "main")
+
+# Shared confidence levels for structured LLM verdicts (highest first).
+CONFIDENCE_LEVELS = ("high", "medium", "low")
+
+# Canonical audio content-kind classifications shared by aicontentkind and
+# deterministic audio-folder pre-filters.
+AUDIO_CONTENT_KINDS = ("podcast", "audio_drama", "audiobook", "other")
+
+# Canonical multilingual role keywords for audio and subtitle tracks, keyed by
+# AUDIO_ROLES / SUBTITLE_ROLES so deterministic classifiers and LLM prompts
+# share one vocabulary.
+AUDIO_ROLE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "commentary": (
+        "commentary", "kommentar", "commentaire", "comentario", "commento",
+    ),
+    "description": (
+        "audio description", "audiodescription", "audiodeskription",
+        "descriptive audio", "visually impaired", "blind", "AD",
+    ),
+    "effects": ("music & effects", "music and effects", "effects", "m&e", "m & e"),
+    "score": ("isolated score", "score only", "music only", "score", "musik", "musique"),
+}
+
+SUBTITLE_ROLE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "forced": ("forced", "signs", "songs", "foreign", "erzwungen", "forcé", "forzado"),
+    "sdh": ("sdh", "cc", "closed caption", "hearing impaired", "hörgeschädigte",
+            "sourd", "malentendant", "non udenti", "para sordos"),
+}
+
+# Shared music bonus-track and edition keywords (used by ingest-music,
+# musiclayout, cuechapters, and beets fallback).
+MUSIC_BONUS_KEYWORDS = (
+    "bonus", "bonus track", "bonus disc", "hidden track", "outtake",
+    "demo", "b-side", "b side", "unreleased", "alternate take", "live bonus",
+    "radio edit", "acoustic version", "instrumental", "remix",
+)
+
+MUSIC_EDITION_KEYWORDS = (
+    "deluxe", "super deluxe", "expanded", "anniversary", "remaster",
+    "remastered", "collector", "special edition", "limited edition",
+    "japanese edition", "japan edition", "box set", "mono", "stereo",
+)
 
 # --- the bracket set ----------------------------------------------------------
 # The single source of truth for which characters count as brackets across the
