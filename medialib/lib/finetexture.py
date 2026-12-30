@@ -98,16 +98,23 @@ def cost(source: str, duration: float, width: int, height: int,
 def _bits(source: str, start: float, binary: str, decode: Sequence[str],
           first: str) -> float:
     filters = ",".join(part for part in (first, "format=yuv420p10le") if part)
-    try:
-        ran = subprocess.run(
-            [binary, "-nostdin", "-hide_banner", "-v", "error", *decode,
-             "-ss", "%.3f" % start, "-i", source, "-map", "0:v:0",
-             "-vf", filters, "-frames:v", "%d" % _FRAMES,
-             "-c:v", "libsvtav1", "-preset", "%d" % _PRESET,
-             "-crf", "%d" % _LEVEL, "-svtav1-params", _PARAMS,
-             "-f", "ivf", "-"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, check=False)
-    except OSError:
-        return 0.0
-    return 0.0 if ran.returncode else 8.0 * len(ran.stdout)
+
+    def encode(flags: Sequence[str]) -> float:
+        try:
+            ran = subprocess.run(
+                [binary, "-nostdin", "-hide_banner", "-v", "error", *flags,
+                 "-ss", "%.3f" % start, "-i", source, "-map", "0:v:0",
+                 "-vf", filters, "-frames:v", "%d" % _FRAMES,
+                 "-c:v", "libsvtav1", "-preset", "%d" % _PRESET,
+                 "-crf", "%d" % _LEVEL, "-svtav1-params", _PARAMS,
+                 "-f", "ivf", "-"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, check=False)
+        except OSError:
+            return 0.0
+        return 0.0 if ran.returncode else 8.0 * len(ran.stdout)
+
+    got = encode(decode)
+    if decode and not got:
+        got = encode(())
+    return got

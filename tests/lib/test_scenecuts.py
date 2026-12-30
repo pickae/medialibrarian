@@ -124,6 +124,33 @@ class TestWindowFrames:
         assert asked == [True]
         assert len(frames) == 1
 
+    def test_fallback_keeps_extra_flags_and_software_empty_does_not_retry(
+            self, monkeypatch):
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append(list(argv))
+            if "-hwaccel" in argv:
+                return types.SimpleNamespace(stdout=b"")
+            return types.SimpleNamespace(
+                stdout=b"frame:0    pts:0       pts_time:1\n")
+
+        monkeypatch.setattr(scenecuts.subprocess, "run", run)
+        frames = scenecuts.window_frames("s", 2.0, 3.0, "-hwaccel cuda",
+                                         scenecuts._SPAN_FLAGS)
+        assert len(frames) == 1
+        assert len(seen) == 2
+        assert "-hwaccel" in seen[0] and "-threads" in seen[0]
+        assert "-hwaccel" not in seen[1] and "-threads" in seen[1]
+
+        seen.clear()
+        monkeypatch.setattr(scenecuts.subprocess, "run",
+                            lambda argv, **_kw: (seen.append(argv),
+                                                 types.SimpleNamespace(stdout=b""))[1])
+        assert scenecuts.window_frames("s", 2.0, 3.0, "",
+                                       scenecuts._SPAN_FLAGS) == []
+        assert len(seen) == 1
+
 
 class TestAlignedBounds:
     @pytest.fixture

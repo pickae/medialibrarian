@@ -422,3 +422,19 @@ class TestConvertVideoIntegration:
         assert "Profile model:" in out
         assert "profile:" in out
         assert "1 request" in out
+
+    def test_extract_frame_falls_back_to_cpu_on_hardware_failure(
+            self, tmp_path, monkeypatch):
+        dest = tmp_path / "frame.jpg"
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append(list(argv))
+            if "-hwaccel" not in argv:
+                dest.write_bytes(b"\xff\xd8\xff")
+
+        monkeypatch.setattr(aivideoprofile.subprocess, "run", run)
+        assert aivideoprofile.extract_frame(
+            "film.mkv", "10.000", str(dest), "-hwaccel cuda") is True
+        assert len(seen) == 2
+        assert "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]

@@ -856,7 +856,8 @@ def encode_decode_args(settings) -> list:
     still reads on the machine's own rung (``decode_machine_accel``): a read
     that fails falls back and measures again, an encode that dies on a decoder
     failing mid-film loses the film."""
-    rung = settings.decode_machine_accel or settings.decode_accel
+    rung = (settings.decode_accel if settings.decode_machine_accel is None
+            else settings.decode_machine_accel)
     return ["-hwaccel", "cuda"] if settings.nvdec else rung.split()
 
 
@@ -1394,8 +1395,9 @@ class Settings:
         # The machine's own decode rung (iGPU, VideoToolbox, software), kept
         # beside decode_accel: the RUN's reads may be promoted onto the NVIDIA
         # card per file, and the encoder's own input stays on this rung
-        # whatever the promotion says (encode_decode_args).
-        self.decode_machine_accel = ""
+        # whatever the promotion says (encode_decode_args). None until
+        # startup settles it (distinguishing an unset Settings from software "").
+        self.decode_machine_accel: str | None = None
         # Per file: whether its NVENC encode is decoded on the same card.
         self.nvdec = False
         self.dv_encoder_support = False

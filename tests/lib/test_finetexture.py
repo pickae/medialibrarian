@@ -88,3 +88,18 @@ class TestCost:
         monkeypatch.setattr(finetexture.safety, "abort_requested", lambda: True)
         assert finetexture.cost("film.mkv", 6000, *UHD) is None
         assert encoder["calls"] == []
+
+    def test_hardware_decode_failure_falls_back_to_cpu(self, monkeypatch):
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append(list(argv))
+            if "-hwaccel" in argv:
+                return subprocess.CompletedProcess(argv, 1, b"")
+            return subprocess.CompletedProcess(argv, 0, b"x" * 1000)
+
+        monkeypatch.setattr(finetexture.subprocess, "run", run)
+        assert finetexture._bits("film.mkv", 10.0, "ffmpeg",
+                                 ["-hwaccel", "cuda"], "") == 8000.0
+        assert len(seen) == 2
+        assert "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]

@@ -177,7 +177,8 @@ def seek_args(start: float) -> list:
 
 
 def window_frames(source: str, start: float, span: float,
-                  decode_accel_args: str = "") -> list:
+                  decode_accel_args: str = "",
+                  extra_flags: str = "") -> list:
     """Every frame of ``span`` seconds of ``source`` from ``start``, scored.
 
     The times the filter prints are measured from the seek point, which is the
@@ -205,10 +206,11 @@ def window_frames(source: str, start: float, span: float,
         "blackframe=amount=%d:threshold=%d" % (BLACK_AMOUNT, BLACK_PIXEL),
         "metadata=mode=print:file=-",
     ])
+    extra = shlex.split(extra_flags)
 
     def score(flags: list) -> list:
         argv = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-nostats",
-                *flags,
+                *flags, *extra,
                 *seek_args(start), "-t", "%.3f" % span, "-i", source,
                 "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", chain,
                 "-f", "null", "-"]
@@ -246,7 +248,7 @@ def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
             return []
         early = max(0.0, start - SPAN_LEAD)
         return frames_of(source, early, min(start + span, end) - early,
-                         ("%s %s" % (decode_accel_args, _SPAN_FLAGS)).strip())
+                         decode_accel_args, _SPAN_FLAGS)
 
     starts = iter(range(max(1, math.ceil(end / span))))
     waiting = collections.deque(pool.submit(read, at * span)

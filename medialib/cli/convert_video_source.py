@@ -373,19 +373,24 @@ def interlace_counts(path: str, decode_accel: str = "") -> tuple | None:
     of the three. A source that cannot be decoded is None rather than an error,
     because the encode that follows is what reports a broken file.
     """
-    argv = ["ffmpeg", "-nostdin", "-hide_banner"] + decode_accel.split()
-    argv += ["-i", path, "-frames:v", INTERLACE_PROBE_FRAMES, "-an",
-             "-filter:v", "idet", "-f", "null", "-"]
-    try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE)
-        text = done.stderr.decode("utf-8", "surrogateescape")
-    except OSError:
-        return None
+    def probe(flags: list) -> list:
+        argv = ["ffmpeg", "-nostdin", "-hide_banner", *flags,
+                "-i", path, "-frames:v", INTERLACE_PROBE_FRAMES, "-an",
+                "-filter:v", "idet", "-f", "null", "-"]
+        try:
+            done = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE)
+            text = done.stderr.decode("utf-8", "surrogateescape")
+        except OSError:
+            return []
+        return re.findall(r"Multi frame detection: TFF:\s*(\d+)\s+BFF:\s*(\d+)"
+                          r"\s+Progressive:\s*(\d+)", text)
 
-    counts = re.findall(r"Multi frame detection: TFF:\s*(\d+)\s+BFF:\s*(\d+)"
-                        r"\s+Progressive:\s*(\d+)", text)
+    flags = decode_accel.split()
+    counts = probe(flags)
+    if flags and not counts:
+        counts = probe([])
     if not counts:
         return None
     tff, bff, progressive = (int(value) for value in counts[-1])

@@ -98,6 +98,23 @@ class TestCropProbeSample:
         monkeypatch.setenv("PATH", str(tmp_path))
         assert videocrop.crop_probe_sample("in.mkv", "0") is None
 
+    def test_hardware_decode_failure_falls_back_to_cpu(self, monkeypatch):
+        import types
+        seen = []
+
+        def run(argv, **_kwargs):
+            seen.append(list(argv))
+            if "-hwaccel" in argv:
+                return types.SimpleNamespace(stderr=b"")
+            return types.SimpleNamespace(
+                stderr=detect_line(1920, 800, 0, 140).encode("utf-8"))
+
+        monkeypatch.setattr(videocrop.subprocess, "run", run)
+        assert videocrop.crop_probe_sample(
+            "in.mkv", "0", "-hwaccel cuda") == videocrop.Crop(1920, 800, 0, 140)
+        assert len(seen) == 2
+        assert "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]
+
 
 class TestCommonCrop:
     """The whole point of the module: only the band EVERY sampled moment agreed

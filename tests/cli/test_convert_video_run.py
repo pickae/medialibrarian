@@ -361,6 +361,8 @@ class TestDecodingForNvenc:
         ({"hardware_encode": True}, True, ["-hwaccel", "cuda"], ""),
         ({"hardware_encode": True}, False, ["-hwaccel", "vaapi"], "using the iGPU"),
         ({"hardware_encode": True, "decode_accel": ""}, False, [], "using software"),
+        ({"hardware_encode": True, "decode_accel": probes.NVDEC_DECODE,
+          "decode_machine_accel": ""}, False, [], "using software"),
         ({}, True, ["-hwaccel", "vaapi"], ""),
         ({"hardware_encode": True, "upscale_size": "1920x1080"}, True,
          ["-hwaccel", "vaapi"], ""),
@@ -384,6 +386,11 @@ class TestDecodingForNvenc:
         settings = rules.Settings(decode_accel=probes.NVDEC_DECODE,
                                   decode_machine_accel=vaapi)
         assert rules.encode_decode_args(settings) == vaapi.split()
+        # A machine with no iGPU / VideoToolbox settled on software (""), so
+        # promoting reads onto the card must still leave the encode on CPU.
+        settings = rules.Settings(decode_accel=probes.NVDEC_DECODE,
+                                  decode_machine_accel="")
+        assert rules.encode_decode_args(settings) == []
         # Without the settled rung recorded - settings assembled by hand
         # anywhere else - whatever decode_accel holds is what the encode reads
         # on, exactly as it always was.

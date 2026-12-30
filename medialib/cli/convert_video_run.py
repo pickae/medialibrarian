@@ -608,7 +608,8 @@ class Run:
             plan.relative, settings.input_dir, settings.dolby_vision_source))
         if not settings.nvdec and not safety.abort_requested():
             log("Hardware decode: the NVIDIA GPU cannot decode this one, using %s: %s"
-                % ("the iGPU" if settings.decode_accel else "software", plan.relative))
+                % ("the iGPU" if rules.encode_decode_args(settings) else "software",
+                   plan.relative))
 
     def _settle_chunks(self, plan: Plan, count: int) -> None:
         """Where the file is cut into its ``count`` chunks, each cut on a change of picture
