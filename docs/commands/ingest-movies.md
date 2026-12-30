@@ -1485,8 +1485,9 @@ could be one file: the shorter cut is the longer one with scenes left out, so no
 
 - **How it measures.** The sound shows where the two run together, then every frame
   of both is compared as a small grey copy. Other black bars, grading, grain or
-  resolution do not matter, and neither does another language. A wide picture and a
-  full one are compared by the part both show. Two cuts ripped from one disc are
+  resolution do not matter, and neither does another language. A flash or a fade that
+  one master washes out, as an SDR and an HDR one differ, is no scene of its own. A wide
+  picture and a full one are compared by the part both show. Two cuts ripped from one disc are
   also checked against the disc's own lists of clips.
 - **What it cannot map.** Two cuts at different speeds, such as a PAL disc beside a
   film-speed one, and two that share less than 70% of the shorter one. The report
@@ -1519,8 +1520,8 @@ shorter cuts have scenes of their own.
     Your Film (2020) {imdb-tt0000000} {edition-Multi-Cut}.mkv
 
 > **Try one film first.** mpv plays such a file as separate cuts, chosen with
-> `--edition` or the `E` key. Plex shows one film, as long as the longest cut. Other
-> players and TVs differ.
+> `--edition` or the `E` key. Plex shows one film, as long as the longest cut and the
+> scenes added behind it. Other players and TVs differ.
 
 - **Your files stay.** The cuts' own files are only read: they are not changed, renamed
   or deleted, and nothing counts them as replaced.
@@ -1530,7 +1531,8 @@ shorter cuts have scenes of their own.
   only that cut plays them. They are copied where codec, size, bit depth and dynamic
   range are the film's. Otherwise those scenes alone are encoded in its format: scaled
   and padded to its frame, and brought to its dynamic range. The report names each
-  scene, and why it was encoded.
+  scene, and why it was encoded. A scene whose picture carries no color tags is read
+  as bt709, the standing of SDR pictures, and the report says so.
 - **Sound and subtitles** are the longest cut's, and go on through the added scenes in
   that cut's own sound and, for text subtitles, its lines. A soundtrack that would have
   to be encoded whole for that ends with the longest cut; where it is the default one,
@@ -1546,7 +1548,9 @@ shorter cuts have scenes of their own.
   Each cut lists those it plays.
 - **It is checked before it gets its name:** every frame of every cut against the cut's
   own file, the length, the tracks, and the sound after every join. A file that fails is
-  not kept, and the report says why.
+  not kept, and the report says why. A scene that had to be encoded anew is compared
+  with its source converted the same way, as another dynamic range has other
+  brightnesses.
 - **A tenth of a second may be missing in mpv** where a scene left out begins on a
   keyframe of an open-GOP encode, as most HEVC films are: mpv then skips up to three
   frames before it. The file has them.

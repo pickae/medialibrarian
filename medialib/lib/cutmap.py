@@ -100,6 +100,15 @@ DIP = 0.75
 
 LONGEST_DIP = 240
 
+# How far the brightness of a washed-out or nearly black frame may be from what the
+# film's other frames of that brightness have in the other master, in grey levels. The
+# grading goes from scene to scene, so this only tells a white frame from a black one.
+REGRADED = 64
+
+# How far apart in time, in frames, text that rolls is compared with itself: the same
+# credits are most alike at their own place, others are as alike anywhere.
+ROLLED = (6, 12, 24, 48)
+
 # How different two frames are where one shot ends and another begins.
 SHOT = 0.3
 
@@ -564,10 +573,11 @@ def _stretches(alike, least: float) -> list[tuple[int, int]]:
 
 
 def _without_dips(stretches: Sequence[tuple[int, int]], alike, change, others,
-                  dark, least: float) -> list[tuple[int, int]]:
+                  dark, least: float, same=None) -> list[tuple[int, int]]:
     """``stretches``, those joined that only a dip within a shot parts, or a ``dark``
     scene: another shot begins and ends where the picture changes, in one of the two at
-    least, and in the dark that alone does not make it another."""
+    least, and in the dark that alone does not make it another. So are those between
+    which ``same(first, end)`` finds nothing else shown."""
     import numpy as np
 
     done: list[tuple[int, int]] = []
@@ -581,8 +591,73 @@ def _without_dips(stretches: Sequence[tuple[int, int]], alike, change, others,
                     and np.nanmedian(np.append(alike[start:first], -1)) >= DIP * least:
                 done[-1] = (done[-1][0], end)
                 continue
+            if same is not None and same(start, first):
+                done[-1] = (done[-1][0], end)
+                continue
         done.append((first, end))
     return done
+
+
+def _as_bright(one: _Seen, other: _Seen, partners, alike, which=None):
+    """Which frames of ``one``, or of ``which``, are about as bright in the other
+    master as the film's other frames of their brightness, learned from those that are
+    alike. Past the darkest and the brightest of them, a frame only has to be as dark
+    or as bright as they are: a flash is brighter than anything there is to learn from."""
+    import numpy as np
+
+    level = one.level if which is None else one.level[which]
+    theirs = other.level[partners]
+    good = np.flatnonzero(np.nan_to_num(alike, nan=-1.0) >= one.floor)
+    steps = (level[good] // 8).astype(int)
+    known = [(float(np.median(level[good][steps == step])),
+              float(np.median(theirs[good][steps == step])))
+             for step in np.unique(steps) if (steps == step).sum() >= SHORTEST]
+    if len(known) < 2:
+        return np.zeros(len(level), bool)
+    mine, usual = (np.array(part) for part in zip(*known, strict=True))
+    off = theirs - np.interp(level, mine, usual)
+    return ((off <= REGRADED) | (level > mine[-1])) & (
+        (off >= -REGRADED) | (level < mine[0]))
+
+
+def _unlike(one: _Seen, other: _Seen, partners, alike, which=None):
+    """Which frames of ``one``, or of ``which``, show something else than their
+    partners. One master can wash out a flash, or sink a fade into black, that the
+    other still shows: with next to no contrast in one of the two, what is left to
+    compare is noise, and the frame is another only where its brightness is not the
+    one it should have there."""
+    import numpy as np
+
+    mine = np.arange(len(partners)) if which is None else which
+    faint = (one.dark[mine] | other.dark[partners]) & (partners >= 0)
+    return (np.nan_to_num(alike, nan=1.0) < DIP * one.floor) & ~(
+        faint & _as_bright(one, other, partners, alike, which))
+
+
+def _longest_run(marks) -> int:
+    import numpy as np
+
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], marks.astype(np.int8), [0]])))
+    return int(np.diff(edges.reshape(-1, 2), axis=1).max(initial=0))
+
+
+def _same_footage(one: _Seen, other: _Seen, partners, alike, unlike,
+                  first: int, end: int) -> bool:
+    """Whether frames ``first`` to ``end``, which lie between two shared stretches at
+    one shift, show the same in another grading. Rolling credits look alike whatever
+    they say, and are the same where they are most alike at their own place."""
+    import numpy as np
+
+    if (partners[first:end] < 0).any() or _longest_run(unlike[first:end]) >= SWAPPED:
+        return False
+    here = float(np.median(np.nan_to_num(alike[first:end], nan=-1.0)))
+    reach = max(ROLLED)
+    if here < one.floor or end - first < 4 * reach:
+        return True
+    inner = np.arange(first + reach, end - reach)
+    return all(here > float(np.median(np.einsum(
+        "ij,ij->i", one.unit[inner], other.unit[partners[inner] + off])))
+        for by in ROLLED for off in (-by, by))
 
 
 class _Piece(NamedTuple):
@@ -614,8 +689,13 @@ def _pieces(one: _Seen, other: _Seen, found: Sequence[Found]) -> list[_Piece]:
         whole = [(first, end) for first, end in _stretches(alike, least)
                  if not np.nanmedian(np.append(alike[first:end], np.nan)) 
                  < usual - WHOLE * (1 - one.floor)]
+        unlike = _unlike(one, other, those, alike)
+
+        def same(first: int, end: int, those=those, alike=alike, unlike=unlike) -> bool:
+            return _same_footage(one, other, those, alike, unlike, first, end)
+
         for first, end in _without_dips(whole, alike, one.change, other.change[those],
-                                         one.dark & other.dark[those], one.floor):
+                                         one.dark & other.dark[those], one.floor, same):
             pieces.append(_Piece(first, end, int(those[first]), int(those[end - 1]) + 1))
     return _in_order(pieces)
 
