@@ -205,7 +205,8 @@ def grain_probe_sample(input: str, t: str, cols: int, rows: int,
 
 
 def grain_probe_level(input: str, media_duration, video_dimensions,
-                      jobs_per_core, decode_accel_args: object = "",
+                      jobs_per_core,
+                      decode_accel_args: decodepool.DecodeAccel = "",
                       samples: int = GRAIN_PROBE_SAMPLES,
                       first: str = "") -> str:
     """How much grain this source has, as the libsvtav1 film-grain level it
@@ -280,7 +281,8 @@ def grain_level_of(sigma: float) -> int:
 
 
 def grain_level_for(input: str, label, media_duration, video_dimensions,
-                    jobs_per_core, decode_accel_args: str = "",
+                    jobs_per_core,
+                    decode_accel_args: decodepool.DecodeAccel = "",
                     first: str = "", *, scrub: bool = False) -> str:
     """The grain level to encode this file at, the reasoning logged.
 
@@ -324,7 +326,8 @@ def grain_level_for(input: str, label, media_duration, video_dimensions,
 
 
 def source_grain_for(input: str, label, media_duration, video_dimensions,
-                     jobs_per_core, decode_accel_args: str = "",
+                     jobs_per_core,
+                     decode_accel_args: decodepool.DecodeAccel = "",
                      first: str = "") -> str:
     """The source's measured grain level for a caller that is JUDGING the source
     - the bitrate test - rather than synthesising anything from it.

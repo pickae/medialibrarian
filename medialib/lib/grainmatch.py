@@ -268,11 +268,12 @@ class _Film(NamedTuple):
     width: int
     height: int
     times: list
-    accel: object = ""
-    encode_accel: object = None
+    accel: decodepool.DecodeAccel = ""
+    encode_accel: decodepool.DecodeAccel | None = None
 
 
-def _read(argv: list, film: _Film, count: int, accel: object = None) -> list:
+def _read(argv: list, film: _Film, count: int,
+          accel: decodepool.DecodeAccel | None = None) -> list:
     """:func:`_decoded` of ``count`` frames, on the decoder the file settled
     on where there is one, and on the CPU's wherever that read comes up
     short: the ladder decides which decoder is preferred, never whether the
@@ -287,7 +288,7 @@ def _read(argv: list, film: _Film, count: int, accel: object = None) -> list:
                 if len(got) >= count:
                     return got
                 chosen.disable(flags)
-    elif chosen:
+    elif isinstance(chosen, str) and chosen:
         at = argv.index("-i")
         got = _decoded(argv[:at] + shlex.split(chosen) + argv[at:],
                        film.width, film.height, count)
@@ -485,7 +486,7 @@ def _scene_span(duration: float, lanes: int) -> float:
 
 
 def _scene_starts(encode: str, times: list, lanes: int,
-                  decode_accel: object = "") -> list[int]:
+                  decode_accel: decodepool.DecodeAccel = "") -> list[int]:
     """The first frame of each scene."""
     end = times[-1] + 1
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
@@ -512,7 +513,7 @@ def _of_scenes(starts: list[int], measured: dict) -> list:
 
 
 def match(source: str, encode: str, dest: str, *, filters: str = "",
-          lanes: int = 0, decode_accel: object = "",
+          lanes: int = 0, decode_accel: decodepool.DecodeAccel = "",
           whole_film: bool = False) -> Matched:
     """``encode``, a Matroska file with an AV1 picture alone, written as ``dest`` with
     the grain that it lost of ``source``. ``filters`` are those the encode put the source

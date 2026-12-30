@@ -16,13 +16,12 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Sequence
+from typing import TypeAlias
 
 __all__ = [
     "SLOTS_PER_RUNG",
+    "DecodeAccel",
     "DecodePool",
     "as_pool",
     "rungs_for",
@@ -100,7 +99,10 @@ class DecodePool:
                             break
 
 
-def as_pool(accel: str | Sequence[str] | DecodePool = "",
+DecodeAccel: TypeAlias = str | Sequence[str] | DecodePool
+
+
+def as_pool(accel: DecodeAccel = "",
             slots: int = SLOTS_PER_RUNG) -> DecodePool:
     """Wrap a single flag string, a sequence of rungs, or an existing pool."""
     if isinstance(accel, DecodePool):

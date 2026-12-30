@@ -177,7 +177,7 @@ def seek_args(start: float) -> list:
 
 
 def window_frames(source: str, start: float, span: float,
-                  decode_accel_args: str = "",
+                  decode_accel_args: decodepool.DecodeAccel = "",
                   extra_flags: str = "") -> list:
     """Every frame of ``span`` seconds of ``source`` from ``start``, scored.
 
@@ -242,7 +242,7 @@ def window_frames(source: str, start: float, span: float,
 
 
 def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
-                lanes: int, decode_accel_args: object = "",
+                lanes: int, decode_accel_args: decodepool.DecodeAccel = "",
                 span: float = FILM_SPAN,
                 frames_of=window_frames) -> Iterator[list]:
     """Every frame of ``source`` up to ``end``, scored: a list for each span, in
@@ -349,7 +349,8 @@ def first_frame(source: str, span: float, decode_accel_args: str = "",
     return frames[0].time if frames else None
 
 
-def aligned_bounds(source: str, bounds: list, decode_accel_args: object = "",
+def aligned_bounds(source: str, bounds: list,
+                   decode_accel_args: decodepool.DecodeAccel = "",
                    late: float = 0.0, frames_of=window_frames) -> Aligned:
     """The even chunk ``bounds``, "0" to the end, with each interior cut moved
     to the nearest picture change ("scene" or "black"), or to the nearest frame

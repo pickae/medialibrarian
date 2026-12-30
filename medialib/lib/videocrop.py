@@ -191,7 +191,7 @@ def common_crop(rects, width: int, height: int) -> Crop | None:
 
 
 def crop_probe(input: str, media_duration, video_dimensions, jobs_per_core,
-               decode_accel_args: str = "",
+               decode_accel_args: decodepool.DecodeAccel = "",
                samples: int = CROP_PROBE_SAMPLES) -> tuple:
     """What this source's black bands come to, as
     ``(crop, measured, frame size)`` - the crop being None when there is nothing
@@ -239,7 +239,7 @@ def crop_probe(input: str, media_duration, video_dimensions, jobs_per_core,
 
 
 def crop_for(input: str, label, media_duration, video_dimensions, jobs_per_core,
-             decode_accel_args: str = "") -> str:
+             decode_accel_args: decodepool.DecodeAccel = "") -> str:
     """The crop rectangle to encode this file with as ffmpeg's crop filter takes
     it, or "" for a file that keeps its whole frame, the reasoning logged.
 
