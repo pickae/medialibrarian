@@ -1338,14 +1338,58 @@ class TestSvtBuildRank:
         settings.encoder = "libx265"
         assert startup._settle_grain(settings, "0") == ("0", False)
 
-    def test_nvenc_gives_grain_back_only_when_asked(self):
+    def test_nvenc_defaults_to_scrub(self):
         from medialib.cli import convert_video_startup as startup
         settings = cv.Settings(encoder="av1_nvenc", video_profile="av1Nvenc")
-        assert startup._settle_grain(settings, "") == ("0", False)
+        assert startup._settle_grain(settings, "") == ("0", True)
         assert startup._settle_grain(settings, "off") == ("0", False)
         assert startup._settle_grain(settings, "0") == ("0", True)
         assert startup._settle_grain(settings, "scrub") == ("0", True)
         assert startup._settle_grain(settings, "film") == ("0", True)
+
+    def test_nvenc_default_scrub_falls_back_without_nvcc_but_explicit_refuses(
+            self, monkeypatch):
+        from medialib.cli import convert_video_startup as startup
+        said = []
+        monkeypatch.setattr(startup, "log", lambda line: said.append(line))
+        monkeypatch.setattr(startup, "_decode_accel", lambda: ("", "software"))
+        monkeypatch.setattr(startup, "_gpu_name", lambda: "RTX 4090")
+        monkeypatch.setattr(startup.probes, "nvenc_works", lambda _e: True)
+        monkeypatch.setattr(startup.probes, "nvenc_tune_works",
+                            lambda _e, _t: True)
+        monkeypatch.setattr(startup.probes, "encoder_takes_master_display",
+                            lambda _e: True)
+        monkeypatch.setattr(startup.probes, "encoder_takes_dolby_vision",
+                            lambda _e: False)
+
+        # Default (no -g) settles grainscrub when available.
+        monkeypatch.setattr(startup.grainscrub, "settle", lambda: "/bin/scrub")
+        settings = cv.Settings(encoder="av1_nvenc", video_profile="av1Nvenc",
+                               grain_option="")
+        startup._detect_hardware(settings, "")
+        assert settings.scrub_binary == "/bin/scrub"
+
+        # hevcNvenc never touches grainscrub.
+        hevc = cv.Settings(encoder="hevc_nvenc", video_profile="hevcNvenc",
+                           grain_option="")
+        startup._detect_hardware(hevc, "")
+        assert not hevc.scrub_binary
+
+        # Without nvcc: default falls back cleanly; explicit -g scrub refuses.
+        def no_nvcc():
+            raise startup.grainscrub.Unavailable("no nvcc")
+        monkeypatch.setattr(startup.grainscrub, "settle", no_nvcc)
+        said.clear()
+        fallback = cv.Settings(encoder="av1_nvenc", video_profile="av1Nvenc",
+                               grain_option="")
+        startup._detect_hardware(fallback, "")
+        assert not fallback.scrub_binary
+        assert any("without scrubbing" in line for line in said)
+
+        explicit = cv.Settings(encoder="av1_nvenc", video_profile="av1Nvenc",
+                               grain_option="scrub")
+        with pytest.raises(SystemExit):
+            startup._detect_hardware(explicit, "")
 
     @pytest.mark.parametrize("profile, grain, refused", [
         ("av1Nvenc", "", ""), ("av1Nvenc", "0", ""), ("av1Nvenc", "scrub", ""),

@@ -1,12 +1,13 @@
 // Film grain taken out of a video on an NVIDIA GPU: a Wiener filter over half
 // overlapped 32x32 blocks, the design libaom and SVT-AV1 use for their own.
 //
-//     grainscrub LEVEL < raw.mkv > raw.mkv
+//     grainscrub LEVEL [p010le] < raw.mkv > raw.mkv
 //
 // LEVEL is libsvtav1's film-grain level. The stream is ffmpeg's Matroska of raw
-// yuv420p10le frames. Everything but the pictures passes through unchanged, so the
-// frames keep their times and the HDR metadata; only the pixel format is filled in,
-// which ffmpeg leaves out.
+// yuv420p10le frames (or p010le on input when asked, unpacked on the GPU so the
+// decoder needs no CPU format conversion). Everything but the pictures passes
+// through unchanged, so the frames keep their times and the HDR metadata; only
+// the pixel format is filled in, which ffmpeg leaves out.
 #include <cufft.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -41,8 +42,8 @@ static void ok(cufftResult code, const char *what) {
 __constant__ float window[BLOCK];
 
 struct Plane {
-    int width, height, across, down;
-    size_t offset;
+    int width, height, across, down, stride, shift;
+    size_t inOffset, outOffset;
     float *blocks, *means;
     cufftComplex *bins;
     cufftHandle forward, back;
@@ -52,11 +53,11 @@ __device__ int inside(int at, int size) { return at < 0 ? 0 : at >= size ? size 
 
 // Block (0, 0) starts one step outside the picture, so every pixel is in four.
 __global__ void gather(const uint16_t *in, int width, int height, int across,
-                       float *blocks, float *means) {
+                       int stride, int shift, float *blocks, float *means) {
     __shared__ float value[BLOCK * BLOCK], row[BLOCK], mean;
     int block = blockIdx.x, x = threadIdx.x, y = threadIdx.y;
     int left = (block % across - 1) * STEP, top = (block / across - 1) * STEP;
-    float mine = in[(size_t)inside(top + y, height) * width + inside(left + x, width)];
+    float mine = in[((size_t)inside(top + y, height) * width + inside(left + x, width)) * stride] >> shift;
     value[y * BLOCK + x] = mine;
     __syncthreads();
     if (x == 0) {
@@ -206,7 +207,13 @@ struct Reader {
 };
 
 int main(int count, char **args) {
-    if (count != 2) fail("usage: grainscrub LEVEL < raw.mkv > raw.mkv");
+    if (count < 2 || count > 3) fail("usage: grainscrub LEVEL [p010le] < raw.mkv > raw.mkv");
+    bool p010 = false;
+    if (count == 3) {
+        if (strcmp(args[2], "p010le") == 0) p010 = true;
+        else if (strcmp(args[2], "yuv420p10le") != 0)
+            fail("usage: grainscrub LEVEL [p010le] < raw.mkv > raw.mkv");
+    }
     fcntl(0, F_SETPIPE_SZ, 1 << 20);
     fcntl(1, F_SETPIPE_SZ, 1 << 20);
 
@@ -220,7 +227,8 @@ int main(int count, char **args) {
     int width = reader.width, height = reader.height;
     int halfWidth = (width + 1) / 2, halfHeight = (height + 1) / 2;
     size_t luma = (size_t)width * height, chroma = (size_t)halfWidth * halfHeight;
-    if (size != 2 * (luma + 2 * chroma)) fail("the pictures are not yuv420p10le");
+    if (size != 2 * (luma + 2 * chroma))
+        fail(p010 ? "the pictures are not p010le" : "the pictures are not yuv420p10le");
 
     float half[BLOCK];
     for (int i = 0; i < BLOCK; i++) half[i] = cosf((i + 0.5f) * M_PI / BLOCK - M_PI / 2);
@@ -229,8 +237,15 @@ int main(int count, char **args) {
     ok(cudaMalloc(&in, size), "GPU memory");
     ok(cudaMalloc(&out, size), "GPU memory");
     Plane planes[3] = {{width, height}, {halfWidth, halfHeight}, {halfWidth, halfHeight}};
-    planes[1].offset = luma;
-    planes[2].offset = luma + chroma;
+    planes[0].stride = 1;
+    planes[0].shift = p010 ? 6 : 0;
+    planes[1].inOffset = planes[1].outOffset = luma;
+    planes[1].stride = p010 ? 2 : 1;
+    planes[1].shift = p010 ? 6 : 0;
+    planes[2].inOffset = p010 ? luma + 1 : luma + chroma;
+    planes[2].outOffset = luma + chroma;
+    planes[2].stride = p010 ? 2 : 1;
+    planes[2].shift = p010 ? 6 : 0;
     for (Plane &plane : planes) {
         plane.across = (plane.width + STEP - 1) / STEP + 1;
         plane.down = (plane.height + STEP - 1) / STEP + 1;
@@ -280,14 +295,15 @@ int main(int count, char **args) {
             for (Plane &plane : planes) {
                 int blocks = plane.across * plane.down;
                 size_t bins = (size_t)blocks * BINS;
-                gather<<<blocks, dim3(BLOCK, BLOCK)>>>(in + plane.offset, plane.width,
-                    plane.height, plane.across, plane.blocks, plane.means);
+                gather<<<blocks, dim3(BLOCK, BLOCK)>>>(in + plane.inOffset, plane.width,
+                    plane.height, plane.across, plane.stride, plane.shift,
+                    plane.blocks, plane.means);
                 ok(cufftExecR2C(plane.forward, plane.blocks, plane.bins), "cuFFT");
                 shrink<<<(bins + 255) / 256, 256>>>(plane.bins, bins, noise);
                 ok(cufftExecC2R(plane.back, plane.bins, plane.blocks), "cuFFT");
                 put<<<dim3((plane.width + 15) / 16, (plane.height + 15) / 16), dim3(16, 16)>>>(
                     plane.blocks, plane.means, plane.across, plane.width, plane.height,
-                    out + plane.offset);
+                    out + plane.outOffset);
             }
             ok(cudaMemcpyAsync(slot->out, out, size, cudaMemcpyDeviceToHost, 0), "the GPU");
             ok(cudaDeviceSynchronize(), "the GPU");

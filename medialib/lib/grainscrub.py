@@ -19,10 +19,11 @@ import subprocess
 from medialib import commands
 from medialib.lib import safety
 
-__all__ = ["PIXEL_FORMAT", "READ_ARGS", "WRITE_ARGS", "Unavailable",
-           "pipeline_argv", "settle", "works"]
+__all__ = ["P010_FORMAT", "PIXEL_FORMAT", "READ_ARGS", "WRITE_ARGS",
+           "Unavailable", "pipeline_argv", "settle", "works"]
 
 PIXEL_FORMAT = "format=yuv420p10le"
+P010_FORMAT = "format=p010le"
 
 # Raw pictures in Matroska, which carries each one's time and the HDR metadata.
 WRITE_ARGS = ("-c:v", "rawvideo", "-allow_raw_vfw", "1", "-f", "matroska", "pipe:1")
@@ -108,11 +109,13 @@ def works(binary: str) -> None:
                % done.returncode))
 
 
-def pipeline_argv(binary: str, level: str, read: list, encode: list) -> list:
+def pipeline_argv(binary: str, level: str, read: list, encode: list, *,
+                  input_format: str = "") -> list:
     """The one command that decodes with ``read``, takes out the grain of the
     libsvtav1 film-grain ``level`` and encodes with ``encode``. One command, under
     pipefail and with its signals caught, for the reasons that
     :func:`medialib.lib.upscale.pipeline_argv` has."""
+    scrub = [binary, level, input_format] if input_format else [binary, level]
     line = "set -o pipefail; trap : INT TERM HUP; %s | %s | %s" % (
-        shlex.join(read), shlex.join([binary, level]), shlex.join(encode))
+        shlex.join(read), shlex.join(scrub), shlex.join(encode))
     return ["bash", "-c", line]

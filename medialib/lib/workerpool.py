@@ -731,6 +731,12 @@ class HeldOutput:
         self._live = True
         self.ahead: int | None = None
 
+    def holding(self) -> bool:
+        """Whether writes from the current thread are being buffered rather
+        than sent to the terminal."""
+        with self._lock:
+            return not self._live and threading.get_ident() == self.ahead
+
     def write(self, text: str) -> int:
         with self._lock:
             if not self._live and threading.get_ident() == self.ahead:
