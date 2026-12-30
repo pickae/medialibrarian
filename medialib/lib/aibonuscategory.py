@@ -32,14 +32,16 @@ and recorded for the run's total.
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from medialib.lib import (
+    bonuscategories,
     dvdcompare,
     llmbatch,
     llmclient,
     llmladder,
     llmroster,
+    mediafacts,
     runlog,
     settings,
 )
@@ -67,15 +69,7 @@ SWITCH_VARIABLE = "bonusCategoryLlm"
 PURPOSE = "bonus"
 
 # The Plex bonus subfolders an extra may be moved into from Featurettes.
-CATEGORIES = (
-    "Behind The Scenes",
-    "Deleted Scenes",
-    "Interviews",
-    "Shorts",
-    "Trailers",
-    "Scenes",
-    "Other",
-)
+CATEGORIES = bonuscategories.TARGET_CATEGORIES
 
 # Cap on cached dvdcompare lines handed to the model so large multi-disc sets
 # stay compact.
@@ -161,7 +155,9 @@ def _listing(disc_extras: Sequence[str]) -> str:
 
 def prompt(extra_name: str, film_title: str = "", film_year: str = "",
            disc_extras: Sequence[str] = (),
-           categories: Sequence[str] = CATEGORIES) -> str:
+           categories: Sequence[str] = CATEGORIES,
+           media_facts: mediafacts.MediaFacts | None = None,
+           transcript_snippet: str = "") -> str:
     """What the model is told about one unmatched extra."""
     stem = os.path.splitext(extra_name)[0]
     sections = [
@@ -171,6 +167,13 @@ def prompt(extra_name: str, film_title: str = "", film_year: str = "",
         % (_film(film_title, film_year), extra_name, stem),
         "Allowed categories: %s" % ", ".join(categories),
     ]
+    if media_facts is not None:
+        rendered = mediafacts.format_for_prompt(media_facts)
+        if rendered:
+            sections.append(rendered)
+    if transcript_snippet and transcript_snippet.strip():
+        sections.append("Opening transcript snippet:\n"
+                        + " ".join(transcript_snippet.split())[:600])
     listing = _listing(disc_extras)
     if listing:
         sections.append(listing)
@@ -179,14 +182,27 @@ def prompt(extra_name: str, film_title: str = "", film_year: str = "",
 
 def batch_prompt(extra_names: Sequence[str], film_title: str = "",
                  film_year: str = "", disc_extras: Sequence[str] = (),
-                 categories: Sequence[str] = CATEGORIES) -> str:
+                 categories: Sequence[str] = CATEGORIES,
+                 media_facts_map: Mapping[str, mediafacts.MediaFacts] | None = None,
+                 transcript_snippets: Mapping[str, str] | None = None) -> str:
     """What the model is told about several unmatched extras of one film:
     the film and its listing once, the extras numbered from 1 as the answer
     names them."""
-    numbered = "\n".join(
-        "%d. Extra file: %s; extra title: %s"
-        % (number, name, os.path.splitext(name)[0])
-        for number, name in enumerate(extra_names, 1))
+    lines: list[str] = []
+    for number, name in enumerate(extra_names, 1):
+        line = "%d. Extra file: %s; extra title: %s" % (
+            number, name, os.path.splitext(name)[0])
+        facts = media_facts_map.get(name) if media_facts_map else None
+        if facts is not None:
+            rendered = mediafacts.format_for_prompt(facts)
+            if rendered:
+                line += "\n   " + rendered.replace("\n", "\n   ")
+        snippet = (transcript_snippets.get(name, "")
+                   if transcript_snippets else "")
+        if snippet and snippet.strip():
+            line += "\n   Opening transcript: " + " ".join(snippet.split())[:300]
+        lines.append(line)
+    numbered = "\n".join(lines)
     sections = [
         "Sort each of these bonus extras into one of the allowed Plex bonus "
         'folders, or "none" to leave it in Featurettes.',
@@ -283,7 +299,7 @@ def _resolved(models: Sequence[llmclient.Llm] | None,
 
 
 def _ask(models: Sequence[llmclient.Llm], system: str, request: str,
-         about: str, meter_file: str) -> llmladder.Answer:
+         about: str, meter_file: str, *, search: str = "") -> llmladder.Answer:
     """The first answer down the ``models`` ladder; the request metered and
     logged."""
     def failed(name: str, error: llmclient.LlmError) -> None:
@@ -291,7 +307,8 @@ def _ask(models: Sequence[llmclient.Llm], system: str, request: str,
              % (name, about, error))
 
     with llmladder.metered(PURPOSE, _detail, meter_file, indent="  ") as used:
-        given = llmladder.ask(models, system, request, used, PURPOSE, failed)
+        given = llmladder.ask(models, system, request, used, PURPOSE, failed,
+                              search=search)
     return given
 
 
@@ -319,6 +336,9 @@ def _disc_extras(disc_extras: Sequence[str], dvdcompare_dir: str,
 def classify(extra_name: str, *, film_title: str = "", film_year: str = "",
              disc_extras: Sequence[str] = (), dvdcompare_dir: str = "",
              categories: Sequence[str] = CATEGORIES,
+             media_facts: mediafacts.MediaFacts | None = None,
+             transcript_snippet: str = "",
+             allow_search: bool = False,
              models: Sequence[llmclient.Llm] | None = None,
              meter_file: str = "") -> str:
     """Which Plex bonus folder a light model places ``extra_name`` in, or ""
@@ -327,15 +347,26 @@ def classify(extra_name: str, *, film_title: str = "", film_year: str = "",
     ``models`` is the roster's ladder for :data:`llmroster.BONUS_CATEGORY`
     unless given. ``disc_extras`` is used as given when non-empty; otherwise,
     when ``dvdcompare_dir`` is set, cached extras are read from disk there
-    without contacting the network. Every decision is logged, and usage is
-    recorded into ``meter_file`` when given.
+    without contacting the network. When ``allow_search`` is true and no
+    cached disc extras listing is available, a searching model on the ladder
+    may look the release up online (:data:`llmladder.FIRST`). Every decision
+    is logged, and usage is recorded into ``meter_file`` when given.
     """
     models = _resolved(models, extra_name)
     if not models:
         return ""
     extras = _disc_extras(disc_extras, dvdcompare_dir, film_title, film_year)
-    request = prompt(extra_name, film_title, film_year, extras, categories)
-    given = _ask(models, SYSTEM, request, extra_name, meter_file)
+    search_mode = (
+        llmladder.FIRST
+        if (allow_search and not extras
+            and any(hasattr(m, "searching") for m in models))
+        else ""
+    )
+    request = prompt(extra_name, film_title, film_year, extras, categories,
+                     media_facts=media_facts,
+                     transcript_snippet=transcript_snippet)
+    given = _ask(models, SYSTEM, request, extra_name, meter_file,
+                 search=search_mode)
     answer, answered_by = given.text, given.model
     if not answer:
         return ""
@@ -347,6 +378,9 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
                   film_year: str = "", disc_extras: Sequence[str] = (),
                   dvdcompare_dir: str = "",
                   categories: Sequence[str] = CATEGORIES,
+                  media_facts_map: Mapping[str, mediafacts.MediaFacts] | None = None,
+                  transcript_snippets: Mapping[str, str] | None = None,
+                  allow_search: bool = False,
                   models: Sequence[llmclient.Llm] | None = None,
                   meter_file: str = "") -> list[str]:
     """Which Plex bonus folder a light model places each of one film's
@@ -368,10 +402,21 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
     if not models:
         return results
     extras = _disc_extras(disc_extras, dvdcompare_dir, film_title, film_year)
+    search_mode = (
+        llmladder.FIRST
+        if (allow_search and not extras
+            and any(hasattr(m, "searching") for m in models))
+        else ""
+    )
 
     def one(name: str) -> str:
+        facts = media_facts_map.get(name) if media_facts_map else None
+        snippet = (transcript_snippets.get(name, "")
+                   if transcript_snippets else "")
         return classify(name, film_title=film_title, film_year=film_year,
                         disc_extras=extras, categories=categories,
+                        media_facts=facts, transcript_snippet=snippet,
+                        allow_search=allow_search,
                         models=models, meter_file=meter_file)
 
     count = llmroster.batch_size(llmroster.BONUS_CATEGORY, models[0])
@@ -384,8 +429,11 @@ def classify_many(extra_names: Sequence[str], *, film_title: str = "",
             return
         about = "%d extras" % len(batch)
         _detail("  Asking a model for the bonus category of %s at once" % about)
-        request = batch_prompt(batch, film_title, film_year, extras, categories)
-        given = _ask(models, BATCH_SYSTEM, request, about, meter_file)
+        request = batch_prompt(batch, film_title, film_year, extras, categories,
+                               media_facts_map=media_facts_map,
+                               transcript_snippets=transcript_snippets)
+        given = _ask(models, BATCH_SYSTEM, request, about, meter_file,
+                     search=search_mode)
         if given.not_now:
             return
         answer, answered_by = given.text, given.model

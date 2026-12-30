@@ -522,6 +522,85 @@ def _display_target(fragments_path: str, script_dir: str) -> str:
     return rel if not rel.startswith("..") else fragments_path
 
 
+# Deterministic lexicon of unambiguous technical release tags so obvious
+# codec/source/resolution/HDR/audio tokens are classified without spending LLM
+# tokens. Maps lower-case token -> (category, section_hint).
+KNOWN_RELEASE_LEXICON: dict[str, tuple[str, str]] = {
+    "x264": ("codec", "Codecs"),
+    "x265": ("codec", "Codecs"),
+    "h264": ("codec", "Codecs"),
+    "h265": ("codec", "Codecs"),
+    "hevc": ("codec", "Codecs"),
+    "avc": ("codec", "Codecs"),
+    "av1": ("codec", "Codecs"),
+    "xvid": ("codec", "Codecs"),
+    "divx": ("codec", "Codecs"),
+    "10bit": ("codec", "Codecs"),
+    "8bit": ("codec", "Codecs"),
+    "hdr10": ("codec", "Codecs"),
+    "hdr10plus": ("codec", "Codecs"),
+    "dv": ("codec", "Codecs"),
+    "dovi": ("codec", "Codecs"),
+    "atmos": ("audio", "Audio"),
+    "truehd": ("audio", "Audio"),
+    "dts-hd": ("audio", "Audio"),
+    "dtshd": ("audio", "Audio"),
+    "ddp5": ("audio", "Audio"),
+    "eac3": ("audio", "Audio"),
+    "ac3": ("audio", "Audio"),
+    "aac": ("audio", "Audio"),
+    "flac": ("audio", "Audio"),
+    "opus": ("audio", "Audio"),
+    "bluray": ("source", "Sources"),
+    "blu-ray": ("source", "Sources"),
+    "bdrip": ("source", "Sources"),
+    "brrip": ("source", "Sources"),
+    "webrip": ("source", "Sources"),
+    "web-dl": ("source", "Sources"),
+    "webdl": ("source", "Sources"),
+    "hdtv": ("source", "Sources"),
+    "dvdrip": ("source", "Sources"),
+    "remux": ("source", "Sources"),
+    "2160p": ("resolution", "Resolutions"),
+    "1080p": ("resolution", "Resolutions"),
+    "720p": ("resolution", "Resolutions"),
+    "480p": ("resolution", "Resolutions"),
+    "uhd": ("resolution", "Resolutions"),
+    "repack": ("release", "Release"),
+    "proper": ("release", "Release"),
+    "internal": ("release", "Release"),
+    "multi": ("release", "Release"),
+}
+
+
+def classify_deterministic(rows: Sequence[tuple[int, str]],
+                           doc: FragmentsDoc
+                           ) -> tuple[list[Decision], list[tuple[int, str]]]:
+    """Split ``rows`` into unambiguous release tags resolved by
+    :data:`KNOWN_RELEASE_LEXICON` and remaining tokens for the model."""
+    resolved: list[Decision] = []
+    remaining: list[tuple[int, str]] = []
+    sections = [s.name for s in doc.sections if s.name]
+    default_section = sections[0] if sections else "General"
+    for count, token in rows:
+        hit = KNOWN_RELEASE_LEXICON.get(token.strip().lower())
+        if hit is not None:
+            category, hint = hit
+            section = next(
+                (s for s in sections if hint.lower() in s.lower()),
+                default_section,
+            )
+            resolved.append(Decision(
+                token=token,
+                category=category,
+                section=section,
+                reason="known technical release tag",
+            ))
+        else:
+            remaining.append((count, token))
+    return resolved, remaining
+
+
 def propose(rows: Sequence[tuple[int, str]],
             names: Sequence[str],
             *,
@@ -560,28 +639,49 @@ def propose(rows: Sequence[tuple[int, str]],
 
     batch = fresh[:MAX_CANDIDATES]
 
+    det_proposed: list[Decision] = []
     if models is None:
         models, why = llmroster.optional(llmroster.FRAGMENT_CLASSIFY)
         if not models:
             _detail("No model asked to classify fragment candidates: %s" % why)
             return None
+        det_proposed, batch = classify_deterministic(batch, doc)
+        if det_proposed:
+            _detail("Resolved %d known release tag(s) deterministically"
+                    % len(det_proposed))
 
-    samples = sample_names(names, [token for _count, token in batch])
-    request = prompt(batch, samples, doc)
+    used_model = "deterministic"
+    if batch:
+        samples = sample_names(names, [token for _count, token in batch])
+        request = prompt(batch, samples, doc)
 
-    def failed(name: str, error: llmclient.LlmError) -> None:
-        _log("No fragment classification from %s: %s" % (name, error))
+        def failed(name: str, error: llmclient.LlmError) -> None:
+            _log("No fragment classification from %s: %s" % (name, error))
 
-    with llmladder.metered(PURPOSE, _log, meter_file) as used:
-        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE,
-                              failed, search=llmladder.FIRST)
-    answer, used_model = given.text, given.served_by
+        with llmladder.metered(PURPOSE, _log, meter_file) as used:
+            given = llmladder.ask(models, SYSTEM, request, used, PURPOSE,
+                                  failed, search=llmladder.FIRST)
+        answer, used_model = given.text, given.served_by
 
-    if not answer:
-        return None
-
-    classification = parse_decisions(
-        answer, [token for _count, token in batch], doc.existing)
+        if not answer and not det_proposed:
+            return None
+        if answer:
+            classification = parse_decisions(
+                answer, [token for _count, token in batch], doc.existing)
+            if det_proposed:
+                classification = Classification(
+                    proposed=tuple(det_proposed) + classification.proposed,
+                    excluded=classification.excluded,
+                    rejected=classification.rejected,
+                )
+        else:
+            classification = Classification(
+                proposed=tuple(det_proposed), excluded=(), rejected=(),
+            )
+    else:
+        classification = Classification(
+            proposed=tuple(det_proposed), excluded=(), rejected=(),
+        )
 
     _log("Model (%s) classified %d fragment candidate(s): %d proposed, %d excluded"
          % (used_model,

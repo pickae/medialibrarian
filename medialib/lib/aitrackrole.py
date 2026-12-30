@@ -88,6 +88,30 @@ HIGH_CONFIDENCE = "high"
 MIN_REFERENCE_CUES = enums.MIN_REFERENCE_CUES
 MAX_REFERENCE_CUES = enums.MAX_REFERENCE_CUES
 
+
+def deterministic_subtitle_role(title: str) -> str | None:
+    """Match a subtitle track ``title`` against :data:`enums.SUBTITLE_ROLE_KEYWORDS`
+    before asking a language model."""
+    folded = shell_lower(title or "")
+    if not folded:
+        return None
+    for role, phrases in enums.SUBTITLE_ROLE_KEYWORDS.items():
+        if any(p in folded for p in phrases):
+            return role
+    return None
+
+
+def deterministic_audio_role(title: str) -> str | None:
+    """Match an audio track ``title`` against :data:`enums.AUDIO_ROLE_KEYWORDS`
+    before asking a language model."""
+    folded = shell_lower(title or "")
+    if not folded:
+        return None
+    for role, phrases in enums.AUDIO_ROLE_KEYWORDS.items():
+        if any(p in folded for p in phrases):
+            return role
+    return None
+
 # Margins around the deterministic thresholds where the heuristic is uncertain:
 # - subtitle cue ratio near FORCED_CUE_SHARE (0.25) or FULL_CUE_SHARE (0.60)
 # - subtitle SDH marker share near SDH_CUE_SHARE (0.10)
