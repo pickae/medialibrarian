@@ -362,13 +362,19 @@ def _shown(edition: editionchapters.Edition, times):
 
 
 def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
-                   found: cutmap.CutMap | None) -> str:
+                   found: cutmap.CutMap | None,
+                   exempt: Sequence[tuple[int, int]] = ()) -> str:
     """Whether the frames ``shown`` of the finished file are the frames of a cut's own
-    file, one for one."""
+    file, one for one. ``exempt`` gives the stretches of the finished file that were
+    encoded anew, which :func:`ownscenes.encoded_wrong` compares."""
     import numpy as np
 
     if len(shown) != len(own.times):
         return "it plays %d frames, not %d" % (len(shown), len(own.times))
+
+    def within_a_shot(first: int, end: int) -> bool:
+        return False
+
     if found is None:
         # The picture was copied: the same frames, not alike ones.
         apart = np.concatenate([
@@ -382,12 +388,27 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
                   for one in found.shared]
         places.sort(key=lambda place: -place.held)
         mine, theirs = cutmap._in_one_shape(made, own, places)
-        alike = cutmap._likeness(mine, theirs, np.arange(len(shown)), shown)
-        unlike = alike < cutmap.DIP * mine.floor
+        numbers = np.arange(len(shown))
+        alike = cutmap._likeness(mine, theirs, numbers, shown)
+        # What one of two masters washes out is no other scene, as in the map.
+        unlike = cutmap._unlike(mine, theirs, numbers, alike, shown)
+
+        def within_a_shot(first: int, end: int) -> bool:
+            """Whether no cut parts frames ``first`` to ``end`` from those around them
+            in either: a fade the two masters grade apart, not another scene."""
+            return end - first <= cutmap.LONGEST_DIP and all(
+                0 < at < len(shown)
+                and 1 - float(mine.unit[shown[at]] @ mine.unit[shown[at - 1]]) <= cutmap.SHOT
+                and float(theirs.change[at]) <= cutmap.SHOT for at in (first, end))
+    if exempt:
+        held = np.zeros(len(shown), bool)
+        for start, stop in exempt:
+            held |= (shown >= start) & (shown < stop)
+        unlike &= ~held
     # A flash or a damaged frame is no other scene.
     edges = np.flatnonzero(np.diff(np.concatenate([[0], unlike.astype(np.int8), [0]])))
     for first, end in edges.reshape(-1, 2):
-        if end - first >= cutmap.SWAPPED:
+        if end - first >= cutmap.SWAPPED and not within_a_shot(int(first), int(end)):
             return "%d frames at %s are not the cut's own" % (
                 end - first, _clock(float(own.times[first])))
     return ""
@@ -439,11 +460,13 @@ def _scenes_in(found: cutmap.CutMap, frames: Sequence[tuple[int, int]], times,
 
 def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
           longest: cutmap.Film, others: Sequence[tuple[cutmap.CutMap, cutmap.Film]],
-          which: Sequence[int] = ()) -> list[str]:
+          which: Sequence[int] = (),
+          encoded: Sequence[Sequence[tuple[int, int]]] = ()) -> list[str]:
     """What is wrong with the finished file at ``path``, read as ``made``. Each of its
     editions is played as the file itself says and compared with the cut's own file:
     the ``longest`` for the first, and the ``others`` for those after it. ``which``
-    are the numbers of the editions compared, where that is not all."""
+    are the numbers of the editions compared, where that is not all. ``encoded`` gives,
+    per compared edition, the stretches of scenes it had to encode anew."""
     editions = editionchapters.editions(path)
     if [one.name for one in editions] != [play.name for play in plays] \
             or not all(one.ordered for one in editions) \
@@ -457,9 +480,11 @@ def wrong(path: str, made: cutmap.Film, plays: Sequence[Play],
     compared = [editions[at] for at in which] if which else editions
     frames = [plays[at].frames for at in which] if which else [
         play.frames for play in plays]
-    for edition, played_frames, (found, film) in zip(compared, frames, own, strict=True):
+    for number, (edition, played_frames, (found, film)) in enumerate(
+            zip(compared, frames, own, strict=True)):
         shown = _shown(edition, times)
-        why = _picture_wrong(made, shown, film, found)
+        why = _picture_wrong(made, shown, film, found,
+                             encoded[number] if number < len(encoded) else ())
         frame = cutmap._middle_step(film.times)
         length = float(film.times[-1] - film.times[0]) + frame
         if edition.chapters[0].start == 0:

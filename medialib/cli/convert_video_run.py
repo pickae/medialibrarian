@@ -322,7 +322,7 @@ class Run:
         # Film grain: measure THIS source, which is how strongly the encoder
         # denoises it. What the encode then lost is given back in finish().
         source_grain = ""
-        if settings.grain_probe_wanted:
+        if rules.measures_noise(settings):
             pausecontrol.wait_while_paused()
             settings.grain_level = videograin.grain_level_for(
                 source, relative, videosource._media_duration,
@@ -343,7 +343,7 @@ class Run:
                 shutil.rmtree(directory, ignore_errors=True)
                 self.count("skipped")
                 return None
-        if (settings.grain_probe_wanted and not enlarged
+        if (rules.measures_noise(settings) and not enlarged
                 and resolutions.tier_of(enc_width, enc_height) == "2160p"):
             self._settle_removal(plan, width, height, whole_frames)
         return width, height, sar
@@ -367,7 +367,14 @@ class Run:
             return
         chosen = finetexture.removal(level, megabits)
         settings.grain_level = str(chosen.level)
-        settings.softer = chosen.softer
+        # How much softer is in libsvtav1's levels: what the denoise leaves
+        # in has to be paid for, by whichever denoised. A GPU filter ahead of
+        # a software encode leaves its synthesis and rate control exactly as
+        # they are, so it pays for what it keeps as always; av1Nvenc's scrub
+        # is a pipeline around the encode of its own, calibrated without the
+        # softer level.
+        settings.softer = (0 if settings.encoder == "av1_nvenc"
+                           else chosen.softer)
         if chosen.level == level:
             log("Noise removal: at full strength, the noise costs %.1f Mbit/s: %s"
                 % (megabits, plan.relative))
@@ -375,8 +382,8 @@ class Run:
         log("Noise removal: weakened from %d to %d to keep fine texture, the noise "
             "costs only %.1f Mbit/s%s: %s"
             % (level, chosen.level, megabits,
-               "" if settings.quality_given or not chosen.softer
-               else ", and encoded %d levels softer" % chosen.softer,
+               "" if settings.quality_given or not settings.softer
+               else ", and encoded %d levels softer" % settings.softer,
                plan.relative))
 
     def _settle_deinterlacing(self, plan: Plan) -> None:
@@ -515,6 +522,8 @@ class Run:
             reframed=bool(settings.crop) or (str(enc_width), str(enc_height))
             != (str(width), str(height)))
 
+        self._settle_decoding(plan)
+
         # A hardware encode uses one chunk per NVENC engine so the GPU's engines
         # all stay busy; a software encode uses the resolution-driven count that
         # fills the CPU cores.
@@ -535,6 +544,18 @@ class Run:
         else:
             self._settle_chunks(plan, count)
         self._settle_quality_note(plan, enc_width, enc_height)
+
+    def _settle_decoding(self, plan: Plan) -> None:
+        """Whether an NVENC encode is decoded on its own card, which saves the way
+        through the iGPU, or as everything else is."""
+        settings = plan.settings
+        if not settings.hardware_encode or settings.upscale_size:
+            return
+        settings.nvdec = probes.nvdec_decodes(rules.video_source_for(
+            plan.relative, settings.input_dir, settings.dolby_vision_source))
+        if not settings.nvdec and not safety.abort_requested():
+            log("Hardware decode: the NVIDIA GPU cannot decode this one, using %s: %s"
+                % ("the iGPU" if settings.decode_accel else "software", plan.relative))
 
     def _settle_chunks(self, plan: Plan, count: int) -> None:
         """Where the file is cut into its ``count`` chunks, each cut on a change of picture

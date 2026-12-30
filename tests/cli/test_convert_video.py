@@ -738,6 +738,14 @@ class TestBuildVideoArgs:
         built = build("-c:v libsvtav1 -crf 30", grain_level="12")
         assert "film-grain=12:film-grain-denoise=1" in built
 
+    def test_the_gpu_filter_takes_the_denoise_off_the_encoder(self, build):
+        """Asking the encoder to denoise a picture the filter has already
+        taken care of would spend the CPU time the filter is there to save."""
+        built = build("-c:v libsvtav1 -crf 30", grain_level="12",
+                      scrub_binary="/bin/scrub")
+        assert "film-grain=12" in built
+        assert "film-grain-denoise" not in built
+
     def test_svt_av1_essential_strips_qm_min_zero_and_keeps_other_qm_min(
             self, build):
         built = build(self.ROW, svt_av1_essential=True)
@@ -1313,13 +1321,98 @@ class TestSvtBuildRank:
         settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay")
         assert startup._settle_grain(settings, "") == ("0", True)
         assert startup._settle_grain(settings, "0") == ("0", True)
+        assert startup._settle_grain(settings, "scrub") == ("0", True)
         assert startup._settle_grain(settings, "off") == ("0", False)
         assert startup._settle_grain(settings, "15") == ("15", False)
         settings.video_profile = "av1Animation"
         assert startup._settle_grain(settings, "") == ("0", False)
         assert startup._settle_grain(settings, "0") == ("0", True)
+        assert startup._settle_grain(settings, "scrub") == ("0", True)
         settings.encoder = "libx265"
         assert startup._settle_grain(settings, "0") == ("0", False)
+
+    def test_nvenc_gives_grain_back_only_when_asked(self):
+        from medialib.cli import convert_video_startup as startup
+        settings = cv.Settings(encoder="av1_nvenc", video_profile="av1Nvenc")
+        assert startup._settle_grain(settings, "") == ("0", False)
+        assert startup._settle_grain(settings, "off") == ("0", False)
+        assert startup._settle_grain(settings, "0") == ("0", True)
+        assert startup._settle_grain(settings, "scrub") == ("0", True)
+
+    @pytest.mark.parametrize("profile, grain, refused", [
+        ("av1Nvenc", "", ""), ("av1Nvenc", "0", ""), ("av1Nvenc", "scrub", ""),
+        ("av1Nvenc", "off", ""), ("av1Nvenc", "12", "takes -g 0, scrub or off"),
+        ("av1BluRay", "scrub", ""),
+        ("hevcNvenc", "0", "only applies to the AV1 profiles"),
+    ])
+    def test_which_grain_a_profile_takes(self, profile, grain, refused):
+        from medialib.cli import convert_video_startup as startup
+        said = startup._validate(cv.Settings(video_profile=profile),
+                                 cv.profile_args(cv.video_profiles(), profile), grain, "")
+        assert refused in said and bool(said) == bool(refused)
+
+    def test_only_what_is_to_be_taken_out_is_measured_ahead(self):
+        nvenc = {"encoder": "av1_nvenc", "grain_probe_wanted": True}
+        assert not cv.measures_noise(cv.Settings(**nvenc))
+        scrub = cv.Settings(**nvenc, scrub_binary="/bin/scrub")
+        assert cv.measures_noise(scrub)
+        assert not cv.scrubs_grain(scrub)
+        scrub.grain_level = "12"
+        assert cv.scrubs_grain(scrub)
+        scrub.upscale_size = "1920x1080"
+        assert not cv.scrubs_grain(scrub)
+
+    def test_grain_work_is_only_pursued_where_there_is_some(self):
+        from medialib.cli import convert_video_startup as startup
+        settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay")
+        assert startup._grain_work_possible(settings)
+        settings.grain_option = "off"
+        assert not startup._grain_work_possible(settings)
+        settings.grain_option = ""
+        settings.video_profile = "av1Animation"
+        assert not startup._grain_work_possible(settings)
+        settings.video_profile = "av1BluRay"
+        settings.grain_option = "12"
+        assert startup._grain_work_possible(settings)
+
+    def test_the_software_scrub_is_proven_on_the_card_or_not_used(
+            self, monkeypatch):
+        from medialib.cli import convert_video_startup as startup
+        from medialib.lib import gpu
+        said = []
+        monkeypatch.setattr(startup, "log", lambda line: said.append(line))
+        settings = cv.Settings(encoder="libsvtav1", video_profile="av1BluRay")
+
+        monkeypatch.setattr(gpu, "card_mib", lambda: None)
+        startup._settle_software_scrub(settings)
+        assert not settings.scrub_binary
+        assert len(said) == 1 and "no NVIDIA card" in said[0]
+
+        said.clear()
+        monkeypatch.setattr(gpu, "card_mib", lambda: 8192)
+
+        def no_toolkit():
+            raise startup.grainscrub.Unavailable("nvcc is nowhere")
+        monkeypatch.setattr(startup.grainscrub, "settle", no_toolkit)
+        startup._settle_software_scrub(settings)
+        assert not settings.scrub_binary
+        assert len(said) == 1 and "nvcc is nowhere" in said[0]
+
+        made = []
+        said.clear()
+        monkeypatch.setattr(startup.grainscrub, "settle", lambda: "/bin/scrub")
+        monkeypatch.setattr(startup.grainscrub, "works",
+                            lambda binary: made.append(binary))
+        startup._settle_software_scrub(settings)
+        assert settings.scrub_binary == "/bin/scrub"
+        assert made == ["/bin/scrub"]
+        assert said == []
+
+    def test_the_filters_come_out_of_the_arguments(self):
+        assert cv.without_filters("-c:v x -vf crop=1:2,scale=3:4 -cq 5") == (
+            "crop=1:2,scale=3:4", "-c:v x -cq 5")
+        assert cv.without_filters("-c:v x -vf crop=1:2") == ("crop=1:2", "-c:v x")
+        assert cv.without_filters("-c:v x") == ("", "-c:v x")
 
     BUILDS = {
         "/bin/mainline": ("mainline", (4, 3, 1)),

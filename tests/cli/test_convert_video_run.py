@@ -125,6 +125,22 @@ def test_a_clean_film_keeps_its_fine_texture(removed):
     assert (settings.grain_level, settings.softer) == ("4", 4)
 
 
+def test_a_software_encode_pays_for_what_it_keeps_on_the_GPU_as_always(
+        removed):
+    """The GPU filter stands in for the encoder's denoise; the texture it
+    leaves in is paid for exactly as the encoder's own denoise would have,
+    so the same command makes the same film on any machine."""
+    settings, _asked = removed(megabits=5.0, encoder="libsvtav1",
+                               scrub_binary="/bin/scrub")
+    assert (settings.grain_level, settings.softer) == ("4", 4)
+
+
+def test_av1Nvencs_scrub_is_calibrated_without_the_softer_level(removed):
+    settings, _asked = removed(megabits=5.0, encoder="av1_nvenc",
+                               scrub_binary="/bin/scrub")
+    assert (settings.grain_level, settings.softer) == ("4", 0)
+
+
 @pytest.mark.parametrize("megabits", [30.0, None])
 def test_a_grainy_or_unmeasured_film_is_denoised_as_measured(removed, megabits):
     settings, asked = removed(megabits=megabits)
@@ -275,6 +291,30 @@ class TestTheHardwareDecodeLadder:
                             lambda: probed.append(1) or True)
         flags, _said = startup._decode_accel()
         assert (flags, probed) == ("", [])
+
+
+class TestDecodingForNvenc:
+    """An NVENC encode is decoded on its own card where that can decode the file."""
+
+    pytestmark = pytest.mark.pure
+
+    @pytest.mark.parametrize("values, decodes, flags, said", [
+        ({"hardware_encode": True}, True, ["-hwaccel", "cuda"], ""),
+        ({"hardware_encode": True}, False, ["-hwaccel", "vaapi"], "using the iGPU"),
+        ({"hardware_encode": True, "decode_accel": ""}, False, [], "using software"),
+        ({}, True, ["-hwaccel", "vaapi"], ""),
+        ({"hardware_encode": True, "upscale_size": "1920x1080"}, True,
+         ["-hwaccel", "vaapi"], ""),
+    ])
+    def test_which_decoder_a_file_gets(self, monkeypatch, values, decodes, flags, said):
+        lines = []
+        monkeypatch.setattr(run_module, "log", lines.append)
+        monkeypatch.setattr(probes, "nvdec_decodes", lambda path: decodes)
+        settings = rules.Settings(**{"decode_accel": "-hwaccel vaapi", **values})
+        plan = types.SimpleNamespace(relative="film.mkv", settings=settings)
+        run_module.Run(settings)._settle_decoding(plan)
+        assert rules.encode_decode_args(settings) == flags
+        assert said in "".join(lines) and bool(lines) == bool(said)
 
 
 class TestTheArgumentsOfOneChunk:

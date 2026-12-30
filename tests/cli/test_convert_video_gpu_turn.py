@@ -2,15 +2,17 @@
 
 An NVENC encode, and one through the upscaler, run in the GPU's turn for
 their kind (:mod:`medialib.lib.gpu`), so a language model is not loaded onto
-the card under them; a software encode waits for nothing.
+the card under them; a software encode waits for nothing - unless its grain
+filter runs on the card, which is a job of its own kind and takes its turn
+like any other.
 """
 
 import contextlib
 import sys
-import types
 
 import pytest
 
+from medialib.cli import convert_video as rules
 from medialib.cli import convert_video_encode as encode
 from medialib.cli import convert_video_hdr as hdr
 from medialib.lib import gpu
@@ -22,8 +24,7 @@ _SOFTWARE = "-c:v libsvtav1 -preset 4"
 
 
 def _settings(upscale="", to_hdr10=False):
-    return types.SimpleNamespace(upscale_size=upscale,
-                                 dolby_vision_to_hdr10=to_hdr10)
+    return rules.Settings(upscale_size=upscale, dolby_vision_to_hdr10=to_hdr10)
 
 
 @pytest.mark.parametrize("upscale, args, job", [
@@ -34,6 +35,25 @@ def _settings(upscale="", to_hdr10=False):
 ])
 def test_the_job_is_what_runs_on_the_card(upscale, args, job):
     assert encode.card_job(_settings(upscale), args) == job
+
+
+def test_the_grain_filter_takes_its_share_of_the_card():
+    settings = rules.Settings(scrub_binary="/bin/scrub", grain_level="20")
+    assert encode.card_job(settings, _NVENC) == (
+        gpu.NVENC, encode.NVENC_MIB + encode.SCRUB_MIB)
+
+
+def test_a_software_encode_that_scrubs_is_a_job_on_the_card():
+    """The filter is the only thing of that encode on the card, so it is
+    waited for by free memory like any other job."""
+    settings = rules.Settings(scrub_binary="/bin/scrub", grain_level="20")
+    assert encode.card_job(settings, _SOFTWARE) == (gpu.SCRUB,
+                                                    encode.SCRUB_MIB)
+
+
+def test_decoding_beside_the_encode_takes_its_share_of_the_card():
+    assert encode.card_job(rules.Settings(nvdec=True), _NVENC) == (
+        gpu.NVENC, encode.NVENC_MIB + encode.NVDEC_MIB)
 
 
 def test_converting_dolby_vision_to_hdr10_is_a_job_on_the_card():

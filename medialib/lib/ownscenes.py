@@ -29,7 +29,7 @@ from typing import Any, NamedTuple
 from medialib.lib import cutmap, formatting, mediaprobe, toolcapture
 
 __all__ = ["CODECS", "Look", "NotAdded", "Picture", "Scene", "Wanted", "add",
-           "differences", "look", "plays_on"]
+           "differences", "encoded_wrong", "look", "plays_on"]
 
 # How a scene is encoded for a film in each codec. The scenes are short, so quality
 # comes before size. x264's stream gets a header number of its own, which leaves the
@@ -97,12 +97,15 @@ class Wanted(NamedTuple):
 
 class Scene(NamedTuple):
     """An added scene: the ``file`` it is in, ``lead`` frames of which come before it and
-    ``frames`` are its own, and ``why`` it was encoded, "" for a copied one."""
+    ``frames`` are its own, and ``why`` it was encoded, "" for a copied one. An encoded
+    one keeps what it was made from: ffmpeg's words for the ``source``, and the filters."""
 
     file: str
     lead: int
     frames: int
     why: str
+    source: tuple[str, ...] = ()
+    filters: str = ""
 
 
 class Picture(NamedTuple):
@@ -239,14 +242,34 @@ def _copied(wanted: Wanted, codec: str, repeat: bool, dest: str) -> Scene:
                  wanted.end - wanted.first, "")
 
 
+# What an untagged SDR scene is taken to be: the standing of SDR pictures, Rec.709.
+# zimg plans no conversion out of a colorspace it is not told, so without these words
+# a rip whose picture carries no tags could not be encoded into an HDR film at all.
+_SDR_WORDS = (("space", "colorspace"), ("primaries", "color_primaries"),
+              ("transfer", "color_trc"))
+
+
+def _tagged(scene: Look) -> str:
+    """The ``setparams`` forcing whatever the scene does not say of its color onto
+    Rec.709; "" where it says all of it, or is an HDR picture, whose missing words are
+    not guessed at."""
+    if scene.hdr:
+        return ""
+    missing = [word for attr, word in _SDR_WORDS if not getattr(scene, attr)]
+    if not missing:
+        return ""
+    return "setparams=%s," % ":".join("%s=bt709" % word for word in missing)
+
+
 def _light(film: Look, scene: Look) -> str:
     """The filters that bring a scene to the film's dynamic range; "" where it has it.
     An SDR scene is shown as bright as SDR is, without highlights made up for it."""
     if film.hdr == scene.hdr and (not film.hdr or film.transfer == scene.transfer):
         return ""
     if film.hdr:
-        return ("zscale=t=linear:npl=%d,format=gbrpf32le,zscale=p=bt2020:t=%s:m=bt2020nc:"
-                "r=tv:npl=%d," % (_WHITE, film.transfer, _WHITE))
+        return (_tagged(scene)
+                + "zscale=t=linear:npl=%d,format=gbrpf32le,zscale=p=bt2020:t=%s:m=bt2020nc:"
+                  "r=tv:npl=%d," % (_WHITE, film.transfer, _WHITE))
     return ("zscale=t=linear:npl=%d,format=gbrpf32le,zscale=p=bt709,"
             "tonemap=mobius,zscale=t=bt709:m=bt709:r=tv," % _WHITE)
 
@@ -281,16 +304,47 @@ def _encoded(wanted: Wanted, film: Look, scene: Look, bars: tuple[str, str], why
         ("-color_trc", film.transfer), ("-color_primaries", film.primaries),
         ("-colorspace", film.space)) if value for word in (name, value)]
     count = wanted.end - wanted.first
-    _run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss",
-          "%.4f" % max(0.0, float(wanted.times[wanted.first]) - start),
-          "-i", wanted.path, "-map", "0:v:0", "-frames:v", str(count),
-          "-vf", "%s%sformat=%s,setpts=PTS-STARTPTS" % (
-              _light(film, scene), _fitted(film, scene, bars), film.pixels),
+    source = ("-ss", "%.4f" % max(0.0, float(wanted.times[wanted.first]) - start),
+              "-i", wanted.path, "-map", "0:v:0", "-frames:v", str(count))
+    filters = "%s%sformat=%s,setpts=PTS-STARTPTS" % (
+        _light(film, scene), _fitted(film, scene, bars), film.pixels)
+    _run(["ffmpeg", "-nostdin", "-v", "error", "-y", *source, "-vf", filters,
           "-fps_mode", "passthrough", *coder, *colors, dest],
          "its picture could not be encoded")
     if len(_shown_at(dest)) != count:
         raise NotAdded("its picture could not be encoded frame for frame")
-    return Scene(dest, 0, count, why)
+    return Scene(dest, 0, count,
+                 why + ("; picture carries no color tags, read as bt709"
+                        if film.hdr and _tagged(scene) else ""), source, filters)
+
+
+def encoded_wrong(picture: Picture, made: cutmap.Film) -> str:
+    """Whether the scenes that were encoded are not in the finished file, read as
+    ``made``, as they were to be: their source is put through the same filters again and
+    held against them frame for frame. "" where all are. A likeness to the source itself
+    would say nothing, as another dynamic range has other brightnesses."""
+    import numpy as np
+
+    crop = cutmap._shape(made.path).crop
+    small = "%sscale=%d:%d:flags=area,format=gray" % (
+        "crop=%s," % crop if crop else "", cutmap.WIDTH, cutmap.HEIGHT)
+    for (first, end), scene in zip(picture.places, picture.scenes, strict=True):
+        if not scene.why:
+            continue
+        done = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", *scene.source, "-vf",
+             scene.filters + "," + small, "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        size = cutmap.WIDTH * cutmap.HEIGHT
+        meant = np.frombuffer(done.stdout[:len(done.stdout) // size * size],
+                              np.uint8).reshape(-1, size)
+        there = made.frames[first:end]
+        if len(meant) != len(there):
+            return "a scene encoded anew has %d frames, not %d" % (len(there), len(meant))
+        apart = np.abs(there.astype(np.int16) - meant).mean(1) > _ALIKE
+        if cutmap._longest_run(apart) >= min(cutmap.SWAPPED, len(apart)):
+            return "%d frames of a scene encoded anew are not its own" % int(apart.sum())
+    return ""
 
 
 # --- the picture ------------------------------------------------------------------------

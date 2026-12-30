@@ -2,8 +2,10 @@
 
 A JOB is any other work medialib puts on the card, named by its kind: a
 whisper process (:data:`WHISPER`), an av1gpu call (:data:`AV1GPU`), a video
-encode on NVENC (:data:`NVENC`) or through the upscaler (:data:`UPSCALE`),
-a Dolby Vision picture being converted to HDR10 (:data:`DOLBY_VISION`),
+encode on NVENC (:data:`NVENC`), through the upscaler (:data:`UPSCALE`) or
+with its film grain taken out on the card ahead of a software encode
+(:data:`SCRUB`), a Dolby Vision picture being converted to HDR10
+(:data:`DOLBY_VISION`),
 OCR of picture subtitles and scanned PDFs (:data:`OCR`), a book being narrated
 (:data:`NARRATION`). The model and the jobs take turns, as either can fill the
 card. Everything that uses it holds a CLAIM of its kind while it does:
@@ -58,8 +60,8 @@ try:
 except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
-__all__ = ["WHISPER", "AV1GPU", "NVENC", "UPSCALE", "DOLBY_VISION", "OCR",
-           "NARRATION", "MODEL",
+__all__ = ["WHISPER", "AV1GPU", "NVENC", "UPSCALE", "SCRUB", "DOLBY_VISION",
+           "OCR", "NARRATION", "MODEL",
            "DIRECTORY_VARIABLE", "MODEL_GB_VARIABLE", "TurnAborted", "claim", "is_job", "held",
            "held_job", "require", "wanted", "job_wanted", "card_mib",
            "free_mib", "model_mib", "budget_mib", "nvidia_smi", "records",
@@ -69,6 +71,7 @@ WHISPER = "whisper"
 AV1GPU = "av1gpu"
 NVENC = "nvenc"
 UPSCALE = "upscale"
+SCRUB = "scrub"
 DOLBY_VISION = "dolbyvision"
 OCR = "ocr"
 NARRATION = "narration"
