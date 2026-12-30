@@ -921,8 +921,27 @@ def _count_tracks(path: str) -> int:
                or [])
 
 
+def _encoded_spans(added: _Added | None,
+                   pairs: Sequence[_Pair]) -> list[list[tuple[int, int]]]:
+    """Where the scenes the picture had to encode anew sit in the finished file, by
+    pair: those are held against their source as it was converted, not against the cut's
+    own file, whose brightnesses are others in another dynamic range."""
+    if added is None:
+        return [[] for _ in pairs]
+    spans: list[list[tuple[int, int]]] = [[] for _ in pairs]
+    for number, made_scene in enumerate(added.picture.scenes):
+        if not made_scene.why:
+            continue
+        place = added.picture.places[number]
+        for at, pair in enumerate(pairs):
+            if added.scenes[number].pair is pair:
+                spans[at].append(place)
+                break
+    return spans
+
+
 def _wrong(made: str, pairs: Sequence[_Pair], plays: Sequence[multicut.Play],
-           added: int) -> list[str]:
+           added: int, scenes: _Added | None = None) -> list[str]:
     """What is wrong with the finished file, compared with each cut's own."""
     had = _count_tracks(pairs[0].backbone.path)
     if _count_tracks(made) != had + added:
@@ -932,11 +951,16 @@ def _wrong(made: str, pairs: Sequence[_Pair], plays: Sequence[multicut.Play],
     for at, pair in enumerate(pairs):
         by.setdefault((pair.aspect, pair.audio[0]), []).append(at)
     said: list[str] = []
-    for (aspect, audio), which in by.items():
+    encoded = _encoded_spans(scenes, pairs)
+    for number, ((aspect, audio), which) in enumerate(by.items()):
         film = cutmap.read(made, audio, aspect=aspect)
+        if scenes and not number and (
+                why := ownscenes.encoded_wrong(scenes.picture, film)):
+            said.append(why)
         said += multicut.wrong(made, film, plays, pairs[which[0]].longest, [
             (pairs[at].found, pairs[at].film) for at in which],
-            [0, *(at + 1 for at in which)])
+            [0, *(at + 1 for at in which)],
+            encoded=((), *(encoded[at] for at in which)))
     return said
 
 
@@ -976,7 +1000,7 @@ def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None],
         made = _muxed(backbone, tracks, plays, files, scratch, added)
         safety.exit_if_aborted()
         log("  checking every frame of it against the cuts")
-        wrong = _wrong(made, joined, plays, len(tracks))
+        wrong = _wrong(made, joined, plays, len(tracks), added)
         if wrong:
             raise _NotWritten("the finished file is not right: " + "; ".join(wrong))
         safety.exit_if_aborted()
