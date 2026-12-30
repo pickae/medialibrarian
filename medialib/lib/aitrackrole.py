@@ -33,7 +33,7 @@ from medialib.lib import (
     enums,
     languages,
     llmclient,
-    llmladder,
+    llmjudge,
     llmroster,
     runlog,
     settings,
@@ -600,11 +600,12 @@ def _ask(
         _log("    Track role not classified by %s: %s"
              % (name, error))
 
-    with llmladder.metered(
-            PURPOSE, _detail, meter_file, indent="    ") as used:
-        given = llmladder.ask(models, SYSTEM, prompt_text, used, PURPOSE,
-                              failed)
-    answer = given.text
+    given = llmjudge.ask_json(
+        llmroster.TRACK_ROLE, SYSTEM, prompt_text,
+        purpose=PURPOSE, models=models, meter_file=meter_file,
+        log=_detail, on_error=failed, indent="    ",
+    )
+    answer = given.raw
     if not answer:
         return None
     return parse_verdict(answer, allowed)

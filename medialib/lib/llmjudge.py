@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Generic, TypeVar, overload
 
 from medialib.lib import (
     enums,
@@ -40,6 +40,8 @@ __all__ = [
     "capable_models",
     "parse_single",
     "parse_batch",
+    "Answer",
+    "ask_json",
     "ask_single",
     "ask_batch",
     "ChoiceVerdict",
@@ -152,6 +154,94 @@ def parse_batch(text: str, key: str, expected: set[int],
     return results
 
 
+@dataclass(frozen=True)
+class Answer(Generic[T]):
+    """Outcome of a single :func:`ask_json` call, carrying both the parsed
+    value and ladder metadata (which model answered, raw text, and whether
+    the ladder stopped due to a transient ``not_now`` failure)."""
+
+    value: T | None = None
+    model: str = ""
+    served_by: str = ""
+    raw: str = ""
+    not_now: bool = False
+
+
+@overload
+def ask_json(task: llmroster.Task, system: str, prompt: str,
+             parser: None = None, *,
+             purpose: str = "",
+             models: Sequence[llmclient.Llm] | None = None,
+             meter_file: str = "",
+             search: str = "",
+             images: Sequence[str] = (),
+             instructed: bool = False,
+             log: Callable[[str], None] = runlog.log,
+             detail: Callable[[str], None] = runlog.detail,
+             on_error: Callable[[str, llmclient.LlmError], None] | None = None,
+             into: modelmeter.Usage | None = None,
+             indent: str = "") -> Answer[None]: ...
+
+
+@overload
+def ask_json(task: llmroster.Task, system: str, prompt: str,
+             parser: Callable[[dict], T | None], *,
+             purpose: str = "",
+             models: Sequence[llmclient.Llm] | None = None,
+             meter_file: str = "",
+             search: str = "",
+             images: Sequence[str] = (),
+             instructed: bool = False,
+             log: Callable[[str], None] = runlog.log,
+             detail: Callable[[str], None] = runlog.detail,
+             on_error: Callable[[str, llmclient.LlmError], None] | None = None,
+             into: modelmeter.Usage | None = None,
+             indent: str = "") -> Answer[T]: ...
+
+
+def ask_json(task: llmroster.Task, system: str, prompt: str,
+             parser: Callable[[dict], T | None] | None = None, *,
+             purpose: str = "",
+             models: Sequence[llmclient.Llm] | None = None,
+             meter_file: str = "",
+             search: str = "",
+             images: Sequence[str] = (),
+             instructed: bool = False,
+             log: Callable[[str], None] = runlog.log,
+             detail: Callable[[str], None] = runlog.detail,
+             on_error: Callable[[str, llmclient.LlmError], None] | None = None,
+             into: modelmeter.Usage | None = None,
+             indent: str = "") -> Answer[T]:
+    """Ask a model ladder one structured JSON question and return an
+    :class:`Answer` with the parsed value (when ``parser`` is given) and
+    ladder metadata."""
+    ladder = capable_models(task, models=models, search=search,
+                            purpose=purpose or task.name, vision=bool(images))
+    if not ladder:
+        return Answer()
+    sys_prompt = system
+    if instructed:
+        extra = instructions.section(task)
+        if extra:
+            sys_prompt = sys_prompt + "\n\n" + extra
+
+    def _default_failed(name: str, error: llmclient.LlmError) -> None:
+        detail("    %s (%s) failed: %s" % (purpose or task.name, name, error))
+
+    failed = on_error or _default_failed
+    with llmladder.metered(purpose or task.name, log, meter_file,
+                           into=into, indent=indent) as usage:
+        given = llmladder.ask(ladder, sys_prompt, prompt, usage,
+                              purpose or task.name, failed,
+                              search=search, images=images)
+    if not given.text:
+        return Answer(model=given.model, served_by=given.served_by,
+                      raw="", not_now=given.not_now)
+    parsed = parse_single(given.text, parser) if parser is not None else None
+    return Answer(value=parsed, model=given.model, served_by=given.served_by,
+                  raw=given.text, not_now=given.not_now)
+
+
 def ask_single(task: llmroster.Task, system: str, prompt: str,
                parser: Callable[[dict], T | None], *,
                purpose: str = "",
@@ -163,26 +253,10 @@ def ask_single(task: llmroster.Task, system: str, prompt: str,
                log: Callable[[str], None] = runlog.log,
                detail: Callable[[str], None] = runlog.detail) -> T | None:
     """Ask a model ladder one structured JSON question and parse its verdict."""
-    ladder = capable_models(task, models=models, search=search,
-                            purpose=purpose or task.name, vision=bool(images))
-    if not ladder:
-        return None
-    sys_prompt = system
-    if instructed:
-        extra = instructions.section(task)
-        if extra:
-            sys_prompt = sys_prompt + "\n\n" + extra
-
-    def failed(name: str, error: llmclient.LlmError) -> None:
-        detail("    %s (%s) failed: %s" % (purpose or task.name, name, error))
-
-    with llmladder.metered(purpose or task.name, log, meter_file) as usage:
-        answer = llmladder.ask(ladder, sys_prompt, prompt, usage,
-                               purpose or task.name, failed,
-                               search=search, images=images)
-        if not answer:
-            return None
-        return parse_single(answer.text, parser)
+    return ask_json(task, system, prompt, parser,
+                    purpose=purpose, models=models, meter_file=meter_file,
+                    search=search, images=images, instructed=instructed,
+                    log=log, detail=detail).value
 
 
 def ask_batch(task: llmroster.Task, items: Sequence[I],
@@ -247,6 +321,28 @@ class ChoiceVerdict:
     reason: str = ""
 
 
+_DEFAULT_ITEM_BATCHING = llmbatch.Batching(
+    "", item_tokens=120, answer_tokens=80, base_tokens=1500,
+)
+_DEFAULT_MAX_BATCH = 50
+
+
+def _items_batch_size(task: llmroster.Task, llm: llmclient.Llm,
+                      batch_size: int | None) -> int:
+    """How many items one :func:`ask_items` request sends together, bounded by
+    :mod:`llmbatch` and the model's context window when known."""
+    if task.batching is not None:
+        size = llmroster.batch_size(task, llm)
+        return max(1, min(size, batch_size)) if batch_size else max(1, size)
+    cap = batch_size if batch_size and batch_size >= 1 else _DEFAULT_MAX_BATCH
+    context = getattr(llm, "context_tokens", None)
+    if isinstance(context, int) and not isinstance(context, bool):
+        fitted = llmbatch.fit(_DEFAULT_ITEM_BATCHING, context,
+                              llmbatch.effort_of(llm))
+        return max(1, min(cap, fitted))
+    return cap
+
+
 def ask_items(
     task: llmroster.Task,
     system: str,
@@ -259,10 +355,12 @@ def ask_items(
     meter_file: str = "",
     preamble: str = "",
     search: str = "",
+    batch_size: int | None = None,
     log: Callable[[str], None] = runlog.say,
     detail: Callable[[str], None] = runlog.detail,
 ) -> dict[int, ChoiceVerdict]:
-    """Ask a model to judge a numbered list of ``items`` and return validated
+    """Ask a model to judge a numbered list of ``items`` in
+    :mod:`llmbatch`-sized batches and return validated
     ``{1-based id: ChoiceVerdict}`` answers.
 
     Expects the model to return a JSON array of objects containing ``id``,
@@ -277,57 +375,67 @@ def ask_items(
     if not ladder:
         return {}
 
-    lines = [render_item(idx, item) for idx, item in enumerate(items, 1)]
-    user_prompt = (preamble + "\n" if preamble else "") + "\n".join(lines) + "\n"
+    per_request = _items_batch_size(task, ladder[0], batch_size)
+    indexed = list(enumerate(items, 1))
+    chunks = llmbatch.split(indexed, per_request)
 
     def failed(name: str, error: llmclient.LlmError) -> None:
         detail("    %s (%s) failed: %s" % (purpose or task.name, name, error))
 
-    with llmladder.metered(purpose or task.name, log, meter_file) as usage:
-        given = llmladder.ask(
-            ladder,
-            instructions.section(task) + system,
-            user_prompt,
-            usage,
-            purpose or task.name,
-            failed,
-            search=search,
-        )
-    if not given.text:
-        return {}
-
-    found = llmclient.longest_json(given.text)
-    if isinstance(found, dict):
-        for val in found.values():
-            if isinstance(val, list):
-                found = val
-                break
-    if not isinstance(found, list):
-        return {}
-
-    valid_ids = set(range(1, len(items) + 1))
+    sys_prompt = instructions.section(task) + system
     verdicts: dict[int, ChoiceVerdict] = {}
-    for entry in found:
-        if not isinstance(entry, dict):
-            continue
-        raw_id = entry.get("id")
-        if not isinstance(raw_id, int) or isinstance(raw_id, bool) or raw_id not in valid_ids:
-            continue
-        raw_choice = entry.get("choice")
-        if choices:
-            choice = normalize_choice(raw_choice, choices)
-        elif isinstance(raw_choice, str):
-            choice = " ".join(raw_choice.strip().split())
-        else:
-            choice = ""
-        if not choice:
-            continue
-        raw_conf = str(entry.get("confidence") or "").strip().lower()
-        if raw_conf not in _CONFIDENCE_RANK:
-            continue
-        verdicts[raw_id] = ChoiceVerdict(
-            choice=choice,
-            confidence=raw_conf,
-            reason=bounded_reason(entry.get("reason")),
-        )
+
+    with llmladder.metered(purpose or task.name, log, meter_file) as usage:
+        for chunk in chunks:
+            lines = [render_item(idx, item) for idx, item in chunk]
+            user_prompt = ((preamble + "\n" if preamble else "")
+                           + "\n".join(lines) + "\n")
+            given = llmladder.ask(
+                ladder,
+                sys_prompt,
+                user_prompt,
+                usage,
+                purpose or task.name,
+                failed,
+                search=search,
+            )
+            if not given.text:
+                if given.not_now:
+                    break
+                continue
+
+            found = llmclient.longest_json(given.text)
+            if isinstance(found, dict):
+                for val in found.values():
+                    if isinstance(val, list):
+                        found = val
+                        break
+            if not isinstance(found, list):
+                continue
+
+            valid_ids = {idx for idx, _item in chunk}
+            for entry in found:
+                if not isinstance(entry, dict):
+                    continue
+                raw_id = entry.get("id")
+                if (not isinstance(raw_id, int) or isinstance(raw_id, bool)
+                        or raw_id not in valid_ids):
+                    continue
+                raw_choice = entry.get("choice")
+                if choices:
+                    choice = normalize_choice(raw_choice, choices)
+                elif isinstance(raw_choice, str):
+                    choice = " ".join(raw_choice.strip().split())
+                else:
+                    choice = ""
+                if not choice:
+                    continue
+                raw_conf = str(entry.get("confidence") or "").strip().lower()
+                if raw_conf not in _CONFIDENCE_RANK:
+                    continue
+                verdicts[raw_id] = ChoiceVerdict(
+                    choice=choice,
+                    confidence=raw_conf,
+                    reason=bounded_reason(entry.get("reason")),
+                )
     return verdicts

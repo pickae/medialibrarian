@@ -1,14 +1,17 @@
-"""Optional -A LLM judge for cleaning messy .cue sheet track titles.
+"""Optional -A LLM title cleaner for messy .cue sheet track titles.
 
 Used by :mod:`medialib.cli.cue_to_chapters` when a cue sheet carries ALL-CAPS,
 truncated, or release-tagged track titles and the user opted into AI via ``-A``.
+Because this task rewrites free-text titles rather than picking from a discrete
+choice enum, it calls :mod:`llmladder` directly (like :mod:`aititles`) instead
+of :mod:`llmjudge`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from medialib.lib import llmclient, llmjudge, llmroster, settings
+from medialib.lib import llmclient, llmladder, llmroster, runlog, settings
 
 __all__ = ["SWITCH_VARIABLE", "PURPOSE", "enabled", "tidy_titles"]
 
@@ -56,27 +59,52 @@ def tidy_titles(
     if not titles or not enabled() or not _needs_cleanup(titles):
         return result
 
+    if models is None:
+        resolved, _why = llmroster.optional(llmroster.CUE_TITLES)
+        ladder: list[llmclient.Llm] = list(resolved)
+    else:
+        ladder = list(models)
+    if not ladder:
+        return result
+
     preamble = (
         'Album / release: "%s"\nTidy these cue sheet titles:' % album
         if album else "Tidy these cue sheet titles:"
     )
+    lines = ['%d. "%s"' % (idx, title) for idx, title in enumerate(titles, 1)]
+    user_prompt = preamble + "\n" + "\n".join(lines) + "\n"
 
-    verdicts = llmjudge.ask_items(
-        llmroster.CUE_TITLES,
-        SYSTEM,
-        titles,
-        render_item=lambda idx, title: '%d. "%s"' % (idx, title),
-        choices=(),
-        purpose=PURPOSE,
-        models=models,
-        meter_file=meter_file,
-        preamble=preamble,
-    )
+    def failed(name: str, error: llmclient.LlmError) -> None:
+        runlog.detail("    %s (%s) failed: %s" % (PURPOSE, name, error))
 
-    for idx, verdict in verdicts.items():
-        if not llmjudge.is_confident(verdict.confidence):
+    with llmladder.metered(PURPOSE, runlog.say, meter_file) as usage:
+        given = llmladder.ask(ladder, SYSTEM, user_prompt, usage, PURPOSE, failed)
+    if not given.text:
+        return result
+
+    found = llmclient.longest_json(given.text)
+    if isinstance(found, dict):
+        for val in found.values():
+            if isinstance(val, list):
+                found = val
+                break
+    if not isinstance(found, list):
+        return result
+
+    for entry in found:
+        if not isinstance(entry, dict):
             continue
-        cleaned = verdict.choice.strip()
-        if cleaned and 1 <= idx <= len(result):
-            result[idx - 1] = cleaned
+        raw_id = entry.get("id")
+        if (not isinstance(raw_id, int) or isinstance(raw_id, bool)
+                or not (1 <= raw_id <= len(result))):
+            continue
+        conf = str(entry.get("confidence") or "").strip().lower()
+        if conf != "high":
+            continue
+        raw_title = entry.get("choice")
+        if not isinstance(raw_title, str):
+            continue
+        cleaned = " ".join(raw_title.strip().split())
+        if cleaned:
+            result[raw_id - 1] = cleaned
     return result

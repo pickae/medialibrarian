@@ -26,7 +26,7 @@ from collections.abc import Sequence
 from medialib.lib import (
     languages,
     llmclient,
-    llmladder,
+    llmjudge,
     llmroster,
     runlog,
     settings,
@@ -276,9 +276,12 @@ def detect_language(
         _log("    Book language not checked by %s (%s): %s"
              % (name, label, error))
 
-    with llmladder.metered(PURPOSE, _log, meter_file, indent="    ") as used:
-        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
-    answer, used_model = given.text, given.served_by
+    given = llmjudge.ask_json(
+        llmroster.BOOK_LANGUAGE, SYSTEM, request,
+        purpose=PURPOSE, models=models, meter_file=meter_file,
+        log=_log, on_error=failed, indent="    ",
+    )
+    answer, used_model = given.raw, given.served_by
 
     if not answer:
         _log("    Book language fallback (%s): keeping %s (%s)"
