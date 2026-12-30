@@ -565,19 +565,27 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
             if verdict.accepted and verdict.offer is not None:
                 offer = verdict.offer
                 tag = offer.tag
+                # What the folder was called before the pick no longer
+                # matters: the film is matched, and a matched film is named
+                # by the match. The folder takes the catalogue's own writing
+                # of it - the title among the candidate's that the folder's
+                # words answer to, or its lead where they answer to none, a
+                # release name being no title - and the year the catalogue
+                # dates the film to, which the acceptance has seen exist in
+                # the folder or the candidate alike.
+                year = offer.released or year
+                titled = next((one for one in offer.titles
+                               if titlematch.equivalent(one, title)), "")
+                raw_title = titled or (offer.titles[0] if offer.titles
+                                       else without_its_own_year(title, year))
+                spelled = ("%s (%s)" % (raw_title, year) if year
+                           else raw_title)
                 found = tmdbidentify.Match(
-                    imdb=offer.imdb, title="", aliases=offer.titles,
-                    year=offer.released if not year else "", tmdb=offer.tmdb)
-                if not year and offer.released:
-                    year = offer.released
-                    glued_in = filmfolders._GLUED_YEAR.match(title)
-                    raw_title = (glued_in.group(1)
-                                 if glued_in and glued_in.group(2) == year
-                                 else without_its_own_year(title, year))
-                    spelled = "%s (%s)" % (raw_title, year)
-                    if spelled != base:
-                        also += (base,)
-                        base = spelled
+                    imdb=offer.imdb, title=raw_title, aliases=offer.titles,
+                    year=offer.released, tmdb=offer.tmdb)
+                if spelled != base:
+                    also += (base,)
+                    base = spelled
                 corrected, respelled, on_disk = _apply_alias_renames(
                     base, names,
                     plexnames.spelling_renames(base, names, also, True),
