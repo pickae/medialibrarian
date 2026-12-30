@@ -151,8 +151,7 @@ def video_row(part, media, separator) -> census.Joined:
     fields["bitrateAdequacy"] = _bitrate_adequacy(
         media.video_codec, media.width, media.height,
         fields["frameRateFps"], fields["videoBitrateBitsPerSecond"])
-    return census.join([fields[name] for name in census.COLUMNS["video"]],
-                       separator)
+    return _join_fields("video", fields, separator)
 
 
 # --- grouping the items into the works Plex recognises ----------------------------
@@ -359,10 +358,10 @@ def group_films(items: list, extras_by_parent: dict | None = None) -> list[FilmT
             len(members), editions, duplicates, split, files, size, duration,
             _held_extras([item.rating_key for item in members],
                          extras_by_parent)))
-    return sorted(found, key=_film_order)
+    return sorted(found, key=_tally_order)
 
 
-def _film_order(tally: FilmTally) -> tuple:
+def _tally_order(tally: FilmTally | ShowTally) -> tuple:
     return (shell_lower(tally.title), tally.year or "9999",
             _key_order(tally.rating_key))
 
@@ -411,7 +410,7 @@ def group_shows(items: list, extras_by_parent: dict | None = None) -> list[ShowT
             duration,
             _held_extras([episode.rating_key for episode in head_eps],
                          extras_by_parent)))
-    return sorted(found, key=_show_order)
+    return sorted(found, key=_tally_order)
 
 
 def _slot_of(episode) -> tuple:
@@ -435,9 +434,9 @@ def _slot_counts(episodes: list) -> tuple[int, int, int]:
         slots.setdefault(_slot_of(episode), []).append(episode)
     duplicates = split = 0
     for members in slots.values():
-        _editions, dupes, _split = _copies(members)
+        _editions, dupes, slot_split = _copies(members)
         duplicates += dupes
-        split += sum(1 for item in members if _file_count_of(item) > 1)
+        split += slot_split
     seasons = len({episode.season.strip() for episode in episodes
                    if episode.season.strip()})
     return duplicates, split, seasons
@@ -462,11 +461,6 @@ def _show_tally(directory, members: list, episodes: list,
         _union(members, "collections"), _union(members, "studios"),
         len(episodes), seasons, duplicates, split, files, size, duration,
         _held_extras(keys, extras_by_parent))
-
-
-def _show_order(tally: ShowTally) -> tuple:
-    return (shell_lower(tally.title), tally.year or "9999",
-            _key_order(tally.rating_key))
 
 
 def dedupe_extras(extras_by_parent: dict, listed_keys) -> dict:
@@ -507,12 +501,11 @@ def _tags_field(tags) -> str:
     return ", ".join(tags)
 
 
-def film_row(tally: FilmTally, separator: str) -> census.Joined:
-    """One unique film as a row of the movies report."""
-    return _join_fields("movies", {
+def _work_fields(tally: FilmTally | ShowTally) -> dict[str, str]:
+    """The columns shared by the movies and shows reports."""
+    return {
         "ratingKey": tally.rating_key,
         "title": tally.title,
-        "originalTitle": tally.original_title,
         "year": tally.year,
         "decade": tally.decade,
         "tmdb": tally.tmdb,
@@ -523,40 +516,31 @@ def film_row(tally: FilmTally, separator: str) -> census.Joined:
         "contentRating": tally.content_rating,
         "collections": _tags_field(tally.collections),
         "studios": _tags_field(tally.studios),
-        "items": str(tally.items),
-        "editions": str(tally.editions),
         "duplicates": str(tally.duplicates),
         "splitItems": str(tally.split_items),
         "fileCount": str(tally.file_count),
         "sizeBytes": str(tally.size_bytes) if tally.size_bytes else "",
         "durationSeconds": ms_to_seconds(tally.duration_ms),
         "extras": str(len(tally.extras)),
+    }
+
+
+def film_row(tally: FilmTally, separator: str) -> census.Joined:
+    """One unique film as a row of the movies report."""
+    return _join_fields("movies", {
+        **_work_fields(tally),
+        "originalTitle": tally.original_title,
+        "items": str(tally.items),
+        "editions": str(tally.editions),
     }, separator)
 
 
 def show_row(tally: ShowTally, separator: str) -> census.Joined:
     """One unique show as a row of the shows report."""
     return _join_fields("shows", {
-        "ratingKey": tally.rating_key,
-        "title": tally.title,
-        "year": tally.year,
-        "decade": tally.decade,
-        "tmdb": tally.tmdb,
-        "imdb": tally.imdb,
-        "tvdb": tally.tvdb,
-        "genres": _tags_field(tally.genres),
-        "countries": _tags_field(tally.countries),
-        "contentRating": tally.content_rating,
-        "collections": _tags_field(tally.collections),
-        "studios": _tags_field(tally.studios),
+        **_work_fields(tally),
         "episodes": str(tally.episodes),
         "seasons": str(tally.seasons),
-        "duplicates": str(tally.duplicates),
-        "splitItems": str(tally.split_items),
-        "fileCount": str(tally.file_count),
-        "sizeBytes": str(tally.size_bytes) if tally.size_bytes else "",
-        "durationSeconds": ms_to_seconds(tally.duration_ms),
-        "extras": str(len(tally.extras)),
     }, separator)
 
 

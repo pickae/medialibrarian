@@ -356,17 +356,14 @@ class Server:
                 found.append(_extra_item(dto))
         return found
 
-    def _listed(self, view: str, kinds: str) -> list[dict]:
-        """The items of these kinds in one view, page by page until the
-        server's own total says there is no more: a large library is one
-        walk however long it answers."""
-        found: list = []
+    def _paged_items(self, params: tuple[tuple[str, str], ...]) -> list[dict]:
+        """All items matching ``params``, page by page until the server's
+        own total says there is no more."""
+        found: list[dict] = []
         start = 0
         while True:
             answer = self._ask("/Items", (
-                ("userId", self.user_id()), ("ParentId", view),
-                ("Recursive", "true"), ("IncludeItemTypes", kinds),
-                ("Fields", _CENSUS_FIELDS),
+                ("userId", self.user_id()), *params,
                 ("StartIndex", str(start)), ("Limit", str(_CENSUS_PAGE)),
             )) or {}
             page = [item for item in answer.get("Items", ())
@@ -377,6 +374,15 @@ class Server:
                     or start + len(page) >= total:
                 return found
             start += len(page)
+
+    def _listed(self, view: str, kinds: str) -> list[dict]:
+        """The items of these kinds in one view, page by page until the
+        server's own total says there is no more: a large library is one
+        walk however long it answers."""
+        return self._paged_items((
+            ("ParentId", view), ("Recursive", "true"),
+            ("IncludeItemTypes", kinds), ("Fields", _CENSUS_FIELDS),
+        ))
 
     def _collections_of(self, view: str) -> dict:
         """Which items of a view belong to which collections, by member id:
@@ -397,21 +403,7 @@ class Server:
     def _bare(self, view: str) -> list[dict]:
         """The direct contents of one folder, ids and names only - what
         reading a box set's membership needs and nothing more."""
-        found: list = []
-        start = 0
-        while True:
-            answer = self._ask("/Items", (
-                ("userId", self.user_id()), ("ParentId", view),
-                ("StartIndex", str(start)), ("Limit", str(_CENSUS_PAGE)),
-            )) or {}
-            page = [item for item in answer.get("Items", ())
-                    if isinstance(item, dict)]
-            found.extend(page)
-            total = answer.get("TotalRecordCount")
-            if not page or not isinstance(total, int) \
-                    or start + len(page) >= total:
-                return found
-            start += len(page)
+        return self._paged_items((("ParentId", view),))
 
     def _movie_item(self, dto: dict, collections: dict) -> LibraryItem:
         return _item(dto, "movie", collections, self._split_files(dto))
@@ -685,6 +677,17 @@ _RANGE_TYPES = {
 }
 
 
+def _media_sources(dto: dict) -> list[dict]:
+    return [source for source in dto.get("MediaSources") or ()
+            if isinstance(source, dict)]
+
+
+def _first_video(streams: list) -> dict:
+    return next((stream for stream in streams
+                 if isinstance(stream, dict)
+                 and stream.get("Type") == "Video"), {})
+
+
 def _media(dto: dict, extra_parts: list) -> tuple[ItemMedia, ...]:
     """Every version of an item as a census record. The streams of a
     version are its own where the server gives them per version, the
@@ -693,8 +696,7 @@ def _media(dto: dict, extra_parts: list) -> tuple[ItemMedia, ...]:
     which would label one version's tracks onto another's. The files after
     the first of a split belong to the first version, as everywhere else
     in this client."""
-    sources = [source for source in dto.get("MediaSources") or ()
-               if isinstance(source, dict)]
+    sources = _media_sources(dto)
     if not sources:
         # An item with no version of its own - a series above its episodes,
         # most of them - holds no files.
@@ -709,9 +711,7 @@ def _media(dto: dict, extra_parts: list) -> tuple[ItemMedia, ...]:
         if not isinstance(streams, list) or not streams:
             streams = item_streams if sole and isinstance(item_streams, list) \
                 else []
-        video = next((stream for stream in streams
-                      if isinstance(stream, dict)
-                      and stream.get("Type") == "Video"), {})
+        video = _first_video(streams)
         audio = [stream for stream in streams
                  if isinstance(stream, dict) and stream.get("Type") == "Audio"]
         subtitles = sum(1 for stream in streams
@@ -756,16 +756,13 @@ def _extra_item(dto: dict) -> LibraryExtra:
     """One extra as a census record, typed by Jellyfin's own word for it.
     The measurements are its first version's: an extra scanned from a disk
     has a file and a size, and one offered online may have neither."""
-    sources = [source for source in dto.get("MediaSources") or ()
-               if isinstance(source, dict)]
+    sources = _media_sources(dto)
     source = sources[0] if sources else {}
     streams = source.get("MediaStreams")
     if not isinstance(streams, list):
         item_streams = dto.get("MediaStreams")
         streams = item_streams if isinstance(item_streams, list) else []
-    video = next((stream for stream in streams
-                  if isinstance(stream, dict)
-                  and stream.get("Type") == "Video"), {})
+    video = _first_video(streams)
     rate = _whole_number(video.get("BitRate"))
     return LibraryExtra(
         rating_key=str(dto.get("Id", "")),
