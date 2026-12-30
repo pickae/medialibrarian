@@ -37,7 +37,7 @@ SPAM_SIGNATURES: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsupport us and become vip\b", re.IGNORECASE),
     re.compile(r"\badvertise your product or brand here\b", re.IGNORECASE),
     re.compile(r"\b(?:synced and corrected|sync and corrections|subtitles?"
-               r" (?:by|ripped by|downloaded from))\b", re.IGNORECASE),
+               r" (?:ripped by|downloaded from))\b", re.IGNORECASE),
 )
 
 _EDGE_CUES = 15
