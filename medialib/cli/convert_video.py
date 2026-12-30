@@ -151,16 +151,20 @@ f | <1\|2> | Fast-decode level to encode with, trading a little compression
                   for a cheaper decode on weak playback hardware (2 is cheaper to
                   decode than 1). Off by default, and only valid for the AV1
                   software profiles - x265 and the *Nvenc ones have no such setting.
-g | <level\|0\|off> | How much film grain to synthesise. By default the grain
+g | <level\|0\|scrub\|off> | How much film grain to synthesise. By default the grain
                   each encode lost of its source is measured and given back,
                   scene by scene. A number from 1 to 50, in libsvtav1's scale,
                   sets one level for every file instead, and off synthesises none.
                   0 does NOT mean none: it asks for the measurement, for the
                   profiles that synthesise none by default (av1Animation,
-                  av1Fast and av1Constrained). Only valid for the AV1 software
-                  profiles. Note this is lossy: the encoder denoises before
-                  encoding, so the source's real grain is not in the output
-                  either way.
+                  av1Fast and av1Constrained). Note this is lossy: the encoder
+                  denoises before encoding, so the source's real grain is not in
+                  the output either way.
+                  av1Nvenc adds no grain unless asked to. 0 encodes as without
+                  -g and gives back what was lost; scrub also takes the grain
+                  out on the GPU before the encode, for smaller files. It takes
+                  no level. Only valid for the AV1
+                  profiles, and scrub only for av1Nvenc.
 t | [percent] | Test each source before encoding it, and convert only the ones
                   with room to save. A file is measured against the bitrate its
                   codec, frame size, frame rate and grain make ADEQUATE: one below
@@ -231,6 +235,9 @@ Dependencies:
     plugins/libvstrt.so (vs-mlrt's TensorRT plugin) and the network in
     models/ ($upscaleModel names another). The engines TensorRT builds for each
     frame size are kept in engines/ there.
+
+    -g scrub needs an NVIDIA GPU and the CUDA toolkit's nvcc, on PATH or under
+    /usr/local/cuda, to build its filter the first time.
 
     Which ffmpeg build a run uses is described in docs/requirements.md."""
 
@@ -814,6 +821,35 @@ def with_first_filter(args: str, chain: str) -> str:
     return "%s -vf %s" % (args, chain)
 
 
+def without_filters(args: str) -> tuple[str, str]:
+    """The filter chain in the video arguments ("" for none), and the arguments
+    without it."""
+    head, found, rest = args.partition(" -vf ")
+    if not found:
+        return "", args
+    chain, _space, tail = rest.partition(" ")
+    return chain, ("%s %s" % (head, tail)).strip()
+
+
+def measures_noise(settings) -> bool:
+    """Whether how much grain a source has is asked before its encode: only where
+    something is to take it out."""
+    return settings.grain_probe_wanted and (
+        settings.encoder != "av1_nvenc" or bool(settings.scrub_binary))
+
+
+def encode_decode_args(settings) -> list:
+    """The hardware decode flags of the file's own encode. NVDEC only there: an
+    encode on NVENC holds its share of the card, and the probes do not."""
+    return ["-hwaccel", "cuda"] if settings.nvdec else settings.decode_accel.split()
+
+
+def scrubs_grain(settings) -> bool:
+    """Whether the file's grain is taken out on the GPU ahead of its encoder."""
+    return (bool(settings.scrub_binary) and not settings.upscale_size
+            and int(settings.grain_level or 0) > 0)
+
+
 def with_chunk_end(args: str, span: str, ahead: str = "") -> str:
     """``withChunkEnd``: the video arguments of a chunk that stops ``span``
     seconds after its cut, as the first filter of the file's chain. "" for a
@@ -1311,6 +1347,8 @@ class Settings:
         # How many levels softer a film is encoded whose noise is mostly left in
         # (finetexture.py).
         self.softer = 0
+        # -g scrub: the filter that takes the grain out on the GPU (grainscrub.py).
+        self.scrub_binary = ""
         self.grain_probe_wanted = False
         self.required_saving = DEFAULT_BITRATE_SAVING
         self.test_source_bitrate = False
@@ -1326,6 +1364,8 @@ class Settings:
         self.nvenc_tune = NVENC_TUNE_WANTED
         self.nvenc_master_display = False
         self.decode_accel = ""
+        # Per file: whether its NVENC encode is decoded on the same card.
+        self.nvdec = False
         self.dv_encoder_support = False
         # Whether the chosen ffmpeg's libsvtav1 is SVT-AV1-HDR or
         # SVT-AV1-Essential.

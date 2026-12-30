@@ -312,6 +312,21 @@ def nvenc_works(encoder: str) -> bool:
          "-pix_fmt", "p010le", "-f", "null", "-"]).returncode == 0
 
 
+def nvdec_decodes(path: str) -> bool:
+    """True when the NVIDIA card's own decode units (NVDEC) decode this file: which
+    codecs, bit depths and sizes they take differs by GPU generation. Asked with the
+    frame kept on the card, as ffmpeg otherwise decodes in software without a word.
+
+    One unit is enough for all of a card's encoders: it decodes 2160p several times
+    faster than the encoders take it.
+    """
+    return _run_on_card(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-hwaccel", "cuda",
+         "-hwaccel_output_format", "cuda", "-i", path, "-map", "0:v:0",
+         "-vf", "scale_cuda=64:64", "-frames:v", "1", "-f", "null", "-"]
+    ).returncode == 0
+
+
 def nvenc_tune_works(encoder: str, tune: str) -> bool:
     """True when that encoder will really accept that tuning info.
 

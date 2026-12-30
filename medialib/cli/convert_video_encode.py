@@ -13,6 +13,7 @@ import contextlib
 import math
 import os
 import shutil
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from medialib.cli import convert_video as rules
@@ -25,6 +26,7 @@ from medialib.lib import (
     formatting,
     gpu,
     grainmatch,
+    grainscrub,
     modelserver,
     pausecontrol,
     ramscratch,
@@ -44,6 +46,9 @@ from medialib.lib.runlog import log
 # upscaler's TensorRT streams or the Dolby Vision conversion on top.
 NVENC_MIB = 1024
 UPSCALE_MIB = 3072
+# The grain filter, and decoding on the card, beside an encode of its own, at 4K.
+SCRUB_MIB = 1024
+NVDEC_MIB = 1280
 
 # How far ahead of its cut a chunk is sought to in a source whose seeks can miss
 # the keyframe they need (`videosource.is_mpeg_stream`), in seconds. Longer
@@ -66,6 +71,10 @@ def card_job(settings, args: str) -> tuple[str, int] | None:
         need, kind = hdr.TO_HDR10_MIB, gpu.DOLBY_VISION
     if "nvenc" in rules.encoder_of(args):
         need, kind = need + NVENC_MIB, kind or gpu.NVENC
+    if rules.scrubs_grain(settings):
+        need += SCRUB_MIB
+    if settings.nvdec and not settings.upscale_size:
+        need += NVDEC_MIB
     return (kind, need) if kind else None
 
 
@@ -122,6 +131,28 @@ def _with_joins(args: str, relative: str, settings, start: float = 0.0,
         args, ",".join("%.6f" % at for at in joins), whole)
 
 
+def _encode_argv(settings, source: str, args: str, out: str, *, progress: str = "",
+                 seek: Sequence[str] = (), frames: Sequence[str] = ()) -> list:
+    """The command that encodes <source> with <args> into <out>, its grain taken out
+    on the GPU on the way where the file's is."""
+    ffmpeg = [rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
+              *toolcapture.ffmpeg_loglevel(), "-nostats"]
+    into = [*ffmpeg, *(["-progress", progress] if progress else []), "-y"]
+    picture = ["-i", source, "-an", "-sn", "-map", "0:v:0"]
+    decode = rules.encode_decode_args(settings)
+    if not rules.scrubs_grain(settings):
+        return [*into, *decode, *seek, *picture, *args.split(),
+                *frames, "-f", "matroska", out]
+    filters, args = rules.without_filters(args)
+    read = [*ffmpeg, *decode, *seek, *picture, *frames,
+            "-vf", ",".join(filter(None, (filters, grainscrub.PIXEL_FORMAT))),
+            *grainscrub.WRITE_ARGS]
+    return grainscrub.pipeline_argv(
+        settings.scrub_binary, settings.grain_level, read,
+        [*into, *grainscrub.READ_ARGS, "-map", "0:v:0", *args.split(),
+         "-f", "matroska", out])
+
+
 def encode_video_whole(relative: str, directory: str, settings) -> int:
     """The VIDEO of a whole file into a video-only Matroska intermediate.
 
@@ -145,11 +176,7 @@ def encode_video_whole(relative: str, directory: str, settings) -> int:
     if settings.upscale_size:
         return _mark_finished(out, run_upscaled_encode(
             settings, source, args, progress, out, 0, -1, relative))
-    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
-             *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
-             "-y"] + settings.decode_accel.split()
-            + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
-            + ["-f", "matroska", out])
+    argv = _encode_argv(settings, source, args, out, progress=progress)
     return _mark_finished(out, run_quiet_encode(argv, relative,
                                                 card=card_job(settings, args)))
 
@@ -158,11 +185,7 @@ def encode_one_frame(settings, source: str, args: str, out: str, label: str) -> 
     """The first frame of <source> encoded with <args> into <out>."""
     if settings.upscale_size:
         return run_upscaled_encode(settings, source, args, os.devnull, out, 0, 1, label)
-    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
-             *toolcapture.ffmpeg_loglevel(), "-nostats", "-y"]
-            + settings.decode_accel.split()
-            + ["-i", source, "-an", "-sn", "-map", "0:v:0"] + args.split()
-            + ["-frames:v", "1", "-f", "matroska", out])
+    argv = _encode_argv(settings, source, args, out, frames=("-frames:v", "1"))
     return run_quiet_encode(argv, label, card=card_job(settings, args))
 
 
@@ -251,13 +274,8 @@ def encode_video_chunk(settings, chunk: rules.Chunk) -> int:
     if not index and settings.first_frame is not None:
         args = rules.with_first_filter(args, FROM_FIRST_FRAME)
     args = rules.with_chunk_end(args, span, ahead)
-    argv = ([rules.video_ffmpeg(settings), "-nostdin", "-hide_banner",
-             *toolcapture.ffmpeg_loglevel(), "-nostats", "-progress", progress,
-             "-y"]
-            + settings.decode_accel.split()
-            + scenecuts.seek_args(formatting.awk_number(start))
-            + ["-i", source, "-an", "-sn",
-               "-map", "0:v:0"] + args.split() + ["-f", "matroska", out])
+    argv = _encode_argv(settings, source, args, out, progress=progress,
+                        seek=scenecuts.seek_args(formatting.awk_number(start)))
     return _mark_finished(out, run_quiet_encode(argv, chunk.label,
                                                 card=card_job(settings, args)))
 
@@ -702,7 +720,10 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     measured and written into it as AV1's own, in place of what the encoder
     guessed ahead of the encode (:mod:`medialib.lib.grainmatch`). The picture is
     not encoded again. True when it was; a failure leaves the encode with the
-    encoder's own grain, and never costs it."""
+    encoder's own grain, or none from an encoder that makes none, and never costs
+    it."""
+    instead = ("keeping the encoder's own estimate" if settings.encoder != "av1_nvenc"
+               else "so none is added")
     video = os.path.join(directory, "video.mkv")
     source = os.path.join(settings.input_dir, relative)
     width, height, _order, _sar = videosource.video_dimensions(source)
@@ -716,8 +737,8 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     scratch, _on_disk, status = ramscratch.ram_scratch_dir_for(
         need, "convertVideoGrain", settings.output_dir)
     if status != 0:
-        log("WARNING: Film grain: no scratch directory could be created, keeping "
-            "the encoder's own estimate: %s" % relative)
+        log("WARNING: Film grain: no scratch directory could be created, "
+            "%s: %s" % (instead, relative))
         return False
     ramscratch.add_exit_cleanup([scratch])
     log("Film grain: measuring what the encode lost: %s" % relative)
@@ -739,8 +760,7 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     ramscratch.release_exit_cleanup([scratch])
     if reason:
         if not safety.abort_requested():
-            log("WARNING: Film grain: %s, keeping the encoder's own estimate: %s"
-                % (reason, relative))
+            log("WARNING: Film grain: %s, %s: %s" % (reason, instead, relative))
         return False
     log("Film grain: %s, measured in %d places and given back in %d scene(s): %s"
         % ("none was lost" if not found.share

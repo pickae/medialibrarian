@@ -302,7 +302,7 @@ class TestTheDownmixOption:
 
 
 class TestFlagsOnlySomeProfilesCanUse:
-    """-f and -g are both libsvtav1 settings. Accepting one for an x265 or NVENC
+    """-f is a libsvtav1 setting, and -g one for AV1. Accepting one for another
     profile and then ignoring it would encode at settings nobody asked for and
     never say so, so they are refused up front."""
 
@@ -315,12 +315,12 @@ class TestFlagsOnlySomeProfilesCanUse:
          "(got -p av1Nvenc, which encodes with av1_nvenc)."),
         (["-f", 3], 'The -f fast-decode level must be 1 or 2 (got "3").'),
         (["-p", "x265Fast", "-g", 10],
-         "The -g film grain level only applies to the AV1 software profiles "
+         "The -g film grain only applies to the AV1 profiles "
          "(got -p x265Fast, which encodes with libx265)."),
         # Including a -g off: a profile that never synthesises grain has none to
         # turn off, so the flag can only be a misunderstanding of the profile.
         (["-p", "hevcNvenc", "-g", "off"],
-         "The -g film grain level only applies to the AV1 software profiles "
+         "The -g film grain only applies to the AV1 profiles "
          "(got -p hevcNvenc, which encodes with hevc_nvenc)."),
         (["-g", 51],
          "The -g film grain level must be off, or an integer between 0 and 50 "

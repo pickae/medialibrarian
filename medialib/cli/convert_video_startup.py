@@ -14,6 +14,7 @@ from medialib.lib import (
     codecs,
     enums,
     ffmpegselect,
+    grainscrub,
     hostos,
     resolutions,
     videocrop,
@@ -106,11 +107,16 @@ def _validate(settings, video_args: str, grain: str,
     if settings.svt_fork and settings.svt_fork not in probes.SVT_FORKS:
         return ('The -F SVT-AV1 build must be one of %s (got "%s").'
                 % (", ".join(probes.SVT_FORKS), settings.svt_fork))
-    if grain and encoder != "libsvtav1":
-        return ("The -g film grain level only applies to the AV1 software "
-                "profiles (got -p %s, which encodes with %s)."
-                % (settings.video_profile, encoder))
-    if grain and grain != "off" and not (grain.isdigit()
+    if grain and encoder not in ("libsvtav1", "av1_nvenc"):
+        return ("The -g film grain only applies to the AV1 profiles (got -p %s, "
+                "which encodes with %s)." % (settings.video_profile, encoder))
+    if grain == "scrub" and encoder != "av1_nvenc":
+        return ("-g scrub only applies to av1Nvenc (got -p %s): the software "
+                "encoders take the grain out themselves." % settings.video_profile)
+    if encoder == "av1_nvenc" and grain not in ("", "0", "scrub", "off"):
+        return ('-p %s takes -g 0, scrub or off, and no level (got "%s").'
+                % (settings.video_profile, grain))
+    if grain and grain not in ("off", "scrub") and not (grain.isdigit()
                                          and 0 <= int(grain) <= 50):
         return ('The -g film grain level must be off, or an integer between 0 '
                 'and 50 - where 0 asks for the per-source probe (got "%s").'
@@ -141,8 +147,11 @@ def _settle_grain(settings, grain: str) -> tuple:
     every file gets, "off" is none, and 0 is what asks for the measurement: of
     each source before its encode (videograin.py), and of what the encode lost
     of it after (grainmatch.py). An explicit -g 0 is NOT skipped on any AV1
-    profile, whatever that profile's own default says.
+    profile, whatever that profile's own default says. NVENC takes no grain out by
+    itself, so there only "scrub" has the source measured.
     """
+    if settings.encoder == "av1_nvenc":
+        return "0", grain in ("0", "scrub")
     software_av1 = settings.encoder == "libsvtav1"
     if grain == "":
         default = videograin.grain_default_for(settings.video_profile)
@@ -163,11 +172,15 @@ def _detect_hardware(settings, engines_override: str) -> None:
 
     Two independent things: NVENC encoding on a dedicated NVIDIA GPU, only when a
     *Nvenc profile is selected, and VAAPI decoding on an Intel iGPU, used whenever
-    available for BOTH paths because hardware decode is a pure time win with no
+    available for BOTH paths - but for the NVENC encodes of files the NVIDIA GPU can
+    decode itself (Run._settle_decoding) - because hardware decode is a pure time win with no
     quality tradeoff.
     """
     settings.decode_accel, said = _decode_accel()
     log(said)
+    if "nvenc" in settings.encoder:
+        log("Hardware decode: the encodes themselves on the NVIDIA GPU (NVDEC), for the "
+            "files it can decode.")
 
     if "nvenc" not in settings.encoder:
         settings.hardware_encode = False
@@ -208,6 +221,12 @@ def _detect_hardware(settings, engines_override: str) -> None:
             log("NVENC tuning: -tune %s - this ffmpeg/driver/GPU will not take "
                 "-tune %s, so the profile falls back to it."
                 % (settings.nvenc_tune, rules.NVENC_TUNE_WANTED))
+        if settings.grain_option == "scrub":
+            try:
+                settings.scrub_binary = grainscrub.settle()
+            except grainscrub.Unavailable as why:
+                log("-g scrub cannot be used here: %s" % why)
+                raise SystemExit(1) from why
         settings.nvenc_master_display = probes.encoder_takes_master_display(
             settings.encoder)
 
@@ -453,7 +472,18 @@ def _summarise(settings, video_args: str, grain: str) -> None:
 
 
 def _summarise_grain(settings, grain: str) -> None:
-    if settings.encoder != "libsvtav1":
+    if settings.encoder == "av1_nvenc":
+        if settings.scrub_binary:
+            log("Film grain: taken out on the GPU before the encode, and what was "
+                "lost of the source's is synthesised, scene by scene (-g scrub).")
+        elif settings.grain_probe_wanted:
+            log("Film grain: what the encode loses of the source's is measured and "
+                "synthesised, scene by scene (-g 0).")
+        else:
+            log("Film grain: none added%s."
+                % ("" if grain else " (-g 0 gives back what the encode loses, "
+                   "-g scrub also takes it out before)"))
+    elif settings.encoder != "libsvtav1":
         log("Film grain: not available with %s, none synthesised."
             % settings.encoder)
     elif settings.auto_video_profile and not grain:
