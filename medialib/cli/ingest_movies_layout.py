@@ -19,11 +19,13 @@ import shutil
 from medialib.cli import ingest_movies as rules
 from medialib.lib import (
     aibonuscategory,
+    bonuscategories,
     cleannamesindividually,
     dvdcompare,
     enums,
     languages,
     llmroster,
+    mediafacts,
     phaselog,
     plexnames,
     releaseyear,
@@ -400,6 +402,20 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
         names = sorted(rules._names_in(folder))
         subfolders = {name: rules.bonus_category_for(name) for name in names}
         unmatched = [name for name in names if not subfolders[name]]
+        film_title, film_year = ("", "")
+        disc_extras: list[str] = []
+        if unmatched:
+            film_title, film_year = rules._film_title_year(parent)
+            if dvd_dir and film_title and film_year:
+                disc_extras = dvdcompare.cached_extras(
+                    dvd_dir, film_title, film_year)
+            if disc_extras:
+                for name in list(unmatched):
+                    matched = bonuscategories.match_from_dvdcompare(
+                        name, disc_extras)
+                    if matched:
+                        subfolders[name] = matched
+                unmatched = [name for name in names if not subfolders[name]]
         if unmatched and aibonuscategory.enabled():
             if not models_checked:
                 resolved_models, why_none = llmroster.optional(
@@ -411,16 +427,18 @@ def extras_into_subfolders(root: str, skips, *, script_dir: str = "",
             if resolved_models:
                 # The film and its disc listing are the same for every
                 # extra of the folder, so they are asked about together.
-                film_title, film_year = rules._film_title_year(parent)
-                disc_extras = (
-                    dvdcompare.cached_extras(dvd_dir, film_title, film_year)
-                    if dvd_dir and film_title and film_year else [])
+                facts_map = {
+                    name: mediafacts.probe(os.path.join(folder, name))
+                    for name in unmatched
+                }
                 answered = aibonuscategory.classify_many(
                     unmatched,
                     film_title=film_title,
                     film_year=film_year,
                     disc_extras=disc_extras,
                     categories=categories,
+                    media_facts_map=facts_map,
+                    allow_search=True,
                     models=resolved_models,
                     meter_file=meter_file,
                 )

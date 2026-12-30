@@ -299,6 +299,48 @@ def parse(answer: str) -> Verdict | None:
     return Verdict(content=content, confidence=confidence, why=why)
 
 
+_PODCAST_WORDS = ("podcast", "podcasts", "episode", "feed")
+_DRAMA_WORDS = ("audio drama", "audiodrama", "radio drama", "radio play",
+                "hörspiel", "hoerspiel", "full cast")
+_BOOK_WORDS = ("audiobook", "audio book", "hörbuch", "hoerbuch",
+               "unabridged", "abridged", "audible", "librivox")
+
+
+def deterministic_kind(name: str, *, folder_path: str = "",
+                       tracks: Sequence[str] = (),
+                       probe: Callable[[str], dict] = onlinecover.probe_tags
+                       ) -> tuple[str, str] | None:
+    """High-confidence deterministic audio content-kind classification before
+    asking a language model. Returns ``(content, why)`` or ``None`` when
+    ambiguous."""
+    haystack = " ".join([
+        name or "",
+        os.path.basename(folder_path.rstrip("/\\")) if folder_path else "",
+    ]).lower()
+    if any(w in haystack for w in _DRAMA_WORDS):
+        return ("audio_drama", "folder/name marker")
+    if any(w in haystack for w in _BOOK_WORDS):
+        return ("audiobook", "folder/name marker")
+    if any(w in haystack for w in _PODCAST_WORDS):
+        return ("podcast", "folder/name marker")
+    if tracks:
+        exts = {os.path.splitext(t)[1].lower() for t in tracks}
+        if exts == {".m4b"}:
+            return ("audiobook", "m4b audiobook container")
+        for track in tracks[:3]:
+            tags = probe(track) or {}
+            genre = str(tags.get("genre") or "").lower()
+            publisher = str(tags.get("publisher") or tags.get("album_artist") or "").lower()
+            if "podcast" in genre:
+                return ("podcast", "genre tag")
+            if any(w in genre for w in _DRAMA_WORDS):
+                return ("audio_drama", "genre tag")
+            if any(w in genre for w in _BOOK_WORDS) or any(
+                    p in publisher for p in ("audible", "librivox")):
+                return ("audiobook", "genre/publisher tag")
+    return None
+
+
 def classify(name: str, *, folder_path: str = "",
              tracks: Sequence[str] = (),
              seconds: float = 0.0, stereo: bool = False,
@@ -324,6 +366,11 @@ def classify(name: str, *, folder_path: str = "",
         if not classifiers:
             _detail("    No model asked for content kind: %s" % why_none)
             return None
+        settled = deterministic_kind(name, folder_path=folder_path,
+                                     tracks=tracks, probe=probe)
+        if settled is not None:
+            _detail("    Content kind (deterministic): %s (%s)" % settled)
+            return settled
     image = (measure or stereoimage.measure)(tracks) if tracks else None
     request = prompt(
         name, folder_path=folder_path, tracks=tracks, seconds=seconds,

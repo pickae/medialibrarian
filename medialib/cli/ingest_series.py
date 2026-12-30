@@ -26,10 +26,13 @@ from medialib import commands
 from medialib.cli import ingest_movies as movies
 from medialib.cli import ingest_movies_layout as layoutphase
 from medialib.lib import (
+    aibonuscategory,
     clioptions,
     enums,
     episodes,
     languages,
+    llmroster,
+    mediafacts,
     phaselog,
     plexnames,
     redo,
@@ -743,6 +746,40 @@ def extras_sorted(show: str, skips) -> int:
                 episode = _episode_for(level, found)
                 if episode and episode != path:
                     moved += _inline(path, episode, category, skips)
+        featurettes = os.path.join(level, "Featurettes")
+        if os.path.isdir(featurettes) and aibonuscategory.enabled():
+            resolved_models, _why = llmroster.optional(llmroster.BONUS_CATEGORY)
+            if resolved_models:
+                remaining = sorted(
+                    name for name in movies._names_in(featurettes)
+                    if seriesfolders.is_video(name)
+                    and os.path.isfile(os.path.join(featurettes, name))
+                    and not movies.bonus_category_for(name))
+                if remaining:
+                    title, year = show_title_of(
+                        os.path.basename(os.path.normpath(show)))
+                    facts_map = {
+                        name: mediafacts.probe(os.path.join(featurettes, name))
+                        for name in remaining
+                    }
+                    answered = aibonuscategory.classify_many(
+                        remaining,
+                        film_title=title,
+                        film_year=year,
+                        media_facts_map=facts_map,
+                        allow_search=True,
+                        models=resolved_models,
+                    )
+                    for name, subfolder in zip(remaining, answered, strict=True):
+                        if not subfolder:
+                            continue
+                        target_dir = os.path.join(level, subfolder)
+                        os.makedirs(target_dir, exist_ok=True)
+                        dest = safety.unique_suffix_path(
+                            os.path.join(target_dir, name))
+                        movies._rename_quiet(
+                            os.path.join(featurettes, name), dest)
+                        moved += 1
     layoutphase._remove_empty_below(show)
     return moved
 

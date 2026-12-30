@@ -45,6 +45,7 @@ from medialib.lib import (
     llmclient,
     llmladder,
     llmroster,
+    mediafacts,
     modelmeter,
     runlog,
     settings,
@@ -624,6 +625,32 @@ def _default_run_beet(directory: str, argv: list[str]) -> int:
         return 127
 
 
+def deterministic_mbid(
+    folder: str,
+    *,
+    probe: TrackProbe = probe_track,
+    targets: Sequence[str] | None = None,
+) -> str:
+    """Check embedded audio tags in ``folder`` for a valid MusicBrainz album
+    release UUID before spending a web-searching LLM call."""
+    search_dirs = list(targets) if targets else [folder]
+    for root in search_dirs:
+        if not os.path.isdir(root):
+            continue
+        for current, _dirs, files in os.walk(root):
+            for fname in sorted(files)[:3]:
+                ext = os.path.splitext(fname)[1].lower()
+                if ext not in {".flac", ".mp3", ".m4a", ".ogg", ".opus", ".wav", ".wv"}:
+                    continue
+                _dur, tags = probe(os.path.join(current, fname))
+                for key in ("musicbrainz_albumid", "MUSICBRAINZ_ALBUMID",
+                            "musicbrainz album id"):
+                    val = str((tags or {}).get(key) or "").strip()
+                    if val and mediafacts.valid_mbid(val):
+                        return val.lower()
+    return ""
+
+
 def resolve_skipped(
     ingest_dir: str,
     beets_config: str,
@@ -710,13 +737,20 @@ def resolve_skipped(
             summary.still_skipped += 1
             continue
 
-        decision = find_release(
-            folder,
-            searchers=searchers,
-            meter_file=meter_file,
-            probe=probe,
-            targets=targets,
-        )
+        embedded_mbid = deterministic_mbid(folder, probe=probe, targets=targets)
+        if embedded_mbid:
+            decision = ModelDecision(
+                mbid=embedded_mbid,
+                why="embedded MusicBrainz album tag",
+            )
+        else:
+            decision = find_release(
+                folder,
+                searchers=searchers,
+                meter_file=meter_file,
+                probe=probe,
+                targets=targets,
+            )
         if decision.raw_mbid:
             _log(
                 "  %s: model returned invalid MusicBrainz ID %r — leaving skipped"
