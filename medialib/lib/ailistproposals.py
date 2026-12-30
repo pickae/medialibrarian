@@ -29,6 +29,7 @@ from datetime import datetime
 
 from medialib import commands
 from medialib.lib import (
+    bonuscategories,
     commentarynames,
     enums,
     imdbdata,
@@ -37,6 +38,7 @@ from medialib.lib import (
     llmroster,
     runlog,
     settings,
+    subtitleads,
 )
 from medialib.lib.enums import shell_lower
 
@@ -73,13 +75,18 @@ SWITCH_VARIABLE = "listProposalsLlm"
 # What the model's requests are for, in meter lines.
 PURPOSE = "list-proposals"
 
-# Canonical keys for the six hand-kept lists.
+# Canonical keys for the hand-kept lists.
 NOT_NAMES_WORDS = "commentarynames._NOT_NAMES_WORDS"
 INTRO_PHRASES = "commentarynames._INTRO_PHRASES"
 JUNK_EXTENSIONS = "ingest_movies.JUNK_EXTENSIONS"
 SAMPLE_NAMES = "ingest_movies.SAMPLE_NAMES"
 ARTICLES = "imdbdata.ARTICLES"
 PART_WORDS = "enums.PART_WORDS"
+BONUS_CATEGORIES = "bonuscategories.BONUS_CATEGORIES"
+AUDIO_ROLE_KEYWORDS = "enums.AUDIO_ROLE_KEYWORDS"
+SUBTITLE_ROLE_KEYWORDS = "enums.SUBTITLE_ROLE_KEYWORDS"
+SUBTITLE_SPAM_SIGNATURES = "subtitleads.SPAM_SIGNATURES"
+MUSIC_BONUS_KEYWORDS = "enums.MUSIC_BONUS_KEYWORDS"
 
 TARGET_LISTS = (
     NOT_NAMES_WORDS,
@@ -88,6 +95,11 @@ TARGET_LISTS = (
     SAMPLE_NAMES,
     ARTICLES,
     PART_WORDS,
+    BONUS_CATEGORIES,
+    AUDIO_ROLE_KEYWORDS,
+    SUBTITLE_ROLE_KEYWORDS,
+    SUBTITLE_SPAM_SIGNATURES,
+    MUSIC_BONUS_KEYWORDS,
 )
 
 # Bounds on what goes into a prompt and what is accepted back.
@@ -148,6 +160,38 @@ TARGETS: dict[str, TargetSpec] = {
         "medialib/lib/enums.py",
         "Lowercase single word marking a multi-part film split for Plex "
         "stacking, e.g. 'teil', 'partie', 'parte'.",
+    ),
+    BONUS_CATEGORIES: TargetSpec(
+        BONUS_CATEGORIES,
+        "medialib/lib/bonuscategories.py",
+        "Lowercase bonus-feature keyword phrase mapped to one of the Plex "
+        "bonus categories (Behind The Scenes, Deleted Scenes, Featurettes, "
+        "Interviews, Scenes, Shorts, Trailers, Other), e.g. 'b-roll' or "
+        "'geschnittene szenen'.",
+    ),
+    AUDIO_ROLE_KEYWORDS: TargetSpec(
+        AUDIO_ROLE_KEYWORDS,
+        "medialib/lib/enums.py",
+        "Lowercase track-title keyword phrase identifying an audio role "
+        "(commentary, description, isolated_score), e.g. 'audiodeskription'.",
+    ),
+    SUBTITLE_ROLE_KEYWORDS: TargetSpec(
+        SUBTITLE_ROLE_KEYWORDS,
+        "medialib/lib/enums.py",
+        "Lowercase track-title keyword phrase identifying a subtitle role "
+        "(forced, sdh, commentary), e.g. 'untertitel für hörgeschädigte'.",
+    ),
+    SUBTITLE_SPAM_SIGNATURES: TargetSpec(
+        SUBTITLE_SPAM_SIGNATURES,
+        "medialib/lib/subtitleads.py",
+        "Short lowercase phrase or domain signature appearing in subtitle "
+        "head/tail advert or uploader-credit cues.",
+    ),
+    MUSIC_BONUS_KEYWORDS: TargetSpec(
+        MUSIC_BONUS_KEYWORDS,
+        "medialib/lib/enums.py",
+        "Lowercase keyword phrase identifying a music bonus track or disc "
+        "(e.g. 'bonus track', 'demo', 'outtake', 'alternate take').",
     ),
 }
 
@@ -280,6 +324,19 @@ def current_lists() -> dict[str, tuple[str, ...]]:
         SAMPLE_NAMES: tuple(enums.SAMPLE_NAMES),
         ARTICLES: tuple(imdbdata.ARTICLES),
         PART_WORDS: tuple(enums.PART_WORDS),
+        BONUS_CATEGORIES: tuple(sorted({
+            kw for _cat, kws in bonuscategories.BONUS_CATEGORIES for kw in kws
+        })),
+        AUDIO_ROLE_KEYWORDS: tuple(sorted({
+            kw for kws in enums.AUDIO_ROLE_KEYWORDS.values() for kw in kws
+        })),
+        SUBTITLE_ROLE_KEYWORDS: tuple(sorted({
+            kw for kws in enums.SUBTITLE_ROLE_KEYWORDS.values() for kw in kws
+        })),
+        SUBTITLE_SPAM_SIGNATURES: tuple(
+            pat.pattern for pat in subtitleads.SPAM_SIGNATURES
+        ),
+        MUSIC_BONUS_KEYWORDS: tuple(enums.MUSIC_BONUS_KEYWORDS),
     }
 
 
