@@ -348,8 +348,8 @@ one model can serve them all:
 
 | Effort | Tasks |
 | --- | --- |
-| none - read or classify straight off | `chapters`, `chapter-titles`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read` |
-| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz` |
+| none - read or classify straight off | `chapters`, `chapter-titles`, `cover-look`, `subtitle-ocr`, `pdf-ocr`, `pdf-structure`, `document-latex`, `document-ads`, `scan-sheets`, `video-profile`, `book-language`, `book-image-check`, `comic-page-check`, `comic-ads`, `comic-pdf-judge`, `comic-chapters`, `audio-content`, `bonus-category`, `track-role`, `subtitle-ads`, `paper-read`, `clean-names`, `cue-titles`, `census-classify` |
+| low - a judgement that goes wrong without a moment's thought | `chapterdb-choose`, `podcast-ads`, `fragment-classify`, `letterboxd-match`, `error-triage`, `commentary-names`, `commentary-judge`, `episode-seam`, `curated-lists`, `paper-collection`, `document-tikz`, `paper-dedup` |
 | medium - a web search, or a pick that must be right | `chapters-instructed`, `cover-search`, `contents-search`, `music-search`, `gaps-check`, `comic-contents`, `book-tags`, `film-year`, `paper-identify`, `paper-date`, `film-identify`, `ambiguous-editions`, `disc-extras`, `speaker-names`, `episode-names` |
 
 Chapters stay at none because thinking made them slower and their titles

@@ -28,6 +28,7 @@ import tempfile
 from medialib import commands
 from medialib.launch import launch
 from medialib.lib import (
+    aicleannames,
     cleannamesindividually,
     clioptions,
     cover,
@@ -221,6 +222,9 @@ def _apply(directory: str, item_prefixes, clean_names, extensions, items,
     """
     changes = 0
     renamed: list[tuple[str, str, str | None]] = []
+
+    planned: list[tuple[int, str, str]] = []
+    proposals: list[aicleannames.RenameProposal] = []
     for index, name in enumerate(clean_names):
         prefix = item_prefixes[index]
         extension = extensions[index]
@@ -239,16 +243,32 @@ def _apply(directory: str, item_prefixes, clean_names, extensions, items,
         if not name:
             continue
 
-        path = os.path.join(directory, "%s.%s" % (name, extension)
-                            if extension else name)
-        path = path.replace("//", "/")
+        new_base = "%s.%s" % (name, extension) if extension else name
+        old_base = os.path.basename(items[index])
+        planned.append((index, name, new_base))
+        if new_base != old_base:
+            proposals.append(aicleannames.RenameProposal(
+                original=old_base,
+                proposed=new_base,
+                kind="folder" if not extension and os.path.isdir(items[index]) else "file",
+            ))
+
+    reviewed = aicleannames.review(proposals) if proposals else {}
+
+    for index, name, new_base in planned:
+        old_base = os.path.basename(items[index])
+        if reviewed.get(old_base) == old_base:
+            runlog.detail('    kept "%s" (AI review flagged "%s" as too aggressive)'
+                          % (old_base, new_base))
+            continue
+
+        path = os.path.join(directory, new_base).replace("//", "/")
 
         # Only a real rename counts; a no-op and a refused clobber are both
         # decided inside safe_rename, which records the second.
         if safety.safe_rename(items[index], path, skips):
             changes += 1
-            renamed.append((os.path.basename(items[index]),
-                            os.path.basename(path), None))
+            renamed.append((old_base, os.path.basename(path), None))
             for sidecar, tail in (companions or {}).get(items[index], ()):
                 if safety.safe_rename(sidecar, os.path.join(directory, name + tail),
                                       skips):
