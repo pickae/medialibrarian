@@ -48,6 +48,7 @@ from medialib.lib import (
     instructions,
     latexbuild,
     latexsource,
+    latexweb,
     llmclient,
     llmroster,
     modelmeter,
@@ -242,17 +243,21 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
              limit: resolutionlimit.Limit = resolutionlimit.NONE,
              turned: Mapping[int, int] | None = None,
              slanted: Collection[int] = (),
+             formats: Sequence[str] = ("tex",), web_name: str = "",
              log: Callable[[str], None] = runlog.log,
              tally: modelmeter.Tally | None = None, environ=None
              ) -> Outcome | None:
     """Recreate the PDF ``src`` as a LaTeX project in ``folder``, which is
     made; None - and no folder - where no model could read it. ``languages``
     are tesseract's names for the languages the text may be in; ``title`` the
-    document's, where the pages name none. The figures are cut out no
-    finer than ``limit`` allows. ``turned`` is how far pages must be turned
-    clockwise to stand upright, by number, where that is known; the others are
-    looked at. ``slanted`` are the pages whose picture the PDF turns by a few
-    degrees."""
+    document's, where the pages name none. ``formats`` say what each
+    document becomes: the LaTeX project and its PDF (the default), an HTML
+    page with the formulas as MathML, an EPUB 3 book with them natively, or
+    any mix; ``web_name`` the document's name for those last two, where its
+    pages name none. The figures are cut out no finer than ``limit`` allows.
+    ``turned`` is how far pages must be turned clockwise to stand upright, by
+    number, where that is known; the others are looked at. ``slanted`` are
+    the pages whose picture the PDF turns by a few degrees."""
     environ = os.environ if environ is None else environ
     name = os.path.basename(src)
     tex, why = latexbuild.engine(tikz, environ)
@@ -272,7 +277,7 @@ def recreate(src: str, folder: str, *, tikz: bool = False, languages: str = "",
                                  languages or pdfocr.languages_told(environ),
                                  title, tally, limit, turned,
                                  slanted)
-                    return work.done(tikz, environ)
+                    return work.done(tikz, environ, formats, web_name)
         except llmclient.RunInterruptedError:
             raise
         except (llmclient.LlmError, pdfocr.GaveUpError) as error:
@@ -316,7 +321,8 @@ class _Work:
     def workers(self) -> int:
         return self.llm.lanes() + runlog.jobs_per_core()
 
-    def done(self, tikz: bool, environ) -> Outcome:
+    def done(self, tikz: bool, environ, formats: Sequence[str] = ("tex",),
+             web_name: str = "") -> Outcome:
         llmclient.at_once(self.pages, self._read, self.workers)
         unread = [page.number for page in self.pages if page.unread]
         if len(unread) == len(self.pages):
@@ -337,7 +343,8 @@ class _Work:
         scale = _PAGE_SIZES[scanned][0] / _PAGE_SIZES[_sheet(environ, scanned)][0]
         shown = {figure.name: _shown(figure, box, figure.name in redrawn, scale)
                  for figure, box in zip(figures, boxes, strict=True) if box}
-        built = self._assemble(shown, bool(redrawn), environ, scale)
+        built = self._assemble(shown, bool(redrawn), environ, scale,
+                               formats, web_name)
         return Outcome(len(self.pages), unread,
                        sum(page.unset for page in self.pages),
                        len(redrawn), len(drawings), built)
@@ -622,11 +629,29 @@ class _Work:
         return latexsource.relevelled(text, levels)
 
     def _assemble(self, shown: dict[str, str], drawings: bool, environ,
-                  scale: float) -> bool:
-        """Write the project's files and typeset it."""
+                  scale: float, formats: Sequence[str] = ("tex",),
+                  web_name: str = "") -> bool:
+        """Write what the run asked for out of the one source the pages were
+        transcribed into: the project and its PDF, the HTML page, the EPUB
+        book, or any mix of them."""
         text = latexsource.joined([page.source for page in self.pages])
         text, front = latexsource.front_matter(text)
         text = self._levelled(text)
+        built = False
+        if "tex" in formats:
+            built = self._project(text, shown, front, drawings, environ,
+                                  scale)
+        if "html" in formats or "epub" in formats:
+            self._web(text, shown, front, environ, formats, web_name)
+            if "tex" not in formats:
+                # Nothing was typeset; what was written is the document.
+                built = True
+        return built
+
+    def _project(self, text: str, shown: dict[str, str],
+                 front: dict[str, str], drawings: bool, environ,
+                 scale: float) -> bool:
+        """The LaTeX project and its PDF."""
         text, setup = latexsource.numbered(text)
         text = latexsource.referenced(text)
         text = latexsource.filled(text, shown)
@@ -673,6 +698,25 @@ class _Work:
             self.log("  %s: the project was written but does not typeset"
                      % self.name)
         return built
+
+    def _web(self, text: str, shown: dict[str, str], front: dict[str, str],
+             environ, formats: Sequence[str], web_name: str) -> None:
+        """The HTML page and/or the EPUB book, by medialib.lib.latexweb.
+        The numbers of headings, figures and equations stand here in the
+        titles and captions as the pages print them, so the counters
+        ``numbered`` sets for LaTeX are none of it."""
+        text = latexsource.referenced(text)
+        text = latexsource.filled(text, shown)
+        code = booklanguage.detect_text_language(
+            " ".join(latexsource.plain_words(text)))
+        language = languages_.code_from_tag(code) if code else ""
+        stem = web_name or os.path.splitext(self.name)[0]
+        latexweb.write(
+            self.folder, latexsource.split_chapters(text), front=front,
+            title=web_name or self.title, language=language,
+            figures=os.path.join(self.folder, "figures"),
+            html="html" in formats, epub="epub" in formats,
+            epub_name=stem, log=self.log)
 
     def _paper(self) -> str:
         """The paper size nearest the pages'."""

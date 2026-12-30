@@ -425,17 +425,29 @@ class TestLatex:
     @pytest.fixture(autouse=True)
     def model(self, tools, monkeypatch):
         self.asked = []
+        self.formats = ()
+        self.web_name = ""
 
         class Model:
             @staticmethod
             def lanes():
                 return 4
 
-        def recreate(src, folder, *, tikz, limit, turned, slanted, tally):
+        def recreate(src, folder, *, tikz, limit, turned, slanted,
+                     formats=("tex",), web_name="", tally):
             self.asked.append((os.path.basename(src), tikz))
+            self.formats = tuple(formats)
+            self.web_name = web_name
             self.turned = turned, sorted(slanted)
             os.makedirs(os.path.join(folder, "figures"))
-            for name in ("main.tex", "main.pdf", "figures/fig-1.png"):
+            names = ["figures/fig-1.png"]
+            if "tex" in formats:
+                names += ["main.tex", "main.pdf"]
+            if "html" in formats:
+                names.append("index.html")
+            if "epub" in formats:
+                names.append((web_name or "doc") + ".epub")
+            for name in names:
                 _touch(Path(folder), name)
             return ailatex.Outcome(3, [2], 1, 1, 2, True)
 
@@ -473,6 +485,52 @@ class TestLatex:
         assert ocr_document.main(["-Al", str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.asked == []
+
+    def test_html_and_epub_are_written_when_asked(self, tmp_path, capsys):
+        _touch(tmp_path / "in", "a/report.pdf")
+        assert ocr_document.main(["-A", "-l", "html,epub",
+                                  str(tmp_path / "in"),
+                                  str(tmp_path / "out")]) == 0
+        assert self.formats == ("html", "epub")
+        assert self.web_name == "report"
+        made = sorted(path.name for path in (tmp_path / "out").rglob("*")
+                      if path.is_file())
+        assert made == ["fig-1.png", "index.html", "report.epub"]
+        assert not (tmp_path / "out" / "a" / "report" / "main.tex").exists()
+        assert "HTML and EPUB written" in capsys.readouterr().err
+
+    def test_a_page_that_is_there_is_left(self, tmp_path):
+        _touch(tmp_path / "in", "report.pdf")
+        _touch(tmp_path / "out", "report/index.html")
+        assert ocr_document.main(["-Al", "html", str(tmp_path / "in"),
+                                  str(tmp_path / "out")]) == 0
+        assert self.asked == []
+
+    def test_every_form_asked_for_must_be_there(self, tmp_path):
+        _touch(tmp_path / "in", "report.pdf")
+        _touch(tmp_path / "out", "report/index.html")
+        assert ocr_document.main(["-Al", "html,epub", str(tmp_path / "in"),
+                                  str(tmp_path / "out")]) == 0
+        # The epub was missing, so the document is made again - both forms.
+        assert len(self.asked) == 1
+        assert self.formats == ("html", "epub")
+
+    def test_tikz_needs_the_project_it_draws_into(self, tmp_path, capsys):
+        _touch(tmp_path / "in", "report.pdf")
+        done = ocr_document.main(["-A", "-t", "-l", "html",
+                                  str(tmp_path / "in"),
+                                  str(tmp_path / "out")])
+        assert done == 1
+        assert "Name tex, or drop -t" in capsys.readouterr().err
+        assert not (tmp_path / "out").exists()
+
+    def test_a_word_l_does_not_know_leaves_too_many_paths(self, tmp_path,
+                                                          capsys):
+        _touch(tmp_path / "in", "report.pdf")
+        done = ocr_document.main(["-A", "-l", "book", str(tmp_path / "in"),
+                                  str(tmp_path / "out")])
+        assert done == 1
+        assert "Too many arguments" in capsys.readouterr().err
 
 
 @pytest.mark.fs
