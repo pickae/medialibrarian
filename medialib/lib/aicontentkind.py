@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from medialib.lib import (
     formatting,
     llmclient,
-    llmladder,
+    llmjudge,
     llmroster,
     onlinecover,
     runlog,
@@ -379,11 +379,12 @@ def classify(name: str, *, folder_path: str = "",
     def failed(name: str, error: llmclient.LlmError) -> None:
         _log("    No content kind from %s: %s" % (name, error))
 
-    with llmladder.metered(PURPOSE, _detail if meter_file else _log, meter_file,
-                           indent="    ") as usage:
-        given = llmladder.ask(classifiers, SYSTEM, request, usage, PURPOSE,
-                              failed)
-    answer, used = given.text, given.served_by
+    given = llmjudge.ask_json(
+        llmroster.AUDIO_CONTENT, SYSTEM, request,
+        purpose=PURPOSE, models=classifiers, meter_file=meter_file,
+        log=_detail if meter_file else _log, on_error=failed, indent="    ",
+    )
+    answer, used = given.raw, given.served_by
     if not answer:
         return None
     model_label = used or "model"

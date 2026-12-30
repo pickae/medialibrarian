@@ -51,3 +51,40 @@ def test_ask_items_parses_valid_and_skips_invalid():
     assert set(verdicts.keys()) == {1}
     assert verdicts[1].choice == "accept"
     assert verdicts[1].confidence == "high"
+
+
+def test_ask_items_chunks_by_batch_size_and_context_window():
+    replies = [
+        '[{"id": 1, "choice": "accept", "confidence": "high"},'
+        ' {"id": 2, "choice": "keep_original", "confidence": "high"}]',
+        '[{"id": 3, "choice": "accept", "confidence": "medium"}]',
+    ]
+
+    class _ChunkedLlm(_FakeLlm):
+        def __init__(self):
+            super().__init__("")
+            self.context_tokens = 1900  # fits 2 items under default batching
+            self.prompts = []
+
+        def ask(self, system: str, prompt: str, *_args, **_kwargs) -> str:
+            self.prompts.append(prompt)
+            out = replies[self.calls]
+            self.calls += 1
+            return out
+
+    fake = _ChunkedLlm()
+    verdicts = llmjudge.ask_items(
+        llmroster.CLEAN_NAMES,
+        "system",
+        ["a", "b", "c"],
+        render_item=lambda idx, item: "%d. %s" % (idx, item),
+        choices=("accept", "keep_original"),
+        preamble="HEADER",
+        models=[fake],
+    )
+    assert fake.calls == 2
+    assert all(p.startswith("HEADER\n") for p in fake.prompts)
+    assert verdicts[1].choice == "accept"
+    assert verdicts[2].choice == "keep_original"
+    assert verdicts[3].choice == "accept"
+    assert verdicts[3].confidence == "medium"

@@ -39,6 +39,7 @@ from medialib.lib import (
     dvdcompare,
     llmbatch,
     llmclient,
+    llmjudge,
     llmladder,
     llmroster,
     mediafacts,
@@ -306,10 +307,13 @@ def _ask(models: Sequence[llmclient.Llm], system: str, request: str,
         _log("  No bonus category from %s for %s: %s"
              % (name, about, error))
 
-    with llmladder.metered(PURPOSE, _detail, meter_file, indent="  ") as used:
-        given = llmladder.ask(models, system, request, used, PURPOSE, failed,
-                              search=search)
-    return given
+    given = llmjudge.ask_json(
+        llmroster.BONUS_CATEGORY, system, request,
+        purpose=PURPOSE, models=models, meter_file=meter_file,
+        search=search, log=_detail, on_error=failed, indent="  ",
+    )
+    return llmladder.Answer(given.raw, given.model, given.served_by,
+                            given.not_now)
 
 
 def _logged(answered_by: str, extra_name: str, category: str, why: str) -> str:

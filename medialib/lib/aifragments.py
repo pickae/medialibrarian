@@ -35,7 +35,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from medialib import commands
-from medialib.lib import llmclient, llmladder, llmroster, runlog, settings
+from medialib.lib import (
+    llmclient,
+    llmjudge,
+    llmladder,
+    llmroster,
+    runlog,
+    settings,
+)
 
 __all__ = [
     "SWITCH_VARIABLE",
@@ -658,10 +665,12 @@ def propose(rows: Sequence[tuple[int, str]],
         def failed(name: str, error: llmclient.LlmError) -> None:
             _log("No fragment classification from %s: %s" % (name, error))
 
-        with llmladder.metered(PURPOSE, _log, meter_file) as used:
-            given = llmladder.ask(models, SYSTEM, request, used, PURPOSE,
-                                  failed, search=llmladder.FIRST)
-        answer, used_model = given.text, given.served_by
+        given = llmjudge.ask_json(
+            llmroster.FRAGMENT_CLASSIFY, SYSTEM, request,
+            purpose=PURPOSE, models=models, meter_file=meter_file,
+            search=llmladder.FIRST, log=_log, on_error=failed,
+        )
+        answer, used_model = given.raw, given.served_by
 
         if not answer and not det_proposed:
             return None

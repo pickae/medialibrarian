@@ -35,7 +35,7 @@ from typing import NamedTuple
 from medialib.lib import (
     commentarydetection,
     llmclient,
-    llmladder,
+    llmjudge,
     llmroster,
     modelmeter,
     runlog,
@@ -255,10 +255,12 @@ def judge(main: TrackSample, suspect: TrackSample, *, film: str = "",
         _log("    No commentary judgement from %s: %s"
              % (name, error))
 
-    with llmladder.metered(
-            PURPOSE, _log, meter_file, into=usage, indent="    ") as used:
-        given = llmladder.ask(models, SYSTEM, request, used, PURPOSE, failed)
-    answer = given.text
+    given = llmjudge.ask_json(
+        llmroster.COMMENTARY_JUDGE, SYSTEM, request,
+        purpose=PURPOSE, models=models, meter_file=meter_file,
+        log=_log, on_error=failed, into=usage, indent="    ",
+    )
+    answer = given.raw
     if not answer:
         return None
     opinion = parse(answer)
