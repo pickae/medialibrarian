@@ -239,14 +239,34 @@ def _copied(wanted: Wanted, codec: str, repeat: bool, dest: str) -> Scene:
                  wanted.end - wanted.first, "")
 
 
+# What an untagged SDR scene is taken to be: the standing of SDR pictures, Rec.709.
+# zimg plans no conversion out of a colorspace it is not told, so without these words
+# a rip whose picture carries no tags could not be encoded into an HDR film at all.
+_SDR_WORDS = (("space", "colorspace"), ("primaries", "color_primaries"),
+              ("transfer", "color_trc"))
+
+
+def _tagged(scene: Look) -> str:
+    """The ``setparams`` forcing whatever the scene does not say of its color onto
+    Rec.709; "" where it says all of it, or is an HDR picture, whose missing words are
+    not guessed at."""
+    if scene.hdr:
+        return ""
+    missing = [word for attr, word in _SDR_WORDS if not getattr(scene, attr)]
+    if not missing:
+        return ""
+    return "setparams=%s," % ":".join("%s=bt709" % word for word in missing)
+
+
 def _light(film: Look, scene: Look) -> str:
     """The filters that bring a scene to the film's dynamic range; "" where it has it.
     An SDR scene is shown as bright as SDR is, without highlights made up for it."""
     if film.hdr == scene.hdr and (not film.hdr or film.transfer == scene.transfer):
         return ""
     if film.hdr:
-        return ("zscale=t=linear:npl=%d,format=gbrpf32le,zscale=p=bt2020:t=%s:m=bt2020nc:"
-                "r=tv:npl=%d," % (_WHITE, film.transfer, _WHITE))
+        return (_tagged(scene)
+                + "zscale=t=linear:npl=%d,format=gbrpf32le,zscale=p=bt2020:t=%s:m=bt2020nc:"
+                  "r=tv:npl=%d," % (_WHITE, film.transfer, _WHITE))
     return ("zscale=t=linear:npl=%d,format=gbrpf32le,zscale=p=bt709,"
             "tonemap=mobius,zscale=t=bt709:m=bt709:r=tv," % _WHITE)
 
@@ -290,7 +310,9 @@ def _encoded(wanted: Wanted, film: Look, scene: Look, bars: tuple[str, str], why
          "its picture could not be encoded")
     if len(_shown_at(dest)) != count:
         raise NotAdded("its picture could not be encoded frame for frame")
-    return Scene(dest, 0, count, why)
+    return Scene(dest, 0, count,
+                 why + ("; picture carries no color tags, read as bt709"
+                        if film.hdr and _tagged(scene) else ""))
 
 
 # --- the picture ------------------------------------------------------------------------

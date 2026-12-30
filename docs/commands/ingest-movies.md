@@ -1524,7 +1524,8 @@ shorter cuts have scenes of their own.
   only that cut plays them. They are copied where codec, size, bit depth and dynamic
   range are the film's. Otherwise those scenes alone are encoded in its format: scaled
   and padded to its frame, and brought to its dynamic range. The report names each
-  scene, and why it was encoded.
+  scene, and why it was encoded. A scene whose picture carries no color tags is read
+  as bt709, the standing of SDR pictures, and the report says so.
 - **Sound and subtitles** are the longest cut's, and go on through the added scenes in
   that cut's own sound and, for text subtitles, its lines. A soundtrack that would have
   to be encoded whole for that ends with the longest cut; where it is the default one,
@@ -1540,7 +1541,9 @@ shorter cuts have scenes of their own.
   Each cut lists those it plays.
 - **It is checked before it gets its name:** every frame of every cut against the cut's
   own file, the length, the tracks, and the sound after every join. A file that fails is
-  not kept, and the report says why.
+  not kept, and the report says why. Scenes that had to be encoded anew are held to
+  their order, their length and their sound rather than to that last comparison, which
+  no encode into another dynamic range survives; the run says so.
 - **A tenth of a second may be missing in mpv** where a scene left out begins on a
   keyframe of an open-GOP encode, as most HEVC films are: mpv then skips up to three
   frames before it. The file has them.

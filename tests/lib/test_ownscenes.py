@@ -40,6 +40,26 @@ def test_the_dynamic_range_becomes_the_films():
     assert "tonemap" in ownscenes._light(FILM, hdr)
 
 
+def test_an_untagged_scene_is_read_as_bt709_into_an_hdr_film():
+    hdr = FILM._replace(transfer="smpte2084", primaries="bt2020", space="bt2020nc")
+    bare = FILM._replace(transfer="", primaries="", space="")
+    assert ownscenes._light(hdr, bare).startswith(
+        "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709,zscale=t=linear")
+
+
+def test_only_what_a_scene_does_not_say_is_forced():
+    hdr = FILM._replace(transfer="smpte2084")
+    assert ownscenes._light(hdr, FILM._replace(primaries="", space="")).startswith(
+        "setparams=colorspace=bt709:color_primaries=bt709,zscale")
+
+
+def test_a_tagged_scene_and_an_hdr_scene_are_left_alone():
+    hdr = FILM._replace(transfer="smpte2084")
+    assert ownscenes._light(hdr, FILM).startswith("zscale=t=linear")
+    hlg = FILM._replace(transfer="arib-std-b67", primaries="", space="")
+    assert ownscenes._light(hdr, hlg).startswith("zscale=t=linear")
+
+
 def _packets(*times):
     return [ownscenes._Packet(at, not number) for number, at in enumerate(times)]
 

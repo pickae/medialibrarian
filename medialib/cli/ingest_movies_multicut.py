@@ -921,8 +921,28 @@ def _count_tracks(path: str) -> int:
                or [])
 
 
+def _encoded_spans(added: _Added | None,
+                   pairs: Sequence[_Pair]) -> list[list[tuple[int, int]]]:
+    """Where the scenes the picture had to encode anew sit in the finished file, by
+    pair: those are held to their order, their length and their sound rather than to
+    a frame-for-frame likeness no encode of another dynamic range survives."""
+    if added is None:
+        return [[] for _ in pairs]
+    spans = [[] for _ in pairs]
+    for number, made_scene in enumerate(added.picture.scenes):
+        if not made_scene.why:
+            continue
+        place = tuple(added.picture.places[number])
+        for at, pair in enumerate(pairs):
+            if added.scenes[number].pair is pair:
+                spans[at].append(place)
+                break
+    return spans
+
+
 def _wrong(made: str, pairs: Sequence[_Pair], plays: Sequence[multicut.Play],
-           added: int) -> list[str]:
+           added: int,
+           encoded: Sequence[Sequence[tuple[int, int]]] = ()) -> list[str]:
     """What is wrong with the finished file, compared with each cut's own."""
     had = _count_tracks(pairs[0].backbone.path)
     if _count_tracks(made) != had + added:
@@ -936,7 +956,8 @@ def _wrong(made: str, pairs: Sequence[_Pair], plays: Sequence[multicut.Play],
         film = cutmap.read(made, audio, aspect=aspect)
         said += multicut.wrong(made, film, plays, pairs[which[0]].longest, [
             (pairs[at].found, pairs[at].film) for at in which],
-            [0, *(at + 1 for at in which)])
+            [0, *(at + 1 for at in which)],
+            encoded=((), *(encoded[at] for at in which)))
     return said
 
 
@@ -976,7 +997,12 @@ def _write(files: list[str], pairs: Sequence[_Pair], log: Callable[[str], None],
         made = _muxed(backbone, tracks, plays, files, scratch, added)
         safety.exit_if_aborted()
         log("  checking every frame of it against the cuts")
-        wrong = _wrong(made, joined, plays, len(tracks))
+        again = sum(1 for scene in added.picture.scenes if scene.why) if added else 0
+        if again:
+            log("  holding %s that had to be encoded anew to order, length and sound, "
+                "not to a frame-for-frame likeness"
+                % ("the one scene" if again == 1 else "the %d scenes" % again))
+        wrong = _wrong(made, joined, plays, len(tracks), _encoded_spans(added, joined))
         if wrong:
             raise _NotWritten("the finished file is not right: " + "; ".join(wrong))
         safety.exit_if_aborted()
