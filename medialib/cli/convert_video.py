@@ -888,8 +888,15 @@ def decode_rungs(settings) -> tuple[str, ...]:
 
 
 def scrubs_grain(settings) -> bool:
-    """Whether the file's grain is taken out on the GPU ahead of its encoder."""
+    """Whether the file's grain is taken out on the GPU ahead of its encoder.
+
+    Skipped when upscaling or carrying a Dolby Vision RPU through the encode:
+    the rawvideo Matroska pipe around grainscrub cannot carry per-frame
+    AV_FRAME_DATA_DOVI_METADATA, so the encoder must decode and denoise
+    in-process to keep the RPU.
+    """
     return (bool(settings.scrub_binary) and not settings.upscale_size
+            and settings.dolby_vision_mode != "1"
             and int(settings.grain_level or 0) > 0)
 
 

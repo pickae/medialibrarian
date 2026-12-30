@@ -389,9 +389,10 @@ The card is asked for the way every piece of hardware here is, by exercising
 it: `nvidia-smi` for the card, and the built filter put through a moment of
 synthetic pictures before a single source is touched. Where any of that fails,
 the run says so once and carries on: the encoder denoises as it encodes,
-exactly as it always did. A run that synthesises no grain at all (`-g off`, or
-`av1Animation`'s default) never builds or touches the filter, and files
-enlarged with `-u` are still not filtered.
+exactly as it always did. A run that synthesises no grain at all (`-g off`, or `av1Animation`'s default)
+never builds or touches the filter. Files enlarged with `-u`, and files
+carrying a Dolby Vision RPU through the encode (whose per-frame RPU metadata
+cannot cross a raw-video pipe), stay on the encoder's own denoise.
 
 The chunks of a file run in parallel as usual, and each filter takes its share
 of the card in turn, so a full card waits for room rather than overfilling it.

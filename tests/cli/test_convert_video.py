@@ -753,6 +753,13 @@ class TestBuildVideoArgs:
         assert "film-grain=12" in built
         assert "film-grain-denoise" not in built
 
+    def test_dolby_vision_rpu_keeps_the_encoder_denoise(self, build):
+        """Carrying a Dolby Vision RPU skips the GPU scrub pipe so per-frame
+        RPU side data reaches libsvtav1, and the encoder denoises in-process."""
+        built = build("-c:v libsvtav1 -crf 30", grain_level="12",
+                      scrub_binary="/bin/scrub", dolby_vision_mode="1")
+        assert "film-grain=12:film-grain-denoise=1" in built
+
     def test_svt_av1_essential_strips_qm_min_zero_and_keeps_other_qm_min(
             self, build):
         built = build(self.ROW, svt_av1_essential=True)
@@ -1419,6 +1426,11 @@ class TestSvtBuildRank:
         assert not cv.scrubs_grain(scrub)
         scrub.grain_level = "12"
         assert cv.scrubs_grain(scrub)
+        scrub.dolby_vision_mode = "0"
+        assert cv.scrubs_grain(scrub)
+        scrub.dolby_vision_mode = "1"
+        assert not cv.scrubs_grain(scrub)
+        scrub.dolby_vision_mode = ""
         scrub.upscale_size = "1920x1080"
         assert not cv.scrubs_grain(scrub)
 

@@ -111,3 +111,10 @@ def test_the_filters_run_before_it_and_the_encoder_after():
     settings.grain_level = "0"
     plain = encode._encode_argv(settings, "/a film.mkv", "-c:v av1_nvenc", "/out.mkv")
     assert plain[0] == "ffmpeg" and "vaapi" in plain
+    # Carrying a Dolby Vision RPU bypasses the rawvideo pipe so per-frame RPU
+    # metadata reaches libsvtav1 intact.
+    dv = rules.Settings(encoder="libsvtav1", scrub_binary="/bin/scrub",
+                        grain_level="33", dolby_vision_mode="1")
+    direct = encode._encode_argv(dv, "/dv.mkv", "-c:v libsvtav1 -dolbyvision 1",
+                                 "/out.mkv")
+    assert direct[0] == "ffmpeg" and "-dolbyvision" in direct
