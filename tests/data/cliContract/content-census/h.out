@@ -8,8 +8,20 @@ Argument:
                     censused as its own library, which is what lets
                     content-census-bi tell them apart afterwards - and each is
                     read by a worker of its own, since several paths means
-                    several disks.
+                    several disks. With -p each is instead the title of a
+                    library on the media server.
 Options:
+    -p, --server    Count the libraries of your media server instead of folders: each
+                    <inputPath> is then the title of a library on the server
+                    the mediaServer setting names (Plex by default), and the
+                    census counts what the server HOLDS - unique films rather
+                    than only files, with editions, duplicates and the extras
+                    of each counted beside them, and the facets the server
+                    filters on with them. One title is one library however
+                    many drives its files sit on. Needs that server's settings
+                    (plexUrl and plexToken, or jellyfinUrl, jellyfinApiKey and
+                    jellyfinUser); -d and -u have no meaning here and are
+                    refused.
     -d, --depth <levels>
                     Take the libraries <levels> level(s) BELOW each <inputPath>
                     instead of the paths themselves: -d 1 makes every subfolder
@@ -35,7 +47,9 @@ Options:
                     for what it is - so a library can be counted by how much of
                     it is worth re-encoding. Off by default because the reading
                     behind it costs a decode of every picture, which over a
-                    library of scans is a run of its own.
+                    library of scans is a run of its own. Under -p the verdicts
+                    are made from what the server states of each file, and cost
+                    no reading at all.
     -u, --update    Update the last census instead of repeating it: a file whose
                     path and size are the ones in the reports this run is about
                     to replace keeps its row, and only the others are read. Files
