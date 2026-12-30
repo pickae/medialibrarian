@@ -408,7 +408,7 @@ def _picture_wrong(made: cutmap.Film, shown, own: cutmap.Film,
     # A flash or a damaged frame is no other scene.
     edges = np.flatnonzero(np.diff(np.concatenate([[0], unlike.astype(np.int8), [0]])))
     for first, end in edges.reshape(-1, 2):
-        if end - first >= cutmap.SWAPPED and not within_a_shot(first, end):
+        if end - first >= cutmap.SWAPPED and not within_a_shot(int(first), int(end)):
             return "%d frames at %s are not the cut's own" % (
                 end - first, _clock(float(own.times[first])))
     return ""
