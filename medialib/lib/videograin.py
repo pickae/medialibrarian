@@ -24,7 +24,7 @@ import struct
 import subprocess
 import sys
 
-from medialib.lib import runlog, safety
+from medialib.lib import decodepool, runlog, safety
 
 __all__ = [
     "GRAIN_PROBE_SAMPLES",
@@ -205,7 +205,7 @@ def grain_probe_sample(input: str, t: str, cols: int, rows: int,
 
 
 def grain_probe_level(input: str, media_duration, video_dimensions,
-                      jobs_per_core, decode_accel_args: str = "",
+                      jobs_per_core, decode_accel_args: object = "",
                       samples: int = GRAIN_PROBE_SAMPLES,
                       first: str = "") -> str:
     """How much grain this source has, as the libsvtav1 film-grain level it
@@ -240,6 +240,7 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
              for i in range(samples)]
     workers = jobs_per_core(3)
     sigmas = []
+    decoders = decodepool.as_pool(decode_accel_args)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def one(t):
             # Ctrl+C kills only the samples decoding at that moment; the pool
@@ -247,8 +248,9 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
             if safety.abort_requested():
                 return ""
             try:
-                return grain_probe_sample(input, t, cols, rows,
-                                          decode_accel_args, first)
+                with decoders.slot() as accel:
+                    return grain_probe_sample(input, t, cols, rows,
+                                              accel, first)
             except Exception:
                 # A worker that dies mid-sample is a SKIPPED sample: it contributes
                 # nothing to the list.

@@ -711,12 +711,14 @@ def multi_episode_files(root: str) -> list[str]:
 _split_decode: list = []
 
 
-def _episode_decode(path: str) -> str:
+def _episode_decode(path: str) -> tuple[str, ...]:
     if not _split_decode:
         from medialib.cli import convert_video_probes as probes
         from medialib.cli import convert_video_startup as cvstartup
+        from medialib.lib import decodepool
+        machine = cvstartup.machine_decode_rung()
         _split_decode.append(
-            probes.decode_ladder(path, cvstartup.machine_decode_rung()))
+            decodepool.rungs_for(probes.decode_ladder(path, machine), machine))
     return _split_decode[0]
 
 
@@ -749,7 +751,8 @@ def split_file(path: str, ram_root: str, say, meter_file: str = "",
     existing = chapterdb.existing_chapters(path)
     chapters = [float(start) for start in existing.starts] if existing else []
 
-    accel = _episode_decode(path)
+    from medialib.lib import decodepool
+    accel = decodepool.as_pool(_episode_decode(path))
 
     def read_window(start: float, span: float):
         from medialib.lib import scenecuts

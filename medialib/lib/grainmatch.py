@@ -34,7 +34,14 @@ import shlex
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from medialib.lib import av1frames, mkvpackets, pausecontrol, safety, scenecuts
+from medialib.lib import (
+    av1frames,
+    decodepool,
+    mkvpackets,
+    pausecontrol,
+    safety,
+    scenecuts,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -253,7 +260,7 @@ def _decoded(argv: list[str], width: int, height: int, count: int) -> list:
 class _Film(NamedTuple):
     """What a place is read from: the source and the filters its encode went
     through, the encode, its size, the times of its frames, and the decoder
-    flags this file settled on ("" for the CPU's)."""
+    flags or slot pools this file settled on."""
 
     source: str
     filters: str
@@ -261,17 +268,28 @@ class _Film(NamedTuple):
     width: int
     height: int
     times: list
-    accel: str = ""
+    accel: object = ""
+    encode_accel: object = None
 
 
-def _read(argv: list, film: _Film, count: int) -> list:
+def _read(argv: list, film: _Film, count: int, accel: object = None) -> list:
     """:func:`_decoded` of ``count`` frames, on the decoder the file settled
     on where there is one, and on the CPU's wherever that read comes up
     short: the ladder decides which decoder is preferred, never whether the
     measurement is right."""
-    if film.accel:
+    chosen = film.accel if accel is None else accel
+    if isinstance(chosen, decodepool.DecodePool):
+        with chosen.slot() as flags:
+            if flags:
+                at = argv.index("-i")
+                got = _decoded(argv[:at] + shlex.split(flags) + argv[at:],
+                               film.width, film.height, count)
+                if len(got) >= count:
+                    return got
+                chosen.disable(flags)
+    elif chosen:
         at = argv.index("-i")
-        got = _decoded(argv[:at] + shlex.split(film.accel) + argv[at:],
+        got = _decoded(argv[:at] + shlex.split(chosen) + argv[at:],
                        film.width, film.height, count)
         if len(got) >= count:
             return got
@@ -293,11 +311,12 @@ def _measure(film: _Film, first: int) -> _Sums | None:
     chain = ",".join(filter(None, (film.filters, "format=yuv420p10le")))
     source = _read(["-ss", "%.4f" % max(0.0, earlier), "-i", film.source,
                     "-map", "0:v:0", "-vf", chain],
-                   film, _FRAMES + 2)
+                   film, _FRAMES + 2, film.accel)
     encode = _read(["-export_side_data", "film_grain", "-seek_timestamp", "1",
                     "-ss", "%.4f" % before, "-i", film.encode,
                     "-map", "0:v:0", "-pix_fmt", "yuv420p10le"],
-                   film, _FRAMES)
+                   film, _FRAMES,
+                   film.accel if film.encode_accel is None else film.encode_accel)
     if len(encode) < _FRAMES or len(source) < _FRAMES + 2:
         return None
     theirs, ours = [_low(one[0]) for one in source], [_low(one[0]) for one in encode]
@@ -466,7 +485,7 @@ def _scene_span(duration: float, lanes: int) -> float:
 
 
 def _scene_starts(encode: str, times: list, lanes: int,
-                  decode_accel: str = "") -> list[int]:
+                  decode_accel: object = "") -> list[int]:
     """The first frame of each scene."""
     end = times[-1] + 1
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
@@ -493,17 +512,16 @@ def _of_scenes(starts: list[int], measured: dict) -> list:
 
 
 def match(source: str, encode: str, dest: str, *, filters: str = "",
-          lanes: int = 0, decode_accel: str = "",
+          lanes: int = 0, decode_accel: object = "",
           whole_film: bool = False) -> Matched:
     """``encode``, a Matroska file with an AV1 picture alone, written as ``dest`` with
     the grain that it lost of ``source``. ``filters`` are those the encode put the source
-    through. ``decode_accel`` are the hardware decode flags this file settled on (see
-    :func:`convert_video_startup._decode_accel`'s ladder): the reads go on whichever
-    decoder answers for them, and fall back to the CPU's wherever one comes up short.
-    ``whole_film`` (``-g film``) describes what is measured once for the whole film
-    instead of scene by scene, and the reading that finds where the scenes begin is
-    not done at all. :class:`Failed` where that cannot be done, or where the run is
-    being stopped."""
+    through. ``decode_accel`` are the hardware decode flags (or sequence of rungs) this
+    file settled on: the reads spread across available hardware decoders, retiring any
+    rung that fails on a file and falling back to the CPU. ``whole_film`` (``-g film``)
+    describes what is measured once for the whole film instead of scene by scene, and the
+    reading that finds where the scenes begin is not done at all. :class:`Failed` where
+    that cannot be done, or where the run is being stopped."""
     lanes = lanes or max(2, (os.cpu_count() or 4) // 4)
     stream, times, frames = av1frames.Stream(), [], []
     try:
@@ -517,13 +535,15 @@ def match(source: str, encode: str, dest: str, *, filters: str = "",
         raise Failed("the encode does not hold one frame in each packet")
     if sequence.sub_x != 1 or sequence.sub_y != 1:
         raise Failed("only 4:2:0 pictures can be measured")
+    source_pool = decodepool.as_pool(decode_accel)
+    encode_pool = decodepool.as_pool(decode_accel)
     film = _Film(source, filters, encode, sequence.width, sequence.height, times,
-                 decode_accel)
+                 source_pool, encode_pool)
     keys = [at for at, coded in enumerate(frames) if any(one.key for one in coded)]
     # -g film: no scene boundaries are sought at all - the whole film's
     # measure is the description of every scene it covers.
     starts = ([0] if whole_film else
-              _scene_starts(encode, times, lanes, decode_accel))
+              _scene_starts(encode, times, lanes, encode_pool))
     places = _places(keys, len(times))
     with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
         got = pool.map(lambda first: _measure(film, first), places)

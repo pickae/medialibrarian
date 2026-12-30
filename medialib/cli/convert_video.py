@@ -879,6 +879,14 @@ def encode_decode_args(settings) -> list:
     return ["-hwaccel", "cuda"] if settings.nvdec else rung.split()
 
 
+def decode_rungs(settings) -> tuple[str, ...]:
+    """Every usable hardware decode rung for parallel reads on this file,
+    best rung first (e.g. NVDEC then Intel VAAPI when both exist)."""
+    from medialib.lib import decodepool
+    return decodepool.rungs_for(settings.decode_accel,
+                                settings.decode_machine_accel or "")
+
+
 def scrubs_grain(settings) -> bool:
     """Whether the file's grain is taken out on the GPU ahead of its encoder."""
     return (bool(settings.scrub_binary) and not settings.upscale_size
