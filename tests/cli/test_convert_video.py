@@ -1314,6 +1314,43 @@ class TestSvtBuildRank:
         settings.encoder = "libx265"
         assert startup._settle_grain(settings, "0") == ("0", False)
 
+    def test_nvenc_gives_grain_back_only_when_asked(self):
+        from medialib.cli import convert_video_startup as startup
+        settings = cv.Settings(encoder="av1_nvenc", video_profile="av1Nvenc")
+        assert startup._settle_grain(settings, "") == ("0", False)
+        assert startup._settle_grain(settings, "off") == ("0", False)
+        assert startup._settle_grain(settings, "0") == ("0", True)
+        assert startup._settle_grain(settings, "scrub") == ("0", True)
+
+    @pytest.mark.parametrize("profile, grain, refused", [
+        ("av1Nvenc", "", ""), ("av1Nvenc", "0", ""), ("av1Nvenc", "scrub", ""),
+        ("av1Nvenc", "off", ""), ("av1Nvenc", "12", "takes -g 0, scrub or off"),
+        ("av1BluRay", "scrub", "only applies to av1Nvenc"),
+        ("hevcNvenc", "0", "only applies to the AV1 profiles"),
+    ])
+    def test_which_grain_a_profile_takes(self, profile, grain, refused):
+        from medialib.cli import convert_video_startup as startup
+        said = startup._validate(cv.Settings(video_profile=profile),
+                                 cv.profile_args(cv.video_profiles(), profile), grain, "")
+        assert refused in said and bool(said) == bool(refused)
+
+    def test_only_what_is_to_be_taken_out_is_measured_ahead(self):
+        nvenc = {"encoder": "av1_nvenc", "grain_probe_wanted": True}
+        assert not cv.measures_noise(cv.Settings(**nvenc))
+        scrub = cv.Settings(**nvenc, scrub_binary="/bin/scrub")
+        assert cv.measures_noise(scrub)
+        assert not cv.scrubs_grain(scrub)
+        scrub.grain_level = "12"
+        assert cv.scrubs_grain(scrub)
+        scrub.upscale_size = "1920x1080"
+        assert not cv.scrubs_grain(scrub)
+
+    def test_the_filters_come_out_of_the_arguments(self):
+        assert cv.without_filters("-c:v x -vf crop=1:2,scale=3:4 -cq 5") == (
+            "crop=1:2,scale=3:4", "-c:v x -cq 5")
+        assert cv.without_filters("-c:v x -vf crop=1:2") == ("crop=1:2", "-c:v x")
+        assert cv.without_filters("-c:v x") == ("", "-c:v x")
+
     BUILDS = {
         "/bin/mainline": ("mainline", (4, 3, 1)),
         "/bin/hdr": ("hdr", (4, 3, 1)),

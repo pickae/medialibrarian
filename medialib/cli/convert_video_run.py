@@ -322,7 +322,7 @@ class Run:
         # Film grain: measure THIS source, which is how strongly the encoder
         # denoises it. What the encode then lost is given back in finish().
         source_grain = ""
-        if settings.grain_probe_wanted:
+        if rules.measures_noise(settings):
             pausecontrol.wait_while_paused()
             settings.grain_level = videograin.grain_level_for(
                 source, relative, videosource._media_duration,
@@ -343,7 +343,7 @@ class Run:
                 shutil.rmtree(directory, ignore_errors=True)
                 self.count("skipped")
                 return None
-        if (settings.grain_probe_wanted and not enlarged
+        if (rules.measures_noise(settings) and not enlarged
                 and resolutions.tier_of(enc_width, enc_height) == "2160p"):
             self._settle_removal(plan, width, height, whole_frames)
         return width, height, sar
@@ -367,7 +367,8 @@ class Run:
             return
         chosen = finetexture.removal(level, megabits)
         settings.grain_level = str(chosen.level)
-        settings.softer = chosen.softer
+        # How much softer is in libsvtav1's levels.
+        settings.softer = 0 if settings.scrub_binary else chosen.softer
         if chosen.level == level:
             log("Noise removal: at full strength, the noise costs %.1f Mbit/s: %s"
                 % (megabits, plan.relative))
@@ -375,8 +376,8 @@ class Run:
         log("Noise removal: weakened from %d to %d to keep fine texture, the noise "
             "costs only %.1f Mbit/s%s: %s"
             % (level, chosen.level, megabits,
-               "" if settings.quality_given or not chosen.softer
-               else ", and encoded %d levels softer" % chosen.softer,
+               "" if settings.quality_given or not settings.softer
+               else ", and encoded %d levels softer" % settings.softer,
                plan.relative))
 
     def _settle_deinterlacing(self, plan: Plan) -> None:

@@ -1,0 +1,70 @@
+"""The filter that takes film grain out on the GPU: how it is found, built and run."""
+
+import os
+import stat
+
+import pytest
+
+from medialib.cli import convert_video as rules
+from medialib.cli import convert_video_encode as encode
+from medialib.lib import grainscrub
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(grainscrub.commands, "script_dir", lambda: str(tmp_path))
+    return tmp_path
+
+
+def _compiler(folder, body):
+    path = folder / "nvcc"
+    path.write_text("#!/bin/bash\n" + body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+@pytest.mark.stubbed
+def test_it_is_built_once(home, monkeypatch):
+    calls = home / "calls"
+    nvcc = _compiler(home, 'echo x >> %s\nwhile [ "$1" != -o ]; do shift; done\n'
+                           'echo built > "$2"; chmod +x "$2"\n' % calls)
+    monkeypatch.setattr(grainscrub, "_nvcc", lambda: nvcc)
+    binary = grainscrub.settle()
+    assert os.path.dirname(binary) == str(home / "data" / "grainscrub")
+    assert grainscrub.settle() == binary
+    assert calls.read_text() == "x\n"
+    assert os.listdir(os.path.dirname(binary)) == [os.path.basename(binary)]
+
+
+@pytest.mark.stubbed
+def test_a_failed_build_says_why_and_leaves_nothing(home, monkeypatch):
+    nvcc = _compiler(home, "echo unsupported compiler\nexit 1\n")
+    monkeypatch.setattr(grainscrub, "_nvcc", lambda: nvcc)
+    with pytest.raises(grainscrub.Unavailable, match="unsupported compiler"):
+        grainscrub.settle()
+    assert not os.listdir(home / "data" / "grainscrub")
+
+
+@pytest.mark.fs
+def test_without_the_toolkit_it_is_unavailable(home, monkeypatch):
+    monkeypatch.setattr(grainscrub, "_nvcc", lambda: "")
+    with pytest.raises(grainscrub.Unavailable, match="nvcc"):
+        grainscrub.settle()
+
+
+@pytest.mark.pure
+def test_the_filters_run_before_it_and_the_encoder_after():
+    settings = rules.Settings(encoder="av1_nvenc", scrub_binary="/bin/scrub",
+                              grain_level="33", decode_accel="-hwaccel vaapi")
+    argv = encode._encode_argv(settings, "/a film.mkv", "-c:v av1_nvenc -vf crop=2:2 -cq 30",
+                               "/out.mkv", seek=("-ss", "5"), progress="/prog")
+    assert argv[:2] == ["bash", "-c"]
+    read, scrub, write = argv[2].split("; ")[-1].split(" | ")
+    assert "-hwaccel cuda -ss 5 -i '/a film.mkv'" in read
+    assert "-vf crop=2:2,format=yuv420p10le" in read and "av1_nvenc" not in read
+    assert scrub == "/bin/scrub 33"
+    assert "-c:v av1_nvenc -cq 30" in write and "-vf" not in write
+    assert "-progress /prog" in write and "-progress" not in read
+    settings.grain_level = "0"
+    plain = encode._encode_argv(settings, "/a film.mkv", "-c:v av1_nvenc", "/out.mkv")
+    assert plain[0] == "ffmpeg" and "vaapi" in plain

@@ -50,7 +50,7 @@ measured.
 | `-D <auto\|tff\|bff>` | deinterlaces the files that are interlaced | [Deinterlacing](#deinterlacing--d) |
 | `-c` | crops the black bands off | [Cropping](#cropping--c) |
 | `-Q <level>` | names the quality level yourself, and turns the per-file bias off | [Quality and grain](#quality-and-grain) |
-| `-g <level\|off>` | names the film grain yourself, or turns it off | [Quality and grain](#quality-and-grain) |
+| `-g <level\|0\|scrub\|off>` | names the film grain yourself, asks for it on `av1Nvenc`, or turns it off | [Quality and grain](#quality-and-grain) |
 | `-F <hdr\|essential\|mainline>` | names the SVT-AV1 build to encode with; by default HDR sources get the HDR one and SDR sources Essential | [Which ffmpeg build](#which-ffmpeg) |
 | `-f <1\|2>` | makes AV1 cheaper to decode, for weak players, at some cost in size; 2 is the cheaper one | — |
 | `-t [percent]` | converts only what has room to save | [Only what has room to save](#only-what-has-room-to-save--t) |
@@ -118,7 +118,7 @@ correctly on a server and at the desktop:
 | Found | Used for |
 | --- | --- |
 | an NVIDIA GPU with NVENC, plus a hardware profile | encoding on NVENC |
-| an Intel iGPU | decoding, even for software profiles |
+| an Intel iGPU | decoding, even for software profiles; the NVIDIA GPU decodes for `-g scrub` |
 | neither | software, gracefully |
 
 **Parallelism is per file, not across files** — one file already saturates the
@@ -291,8 +291,9 @@ the source's.
 | `av1Animation` | none, since drawings have no grain |
 | `av1Fast`, `av1Constrained` | none, to stay fast and small |
 | `auto` | that of the profile picked for the file (`av1BluRay` or `av1Animation`) |
-| any, with `-g 0` | what the encode lost, also for a preset that synthesises none |
-| any, with `-g <level>` | that level, from 1 to 50 |
+| `av1Nvenc` | none, unless asked for ([below](#grain-on-nvenc)) |
+| any AV1 one, with `-g 0` | what the encode lost, also for a preset that synthesises none |
+| a software AV1 one, with `-g <level>` | that level, from 1 to 50 |
 | any, with `-g off` | none |
 
 **Automatic per-file profile selection (`-p auto`, the default under
@@ -318,6 +319,28 @@ closing stats.
 Synthesis is **lossy and irreversible**: the grain is denoised out of the stored
 picture and a player re-generates a similar-looking one, so what comes back is an
 imitation of it.
+
+### Grain on NVENC
+
+NVENC neither takes grain out nor synthesises any, so `av1Nvenc` does it around the
+encode, when asked to:
+
+| `av1Nvenc` with | Before the encode | After it |
+| --- | --- | --- |
+| no `-g`, or `-g off` | nothing | nothing |
+| `-g 0` | nothing | what the encode lost is measured and given back |
+| `-g scrub` | the grain is taken out on the GPU, as strongly as the source measures | the same |
+
+Giving the grain back is the same step as for the software encoders, and takes as long.
+`-g 0` encodes the same picture as without `-g`. `-g scrub` makes smaller files at
+nearly the same encoding speed, as NVENC no longer spends bits on what it keeps of the grain: on three grainy
+2160p clips they were a third to a half smaller. The filter blurs some fine texture
+along with the grain. A film that measures as clean is not filtered, and in 2160p one
+whose noise costs little only weakly, as in the table above; its quality level stays as
+it is. Files enlarged with `-u` are neither filtered nor given grain.
+
+The filter is built the first time with the CUDA toolkit's `nvcc`, from `PATH` or
+`/usr/local/cuda/bin`; without it, `-g scrub` is refused.
 
 ## User profiles
 
