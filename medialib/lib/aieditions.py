@@ -122,6 +122,14 @@ For each stray video file listed, classify it as exactly one of:
   scene, or short (belongs in a bonus subfolder).
 - "unsure": uncertain; do not guess when evidence is weak.
 
+An edition names the film's own cut or version - what makes this cut of
+the movie differ from another cut of it (a director's cut, an extended or
+restored cut, an unrated cut, a language version) - never the downloaded
+file the film happens to sit in: not a resolution, an audio track or
+codec, a source (Blu-ray, DVD, streaming, broadcast), an encoder or a
+release group. A difference that lives in the file rather than in the
+film is no edition: leave the edition empty then.
+
 Echo each file's exact name from the prompt. Do not invent file names.
 
 Reply with JSON only, no prose around it:
@@ -138,6 +146,11 @@ You may search the web (IMDb alternate versions, TMDb, DVDCompare,
 Movie-Censorship, Wikipedia) to match each runtime against known cuts of this
 film (for example: "Theatrical", "Director's Cut", "Extended", "Unrated",
 "Final Cut", "International", "Special Edition", "Workprint").
+
+An edition names the film's own cut or version, never the downloaded file
+it sits in: not a resolution, an audio track or codec, a source (Blu-ray,
+DVD, streaming, broadcast), an encoder or a release group. Two downloads
+of one cut are that cut, whatever their quality.
 
 A wrong edition name is worse than saying unsure: if the runtimes do not
 clearly match known cuts of the film, set "edition" to "unsure".

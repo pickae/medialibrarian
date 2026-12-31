@@ -92,6 +92,19 @@ class TestSanitizeEdition:
         assert 0 < len(cleaned) <= aieditions.MAX_EDITION_CHARS
 
 
+class TestEditionNameHints:
+    def test_the_prompts_keep_the_download_out_of_the_edition_name(self):
+        # A run named editions after the downloaded file - its resolution,
+        # audio tracks, source - rather than after the film's cut. Both
+        # system prompts must say what an edition names instead.
+        for system in (aieditions.STRAY_SYSTEM, aieditions.CUTS_SYSTEM):
+            said = " ".join(system.split())
+            assert "never the downloaded file" in said
+            for guard in ("resolution", "audio track", "source", "encoder",
+                          "release group"):
+                assert guard in said
+
+
 class TestStrayPromptAndParsing:
     def test_stray_prompt_includes_folder_metadata_files_and_runtimes(self, tmp_path):
         folder = tmp_path / "Films" / "The Quiet Harbor (1998) {tmdb-42}"
