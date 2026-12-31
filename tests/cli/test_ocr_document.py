@@ -14,6 +14,7 @@ from medialib.lib import (
     aiads,
     aidocumentads,
     ailatex,
+    djvu,
     imagepdf,
     latexbuild,
     llmroster,
@@ -109,8 +110,23 @@ def tools(monkeypatch):
         return scanprep.Prepared(straight, scanprep.Report({1: 1.5, 3: -2.0},
                                                            {1: 90}))
 
+    def from_djvu(src, dest):
+        if "broken" in os.path.basename(src):
+            raise djvu.DjvuError("%s could not be decoded from DjVu"
+                                 % os.path.basename(src))
+        with open(src, encoding="utf-8") as held, \
+                open(dest, "w", encoding="utf-8") as handle:
+            handle.write("djvu:" + held.read())
+
+    def to_djvu(src, dest, *, limit=resolutionlimit.NONE, jobs=None):
+        with open(src, encoding="utf-8") as held, \
+                open(dest, "w", encoding="utf-8") as handle:
+            handle.write("as-djvu(" + held.read() + ")")
+
     monkeypatch.setattr(scanprep, "prepare", prepare)
     monkeypatch.setattr(imagepdf, "write", bound)
+    monkeypatch.setattr(djvu, "to_pdf", from_djvu)
+    monkeypatch.setattr(djvu, "from_pdf", to_djvu)
     monkeypatch.setattr(pdfocr, "add_text_layer", read)
 
 
@@ -576,7 +592,8 @@ def test_a_file_is_never_written_over(sandbox):
 def test_an_input_without_documents_is_said(sandbox):
     _touch(sandbox.work, "in/notes.txt")
     done = sandbox.run("ocr-document", "in", "out")
-    assert done.returncode == 1 and "PDFs, page images" in done.stdout + done.stderr
+    assert done.returncode == 1 and "PDFs, DjVu files, page images" in (
+        done.stdout + done.stderr)
 
 
 @pytest.mark.fs
@@ -584,3 +601,163 @@ def test_an_output_inside_the_input_is_refused(sandbox):
     _touch(sandbox.work, "in/a.pdf")
     assert sandbox.run("ocr-document", "in", "in/out").returncode == 1
     assert not (sandbox.work / "in" / "out").exists()
+
+
+@pytest.mark.fs
+class TestDjvu:
+    def _run(self, tmp_path, *options, given="in"):
+        return ocr_document.main(
+            [*options, str(tmp_path / given), str(tmp_path / "out")])
+
+    def _held(self, tmp_path):
+        return {name.replace("\\", "/"):
+                (tmp_path / "out" / name).read_text(encoding="utf-8")
+                for name in blackbox.tree_of(tmp_path / "out")
+                if (tmp_path / "out" / name).is_file()}
+
+    def test_discovers_djvu_files_and_archives(self, tmp_path):
+        _touch(tmp_path, "manual.djvu", "scan.DJV")
+        _zip(tmp_path / "one.zip", "inside/book.djvu")
+        _zip(tmp_path / "mix.zip", "a.pdf", "b.djvu")
+        found = {one.target.replace("\\", "/"): [
+                     os.path.basename(m) for m in one.members]
+                 for one in ocr_document.documents(str(tmp_path))}
+        assert found == {
+            "manual": [], "scan": [], "one": ["book.djvu"],
+            "mix/a": ["a.pdf"], "mix/b": ["b.djvu"]}
+
+    def test_djvu_source_to_pdf_and_single_djvu(self, tmp_path, tools):
+        _touch(tmp_path / "in", "manual.djvu", "short.djv")
+        assert self._run(tmp_path) == 0
+        assert self._held(tmp_path) == {
+            "manual.pdf": "read djvu:x", "short.pdf": "read djvu:x"}
+        assert ocr_document.main(
+            [str(tmp_path / "in" / "manual.djvu"),
+             str(tmp_path / "single")]) == 0
+        assert (tmp_path / "single" / "manual.pdf").read_text(
+            encoding="utf-8") == "read djvu:x"
+
+    def test_djvu_target_from_pdf_djvu_images_and_digital(
+            self, tmp_path, tools, monkeypatch, capsys):
+        _touch(tmp_path / "in", "report.pdf", "digital.pdf",
+               "manual.djvu", "pages/1.jpg")
+        seen_ocr = []
+        read = pdfocr.add_text_layer
+
+        def record_ocr(src, dest, **opts):
+            seen_ocr.append(opts)
+            return read(src, dest, **opts)
+
+        monkeypatch.setattr(pdfocr, "add_text_layer", record_ocr)
+        assert self._run(tmp_path, "-l", "djvu") == 0
+        assert self._held(tmp_path) == {
+            "report.djvu": "as-djvu(read x)",
+            "digital.djvu": "as-djvu(x)",
+            "manual.djvu": "as-djvu(read djvu:x)",
+            "pages.djvu": "as-djvu(read x;)",
+        }
+        assert all(opts["pictures"] == "keep" for opts in seen_ocr)
+        assert all(set(opts["extras"]) == {"bookmarks", "links", "pagenumbers"}
+                   for opts in seen_ocr)
+        said = capsys.readouterr().err
+        assert "has its text already, written as DjVu" in said
+        assert "copied" not in said
+
+    def test_pdf_and_djvu_can_be_written_together(self, tmp_path, tools):
+        _touch(tmp_path / "in", "report.pdf", "digital.pdf")
+        assert self._run(tmp_path, "-l", "pdf,djvu") == 0
+        assert self._held(tmp_path) == {
+            "report.pdf": "read x",
+            "report.djvu": "as-djvu(read x)",
+            "digital.pdf": "x",
+            "digital.djvu": "as-djvu(x)",
+        }
+
+    def test_djvu_and_recreated_form_can_be_written_together(
+            self, tmp_path, tools, monkeypatch):
+        class Model:
+            @staticmethod
+            def lanes():
+                return 2
+
+        def recreate(_src, folder, *, formats, web_name, **_told):
+            assert formats == ("epub",)
+            _touch(Path(folder), web_name + ".epub")
+            return ailatex.Outcome(1, [], 0, 0, 0, True)
+
+        monkeypatch.setenv(runcontext.AI_VARIABLE, "1")
+        monkeypatch.setattr(ailatex, "missing_tools", lambda: [])
+        monkeypatch.setattr(ailatex, "recreate", recreate)
+        monkeypatch.setattr(latexbuild, "engine", lambda *_a: (
+            latexbuild.Engine("lualatex", "newcm"), ""))
+        monkeypatch.setattr(llmroster, "require", lambda *_a: Model())
+        _touch(tmp_path / "in", "report.pdf")
+        assert self._run(tmp_path, "-A", "-l", "djvu,epub") == 0
+        assert self._held(tmp_path) == {
+            "report.djvu": "as-djvu(read x)",
+            "report/report.epub": "x",
+        }
+
+    def test_djvu_target_skips_existing_unless_redone(self, tmp_path, tools):
+        _touch(tmp_path / "in", "report.pdf")
+        _touch(tmp_path / "out", "report.djvu")
+        assert self._run(tmp_path, "-l", "djvu") == 0
+        assert self._held(tmp_path) == {"report.djvu": "x"}
+        assert self._run(tmp_path, "-l", "djvu", "-R", "output") == 0
+        assert self._held(tmp_path) == {"report.djvu": "as-djvu(read x)"}
+
+    def test_broken_djvu_fails_alone(self, tmp_path, tools, capsys):
+        _touch(tmp_path / "in", "broken.djvu", "good.djvu")
+        assert self._run(tmp_path) == 1
+        assert self._held(tmp_path) == {"good.pdf": "read djvu:x"}
+        assert "failed: broken" in capsys.readouterr().err
+
+    def test_preflight_asks_for_djvu_tools_only_when_needed(
+            self, tmp_path, tools, monkeypatch):
+        asked = []
+        monkeypatch.setattr(
+            tooldeps, "require_tools",
+            lambda _prog, specs: (asked.append(list(specs)), 0)[1])
+        _touch(tmp_path / "in", "report.pdf")
+        assert self._run(tmp_path) == 0
+        assert "ddjvu" not in asked[-1] and "pdf2djvu" not in asked[-1]
+
+        assert self._run(tmp_path, "-l", "djvu", "-R", "output") == 0
+        assert "ddjvu" not in asked[-1] and "pdf2djvu" in asked[-1]
+
+        _touch(tmp_path / "in", "manual.djvu")
+        assert self._run(tmp_path, "-R", "output") == 0
+        assert "ddjvu" in asked[-1] and "pdf2djvu" not in asked[-1]
+
+    def test_crop_is_allowed_for_djvu(self, tmp_path, tools, monkeypatch):
+        _touch(tmp_path / "in", "report.pdf")
+        cropped = []
+        read = pdfocr.add_text_layer
+        monkeypatch.setattr(pdfocr, "add_text_layer", lambda src, dest, **o: (
+            cropped.append(o["crop"] is not None), read(src, dest, **o))[1])
+        assert self._run(tmp_path, "-c", "-l", "djvu") == 0
+        assert cropped == [True]
+
+    @pytest.mark.parametrize("options,why", [
+        (["-A", "-t", "-l", "djvu"], "Name tex, or drop -t"),
+        (["-A", "-O", "ads", "-l", "djvu"], "and -l does"),
+    ])
+    def test_invalid_format_combinations_are_refused(
+            self, tmp_path, capsys, options, why):
+        _touch(tmp_path / "in", "report.pdf")
+        assert self._run(tmp_path, *options) == 1
+        assert why in capsys.readouterr().err
+        assert not (tmp_path / "out").exists()
+
+    def test_only_ads_leaves_out_djvu(self, tmp_path, looking, monkeypatch,
+                                      capsys):
+        _touch(tmp_path / "in", "clean.pdf", "manual.djvu")
+        monkeypatch.setattr(
+            aidocumentads, "filter_pdf_ads",
+            lambda src, *_a, **_k: aidocumentads.Checked(src))
+        monkeypatch.setattr(pdfocr, "is_signed", lambda _p: False)
+        assert ocr_document.main(
+            ["-O", "ads", str(tmp_path / "in"), str(tmp_path / "out")]) == 0
+        assert self._held(tmp_path) == {"clean.pdf": "x"}
+        assert "1 DjVu document(s) are left out" in capsys.readouterr().err
+

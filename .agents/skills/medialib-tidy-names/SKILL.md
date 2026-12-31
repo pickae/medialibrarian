@@ -14,10 +14,6 @@ from the command's `-h`; read it before choosing options.
 | `clean-folder-structure-adb` | the phone folder is given by its on-device path (`/sdcard/…`); otherwise the command above hands over by itself | docs/commands/clean-folder-structure-adb.md, `-h` |
 | `find-fragment-candidates` | cleaned names still carry the same tags; reports candidates for the fragments list and renames nothing | docs/commands/find-fragment-candidates.md, `-h` |
 
-Intent to option, for `clean-folder-structure` (confirm in `-h`): dates in mixed
-forms → `-d`; dated files into year folders → `-y`; number the files instead of
-cleaning their names → `-n`; another fragments list → `-f`.
-
 ## Workflow for a `clean-folder-structure` run
 
 1. **Agree on the scope**: one exact folder. Refuse a home directory, a drive or

@@ -1,35 +1,39 @@
-searchable PDFs, LaTeX, HTML and EPUB from scanned documents
+searchable PDFs and DjVu, LaTeX, HTML and EPUB from scanned documents
 
 Usage:
     ocr-document [options] <input> <outputDir>
 
-Each scanned document in <input>, a folder, gets a searchable PDF in <outputDir>, in
-the same sub-folder structure:
+Each scanned document in <input>, a folder, gets a searchable PDF (or DjVu
+with -l djvu) in <outputDir>, in the same sub-folder structure:
     <input>/a/report.pdf         ->   <outputDir>/a/report.pdf
+    <input>/a/manual.djvu        ->   <outputDir>/a/manual.pdf
     <input>/a/letter/*.jpg       ->   <outputDir>/a/letter.pdf
     <input>/a/book.zip           ->   <outputDir>/a/book.pdf
-A document is a PDF, a folder of page images, or an archive of page images or
-PDFs. <input> can also be one PDF or archive. With -l each document gets a
-folder with its LaTeX project instead:
+A document is a PDF, a DjVu, a folder of page images, or an archive of page
+images, PDFs or DjVu files. <input> can also be one PDF, DjVu or archive.
+With -l each document gets a folder with its LaTeX project instead:
     <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
 With -l html or -l epub it gets a folder with an HTML page or an EPUB 3 book
-instead, the formulas as MathML and never pictures; -l tex,html,epub writes
-all three:
+instead, the formulas as MathML and never pictures; any comma-separated mix of
+pdf, djvu, tex, html and epub writes all of them (e.g. -l djvu,epub or
+-l tex,html,epub):
     <input>/a/report.pdf         ->   <outputDir>/a/report/index.html
                                       <outputDir>/a/report/report.epub
 
 Options:
     -h, --help      Print this help page.
     -l, --latex [what]
-                    Recreate each document: text, formulas, tables, headings
-                    and references as source, figures cut out of the scan.
-                    Needs -A, with a vision model that can read a page
-                    (docs/models.md), and a TeX. What it becomes: no value,
-                    the LaTeX project; "html", a page with the formulas as
-                    MathML, as arXiv's papers carry them; "epub", an EPUB 3
-                    book with the formulas MathML natively; comma-separated
-                    for any mix, "tex" naming the project itself.
+                    What to write for each document, comma-separated: "pdf", a
+                    searchable PDF (the default without -l); "djvu", a
+                    searchable DjVu; "tex" (no value), a recreated LaTeX
+                    project; "html", a recreated page with the formulas as
+                    MathML, as arXiv's papers carry them; "epub", a recreated
+                    EPUB 3 book with the formulas MathML natively. Recreating
+                    (tex, html, epub) puts text, formulas, tables, headings
+                    and references as source, figures cut out of the scan,
+                    and needs -A with a vision model that can read a page
+                    (docs/models.md) and a TeX.
     -t, --tikz      Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
                     Includes -l, and needs tex among what -l names.
@@ -38,29 +42,29 @@ Options:
                     none is scaled up: a page's height in pixels (2960h or
                     2960) or width (2000w), a resolution (300dpi), or none
                     for no limit. The text is read at full resolution first.
-                    With -l it is the figures that are limited. Default: the
-                    documentMaxResolution setting, 300dpi as shipped.
+                    With -l tex/html/epub it is the figures that are limited.
+                    Default: the documentMaxResolution setting, 300dpi as
+                    shipped.
     -c, --crop      Crop: hide the paper around the print, so that the pages of
                     a document show the same, tight area. No pixel changes
                     and the file gets no smaller: what is hidden is still in
-                    it, so this is no way to black something out. Not with
-                    -l. Default: off, unless the documentScanPrep setting
-                    names crop.
+                    it, so this is no way to black something out. Needs pdf
+                    or djvu output. Default: off, unless the documentScanPrep
+                    setting names crop.
     -O, --only <phases>
                     Only these phases: ads writes each PDF without its
                     advertisement pages, which a vision model finds, and
                     changes nothing else: no text is added, no picture
-                    touched. One without any is copied. Page images are left
-                    out. Needs -A; not with -l, -t, -m or
-                    -c.
+                    touched. One without any is copied. Page images and DjVu
+                    files are left out. Needs -A; not with -l, -t, -m or -c.
     -P, --prompt <text>
                     With -A: your own instructions, e.g. "keep the price list
                     at the end, only chapters as bookmarks". For which pages
                     are ads: they can keep any page, and lose only what they
                     name as unwanted. For which headings of a scan become
-                    bookmarks, and on which level. With -l: for how the LaTeX
-                    is written. Not used for reading the text, describing
-                    pictures or redrawing with -t.
+                    bookmarks, and on which level. With -l tex/html/epub: for
+                    how the LaTeX is written. Not used for reading the text,
+                    describing pictures or redrawing with -t.
     -R, --redo <parts>
                     Do these again although they are there already: output.
                     Everything else stays as it is.

@@ -17,26 +17,23 @@ from the command's `-h`; read it before choosing options.
 
 ## Before a run
 
-- `content-census`: when reports of the same library already exist, add `-u` and
-  point `-o` at their folder, so only new and changed files are read
+- `content-census`: when reports of the same library already exist, update
+  that folder so only new and changed files are read
   (docs/commands/content-census.md#updating-the-last-census--u).
-- `content-census` with `-p` counts a library on the media server — Plex, or
-  Jellyfin where the `mediaServer` setting says so — instead of walking disks:
-  one argument names one library however many drives its files sit on, and the
-  run reads no viewing statistics. It needs that server's settings
-  (docs/settings.md); read
+- `content-census` against a Plex or Jellyfin server needs that server's
+  settings (docs/settings.md); read
   docs/commands/content-census.md#counting-a-plex-or-jellyfin-library--p
-  first, since `-d` and `-u` are refused there and the reports differ.
+  first, since the options and reports differ from a disk walk.
 - `find-gaps` asks on standard input before replacing an earlier report
   (docs/output.md#overwriting-a-report); in a background run, decide that answer
   with the user before you start.
 - `videoserver-sync`: dry run first, which is what it does without `-w`;
   summarise what would be marked, rated and added, and pass `-w` only after the
-  user approves. Paths after the options limit it to those files and folders,
-  between two media servers (docs/commands/videoserver-sync.md). `-r` also renames
-  media files: show the user the listed names before adding `-w`, and run the same
-  command again once the servers have scanned. Its server address and token are settings the user sets themselves
-  (docs/settings.md); never put one on a command line.
+  user approves. If renaming media files too, show the user the listed names
+  before adding `-w`, and run the same command again once the servers have
+  scanned (docs/commands/videoserver-sync.md). Its server address and token
+  are settings the user sets themselves (docs/settings.md); never put one on a
+  command line.
 
 ## Running commands
 
