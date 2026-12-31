@@ -9,8 +9,12 @@ text layer, bookmarks, links, page labels and crop - into a bundled DjVu via
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
 
 from medialib.lib import (
     enums,
@@ -25,15 +29,19 @@ __all__ = [
     "DECODE_TOOLS",
     "ENCODE_TOOLS",
     "EXTENSIONS",
+    "TEXT_TOOLS",
     "DjvuError",
+    "as_pdf",
+    "can_decode",
     "from_pdf",
     "is_djvu",
     "to_pdf",
 ]
 
-EXTENSIONS = ("djvu", "djv")
+EXTENSIONS = enums.DJVU_EXTENSIONS
 DECODE_TOOLS = ("ddjvu",)
 ENCODE_TOOLS = ("pdf2djvu",)
+TEXT_TOOLS = ("djvutxt",)
 
 # The resolution range pdf2djvu accepts for -d / --dpi.
 _MIN_DPI = 72
@@ -49,17 +57,41 @@ def is_djvu(path: str) -> bool:
     return enums.lower_extension_of(path) in EXTENSIONS
 
 
-def to_pdf(src: str, dest: str) -> None:
-    """Decode the DjVu file ``src`` to a PDF at ``dest``."""
+def can_decode() -> bool:
+    """Whether the tools needed to decode DjVu to PDF are on PATH."""
+    return all(shutil.which(tool) is not None for tool in DECODE_TOOLS)
+
+
+def to_pdf(src: str, dest: str, *, page: int | None = None) -> None:
+    """Decode the DjVu file ``src`` (or a single 1-based ``page``) to a PDF at
+    ``dest``."""
     if runcontext.interrupted():
         raise llmclient.RunInterruptedError("the run was interrupted")
+    argv = ["ddjvu", "-format=pdf"]
+    if page is not None:
+        argv.append("-page=%d" % page)
+    argv += [os.path.abspath(src), os.path.abspath(dest)]
     done = toolcapture.watched(
-        ["ddjvu", "-format=pdf", os.path.abspath(src), os.path.abspath(dest)],
-        announce=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        argv, announce=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     if runcontext.interrupted():
         raise llmclient.RunInterruptedError("the run was interrupted")
     if done.returncode != 0 or not os.path.isfile(dest) or not os.path.getsize(dest):
         raise DjvuError("%s could not be decoded from DjVu" % os.path.basename(src))
+
+
+@contextlib.contextmanager
+def as_pdf(path: str, *, page: int | None = None,
+           scratch_dir: str | None = None) -> Iterator[str]:
+    """Yield ``path`` as a PDF: unchanged for a non-DjVu file, or decoded to a
+    temporary PDF (and removed on exit) for a DjVu file."""
+    if not is_djvu(path):
+        yield path
+        return
+    with tempfile.TemporaryDirectory(prefix="medialibDjvu-",
+                                     dir=scratch_dir) as folder:
+        pdf = os.path.join(folder, "decoded.pdf")
+        to_pdf(path, pdf, page=page)
+        yield pdf
 
 
 def from_pdf(src: str, dest: str, *,

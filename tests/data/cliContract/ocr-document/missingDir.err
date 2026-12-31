@@ -1,4 +1,4 @@
-Directory "noSuchDir" does not exist.
+Directory "no-such-dir" does not exist.
 
 Usage:
     ocr-document [options] <input> <outputDir>

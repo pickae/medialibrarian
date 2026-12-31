@@ -348,9 +348,9 @@ def _plan_books(
     if not found.has_any:
         safety.fail_no_relevant_input(
             in_path,
-            "comic archives (%s), comic PDFs (%s) or folders of page images"
+            "comic archives (%s), comic PDFs / DjVu documents (%s) or folders of page images"
             % (enums.extension_list(list(enums.COMIC_EXTENSIONS)),
-               enums.extension_list(list(enums.COMIC_PDF_EXTENSIONS))))
+               enums.extension_list(list(enums.COMIC_DOCUMENT_EXTENSIONS))))
         return None
 
     held = {comic_container(path) for path in found.all_archives} - {"", "zip"}

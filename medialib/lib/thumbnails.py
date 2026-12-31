@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator, Sequence
 
 from medialib.lib import (
     aicover,
+    djvu,
     errorlog,
     formatting,
     imagecodecs,
@@ -32,6 +33,7 @@ from medialib.lib import (
 )
 from medialib.lib.enums import (
     AUDIO_EXTENSIONS,
+    DJVU_EXTENSIONS,
     LOSSLESS_AUDIO_EXTENSIONS,
     lower_extension_of,
     shell_lower,
@@ -39,6 +41,7 @@ from medialib.lib.enums import (
 from medialib.lib.versionsort import version_key
 
 _AUDIO_EXTENSIONS = frozenset((*AUDIO_EXTENSIONS, *LOSSLESS_AUDIO_EXTENSIONS))
+_BOOKLET_EXTENSIONS = frozenset(("pdf", *DJVU_EXTENSIONS))
 
 __all__ = [
     "cover_threshold",
@@ -220,30 +223,45 @@ def extract_thumbnail(input_path: str, file_name: str, dpi: int,
     audio was transcoded from - and in ``input_path`` otherwise.
     """
     pdf_dir = pdf_dir or input_path
-    pdf = _first_file(pdf_dir,
-                      lambda b: _iname(b, "*scan*") and _iname(b, "*.pdf"))
-    if pdf is None:
-        pdf = _first_file(pdf_dir,
-                          lambda b: _iname(b, "*booklet*") and _iname(b, "*.pdf"))
+    booklet = _first_file(
+        pdf_dir,
+        lambda b: _iname(b, "*scan*") and lower_extension_of(b) in _BOOKLET_EXTENSIONS)
+    if booklet is None:
+        booklet = _first_file(
+            pdf_dir,
+            lambda b: _iname(b, "*booklet*") and lower_extension_of(b) in _BOOKLET_EXTENSIONS)
 
-    # A booklet PDF is the PREFERRED cover source, not the only one, so a host
-    # without poppler must not lose the cover altogether: forget the PDF and let
-    # the embedded-artwork paths have their turn.
-    if pdf is not None and shutil.which("pdftoppm") is None:
-        _log("    WARNING: pdftoppm not installed, ignoring the booklet PDF "
+    # A booklet PDF or DjVu is the PREFERRED cover source, not the only one, so
+    # a host without poppler (or ddjvu for a DjVu booklet) must not lose the
+    # cover altogether: forget the booklet and let the embedded-artwork paths
+    # have their turn.
+    if booklet is not None and shutil.which("pdftoppm") is None:
+        _log("    WARNING: pdftoppm not installed, ignoring the booklet %s "
+             "and looking for embedded cover art instead"
+             % ("DjVu" if djvu.is_djvu(booklet) else "PDF"))
+        booklet = None
+    elif booklet is not None and djvu.is_djvu(booklet) and not djvu.can_decode():
+        _log("    WARNING: ddjvu not installed, ignoring the booklet DjVu "
              "and looking for embedded cover art instead")
-        pdf = None
+        booklet = None
 
-    if pdf is not None:
-        status = run(["pdftoppm", pdf, file_name, "-jpeg",
-                      "-rx", str(dpi), "-ry", str(dpi), "-f", "1",
-                      "-singlefile"]).returncode
-        # Said only when the page came out: a pdftoppm that wrote nothing
-        # leaves the embedded-artwork rungs their turn, and they say theirs.
-        if os.path.isfile(f"{file_name}.jpg"):
-            _detail("    Cover from the first page of the PDF booklet %s"
-                    % os.path.relpath(pdf, pdf_dir))
-        return status
+    if booklet is not None:
+        try:
+            with djvu.as_pdf(booklet, page=1) as pdf:
+                status = run(["pdftoppm", pdf, file_name, "-jpeg",
+                              "-rx", str(dpi), "-ry", str(dpi), "-f", "1",
+                              "-singlefile"]).returncode
+        except djvu.DjvuError:
+            _log("    WARNING: %s could not be decoded from DjVu, looking for "
+                 "embedded cover art instead" % os.path.basename(booklet))
+        else:
+            # Said only when the page came out: a pdftoppm that wrote nothing
+            # leaves the embedded-artwork rungs their turn, and they say theirs.
+            if os.path.isfile(f"{file_name}.jpg"):
+                kind = "DjVu" if djvu.is_djvu(booklet) else "PDF"
+                _detail("    Cover from the first page of the %s booklet %s"
+                        % (kind, os.path.relpath(booklet, pdf_dir)))
+            return status
 
     source_opus = _first_file(input_path, lambda b: _iname(b, "*.opus"))
     source_mp3 = _first_file(input_path, lambda b: _iname(b, "*.mp3"))

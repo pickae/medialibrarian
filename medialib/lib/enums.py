@@ -71,6 +71,8 @@ COMIC_ARCHIVE_EQUIVALENTS = {"cbr": "rar", "cbz": "zip", "cb7": "7z",
                              "cbt": "tar", "cba": "ace"}
 COMIC_EXTENSIONS = tuple(COMIC_ARCHIVE_EQUIVALENTS)
 COMIC_PDF_EXTENSIONS = ("pdf",)
+DJVU_EXTENSIONS = ("djvu", "djv")
+COMIC_DOCUMENT_EXTENSIONS = COMIC_PDF_EXTENSIONS + DJVU_EXTENSIONS
 # aac is raw ADTS rather than a container, which is why it sits beside the two
 # MP4 spellings of the same codec. It belongs on the list because concat-audio
 # joins a folder of it, and this is what every command answers "is there any
@@ -111,11 +113,12 @@ SOURCE_VIDEO_EXTENSIONS = (
     "avi", "mp4", "flv", "flv2", "m4v", "m3u8", "mov", "webm", "mpg", "vob",
 )
 BOOK_INPUT_EXTENSIONS = ("pdf", "epub", "mobi", "chm", "azw3", "azw", "lit",
-                         "txt", "fb2", "docx", "rtf", "djvu",)
+                         "txt", "fb2", "docx", "rtf", *DJVU_EXTENSIONS)
 BOOK_IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "svg",)
 NARRATABLE_BOOK_EXTENSIONS = (
     "epub", "mobi", "azw3", "fb2", "pdf", "txt", "rtf", "odt", "doc", "docx", "html",
     "htmlz", "chm", "lit", "prc", "pdb", "lrf", "pml", "snb", "rb", "tcr",
+    *DJVU_EXTENSIONS,
 )
 ARCHIVE_EXTENSIONS = (
     "zip", "rar", "7z", "tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tbz", "tar.xz", "txz",

@@ -88,7 +88,7 @@ a [language model](../models.md) do so only when the run is given `-A`
 | | First | Then | Last |
 | --- | --- | --- | --- |
 | **Chapters** | a `.cue` sheet — the only one, or else the one beside the audio sharing its name, or else the largest | one chapter per individual file | — |
-| **Cover** | an image file in the input folder | the first page of a PDF booklet (needs `pdftoppm`) | the art embedded in the audio files |
+| **Cover** | an image file in the input folder | the first page of a PDF or DjVu booklet (needs `pdftoppm`, and `ddjvu` for DjVu) | the art embedded in the audio files |
 
 Chapters made from the files are named after them. Those that are only numbers
 (`01`, `Track 02`, `Chapter 3`) get

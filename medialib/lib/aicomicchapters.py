@@ -493,7 +493,7 @@ def account(input_path: str, output_name: str,
     parents = [part for part in folder.replace(os.sep, "/").split("/")[-3:]
                if part]
     wanted = tuple("." + extension for extension in
-                   enums.COMIC_EXTENSIONS + enums.COMIC_PDF_EXTENSIONS)
+                   enums.COMIC_EXTENSIONS + enums.COMIC_DOCUMENT_EXTENSIONS)
     try:
         beside = sorted((name for name in os.listdir(folder)
                          if name.lower().endswith(wanted)

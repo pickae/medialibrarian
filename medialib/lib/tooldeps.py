@@ -142,6 +142,7 @@ _TOOL_NOTES = {
     "qpdf": "putting a text layer into scanned PDFs (version 11 or newer)"
             "|apt install qpdf",
     "ddjvu": "decoding DjVu documents|apt install djvulibre-bin",
+    "djvutxt": "reading the text layer of DjVu documents|apt install djvulibre-bin",
     "pdf2djvu": "writing searchable DjVu documents|apt install pdf2djvu",
     "jbig2": "storing black-and-white scans in less space|apt install jbig2",
     "jpegtran": "packing scans' JPEGs closer|apt install libjpeg-turbo-progs",
@@ -207,6 +208,7 @@ _MACOS_HINTS = {
     "tesseract": "brew install tesseract",
     "qpdf": "brew install qpdf",
     "ddjvu": "brew install djvulibre",
+    "djvutxt": "brew install djvulibre",
     "pdf2djvu": "brew install pdf2djvu",
     "jbig2": "brew install jbig2enc",
     "jpegtran": "brew install jpeg-turbo",
