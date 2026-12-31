@@ -140,10 +140,20 @@ encode's own input is the one read kept beneath the promotions: it stays on
 the machine's rung, since a read that fails measures again while an encode
 that dies on its decoder costs the film.
 
-**Parallelism is per file, not across files** — one file already saturates the
-encoder, so files are processed one at a time and cut into chunks that are
-re-concatenated transparently. `[3/12]` on a file's line and on the status row is
-its place among all the input's files, the skipped ones included.
+**Parallelism adapts to the batch.** Usually files are processed one at a time
+and cut into chunks that are re-concatenated transparently: on NVENC, shorter
+files (under 20 minutes) use one chunk per engine to avoid extra boundary
+probing, while longer files subdivide up to three chunks per engine so
+per-chunk grain measurement overlaps the remaining encode and trims tail
+latency. As soon as each chunk finishes encoding, its grain measurement starts
+in the background without holding back the next chunk, and all chunks'
+statistics are combined into one whole-film grain model before rewriting the
+bitstream. When the input is a regular batch of many short clips (under 20
+minutes on NVENC, or very short clips under 5 minutes on SVT-AV1), chunking is
+skipped altogether and whole files encode in parallel, with each finished
+file's grain measurement and mux running in the background while the next file
+starts encoding. `[3/12]` on a file's line and on the status row is its place
+among all the input's files, the skipped ones included.
 
 ## Picture size (`-m` and `-u`)
 

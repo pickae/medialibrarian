@@ -14,6 +14,7 @@ subtitles, attachments, chapters and metadata, fails, the finished video is stil
 written to disk on its own and marked " (video only)".
 """
 
+import concurrent.futures
 import os
 import shutil
 import sys
@@ -32,6 +33,7 @@ from medialib.cli import convert_video_startup as startup
 from medialib.launch import launch
 from medialib.lib import (
     aivideoprofile,
+    batchplan,
     chapters,
     clioptions,
     console,
@@ -109,6 +111,10 @@ class Plan:
         self.resumed: encoderesume.State | None = None
         # Whether its encode was ended and saved for a later run.
         self.saved = False
+        # Overlapped per-chunk grain measurement futures started as each chunk
+        # finishes encoding, collected in finish() before writing the grain.
+        self.grain_pool: concurrent.futures.ThreadPoolExecutor | None = None
+        self.grain_futures: dict[int, concurrent.futures.Future] = {}
         # The scratch holding a Dolby Vision intermediate, and whether this file
         # holds the run's one slot for it.
         self.scratch = ""
@@ -542,15 +548,20 @@ class Run:
 
         self._settle_decoding(plan)
 
-        # A hardware encode cuts more chunks than NVENC engines (queued
-        # nvenc_engines at a time) so faster engines pick up the next chunk
-        # instead of idling behind one slow section; a software encode uses the
-        # resolution-driven count that fills the CPU cores.
-        count = (
-            rules.nvenc_chunk_count(settings.nvenc_engines, plan.duration)
-            if settings.hardware_encode
-            else rules.chunk_count_for(enc_width, enc_height, settings.cores))
-        if not settings.hardware_encode:
+        # A regular batch of short clips encodes whole files in parallel (no
+        # chunking). Otherwise, a hardware encode uses one chunk per NVENC
+        # engine on shorter files and subdivides longer ones (20+ min) so
+        # per-chunk grain measurement overlaps the encode; a software encode
+        # uses the resolution-driven count that fills the CPU cores.
+        whole_batch = settings.whole_file_parallel > 1
+        if whole_batch:
+            count = 1
+        elif settings.hardware_encode:
+            count = rules.nvenc_chunk_count(
+                settings.nvenc_engines, plan.duration, whole_batch=False)
+        else:
+            count = rules.chunk_count_for(enc_width, enc_height, settings.cores)
+        if not settings.hardware_encode and not whole_batch:
             # The count is the file's own: the run's summary names the policy,
             # this names the tier the file fell on and the cores it was scaled
             # to, so the number in the Chunking line below is reachable from
@@ -690,7 +701,7 @@ class Run:
         """
         return self.start_convert(plan)()
 
-    def start_convert(self, plan: Plan):
+    def start_convert(self, plan: Plan, *, show_progress: bool = True):
         """The part of :meth:`convert` the encoder is busy for: the audio
         started, the video encoded. What is left - waiting for the audio, the
         mux and the checks of what came out - is handed back as a callable that
@@ -700,7 +711,8 @@ class Run:
         """
         settings = plan.settings
         relative, directory = plan.relative, plan.directory
-        self.encoding = plan
+        if show_progress:
+            self.encoding = plan
         if plan.resumed is not None:
             resume.link(plan)
         try:
@@ -718,19 +730,25 @@ class Run:
             # does, and what they make is only wanted at the mux.
             chaptering = self._start_chaptering(plan)
 
-            self._encode(settings, relative, directory, plan.video_duration,
-                         plan.bounds,
-                         plan.size_text, scenecuts.describe(plan.cut_kinds),
-                         plan.position, plan.starts, plan.lasts,
-                         frozenset(at for at, part in enumerate(
-                             plan.resumed.parts) if part.file)
-                         if plan.resumed is not None else frozenset())
+            if show_progress:
+                self._encode(settings, relative, directory, plan.video_duration,
+                             plan.bounds,
+                             plan.size_text, scenecuts.describe(plan.cut_kinds),
+                             plan.position, plan.starts, plan.lasts,
+                             frozenset(at for at, part in enumerate(
+                                 plan.resumed.parts) if part.file)
+                             if plan.resumed is not None else frozenset())
+            else:
+                log("%sEncoding whole %s (%s)..." % (plan.position, relative,
+                                                     plan.size_text))
+                encode.encode_video_whole(relative, directory, settings)
             if pausecontrol.save_requested() and not safety.abort_requested() \
                     and not resume.encoded_whole(plan):
                 plan.saved = True
                 pausecontrol.end_job(audio.pid)
                 resume.save(plan)
-            self.encoding = None
+            if show_progress:
+                self.encoding = None
             frames, micros, _written = rules.sum_encode_progress(directory)
         finally:
             # The intermediate has been read for the last time - everything
@@ -742,14 +760,17 @@ class Run:
         # Video is done: stop the row and leave it behind on its own console
         # line. The rest runs without one: its lines scroll above the next
         # file's row.
-        console.hide_active()
+        if show_progress:
+            console.hide_active()
 
         def tail() -> int:
             audio_status = workerpool.join(audio)
             if plan.saved:
+                _close_grain_pool(plan)
                 return safety.INTERRUPTED_EXIT_STATUS
             chaptered = chaptering() if chaptering is not None else None
             if safety.abort_requested():
+                _close_grain_pool(plan)
                 return safety.INTERRUPTED_EXIT_STATUS
             if self.finish(relative, directory, plan.duration,
                            audio_status, replacing=plan.replacing,
@@ -1119,6 +1140,44 @@ class Run:
                              - formatting.awk_number(start))
             chunks.append(rules.Chunk(relative, index, start, span,
                                       index == total - 1, total))
+
+        # Overlap grain measurement with encoding: as soon as any chunk finishes,
+        # measure its grain and scene cuts on a background thread without holding
+        # back the next chunk's encode. finish() later combines every chunk's
+        # statistics into one whole-film grain model.
+        plan = (self.encoding
+                if self.encoding is not None and self.encoding.relative == relative
+                else None)
+        on_chunk_done = None
+        if (plan is not None and settings.grain_probe_wanted
+                and not settings.upscale_size):
+            grain_filters = encode.grain_filters_for(relative, settings)
+            chunk_offsets = [
+                starts[i] if starts[i] is not None
+                else formatting.awk_number(bounds[i])
+                for i in range(total)
+            ]
+            grain_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=2, thread_name_prefix="grain-chunk")
+            plan.grain_pool = grain_pool
+            plan.grain_futures = {}
+
+            def submit_grain(idx: int) -> None:
+                if idx in plan.grain_futures or safety.abort_requested():
+                    return
+                plan.grain_futures[idx] = grain_pool.submit(
+                    encode.measure_chunk_grain, relative, directory, idx,
+                    chunk_offsets[idx], settings, filters=grain_filters)
+
+            for idx in sorted(encoded):
+                submit_grain(idx)
+
+            def on_chunk_done(chunk) -> None:
+                mark = encode._finished_mark(
+                    os.path.join(directory, "%04d.mkv" % chunk.number))
+                if os.path.isfile(mark):
+                    submit_grain(chunk.number)
+
         # -P is the worker pool width: on hardware it is capped at the card's
         # NVENC engines while extra chunks wait in the queue; on software the
         # chunk count is already sized to fill the CPU cores.
@@ -1126,11 +1185,15 @@ class Run:
         if left:
             width = (min(len(left), max(1, settings.nvenc_engines))
                      if settings.hardware_encode else len(left))
-            _run_chunk_pool(settings, left, width)
+            if on_chunk_done is None:
+                _run_chunk_pool(settings, left, width)
+            else:
+                _run_chunk_pool(settings, left, width, on_done=on_chunk_done)
         # An interrupt must not fall through into the re-concatenation of a
         # half-encoded chunk set.
         if safety.abort_requested() or (pausecontrol.save_requested()
                                         and not self._all_encoded(directory, total)):
+            _close_grain_pool(plan)
             return safety.INTERRUPTED_EXIT_STATUS
         encode.reconcat_video_only(relative, bounds, starts, lasts, duration,
                                    settings)
@@ -1156,6 +1219,7 @@ class Run:
 
         video_duration = plan.video_duration if plan else duration
         if not rules.video_intermediate_complete(directory, video_duration):
+            _close_grain_pool(plan)
             runlog.error("Video encoding failed (no complete encoded video to "
                          "keep), skipping: " + relative,
                          kind="tool-bad-output", files=[relative, directory])
@@ -1163,13 +1227,18 @@ class Run:
             return 1
 
         if audio_status != 0:
+            _close_grain_pool(plan)
             encode.write_video_only(relative, directory,
                                     "audio encoding failed", settings)
             shutil.rmtree(directory, ignore_errors=True)
             return 1
 
         if settings.grain_probe_wanted and not settings.upscale_size:
-            encode.match_grain(relative, directory, settings)
+            premeasured = _collect_premeasured(plan)
+            encode.match_grain(relative, directory, settings,
+                               premeasured=premeasured)
+        else:
+            _close_grain_pool(plan)
 
         # Written into the video before the mux rather than into the finished
         # file, so a failure here costs nothing but the HDR10+ itself.
@@ -1340,9 +1409,45 @@ def _audio_worker(relative: str, directory: str, settings) -> None:
     raise SystemExit(encode.encode_audio_all(relative, directory, settings))
 
 
-def _run_chunk_pool(settings, chunks: list, width: int) -> None:
+def _close_grain_pool(plan: "Plan | None") -> None:
+    """Shut down a plan's overlapped grain-measurement pool so no background
+    thread still reads chunk files before the scratch directory is removed."""
+    if plan is None or plan.grain_pool is None:
+        return
+    pool = plan.grain_pool
+    plan.grain_pool = None
+    plan.grain_futures.clear()
+    pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _collect_premeasured(plan: "Plan | None") -> tuple:
+    """Wait for any still-running per-chunk grain measurement futures on
+    ``plan`` and return them in chunk order, or ``()`` if any chunk failed so
+    :func:`grainmatch.match` falls back to measuring the whole file."""
+    if plan is None or not plan.grain_futures:
+        _close_grain_pool(plan)
+        return ()
+    futures = dict(plan.grain_futures)
+    total = max(0, len(plan.bounds) - 1)
+    try:
+        if total and len(futures) < total:
+            return ()
+        results = []
+        for idx in sorted(futures):
+            got = futures[idx].result()
+            if got is None:
+                return ()
+            results.append(got)
+        return tuple(results)
+    except Exception:  # noqa: BLE001 - fall back to whole-file measurement
+        return ()
+    finally:
+        _close_grain_pool(plan)
+
+
+def _run_chunk_pool(settings, chunks: list, width: int, *, on_done=None) -> None:
     workerpool.run(chunks, width, encode.encode_video_chunk,
-                   lambda chunk: (settings, chunk))
+                   lambda chunk: (settings, chunk), on_done=on_done)
 
 
 # --- the run ------------------------------------------------------------------
@@ -1488,6 +1593,42 @@ def _takes_profile(video_args: str):
     return takes_profile
 
 
+def _plan_batch(settings, sources: list[str]) -> None:
+    """Decide upfront whether ``sources`` is a regular batch of short clips
+    better encoded whole in parallel than chunked one file at a time."""
+    settings.whole_file_parallel = 0
+    if not sources or settings.upscale_resolution:
+        return
+    sized: list[tuple[int, str]] = []
+    for relative in sources:
+        path = os.path.join(settings.input_dir, relative)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        if size > 0:
+            sized.append((size, path))
+    if not sized:
+        return
+    weights = [size for size, _path in sized]
+    largest_path = max(sized, key=lambda item: item[0])[1]
+    if settings.hardware_encode:
+        workers = settings.nvenc_engines
+        max_duration = batchplan.NVENC_WHOLE_BATCH_MAX_SECONDS
+    else:
+        if len(sized) < 4 or settings.cores < 4:
+            return
+        width, height, _order, _sar = videosource.video_dimensions(largest_path)
+        workers = rules.chunk_count_for(width, height, settings.cores)
+        max_duration = batchplan.SVT_WHOLE_BATCH_MAX_SECONDS
+    if workers <= 1 or not batchplan.is_regular_batch(weights, workers):
+        return
+    longest = videosource._media_duration(largest_path)
+    if batchplan.should_parallelize_whole_files(
+            weights, workers, longest, max_duration=max_duration):
+        settings.whole_file_parallel = workers
+
+
 def _settle_and_run(settings, program: str, video_args: str, grain: str,
                     engines_override: str) -> int:
     # This script asks ffmpeg for things a distribution's package is often too old
@@ -1552,7 +1693,8 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
     # so the probe and the loop can never disagree about what counts. Asked
     # before the output folder is made, so a run with nothing to convert
     # leaves nothing behind.
-    if not probes._sources(settings.input_dir):
+    sources = probes._sources(settings.input_dir)
+    if not sources:
         return safety.fail_no_relevant_input(
             settings.input_dir, "videos (%s)"
             % enums.extension_list(list(enums.VIDEO_EXTENSIONS)))
@@ -1570,6 +1712,7 @@ def _settle_and_run(settings, program: str, video_args: str, grain: str,
         settings.svt_builds = dict(rank.seen)
     startup.apply_svt_build(settings, facts)
     startup._detect_hardware(settings, engines_override)
+    _plan_batch(settings, sources)
     startup._summarise(settings, video_args, grain)
 
     return _run_all(settings, llm, profile_llm=profile_llm)
@@ -1683,30 +1826,76 @@ def _run_all(settings, llm=None, profile_llm=None) -> int:
         except BaseException as raised:  # noqa: BLE001 - re-raised above
             crashed.append(raised)
 
-    queue = workerpool.ahead(prepared(), LOOKAHEAD, log=log,
-                               discard=run._release_dv)
+    parallel_files = max(1, settings.whole_file_parallel)
+    queue = workerpool.ahead(prepared(),
+                             max(LOOKAHEAD, parallel_files * 2)
+                             if parallel_files > 1 else LOOKAHEAD,
+                             log=log, discard=run._release_dv)
     try:
-        while True:
-            # The look-ahead's held lines come out while the run waits on it,
-            # which is also where they would have appeared had the file been
-            # prepared after the one before it.
-            output.live(True)
-            plan = next(queue, None)
-            if plan is None:
-                break
-            output.live(False)
-            if safety.abort_requested() or pausecontrol.save_requested():
-                run._release_dv(plan)
-                break
-            tail = run.start_convert(plan)
+        if parallel_files > 1:
+            queue_lock = threading.Lock()
+            mux_lock = threading.Lock()
+            mux_futures: list[concurrent.futures.Future] = []
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(2, parallel_files),
+                thread_name_prefix="convert-video-mux",
+            ) as mux_pool:
+                def encode_slot() -> None:
+                    while True:
+                        with queue_lock:
+                            if (safety.abort_requested()
+                                    or pausecontrol.save_requested()):
+                                return
+                            output.live(True)
+                            plan = next(queue, None)
+                            output.live(False)
+                        if plan is None:
+                            return
+                        if (safety.abort_requested()
+                                or pausecontrol.save_requested()):
+                            run._release_dv(plan)
+                            return
+                        tail = run.start_convert(plan, show_progress=False)
+                        if safety.abort_requested() or plan.saved:
+                            tail()
+                            return
+                        with mux_lock:
+                            mux_futures.append(mux_pool.submit(mux, tail))
+
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=parallel_files,
+                    thread_name_prefix="convert-video-file",
+                ) as encode_pool:
+                    workers = [encode_pool.submit(encode_slot)
+                               for _ in range(parallel_files)]
+                    for worker in workers:
+                        worker.result()
+                for future in mux_futures:
+                    future.result()
+            if crashed:
+                raise crashed.pop()
+        else:
+            while True:
+                # The look-ahead's held lines come out while the run waits on it,
+                # which is also where they would have appeared had the file been
+                # prepared after the one before it.
+                output.live(True)
+                plan = next(queue, None)
+                if plan is None:
+                    break
+                output.live(False)
+                if safety.abort_requested() or pausecontrol.save_requested():
+                    run._release_dv(plan)
+                    break
+                tail = run.start_convert(plan)
+                wait_for_mux()
+                if safety.abort_requested() or plan.saved:
+                    tail()
+                    break
+                muxing = threading.Thread(target=mux, args=(tail,),
+                                          name="convert-video-mux")
+                muxing.start()
             wait_for_mux()
-            if safety.abort_requested() or plan.saved:
-                tail()
-                break
-            muxing = threading.Thread(target=mux, args=(tail,),
-                                      name="convert-video-mux")
-            muxing.start()
-        wait_for_mux()
         saving = pausecontrol.save_requested()
         if saving:
             safety.request_abort()

@@ -559,10 +559,16 @@ def _summarise(settings, video_args: str, grain: str) -> None:
 
     if settings.hardware_encode:
         engines = settings.nvenc_engines
-        if engines > 1:
-            log("Video parallelism: hardware - %d NVENC engine(s), up to %d "
-                "chunk(s) per file (%d at a time); files run one at a time."
-                % (engines, engines * rules.NVENC_CHUNKS_PER_ENGINE, engines))
+        if settings.whole_file_parallel > 1:
+            log("Video parallelism: hardware - %d NVENC engine(s), encoding "
+                "%d whole short file(s) in parallel (no chunking)."
+                % (engines, settings.whole_file_parallel))
+        elif engines > 1:
+            log("Video parallelism: hardware - %d NVENC engine(s), %d chunk(s) "
+                "per file (up to %d on 20+ min files, %d at a time); files run "
+                "one at a time."
+                % (engines, engines, engines * rules.NVENC_CHUNKS_PER_ENGINE,
+                   engines))
         else:
             log("Video parallelism: hardware - 1 NVENC engine, encoded whole; "
                 "files run one at a time.")
@@ -576,6 +582,10 @@ def _summarise(settings, video_args: str, grain: str) -> None:
                           "the ceiling on 4K sources - a driver allocation "
                           "failure there means lowering -e, not a broken "
                           "profile." % engines)
+    elif settings.whole_file_parallel > 1:
+        log("Video parallelism: software - encoding %d whole very short "
+            "file(s) in parallel (no chunking), scaled to %d core(s)."
+            % (settings.whole_file_parallel, settings.cores))
     else:
         log("Video parallelism: software - resolution-driven chunks per file, "
             "scaled to %d core(s) (files run one at a time)." % settings.cores)

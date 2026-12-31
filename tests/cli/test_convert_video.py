@@ -439,12 +439,19 @@ class TestNvencEngines:
         not an error."""
         assert cv.nvenc_engines_for(name) == 2
 
-    def test_nvenc_chunk_count_subdivides_for_tail_latency(self):
-        assert cv.nvenc_chunk_count(1, 600.0) == 1
-        assert cv.nvenc_chunk_count(3, 600.0) == 9
-        assert cv.nvenc_chunk_count(3, 300.0) == 5
-        assert cv.nvenc_chunk_count(3, 120.0) == 3
-        assert cv.nvenc_chunk_count(2, 600.0) == 6
+    def test_nvenc_chunk_count_adapts_to_duration_and_batch(self):
+        assert cv.nvenc_chunk_count(1, 1800.0) == 1
+        # Regular short batch -> no chunking (parallel whole files instead).
+        assert cv.nvenc_chunk_count(3, 300.0, whole_batch=True) == 1
+        # Shorter files (< 20 min) stick to one chunk per engine.
+        assert cv.nvenc_chunk_count(3, 600.0) == 3
+        assert cv.nvenc_chunk_count(3, 1199.0) == 3
+        assert cv.nvenc_chunk_count(2, 600.0) == 2
+        # Longer files (20+ min) subdivide up to 3x engines so per-chunk grain
+        # measurement overlaps encoding and reduces tail latency.
+        assert cv.nvenc_chunk_count(3, 1200.0) == 6
+        assert cv.nvenc_chunk_count(3, 1800.0) == 9
+        assert cv.nvenc_chunk_count(2, 1800.0) == 6
 
 
 class TestDolbyVisionArgs:

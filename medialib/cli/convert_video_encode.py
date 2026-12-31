@@ -729,7 +729,40 @@ def _mux_with_mkvmerge(relative: str, directory: str, source: str,
     return 0
 
 
-def match_grain(relative: str, directory: str, settings) -> bool:
+def grain_filters_for(relative: str, settings) -> str:
+    """The filter chain ``source`` went through before encoding, stripped of
+    its leading ``-vf `` flag for :mod:`medialib.lib.grainmatch`."""
+    source = os.path.join(settings.input_dir, relative)
+    width, height, _order, _sar = videosource.video_dimensions(source)
+    return rules.video_filter_args(
+        width, height, settings.max_resolution, settings.crop,
+        settings.dolby_vision_to_hdr10, settings.deinterlace).removeprefix(" -vf ")
+
+
+def measure_chunk_grain(relative: str, directory: str, chunk_index: int,
+                        source_offset: float, settings, *,
+                        filters: str | None = None,
+                        lanes: int = 0) -> grainmatch.ChunkMeasurement | None:
+    """Measure the grain lost in one finished video chunk immediately so the
+    heavy decoding and scene-cut work overlaps the remaining chunks. Returns
+    ``None`` if the chunk cannot be measured (the whole-file pass then falls
+    back cleanly)."""
+    chunk_path = os.path.join(directory, "%04d.mkv" % chunk_index)
+    if not os.path.isfile(chunk_path):
+        return None
+    source = os.path.join(settings.input_dir, relative)
+    chain = grain_filters_for(relative, settings) if filters is None else filters
+    try:
+        return grainmatch.measure_chunk(
+            source, chunk_path, source_offset=source_offset, filters=chain,
+            lanes=lanes, decode_accel=rules.decode_rungs(settings),
+            whole_film=settings.grain_whole_film)
+    except grainmatch.Failed:
+        return None
+
+
+def match_grain(relative: str, directory: str, settings, *,
+                premeasured=()) -> bool:
     """The grain the finished video-only intermediate lost of its source,
     measured and written into it as AV1's own, in place of what the encoder
     guessed ahead of the encode (:mod:`medialib.lib.grainmatch`). The picture is
@@ -740,10 +773,7 @@ def match_grain(relative: str, directory: str, settings) -> bool:
                else "so none is added")
     video = os.path.join(directory, "video.mkv")
     source = os.path.join(settings.input_dir, relative)
-    width, height, _order, _sar = videosource.video_dimensions(source)
-    filters = rules.video_filter_args(
-        width, height, settings.max_resolution, settings.crop,
-        settings.dolby_vision_to_hdr10, settings.deinterlace).removeprefix(" -vf ")
+    filters = grain_filters_for(relative, settings)
     try:
         need = str(os.path.getsize(video))
     except OSError:
@@ -755,13 +785,16 @@ def match_grain(relative: str, directory: str, settings) -> bool:
             "%s: %s" % (instead, relative))
         return False
     ramscratch.add_exit_cleanup([scratch])
-    log("Film grain: measuring what the encode lost: %s" % relative)
+    log("Film grain: %s: %s" % (
+        "applying measured grain" if premeasured else "measuring what the encode lost",
+        relative))
     matched = os.path.join(scratch, "video.mkv")
     reason = ""
     try:
         found = grainmatch.match(source, video, matched, filters=filters,
                                  decode_accel=rules.decode_rungs(settings),
-                                 whole_film=settings.grain_whole_film)
+                                 whole_film=settings.grain_whole_film,
+                                 premeasured=premeasured)
     except grainmatch.Failed as failed:
         reason = str(failed)
     else:
