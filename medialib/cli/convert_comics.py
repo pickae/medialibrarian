@@ -97,6 +97,7 @@ from medialib.lib import (
     clioptions,
     comicchapters,
     comicpdf,
+    djvu,
     encodercalibration,
     enums,
     errorlog,
@@ -564,7 +565,7 @@ def name_by_content(in_path: str, skips: safety.SkipLog) -> None:
 
 
 COMIC_INPUT_EXTENSIONS = tuple(enums.COMIC_EXTENSIONS) + tuple(
-    enums.COMIC_PDF_EXTENSIONS)
+    enums.COMIC_DOCUMENT_EXTENSIONS)
 
 def starved_pages(book_dir: str) -> tuple[int, int]:
     """``(starved, measured)`` over the pages of one unpacked book.
@@ -610,7 +611,7 @@ def _page_limit(max_res: int | str, book: str) -> str:
     limit = resolutionlimit.parse(str(max_res))
     if not limit.dpi:
         return str(limit)
-    if book.lower().endswith(".pdf"):
+    if enums.lower_extension_of(book) in enums.COMIC_DOCUMENT_EXTENSIONS:
         return str(ANY_HEIGHT)
     return str(resolutionlimit.Limit(
         max(1, round(limit.dpi * resolutionlimit.A4))))
@@ -2560,10 +2561,10 @@ def _run(result, declaration, program: str, script_dir: str,
     if not plain and not discover_comic_inputs([in_path]).has_any:
         return safety.fail_no_relevant_input(
             in_path, "comic archives (%s), plain archives of page images (%s) "
-            "or comic PDFs (%s)"
+            "or comic PDFs / DjVu documents (%s)"
             % (enums.extension_list(list(enums.COMIC_EXTENSIONS)),
                enums.extension_list(list(_COMIC_EXTENSION_OF)),
-               enums.extension_list(list(enums.COMIC_PDF_EXTENSIONS))))
+               enums.extension_list(list(enums.COMIC_DOCUMENT_EXTENSIONS))))
 
     if not _tidy_input(in_path, temp_path, have_fdupes, skips,
                        state.keep_input):
@@ -2778,6 +2779,10 @@ def _vet_pdfs(state, pdfs: list, counter_dir: str, speed: int) -> None:
     if missing:
         runlog.say("WARNING: %s not found - PDFs cannot be inspected and "
                    "are all skipped.\n\n" % missing, sys.stderr)
+    if any(djvu.is_djvu(path) for path in pdfs) and not djvu.can_decode():
+        runlog.say("WARNING: %s not found - DjVu documents cannot be "
+                   "inspected and are all skipped.\n\n"
+                   % " ".join(djvu.DECODE_TOOLS), sys.stderr)
     for name in ("pdf.comic", "pdf.other"):
         with open(os.path.join(counter_dir, name), "w") as handle:
             handle.write("0")

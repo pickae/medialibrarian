@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 
+from medialib.lib import djvu
+
 __all__ = ["book_to_text", "book_to_text_fast", "book_text_counts"]
 
 # The answers for a converter that is not there, or that will not run.
@@ -59,6 +61,8 @@ def book_to_text(src: str, dest: str) -> int:
     """
     if _is_pdf(src) and shutil.which("pdftotext"):
         return _converter(["pdftotext", "-q", "-enc", "UTF-8", "--", src, dest])
+    if djvu.is_djvu(src) and shutil.which("djvutxt"):
+        return _converter(["djvutxt", src, dest])
     return _converter(["ebook-convert", src, dest])
 
 

@@ -180,7 +180,7 @@ def _is_loose_book_folder(directory: str) -> bool:
     """
     archive_exts = _ext_suffixes(enums.COMIC_EXTENSIONS, False)
     plain_exts = _ext_suffixes(_COMIC_EXTENSION_OF, False)
-    pdf_exts = _ext_suffixes(enums.COMIC_PDF_EXTENSIONS, False)
+    pdf_exts = _ext_suffixes(enums.COMIC_DOCUMENT_EXTENSIONS, False)
     image_exts = _ext_suffixes(enums.IMAGE_EXTENSIONS, False)
 
     direct_images = False
@@ -220,7 +220,7 @@ def discover_comic_inputs(
     """
     archive_exts = _ext_suffixes(enums.COMIC_EXTENSIONS, exact_case)
     plain_exts = _ext_suffixes(_COMIC_EXTENSION_OF, exact_case)
-    pdf_exts = _ext_suffixes(enums.COMIC_PDF_EXTENSIONS, exact_case)
+    pdf_exts = _ext_suffixes(enums.COMIC_DOCUMENT_EXTENSIONS, exact_case)
 
     found_archives: list[str] = []
     found_plain: list[str] = []
@@ -306,7 +306,6 @@ def extract(archive: str, destination: str, max_res: int | str, source: str = ""
     its ComicInfo.xml and the folders its pages were in - is kept there
     (comicchapters.source_record), for the book's packaging.
     """
-    lowered = archive.lower()
     unpacked = None
 
     # A comic container is a zip, a rar, a 7z, a tar or an ace under another
@@ -364,7 +363,7 @@ def extract(archive: str, destination: str, max_res: int | str, source: str = ""
             cwd=destination, report=False)
     elif container == "tar":
         unpacked = _untar(archive, destination)
-    elif lowered.endswith(".pdf"):
+    elif enums.lower_extension_of(archive) in enums.COMIC_DOCUMENT_EXTENSIONS:
         comicpdf.render_comic_pdf_pages(archive, destination, str(max_res))
     elif os.path.isdir(archive):
         for parent, dirs, names in os.walk(archive):

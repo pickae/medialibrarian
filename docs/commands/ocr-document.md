@@ -8,8 +8,8 @@ like. With `-O ads` it only takes the advertisement pages out of PDFs.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | a folder tree of PDFs, folders of page images, and archives of page images or PDFs; or a single PDF or archive |
-| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` with a text layer, or with `-l` a folder `<name>/` with what `-l` names - a LaTeX project and its PDF, an `index.html` page, or a `<name>.epub` book |
+| **Takes** | a folder tree of PDFs, DjVu files (`.djvu`, `.djv`), folders of page images, and archives of page images, PDFs or DjVu files; or a single PDF, DjVu or archive |
+| **Writes** | under `<outputDir>` in the same sub-folders: `<name>.pdf` (or `<name>.djvu` with `-l djvu`) with a text layer, and for recreated forms (`-l` with no value, `tex`, `html`, `epub`) a folder `<name>/` with a LaTeX project and its PDF, an `index.html` page, or a `<name>.epub` book |
 | **Input** | never modified |
 | **Reruns** | a document already in the output is skipped (`-R output` makes it again) |
 | **Network** | none without `-A`; with it, the language model's server, wherever the settings point: on this machine or a hosted API |
@@ -19,21 +19,26 @@ like. With `-O ads` it only takes the advertisement pages out of PDFs.
 | In the input | In the output |
 | --- | --- |
 | `a/report.pdf` | `a/report.pdf` |
+| `a/manual.djvu` | `a/manual.pdf` |
 | `a/letter/` with images in it | `a/letter.pdf`, one page an image |
 | `a/book.zip` of images | `a/book.pdf` |
-| `a/box.zip` with one PDF | `a/box.pdf` |
-| `a/box.zip` with several PDFs | `a/box/<name>.pdf` each |
+| `a/box.zip` with one PDF or DjVu | `a/box.pdf` |
+| `a/box.zip` with several PDFs or DjVu files | `a/box/<name>.pdf` each |
 
-With `-l` each `.pdf` on the right is a folder of that name. Images lying in
-`<input>` itself make one document with that folder's name. Pages are put in
-the order of their numbers, `page 2` before `page 10`. Where two documents
-would get the same name, the second is called `<name>-2`.
+With `-l djvu` each `.pdf` on the right is `.djvu`, and with `-l` for recreated
+forms (`tex`, `html`, `epub`) it is a folder of that name; a comma-separated
+mix such as `-l pdf,djvu` or `-l djvu,epub` writes all of them. Images lying in
+`<input>` itself make one document with that folder's name. Pages are put in the
+order of their numbers, `page 2` before `page 10`. Where two documents would get
+the same name, the second is called `<name>-2`.
 
 Archives are `.zip`, `.rar`, `.7z`, `.tar` and its compressed kinds, and the
 comic book names for them. Images go into the PDF without being compressed
-again where PDF can hold them as they are, such as JPEG.
+again where PDF can hold them as they are, such as JPEG. DjVu inputs are
+decoded with `ddjvu` (`djvulibre-bin`) into a PDF of their page images before
+the scan-preparation, OCR or recreation steps run.
 
-## Searchable PDFs
+## Searchable PDFs and DjVu (`-l pdf`, `-l djvu`)
 
 The text is laid over the pages unseen, each word where it is printed. The
 engines, the bookmarks, links and tags, and how the page images are stored are
@@ -45,6 +50,19 @@ each engine gets wrong and how small each storage is.
 A PDF that has its text already, or a digital signature, which any change would
 break, is copied as it is - but for the pictures of an unsigned one that are over
 the [limit](#limiting-the-resolution--m).
+
+With `-l djvu` each finished document is encoded as a bundled DjVu with
+`pdf2djvu` (without needing `-A` or a TeX):
+
+- The invisible text layer, bookmarks, links, page numbers, `-c` crop and `-m`
+  resolution limit are carried over into the DjVu.
+- When only `djvu` is asked for (not `pdf` alongside it), PDF-only steps
+  (`pdfOcrPictures` image recompression, PDF/UA structure tags and PDF/A
+  `verapdf` checks) are skipped because DjVu encodes the pages with its own
+  compression.
+- A PDF that already has its text is still converted to DjVu rather than copied
+  as a PDF.
+- Combine with other forms as needed, e.g. `-l pdf,djvu` or `-A -l djvu,epub`.
 
 ### Your own bookmarks (`-P`)
 
@@ -253,9 +271,9 @@ one above.
 - The input stays as it is, so a wrongly dropped page is still there.
 - A page no model gave a readable verdict on is kept and named.
 - A sheet with two pages stays whole, so it goes only if both are ads.
-- Page images are left out, with a line that says how many documents they are.
+- Page images and DjVu files are left out, with a line that says how many documents they are.
 - Needs `-A` and a vision model. With `documentAdsLlm=off` it does nothing.
-- Cannot be combined with `-l`, `-t` or `-m`.
+- Cannot be combined with `-l`, `-t`, `-m` or `-c`.
 - Needs only `pdfinfo`, `pdftoppm` and `qpdf`, and what unpacks an archive.
 - A PDF already in the output is skipped, also one a run without `-O` made.
 
@@ -264,11 +282,13 @@ one above.
 Needs `-A` with a vision model, and a TeX. Each document becomes a folder, and
 what is in it is what `-l` names:
 
-| `-l` | In the folder |
+| `-l` | Written |
 | --- | --- |
-| no value, or `tex` | the LaTeX project below, and its typeset PDF |
-| `html` | `index.html`: the document as one HTML page, the formulas as MathML |
-| `epub` | `<name>.epub`: an EPUB 3 book, the formulas MathML natively |
+| `pdf` (the default without `-l`) | `<name>.pdf`, searchable PDF |
+| `djvu` | `<name>.djvu`, searchable DjVu (no `-A` or TeX needed) |
+| no value, or `tex` | `<name>/` with the LaTeX project below, and its typeset PDF |
+| `html` | `<name>/index.html`: the document as one HTML page, the formulas as MathML |
+| `epub` | `<name>/<name>.epub`: an EPUB 3 book, the formulas MathML natively |
 | any mix, comma-separated | all of them, beside each other |
 
     ocr-document -A -l tex,html,epub scans/ out/

@@ -13,6 +13,7 @@ import subprocess
 
 from medialib.lib import (
     aicomicpdf,
+    djvu,
     llmclient,
     llmroster,
     pdfprobe,
@@ -188,34 +189,39 @@ def comic_pdf_verdict(pdf: str, max_res: str = "0") -> tuple:
     agree; anything else is a magazine or a text document, which rasterising
     page by page would only turn into a large, unreadable .cbz.
     """
-    stats, _ = _stats_line(pdf, max_res)
-    if not stats:
-        stats = "0 0 0"
-    fields = stats.split()
+    try:
+        with djvu.as_pdf(pdf) as source_pdf:
+            stats, _ = _stats_line(source_pdf, max_res)
+            if not stats:
+                stats = "0 0 0"
+            fields = stats.split()
 
-    def number(index: int) -> int:
-        return (int(fields[index])
-                if len(fields) > index and _A_NUMBER.fullmatch(fields[index])
-                else 0)
+            def number(index: int) -> int:
+                return (int(fields[index])
+                        if len(fields) > index and _A_NUMBER.fullmatch(fields[index])
+                        else 0)
 
-    pages, good, dpi = number(0), number(1), number(2)
-    if pages <= 0:
-        return False, pages, good, dpi
-    min_page_share = int(_knob("comicPdfMinPageShare"))
-    if good * 100 >= pages * min_page_share:
-        return True, pages, good, dpi
-    if aicomicpdf.should_ask(pages, good, min_page_share):
-        meter_file = runcontext.get(aicomicpdf.METER_VARIABLE, "")
-        # A judge that breaks or runs out of time is no verdict: the rule's
-        # "not a comic" stands.
-        verdict = None
-        with llmclient.time_limit(llmroster.item_seconds()), \
-                llmclient.guarded("the comic check of %s" % os.path.basename(pdf),
-                                  runlog.log):
-            verdict = aicomicpdf.judge(pdf, pages, good, meter_file=meter_file)
-        if verdict is not None and verdict.comic:
-            return True, pages, good, dpi
-    return False, pages, good, dpi
+            pages, good, dpi = number(0), number(1), number(2)
+            if pages <= 0:
+                return False, pages, good, dpi
+            min_page_share = int(_knob("comicPdfMinPageShare"))
+            if good * 100 >= pages * min_page_share:
+                return True, pages, good, dpi
+            if aicomicpdf.should_ask(pages, good, min_page_share):
+                meter_file = runcontext.get(aicomicpdf.METER_VARIABLE, "")
+                # A judge that breaks or runs out of time is no verdict: the rule's
+                # "not a comic" stands.
+                verdict = None
+                with llmclient.time_limit(llmroster.item_seconds()), \
+                        llmclient.guarded("the comic check of %s" % os.path.basename(pdf),
+                                          runlog.log):
+                    verdict = aicomicpdf.judge(source_pdf, pages, good,
+                                               meter_file=meter_file)
+                if verdict is not None and verdict.comic:
+                    return True, pages, good, dpi
+            return False, pages, good, dpi
+    except djvu.DjvuError:
+        return False, 0, 0, 0
 
 
 def is_comic_pdf(pdf: str, max_res: str = "0") -> int:
@@ -247,25 +253,29 @@ def render_comic_pdf_pages(pdf: str, dest: str, max_res: str = "0") -> int:
     Returns 1 when the file yielded no page at all, which is the caller's cue
     to treat the book as it treats an archive that held nothing.
     """
-    stats, _ = _stats_line(pdf, max_res)
-    fields = stats.split()
-    dpi = fields[2] if len(fields) > 2 else ""
-    if not _A_NUMBER.fullmatch(dpi) or int(dpi) < 1:
-        dpi = settings.value("comicPdfFallbackDpi")
-
     try:
-        os.makedirs(dest, exist_ok=True)
-    except OSError:
-        pass
+        with djvu.as_pdf(pdf) as source_pdf:
+            stats, _ = _stats_line(source_pdf, max_res)
+            fields = stats.split()
+            dpi = fields[2] if len(fields) > 2 else ""
+            if not _A_NUMBER.fullmatch(dpi) or int(dpi) < 1:
+                dpi = settings.value("comicPdfFallbackDpi")
 
-    quality = settings.value("comicPdfJpegQuality")
-    _run(["pdftoppm", "-jpeg", "-jpegopt", f"quality={quality}",
-          "-r", dpi, pdf, f"{dest}/page"])
+            try:
+                os.makedirs(dest, exist_ok=True)
+            except OSError:
+                pass
 
-    # -jpegopt is younger than -jpeg (poppler 0.31). A poppler too old for it
-    # rejects the whole invocation, so ask again without it.
-    if not comic_pdf_has_pages(dest):
-        _run(["pdftoppm", "-jpeg", "-r", dpi, pdf, f"{dest}/page"])
+            quality = settings.value("comicPdfJpegQuality")
+            _run(["pdftoppm", "-jpeg", "-jpegopt", f"quality={quality}",
+                  "-r", dpi, source_pdf, f"{dest}/page"])
+
+            # -jpegopt is younger than -jpeg (poppler 0.31). A poppler too old for it
+            # rejects the whole invocation, so ask again without it.
+            if not comic_pdf_has_pages(dest):
+                _run(["pdftoppm", "-jpeg", "-r", dpi, source_pdf, f"{dest}/page"])
+    except djvu.DjvuError:
+        return 1
 
     return 0 if comic_pdf_has_pages(dest) else 1
 
@@ -278,6 +288,8 @@ DOCUMENT_FIELDS = ("Title", "Subject", "Keywords", "Author", "CreationDate")
 def document_info(pdf: str) -> dict[str, str]:
     """``pdf``'s own document info (:data:`DOCUMENT_FIELDS`, those that hold
     something), as ``pdfinfo`` reads it; empty when it cannot."""
+    if djvu.is_djvu(pdf):
+        return {}
     info = {}
     for line in _capture(["pdfinfo", pdf]).decode("utf-8", "replace").split("\n"):
         field, colon, value = line.partition(":")

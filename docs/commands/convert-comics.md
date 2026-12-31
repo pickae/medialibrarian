@@ -1,7 +1,7 @@
 # `convert-comics`
 
 Recompresses a tree of comic books — `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, plain
-`.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and PDFs that hold one large image
+`.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and PDF or DjVu documents that hold one large image
 per page — into a tree of `.cbz` archives of AVIF pages.
 
     convert-comics [options] <inputDir> <outputDir>
@@ -9,7 +9,7 @@ per page — into a tree of `.cbz` archives of AVIF pages.
 
 | At a glance | |
 | --- | --- |
-| **Takes** | a tree of `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and comic PDFs |
+| **Takes** | a tree of `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba` archives, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` archives of page images, and comic PDFs / DjVu documents |
 | **Writes** | one `.cbz` per book in its mirrored parent folder: the same depth and roughly the same file count as the input, not one extra folder level per book |
 | **Input** | renamed in place when an archive wears the extension of another - a zip called `.cbr` becomes `.cbz` (`-k input` keeps the name); duplicate files removed, empty folders pruned |
 | **Reruns** | a `.cbz` left by an earlier run is skipped, so a grown library neither duplicates nor rewrites finished books (`-R output` converts them again) |

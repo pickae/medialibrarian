@@ -50,7 +50,7 @@ apply to it.
 | --- | --- |
 | [`ingest-books`](docs/commands/ingest-books.md) | E-books → clean, uniform epub/pdf library |
 | [`ingest-papers`](docs/commands/ingest-papers.md) | Folder of PDFs → Zotero library: identified, named, no duplicates |
-| [`ocr-document`](docs/commands/ocr-document.md) | Scanned PDFs and page images → searchable PDFs, or LaTeX projects, HTML pages or EPUB 3 books, with the drawings in TikZ |
+| [`ocr-document`](docs/commands/ocr-document.md) | Scanned PDFs, DjVu files and page images → searchable PDFs or DjVu, or LaTeX projects, HTML pages or EPUB 3 books, with the drawings in TikZ |
 | [`read-library`](docs/commands/read-library.md) | E-books → audiobooks (Opus + lossless), read aloud by a TTS engine |
 | [`convert-comics`](docs/commands/convert-comics.md) | `.cbr`/`.cbz`/`.cb7`/`.cbt`/`.cba`, `.rar`/`.zip`/`.7z`/`.tar`/`.ace` of page images and comic PDFs → `.cbz` of AVIF pages |
 | [`convert-images`](docs/commands/convert-images.md) | Batch image → AVIF / WebP / JPEG XL (or back to JPEG) |
@@ -152,7 +152,8 @@ A smaller machine runs them too — just with the CPU roads and less overlap.
   to read scans without text; `-O ocr` also needs `qpdf`, and reads better with
   a vision model or `paddleocr` (see
   [`ingest-papers`](docs/commands/ingest-papers.md#searchable-scans--o-ocr)).
-- `ocr-document` needs what `ingest-papers -O ocr` does, and for LaTeX (`-l`) a
+- `ocr-document` needs what `ingest-papers -O ocr` does, `ddjvu` (`djvulibre-bin`)
+  only for DjVu inputs, `pdf2djvu` only for `-l djvu` output, and for LaTeX (`-l`) a
   vision model and any TeX: TeX Live, MacTeX, MiKTeX, TinyTeX or Tectonic (see
   [A TeX for `ocr-document`](docs/requirements.md#a-tex-for-ocr-document)).
   The HTML page and the EPUB 3 book `-l` can write too need no tool of their

@@ -85,7 +85,7 @@ __all__ = ["DPI", "Found", "GaveUpError", "Greys", "draw_upright", "facing",
            "is_signed", "languages_told", "lines_on", "read_picture", "turned_picture",
            "words_on", "write_png", "ENGINES_VARIABLE", "EXTRAS", "EXTRAS_VARIABLE",
            "LANGUAGES_VARIABLE", "PICTURES_VARIABLE", "add_text_layer",
-           "missing_tools", "pages_to_read"]
+           "extras_wanted", "missing_tools", "pages_to_read"]
 
 ENGINES_VARIABLE = "pdfOcrEngines"
 LANGUAGES_VARIABLE = "pdfOcrLanguages"
@@ -231,6 +231,15 @@ class GaveUpError(Exception):
     """An engine cannot read this PDF; the message says why."""
 
 
+def extras_wanted(environ=None) -> tuple[str, ...]:
+    """What :data:`EXTRAS` the ``pdfOcrExtras`` setting asks for, or all of
+    them where it is unset."""
+    environ = os.environ if environ is None else environ
+    named = (environ.get(EXTRAS_VARIABLE) or "").replace(",", " ").split()
+    return tuple(one for one in map(enums.shell_lower, named)
+                 if one in EXTRAS) if named else EXTRAS
+
+
 def missing_tools() -> list[str]:
     """What has to be installed before :func:`add_text_layer` can work: the
     tools it always needs, and ``tesseract`` where there is no OCR engine."""
@@ -284,9 +293,7 @@ def add_text_layer(src: str, dest: str, *, languages: str = "", title: str = "",
         log("  %s has no page without text" % name)
         return ""
     if extras is None:
-        named = (environ.get(EXTRAS_VARIABLE) or "").replace(",", " ").split()
-        extras = [one for one in map(enums.shell_lower, named)
-                  if one in EXTRAS] if named else EXTRAS
+        extras = extras_wanted(environ)
     with tempfile.TemporaryDirectory(dir=os.path.dirname(dest) or ".") as folder:
         scan = _Scan(src, folder, numbers,
                      languages or languages_told(environ), log, environ)
