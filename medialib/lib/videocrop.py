@@ -33,7 +33,7 @@ import subprocess
 import sys
 from typing import NamedTuple
 
-from medialib.lib import aspectratios, safety
+from medialib.lib import aspectratios, decodepool, safety
 
 __all__ = [
     "CROP_PROBE_SAMPLES",
@@ -191,7 +191,7 @@ def common_crop(rects, width: int, height: int) -> Crop | None:
 
 
 def crop_probe(input: str, media_duration, video_dimensions, jobs_per_core,
-               decode_accel_args: str = "",
+               decode_accel_args: decodepool.DecodeAccel = "",
                samples: int = CROP_PROBE_SAMPLES) -> tuple:
     """What this source's black bands come to, as
     ``(crop, measured, frame size)`` - the crop being None when there is nothing
@@ -214,6 +214,7 @@ def crop_probe(input: str, media_duration, video_dimensions, jobs_per_core,
     times = ["%.3f" % (duration * (0.04 + 0.92 * step / (samples - 1)))
              for step in range(samples)]
     rects = []
+    decoders = decodepool.as_pool(decode_accel_args)
     with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, jobs_per_core(2))) as pool:
         def one(t):
@@ -222,7 +223,8 @@ def crop_probe(input: str, media_duration, video_dimensions, jobs_per_core,
             if safety.abort_requested():
                 return None
             try:
-                return crop_probe_sample(input, t, decode_accel_args)
+                with decoders.slot() as accel:
+                    return crop_probe_sample(input, t, accel)
             except Exception:
                 # A worker that dies mid-sample is a SKIPPED sample, which the
                 # minimum below is what answers for.
@@ -237,7 +239,7 @@ def crop_probe(input: str, media_duration, video_dimensions, jobs_per_core,
 
 
 def crop_for(input: str, label, media_duration, video_dimensions, jobs_per_core,
-             decode_accel_args: str = "") -> str:
+             decode_accel_args: decodepool.DecodeAccel = "") -> str:
     """The crop rectangle to encode this file with as ffmpeg's crop filter takes
     it, or "" for a file that keeps its whole frame, the reasoning logged.
 

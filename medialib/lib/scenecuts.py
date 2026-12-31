@@ -31,7 +31,7 @@ import subprocess
 from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
-from medialib.lib import formatting, pausecontrol, safety
+from medialib.lib import decodepool, formatting, pausecontrol, safety
 
 __all__ = [
     "SCENE_WINDOW",
@@ -177,7 +177,7 @@ def seek_args(start: float) -> list:
 
 
 def window_frames(source: str, start: float, span: float,
-                  decode_accel_args: str = "",
+                  decode_accel_args: decodepool.DecodeAccel = "",
                   extra_flags: str = "") -> list:
     """Every frame of ``span`` seconds of ``source`` from ``start``, scored.
 
@@ -225,6 +225,15 @@ def window_frames(source: str, start: float, span: float,
                 _parse(ran.stdout.decode("utf-8", "surrogateescape"), start)
                 if frame.time <= start + span]
 
+    if not isinstance(decode_accel_args, str):
+        pool = decodepool.as_pool(decode_accel_args)
+        with pool.slot() as chosen:
+            flags = shlex.split(chosen)
+            frames = score(flags)
+            if flags and not frames:
+                pool.disable(chosen)
+                frames = score([])
+            return frames
     flags = shlex.split(decode_accel_args)
     frames = score(flags)
     if flags and not frames:
@@ -233,7 +242,8 @@ def window_frames(source: str, start: float, span: float,
 
 
 def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
-                lanes: int, decode_accel_args: str = "", span: float = FILM_SPAN,
+                lanes: int, decode_accel_args: decodepool.DecodeAccel = "",
+                span: float = FILM_SPAN,
                 frames_of=window_frames) -> Iterator[list]:
     """Every frame of ``source`` up to ``end``, scored: a list for each span, in
     film order, with each frame in one of them.
@@ -242,13 +252,22 @@ def film_frames(source: str, end: float, pool: concurrent.futures.Executor,
     that ahead of the one that is asked for. A span that cannot be read comes
     back empty, and after an interrupt nothing more does.
     """
+    decoders = (decodepool.as_pool(decode_accel_args)
+                if not isinstance(decode_accel_args, str) else None)
+
     def read(start: float) -> list:
         pausecontrol.wait_while_paused()
         if safety.abort_requested():
             return []
         early = max(0.0, start - SPAN_LEAD)
-        return frames_of(source, early, min(start + span, end) - early,
-                         decode_accel_args, _SPAN_FLAGS)
+        length = min(start + span, end) - early
+        if decoders is None:
+            return frames_of(source, early, length, decode_accel_args,
+                             _SPAN_FLAGS)
+        if frames_of is window_frames:
+            return frames_of(source, early, length, decoders, _SPAN_FLAGS)
+        with decoders.slot() as chosen:
+            return frames_of(source, early, length, chosen, _SPAN_FLAGS)
 
     starts = iter(range(max(1, math.ceil(end / span))))
     waiting = collections.deque(pool.submit(read, at * span)
@@ -330,7 +349,8 @@ def first_frame(source: str, span: float, decode_accel_args: str = "",
     return frames[0].time if frames else None
 
 
-def aligned_bounds(source: str, bounds: list, decode_accel_args: str = "",
+def aligned_bounds(source: str, bounds: list,
+                   decode_accel_args: decodepool.DecodeAccel = "",
                    late: float = 0.0, frames_of=window_frames) -> Aligned:
     """The even chunk ``bounds``, "0" to the end, with each interior cut moved
     to the nearest picture change ("scene" or "black"), or to the nearest frame
@@ -345,21 +365,37 @@ def aligned_bounds(source: str, bounds: list, decode_accel_args: str = "",
     values = [formatting.awk_number(bound) for bound in bounds]
     shortest = min(b - a for a, b in itertools.pairwise(values))
     window = min(SCENE_WINDOW, shortest / 4)
+    decoders = (decodepool.as_pool(decode_accel_args)
+                if not isinstance(decode_accel_args, str) else None)
 
     def read(start: float, span: float) -> list:
         # An interrupted run keeps the even cuts it has not looked at yet
         # rather than decoding one more window.
-        return ([] if safety.abort_requested() else
-                frames_of(source, start, span, decode_accel_args))
+        if safety.abort_requested():
+            return []
+        if decoders is None:
+            return frames_of(source, start, span, decode_accel_args)
+        if frames_of is window_frames:
+            return frames_of(source, start, span, decoders)
+        with decoders.slot() as chosen:
+            return frames_of(source, start, span, chosen)
 
     # A damaged first shot can leave the first frame well into the chunk.
-    opening = read(values[0], late + min(SCENE_WINDOW, values[1]))
+    windows = ([(values[0], late + min(SCENE_WINDOW, values[1]))]
+               + [(target - window, 2 * window) for target in values[1:-1]])
+    if frames_of is window_frames and len(windows) > 1:
+        slots = max(4, decoders.capacity if decoders is not None else 0)
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(len(windows), slots)) as pool:
+            probed = list(pool.map(lambda w: read(*w), windows))
+    else:
+        probed = [read(*w) for w in windows]
+    opening, interior = probed[0], probed[1:]
     out = [bounds[0]]
     kinds = []
     starts: list = [None]
     lasts: list = []
-    for target in values[1:-1]:
-        frames = read(target - window, 2 * window)
+    for target, frames in zip(values[1:-1], interior, strict=True):
         cut = pick_cut(frames, target) or _nearest_frame(frames, target)
         if cut is None:
             out.append("%.3f" % target)

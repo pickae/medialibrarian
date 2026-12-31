@@ -1280,3 +1280,20 @@ class TestTheChunksOfALateVideo:
         starts = self._tokens(monkeypatch, tmp_path, upscale_size="64x64",
                               upscale_fps="25/1")
         assert [upscale.frame_at(start, "25/1") for start in starts] == [0, 250]
+
+    def test_hardware_chunk_pool_caps_width_at_nvenc_engines(self, monkeypatch,
+                                                             tmp_path):
+        seen = []
+        monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+        monkeypatch.setattr(run_module.console, "current", lambda: types
+                            .SimpleNamespace(show=lambda *a, **k: None))
+        monkeypatch.setattr(run_module, "_run_chunk_pool",
+                            lambda settings, tokens, width: seen.append(
+                                (len(tokens), width)))
+        monkeypatch.setattr(encode, "reconcat_video_only",
+                            lambda *a, **k: 0)
+        settings = rules.Settings(hardware_encode=True, nvenc_engines=3)
+        bounds = ["0"] + ["%.3f" % (i * 60.0) for i in range(1, 9)] + ["600.000"]
+        run_module.Run(settings)._encode(
+            settings, "clip.mkv", str(tmp_path), 600.0, bounds, "")
+        assert seen == [(9, 3)]

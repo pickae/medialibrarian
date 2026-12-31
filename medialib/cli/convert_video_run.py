@@ -344,7 +344,8 @@ class Run:
             settings.grain_level = videograin.grain_level_for(
                 source, relative, videosource._media_duration,
                 videosource._dimensions_line, runlog.jobs_per_core,
-                settings.decode_accel, whole_frames)
+                rules.decode_rungs(settings), whole_frames,
+                scrub=bool(settings.scrub_binary))
             source_grain = settings.grain_level
 
         if settings.test_source_bitrate:
@@ -353,7 +354,7 @@ class Run:
                 source_grain = videograin.source_grain_for(
                     source, relative, videosource._media_duration,
                     videosource._dimensions_line, runlog.jobs_per_core,
-                    settings.decode_accel, whole_frames)
+                    rules.decode_rungs(settings), whole_frames)
             if not rules.conversion_worthwhile(relative, width, height,
                                                enc_width, enc_height,
                                                source_grain, settings):
@@ -541,11 +542,13 @@ class Run:
 
         self._settle_decoding(plan)
 
-        # A hardware encode uses one chunk per NVENC engine so the GPU's engines
-        # all stay busy; a software encode uses the resolution-driven count that
-        # fills the CPU cores.
+        # A hardware encode cuts more chunks than NVENC engines (queued
+        # nvenc_engines at a time) so faster engines pick up the next chunk
+        # instead of idling behind one slow section; a software encode uses the
+        # resolution-driven count that fills the CPU cores.
         count = (
-            settings.nvenc_engines if settings.hardware_encode
+            rules.nvenc_chunk_count(settings.nvenc_engines, plan.duration)
+            if settings.hardware_encode
             else rules.chunk_count_for(enc_width, enc_height, settings.cores))
         if not settings.hardware_encode:
             # The count is the file's own: the run's summary names the policy,
@@ -627,7 +630,7 @@ class Run:
             pausecontrol.wait_while_paused()
             (plan.bounds, plan.cut_kinds, plan.starts,
              plan.lasts) = scenecuts.aligned_bounds(
-                 video, plan.bounds, settings.decode_accel, late)
+                 video, plan.bounds, rules.decode_rungs(settings), late)
             if plan.starts and plan.starts[0] is not None:
                 plan.starts[0] += videosource.start_shift(video)
         elif late > 0:
@@ -986,7 +989,7 @@ class Run:
         return videocrop.crop_for(
             source, relative, videosource._media_duration,
             videosource._dimensions_line, runlog.jobs_per_core,
-            settings.decode_accel)
+            rules.decode_rungs(settings))
 
     def _settle_upscale(self, plan: Plan, width, height, sar, crop_width,
                         crop_height) -> bool:
@@ -1116,11 +1119,14 @@ class Run:
                              - formatting.awk_number(start))
             chunks.append(rules.Chunk(relative, index, start, span,
                                       index == total - 1, total))
-        # -P is the CHUNK count, not the core count: the count is already sized to
-        # fill the encoder, so this is the one place video parallelism lives.
+        # -P is the worker pool width: on hardware it is capped at the card's
+        # NVENC engines while extra chunks wait in the queue; on software the
+        # chunk count is already sized to fill the CPU cores.
         left = [chunk for chunk in chunks if chunk.number not in encoded]
         if left:
-            _run_chunk_pool(settings, left, len(left))
+            width = (min(len(left), max(1, settings.nvenc_engines))
+                     if settings.hardware_encode else len(left))
+            _run_chunk_pool(settings, left, width)
         # An interrupt must not fall through into the re-concatenation of a
         # half-encoded chunk set.
         if safety.abort_requested() or (pausecontrol.save_requested()

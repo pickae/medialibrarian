@@ -24,7 +24,7 @@ import struct
 import subprocess
 import sys
 
-from medialib.lib import runlog, safety
+from medialib.lib import decodepool, runlog, safety
 
 __all__ = [
     "GRAIN_PROBE_SAMPLES",
@@ -205,7 +205,8 @@ def grain_probe_sample(input: str, t: str, cols: int, rows: int,
 
 
 def grain_probe_level(input: str, media_duration, video_dimensions,
-                      jobs_per_core, decode_accel_args: str = "",
+                      jobs_per_core,
+                      decode_accel_args: decodepool.DecodeAccel = "",
                       samples: int = GRAIN_PROBE_SAMPLES,
                       first: str = "") -> str:
     """How much grain this source has, as the libsvtav1 film-grain level it
@@ -240,6 +241,7 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
              for i in range(samples)]
     workers = jobs_per_core(3)
     sigmas = []
+    decoders = decodepool.as_pool(decode_accel_args)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         def one(t):
             # Ctrl+C kills only the samples decoding at that moment; the pool
@@ -247,8 +249,9 @@ def grain_probe_level(input: str, media_duration, video_dimensions,
             if safety.abort_requested():
                 return ""
             try:
-                return grain_probe_sample(input, t, cols, rows,
-                                          decode_accel_args, first)
+                with decoders.slot() as accel:
+                    return grain_probe_sample(input, t, cols, rows,
+                                              accel, first)
             except Exception:
                 # A worker that dies mid-sample is a SKIPPED sample: it contributes
                 # nothing to the list.
@@ -278,13 +281,16 @@ def grain_level_of(sigma: float) -> int:
 
 
 def grain_level_for(input: str, label, media_duration, video_dimensions,
-                    jobs_per_core, decode_accel_args: str = "",
-                    first: str = "") -> str:
+                    jobs_per_core,
+                    decode_accel_args: decodepool.DecodeAccel = "",
+                    first: str = "", *, scrub: bool = False) -> str:
     """The grain level to encode this file at, the reasoning logged.
 
     Asking for the probe (``-g 0``) is asking to be told what the SOURCE has, so
     the measurement stands as measured and nothing caps it. An unmeasurable
-    source synthesises none. Returns the level and logs one line to stderr.
+    source synthesises (or scrubs) none. When ``scrub`` is true the level only
+    sets the pre-encode GPU scrub strength; synthesis is measured after the
+    encode. Returns the level and logs one line to stderr.
     """
     label = label or input
     line = grain_probe_level(input, media_duration, video_dimensions,
@@ -292,12 +298,25 @@ def grain_level_for(input: str, label, media_duration, video_dimensions,
     level, _, sigma = line.partition(" ")
     if not sigma:
         runlog.say(
-            "Film grain: could not measure the source, synthesising none: "
-            "{}\n".format(label), sys.stderr)
+            "Film grain: could not measure the source, {} none: "
+            "{}\n".format("scrubbing" if scrub else "synthesising", label),
+            sys.stderr)
     elif int(level) <= 0:
+        if scrub:
+            runlog.say(
+                "Film grain: source measured {} sigma -> too little to "
+                "scrub, none scrubbed: {}\n".format(sigma, label),
+                sys.stderr)
+        else:
+            runlog.say(
+                "Film grain: source measured {} sigma -> too little to "
+                "synthesise, none synthesised: {}\n".format(sigma, label),
+                sys.stderr)
+    elif scrub:
         runlog.say(
-            "Film grain: source measured {} sigma -> too little to "
-            "synthesise, none synthesised: {}\n".format(sigma, label),
+            "Film grain: source measured {} sigma -> scrubbing at level {} "
+            "(synthesis measured after encode): {}\n".format(
+                sigma, int(level), label),
             sys.stderr)
     else:
         runlog.say(
@@ -307,7 +326,8 @@ def grain_level_for(input: str, label, media_duration, video_dimensions,
 
 
 def source_grain_for(input: str, label, media_duration, video_dimensions,
-                     jobs_per_core, decode_accel_args: str = "",
+                     jobs_per_core,
+                     decode_accel_args: decodepool.DecodeAccel = "",
                      first: str = "") -> str:
     """The source's measured grain level for a caller that is JUDGING the source
     - the bitrate test - rather than synthesising anything from it.

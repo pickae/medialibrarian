@@ -716,6 +716,23 @@ def nvenc_engines_for(gpu_name: str) -> int:
     return 3 if "5090" in (gpu_name or "") else 2
 
 
+# Hardware encodes cut more chunks than NVENC engines so faster engines pick up
+# the next chunk instead of idling behind one slow scene, while keeping every
+# extra chunk long enough that startup and scene-cut probing pay for themselves.
+NVENC_CHUNKS_PER_ENGINE = 3
+NVENC_MIN_CHUNK_SECONDS = 60.0
+
+
+def nvenc_chunk_count(engines: int, duration: float) -> int:
+    """How many chunks a hardware encode of ``duration`` seconds is cut into
+    for ``engines`` concurrent NVENC sessions."""
+    if engines <= 1:
+        return max(1, engines)
+    target = engines * NVENC_CHUNKS_PER_ENGINE
+    by_length = int(duration // NVENC_MIN_CHUNK_SECONDS)
+    return max(engines, min(target, by_length))
+
+
 # --- the video argument string ------------------------------------------------
 # Every profile is turned into a full output-argument string here rather than
 # baked into the table, so one place guarantees 10-bit output and correct
@@ -862,9 +879,24 @@ def encode_decode_args(settings) -> list:
     return ["-hwaccel", "cuda"] if settings.nvdec else rung.split()
 
 
+def decode_rungs(settings) -> tuple[str, ...]:
+    """Every usable hardware decode rung for parallel reads on this file,
+    best rung first (e.g. NVDEC then Intel VAAPI when both exist)."""
+    from medialib.lib import decodepool
+    return decodepool.rungs_for(settings.decode_accel,
+                                settings.decode_machine_accel or "")
+
+
 def scrubs_grain(settings) -> bool:
-    """Whether the file's grain is taken out on the GPU ahead of its encoder."""
+    """Whether the file's grain is taken out on the GPU ahead of its encoder.
+
+    Skipped when upscaling or carrying a Dolby Vision RPU through the encode:
+    the rawvideo Matroska pipe around grainscrub cannot carry per-frame
+    AV_FRAME_DATA_DOVI_METADATA, so the encoder must decode and denoise
+    in-process to keep the RPU.
+    """
     return (bool(settings.scrub_binary) and not settings.upscale_size
+            and settings.dolby_vision_mode != "1"
             and int(settings.grain_level or 0) > 0)
 
 

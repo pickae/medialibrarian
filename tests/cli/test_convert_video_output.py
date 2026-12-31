@@ -319,12 +319,12 @@ class TestTheGrainOfTheEncode:
         assert filters == rules.deinterlace_filter("tff")
 
     def test_the_reads_go_on_the_decoder_the_file_settled_on(self, finish):
-        """The grain phase measures on whichever decoder the ladder settled
-        for this file - the card's where it answers for it, and the machine's
-        rung beneath."""
+        """The grain phase measures on whichever decoder rungs the ladder
+        settled for this file - the card's where it answers for it, and the
+        machine's rung beneath."""
         assert finish(grain_probe_wanted=True,
                       decode_accel="-hwaccel cuda") == "with its grain"
-        assert finish.accels == ["-hwaccel cuda"]
+        assert finish.accels == [("-hwaccel cuda",)]
 
     def test_film_wide_is_asked_for_when_g_film_says_so(self, finish):
         """-g film: the measurement runs as it always does, and the encoding

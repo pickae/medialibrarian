@@ -760,7 +760,7 @@ def match_grain(relative: str, directory: str, settings) -> bool:
     reason = ""
     try:
         found = grainmatch.match(source, video, matched, filters=filters,
-                                 decode_accel=settings.decode_accel,
+                                 decode_accel=rules.decode_rungs(settings),
                                  whole_film=settings.grain_whole_film)
     except grainmatch.Failed as failed:
         reason = str(failed)

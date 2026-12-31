@@ -559,8 +559,13 @@ def _summarise(settings, video_args: str, grain: str) -> None:
 
     if settings.hardware_encode:
         engines = settings.nvenc_engines
-        log("Video parallelism: hardware - %d NVENC engine(s), so %d chunk(s) "
-            "per file; files run one at a time." % (engines, engines))
+        if engines > 1:
+            log("Video parallelism: hardware - %d NVENC engine(s), up to %d "
+                "chunk(s) per file (%d at a time); files run one at a time."
+                % (engines, engines * rules.NVENC_CHUNKS_PER_ENGINE, engines))
+        else:
+            log("Video parallelism: hardware - 1 NVENC engine, encoded whole; "
+                "files run one at a time.")
         # Why the sessions are arranged so, and the memory ceiling they run
         # into, is -v's - and only where there is both more than one session
         # and a 4K encode for it to run out on.
