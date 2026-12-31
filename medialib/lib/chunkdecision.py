@@ -61,7 +61,7 @@ import heapq
 import random
 from dataclasses import dataclass
 
-from medialib.lib import enums, fixedpoint, segments, settings
+from medialib.lib import batchplan, enums, fixedpoint, segments, settings
 
 __all__ = ["Decision", "decide", "census_for", "START_CUTOFF"]
 
@@ -452,7 +452,7 @@ class _Run:
             ends = _makespan(jobs + self.stream, 0.0, (), None, self.workers,
                              self.threads, watch, self.background)
             longest, rest = longest + ends[0], rest + ends[1]
-        return longest >= rest * (1 - 1e-9)
+        return batchplan.is_tail_dominated(longest, rest)
 
     def chunked_at(self, cutoff):
         return frozenset(i for i in self.discrete

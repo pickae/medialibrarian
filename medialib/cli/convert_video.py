@@ -27,6 +27,7 @@ from typing import NamedTuple
 from medialib.cli import convert_video_source as videosource
 from medialib.lib import (
     aivideoprofile,
+    batchplan,
     bitrates,
     channellayout,
     clioptions,
@@ -716,21 +717,21 @@ def nvenc_engines_for(gpu_name: str) -> int:
     return 3 if "5090" in (gpu_name or "") else 2
 
 
-# Hardware encodes cut more chunks than NVENC engines so faster engines pick up
-# the next chunk instead of idling behind one slow scene, while keeping every
-# extra chunk long enough that startup and scene-cut probing pay for themselves.
-NVENC_CHUNKS_PER_ENGINE = 3
-NVENC_MIN_CHUNK_SECONDS = 60.0
+# Hardware encodes keep one chunk per NVENC engine on shorter files (under ~20
+# minutes) so upfront scene-cut probing stays minimal, and subdivide up to
+# NVENC_CHUNKS_PER_ENGINE per engine on longer files so per-chunk grain
+# measurement overlaps the encode and trims end-of-file tail latency.
+NVENC_CHUNKS_PER_ENGINE = batchplan.VIDEO_CHUNKS_PER_ENGINE
+NVENC_MIN_CHUNK_SECONDS = batchplan.VIDEO_SUBDIVIDE_CHUNK_SECONDS
+NVENC_SUBDIVIDE_MIN_SECONDS = batchplan.VIDEO_SUBDIVIDE_MIN_SECONDS
 
 
-def nvenc_chunk_count(engines: int, duration: float) -> int:
+def nvenc_chunk_count(engines: int, duration: float, *,
+                      whole_batch: bool = False) -> int:
     """How many chunks a hardware encode of ``duration`` seconds is cut into
     for ``engines`` concurrent NVENC sessions."""
-    if engines <= 1:
-        return max(1, engines)
-    target = engines * NVENC_CHUNKS_PER_ENGINE
-    by_length = int(duration // NVENC_MIN_CHUNK_SECONDS)
-    return max(engines, min(target, by_length))
+    return batchplan.video_chunk_count(engines, duration,
+                                       whole_batch=whole_batch)
 
 
 # --- the video argument string ------------------------------------------------
@@ -1422,6 +1423,9 @@ class Settings:
         self.redo = redo.NOTHING
         self.hardware_encode = False
         self.nvenc_engines = 1
+        # >1 when the upfront batch planner decides to encode whole short clips
+        # in parallel (no chunking) across this many concurrent workers.
+        self.whole_file_parallel = 0
         self.nvenc_tune = NVENC_TUNE_WANTED
         self.nvenc_master_display = False
         self.decode_accel = ""

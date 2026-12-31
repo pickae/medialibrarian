@@ -32,6 +32,7 @@ import os
 import random
 import shlex
 import subprocess
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from medialib.lib import (
@@ -260,7 +261,9 @@ def _decoded(argv: list[str], width: int, height: int, count: int) -> list:
 class _Film(NamedTuple):
     """What a place is read from: the source and the filters its encode went
     through, the encode, its size, the times of its frames, and the decoder
-    flags or slot pools this file settled on."""
+    flags or slot pools this file settled on. ``source_offset`` is set when
+    measuring a chunk whose timestamps start from zero rather than from the
+    source's own clock."""
 
     source: str
     filters: str
@@ -270,6 +273,15 @@ class _Film(NamedTuple):
     times: list
     accel: decodepool.DecodeAccel = ""
     encode_accel: decodepool.DecodeAccel | None = None
+    source_offset: float | None = None
+
+
+class ChunkMeasurement(NamedTuple):
+    """Grain statistics and scene-cut timestamps measured from one encoded
+    chunk, in source-timeline seconds, ready to merge into :func:`match`."""
+
+    scene_times: tuple[float, ...]
+    measured: tuple[tuple[float, _Sums], ...]
 
 
 def _read(argv: list, film: _Film, count: int,
@@ -308,7 +320,9 @@ def _measure(film: _Film, first: int) -> _Sums | None:
     # Between two frames, so that neither file's rounding of the time matters. The
     # source is read from a frame earlier to a frame later, to tell which are the same.
     before = (film.times[first - 1] + film.times[first]) / 2
-    earlier = film.times[first - 1] - (film.times[first] - film.times[first - 1]) / 2
+    source_prev = (film.times[first - 1] if film.source_offset is None
+                   else film.source_offset + (film.times[first - 1] - film.times[0]))
+    earlier = source_prev - (film.times[first] - film.times[first - 1]) / 2
     chain = ",".join(filter(None, (film.filters, "format=yuv420p10le")))
     source = _read(["-ss", "%.4f" % max(0.0, earlier), "-i", film.source,
                     "-map", "0:v:0", "-vf", chain],
@@ -512,17 +526,91 @@ def _of_scenes(starts: list[int], measured: dict) -> list:
     return found
 
 
+def measure_chunk(source: str, encode: str, *, source_offset: float = 0.0,
+                  filters: str = "", lanes: int = 0,
+                  decode_accel: decodepool.DecodeAccel = "",
+                  whole_film: bool = False) -> ChunkMeasurement:
+    """Measure the grain lost in one encoded chunk ``encode`` (whose timestamps
+    run from zero, starting at ``source_offset`` seconds in ``source``).
+
+    Designed to run as soon as a chunk finishes encoding so the heavy decoding
+    and scene-cut detection overlap the remaining chunks, while :func:`match`
+    still combines every chunk's statistics into one whole-film grain model.
+    """
+    lanes = lanes or max(2, (os.cpu_count() or 4) // 4)
+    stream, times, frames = av1frames.Stream(), [], []
+    try:
+        for packet in mkvpackets.read(encode):
+            frames.append(stream.packet(packet.data))
+            times.append(packet.time)
+    except (av1frames.Unreadable, mkvpackets.Unreadable, OSError) as failed:
+        raise Failed("the chunk cannot be read: %s" % failed) from failed
+    if not times:
+        return ChunkMeasurement((), ())
+    sequence = stream.sequence
+    if sequence is None or stream.count != len(times):
+        raise Failed("the chunk does not hold one frame in each packet")
+    if sequence.sub_x != 1 or sequence.sub_y != 1:
+        raise Failed("only 4:2:0 pictures can be measured")
+    source_pool = decodepool.as_pool(decode_accel)
+    encode_pool = decodepool.as_pool(decode_accel)
+    film = _Film(source, filters, encode, sequence.width, sequence.height, times,
+                 source_pool, encode_pool, source_offset)
+    keys = [at for at, coded in enumerate(frames) if any(one.key for one in coded)]
+    starts = ([0] if whole_film else
+              _scene_starts(encode, times, lanes, encode_pool))
+    places = _places(keys, len(times))
+    with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
+        got = pool.map(lambda first: _measure(film, first), places)
+        measured = {first: sums for first, sums in zip(places, got, strict=True)
+                    if sums is not None}
+    if safety.abort_requested():
+        raise Failed("the run is being stopped")
+    origin = times[0]
+    scene_times = tuple(source_offset + (times[at] - origin) for at in starts)
+    measured_times = tuple(
+        (source_offset + (times[first] - origin), sums)
+        for first, sums in sorted(measured.items()))
+    return ChunkMeasurement(scene_times, measured_times)
+
+
+def _merge_premeasured(premeasured: Sequence[ChunkMeasurement],
+                       times: list[float],
+                       whole_film: bool) -> tuple[list[int], dict[int, _Sums]]:
+    """Map chunk-level :class:`ChunkMeasurement` results onto the frame indices
+    of the re-joined whole-file encode ``times``."""
+    measured: dict[int, _Sums] = {}
+    scene_indices: set[int] = {0}
+    last_time = times[-1] if times else 0.0
+    for chunk in premeasured:
+        if not whole_film:
+            for when in chunk.scene_times:
+                if when < last_time:
+                    scene_indices.add(bisect.bisect_left(times, when - 0.005))
+        for when, sums in chunk.measured:
+            at = bisect.bisect_left(times, when - 0.005)
+            if 0 <= at < len(times):
+                measured[at] = (_added((measured[at], sums))
+                                if at in measured else sums)
+    starts = [0] if whole_film else sorted(scene_indices)
+    return starts, measured
+
+
 def match(source: str, encode: str, dest: str, *, filters: str = "",
           lanes: int = 0, decode_accel: decodepool.DecodeAccel = "",
-          whole_film: bool = False) -> Matched:
+          whole_film: bool = False,
+          premeasured: Sequence[ChunkMeasurement] = ()) -> Matched:
     """``encode``, a Matroska file with an AV1 picture alone, written as ``dest`` with
     the grain that it lost of ``source``. ``filters`` are those the encode put the source
     through. ``decode_accel`` are the hardware decode flags (or sequence of rungs) this
     file settled on: the reads spread across available hardware decoders, retiring any
     rung that fails on a file and falling back to the CPU. ``whole_film`` (``-g film``)
     describes what is measured once for the whole film instead of scene by scene, and the
-    reading that finds where the scenes begin is not done at all. :class:`Failed` where
-    that cannot be done, or where the run is being stopped."""
+    reading that finds where the scenes begin is not done at all. ``premeasured`` holds
+    per-chunk measurements taken while the file was encoding; when present, the decoding
+    and scene-cut passes are skipped while the whole-film grain model is still computed
+    across the entire movie. :class:`Failed` where that cannot be done, or where the run
+    is being stopped."""
     lanes = lanes or max(2, (os.cpu_count() or 4) // 4)
     stream, times, frames = av1frames.Stream(), [], []
     try:
@@ -536,20 +624,25 @@ def match(source: str, encode: str, dest: str, *, filters: str = "",
         raise Failed("the encode does not hold one frame in each packet")
     if sequence.sub_x != 1 or sequence.sub_y != 1:
         raise Failed("only 4:2:0 pictures can be measured")
-    source_pool = decodepool.as_pool(decode_accel)
-    encode_pool = decodepool.as_pool(decode_accel)
-    film = _Film(source, filters, encode, sequence.width, sequence.height, times,
-                 source_pool, encode_pool)
-    keys = [at for at, coded in enumerate(frames) if any(one.key for one in coded)]
-    # -g film: no scene boundaries are sought at all - the whole film's
-    # measure is the description of every scene it covers.
-    starts = ([0] if whole_film else
-              _scene_starts(encode, times, lanes, encode_pool))
-    places = _places(keys, len(times))
-    with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
-        got = pool.map(lambda first: _measure(film, first), places)
-        measured = {first: sums for first, sums in zip(places, got, strict=True)
-                    if sums is not None}
+    starts: list[int] = []
+    measured: dict[int, _Sums] = {}
+    if premeasured:
+        starts, measured = _merge_premeasured(premeasured, times, whole_film)
+    if not measured:
+        source_pool = decodepool.as_pool(decode_accel)
+        encode_pool = decodepool.as_pool(decode_accel)
+        film = _Film(source, filters, encode, sequence.width, sequence.height, times,
+                     source_pool, encode_pool)
+        keys = [at for at, coded in enumerate(frames) if any(one.key for one in coded)]
+        # -g film: no scene boundaries are sought at all - the whole film's
+        # measure is the description of every scene it covers.
+        starts = ([0] if whole_film else
+                  _scene_starts(encode, times, lanes, encode_pool))
+        places = _places(keys, len(times))
+        with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
+            got = pool.map(lambda first: _measure(film, first), places)
+            measured = {first: sums for first, sums in zip(places, got, strict=True)
+                        if sums is not None}
     if safety.abort_requested():
         raise Failed("the run is being stopped")
     if not measured:

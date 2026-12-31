@@ -194,3 +194,50 @@ def test_detail_that_an_encode_lost_is_no_grain():
     found = grainmatch._sums(_frame(400.0, 1.5 * detail + grain), _frame(400.0, detail))
     assert _a_block(found, grainmatch._LOST) == pytest.approx(
         (grainmatch._fine(grain) ** 2).mean(), rel=0.2)
+
+
+def test_merge_premeasured_maps_chunk_times_onto_whole_film_indices():
+    """Chunk measurements keyed by source-timeline seconds map onto the
+    re-joined film's frame indices and preserve whole-film grain sync."""
+    times = [i * 0.04 for i in range(100)]
+    flat = np.zeros((512, 512))
+    sums_a = grainmatch._sums(_frame(400.0, _grain(1.5)), _frame(400.0, flat))
+    sums_b = grainmatch._sums(_frame(400.0, _grain(2.0)), _frame(400.0, flat))
+    chunk0 = grainmatch.ChunkMeasurement(
+        scene_times=(0.0, 0.80),
+        measured=((0.20, sums_a),),
+    )
+    chunk1 = grainmatch.ChunkMeasurement(
+        scene_times=(2.00, 2.80),
+        measured=((2.40, sums_b),),
+    )
+    starts, measured = grainmatch._merge_premeasured(
+        (chunk0, chunk1), times, whole_film=False)
+    assert starts == [0, 20, 50, 70]
+    assert sorted(measured) == [5, 60]
+    # -g film collapses all scenes to [0] while keeping every chunk's measures.
+    film_starts, film_measured = grainmatch._merge_premeasured(
+        (chunk0, chunk1), times, whole_film=True)
+    assert film_starts == [0]
+    assert sorted(film_measured) == [5, 60]
+
+
+def test_measure_uses_source_offset_when_reading_chunk(monkeypatch):
+    """Measuring a chunk whose PTS starts at 0 seeks into the source at
+    source_offset + chunk_time while seeking into the chunk at chunk_time."""
+    seeks = []
+
+    def fake_read(argv, film, count, accel=None):
+        seeks.append((argv[argv.index("-i") + 1], float(argv[argv.index("-ss") + 1])))
+        return []
+
+    monkeypatch.setattr(grainmatch, "_read", fake_read)
+    film = grainmatch._Film(
+        "source.mkv", "", "0002.mkv", 64, 64, [0.0, 0.04, 0.08, 0.12],
+        source_offset=120.0)
+    assert grainmatch._measure(film, 2) is None
+    assert seeks[0][0] == "source.mkv"
+    assert seeks[0][1] == pytest.approx(120.02, abs=1e-3)
+    assert seeks[1][0] == "0002.mkv"
+    assert seeks[1][1] == pytest.approx(0.06, abs=1e-3)
+
