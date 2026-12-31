@@ -241,3 +241,79 @@ def test_measure_uses_source_offset_when_reading_chunk(monkeypatch):
     assert seeks[1][0] == "0002.mkv"
     assert seeks[1][1] == pytest.approx(0.06, abs=1e-3)
 
+
+def test_split_hw_flags_shares_device_for_supported_backends():
+    assert grainmatch._split_hw_flags("") == ([], [])
+    assert grainmatch._split_hw_flags("-hwaccel cuda") == (
+        ["-init_hw_device", "cuda=hw0"],
+        ["-hwaccel", "cuda", "-hwaccel_device", "hw0"],
+    )
+    assert grainmatch._split_hw_flags(
+        "-hwaccel vaapi -hwaccel_device /dev/dri/renderD128"
+    ) == (
+        ["-init_hw_device", "vaapi=hw0:/dev/dri/renderD128"],
+        ["-hwaccel", "vaapi", "-hwaccel_device", "hw0"],
+    )
+    assert grainmatch._split_hw_flags("-hwaccel videotoolbox") == (
+        [], ["-hwaccel", "videotoolbox"],
+    )
+
+
+def test_run_batch_retires_failed_hw_rung_and_falls_back_to_cpu(monkeypatch):
+    from medialib.lib import decodepool
+
+    seen = []
+
+    def fake_decoded_batch(argv, width, height):
+        seen.append(list(argv))
+        return [None] * (2 if "-hwaccel" in argv else 4)
+
+    monkeypatch.setattr(grainmatch, "_decoded_batch", fake_decoded_batch)
+    pool = decodepool.as_pool("-hwaccel cuda")
+    film = grainmatch._Film("s.mkv", "", "e.mkv", 64, 64, [0.0, 0.04], accel=pool)
+    got = grainmatch._run_batch(
+        lambda flags: (["-hwaccel", "cuda"] if flags else []) + ["-i", "s.mkv"],
+        film, 4, pool)
+    assert len(got) == 4
+    assert len(seen) == 2 and "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]
+    assert pool.active_rungs() == ()
+
+
+def test_measure_batch_uses_ffconcat_for_keyframes_and_falls_back(monkeypatch):
+    times = [i * 0.04 for i in range(20)]
+    film = grainmatch._Film("s.mkv", "", "e.mkv", 64, 64, times)
+    events = []
+
+    monkeypatch.setattr(
+        grainmatch, "_read_encode_batch_ffconcat",
+        lambda _f, b: events.append(("ffconcat", list(b))) or [[1, 2]] * len(b))
+    monkeypatch.setattr(
+        grainmatch, "_read_encode_batch_multi",
+        lambda _f, b: events.append(("enc_multi", list(b))) or [[1, 2]] * len(b))
+    monkeypatch.setattr(
+        grainmatch, "_read_source_batch",
+        lambda _f, b: events.append(("src_multi", list(b))) or [[1, 2, 3, 4]] * len(b))
+    dummy_sums = grainmatch._none()
+    monkeypatch.setattr(grainmatch, "_score_pair", lambda _s, _e: dummy_sums)
+
+    # Keyframe-aligned batch -> ffconcat for encode, multi-input for source.
+    res = grainmatch._measure_batch(film, [1, 5], frozenset({0, 4}))
+    assert [p for p, _ in res] == [1, 5]
+    assert events == [("ffconcat", [1, 5]), ("src_multi", [1, 5])]
+
+    # Non-keyframe batch -> multi-input for encode, multi-input for source.
+    events.clear()
+    grainmatch._measure_batch(film, [1, 6], frozenset({0, 4}))
+    assert events == [("enc_multi", [1, 6]), ("src_multi", [1, 6])]
+
+    # Short source batch -> falls back to per-place _measure.
+    events.clear()
+    monkeypatch.setattr(grainmatch, "_read_source_batch", lambda _f, _b: None)
+    monkeypatch.setattr(
+        grainmatch, "_measure",
+        lambda _f, first: events.append(("single", first)) or dummy_sums)
+    res = grainmatch._measure_batch(film, [1, 5], frozenset({0, 4}))
+    assert [p for p, _ in res] == [1, 5]
+    assert events == [("ffconcat", [1, 5]), ("single", 1), ("single", 5)]
+
+
