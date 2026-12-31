@@ -730,14 +730,18 @@ class Run:
             # does, and what they make is only wanted at the mux.
             chaptering = self._start_chaptering(plan)
 
-            self._encode(settings, relative, directory, plan.video_duration,
-                         plan.bounds,
-                         plan.size_text, scenecuts.describe(plan.cut_kinds),
-                         plan.position, plan.starts, plan.lasts,
-                         frozenset(at for at, part in enumerate(
-                             plan.resumed.parts) if part.file)
-                         if plan.resumed is not None else frozenset(),
-                         plan=plan, show_progress=show_progress)
+            if show_progress:
+                self._encode(settings, relative, directory, plan.video_duration,
+                             plan.bounds,
+                             plan.size_text, scenecuts.describe(plan.cut_kinds),
+                             plan.position, plan.starts, plan.lasts,
+                             frozenset(at for at, part in enumerate(
+                                 plan.resumed.parts) if part.file)
+                             if plan.resumed is not None else frozenset())
+            else:
+                log("%sEncoding whole %s (%s)..." % (plan.position, relative,
+                                                     plan.size_text))
+                encode.encode_video_whole(relative, directory, settings)
             if pausecontrol.save_requested() and not safety.abort_requested() \
                     and not resume.encoded_whole(plan):
                 plan.saved = True
@@ -1097,9 +1101,7 @@ class Run:
     def _encode(self, settings, relative: str, directory: str,
                 duration: float, bounds: list, size_text: str,
                 cuts: str = "", position: str = "", starts=(),
-                lasts=(), encoded=frozenset(), *,
-                plan: "Plan | None" = None,
-                show_progress: bool = True) -> int:
+                lasts=(), encoded=frozenset()) -> int:
         """The video pass, whole or cut at <bounds>, with the status row pinned
         under it. <position> is the file's place in the run (Plan.position),
         <starts> and <lasts> the times of each chunk's first and last frame as
@@ -1110,8 +1112,7 @@ class Run:
         single arbiter of whether there is a usable video, so a broken encode skips
         that ONE file instead of aborting the whole run.
         """
-        if show_progress:
-            self._show_progress(relative, directory, duration, position)
+        self._show_progress(relative, directory, duration, position)
         if not bounds:
             log("%sEncoding whole %s (%s)..." % (position, relative,
                                                  size_text))
@@ -1144,6 +1145,9 @@ class Run:
         # measure its grain and scene cuts on a background thread without holding
         # back the next chunk's encode. finish() later combines every chunk's
         # statistics into one whole-film grain model.
+        plan = (self.encoding
+                if self.encoding is not None and self.encoding.relative == relative
+                else None)
         on_chunk_done = None
         if (plan is not None and settings.grain_probe_wanted
                 and not settings.upscale_size):
@@ -1181,7 +1185,10 @@ class Run:
         if left:
             width = (min(len(left), max(1, settings.nvenc_engines))
                      if settings.hardware_encode else len(left))
-            _run_chunk_pool(settings, left, width, on_done=on_chunk_done)
+            if on_chunk_done is None:
+                _run_chunk_pool(settings, left, width)
+            else:
+                _run_chunk_pool(settings, left, width, on_done=on_chunk_done)
         # An interrupt must not fall through into the re-concatenation of a
         # half-encoded chunk set.
         if safety.abort_requested() or (pausecontrol.save_requested()
