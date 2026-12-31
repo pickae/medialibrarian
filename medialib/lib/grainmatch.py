@@ -32,7 +32,8 @@ import os
 import random
 import shlex
 import subprocess
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from medialib.lib import (
@@ -241,21 +242,247 @@ def _low(picture: np.ndarray) -> np.ndarray:
     return _blocks(picture, 8).mean(axis=(1, 2)).astype(np.float32)
 
 
-def _decoded(argv: list[str], width: int, height: int, count: int) -> list:
-    """The first ``count`` frames that ffmpeg gives, plane by plane."""
+def _parse_raw(buf: bytes, width: int, height: int) -> list:
+    """Split a raw ``yuv420p10le`` buffer into plane triples."""
     import numpy as np
 
-    done = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-threads", "4", *argv, "-an", "-sn", "-dn",
-         "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     luma, chroma = width * height, ((width + 1) // 2) * ((height + 1) // 2)
     size = luma + 2 * chroma
-    raw = np.frombuffer(done.stdout[:len(done.stdout) // (2 * size) * 2 * size], "<u2")
+    raw = np.frombuffer(buf[:len(buf) // (2 * size) * 2 * size], "<u2")
     half = ((height + 1) // 2, (width + 1) // 2)
     return [[frame[:luma].reshape(height, width),
              frame[luma:luma + chroma].reshape(half), frame[luma + chroma:].reshape(half)]
             for frame in raw.reshape(-1, size)]
+
+
+def _decoded(argv: list[str], width: int, height: int, count: int) -> list:
+    """The first ``count`` frames that ffmpeg gives, plane by plane."""
+    done = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-threads", "4", *argv, "-an", "-sn", "-dn",
+         "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return _parse_raw(done.stdout, width, height)
+
+
+def _decoded_batch(argv: list[str], width: int, height: int) -> list:
+    """All raw ``yuv420p10le`` frames emitted by a batched ffmpeg invocation."""
+    done = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", *argv, "-an", "-sn", "-dn",
+         "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return _parse_raw(done.stdout, width, height)
+
+
+_SHARED_HW_TYPES = frozenset({
+    "cuda", "d3d11va", "vaapi", "qsv", "vulkan", "dxva2", "opencl",
+})
+_MAX_BATCH = 16
+
+
+def _split_hw_flags(flags: str) -> tuple[list[str], list[str]]:
+    """Split hwaccel flags into process-wide ``-init_hw_device`` args and
+    per-input flags so multi-input batches share a single hardware context."""
+    tokens = shlex.split(flags) if flags else []
+    if not tokens:
+        return [], []
+    hw_type = ""
+    hw_dev = ""
+    rest: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        if tokens[idx] == "-hwaccel" and idx + 1 < len(tokens):
+            hw_type = tokens[idx + 1]
+            idx += 2
+        elif tokens[idx] == "-hwaccel_device" and idx + 1 < len(tokens):
+            hw_dev = tokens[idx + 1]
+            idx += 2
+        else:
+            rest.append(tokens[idx])
+            idx += 1
+    if hw_type in _SHARED_HW_TYPES:
+        spec = f"{hw_type}=hw0:{hw_dev}" if hw_dev else f"{hw_type}=hw0"
+        return (["-init_hw_device", spec],
+                ["-hwaccel", hw_type, "-hwaccel_device", "hw0", *rest])
+    return [], tokens
+
+
+def _run_batch(build_argv: Callable[[str], list[str]], film: _Film, expected: int,
+               accel: decodepool.DecodeAccel | None = None) -> list:
+    """Run a batched ffmpeg read using ``accel`` (with CPU fallback on short
+    reads, retiring failed rungs from a :class:`decodepool.DecodePool`)."""
+    chosen = film.accel if accel is None else accel
+    if isinstance(chosen, decodepool.DecodePool):
+        with chosen.slot() as flags:
+            if flags:
+                got = _decoded_batch(build_argv(flags), film.width, film.height)
+                if len(got) == expected:
+                    return got
+                chosen.disable(flags)
+    elif isinstance(chosen, str) and chosen:
+        got = _decoded_batch(build_argv(chosen), film.width, film.height)
+        if len(got) == expected:
+            return got
+    return _decoded_batch(build_argv(""), film.width, film.height)
+
+
+def _source_seeks(film: _Film, batch: Sequence[int]) -> list[tuple[float, float]]:
+    """``(seek, duration)`` pairs in ``film.source`` for each place in ``batch``."""
+    out = []
+    for first in batch:
+        source_prev = (film.times[first - 1] if film.source_offset is None
+                       else film.source_offset + (film.times[first - 1] - film.times[0]))
+        dt = max(film.times[first] - film.times[first - 1], 1 / 60)
+        seek = max(0.0, source_prev - (film.times[first] - film.times[first - 1]) / 2)
+        dur = max(0.5, (_FRAMES + 6) * dt)
+        out.append((seek, dur))
+    return out
+
+
+def _read_source_batch(film: _Film, batch: Sequence[int]) -> list[list] | None:
+    """Read ``_FRAMES + 2`` source frames for every place in ``batch`` via one
+    multi-input ffmpeg process (sharing a single hwaccel device when active)."""
+    count = _FRAMES + 2
+    seeks = _source_seeks(film, batch)
+    chain = ",".join(filter(None, (film.filters, "format=yuv420p10le")))
+    n = len(batch)
+    parts = [f"[{i}:v:0]{chain},trim=end_frame={count},setpts=PTS-STARTPTS[v{i}]"
+             for i in range(n)]
+    labels = "".join(f"[v{i}]" for i in range(n))
+    fg = ";".join([*parts, f"{labels}concat=n={n}:v=1:a=0[out]"])
+
+    def build(flags: str) -> list[str]:
+        init, per_input = _split_hw_flags(flags)
+        argv = [*init]
+        for seek, dur in seeks:
+            argv += ["-threads", "4", "-ss", "%.4f" % seek, "-t", "%.4f" % dur,
+                     *per_input, "-i", film.source]
+        return [*argv, "-filter_complex", fg, "-map", "[out]"]
+
+    got = _run_batch(build, film, n * count, film.accel)
+    if len(got) != n * count:
+        return None
+    return [got[i * count:(i + 1) * count] for i in range(n)]
+
+
+def _read_encode_batch_ffconcat(film: _Film, batch: Sequence[int]) -> list[list] | None:
+    """Read ``_FRAMES`` encode frames for every keyframe-aligned place in
+    ``batch`` via a single ``ffconcat`` demuxer and decoder."""
+    per_place = _FRAMES + 1
+    escaped = film.encode.replace("\\", "/").replace("'", "'\\''")
+    lines = ["ffconcat version 1.0"]
+    for first in batch:
+        t_in = film.times[first - 1]
+        t_out = (film.times[first + _FRAMES - 1]
+                 + (film.times[first + _FRAMES] - film.times[first + _FRAMES - 1]) / 2)
+        lines.append(f"file '{escaped}'")
+        lines.append(f"inpoint {t_in:.6f}")
+        lines.append(f"outpoint {t_out:.6f}")
+    with tempfile.NamedTemporaryFile(
+            "w", suffix=".ffconcat", delete=False, encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+        playlist = handle.name
+    try:
+        accel = film.accel if film.encode_accel is None else film.encode_accel
+
+        def build(flags: str) -> list[str]:
+            hw = shlex.split(flags) if flags else []
+            return ["-threads", "4", "-export_side_data", "film_grain", *hw,
+                    "-f", "concat", "-safe", "0", "-i", playlist,
+                    "-map", "0:v:0", "-vf", "setpts=N/TB,format=yuv420p10le"]
+
+        got = _run_batch(build, film, len(batch) * per_place, accel)
+    finally:
+        try:
+            os.unlink(playlist)
+        except OSError:
+            pass
+    if len(got) != len(batch) * per_place:
+        return None
+    # Frame 0 of each segment is the keyframe at ``first - 1``; keep ``first..``.
+    return [got[i * per_place + 1:(i + 1) * per_place] for i in range(len(batch))]
+
+
+def _read_encode_batch_multi(film: _Film, batch: Sequence[int]) -> list[list] | None:
+    """Fallback batched encode reader for non-keyframe-aligned places."""
+    count = _FRAMES
+    n = len(batch)
+    seeks = [((film.times[first - 1] + film.times[first]) / 2,
+              max(0.5, (_FRAMES + 4) * max(film.times[first] - film.times[first - 1], 1 / 60)))
+             for first in batch]
+    parts = [f"[{i}:v:0]trim=end_frame={count},setpts=PTS-STARTPTS[v{i}]"
+             for i in range(n)]
+    labels = "".join(f"[v{i}]" for i in range(n))
+    fg = ";".join([*parts, f"{labels}concat=n={n}:v=1:a=0,format=yuv420p10le[out]"])
+    accel = film.accel if film.encode_accel is None else film.encode_accel
+
+    def build(flags: str) -> list[str]:
+        init, per_input = _split_hw_flags(flags)
+        argv = [*init]
+        for seek, dur in seeks:
+            argv += ["-threads", "4", "-export_side_data", "film_grain",
+                     "-seek_timestamp", "1", "-ss", "%.4f" % seek, "-t", "%.4f" % dur,
+                     *per_input, "-i", film.encode]
+        return [*argv, "-filter_complex", fg, "-map", "[out]"]
+
+    got = _run_batch(build, film, n * count, accel)
+    if len(got) != n * count:
+        return None
+    return [got[i * count:(i + 1) * count] for i in range(n)]
+
+
+def _score_pair(source: list, encode: list) -> _Sums | None:
+    """Align ``source`` (``_FRAMES + 2``) against ``encode`` (``_FRAMES``) and
+    return their grain difference, or ``None`` if they are not the same picture."""
+    import numpy as np
+
+    if len(encode) < _FRAMES or len(source) < _FRAMES + 2:
+        return None
+    theirs, ours = [_low(one[0]) for one in source], [_low(one[0]) for one in encode]
+    apart = [sum(float(np.mean((theirs[at + shift] - ours[at]) ** 2))
+                 for at in range(_FRAMES)) for shift in range(3)]
+    shift = min(range(3), key=lambda at: (apart[at] > 1.05 * min(apart), abs(at - 1)))
+    # A picture that is the same but for its grain is within a level or two of 1023.
+    if apart[shift] / _FRAMES > 100:
+        return None
+    return _added(_sums(source[at + shift], encode[at]) for at in range(_FRAMES))
+
+
+def _measure_batch(film: _Film, batch: Sequence[int],
+                   key_set: frozenset[int]) -> list[tuple[int, _Sums | None]]:
+    """Measure a batch of places using grouped ffmpeg reads, falling back to
+    per-place :func:`_measure` if a batch read comes up short."""
+    pausecontrol.wait_while_paused()
+    if safety.abort_requested():
+        return []
+    if len(batch) <= 1:
+        return [(first, _measure(film, first)) for first in batch]
+    if all((first - 1) in key_set for first in batch):
+        encodes = _read_encode_batch_ffconcat(film, batch)
+        if encodes is None:
+            encodes = _read_encode_batch_multi(film, batch)
+    else:
+        encodes = _read_encode_batch_multi(film, batch)
+    sources = _read_source_batch(film, batch) if encodes is not None else None
+    if encodes is None or sources is None:
+        return [(first, _measure(film, first)) for first in batch]
+    return [(first, _score_pair(src, enc))
+            for first, src, enc in zip(batch, sources, encodes, strict=True)]
+
+
+def _measure_all(film: _Film, places: Sequence[int], keys: Sequence[int],
+                 lanes: int) -> dict[int, _Sums]:
+    """Measure every place in ``places`` across ``lanes`` parallel batches."""
+    if not places:
+        return {}
+    batch_size = min(_MAX_BATCH, max(1, math.ceil(len(places) / max(1, lanes))))
+    batches = [places[i:i + batch_size] for i in range(0, len(places), batch_size)]
+    key_set = frozenset(keys)
+    with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
+        results = pool.map(lambda batch: _measure_batch(film, batch, key_set), batches)
+        return {first: sums
+                for group in results
+                for first, sums in group
+                if sums is not None}
 
 
 class _Film(NamedTuple):
@@ -312,8 +539,6 @@ def _read(argv: list, film: _Film, count: int,
 def _measure(film: _Film, first: int) -> _Sums | None:
     """:func:`_sums` of the frames from ``first``, or None where the two do not show
     the same picture."""
-    import numpy as np
-
     pausecontrol.wait_while_paused()
     if safety.abort_requested():
         return None
@@ -332,16 +557,7 @@ def _measure(film: _Film, first: int) -> _Sums | None:
                     "-map", "0:v:0", "-pix_fmt", "yuv420p10le"],
                    film, _FRAMES,
                    film.accel if film.encode_accel is None else film.encode_accel)
-    if len(encode) < _FRAMES or len(source) < _FRAMES + 2:
-        return None
-    theirs, ours = [_low(one[0]) for one in source], [_low(one[0]) for one in encode]
-    apart = [sum(float(np.mean((theirs[at + shift] - ours[at]) ** 2))
-                 for at in range(_FRAMES)) for shift in range(3)]
-    shift = min(range(3), key=lambda at: (apart[at] > 1.05 * min(apart), abs(at - 1)))
-    # A picture that is the same but for its grain is within a level or two of 1023.
-    if apart[shift] / _FRAMES > 100:
-        return None
-    return _added(_sums(source[at + shift], encode[at]) for at in range(_FRAMES))
+    return _score_pair(source, encode)
 
 
 def _places(keys: list[int], count: int) -> list[int]:
@@ -560,10 +776,7 @@ def measure_chunk(source: str, encode: str, *, source_offset: float = 0.0,
     starts = ([0] if whole_film else
               _scene_starts(encode, times, lanes, encode_pool))
     places = _places(keys, len(times))
-    with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
-        got = pool.map(lambda first: _measure(film, first), places)
-        measured = {first: sums for first, sums in zip(places, got, strict=True)
-                    if sums is not None}
+    measured = _measure_all(film, places, keys, lanes)
     if safety.abort_requested():
         raise Failed("the run is being stopped")
     origin = times[0]
@@ -639,10 +852,7 @@ def match(source: str, encode: str, dest: str, *, filters: str = "",
         starts = ([0] if whole_film else
                   _scene_starts(encode, times, lanes, encode_pool))
         places = _places(keys, len(times))
-        with concurrent.futures.ThreadPoolExecutor(lanes) as pool:
-            got = pool.map(lambda first: _measure(film, first), places)
-            measured = {first: sums for first, sums in zip(places, got, strict=True)
-                        if sums is not None}
+        measured = _measure_all(film, places, keys, lanes)
     if safety.abort_requested():
         raise Failed("the run is being stopped")
     if not measured:
