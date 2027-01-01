@@ -501,7 +501,9 @@ class _Work:
             excerpt=sample_text[:2500] or "(no OCR text)",
         )
         images = [page.picture for page in sample if page.picture]
-        domain, ai_pkgs, guidance = "", [], ""
+        domain = ""
+        ai_pkgs: list[str] = []
+        guidance = ""
         try:
             answer = self._ask(prompt, images, tokens=_PLAN_TOKENS)
             domain, ai_pkgs, guidance = _parse_plan(answer)

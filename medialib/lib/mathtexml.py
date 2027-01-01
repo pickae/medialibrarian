@@ -1531,7 +1531,7 @@ def _chem_tokens(expr: str) -> list[tuple[str, str]]:
         # (e.g. H2O, Ca(OH)2); leading digits are stoichiometric coefficients.
         if ch.isdigit():
             m = re.match(r"\d+(?:\.\d+)?", expr[at:])
-            num = m[0]
+            num = m[0] if m else ch
             at += len(num)
             if tokens and tokens[-1][0] == "text" and tokens[-1][1][-1:] not in "( [":
                 # Check if followed immediately by + or - charge (e.g. Fe2+).

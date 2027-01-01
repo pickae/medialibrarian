@@ -868,10 +868,10 @@ class _Book:
             line = raw.strip()
             if not line or re.fullmatch(r"\[[^\]]*\]", line):
                 continue
-            if re.match(r"\\End(?:If|For|While|Function|Procedure|Loop)\b",
-                        line):
+            if (m := re.match(
+                    r"\\End(If|For|While|Function|Procedure|Loop)\b", line)):
                 indent = max(0, indent - 1)
-                tag = re.match(r"\\End([A-Za-z]+)", line)[1].lower()
+                tag = m[1].lower()
                 lines.append("  " * indent + "<strong>end %s</strong>" % tag)
                 continue
             if re.match(r"\\(?:Else|ElsIf)\b", line):
