@@ -30,7 +30,13 @@ import os
 import re
 from collections import Counter
 
-from medialib.lib import editions, languages, mediaserver, titlematch
+from medialib.lib import (
+    cleannamesindividually,
+    editions,
+    languages,
+    mediaserver,
+    titlematch,
+)
 from medialib.lib.enums import PART_WORDS, SOURCE_PART_WORDS, SOURCE_VIDEO_EXTENSIONS, shell_lower
 
 # The servers the names are written for, and how each of them wants a film
@@ -292,26 +298,40 @@ _RIPPER_TAIL = re.compile(r"\s*~.*$")
 # Brackets left standing empty once what was in them comes off.
 _EMPTY_BRACKETS = re.compile(r"[(\[]\s*[)\]]")
 
+# A parenthetical or bracketed group (no nesting) whose own contents carry
+# two or more download marks - e.g. "(1080p BluRay x265 10bit Tigole)" beside
+# a real edition name like "50th Anniv". Dropping the group keeps the edition.
+_BRACKET_GROUP = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 
-def without_download_details(text: str) -> str:
-    """``text`` with what a download says about its own file taken out of
-    it, for a name that is meant to become an edition tag's value.
 
-    One mark among real words comes off and the words stay: "2001
-    Restoration 1080p" names the restoration "2001 Restoration". Two or
-    more marks, or a ripper's tail, are a release talking about the file
-    it sits in rather than naming a cut of the film, and nothing of the
-    film is left to keep: "".
+def without_download_details(text: str, fragments_file: str = "") -> str:
+    """``text`` with blacklisted naming fragments (when ``fragments_file`` is
+    given) and what a download says about its own file taken out of it, for a
+    name that is meant to become an edition tag's value.
+
+    A bracketed group carrying two or more download marks comes off whole so
+    an edition standing beside it survives ("50th Anniv (1080p BluRay x265
+    10bit Tigole)" -> "50th Anniv"). One stray mark among real words comes
+    off and the words stay ("2001 Restoration 1080p" -> "2001 Restoration").
+    Two or more unbracketed marks are a release talking about the file it
+    sits in rather than naming a cut of the film, leaving "".
     """
+    if fragments_file:
+        text = cleannamesindividually.remove_fragments(text, fragments_file)
+        text = _EMPTY_BRACKETS.sub(" ", text)
+        text = " ".join(text.split()).strip(SEPARATORS + " ")
     text = _RIPPER_TAIL.sub("", text)
+    text = _BRACKET_GROUP.sub(
+        lambda match: " " if len(_DOWNLOAD_DETAILS.findall(match.group(0))) >= 2
+        else match.group(0),
+        text)
     marks = _DOWNLOAD_DETAILS.findall(text)
     if len(marks) >= 2:
         return ""
-    if not marks:
-        return text
-    text = _DOWNLOAD_DETAILS.sub(" ", text)
+    if marks:
+        text = _DOWNLOAD_DETAILS.sub(" ", text)
     text = _EMPTY_BRACKETS.sub(" ", text)
-    return " ".join(text.split()).strip(SEPARATORS + " ()[]")
+    return " ".join(text.split()).strip(SEPARATORS + " ")
 
 # The folders Plex reads bonus material out of, which are the only folders that
 # belong INSIDE a film's own folder: everything there is that film's extras
@@ -1311,13 +1331,34 @@ def conform_to_folder(base: str, tag: str, stem: str) -> tuple:
     return plex_stem(base, tag, "", part), False
 
 
+def model_edition_candidates(base: str, names,
+                             corrected: dict | None = None,
+                             fragments_file: str = "") -> list[str]:
+    """The video files in a folder whose stray words still need a model to
+    judge: skips kept ``(old)`` backups, files with an edition already
+    written on their name, and files whose stray words are nothing but
+    blacklisted fragments or download details."""
+    candidates = []
+    for entry in sorted(names):
+        if not is_video_name(entry) or is_kept_copy(entry):
+            continue
+        spelled = (corrected or {}).get(entry, entry)
+        stem = video_stem(spelled)
+        if read_stem(base, stem, synthesise=False)[0]:
+            continue
+        if without_download_details(stray_words(base, stem), fragments_file):
+            candidates.append(entry)
+    return candidates
+
+
 def folder_renames(base: str, tag: str, names, aliases=(),
                    corrected: dict | None = None,
                    cropped: list | None = None,
                    over_limit: list | None = None,
                    edition: str = "",
                    synthesise_editions: bool = True,
-                   modelled: dict | None = None) -> list:
+                   modelled: dict | None = None,
+                   fragments_file: str = "") -> list:
     """Every rename one movie folder needs, as (old name, new name) pairs.
 
     ``base`` is the folder without its id tag and ``tag`` the tag to carry;
@@ -1379,9 +1420,12 @@ def folder_renames(base: str, tag: str, names, aliases=(),
     respelled = [corrected.get(name, name) for name in names]
     stems = movie_stems(base, respelled)
     # A release only the FOLDER named still carries - but only where its own
-    # words settle as an edition of the film.
-    folder_release = (edition if edition and
-                      editions.settles_as_edition(edition) else "")
+    # words settle as an edition of the film after blacklisted fragments and
+    # download details come off.
+    folder_edition = (without_download_details(edition, fragments_file)
+                      if edition else "")
+    folder_release = (folder_edition if folder_edition and
+                      editions.settles_as_edition(folder_edition) else "")
     plan = []
     for name in sorted(names):
         if is_kept_copy(name):
@@ -1393,9 +1437,11 @@ def folder_renames(base: str, tag: str, names, aliases=(),
         else:
             continue
         written, part = read_stem(base, stem, synthesise=False)
+        cleaned_stray = without_download_details(
+            stray_words(base, stem), fragments_file)
         release = written or (modelled or {}).get(name, "")
         if not release and synthesise_editions:
-            candidate = read_stem(base, stem)[0]
+            candidate = edition_name(cleaned_stray)
             if candidate and editions.settles_as_edition(candidate):
                 release = candidate
         if not release:
@@ -1403,15 +1449,16 @@ def folder_renames(base: str, tag: str, names, aliases=(),
         if release:
             wanted = plex_stem(base, tag, release, part)
         else:
-            # Nothing settled on these words. What the download says about
-            # its own file comes off with them; the film's own leftover
-            # words stay on the name under the id tag, for whoever shelves
-            # the film to decide - and a whole release's worth of marks is
-            # junk, which comes off clean.
-            residue = without_download_details(stray_words(base, stem))
-            kept = " ".join(one for one in (base, residue, part) if one)
-            wanted = (retag(kept, tag) if residue
-                      else plex_stem(base, tag, "", part))
+            # Nothing settled on these words. Blacklisted fragments and what
+            # the download says about its own file have come off; the film's
+            # own leftover words stay on the name under the id tag, for
+            # whoever shelves the film to decide.
+            if cleaned_stray:
+                head = folder_name(base, tag)
+                wanted = " ".join(one for one in (head, cleaned_stray, part)
+                                  if one)
+            else:
+                wanted = plex_stem(base, tag, "", part)
         target = _fits_or_crops(name, wanted, _commentary_tail(_untagged_tail(
             spelled[len(stem):])), cropped, over_limit)
         if target and target != name:

@@ -1496,7 +1496,8 @@ def _run_single_phase(phase: str, result, program: str, script_dir: str,
             return 1
         return phasemodes._tags_only(program, script_dir, roots, names,
                                      bool(result.values.get("writeTags")),
-                                     result.values.get("idList") or "")
+                                     result.values.get("idList") or "",
+                                     fragments_file=fragments_file)
     return None
 
 
@@ -2449,7 +2450,9 @@ def _tagging_phase(state: "Run", root: str, name: str, proposal_reasons: list,
                                 model_meter=id_meter,
                                 meter_file=state.film_year_meter,
                                 editions_tally=editions_tally,
-                                editions_spans=editions_spans)
+                                editions_spans=editions_spans,
+                                editions_meter_file=editions_meter,
+                                fragments_file=state.fragments_file)
         if editions_tally.requests:
             log("Editions model over the tagging: "
                 + modelmeter.rate_line("all", editions_spans.seconds,

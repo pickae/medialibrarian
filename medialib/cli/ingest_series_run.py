@@ -41,6 +41,7 @@ from medialib.lib import (
     aiepisodes,
     aisubtitleads,
     chapterdb,
+    cleannamesindividually,
     clioptions,
     commentarytranscription,
     console,
@@ -1557,9 +1558,10 @@ def _full_ingest(result, program: str, script_dir: str, roots: list,
         whisper = commentarytranscription.whisper_plan(ram_root)
     shows = Shows()
     tagged: dict = {}
+    fragments_file, _ok = cleannamesindividually.fragments_file_for()
     state = movierun.Run(
         script_dir=script_dir, ram_root=ram_root, skips=skips,
-        fragments_file="", whisper=whisper,
+        fragments_file=fragments_file, whisper=whisper,
         ffsubsync_quality=quality, long_names=None, unfixed_movies=[],
         unsure_commentaries=unsure, disk_turns=disk_turns,
         scratch_headroom=0, ocr_usage=ocr_usage,

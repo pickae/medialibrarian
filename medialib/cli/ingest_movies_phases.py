@@ -137,7 +137,7 @@ def _preview_log(write: bool):
 
 
 def _tags_only(program: str, script_dir: str, roots: list, names: list,
-               write: bool, id_list: str) -> int:
+               write: bool, id_list: str, fragments_file: str = "") -> int:
     """The naming phase on its own: the id, the editions and a split film's
     stacking token, and not one thing else.
 
@@ -233,7 +233,8 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
                                     model_meter=model_meter,
                                     meter_file=film_year_meter,
                                     editions_tally=editions_tally,
-                                    editions_spans=editions_spans)
+                                    editions_spans=editions_spans,
+                                    fragments_file=fragments_file)
             muxphase.retitle_renamed(skips)
             # Under -i as well: this is not one of -t's worklists but a record of
             # what the run did, and a -iw run refuses renames like any other.

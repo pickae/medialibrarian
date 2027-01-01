@@ -4671,3 +4671,27 @@ class TestAModelRunSettlesNoEditionByRule:
         self._walk(monkeypatch, tmp_path, {})
         assert (tmp_path / "The Movie (1999) {imdb-tt0120737}"
                 / "The Movie (1999) {imdb-tt0120737} colorized.mkv").is_file()
+
+    def test_pure_fragments_and_kept_backups_are_never_put_to_the_model(
+            self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        fragments = tmp_path / "fragments.txt"
+        fragments.write_text("Tigole\nAMZN\n", encoding="utf-8")
+        _tree(tmp_path, ("The Movie (1999)",
+                         ["The Movie (1999) AMZN Tigole.mkv",
+                          "The Movie (1999) (old).mkv",
+                          "the movie (1999) colorized.mkv"]))
+        _stub_network(monkeypatch, {"The Movie": "tt0120737"})
+        monkeypatch.setattr(aieditions, "models_available", lambda: True)
+        asked: list[list[str]] = []
+        def fake_name(folder, title, year, tag, files, **kw):
+            asked.append(list(files))
+            return {"the movie (1999) colorized.mkv": "Colorized"}
+        monkeypatch.setattr(aieditions, "name_editions", fake_name)
+        tmdblookup.tag_plex_ids(".", [].append, SkipLog(),
+                                fragments_file=str(fragments))
+        assert asked == [["the movie (1999) colorized.mkv"]]
+        tagged = tmp_path / "The Movie (1999) {imdb-tt0120737}"
+        assert (tagged / "The Movie (1999) {imdb-tt0120737}.mkv").is_file()
+        assert (tagged / "The Movie (1999) {imdb-tt0120737} "
+                "{edition-Colorized}.mkv").is_file()

@@ -688,25 +688,29 @@ An edition tag says what a cut **of the film** is, never what the file
 holding it is: a resolution, an audio track or codec, a source (Blu-ray,
 DVD, streaming, broadcast), an encoder or a release group stay out of it,
 and it is normal for a film to have no edition tag at all. Three steps
-settle what comes off a name and what stays. The download's marks come
-off: a leftover wearing a whole release's worth of them names nothing and
-renames clean, and one stray mark comes off leaving the film's own words
-standing ("2001 Restoration 1080p" is the edition "2001 Restoration").
-What is left becomes an `{edition-...}` tag only where its words settle as
-a cut of the film against the vocabulary shipped with the code
-(`medialib/lib/editions.py` — extended there when a real library shows a
-cut it misses); bare nouns need a qualifier carrying them, so "Final Cut"
-settles and a title's own "The Cut" does not. Whatever settles on neither
-stays on the name under the id tag, for whoever shelves the film to
-decide. In a run that could ask a model what a cut is (`-A` with a
-web-capable one set up) the rules settle nothing themselves: every file
-whose words stray past the film's name is put to the model, and its
-sanitized answers are what get written into those names — an empty
-answer means no edition and the words stay. A tag or version label
-already written on a name reads back verbatim whatever it says: these
-rules govern what gets written, not what stands, and neither the
-folder's own wording nor the pipeline's markers (`AV1`, `Multi-Cut`) is
-ever undone.
+settle what comes off a name and what stays. First, any blacklisted name
+fragments (`data/fragments.txt`, or the file given with `-f`) and the
+download's own marks come off — in `-O tagging` just as in layout: a
+leftover wearing a whole release's worth of them names nothing and renames
+clean, a bracketed download-detail group beside a real edition comes off
+leaving the edition standing ("50th Anniv (1080p BluRay x265 10bit
+Tigole)" is "50th Anniv"), and one stray mark comes off leaving the
+film's own words standing ("2001 Restoration 1080p" is the edition
+"2001 Restoration"). What is left becomes an `{edition-...}` tag only
+where its words settle as a cut of the film against the vocabulary shipped
+with the code (`medialib/lib/editions.py` — extended there when a real
+library shows a cut it misses); bare nouns need a qualifier carrying them,
+so "Final Cut" settles and a title's own "The Cut" does not. Whatever
+settles on neither stays on the name under the id tag, for whoever shelves
+the film to decide. In a run that could ask a model what a cut is (`-A`
+with a web-capable one set up) the rules settle nothing themselves: every
+file whose words still stray past the film's name after fragments and
+download details come off is put to the model, and its sanitized answers
+are what get written into those names — an empty answer means no edition
+and the words stay. A tag or version label already written on a name reads
+back verbatim whatever it says: these rules govern what gets written, not
+what stands, and neither the folder's own wording nor the pipeline's
+markers (`AV1`, `Multi-Cut`) is ever undone.
 
 Every sidecar follows its own film, including a commentary transcript whose name
 extends the film's. The `(old)` backup keeps its own name, and running the

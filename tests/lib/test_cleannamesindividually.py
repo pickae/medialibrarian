@@ -261,6 +261,15 @@ def test_fragment_buried_in_a_word(tmp_path):
     assert clean("tt", str(frag)) == ("", "")
 
 
+def test_remove_fragments_preserves_punctuation_and_word_boundaries(tmp_path):
+    frag = tmp_path / "fragments.txt"
+    frag.write_text("Tigole\nAMZN\ncat\n", encoding="utf-8")
+    assert cni.remove_fragments("Director's Cut AMZN Tigole", str(frag)) \
+        == "Director's Cut"
+    assert cni.remove_fragments("concatenate cat", str(frag)) == "concatenate"
+    assert cni.remove_fragments("Director's Cut", "") == "Director's Cut"
+
+
 def test_fragment_touching_one_edge_only(tmp_path):
     frag = tmp_path / "bet.txt"
     frag.write_text("bet\n", encoding="utf-8")

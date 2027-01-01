@@ -98,8 +98,8 @@ _STANDING_LABELS = (
 # here.
 _PRESENTATION = (
     "colorized", "colored", "colourized", "coloured", "silent", "imax",
-    "2d", "3d", "black-and-white", "mono", "stereo", "surround",
-    "soundtrack", "widescreen", "wide screen", "score", "dubbed",
+    "2d", "3d", "black-and-white", "black and white", "mono", "stereo",
+    "surround", "soundtrack", "widescreen", "wide screen", "score", "dubbed",
 )
 
 # Languages and language cuts, the ones a library keeps a film under: the

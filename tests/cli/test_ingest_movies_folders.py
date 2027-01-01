@@ -163,7 +163,8 @@ class TestTheListsEachFolderLeaves:
                      seen=None, skip=None, long_names=None, imdb="",
                      tagged=None, suggestions=None, model_meter=None,
                      meter_file="", editions_tally=None,
-                     editions_spans=None):
+                     editions_spans=None, editions_meter_file="",
+                     fragments_file=""):
             asked.append(root)
             self.imdb = imdb
             self.meter_file = meter_file

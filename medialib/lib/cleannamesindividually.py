@@ -29,6 +29,7 @@ __all__ = [
     "digits_not_greater",
     "fragments_file_for",
     "normalize_number_separator",
+    "remove_fragments",
 ]
 
 # The numbering separators: dash, point, underscore, comma, semicolon, and the
@@ -368,6 +369,18 @@ def _settle(name: str) -> str:
     return name
 
 
+def remove_fragments(name: str, fragments_file: str | None) -> str:
+    """Remove each blacklisted fragment in ``fragments_file`` from ``name``,
+    case-insensitively and with word-boundary protection.
+
+    Returns ``name`` unchanged when ``fragments_file`` is empty, missing, or
+    empty on disk, so callers may always pass one.
+    """
+    if not fragments_file or not _usable(fragments_file):
+        return name
+    return " ".join(_remove_fragments(name, fragments_file).split())
+
+
 def clean_names_individually(raw_name: str, fragments_file: str | None = None) -> tuple[str, str]:
     """Clean one name; the (prefix, cleaned name) pair the callers reassemble.
 
@@ -377,8 +390,7 @@ def clean_names_individually(raw_name: str, fragments_file: str | None = None) -
     name = normalize_number_separator(raw_name)
     for old, new in _PUNCT:
         name = name.replace(old, new)
-    if fragments_file and os.path.isfile(fragments_file) and os.path.getsize(fragments_file) > 0:
-        name = _remove_fragments(name, fragments_file)
+    name = remove_fragments(name, fragments_file)
     prefix, name = _split_prefix(name)
     return prefix, _settle(name)
 

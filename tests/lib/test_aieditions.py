@@ -93,11 +93,15 @@ class TestSanitizeEdition:
 
     def test_rejects_what_a_download_says_about_its_own_file(self):
         # The prompt hints are a first line, not the only one: a name that is
-        # nothing but the file's own details is no edition however it comes.
+        # nothing but the file's own details is no edition however it comes,
+        # and a bracketed download-detail group beside a real edition comes
+        # off leaving the edition standing.
         for value in ("1080p", "WEB-DL x265", "Dolby Vision",
-                      "50th Anniv (1080p BluRay x265 10bit Tigole)",
+                      "(1080p BluRay x265 10bit Tigole)",
                       "{edition-HDR}"):
             assert aieditions.sanitize_edition(value) == ""
+        assert aieditions.sanitize_edition(
+            "50th Anniv (1080p BluRay x265 10bit Tigole)") == "50th Anniv"
         assert aieditions.sanitize_edition("Director's Cut") == "Director's Cut"
 
 

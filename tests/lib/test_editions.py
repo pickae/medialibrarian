@@ -35,7 +35,7 @@ class TestWhatSettles:
         # Presentation of the film itself.
         "Colorized", "Silent version", "IMAX", "3D", "Mono",
         "Original Mono Track", "Reissue 1936 soundtrack",
-        "Hand-Colored", "Black-and-White",
+        "Hand-Colored", "Black-and-White", "Black and White",
         # Language versions.
         "English", "German", "Spanish", "Dutch", "French", "Italian",
         # Abbreviations the library's own shelves use.

@@ -341,7 +341,9 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
                  | None = None,
                  meter_file: str = "",
                  editions_tally: modelmeter.Tally | None = None,
-                 editions_spans: modelmeter.Spans | None = None) -> int:
+                 editions_spans: modelmeter.Spans | None = None,
+                 editions_meter_file: str = "",
+                 fragments_file: str = "") -> int:
     """Name each confidently-matched movie folder, its films and their sidecars
     the way Plex reads them: the folder and every file carry the id tag, an
     edition carries its own, and a split film keeps its stacking token last.
@@ -632,29 +634,26 @@ def tag_plex_ids(directory: str, log: Callable[[str], None],
             model_match=model_match)
         announce = None if asked else functools.partial(
             _say_already_tagged, log, base, tag)
-        # A run that could ask a model puts every file whose words stray
-        # past the film's name to it, and writes its sanitized answers; a
-        # file whose edition is already written on its name is never asked.
+        # A run that could ask a model puts every file whose words still
+        # stray past the film's name (after blacklisted fragments and
+        # download details come off) to it, and writes its sanitized answers;
+        # kept backups and files whose edition is already written are never
+        # asked.
         modelled: dict[str, str] = {}
         if ai_asked:
-            candidates = []
-            for entry in names:
-                if not plexnames.is_video_name(entry):
-                    continue
-                stem = plexnames.video_stem(entry)
-                if plexnames.read_stem(base, stem, synthesise=False)[0]:
-                    continue
-                if plexnames.stray_words(base, stem):
-                    candidates.append(entry)
+            candidates = plexnames.model_edition_candidates(
+                base, names, corrected, fragments_file)
             if candidates:
                 modelled = aieditions.name_editions(
                     folder.path, title, year, tag, candidates,
-                    log=log, tally=editions_tally, spans=editions_spans)
+                    meter_file=editions_meter_file, log=log,
+                    tally=editions_tally, spans=editions_spans)
         _rename_in_place(folder, names, base, tag, target, skip_log, dry_run,
                          log, planned, found.aliases,
                          corrected, long_names, edition, announce,
                          synthesise_editions=not ai_asked,
-                         modelled=modelled)
+                         modelled=modelled,
+                         fragments_file=fragments_file)
     return 0
 
 
@@ -1039,7 +1038,8 @@ def _rename_in_place(folder, names: list, base: str, tag: str, target: str,
                      edition: str = "",
                      announce: Callable[[], None] | None = None,
                      synthesise_editions: bool = True,
-                     modelled: dict | None = None) -> None:
+                     modelled: dict | None = None,
+                     fragments_file: str = "") -> None:
     """One folder's films and sidecars, then the folder itself.
 
     ``announce`` is said once before the first rename and not at all where
@@ -1081,7 +1081,8 @@ def _rename_in_place(folder, names: list, base: str, tag: str, target: str,
     over_limit: list = []
     plan = plexnames.folder_renames(
         base, tag, names, aliases, corrected, cropped, over_limit, edition,
-        synthesise_editions=synthesise_editions, modelled=modelled)
+        synthesise_editions=synthesise_editions, modelled=modelled,
+        fragments_file=fragments_file)
     if not plexnames.fits_name(os.path.basename(target)):
         over_limit.append((folder.name, os.path.basename(target)))
     if over_limit:

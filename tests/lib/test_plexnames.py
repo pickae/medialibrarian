@@ -84,13 +84,44 @@ class TestDownloadDetailsAreNeverEditions:
         # A real download's whole scene-release suffix.
         "2160p 4K HDR10+ DV Hybrid WEB-DL Dual Audio [Hindi + English] "
         "ESub ~ RemxDoc",
-        # A real edition's words wearing a download's details beside them.
-        "50th Anniv (1080p BluRay x265 10bit Tigole)",
+        # A bracketed download-detail group on its own.
+        "(1080p BluRay x265 10bit Tigole)",
         # A source or a mark on its own.
         "DVD", "BluRay", "WEB-DL", "NTSC",
     ])
     def test_a_leftover_saying_the_file_is_no_edition(self, leftover):
         assert plexnames.edition_name(leftover) == ""
+
+    def test_a_bracketed_download_group_beside_an_edition_keeps_the_edition(
+            self):
+        assert plexnames.edition_name(
+            "50th Anniv (1080p BluRay x265 10bit Tigole)") == "50th Anniv"
+        assert plexnames.edition_name(
+            "Director's Cut (1080p BluRay)") == "Director's Cut"
+
+    def test_blacklisted_fragments_come_off_before_settling(self, tmp_path):
+        fragments = tmp_path / "fragments.txt"
+        fragments.write_text("Tigole\nAMZN\n5.1\n", encoding="utf-8")
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG,
+            ["Film (2020) AMZN 5.1 Tigole.mkv",
+             "Film (2020) Extended AMZN Tigole.mkv"],
+            fragments_file=str(fragments))
+        assert plan == [
+            ("Film (2020) AMZN 5.1 Tigole.mkv",
+             "Film (2020) " + TAG + ".mkv"),
+            ("Film (2020) Extended AMZN Tigole.mkv",
+             "Film (2020) " + TAG + " {edition-Extended}.mkv"),
+        ]
+
+    def test_residue_carrying_a_parenthesised_year_keeps_the_id_tag_in_place(
+            self):
+        plan = plexnames.folder_renames(
+            "Film (2020)", TAG, ["Film (2020) (1984) Marek Halvor.mkv"])
+        assert plan == [
+            ("Film (2020) (1984) Marek Halvor.mkv",
+             "Film (2020) " + TAG + " (1984) Marek Halvor.mkv"),
+        ]
 
     def test_one_stray_mark_comes_off_and_the_film_s_words_stay(self):
         assert plexnames.edition_name("2001 Restoration 1080p") \
