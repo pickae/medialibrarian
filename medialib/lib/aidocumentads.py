@@ -16,6 +16,7 @@ from typing import NamedTuple
 
 from medialib.lib import (
     aiads,
+    console,
     llmclient,
     llmpages,
     llmroster,
@@ -143,6 +144,7 @@ def filter_pdf_ads(
     if count == 1:
         return Checked(src)
 
+    console.progress().phase("checking for ads", detail="%d page(s)" % count)
     render_dir = tempfile.mkdtemp(prefix="adpages-", dir=scratch)
     try:
         rendered = pdfpages.draw(src, render_dir, _LOOK_SIDE)
