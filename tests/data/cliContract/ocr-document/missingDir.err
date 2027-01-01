@@ -26,17 +26,19 @@ Options:
     -f, --format <formats>
                     What to write for each document, comma-separated: pdf (a
                     searchable PDF, the default without -f), djvu (a
-                    searchable DjVu), tex (a recreated LaTeX project), html
-                    (a recreated page with the formulas as MathML, as
-                    arXiv's papers carry them) and epub (a recreated EPUB 3
-                    book with the formulas MathML natively). Recreating
-                    (tex, html, epub) puts text, formulas, tables, headings
-                    and references as source, figures cut out of the scan,
-                    and needs -A with a vision model that can read a page
-                    (docs/models.md) and a TeX.
+                    searchable DjVu), tex or latex (a recreated LaTeX
+                    project), html (a recreated page with the formulas as
+                    MathML, as arXiv's papers carry them) and epub (a
+                    recreated EPUB 3 book with the formulas MathML
+                    natively). Recreating (tex, html, epub) puts text,
+                    formulas, tables, headings and references as source,
+                    figures cut out of the scan, and needs -A with a
+                    vision model that can read a page (docs/models.md)
+                    and a TeX.
     -t, --tikz      Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
-                    Needs tex among what -f names; with no -f it asks for tex.
+                    Needs tex or latex among what -f names; with no -f it
+                    asks for tex.
     -m, --max-resolution <maxRes>
                     The largest a scan is kept; larger ones are scaled down,
                     none is scaled up: a page's height in pixels (2960h or

@@ -287,12 +287,15 @@ what is in it is what `-f` names:
 | --- | --- |
 | `pdf` (the default without `-f`) | `<name>.pdf`, searchable PDF |
 | `djvu` | `<name>.djvu`, searchable DjVu (no `-A` or TeX needed) |
-| `tex` | `<name>/` with the LaTeX project below, and its typeset PDF |
+| `tex` (or `latex`) | `<name>/` with the LaTeX project below, and its typeset PDF |
 | `html` | `<name>/index.html`: the document as one HTML page, the formulas as MathML |
 | `epub` | `<name>/<name>.epub`: an EPUB 3 book, the formulas MathML natively |
 | any mix, comma-separated | all of them, beside each other |
 
     ocr-document -A -f tex,html,epub scans/ out/
+
+`latex` is another name for `tex`: the two together ask for one project, not
+two, and `-t` is content with either.
 
 A rerun skips a document only where every form asked for is there.
 
