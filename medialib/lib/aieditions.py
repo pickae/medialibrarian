@@ -1,16 +1,24 @@
-"""Ask a language model about ambiguous movie folders and differing cuts.
+"""Ask a language model about ambiguous movie folders, differing cuts, and
+the editions a named film's stray words carry.
 
-Two situations leave ``ingest-movies`` unable to settle names by rules alone:
+Three situations leave ``ingest-movies`` unable to settle names by rules
+alone:
 
 1. An ambiguous film folder holds stray video files that name rules cannot
    assign (another cut, a sequel, a different film, or an extra).
 2. Two cuts of the same film differ by more than a minute
    (:func:`medialib.lib.plexcompare.different_versions`) without edition tags
    saying which cut each one is.
+3. A named film's files carry words past its name - a cut, a restoration, a
+   download's own marks - that the vocabulary shipped with the code
+   (:mod:`medialib.lib.editions`) settles neither way.
 
-The model's proposals are **suggestions only**: they are logged in the run's
-output and written into ``ingest-movies-ambiguous-*.txt`` for a person to act
-on. Nothing here ever renames or moves a file.
+For the first two the model's proposals are **suggestions only**: they are
+logged in the run's output and written into ``ingest-movies-ambiguous-*.txt``
+for a person to act on. For the third (:func:`name_editions`) the answers
+are the naming: the caller writes the sanitized ones into the files' names,
+and an empty answer leaves the words standing under the id tag. Either way
+nothing here renames or moves a file itself.
 
 Every proposal is strictly validated before it is accepted:
 
@@ -56,7 +64,9 @@ __all__ = [
     "StrayProposal",
     "CutInfo",
     "CutProposal",
+    "EditionProposal",
     "enabled",
+    "models_available",
     "sanitize_edition",
     "stray_prompt",
     "parse_strays",
@@ -65,8 +75,12 @@ __all__ = [
     "parse_cuts",
     "identify_cuts",
     "research_cuts",
+    "editions_prompt",
+    "parse_editions",
+    "name_editions",
     "format_stray_proposal",
     "format_cut_proposal",
+    "format_edition_proposal",
     "format_stray_report_lines",
     "format_cut_report_lines",
     "suggest_for_ambiguous",
@@ -103,6 +117,16 @@ _WRAPPED_EDITION_RE = re.compile(r"^\{\s*edition\s*[-:]\s*(.*?)\s*\}$",
 # Characters forbidden in a sanitized edition name (path separators and braces).
 _FORBIDDEN_EDITION_CHARS = frozenset("/\\{}")
 
+# What an edition tag may name, in the same words in both system prompts
+# below so the two cannot drift apart: the film's own cut or version, and
+# never the downloaded file the film happens to sit in.
+_EDITION_RULES = """\
+Keep download details, file details, file formats etc. out of edition tags:
+not a resolution, an audio track or codec, a source (Blu-ray, DVD,
+streaming, broadcast), an encoder or a release group. Edition tags are
+exclusively about the movie, never the file. It is normal that in many
+cases there is no edition tag at all."""
+
 STRAY_SYSTEM = """\
 You are classifying stray video files inside a movie folder that automated
 filename rules could not resolve.
@@ -122,13 +146,7 @@ For each stray video file listed, classify it as exactly one of:
   scene, or short (belongs in a bonus subfolder).
 - "unsure": uncertain; do not guess when evidence is weak.
 
-An edition names the film's own cut or version - what makes this cut of
-the movie differ from another cut of it (a director's cut, an extended or
-restored cut, an unrated cut, a language version) - never the downloaded
-file the film happens to sit in: not a resolution, an audio track or
-codec, a source (Blu-ray, DVD, streaming, broadcast), an encoder or a
-release group. A difference that lives in the file rather than in the
-film is no edition: leave the edition empty then.
+""" + _EDITION_RULES + """
 
 Echo each file's exact name from the prompt. Do not invent file names.
 
@@ -147,10 +165,8 @@ Movie-Censorship, Wikipedia) to match each runtime against known cuts of this
 film (for example: "Theatrical", "Director's Cut", "Extended", "Unrated",
 "Final Cut", "International", "Special Edition", "Workprint").
 
-An edition names the film's own cut or version, never the downloaded file
-it sits in: not a resolution, an audio track or codec, a source (Blu-ray,
-DVD, streaming, broadcast), an encoder or a release group. Two downloads
-of one cut are that cut, whatever their quality.
+""" + _EDITION_RULES + """ Two downloads of one cut are that cut, whatever
+their quality.
 
 A wrong edition name is worse than saying unsure: if the runtimes do not
 clearly match known cuts of the film, set "edition" to "unsure".
@@ -174,6 +190,28 @@ object:
   "source": "<the address of the page that says so, or empty>"
 Give only what a source says. Never work it out from the runtimes above, and give
 0 where the source describes other cuts than these."""
+
+EDITIONS_SYSTEM = """\
+You are naming the editions of a film in a personal video library. Some of
+its video files carry words beyond the film's name - a cut, a restoration,
+a colouring, a language version, or simply what the download said about
+itself. You may search the web (TMDb, IMDb alternate versions, DVDCompare,
+Movie-Censorship, Wikipedia) to check what a cut of this film is called.
+
+For each listed file, say which cut or version of the film it is when the
+words say: give the short, clean edition name for a Plex {edition-...} tag
+(e.g. "Director's Cut", "Extended", "Colorized", "German"), or "" when the
+words name no cut of the film - they describe the file rather than the
+film, or you cannot tell. A wrong edition name is worse than none.
+
+""" + _EDITION_RULES + """
+
+Echo each file's exact name from the prompt. Do not invent file names.
+
+Reply with JSON only, no prose around it:
+{"editions": [{"file": "<exact file name>",
+               "edition": "<short edition name or empty>",
+               "reason": "<one concise sentence>"}]}"""
 
 
 @dataclass(frozen=True)
@@ -211,9 +249,30 @@ class CutProposal:
     source: str = ""
 
 
+@dataclass(frozen=True)
+class EditionProposal:
+    """One file's named edition, or none: ``edition`` is empty where the
+    words carried by its name say no cut of the film, and the caller then
+    leaves them standing."""
+
+    file: str
+    edition: str = ""
+    reason: str = ""
+
+
 def enabled() -> bool:
     """Whether a run asks the model at all: unless the setting says off."""
     return settings.switched_on(SWITCH_VARIABLE)
+
+
+def models_available() -> bool:
+    """Whether this run could ask the model what an edition of a film is:
+    -A given, the setting on, and a web-capable model on the roster. A run
+    that could ask does not let the renaming rules settle an edition on
+    their own (:mod:`medialib.lib.tmdblookup`)."""
+    if not enabled():
+        return False
+    return bool(_resolve_searchers(None))
 
 
 def _detail(message: str) -> None:
@@ -237,8 +296,10 @@ def sanitize_edition(value: object) -> str:
 
     Strips wrapping ``{edition-...}`` if present, removes path separators,
     braces, and control characters, collapses whitespace, rejects placeholder
-    words such as ``"unsure"``, and caps length at :data:`MAX_EDITION_CHARS`.
-    Returns ``""`` when nothing valid remains.
+    words such as ``"unsure"``, takes out what a download says about its own
+    file (:func:`medialib.lib.plexnames.without_download_details`), and caps
+    length at :data:`MAX_EDITION_CHARS`. Returns ``""`` when nothing valid
+    remains.
     """
     if not isinstance(value, str):
         return ""
@@ -254,6 +315,9 @@ def sanitize_edition(value: object) -> str:
     text = " ".join(text.split()).strip(plexnames.SEPARATORS + " -_.,:;")
     if not text or text.casefold() in _UNSURE_WORDS:
         return ""
+    if not any(ch.isalnum() for ch in text):
+        return ""
+    text = plexnames.without_download_details(text)
     if not any(ch.isalnum() for ch in text):
         return ""
     if len(text) > MAX_EDITION_CHARS:
@@ -408,6 +472,30 @@ def cuts_prompt(title: str, year: str, cuts: Sequence[CutInfo], *,
     return "\n".join(lines)
 
 
+def editions_prompt(title: str, year: str, tag: str, files: Sequence[str],
+                    runtimes: Mapping[str, float] | None = None) -> str:
+    """Build the user prompt for naming the editions that a set of files'
+    stray words carry."""
+    lines: list[str] = []
+    if title:
+        lines.append("Film title: %s" % title)
+    if year:
+        lines.append("Year: %s" % year)
+    if tag:
+        lines.append("ID tag: %s" % tag)
+    lines.append("")
+    lines.append("Video files carrying words beyond the film's name "
+                 "(use these exact file names):")
+    for name in files:
+        seconds = (runtimes or {}).get(name, 0.0)
+        if seconds > 0:
+            lines.append("  - %s  [runtime: %s]" % (
+                name, _format_runtime(seconds)))
+        else:
+            lines.append("  - %s" % name)
+    return "\n".join(lines)
+
+
 def parse_cuts(answer: str,
                allowed_files: Sequence[str]) -> list[CutProposal]:
     """Parse and strictly validate the model's cut/edition proposals.
@@ -449,6 +537,41 @@ def parse_cuts(answer: str,
     return [by_file[name] for name in allowed_files if name in by_file]
 
 
+def parse_editions(answer: str,
+                   allowed_files: Sequence[str]) -> list[EditionProposal]:
+    """Parse and strictly validate the model's edition namings.
+
+    Every returned proposal has ``file`` equal to one of ``allowed_files``,
+    and its ``edition`` sanitized - empty where the answer named no cut of
+    the film, which is an answer and not a failure. Unrecognized files and
+    malformed entries are dropped.
+    """
+    data = llmclient.longest_json(answer)
+    if isinstance(data, dict):
+        items = data.get("editions")
+    elif isinstance(data, list):
+        items = data
+    else:
+        return []
+    if not isinstance(items, list):
+        return []
+
+    allowed = set(allowed_files)
+    by_file: dict[str, EditionProposal] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("file")
+        if not isinstance(name, str) or name not in allowed or name in by_file:
+            continue
+        by_file[name] = EditionProposal(
+            file=name,
+            edition=sanitize_edition(item.get("edition")),
+            reason=_clean_reason(item.get("reason")))
+
+    return [by_file[name] for name in allowed_files if name in by_file]
+
+
 def _figure(value: object) -> float:
     """A count or a length a model gave, 0 for anything else."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -477,6 +600,19 @@ def format_cut_proposal(proposal: CutProposal) -> str:
     label = ("unsure" if proposal.unsure or not proposal.edition
              else "{edition-%s}" % proposal.edition)
     line = 'model suggestion for "%s": %s' % (proposal.file, label)
+    if proposal.reason:
+        line += " - " + proposal.reason
+    return line
+
+
+def format_edition_proposal(proposal: EditionProposal) -> str:
+    """One-line human-readable line for a file's named edition. Unlike the
+    suggestions for ambiguous folders and differing cuts, the answers here
+    are written into the files' names - an empty one leaves them as they
+    are."""
+    label = ("no edition named" if not proposal.edition
+             else "{edition-%s}" % proposal.edition)
+    line = 'model answer for "%s": %s' % (proposal.file, label)
     if proposal.reason:
         line += " - " + proposal.reason
     return line
@@ -629,6 +765,45 @@ def _probe_runtimes(folder_path: str,
         if seconds > 0:
             runtimes[name] = seconds
     return runtimes
+
+
+def name_editions(folder_path: str, title: str, year: str, tag: str,
+                  files: Sequence[str], *,
+                  searchers: Sequence[llmclient.Llm] | None = None,
+                  meter_file: str = "",
+                  log: Callable[[str], None] = runlog.log,
+                  tally: modelmeter.Tally | None = None,
+                  spans: modelmeter.Spans | None = None,
+                  probe_runtimes: bool = True) -> dict[str, str]:
+    """Ask the model which edition each file's stray words name, and hand
+    back ``{file name: sanitized edition}`` for those whose words name a
+    cut of the film - the caller writes those into the files' names. Absent
+    where nothing valid came back: no answer means no edition, never a
+    guess. Probes the files' runtimes unless told not to, and logs every
+    validated answer to ``log``."""
+    if not files:
+        return {}
+    if not enabled():
+        _detail("    No model asked for editions: the %s setting is off"
+                % SWITCH_VARIABLE)
+        return {}
+    request = editions_prompt(
+        title, year, tag, files,
+        runtimes=(_probe_runtimes(folder_path, files)
+                  if probe_runtimes else {}))
+    answer = _ask(EDITIONS_SYSTEM, request, searchers=searchers,
+                  meter_file=meter_file, log=log, tally=tally, spans=spans)
+    if not answer:
+        return {}
+    proposals = parse_editions(answer, files)
+    named: dict[str, str] = {}
+    for proposal in proposals:
+        log("    " + format_edition_proposal(proposal))
+        if proposal.edition:
+            named[proposal.file] = proposal.edition
+    if not proposals:
+        log("    Model gave no valid edition answers")
+    return named
 
 
 def suggest_for_ambiguous(

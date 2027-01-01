@@ -23,6 +23,7 @@ import subprocess
 import pytest
 
 from medialib.lib import (
+    aieditions,
     aifilmyear,
     aitmdb,
     filmfolders,
@@ -3471,8 +3472,11 @@ class TestTheFoldersARealLibraryLeft:
             "Manga", "Manga/Sunstriker", "Manga/Sunstriker/" + tagged,
             "Manga/Sunstriker/" + tagged + "/" + tagged + ".mkv"]
 
-    def test_a_bare_source_after_the_year_is_an_edition_not_a_broken_part(
+    def test_a_bare_source_after_the_year_is_no_edition_at_all(
             self, monkeypatch, tmp_path):
+        """Which disc the file came off is what the download says about
+        itself, not a cut of the film: the source comes off the name and
+        nothing stands in its place - nor is it a broken part."""
         self._catalogue(monkeypatch, _film(
             1, "tt0281203", "2001", ["Hare and Hound - The Silver Ring"]))
         _logs, reasons = self._run(
@@ -3482,7 +3486,7 @@ class TestTheFoldersARealLibraryLeft:
         assert reasons == []
         tagged = "Hare and Hound - The Silver Ring (2001) {imdb-tt0281203}"
         assert (tmp_path / "Animation" / "Hare and Hound" / tagged
-                / (tagged + " {edition-DVD}.mkv")).is_file()
+                / (tagged + ".mkv")).is_file()
 
     def test_the_folder_above_said_the_artist_and_the_file_did_not(
             self, monkeypatch, tmp_path):
@@ -4633,3 +4637,37 @@ class TestATitleThatEndsInItsOwnYear:
                            tagged + "/" + tagged + ".mkv"]
         assert '  already {imdb-tt0000001}: "Kestrel Pond (2025)" - bringing ' \
             "its files into line" in logs
+
+
+class TestAModelRunSettlesNoEditionByRule:
+    """When a model could be asked what an edition of a film is - -A with a
+    web-capable one on the roster - the tagging rules read what a name says
+    but settle nothing themselves: the model's sanitized answers are what
+    get written into these names, and where it names none, the file's own
+    leftover words stay under the id tag for whoever shelves the film."""
+
+    def _walk(self, monkeypatch, tmp_path, verdicts):
+        monkeypatch.chdir(tmp_path)
+        _tree(tmp_path, ("The Movie (1999)",
+                         ["The Movie (1999) colorized.mkv"]))
+        _stub_network(monkeypatch, {"The Movie": "tt0120737"})
+        monkeypatch.setattr(aieditions, "models_available", lambda: True)
+        monkeypatch.setattr(
+            aieditions, "name_editions",
+            lambda folder, title, year, tag, files, **kw: dict(verdicts))
+        tmdblookup.tag_plex_ids(".", [].append, SkipLog())
+
+    def test_the_models_answer_is_written_into_the_name(self, monkeypatch,
+                                                        tmp_path):
+        self._walk(monkeypatch, tmp_path,
+                   {"The Movie (1999) colorized.mkv": "Colorized"})
+        assert (tmp_path / "The Movie (1999) {imdb-tt0120737}"
+                / "The Movie (1999) {imdb-tt0120737} "
+                  "{edition-Colorized}.mkv").is_file()
+
+    def test_where_it_names_none_the_words_stay_under_the_tag(self,
+                                                               monkeypatch,
+                                                               tmp_path):
+        self._walk(monkeypatch, tmp_path, {})
+        assert (tmp_path / "The Movie (1999) {imdb-tt0120737}"
+                / "The Movie (1999) {imdb-tt0120737} colorized.mkv").is_file()

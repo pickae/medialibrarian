@@ -91,16 +91,29 @@ class TestSanitizeEdition:
         cleaned = aieditions.sanitize_edition(long_name)
         assert 0 < len(cleaned) <= aieditions.MAX_EDITION_CHARS
 
+    def test_rejects_what_a_download_says_about_its_own_file(self):
+        # The prompt hints are a first line, not the only one: a name that is
+        # nothing but the file's own details is no edition however it comes.
+        for value in ("1080p", "WEB-DL x265", "Dolby Vision",
+                      "50th Anniv (1080p BluRay x265 10bit Tigole)",
+                      "{edition-HDR}"):
+            assert aieditions.sanitize_edition(value) == ""
+        assert aieditions.sanitize_edition("Director's Cut") == "Director's Cut"
+
 
 class TestEditionNameHints:
     def test_the_prompts_keep_the_download_out_of_the_edition_name(self):
         # A run named editions after the downloaded file - its resolution,
-        # audio tracks, source - rather than after the film's cut. Both
-        # system prompts must say what an edition names instead.
-        for system in (aieditions.STRAY_SYSTEM, aieditions.CUTS_SYSTEM):
+        # audio tracks, source - rather than after the film's cut. Every
+        # system prompt must say what an edition tag is exclusively for,
+        # and that having none at all is a normal answer.
+        for system in (aieditions.STRAY_SYSTEM, aieditions.CUTS_SYSTEM,
+                       aieditions.EDITIONS_SYSTEM):
             said = " ".join(system.split())
-            assert "never the downloaded file" in said
-            for guard in ("resolution", "audio track", "source", "encoder",
+            assert "exclusively about the movie, never the file" in said
+            assert "no edition tag at all" in said
+            for guard in ("download details", "file formats", "resolution",
+                          "audio track", "codec", "source", "encoder",
                           "release group"):
                 assert guard in said
 
@@ -457,3 +470,88 @@ class TestExecutionLoggingMeteringAndReport:
         # Guard: neither file was renamed
         assert new_file.is_file()
         assert old_file.is_file()
+
+
+class TestNamingEditions:
+    """The third question tagging asks: which edition a file's stray words
+    name. Unlike the suggestions for ambiguous folders and differing cuts,
+    these answers are written into the files' names - so they are validated
+    as strictly, and an empty one is an answer: no edition, never a guess."""
+
+    def _ask(self, monkeypatch, answer, files=("a.mkv", "b.mkv")):
+        monkeypatch.setenv(aieditions.SWITCH_VARIABLE, "on")
+        model = _Model(answer)
+        logged: list[str] = []
+        named = aieditions.name_editions(
+            "/films/Foo (2020)", "Foo", "2020", "{imdb-tt1}", list(files),
+            searchers=[model], log=logged.append, probe_runtimes=False)
+        return model, named, logged
+
+    def test_the_answers_are_handed_back_for_writing(self, monkeypatch):
+        model, named, logged = self._ask(monkeypatch, json.dumps({
+            "editions": [
+                {"file": "a.mkv", "edition": "Director's Cut",
+                 "reason": "117m matches the published cut."},
+                {"file": "b.mkv", "edition": "",
+                 "reason": "File details only."},
+            ]}))
+        assert named == {"a.mkv": "Director's Cut"}
+        assert model.purpose == aieditions.PURPOSE
+        assert any("{edition-Director's Cut}" in line for line in logged)
+        assert any("no edition named" in line for line in logged)
+
+    def test_unknown_files_and_malformed_entries_are_dropped(self,
+                                                              monkeypatch):
+        _model, named, _logged = self._ask(monkeypatch, json.dumps({
+            "editions": [
+                {"file": "zzz.mkv", "edition": "Extended"},
+                {"edition": "Extended"},
+                "nonsense",
+            ]}))
+        assert named == {}
+
+    def test_an_answer_wearing_download_details_is_no_answer(self,
+                                                              monkeypatch):
+        _model, named, _logged = self._ask(
+            monkeypatch,
+            json.dumps({"editions": [{"file": "a.mkv",
+                                      "edition": "1080p BluRay x265"}]}))
+        assert named == {}
+
+    def test_switch_off_asks_nothing(self, monkeypatch):
+        monkeypatch.setenv(aieditions.SWITCH_VARIABLE, "off")
+        model = _Model("{}")
+        assert aieditions.name_editions(
+            "/films/Foo (2020)", "Foo", "2020", "", ["a.mkv"],
+            searchers=[model], probe_runtimes=False) == {}
+        assert model.asked == []
+
+    def test_no_files_asks_nothing(self, monkeypatch):
+        monkeypatch.setenv(aieditions.SWITCH_VARIABLE, "on")
+        model = _Model("{}")
+        assert aieditions.name_editions(
+            "/films/Foo (2020)", "Foo", "2020", "", [],
+            searchers=[model], probe_runtimes=False) == {}
+        assert model.asked == []
+
+    def test_the_prompt_carries_the_film_and_the_exact_names(self,
+                                                              monkeypatch):
+        monkeypatch.setenv(aieditions.SWITCH_VARIABLE, "on")
+        model = _Model("{}")
+        aieditions.name_editions(
+            "/films/Foo (2020)", "Foo", "2020", "{imdb-tt1}", ["a.mkv"],
+            searchers=[model], probe_runtimes=False)
+        system, prompt = model.asked[0]
+        assert "Film title: Foo" in prompt
+        assert "Year: 2020" in prompt
+        assert "ID tag: {imdb-tt1}" in prompt
+        assert "a.mkv" in prompt
+        said = " ".join(system.split())
+        assert "exclusively about the movie, never the file" in said
+
+    def test_the_prompt_builder_shows_a_runtime_when_one_was_probed(self):
+        prompt = aieditions.editions_prompt(
+            "Foo", "2020", "{imdb-tt1}", ["a.mkv"],
+            runtimes={"a.mkv": 7020.0})
+        assert "runtime:" in prompt
+        assert "117m" in prompt

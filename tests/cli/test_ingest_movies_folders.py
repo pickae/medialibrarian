@@ -162,7 +162,8 @@ class TestTheListsEachFolderLeaves:
                      planned=None, near_misses=None, aliases=None,
                      seen=None, skip=None, long_names=None, imdb="",
                      tagged=None, suggestions=None, model_meter=None,
-                     meter_file=""):
+                     meter_file="", editions_tally=None,
+                     editions_spans=None):
             asked.append(root)
             self.imdb = imdb
             self.meter_file = meter_file

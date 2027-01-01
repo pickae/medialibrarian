@@ -30,7 +30,7 @@ import os
 import re
 from collections import Counter
 
-from medialib.lib import languages, mediaserver, titlematch
+from medialib.lib import editions, languages, mediaserver, titlematch
 from medialib.lib.enums import PART_WORDS, SOURCE_PART_WORDS, SOURCE_VIDEO_EXTENSIONS, shell_lower
 
 # The servers the names are written for, and how each of them wants a film
@@ -266,6 +266,52 @@ _MULTI_CUT = re.compile(r"\{edition-" + MULTI_CUT_EDITION + r"\}"
 
 # The wrappers a hand-written version name tends to arrive in.
 _WRAPPERS = (("(", ")"), ("[", "]"))
+
+# What a download says about its own file rather than about the film: a
+# resolution, a bit depth, an HDR form, a codec, a source, an audio layout,
+# a scene mark. None of it names a cut or version of the movie, so none of
+# it is an edition - the rule the model prompts are given too (aieditions).
+# AV1 is kept out of it on purpose: that word is this pipeline's own mark
+# for a converted copy (CONVERTED_EDITION above) as much as a codec's name.
+# The bounds are alphanumerics only, so "Remux2" - a copy's marker - and
+# "DVD 2"'s digits are not swallowed by the words beside them.
+_DOWNLOAD_DETAILS = re.compile(
+    r"(?<![0-9a-z])(?:[0-9]{3,4}p(?:i)?|[0-9]{1,2}-?bit|[48]k|uhd|"
+    r"ntsc|pal|hdr(?:10)?\s*\+?|hlg|dv|dolby\s+vision|"
+    r"x\.?26[45]|h\.?26[45]|hevc|avc|xvid|divx|"
+    r"bluray|blu-ray|bdrip|brrip|web-?dl|webrip|web|hdtv|"
+    r"dvd|dvdrip|remux|proper|repack|internal|"
+    r"e-?subs?|dts(?:-hd)?|ddp[0-9.]*|eac3|ac3|atmos|audio)"
+    r"(?![0-9a-z])",
+    re.IGNORECASE)
+
+# A ripper's signature at the end of a name: everything from a "~" on is
+# the file saying who made it, never part of a cut's name.
+_RIPPER_TAIL = re.compile(r"\s*~.*$")
+
+# Brackets left standing empty once what was in them comes off.
+_EMPTY_BRACKETS = re.compile(r"[(\[]\s*[)\]]")
+
+
+def without_download_details(text: str) -> str:
+    """``text`` with what a download says about its own file taken out of
+    it, for a name that is meant to become an edition tag's value.
+
+    One mark among real words comes off and the words stay: "2001
+    Restoration 1080p" names the restoration "2001 Restoration". Two or
+    more marks, or a ripper's tail, are a release talking about the file
+    it sits in rather than naming a cut of the film, and nothing of the
+    film is left to keep: "".
+    """
+    text = _RIPPER_TAIL.sub("", text)
+    marks = _DOWNLOAD_DETAILS.findall(text)
+    if len(marks) >= 2:
+        return ""
+    if not marks:
+        return text
+    text = _DOWNLOAD_DETAILS.sub(" ", text)
+    text = _EMPTY_BRACKETS.sub(" ", text)
+    return " ".join(text.split()).strip(SEPARATORS + " ()[]")
 
 # The folders Plex reads bonus material out of, which are the only folders that
 # belong INSIDE a film's own folder: everything there is that film's extras
@@ -553,23 +599,49 @@ def _part_start(stem: str) -> int:
     return len(head)
 
 
-def read_stem(base: str, stem: str) -> tuple:
+def stray_words(base: str, stem: str) -> str:
+    """What ``stem`` says beyond the folder's ``base``, its id tags, any
+    written edition marker and the stacking token: the words a rename has
+    to settle on as an edition, take off as download detail, or leave
+    where they stand. "" where nothing is left to judge - a stem that is
+    only the base, or one whose edition is written as a marker and reads
+    back as it stands."""
+    if not stem.startswith(base):
+        return ""
+    remainder = stem[len(base):]
+    written, _part, eaten = _markers(remainder)
+    if written:
+        return ""
+    words = ID_TAG_RE.sub(" ", EDITION_RE.sub(" ", remainder)).split()
+    # The separator that only held the words off is no word: "<film> -
+    # Part 1" leaves nothing to judge here, where edition_name would take
+    # the same dash off as punctuation around a name.
+    return " ".join(words[:len(words) - eaten]).strip(SEPARATORS + " -_.,:;")
+
+
+def read_stem(base: str, stem: str, synthesise: bool = True) -> tuple:
     """One movie file's stem read as (edition, part), against the folder's
     ``base`` - the folder name with its own id tag taken off.
 
     An edition already written as a tag is read back verbatim; one written the
     way a release names itself ("(Original Mono Track)", "colorized") is
     taken from whatever is left over once the tags and the stacking token are
-    accounted for.
+    accounted for (:func:`stray_words`). With ``synthesise`` off - a run that
+    will ask a model what an edition is - only what is WRITTEN on the name
+    reads back: a Jellyfin version label still does, while a loose leftover
+    word no longer becomes an edition of its own accord.
     """
     if not stem.startswith(base):
         return "", ""
     remainder = stem[len(base):]
     edition, part, eaten = _markers(remainder)
-    leftover = ID_TAG_RE.sub(" ", EDITION_RE.sub(" ", remainder)).split()
-    leftover = leftover[:len(leftover) - eaten]
     if not edition:
-        edition = edition_name(" ".join(leftover))
+        if synthesise:
+            edition = edition_name(stray_words(base, stem))
+        else:
+            span = _edition_span(stem)
+            if span:
+                edition = edition_name(span[2])
     return edition, part
 
 
@@ -589,6 +661,13 @@ def edition_name(text: str) -> str:
     Written out those read "{edition-- Director's Cut}" and "{edition--}" - a
     picker entry wearing its own separator, and one with nothing in it standing
     between a split film's two halves and stacking.
+
+    What a download says about its own file - a resolution, a codec, a
+    source, an encoder or a release group's marks - comes off by way of
+    :func:`without_download_details`: one stray mark leaves the name's
+    other words standing ("2001 Restoration 1080p" is the restoration
+    "2001 Restoration"), and a release's worth of them leaves no edition
+    at all, answering "" like the punctuation does.
     """
     text = " ".join(text.split())
     for opening, closing in _WRAPPERS:
@@ -597,6 +676,7 @@ def edition_name(text: str) -> str:
             break
     text = text.replace("{", "(").replace("}", ")")
     text = text.strip(SEPARATORS).strip()
+    text = without_download_details(text)
     if not any(character.isalnum() for character in text):
         return ""
     if text == text.lower():
@@ -1235,7 +1315,9 @@ def folder_renames(base: str, tag: str, names, aliases=(),
                    corrected: dict | None = None,
                    cropped: list | None = None,
                    over_limit: list | None = None,
-                   edition: str = "") -> list:
+                   edition: str = "",
+                   synthesise_editions: bool = True,
+                   modelled: dict | None = None) -> list:
     """Every rename one movie folder needs, as (old name, new name) pairs.
 
     ``base`` is the folder without its id tag and ``tag`` the tag to carry;
@@ -1269,6 +1351,23 @@ def folder_renames(base: str, tag: str, names, aliases=(),
     ``edition`` is a release only the FOLDER named, for a film that names none
     of its own. A film that names its own keeps that one - it is the nearer of
     the two answers.
+
+    ``synthesise_editions`` off - a run that will ask a model what an edition
+    is - reads back only the editions written on the names themselves: a file
+    whose leftover words would otherwise become an edition keeps none, and the
+    folder's own wording still carries.
+
+    ``modelled`` are the editions a model named for this folder's files, by
+    file name - what :mod:`medialib.lib.aieditions` answers when a run asks
+    it - and those are written into the names instead of any rule settling
+    one.
+
+    What no answer settles on stays with the film: leftover words become an
+    edition tag only where :func:`medialib.lib.editions.settles_as_edition`
+    says they name a cut of it, the download's marks come off with
+    :func:`without_download_details`, and whatever is left - words no rule
+    places and no model names - stays on the name under the id tag, for
+    whoever shelves the film to decide.
     """
     if corrected is None:
         corrected = spelling_renames(base, names)
@@ -1279,6 +1378,10 @@ def folder_renames(base: str, tag: str, names, aliases=(),
             corrected.setdefault(name, wanted)
     respelled = [corrected.get(name, name) for name in names]
     stems = movie_stems(base, respelled)
+    # A release only the FOLDER named still carries - but only where its own
+    # words settle as an edition of the film.
+    folder_release = (edition if edition and
+                      editions.settles_as_edition(edition) else "")
     plan = []
     for name in sorted(names):
         if is_kept_copy(name):
@@ -1289,8 +1392,26 @@ def folder_renames(base: str, tag: str, names, aliases=(),
                 break
         else:
             continue
-        own, part = read_stem(base, stem)
-        wanted = plex_stem(base, tag, own or edition, part)
+        written, part = read_stem(base, stem, synthesise=False)
+        release = written or (modelled or {}).get(name, "")
+        if not release and synthesise_editions:
+            candidate = read_stem(base, stem)[0]
+            if candidate and editions.settles_as_edition(candidate):
+                release = candidate
+        if not release:
+            release = folder_release
+        if release:
+            wanted = plex_stem(base, tag, release, part)
+        else:
+            # Nothing settled on these words. What the download says about
+            # its own file comes off with them; the film's own leftover
+            # words stay on the name under the id tag, for whoever shelves
+            # the film to decide - and a whole release's worth of marks is
+            # junk, which comes off clean.
+            residue = without_download_details(stray_words(base, stem))
+            kept = " ".join(one for one in (base, residue, part) if one)
+            wanted = (retag(kept, tag) if residue
+                      else plex_stem(base, tag, "", part))
         target = _fits_or_crops(name, wanted, _commentary_tail(_untagged_tail(
             spelled[len(stem):])), cropped, over_limit)
         if target and target != name:

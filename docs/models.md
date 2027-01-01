@@ -537,7 +537,7 @@ Every task:
 | `chapters`, `chapters-instructed` | no | yes, a transcript's windows | no | no |
 | `error-triage` | one request of up to 12 errors | no | no | no |
 | `curated-lists` | one request of up to 120 logged reasons | no | no | no |
-| `ambiguous-editions` | one request per folder, or per film whose cuts are compared | no | no | no |
+| `ambiguous-editions` | one request per ambiguous folder, per film whose cuts are compared, and per named film holding files whose words stray past its name | no | no | no |
 | `audio-content` | no | no | no | `concat-audio`, `convert-audio` |
 | `cover-look` | no | no | no | `concat-audio`, `convert-audio`, `read-library` |
 | `contents-search` | one request per work of a collection | no | no | `concat-audio`, `convert-audio`, `generate-chapters` |

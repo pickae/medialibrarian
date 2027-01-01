@@ -24,7 +24,7 @@ no command reads is warned about.
 
 | Setting | What it does | Default | Read by |
 | --- | --- | --- | --- |
-| `ambiguousEditionsLlm` | Whether ambiguous film folders and cuts differing by more than a minute are handed to a language model for suggestions (the `ambiguous-editions` task, see docs/models.md): it is told the folder and file names, the film's title, year, TMDb/IMDb id and runtimes. Proposals are written as suggestions only and never rename files automatically. Only a model that can search is asked - Claude, or one behind `llmHarness`: `on` or `off` | on | `ingest-movies` |
+| `ambiguousEditionsLlm` | Whether ambiguous film folders and cuts differing by more than a minute are handed to a language model for suggestions (the `ambiguous-editions` task, see docs/models.md): it is told the folder and file names, the film's title, year, TMDb/IMDb id and runtimes. Judgements on ambiguous folders and differing cuts are written as suggestions only; the edition names it gives for a named film's stray words are written into those files' names (docs/commands/ingest-movies.md). Only a model that can search is asked - Claude, or one behind `llmHarness`: `on` or `off` | on | `ingest-movies` |
 | `audibleChapters` | Whether the numbered chapters of an audiobook that carries its Audible number (ASIN) are named from Audible's chapter list for it, which api.audnex.us gives out: `on` or `off` | on | `concat-audio`, `convert-and-concat`, `convert-audio`, `generate-chapters` |
 | `audiobookLosslessCompression` | The FLAC compression level of that copy | 5 | `read-library` |
 | `audiobookLosslessFilters` | The ffmpeg filters the lossless copy of an audiobook is made with; empty for none | `dynaudnorm=f=150:g=15,afftdn=nf=-70` | `read-library` |

@@ -231,7 +231,9 @@ def _tags_only(program: str, script_dir: str, roots: list, names: list,
                                     imdb=imdb, tagged=tagged,
                                     suggestions=suggestions,
                                     model_meter=model_meter,
-                                    meter_file=film_year_meter)
+                                    meter_file=film_year_meter,
+                                    editions_tally=editions_tally,
+                                    editions_spans=editions_spans)
             muxphase.retitle_renamed(skips)
             # Under -i as well: this is not one of -t's worklists but a record of
             # what the run did, and a -iw run refuses renames like any other.

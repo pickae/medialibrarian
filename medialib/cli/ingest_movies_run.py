@@ -2435,6 +2435,8 @@ def _tagging_phase(state: "Run", root: str, name: str, proposal_reasons: list,
         skips_before = (len(state.skips.skips)
                         if state.skips is not None else 0)
         id_meter = (modelmeter.Spans(), modelmeter.Tally())
+        editions_spans = modelmeter.Spans()
+        editions_tally = modelmeter.Tally()
         tmdblookup.tag_plex_ids(root, log, state.skips,
                                 unmatched=tag_unmatched,
                                 ambiguous=ambiguous,
@@ -2445,7 +2447,13 @@ def _tagging_phase(state: "Run", root: str, name: str, proposal_reasons: list,
                                 tagged=tagged,
                                 suggestions=tag_suggestions,
                                 model_meter=id_meter,
-                                meter_file=state.film_year_meter)
+                                meter_file=state.film_year_meter,
+                                editions_tally=editions_tally,
+                                editions_spans=editions_spans)
+        if editions_tally.requests:
+            log("Editions model over the tagging: "
+                + modelmeter.rate_line("all", editions_spans.seconds,
+                                       editions_tally))
         if state.script_dir:
             tag_skips = (state.skips.skips[skips_before:]
                          if state.skips is not None else [])
