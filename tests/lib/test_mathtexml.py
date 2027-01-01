@@ -120,9 +120,23 @@ class TestTheTurn:
 
     def test_the_unknown_are_counted_and_stand_as_their_source(self):
         heard: list[str] = []
-        said = mathtexml.convert(r"\qty{5}{\km}", unknown=heard.append)
-        assert heard == ["\\qty"]
-        assert "<mtext>\\qty{5}{\\km}</mtext>" in said
+        said = mathtexml.convert(r"\nonexistentcmd{5}{x}", unknown=heard.append)
+        assert heard == ["\\nonexistentcmd"]
+        assert "<mtext>\\nonexistentcmd{5}{x}</mtext>" in said
+
+    def test_domain_package_macros_lower_to_mathml(self):
+        heard: list[str] = []
+        chem = mathtexml.convert(r"\ce{H2O + CO2 -> H2CO3}",
+                                 unknown=heard.append)
+        assert "<msub>" in chem and "→" in chem
+        si = mathtexml.convert(r"\qty{9.81}{\m\per\s\squared}",
+                               unknown=heard.append)
+        assert "<mn>9.81</mn>" in si and "<msup>" in si
+        bra = mathtexml.convert(r"\bra{\psi}\ket{\phi}", unknown=heard.append)
+        assert "⟨" in bra and "⟩" in bra
+        canc = mathtexml.convert(r"\cancelto{0}{x}", unknown=heard.append)
+        assert "updiagonalstrike" in canc
+        assert heard == []
 
 
 class TestTheShapes:

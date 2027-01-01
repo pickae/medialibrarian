@@ -28,6 +28,7 @@ worked out or checked without one is:
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import re
 import shutil
@@ -180,13 +181,80 @@ with these passages in their places:
 """
 
 _REPAIR = r"""This LaTeX, transcribed from the page in the image, does not typeset.
-LuaLaTeX with amsmath, mathtools, unicode-math, booktabs and enumitem says: {fault}
+LuaLaTeX with {packages} says: {fault}
 
 Output the same source put right, and nothing else. Change only what is wrong with the
 LaTeX and keep all of its text; define no commands. Where a command does not exist,
 look at the image for what is printed there.
 
 """
+
+_PLAN_PROMPT = """These sample page image(s) and OCR excerpts are from a scanned document to be
+recreated in modern LaTeX (LuaLaTeX/KOMA-Script with mathtools, unicode-math, booktabs,
+enumitem, caption, subcaption, graphicx, microtype, hyperref already loaded).
+
+Inspect the document's subject and notation and choose the best modern LaTeX packages
+and conventions for transcribing it (for example: mhchem for chemistry formulas and
+reactions, siunitx v3 for physical units/quantities, listings for source code,
+algpseudocode or algorithm2e for algorithms, braket for quantum Dirac notation,
+tcolorbox for callout boxes, csquotes for quotations, longtable/threeparttable for
+specialized tables, linguex for linguistic glosses, or other modern CTAN packages that
+genuinely fit this document).
+
+Rules:
+- Only request packages that are genuinely needed for this document's content; leave
+  "packages" empty for plain prose or standard math/tables.
+- Prefer modern LaTeX conventions (siunitx v3 \\qty/\\unit/\\num, mhchem v4 \\ce,
+  listings instead of shell-escape minted, booktabs, mathtools, braket instead of
+  physics). Never request shell-escape or file-IO packages.
+- {format_note}
+- Programmatic pre-scan suggested: {detected}
+- Curated packages installed in this TeX: {available}
+
+OCR excerpt:
+{excerpt}
+
+Respond with JSON only, no markdown fences, with keys "domain" (short subject
+description), "packages" (array of package names), and "guidance" (1-3 concise
+LaTeX rules for transcribing pages of this document, or empty string):
+{{"domain": "...", "packages": ["pkg1"], "guidance": "..."}}"""
+
+_PLAN_TOKENS = 600
+
+
+class _Plan(NamedTuple):
+    """Document-level LaTeX steering chosen by programmatic detection and AI
+    judgment: the subject, validated packages, extra transcription guidance,
+    and whether HTML/EPUB output is also requested."""
+
+    domain: str = ""
+    packages: tuple[str, ...] = ()
+    guidance: str = ""
+    web_formats: bool = False
+
+
+def _parse_plan(answer: str) -> tuple[str, list[str], str]:
+    """Extract (domain, packages, guidance) from the planner's JSON answer."""
+    text = answer.strip()
+    fenced = re.search(r"```(?:json)?\s*\n(.*?)\n```", text, re.S)
+    if fenced:
+        text = fenced[1].strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return "", [], ""
+    try:
+        data = json.loads(text[start:end + 1])
+    except ValueError:
+        return "", [], ""
+    if not isinstance(data, dict):
+        return "", [], ""
+    domain = str(data.get("domain") or "").strip()[:120]
+    raw_pkgs = data.get("packages")
+    pkgs = [str(item).strip() for item in raw_pkgs
+            if isinstance(item, str) and item.strip()] \
+        if isinstance(raw_pkgs, list) else []
+    guidance = str(data.get("guidance") or "").strip()[:800]
+    return domain, pkgs, guidance
 
 
 class Outcome(NamedTuple):
@@ -316,13 +384,20 @@ class _Work:
             raise pdfocr.GaveUpError("it has no pages")
         self.lost: list[str] = []
         self.heads: list[tuple[str, ...]] = []
+        self.plan: _Plan = _Plan()
 
     @property
     def workers(self) -> int:
         return self.llm.lanes() + runlog.jobs_per_core()
 
+    def _active_plan(self) -> _Plan:
+        return getattr(self, "plan", _Plan())
+
     def done(self, tikz: bool, environ, formats: Sequence[str] = ("tex",),
              web_name: str = "") -> Outcome:
+        sample = self._sample_pages()
+        llmclient.at_once(sample, self._find, min(self.workers, max(1, len(sample))))
+        self.plan = self._plan_document(sample, formats)
         llmclient.at_once(self.pages, self._read, self.workers)
         unread = [page.number for page in self.pages if page.unread]
         if len(unread) == len(self.pages):
@@ -349,13 +424,112 @@ class _Work:
                        sum(page.unset for page in self.pages),
                        len(redrawn), len(drawings), built)
 
+    # --- document planning (programmatic + AI steering)
+
+    def _sample_pages(self) -> list[_Page]:
+        """Up to three representative pages for document-level LaTeX planning."""
+        count = len(self.pages)
+        if count <= 3:
+            return list(self.pages)
+        picks = sorted({0, count // 3, (2 * count) // 3})
+        return [self.pages[at] for at in picks[:3]]
+
+    def _verify_packages(self, packages: Sequence[str]) -> tuple[str, ...]:
+        """Keep only safe packages that are installed in ``self.tex`` and
+        compile cleanly alongside the base preamble."""
+        safe = []
+        for raw in packages:
+            pkg = latexsource.safe_package(raw)
+            if pkg and pkg not in safe:
+                safe.append(pkg)
+        if not safe:
+            return ()
+        present = latexbuild.installed_packages(self.tex, safe)
+        candidates = [pkg for pkg in safe if pkg in present]
+        if not candidates:
+            return ()
+        # Fast path: verify the whole chosen set in one trial compile.
+        head = latexsource.preamble(book=False, fonts=self.tex.fonts,
+                                    packages=candidates)
+        if not latexbuild._try(self.tex, head, latexsource.SAMPLE):
+            return tuple(candidates)
+        # Fallback: keep each package that compiles cleanly with the rest.
+        kept: list[str] = []
+        for pkg in candidates:
+            trial = [*kept, pkg]
+            head = latexsource.preamble(book=False, fonts=self.tex.fonts,
+                                        packages=trial)
+            if not latexbuild._try(self.tex, head, latexsource.SAMPLE):
+                kept.append(pkg)
+        return tuple(kept)
+
+    def _plan_document(self, sample: Sequence[_Page],
+                       formats: Sequence[str]) -> _Plan:
+        """Choose domain packages and LaTeX conventions for the document:
+        programmatic heuristics first, then AI judgment on sample pages,
+        verified against the active TeX installation."""
+        web_formats = any(fmt in ("html", "epub") for fmt in formats)
+        web_only = web_formats and "tex" not in formats
+        parts = [self.title, self.name] + [
+            " ".join(line.text for line in page.lines) for page in sample
+        ]
+        sample_text = "\n".join(part for part in parts if part).strip()
+        detected = latexsource.detect_packages(sample_text, web_only=web_only)
+        curated = sorted(latexbuild.installed_packages(
+            self.tex, latexsource.PACKAGE_SPECS))
+        if web_only:
+            curated = [pkg for pkg in curated
+                       if pkg in latexsource.WEB_PORTABLE_PACKAGES]
+        format_note = (
+            "Output is HTML/EPUB only (no PDF): choose only semantic packages "
+            "that lower cleanly to HTML/MathML (such as mhchem, siunitx, "
+            "listings, algpseudocode, braket, cancel, tcolorbox, csquotes, "
+            "longtable, threeparttable, linguex); keep diagrams as \\scan figures."
+            if web_only else
+            "HTML/EPUB is also requested alongside LaTeX: prefer semantic "
+            "packages (mhchem, siunitx, listings, algpseudocode, braket, "
+            "tcolorbox, csquotes) and keep complex structural drawings/circuits "
+            "as \\scan figures so all formats stay faithful."
+            if web_formats else
+            "Output is a LaTeX project and PDF: choose any modern packages "
+            "installed in TeX that best serve this document."
+        )
+        prompt = _PLAN_PROMPT.format(
+            format_note=format_note,
+            detected=", ".join(detected) if detected else "none",
+            available=", ".join(curated) if curated else "standard base only",
+            excerpt=sample_text[:2500] or "(no OCR text)",
+        )
+        images = [page.picture for page in sample if page.picture]
+        domain, ai_pkgs, guidance = "", [], ""
+        try:
+            answer = self._ask(prompt, images, tokens=_PLAN_TOKENS)
+            domain, ai_pkgs, guidance = _parse_plan(answer)
+        except llmclient.RunInterruptedError:
+            raise
+        except llmclient.LlmError as error:
+            runlog.detail("  %s: LaTeX planner skipped (%s)" % (self.name, error))
+        combined = list(dict.fromkeys([*detected, *ai_pkgs]))
+        if web_only:
+            combined = [pkg for pkg in combined
+                        if pkg in latexsource.WEB_PORTABLE_PACKAGES]
+        verified = self._verify_packages(combined)
+        if domain or verified:
+            runlog.detail(
+                "  %s: LaTeX plan (%s): packages=%s" % (
+                    self.name, domain or "general",
+                    ", ".join(verified) if verified else "base"))
+        return _Plan(domain=domain, packages=verified, guidance=guidance,
+                     web_formats=web_formats)
+
     # --- a page
 
     def _read(self, page: _Page) -> None:
         """Have the page transcribed, checked and put right."""
         if runcontext.interrupted():
             raise llmclient.RunInterruptedError("the run was interrupted")
-        self._find(page)
+        if not page.picture:
+            self._find(page)
         try:
             page.source = self._transcribed(page)
         except llmclient.RunInterruptedError:
@@ -408,11 +582,28 @@ class _Work:
                        options=ocrengines.vision_options(llm),
                        max_tokens=tokens, queue_waits=_QUEUE_WAITS)
 
+    def _page_prompt(self) -> str:
+        """The transcription prompt with any document-level package hints and
+        AI conventions, followed by the user's -P instructions."""
+        plan = self._active_plan()
+        base = _PROMPT
+        hints = latexsource.package_hints(plan.packages,
+                                          web_formats=plan.web_formats)
+        extra: list[str] = []
+        if plan.domain:
+            extra.append("Document subject: %s." % plan.domain)
+        if hints:
+            extra.append("Active packages for this document:\n" + hints)
+        if plan.guidance:
+            extra.append("Document-specific LaTeX conventions:\n" + plan.guidance)
+        if extra:
+            base = base + "\n\n" + "\n\n".join(extra)
+        return instructions.after(base, llmroster.DOCUMENT_LATEX, _INSTRUCTED)
+
     def _transcribed(self, page: _Page) -> str:
         """The page in LaTeX, with nothing passed over as far as tesseract
         can tell."""
-        prompt = instructions.after(_PROMPT, llmroster.DOCUMENT_LATEX,
-                                    _INSTRUCTED)
+        prompt = self._page_prompt()
         best = latexsource.cleaned(self._ask(prompt, [page.picture]))
         missing = _passed_over(page, best)
         for _turn in range(_REREADS):
@@ -437,8 +628,10 @@ class _Work:
 
     def _put_right(self, page: _Page) -> None:
         """Have every paragraph of the page typeset, or stand as source."""
+        plan = self._active_plan()
         head = latexsource.preamble(book=r"\chapter" in page.source,
-                                    fonts=self.tex.fonts)
+                                    fonts=self.tex.fonts,
+                                    packages=plan.packages)
         # What was put right of a paragraph so far: how often in all, the last
         # fault, and how often that one.
         tried: dict[str, tuple[int, str, int]] = {}
@@ -476,10 +669,13 @@ class _Work:
 
     def _mended(self, page: _Page, part: str, fault: latexbuild.Fault) -> str:
         """A paragraph put right by the model, "" where it was not."""
+        plan = self._active_plan()
+        loaded = ", ".join(["amsmath", "mathtools", "unicode-math", "booktabs",
+                            "enumitem", *plan.packages])
         try:
             mended = latexsource.cleaned(self._ask(
-                _REPAIR.replace("{fault}", str(fault)) + part,
-                [page.picture])).strip()
+                _REPAIR.replace("{packages}", loaded).replace("{fault}", str(fault))
+                + part, [page.picture])).strip()
         except llmclient.RunInterruptedError:
             raise
         except llmclient.LlmError:
@@ -664,7 +860,8 @@ class _Work:
             title=front.get("title", "") or self.title,
             author=front.get("author", ""), setup=setup, drawings=drawings,
             fonts=self.tex.fonts, size=_font_size(environ), widest=scale,
-            babel_file=latexbuild.has_language(self.tex, language or ""))
+            babel_file=latexbuild.has_language(self.tex, language or ""),
+            packages=self._active_plan().packages)
         _write(os.path.join(self.folder, "preamble.tex"), head)
         inputs = []
         parts = latexsource.split_chapters(text) if book else [("", text)]

@@ -359,8 +359,13 @@ minutes with `-t` and under 4 without.
 
 ### Which TeX
 
-Any TeX will do: TeX Live, MacTeX, MiKTeX, TinyTeX or Tectonic. The first of
-these that typesets a test page with all that is needed is used:
+`ocr-document -l` discovers local TeX installations across a fallback ladder
+(upstream TeX Live `/usr/local/texlive/<year>/bin/*` newest year first,
+MacTeX `/Library/TeX/texbin`, MiKTeX, TinyTeX, Homebrew, Cargo, `/usr/local/bin`,
+`/usr/bin`, plus `PATH`), preferring the fullest local installation (such as
+TeX Live full, checked via sibling `kpsewhich` package coverage) over minimal
+builds or Tectonic. For each engine, the first installation that typesets a
+test page with all that is needed is used:
 
 | Order | Engine | Fonts |
 | --- | --- | --- |
@@ -369,9 +374,32 @@ these that typesets a test page with all that is needed is used:
 | 3 | `tectonic`, which downloads the packages it needs from the internet on its own | the same |
 | 4 | `pdflatex` | Latin Modern (Type 1); European scripts only |
 
-The `latexEngines` setting names others or another order. What the document
-says never starts a program or writes outside its folder.
-[Requirements](../requirements.md#a-tex-for-ocr-document) says what to install.
+The `latexEngines` setting names others or another order, `latexLadder`
+customises the searched directories, and `latexOverride` pins a single engine
+binary. What the document says never starts a program or writes outside its
+folder. [Requirements](../requirements.md#a-tex-for-ocr-document) says what to
+install.
+
+### Domain packages and modern LaTeX steering
+
+Before transcribing every page, `ocr-document -l` samples representative pages
+and combines programmatic detection (for clear signals such as chemical
+formulas, SI units, code listings, or pseudocode) with a lightweight AI
+planning pass to choose modern domain packages (such as `mhchem`, `siunitx`,
+`listings`, `algpseudocode`, `tcolorbox`, `csquotes`, `braket`, `cancel`,
+`chemfig`, `tikz-cd`, `circuitikz`, `linguex`, `longtable`, `threeparttable`)
+and document-specific LaTeX conventions. Unsafe shell-escape or file-I/O
+packages (such as `minted` or `pythontex`) and obsolete packages (such as
+`physics` or `subfigure`) are rejected automatically, and every chosen package
+is verified against the selected TeX installation before transcription starts
+so missing packages degrade cleanly.
+
+When `html` or `epub` is requested alongside or instead of `tex`, print-only
+packages are toned down automatically: HTML/EPUB-only runs exclude print-only
+diagram packages, and semantic packages (`mhchem`, `siunitx`, `csquotes`,
+`listings`, `algpseudocode`, `tcolorbox`, `braket`, `cancel`, `threeparttable`,
+`longtable`) are lowered into clean HTML5, EPUB 3 XHTML, and MathML Core with
+hardcoded print colors toned down for dark-mode and e-ink readers.
 
 ### Which model, and how fast
 

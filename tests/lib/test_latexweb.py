@@ -479,6 +479,46 @@ class TestThePage:
         assert "Sol.:" in page and "0.4" in page
         assert "<code>" not in page
 
+    def test_domain_packages_tone_down_to_valid_xhtml_and_epub(self, tmp_path):
+        body = (
+            "Water is \\ce{H2O} at \\qty{25}{\\celsius} and "
+            "\\qtyrange{1}{5}{\\km\\per\\s}, \\enquote{pure}.\n\n"
+            "\\textcolor{red}{Important note} and \\hl{highlight}.\n\n"
+            "\\begin{lstlisting}[language=Python]\n"
+            "def f(x): return x + 1\n"
+            "\\end{lstlisting}\n\n"
+            "\\begin{tcolorbox}[title=Tip]\n"
+            "Keep \\num{1.2e-5} in mind.\n"
+            "\\end{tcolorbox}\n\n"
+            "\\begin{algorithmic}\n"
+            "\\Require $n > 0$\n"
+            "\\State $s \\gets 0$\n"
+            "\\Return $s$\n"
+            "\\end{algorithmic}\n"
+        )
+        said: list[str] = []
+        latexweb.write(str(tmp_path), [("ch1", body)],
+                       front={}, title="Chem & Code", language="en",
+                       figures="", html=True, epub=True, log=said.append)
+        page = _read(tmp_path, "index.html")
+        ET.fromstring(page)
+        assert "H<sub>2</sub>O" in page
+        assert "25&#8239;°C" in page or "25\u202f°C" in page
+        assert "“pure”" in page
+        assert "Important note" in page and "color:red" not in page
+        assert "<mark>highlight</mark>" in page
+        assert '<pre class="code"><code>def f(x): return x + 1</code></pre>' in page
+        assert '<aside class="callout">' in page and "Tip" in page
+        assert '<pre class="algorithm">' in page and "<strong>return</strong>" in page
+        assert not any("unknown" in line.lower() for line in said)
+        epubs = list(tmp_path.glob("*.epub"))
+        assert len(epubs) == 1
+        with zipfile.ZipFile(epubs[0]) as archive:
+            for name in archive.namelist():
+                if name.endswith((".xhtml", ".opf", ".xml")):
+                    ET.fromstring(archive.read(name))
+
+
 
 class TestTheBook:
     def _zip(self, book):

@@ -33,11 +33,13 @@ from typing import NamedTuple
 from medialib.lib import headings
 from medialib.lib.titlematch import roman_value
 
-__all__ = ["CAPTION_START", "SAMPLE", "SCAN", "Scan",
-           "blocks", "cleaned", "drawn", "escaped", "filled", "front_matter",
-           "joined", "named", "numbered", "outline", "placed", "plain_words",
-           "preamble", "referenced", "relevelled", "scans", "split_chapters", "tongue",
-           "without_heads", "without_unknown",
+__all__ = ["CAPTION_START", "PACKAGE_SPECS", "PackageSpec", "SAMPLE", "SCAN",
+           "Scan", "WEB_PORTABLE_PACKAGES",
+           "blocks", "cleaned", "detect_packages", "drawn", "escaped", "filled",
+           "front_matter", "joined", "named", "numbered", "outline",
+           "package_hints", "package_preamble", "placed", "plain_words",
+           "preamble", "referenced", "relevelled", "safe_package", "scans",
+           "split_chapters", "tongue", "without_heads", "without_unknown",
            "without_unsafe", "words_of"]
 
 # A page that says whether a TeX has what the source may use.
@@ -147,6 +149,11 @@ class Scan(NamedTuple):
 
 # --- a page's answer
 
+# Code-listing environments whose body must keep literal %, #, _ and spaces.
+_CODE_ENV = re.compile(
+    r"\\begin\{(lstlisting|verbatim)\}(?:\[[^\]]*\])?.*?\\end\{\1\}", re.S)
+
+
 def cleaned(answer: str) -> str:
     """The LaTeX in a model's answer about one page."""
     text = unicodedata.normalize("NFC", answer.replace("\r\n", "\n"))
@@ -160,6 +167,13 @@ def cleaned(answer: str) -> str:
         text = inside[1]
     text = "".join(char for char in text
                    if char in "\n\t" or unicodedata.category(char)[0] != "C")
+    held_code: list[str] = []
+
+    def _stash_code(match: re.Match[str]) -> str:
+        held_code.append(match[0])
+        return "@@CODEBLOCK%d@@" % (len(held_code) - 1)
+
+    text = _CODE_ENV.sub(_stash_code, text)
     text = re.sub(r"^%%+ *PAGE.*$", "", text, flags=re.M)
     text = re.sub(r"^%%+ *CONTENTS.*$", r"\\tableofcontents", text, flags=re.M)
     # A share is a share, whatever else a percent sign is a comment.
@@ -177,6 +191,8 @@ def cleaned(answer: str) -> str:
     text = _closed(_displays(_ruled(_mended(text))))
     text = _floated(_headed(_listed(_untagged(_noted_once(text)))))
     text = _HEADING.sub(_spaced, _without_contents(text))
+    for at, block in enumerate(held_code):
+        text = text.replace("@@CODEBLOCK%d@@" % at, block)
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
 
@@ -954,17 +970,347 @@ def tongue(language: str) -> str:
     return _BABEL.get(language, "english")
 
 
+# --- domain packages and programmatic steering
+
+class PackageSpec(NamedTuple):
+    """A curated modern LaTeX package: its name, the ``.sty`` file to check,
+    the preamble lines that load and configure it, concise transcription
+    guidance, and whether its markup lowers cleanly to HTML5 / EPUB 3."""
+
+    name: str
+    sty: str
+    preamble: str
+    prompt_hint: str
+    web_portable: bool = True
+
+
+PACKAGE_SPECS: dict[str, PackageSpec] = {
+    "mhchem": PackageSpec(
+        "mhchem", "mhchem.sty",
+        r"\usepackage[version=4]{mhchem}",
+        r"Chemistry: use mhchem (\ce{H2O}, \ce{2 H2 + O2 -> 2 H2O}, \ce{Fe^2+}) "
+        r"for chemical formulas and reaction equations, and \pu{...} for chemistry units.",
+        web_portable=True,
+    ),
+    "chemfig": PackageSpec(
+        "chemfig", "chemfig.sty",
+        r"\usepackage{chemfig}",
+        r"Structural chemical diagrams: use \chemfig{...} for simple inline "
+        r"structures; keep dense or multi-ring diagrams as \scan{...}{drawing}.",
+        web_portable=False,
+    ),
+    "siunitx": PackageSpec(
+        "siunitx", "siunitx.sty",
+        r"\usepackage{siunitx}",
+        r"SI units and numbers: use modern siunitx v3 commands "
+        r"(\qty{9.8}{\meter\per\second\squared}, "
+        r"\num{1.2e-5}, \unit{\kilo\gram}, \ang{45}) for physical quantities.",
+        web_portable=True,
+    ),
+    "braket": PackageSpec(
+        "braket", "braket.sty",
+        r"\usepackage{braket}",
+        r"Dirac / quantum notation: use \bra{\psi}, \ket{\psi}, \braket{\phi|\psi} "
+        r"and \set{x | P(x)}.",
+        web_portable=True,
+    ),
+    "cancel": PackageSpec(
+        "cancel", "cancel.sty",
+        r"\usepackage{cancel}",
+        r"Cancelled terms in equations: use \cancel{...} or \cancelto{0}{...}.",
+        web_portable=True,
+    ),
+    "listings": PackageSpec(
+        "listings", "listings.sty",
+        "\\usepackage{listings}\n"
+        "\\lstset{basicstyle=\\ttfamily\\small, breaklines=true, "
+        "frame=single, columns=flexible}",
+        r"Source code: use \begin{lstlisting}[language=...] ... \end{lstlisting} "
+        r"for code blocks and \lstinline{...} for inline code.",
+        web_portable=True,
+    ),
+    "algpseudocode": PackageSpec(
+        "algpseudocode", "algpseudocode.sty",
+        "\\usepackage{algorithm}\n\\usepackage{algpseudocode}",
+        r"Algorithms: use \begin{algorithm}[htbp] \caption{...} "
+        r"\begin{algorithmic}[1] with \State, \If, \For, \While, \Return.",
+        web_portable=True,
+    ),
+    "algorithm2e": PackageSpec(
+        "algorithm2e", "algorithm2e.sty",
+        r"\usepackage[ruled, vlined]{algorithm2e}",
+        r"Algorithms: use algorithm2e (\begin{algorithm}[htbp] ... \end{algorithm}).",
+        web_portable=True,
+    ),
+    "tcolorbox": PackageSpec(
+        "tcolorbox", "tcolorbox.sty",
+        r"\usepackage{tcolorbox}",
+        r"Boxed callouts, sidebars or highlighted notes: use "
+        r"\begin{tcolorbox}[title=...] ... \end{tcolorbox}.",
+        web_portable=True,
+    ),
+    "csquotes": PackageSpec(
+        "csquotes", "csquotes.sty",
+        r"\usepackage{csquotes}",
+        r"Quotations: use \enquote{...} for language-aware quotation marks.",
+        web_portable=True,
+    ),
+    "xcolor": PackageSpec(
+        "xcolor", "xcolor.sty",
+        r"\usepackage{xcolor}",
+        r"Color accents where meaningful: use \textcolor{...}{...} sparingly.",
+        web_portable=True,
+    ),
+    "longtable": PackageSpec(
+        "longtable", "longtable.sty",
+        r"\usepackage{longtable}",
+        r"Multi-page tables: use \begin{longtable} with booktabs rules.",
+        web_portable=True,
+    ),
+    "threeparttable": PackageSpec(
+        "threeparttable", "threeparttable.sty",
+        r"\usepackage{threeparttable}",
+        r"Tables with notes: wrap tabular in \begin{threeparttable} with "
+        r"\begin{tablenotes} ... \end{tablenotes}.",
+        web_portable=True,
+    ),
+    "linguex": PackageSpec(
+        "linguex", "linguex.sty",
+        r"\usepackage{linguex}",
+        r"Linguistic examples and glosses: use linguex (\ex. / \a. / \b. and \gll).",
+        web_portable=True,
+    ),
+    "tikz-cd": PackageSpec(
+        "tikz-cd", "tikz-cd.sty",
+        r"\usepackage{tikz-cd}",
+        r"Commutative diagrams: use \begin{tikzcd} ... \end{tikzcd}.",
+        web_portable=False,
+    ),
+    "circuitikz": PackageSpec(
+        "circuitikz", "circuitikz.sty",
+        r"\usepackage{circuitikz}",
+        r"Simple circuit schematics: use \begin{circuitikz} ... \end{circuitikz}; "
+        r"keep complex schematics as \scan{...}{drawing}.",
+        web_portable=False,
+    ),
+    "ebproof": PackageSpec(
+        "ebproof", "ebproof.sty",
+        r"\usepackage{ebproof}",
+        r"Formal logic proof trees: use \begin{prooftree} ... \end{prooftree}.",
+        web_portable=False,
+    ),
+    "bussproofs": PackageSpec(
+        "bussproofs", "bussproofs.sty",
+        r"\usepackage{bussproofs}",
+        r"Sequent calculus proof trees: use bussproofs (\AxiomC, \UnaryInfC, \BinaryInfC).",
+        web_portable=False,
+    ),
+    "forest": PackageSpec(
+        "forest", "forest.sty",
+        r"\usepackage{forest}",
+        r"Linguistic syntax and hierarchy trees: use \begin{forest} ... \end{forest}.",
+        web_portable=False,
+    ),
+    "xskak": PackageSpec(
+        "xskak", "xskak.sty",
+        r"\usepackage{xskak}",
+        r"Chess games and notation: use xskak (\mainline{...}, \chessboard).",
+        web_portable=False,
+    ),
+    "musixtex": PackageSpec(
+        "musixtex", "musixtex.sty",
+        r"\usepackage{musixtex}",
+        r"Musical notation snippets: use musixtex where simple; keep full "
+        r"scores as \scan{...}{drawing}.",
+        web_portable=False,
+    ),
+}
+
+WEB_PORTABLE_PACKAGES = frozenset(
+    name for name, spec in PACKAGE_SPECS.items() if spec.web_portable
+)
+
+# Packages already loaded by preamble() (or incompatible with its modern setup).
+_BASE_PACKAGES = frozenset((
+    "amsmath", "amssymb", "amsfonts", "amsthm", "mathtools", "babel",
+    "microtype", "graphicx", "booktabs", "tabularx", "multirow", "enumitem",
+    "caption", "subcaption", "alltt", "xurl", "hyperref", "bookmark",
+    "fontspec", "unicode-math", "newcomputermodern", "lmodern", "geometry",
+))
+
+# Packages that execute external commands, read/write arbitrary files, or are
+# obsolete/conflicting with modern LuaLaTeX + KOMA-Script + unicode-math.
+_UNSAFE_PACKAGES = frozenset((
+    "minted", "pythontex", "sagetex", "shellesc", "luacode",
+    "luapackageloader", "catchfile", "filecontents", "pdfpages", "import",
+    "subfiles", "standalone", "currfile", "filehook", "newfile", "moreverb",
+    "verbatim", "bashful", "gnuplottex", "asymptote", "rtex", "knitr",
+    # Obsolete or conflicting with modern KOMA-Script / unicode-math / subcaption:
+    "inputenc", "fontenc", "ae", "times", "mathptmx", "epsfig", "subfigure",
+    "subfig", "physics", "ucs", "babelbib", "t1enc", "a4wide", "fullpage",
+    "fancyhdr", "titlesec", "tocloft",
+))
+
+_PKG_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,39}$")
+
+
+def safe_package(name: str) -> str:
+    """Validate and normalize a LaTeX package name; '' when unsafe, obsolete,
+    already in the base preamble, or syntactically invalid."""
+    clean = name.strip().removesuffix(".sty")
+    if not clean or not _PKG_NAME.fullmatch(clean):
+        return ""
+    low = clean.lower()
+    if low in _UNSAFE_PACKAGES or low in _BASE_PACKAGES:
+        return ""
+    return clean
+
+
+# Programmatic domain-steering patterns on OCR text.
+_CHEM_FORMULA = re.compile(
+    r"\b(?:H2O|CO2|NaCl|H2SO4|HCl|NaOH|NH3|CH4|C6H6|CaCO3|HNO3|KMnO4|CH3COOH"
+    r"|NaHCO3|Fe2O3|MgSO4|CuSO4|AgNO3|KOH|O2|N2|H2|Cl2)\b"
+    r"|\b(?:CH[23]|COOH|NH[23]|NO[23]|SO[34]|PO4|OH)-?\b")
+_CHEM_TERMS = re.compile(
+    r"\b(?:stoichiometr\w*|enthalpy|molarit\w*|molality|titration|catalyst"
+    r"|catalytic|oxidation|reagent|isomer\w*|alkane|alkene|benzene|covalent"
+    r"|electronegativ\w*|solubility|aqueous|precipitate|exothermic|endothermic"
+    r"|polymeri[sz]\w*|pH\s*[=<>]\s*\d|kJ\s*/\s*mol|mol\s*/\s*L)\b", re.I)
+_SI_UNIT = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:m/s2?|km/h|kHz|MHz|GHz|kPa|MPa|GPa|kJ|MJ|mV|kV"
+    r"|mA|kW|MW|nm|μm|µm|mm|cm|km|kg|mg|mol|°C|Ω|Hz|Pa|eV|MeV|GeV)\b")
+_CODE_LINE = re.compile(
+    r"(?:^\s*(?:def\s+\w+\s*\(|class\s+\w+[:(]|#include\s*[<\"])"
+    r"|\b(?:public\s+static|console\.log\s*\(|printf\s*\(|SELECT\s+.+\s+FROM)\b)",
+    re.M)
+_ALGO_SIGNAL = re.compile(
+    r"(?:\bAlgorithm\s+\d+\b|\b(?:while\s+.+\s+do|for\s+each|end\s+while"
+    r"|end\s+for|end\s+if|Procedure\s+\w+)\b)", re.I)
+_QUANTUM_SIGNAL = re.compile(
+    r"\b(?:Hilbert\s+space|Hamiltonian|eigenstate|wavefunction|wave\s+function"
+    r"|Dirac\s+notation|bra-ket|ket\s+vector|expectation\s+value)\b", re.I)
+_LING_SIGNAL = re.compile(
+    r"\b(?:phoneme|morpheme|allomorph|interlinear|morphosynta\w*|agglutinat\w*"
+    r"|1SG|2SG|3SG|1PL|3PL|NOM|ACC|DAT|ERG|ABS|ABL)\b")
+_IPA_CHAR = re.compile(r"[\u0250-\u02af]")
+_LOGIC_SIGNAL = re.compile(
+    r"(?:\b(?:sequent\s+calculus|natural\s+deduction|modus\s+ponens"
+    r"|inference\s+rule|proof\s+tree)\b|[⊢⊨])", re.I)
+_CAT_SIGNAL = re.compile(
+    r"\b(?:commutative\s+diagram|natural\s+transformation|exact\s+sequence"
+    r"|covariant\s+functor|contravariant\s+functor|adjoint\s+functor)\b", re.I)
+_CIRCUIT_SIGNAL = re.compile(
+    r"\b(?:resistor|capacitor|inductor|transistor|MOSFET|Kirchhoff|op-amp"
+    r"|schematic|diode|rectifier|impedance)\b", re.I)
+_CHESS_SIGNAL = re.compile(
+    r"\b(?:checkmate|castling|gambit|zugzwang|fianchetto|en\s+passant)\b", re.I)
+_CHESS_MOVE = re.compile(r"\b\d+\.\s*[KQRBN]?[a-h][1-8][+#]?\b")
+
+
+def detect_packages(text: str, *, web_only: bool = False) -> list[str]:
+    """Programmatically suggest modern LaTeX packages from a document's OCR
+    text. Requires multiple distinct or repeated domain signals so ordinary
+    prose does not trigger specialized packages. When ``web_only`` is true,
+    print-only diagram packages are omitted."""
+    if not text or not text.strip():
+        return []
+    found: list[str] = []
+
+    def add(pkg: str) -> None:
+        if pkg not in found and (not web_only or pkg in WEB_PORTABLE_PACKAGES):
+            found.append(pkg)
+
+    chem_hits = len(_CHEM_FORMULA.findall(text)) + len(_CHEM_TERMS.findall(text))
+    if chem_hits >= 3:
+        add("mhchem")
+        add("siunitx")
+    if len(_SI_UNIT.findall(text)) >= 4:
+        add("siunitx")
+    if len(_CODE_LINE.findall(text)) >= 3:
+        add("listings")
+    if len(_ALGO_SIGNAL.findall(text)) >= 2:
+        add("algpseudocode")
+    if len(_QUANTUM_SIGNAL.findall(text)) >= 2:
+        add("braket")
+    if len(_IPA_CHAR.findall(text)) >= 3 or len(_LING_SIGNAL.findall(text)) >= 3:
+        add("linguex")
+    if len(_LOGIC_SIGNAL.findall(text)) >= 2:
+        add("ebproof")
+    if len(_CAT_SIGNAL.findall(text)) >= 2:
+        add("tikz-cd")
+    if len(_CIRCUIT_SIGNAL.findall(text)) >= 3:
+        add("circuitikz")
+    if len(_CHESS_SIGNAL.findall(text)) >= 2 and len(_CHESS_MOVE.findall(text)) >= 2:
+        add("xskak")
+    return found
+
+
+def package_preamble(packages: Sequence[str], *,
+                     drawings: bool = False) -> list[str]:
+    """Ordered preamble lines for ``packages``, omitting any that are unsafe
+    or already loaded by the base preamble."""
+    cleaned_pkgs: list[str] = []
+    for raw in packages:
+        pkg = safe_package(raw)
+        if not pkg:
+            continue
+        if drawings and pkg in ("tikz", "pgfplots", "adjustbox"):
+            continue
+        if pkg not in cleaned_pkgs:
+            cleaned_pkgs.append(pkg)
+    if not cleaned_pkgs:
+        return []
+    # Load xcolor ahead of packages that configure colors (listings, tcolorbox).
+    ordered = (["xcolor"] if "xcolor" in cleaned_pkgs else []) + [
+        pkg for pkg in cleaned_pkgs if pkg != "xcolor"
+    ]
+    lines = ["", "% Domain and document-specific packages."]
+    for pkg in ordered:
+        spec = PACKAGE_SPECS.get(pkg)
+        lines.append(spec.preamble if spec else r"\usepackage{%s}" % pkg)
+    return lines
+
+
+def package_hints(packages: Sequence[str], *,
+                  web_formats: bool = False) -> str:
+    """Concise prompt guidance for active domain packages. When
+    ``web_formats`` is true (HTML or EPUB output is also requested), reminds
+    the model to keep complex diagrams as ``\\scan`` figures so all requested
+    formats stay faithful and spec-compliant."""
+    hints: list[str] = []
+    for raw in packages:
+        pkg = safe_package(raw)
+        if not pkg:
+            continue
+        spec = PACKAGE_SPECS.get(pkg)
+        if spec:
+            hints.append("- " + spec.prompt_hint)
+        else:
+            hints.append("- Package %s is loaded; use its standard modern commands "
+                         "where they fit the source." % pkg)
+    if web_formats:
+        hints.append(
+            "- HTML/EPUB output is also requested: use semantic commands from "
+            "the loaded packages (e.g. \\ce, \\qty, lstlisting, algorithmic, "
+            "tcolorbox, \\enquote), but keep complex structural drawings, "
+            "circuits or diagrams as \\scan{...}{drawing} figures so HTML and "
+            "EPUB render cleanly.")
+    return "\n".join(hints)
+
+
 def preamble(*, book: bool, language: str = "", paper: str = "a4",
              title: str = "", author: str = "", setup: str = "",
              drawings: bool = False, fonts: str = "newcm",
              babel_file: bool = True, size: int = 10,
-             widest: float = 1.0) -> str:
+             widest: float = 1.0,
+             packages: Sequence[str] = ()) -> str:
     """The document's class, packages and settings. ``language`` is a
     two-letter code; ``fonts`` are New Computer Modern ("newcm"), those
     unicode-math brings ("opentype") or the older ones of pdfLaTeX ("type1"),
     and ``babel_file`` says babel has a file of its own for the language;
-    ``size`` is the text's, in points, and ``widest`` the share of the text's
-    width a drawing can take."""
+    ``size`` is the text's, in points, ``widest`` the share of the text's
+    width a drawing can take, and ``packages`` extra validated domain packages
+    to load before ``hyperref``."""
     lines = [
         r"\documentclass[fontsize=%dpt, paper=%s, DIV=10, parskip=false%s]{%s}" % (
             size, paper, ", twoside=semi, open=any" if book else "",
@@ -1026,6 +1372,7 @@ def preamble(*, book: bool, language: str = "", paper: str = "a4",
         *(setup.splitlines() or []),
         r"\allowdisplaybreaks",
         r"\setlength{\emergencystretch}{2em}",
+        *package_preamble(packages, drawings=drawings),
         "",
         r"\usepackage{xurl}",
         r"\usepackage[hidelinks]{hyperref}",

@@ -28,7 +28,8 @@ import html
 import re
 from collections.abc import Callable, Sequence
 
-__all__ = ["anchor", "column_alignments", "convert", "split_rows"]
+__all__ = ["anchor", "column_alignments", "convert", "mhchem_html",
+           "si_num_html", "si_qty_html", "si_unit_html", "split_rows"]
 
 # A formula's printed number, wherever the model put it.
 _TAG = re.compile(r"\\tag\*?\s*\{([^{}]*)\}")
@@ -550,6 +551,33 @@ class _Parser:
         if name in _ENCLOSE:
             return ("menclose", _ENCLOSE[name],
                     self._parsed(self._argument()))
+        if name == "cancelto":
+            value, target = self._argument(), self._argument()
+            return ("mover", ("menclose", "updiagonalstrike",
+                              self._parsed(target)), self._parsed(value))
+        if name in ("ce", "pu"):
+            return ("raw", _mhchem_mathml(self._argument()))
+        if name in ("qty", "SI"):
+            self._skip_optional()
+            val, unit = self._argument(), self._argument()
+            return ("raw", _si_qty_mathml(val, unit))
+        if name == "num":
+            self._skip_optional()
+            return ("raw", _si_num_mathml(self._argument()))
+        if name in ("unit", "si"):
+            self._skip_optional()
+            return ("raw", _si_unit_mathml(self._argument()))
+        if name == "ang":
+            self._skip_optional()
+            return ("raw", _si_ang_mathml(self._argument()))
+        if name in ("bra", "Bra"):
+            return ("fence", "⟨", "|", self._parsed(self._argument()))
+        if name in ("ket", "Ket"):
+            return ("fence", "|", "⟩", self._parsed(self._argument()))
+        if name in ("braket", "Braket"):
+            return ("fence", "⟨", "⟩", self._parsed(self._argument()))
+        if name == "set":
+            return ("fence", "{", "}", self._parsed(self._argument()))
         if name in ("overset", "stackrel"):
             above = self._argument()
             base = out.pop() if out else ("mrow", [])
@@ -573,6 +601,17 @@ class _Parser:
         if self.unknown:
             self.unknown("\\" + name)
         return ("mt", "\\" + name + self._raw_args())
+
+    def _skip_optional(self) -> None:
+        """Skip an optional ``[...]`` argument if present."""
+        save = self.i
+        while self.i < len(self.s) and self.s[self.i] in " \t\n":
+            self.i += 1
+        if self.i < len(self.s) and self.s[self.i] == "[":
+            self.i += 1
+            self._upto("]", "[")
+        else:
+            self.i = save
 
     def _left(self) -> tuple:
         """\\left … \\right: what stands between, with the delimiters about
@@ -1197,3 +1236,368 @@ def convert(source: str, *, display: bool = False,
     # tree, and one that reads the TeX finds it where it is told to look.
     return '<math xmlns="http://www.w3.org/1998/Math/MathML"%s>' \
            '<semantics>%s%s</semantics></math>' % (block, rendered, annotation)
+
+
+# --- domain lowering for HTML5 / EPUB 3 XHTML and MathML Core ----------------
+
+_SI_PREFIXES = {
+    "quecto": "q", "ronto": "r", "yocto": "y", "zepto": "z", "atto": "a",
+    "femto": "f", "pico": "p", "nano": "n", "micro": "µ", "milli": "m",
+    "centi": "c", "deci": "d", "deca": "da", "deka": "da", "hecto": "h",
+    "kilo": "k", "mega": "M", "giga": "G", "tera": "T", "peta": "P",
+    "exa": "E", "zetta": "Z", "yotta": "Y", "ronna": "R", "quetta": "Q",
+    "kibi": "Ki", "mebi": "Mi", "gibi": "Gi", "tebi": "Ti",
+}
+
+_SI_UNITS = {
+    "meter": "m", "metre": "m", "m": "m",
+    "gram": "g", "g": "g", "kilogram": "kg", "kg": "kg",
+    "second": "s", "s": "s", "minute": "min", "hour": "h", "day": "d",
+    "ampere": "A", "A": "A", "kelvin": "K", "K": "K",
+    "mole": "mol", "mol": "mol", "candela": "cd", "cd": "cd",
+    "hertz": "Hz", "Hz": "Hz", "newton": "N", "N": "N",
+    "pascal": "Pa", "Pa": "Pa", "joule": "J", "J": "J",
+    "watt": "W", "W": "W", "coulomb": "C", "C": "C",
+    "volt": "V", "V": "V", "farad": "F", "F": "F",
+    "ohm": "Ω", "siemens": "S", "weber": "Wb", "tesla": "T", "T": "T",
+    "henry": "H", "H": "H", "celsius": "°C", "degreeCelsius": "°C",
+    "lumen": "lm", "lux": "lx", "becquerel": "Bq", "gray": "Gy",
+    "sievert": "Sv", "katal": "kat",
+    "liter": "L", "litre": "L", "l": "L", "L": "L",
+    "bar": "bar", "tonne": "t", "dalton": "Da",
+    "electronvolt": "eV", "eV": "eV", "angstrom": "Å", "AA": "Å",
+    "radian": "rad", "steradian": "sr", "degree": "°",
+    "arcminute": "′", "arcsecond": "″", "percent": "%",
+    "bel": "B", "decibel": "dB", "dB": "dB", "neper": "Np",
+    "bit": "bit", "byte": "B", "barn": "b", "hectare": "ha",
+    "mm": "mm", "cm": "cm", "km": "km", "nm": "nm", "um": "µm",
+    "mg": "mg", "ug": "µg", "ms": "ms", "us": "µs", "ns": "ns",
+    "kHz": "kHz", "MHz": "MHz", "GHz": "GHz", "kPa": "kPa", "MPa": "MPa",
+    "kJ": "kJ", "MJ": "MJ", "kW": "kW", "MW": "MW", "mV": "mV", "kV": "kV",
+    "mA": "mA", "uA": "µA", "mL": "mL", "uL": "µL", "MeV": "MeV", "GeV": "GeV",
+}
+
+_CHEM_ARROWS = (
+    ("<=>", "⇌"), ("<=>>", "⇌"), ("<<=>", "⇌"), ("<->", "↔"),
+    ("->", "→"), ("<-", "←"), ("^", "↑"), ("v", "↓"),
+)
+
+
+def _split_si_number(raw: str) -> tuple[str, str]:
+    """Split a siunitx numeric string like ``1.2e-5`` into (mantissa, exp)."""
+    text = raw.strip().replace(",", ".")
+    match = re.fullmatch(r"([+-]?\d*(?:\.\d+)?)\s*[eE]\s*([+-]?\d+)", text)
+    if match:
+        return match[1].replace("-", "−"), match[2].replace("-", "−")
+    return text.replace("-", "−"), ""
+
+
+def si_num_html(raw: str) -> str:
+    """Render a siunitx ``\\num{...}`` value as valid XHTML."""
+    mantissa, exp = _split_si_number(raw)
+    if exp:
+        lead = (_escape(mantissa) + "&#8239;×&#8239;") if mantissa else ""
+        return "%s10<sup>%s</sup>" % (lead, _escape(exp))
+    return _escape(mantissa)
+
+
+def _si_num_mathml(raw: str) -> str:
+    mantissa, exp = _split_si_number(raw)
+    if exp:
+        lead = ("<mn>%s</mn><mo>×</mo>" % _escape(mantissa)) if mantissa else ""
+        return "<mrow>%s<msup><mn>10</mn><mn>%s</mn></msup></mrow>" % (
+            lead, _escape(exp))
+    return "<mn>%s</mn>" % _escape(mantissa)
+
+
+def _si_unit_tokens(spec: str) -> list[tuple[str, str]]:
+    """Parse a siunitx unit spec into ``(kind, value)`` tokens:
+    ``text``, ``op``, ``sup``."""
+    tokens: list[tuple[str, str]] = []
+    at, n = 0, len(spec)
+    pending_exp = ""
+
+    def emit_unit(sym: str) -> None:
+        nonlocal pending_exp
+        tokens.append(("text", sym))
+        if pending_exp:
+            tokens.append(("sup", pending_exp.replace("-", "−")))
+            pending_exp = ""
+
+    while at < n:
+        ch = spec[at]
+        if ch in " \t\n":
+            at += 1
+            continue
+        if ch == "\\":
+            hit = re.match(r"\\([A-Za-z]+)", spec[at:])
+            if not hit:
+                at += 2
+                continue
+            name = hit[1]
+            at += hit.end()
+            if name == "per":
+                tokens.append(("op", "/"))
+            elif name == "squared":
+                tokens.append(("sup", "2"))
+            elif name == "cubed":
+                tokens.append(("sup", "3"))
+            elif name in ("tothe", "raiseto"):
+                arg, at = _braced_arg(spec, at)
+                if name == "tothe":
+                    tokens.append(("sup", arg.replace("-", "−")))
+                else:
+                    pending_exp = arg
+            elif name == "square":
+                pending_exp = "2"
+            elif name == "cubic":
+                pending_exp = "3"
+            elif name in _SI_PREFIXES:
+                tokens.append(("prefix", _SI_PREFIXES[name]))
+            elif name in _SI_UNITS:
+                emit_unit(_SI_UNITS[name])
+            else:
+                emit_unit(name)
+            continue
+        if ch == ".":
+            tokens.append(("op", "·"))
+            at += 1
+            continue
+        if ch == "^":
+            at += 1
+            if at < n and spec[at] == "{":
+                arg, at = _braced_arg(spec, at)
+            else:
+                step = 2 if spec[at:at + 1] in "+-" else 1
+                arg, at = spec[at:at + step], at + step
+            tokens.append(("sup", arg.replace("-", "−")))
+            continue
+        if ch == "/":
+            tokens.append(("op", "/"))
+            at += 1
+            continue
+        run = re.match(r"[^\\.\s^/]+", spec[at:])
+        if run:
+            emit_unit(run[0])
+            at += run.end()
+        else:
+            at += 1
+    return tokens
+
+
+def _braced_arg(text: str, at: int) -> tuple[str, int]:
+    while at < len(text) and text[at] in " \t":
+        at += 1
+    if at >= len(text) or text[at] != "{":
+        return "", at
+    depth, start = 0, at + 1
+    while at < len(text):
+        if text[at] == "\\":
+            at += 2
+            continue
+        if text[at] == "{":
+            depth += 1
+        elif text[at] == "}":
+            depth -= 1
+            if not depth:
+                return text[start:at], at + 1
+        at += 1
+    return text[start:], len(text)
+
+
+def si_unit_html(spec: str) -> str:
+    """Render a siunitx ``\\unit{...}`` specification as valid XHTML."""
+    out: list[str] = []
+    for kind, val in _si_unit_tokens(spec):
+        if kind == "sup":
+            out.append("<sup>%s</sup>" % _escape(val))
+        else:
+            out.append(_escape(val))
+    return "".join(out)
+
+
+def _si_unit_mathml(spec: str) -> str:
+    parts: list[str] = []
+    tokens = _si_unit_tokens(spec)
+    at = 0
+    while at < len(tokens):
+        kind, val = tokens[at]
+        if kind == "prefix" and at + 1 < len(tokens) and tokens[at + 1][0] == "text":
+            val = val + tokens[at + 1][1]
+            kind = "text"
+            at += 2
+        else:
+            at += 1
+        if kind == "op":
+            parts.append("<mo>%s</mo>" % _escape(val))
+        elif kind == "sup":
+            if parts:
+                parts[-1] = "<msup>%s<mn>%s</mn></msup>" % (
+                    parts[-1], _escape(val))
+            else:
+                parts.append("<mn>%s</mn>" % _escape(val))
+        else:
+            node = '<mi mathvariant="normal">%s</mi>' % _escape(val)
+            if at < len(tokens) and tokens[at][0] == "sup":
+                node = "<msup>%s<mn>%s</mn></msup>" % (
+                    node, _escape(tokens[at][1]))
+                at += 1
+            parts.append(node)
+    return "<mrow>%s</mrow>" % "".join(parts) if len(parts) != 1 else parts[0]
+
+
+def si_qty_html(value: str, unit: str) -> str:
+    """Render a siunitx ``\\qty{value}{unit}`` as valid XHTML with thin space."""
+    return "%s&#8239;%s" % (si_num_html(value), si_unit_html(unit))
+
+
+def _si_qty_mathml(value: str, unit: str) -> str:
+    return '<mrow>%s<mspace width="0.167em"/>%s</mrow>' % (
+        _si_num_mathml(value), _si_unit_mathml(unit))
+
+
+def _si_ang_mathml(raw: str) -> str:
+    parts = [p.strip() for p in raw.split(";")]
+    marks = ("°", "′", "″")
+    out = []
+    for part, mark in zip(parts, marks, strict=False):
+        if part:
+            out.append("<mn>%s</mn><mo>%s</mo>" % (
+                _escape(part.replace("-", "−")), mark))
+    return "<mrow>%s</mrow>" % "".join(out) if out else "<mrow/>"
+
+
+def _chem_tokens(expr: str) -> list[tuple[str, str]]:
+    """Tokenize an ``mhchem`` ``\\ce{...}`` expression into ``(kind, value)``
+    where kind is ``text``, ``sub``, ``sup``, ``op``, or ``space``."""
+    tokens: list[tuple[str, str]] = []
+    at, n = 0, len(expr)
+    while at < n:
+        ch = expr[at]
+        if ch in " \t\n":
+            while at < n and expr[at] in " \t\n":
+                at += 1
+            tokens.append(("space", " "))
+            continue
+        # Reaction arrows (longest match first).
+        arrow = next((sym for src, sym in _CHEM_ARROWS[:6]
+                      if expr.startswith(src, at)), None)
+        if arrow is not None:
+            src = next(s for s, sym in _CHEM_ARROWS[:6] if expr.startswith(s, at))
+            tokens.append(("op", arrow))
+            at += len(src)
+            continue
+        if ch == "*" and (at == 0 or expr[at - 1] in " \t" or expr[at:at + 2] == "*"):
+            tokens.append(("op", "·"))
+            at += 1
+            continue
+        if ch == "^":
+            at += 1
+            if at < n and expr[at] == "{":
+                arg, at = _braced_arg(expr, at)
+            else:
+                m = re.match(r"[0-9]*[+-]|[+-]?[0-9]+|[A-Za-z0-9+-]+", expr[at:])
+                arg = m[0] if m else ""
+                at += len(arg)
+            tokens.append(("sup", arg.replace("-", "−")))
+            continue
+        if ch == "_":
+            at += 1
+            if at < n and expr[at] == "{":
+                arg, at = _braced_arg(expr, at)
+            else:
+                m = re.match(r"[A-Za-z0-9]+", expr[at:])
+                arg = m[0] if m else ""
+                at += len(arg)
+            tokens.append(("sub", arg))
+            continue
+        # Standalone '+' or '-' between species is an operator; attached after
+        # a formula (like H+ or Fe2+ or OH-) is a charge superscript.
+        if ch in "+-":
+            prev_space = not tokens or tokens[-1][0] in ("space", "op")
+            next_space = at + 1 >= n or expr[at + 1] in " \t\n"
+            if prev_space and next_space:
+                tokens.append(("op", "−" if ch == "-" else "+"))
+                at += 1
+                continue
+            if not prev_space and (next_space or expr[at + 1] in "),;"):
+                tokens.append(("sup", "−" if ch == "-" else "+"))
+                at += 1
+                continue
+            tokens.append(("op", "−" if ch == "-" else "+"))
+            at += 1
+            continue
+        # Digits after an element letter or closing bracket are subscripts
+        # (e.g. H2O, Ca(OH)2); leading digits are stoichiometric coefficients.
+        if ch.isdigit():
+            m = re.match(r"\d+(?:\.\d+)?", expr[at:])
+            num = m[0]
+            at += len(num)
+            if tokens and tokens[-1][0] == "text" and tokens[-1][1][-1:] not in "( [":
+                # Check if followed immediately by + or - charge (e.g. Fe2+).
+                if at < n and expr[at] in "+-" and (
+                        at + 1 >= n or expr[at + 1] in " \t\n),;"):
+                    charge = "−" if expr[at] == "-" else "+"
+                    at += 1
+                    tokens.append(("sup", num + charge))
+                else:
+                    tokens.append(("sub", num))
+            else:
+                tokens.append(("text", num))
+            continue
+        if ch in "{}":
+            at += 1
+            continue
+        if ch == "\\":
+            m = re.match(r"\\([A-Za-z]+)", expr[at:])
+            if m:
+                at += m.end()
+                tokens.append(("text", _MI.get(m[1], _NOMI.get(m[1], m[1]))))
+                continue
+            at += 2
+            continue
+        # Element symbols or parenthesized groups / states.
+        m = re.match(r"[A-Za-z]+|[()\[\],;.]", expr[at:])
+        if m:
+            tokens.append(("text", m[0]))
+            at += m.end()
+        else:
+            tokens.append(("text", ch))
+            at += 1
+    return tokens
+
+
+def mhchem_html(expr: str) -> str:
+    """Render an ``mhchem`` ``\\ce{...}`` expression as valid XHTML."""
+    out: list[str] = []
+    for kind, val in _chem_tokens(expr):
+        if kind == "sub":
+            out.append("<sub>%s</sub>" % _escape(val))
+        elif kind == "sup":
+            out.append("<sup>%s</sup>" % _escape(val))
+        elif kind == "op":
+            out.append(" %s " % _escape(val) if val in "→←↔⇌" else _escape(val))
+        else:
+            out.append(_escape(val))
+    return re.sub(r" {2,}", " ", "".join(out)).strip()
+
+
+def _mhchem_mathml(expr: str) -> str:
+    parts: list[str] = []
+    for kind, val in _chem_tokens(expr):
+        if kind == "space":
+            parts.append('<mspace width="0.167em"/>')
+        elif kind == "op":
+            parts.append("<mo>%s</mo>" % _escape(val))
+        elif kind == "sub":
+            base = parts.pop() if parts else "<mrow/>"
+            parts.append("<msub>%s<mn>%s</mn></msub>" % (base, _escape(val)))
+        elif kind == "sup":
+            base = parts.pop() if parts else "<mrow/>"
+            parts.append("<msup>%s<mo>%s</mo></msup>" % (base, _escape(val)))
+        else:
+            if val.isdigit():
+                parts.append("<mn>%s</mn>" % _escape(val))
+            else:
+                parts.append('<mi mathvariant="normal">%s</mi>' % _escape(val))
+    return "<mrow>%s</mrow>" % "".join(parts) if parts else "<mrow/>"
