@@ -100,7 +100,7 @@ to [go on from](commands/convert-video.md) later, also after a reboot.
 
 Every command that takes an **input and an output folder** — `convert-comics`,
 `convert-images`, `convert-audio`, `convert-video`, `concat-audio`,
-`convert-and-concat`, `ingest-books`, `ingest-music`, `ocr-document` — refuses an output
+`convert-and-concat`, `ingest-books`, `ingest-music`, `ocr-documents` — refuses an output
 folder that *is* the input or lies anywhere inside it, before it creates or
 renames anything.
 

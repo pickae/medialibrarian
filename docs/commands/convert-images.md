@@ -48,7 +48,7 @@ scaled up:
 | `300dpi` | the resolution; up to 2 % over it is let be |
 | `none` | nothing |
 
-`convert-comics` and `ocr-document` take the same. Without `-m` the command's
+`convert-comics` and `ocr-documents` take the same. Without `-m` the command's
 setting applies, which takes any of these too: `imageMaxResolution` (unset, so no
 limit), `comicMaxResolution` (`2960h`) or `documentMaxResolution` (`300dpi`). To
 lift a shipped limit for good, set it to `none` in the

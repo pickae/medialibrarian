@@ -1,10 +1,10 @@
-# `ocr-document`
+# `ocr-documents`
 
 Makes scanned documents searchable - or, with `-f`, recreates them as LaTeX
 projects, HTML pages or EPUB 3 books, with the drawings redrawn in TikZ if you
 like. With `-O ads` it only takes the advertisement pages out of PDFs.
 
-    ocr-document [options] <input> <outputDir>
+    ocr-documents [options] <input> <outputDir>
 
 | At a glance | |
 | --- | --- |
@@ -255,11 +255,11 @@ The same text can also speak of [bookmarks](#your-own-bookmarks--p) and of
 
 ## Only the ad pages (`-O ads`)
 
-    ocr-document -A -O ads <input> <outputDir>
+    ocr-documents -A -O ads <input> <outputDir>
 
 Writes every PDF without its ad pages and **changes nothing else**: no text is
 added, no picture is scaled or coded again. It takes any PDF, not only scans, and
-also those `ocr-document` made earlier, which stay searchable. The check is the
+also those `ocr-documents` made earlier, which stay searchable. The check is the
 one above.
 
 | A PDF | What becomes of it |
@@ -292,7 +292,7 @@ what is in it is what `-f` names:
 | `epub` | `<name>/<name>.epub`: an EPUB 3 book, the formulas MathML natively |
 | any mix, comma-separated | all of them, beside each other |
 
-    ocr-document -A -f tex,html,epub scans/ out/
+    ocr-documents -A -f tex,html,epub scans/ out/
 
 `latex` is another name for `tex`: the two together ask for one project, not
 two, and `-t` is content with either.
@@ -363,7 +363,7 @@ minutes with `-t` and under 4 without.
 
 ### Which TeX
 
-`ocr-document` discovers local TeX installations across a fallback ladder
+`ocr-documents` discovers local TeX installations across a fallback ladder
 (upstream TeX Live `/usr/local/texlive/<year>/bin/*` newest year first,
 MacTeX `/Library/TeX/texbin`, MiKTeX, TinyTeX, Homebrew, Cargo, `/usr/local/bin`,
 `/usr/bin`, plus `PATH`), preferring the fullest local installation (such as
@@ -381,12 +381,12 @@ test page with all that is needed is used:
 The `latexEngines` setting names others or another order, `latexLadder`
 customises the searched directories, and `latexOverride` pins a single engine
 binary. What the document says never starts a program or writes outside its
-folder. [Requirements](../requirements.md#a-tex-for-ocr-document) says what to
+folder. [Requirements](../requirements.md#a-tex-for-ocr-documents) says what to
 install.
 
 ### Domain packages and modern LaTeX steering
 
-Before transcribing every page, `ocr-document` samples representative pages
+Before transcribing every page, `ocr-documents` samples representative pages
 and combines programmatic detection (for clear signals such as chemical
 formulas, SI units, code listings, or pseudocode) with a lightweight AI
 planning pass to choose modern domain packages (such as `mhchem`, `siunitx`,
@@ -467,7 +467,7 @@ The page and the book are the one source rendered instead of typeset:
 
 ---
 
-**Options:** `ocr-document -h` lists every option and its default. **Shared
+**Options:** `ocr-documents -h` lists every option and its default. **Shared
 rules:** [file safety](../file-safety.md) ·
 [stopping a run](../file-safety.md#stopping-a-run) ·
 [missing tools](../requirements.md#missing-tools-are-refused-up-front) ·

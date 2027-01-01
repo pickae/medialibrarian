@@ -81,7 +81,7 @@ _FFMPEG = ("concat-audio", "content-census", "convert-and-concat", "convert-audi
 _SCRATCH = ("concat-audio", "content-census", "content-census-bi", "convert-and-concat",
             "convert-audio", "convert-comics", "convert-images", "convert-video",
             "find-covers", "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
-            "ingest-papers", "ingest-series", "ocr-document", "read-library",
+            "ingest-papers", "ingest-series", "ocr-documents", "read-library",
             "transcribe-audio", "ytdlp")
 
 # Every command that transcribes speech with whisper, itself or through a
@@ -99,7 +99,7 @@ _AI_CHAPTERS = ("concat-audio", "content-census", "convert-and-concat",
                 "find-covers", "find-fragment-candidates", "find-gaps",
                 "generate-chapters", "ingest-books", "ingest-movies",
                 "ingest-music", "ingest-papers", "ingest-series",
-                "ocr-document", "read-library", "videoserver-sync",
+                "ocr-documents", "read-library", "videoserver-sync",
                 "ytdlp")
 
 # Every command in the repository (info logs and error logs).
@@ -109,7 +109,7 @@ _ALL_COMMANDS = (
     "convert-audio", "convert-comics", "convert-images", "convert-video",
     "cue-to-chapters", "find-covers", "find-fragment-candidates", "find-gaps",
     "generate-chapters", "ingest-books", "ingest-movies", "ingest-music",
-    "ingest-papers", "ingest-series", "ocr-document", "read-library",
+    "ingest-papers", "ingest-series", "ocr-documents", "read-library",
     "transcribe-audio", "videoserver-sync", "ytdlp",
 )
 
@@ -169,45 +169,45 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("latexEngines", "The TeX programs a recreated document is typeset "
             "with: a comma list of `lualatex`, `xelatex`, `tectonic` and "
             "`pdflatex`, tried in the order named until one has all it takes",
-            ("ocr-document",), "all of them, in this order"),
+            ("ocr-documents",), "all of them, in this order"),
     Setting("latexOverride", "The TeX engine binary a recreated-document run "
             "uses, by its path; a run refuses to start when it is not "
-            "executable or cannot typeset a test page", ("ocr-document",),
+            "executable or cannot typeset a test page", ("ocr-documents",),
             "unset"),
     Setting("latexLadder", "The directories searched for local TeX "
             "installations after `PATH`, separated as `PATH` is",
-            ("ocr-document",),
+            ("ocr-documents",),
             "upstream TeX Live (`/usr/local/texlive/<year>/bin/*`, "
             "`/opt/texlive/...`, `~/texlive/...`), MacTeX (`/Library/TeX/texbin`), "
             "MiKTeX, TinyTeX, Homebrew, Cargo, `/usr/local/bin`, `/usr/bin`"),
     Setting("latexFontSize", "The size of a recreated document's text in points, "
-            "8 to 14", ("ocr-document",), "10"),
+            "8 to 14", ("ocr-documents",), "10"),
     Setting("latexPaper", "The paper of a recreated document: `a4`, `a5`, `b5`, "
             "`letter`, or `scan` for the one of these nearest the scan's pages",
-            ("ocr-document",), "a4"),
+            ("ocr-documents",), "a4"),
     Setting("pdfOcrEngines", "The OCR engines a scanned PDF is given a text "
             "layer with: a comma list of `vision`, `paddle` and `tesseract`, "
             "tried in the order named until one reads the PDF",
-            ("ingest-papers", "ocr-document"),
+            ("ingest-papers", "ocr-documents"),
             "under `-A` a vision model from the roster's `pdf-ocr` task where "
             "there is one (docs/models.md), paddle on the GPU where it fits, "
             "tesseract, then paddle on the CPU"),
     Setting("pdfOcrLanguages", "The languages tesseract looks for in a scanned "
             "PDF, by its data files' names, e.g. `eng+deu`; fewer are faster",
-            ("ingest-papers", "ocr-document"), "every one tesseract has data for"),
+            ("ingest-papers", "ocr-documents"), "every one tesseract has data for"),
     Setting("pdfOcrExtras", "What a scanned PDF is given beside its text: a "
             "comma list of `bookmarks`, `links` (the contents, web addresses "
             "and DOIs), `pagenumbers` (the printed ones) and `tags` (the "
             "structure a screen reader goes by, with figures described under "
             "`-A`) and `archive` (the claim to PDF/A and PDF/UA, made where "
             "`verapdf` is installed and confirms it), or `none`",
-            ("ingest-papers", "ocr-document"), "all of them"),
+            ("ingest-papers", "ocr-documents"), "all of them"),
     Setting("documentScanPrep", "What is done to the scanned pages of a "
             "document before they are read, any of `clean` (specks are covered "
             "with the colour of the paper), `split` (a sheet that shows "
             "two facing pages becomes two pages), `straighten` (crooked "
             "pages are turned straight) and `crop` (the paper around the print "
-            "is hidden, as with `-c`), or `none`", ("ocr-document",)),
+            "is hidden, as with `-c`), or `none`", ("ocr-documents",)),
     Setting("paperScanPrep", "The same as `documentScanPrep` for the scanned "
             "papers of a library. Splitting changes the page numbers of a "
             "paper, which notes and citations may refer to",
@@ -217,7 +217,7 @@ SETTINGS: tuple[Setting, ...] = (
             "(smaller, every pixel the same), `jpeg2000` (about half the size "
             "for grey and colour, the same at reading size; black and white "
             "stays `lossless`) or `layers` (a fraction of the size: sharp "
-            "print over a coarser background)", ("ingest-papers", "ocr-document")),
+            "print over a coarser background)", ("ingest-papers", "ocr-documents")),
     Setting("subtitleOcrEngines", "The OCR engines ingest-movies reads a film's "
             "picture subtitles with: a comma list of `vision`, `paddle` and "
             "`tesseract`, tried in the order named until one reads the "
@@ -880,10 +880,10 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("pdfOcrBatch", "The most printed lines of a scanned PDF one "
             "vision request reads (the `pdf-ocr` task) - fewer for a model "
             "with a smaller context window (docs/models.md, Batching)",
-            ("ingest-papers", "ocr-document")),
+            ("ingest-papers", "ocr-documents")),
     Setting("pdfStructureBatch", "The most lines of a scanned PDF one request "
             "tells the headings among (the `pdf-structure` task)",
-            ("ingest-papers", "ocr-document")),
+            ("ingest-papers", "ocr-documents")),
     Setting("letterboxdMatchBatch", "The most unmatched or ambiguous "
             "Letterboxd entries one language-model request suggests matches "
             "for (the `letterboxd-match` task); fewer for a model with a "
@@ -904,7 +904,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("documentAdsBatch", "The most scanned document pages one vision "
             "request checks for advertisements (the `document-ads` task); "
             "fewer for a model with a smaller context window (docs/models.md, "
-            "Batching)", ("ocr-document",)),
+            "Batching)", ("ocr-documents",)),
     Setting("comicChapterBatch", "The most comic pages one vision request "
             "looks through for chapter starts (the `comic-chapters` task); "
             "fewer for a model with a smaller context window (docs/models.md, "
@@ -977,7 +977,7 @@ SETTINGS: tuple[Setting, ...] = (
             "(`2960h`), a width (`2000w`), a resolution (`300dpi`) or `none`",
             ("convert-comics",)),
     Setting("documentMaxResolution", "The same for the scans in a document",
-            ("ocr-document",)),
+            ("ocr-documents",)),
     Setting("imageMaxResolution", "The same for images", ("convert-images",),
             "unset, which is no limit"),
     # --- comic PDFs
@@ -1025,7 +1025,7 @@ SETTINGS: tuple[Setting, ...] = (
             "high-confidence ad verdict is dropped. Digitally signed PDFs "
             "are never modified. When `off` or with no vision model, no "
             "pages are dropped as ads: `on` or `off`",
-            ("ocr-document",), "on"),
+            ("ocr-documents",), "on"),
     Setting("comicChapterLlm", "Whether, under -A, every page of a comic "
             "longer than `comicChapterMinPages` is shown to a vision model to "
             "find where the books it holds (an omnibus or anthology) or its "

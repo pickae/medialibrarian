@@ -1,7 +1,7 @@
-searchable PDFs and DjVu, LaTeX, HTML and EPUB from scanned documents
+Directory "no-such-dir" does not exist.
 
 Usage:
-    ocr-document [options] <input> <outputDir>
+    ocr-documents [options] <input> <outputDir>
 
 Each scanned document in <input>, a folder, gets a searchable PDF (or DjVu
 with -f djvu) in <outputDir>, in the same sub-folder structure:

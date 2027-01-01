@@ -231,7 +231,7 @@ class TestTheSettingOverrideInARealRun:
 
 
 @pytest.mark.parametrize("command", [
-    "convert-comics", "convert-images", "ocr-document"])
+    "convert-comics", "convert-images", "ocr-documents"])
 @pytest.mark.parametrize("limit", ["tall", "0", "300 dpi", "0w"])
 def test_a_maximum_resolution_that_is_none_is_refused(sandbox, command, limit):
     (sandbox.work / "in").mkdir()
@@ -244,7 +244,7 @@ def test_a_maximum_resolution_that_is_none_is_refused(sandbox, command, limit):
 @pytest.mark.parametrize("command", [
     "concat-audio", "convert-and-concat", "convert-audio", "convert-comics",
     "convert-images", "convert-video", "find-covers", "generate-chapters",
-    "ingest-books", "ocr-document", "read-library", "transcribe-audio"])
+    "ingest-books", "ocr-documents", "read-library", "transcribe-audio"])
 def test_an_unquoted_path_is_refused_and_nothing_is_written(sandbox, command):
     (sandbox.work / "My").mkdir()
     done = sandbox.run(command, "My", "Photos", "out")

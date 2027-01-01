@@ -32,8 +32,8 @@ worth refusing over. The rest say what they cannot do and the run goes on:
 | Subtitle Edit's `seconv` | a film's picture subtitles stay pictures, rather than being read into text |
 | `tesseract` | `ingest-papers` lists a scan without text as not identified, unless a vision model reads it (`-A`) |
 | `qpdf`, **or** both `tesseract` and `paddleocr` | `ingest-papers -O ocr` is skipped instead of adding a searchable text layer to scanned PDFs |
-| `jbig2`, `jpegtran`, `opj_compress` | `ingest-papers -O ocr` and `ocr-document` leave the page images it would store smaller with them as they are |
-| `verapdf` | `ingest-papers -O ocr` and `ocr-document` do not mark their PDFs as PDF/A and PDF/UA |
+| `jbig2`, `jpegtran`, `opj_compress` | `ingest-papers -O ocr` and `ocr-documents` leave the page images it would store smaller with them as they are |
+| `verapdf` | `ingest-papers -O ocr` and `ocr-documents` do not mark their PDFs as PDF/A and PDF/UA |
 | `AtomicParsley` | the podcast episodes that arrive as m4a get no cover art |
 
 Subtitles are all-or-nothing on purpose: a downloaded subtitle is usually cut for
@@ -86,9 +86,9 @@ The token is handed to WhisperX in its environment, never on its command line.
 Without it `transcribe-audio -d` is refused and commentaries are transcribed
 without speakers.
 
-## A TeX for `ocr-document`
+## A TeX for `ocr-documents`
 
-Only `ocr-document` recreating a document (`-f tex`, `-f html` or `-f epub`)
+Only `ocr-documents` recreating a document (`-f tex`, `-f html` or `-f epub`)
 needs one, and it climbs a fallback ladder of local
 installations — preferring the fullest local TeX Live / MacTeX installation
 (highest `kpsewhich` package coverage, such as `texlive-full`) over minimal

@@ -160,15 +160,15 @@ which one it replaced, as Zotero's own merge does.
 A scan gets its text laid over its pages unseen, each word where it is
 printed, so it can be searched, selected and copied from. Pages scanned
 sideways or upside down are turned (this needs tesseract's `osd` data), and
-[crooked ones](ocr-document.md#crooked-pages) are turned straight where
+[crooked ones](ocr-documents.md#crooked-pages) are turned straight where
 ImageMagick is installed (`paperScanPrep=none` leaves them). Two facing pages on
 one sheet stay so, as splitting changes the page numbers that notes and
 citations refer to; `paperScanPrep="split straighten"`
-[splits them](ocr-document.md#two-pages-on-one-sheet). The word `clean` in it
-[covers specks](ocr-document.md#specks). Pages
+[splits them](ocr-documents.md#two-pages-on-one-sheet). The word `clean` in it
+[covers specks](ocr-documents.md#specks). Pages
 that have text already are left alone, and so is a PDF with a digital
 signature, which any change would break.
-[`ocr-document`](ocr-document.md) does the same for scans outside Zotero.
+[`ocr-documents`](ocr-documents.md) does the same for scans outside Zotero.
 
 Each engine is tried where it is ready, and one that fails or reads nothing
 hands the PDF to the next:
@@ -249,7 +249,7 @@ do](../models.md#your-own-instructions--p)).
   `folders` phase. None is made, and a paper that is in one already stays there. A
   paper is asked about again when the text changes.
 - **Scans:** which headings become bookmarks, in the `ocr` phase
-  ([more](ocr-document.md#your-own-bookmarks--p)).
+  ([more](ocr-documents.md#your-own-bookmarks--p)).
 
 It is not used for finding out which paper a PDF is, for dates or for reading text.
 With `-O`, `folders` or `ocr` has to be among the phases.
