@@ -103,3 +103,36 @@ class TestCost:
                                  ["-hwaccel", "cuda"], "") == 8000.0
         assert len(seen) == 2
         assert "-hwaccel" in seen[0] and "-hwaccel" not in seen[1]
+
+    def test_high_fps_normalizes_by_encoded_duration(self, encoder):
+        encoder["sizes"] = [1_000_000] * 5
+        # 24 frames at 60 fps is 0.4 s, so 1 MB is 20 Mbit/s, not 8 Mbit/s.
+        assert finetexture.cost("film.mkv", 6000, *UHD, fps=60.0) == pytest.approx(20.0)
+
+    def test_partial_ivf_excerpt_normalizes_by_actual_frames(self, monkeypatch):
+        header = b"DKIF" + (0).to_bytes(2, "little") + (32).to_bytes(2, "little") + b"\x00" * 24
+        frame = (100).to_bytes(4, "little") + b"\x00" * 8 + b"x" * 100
+        ivf = header + frame * 12  # 12 frames = 0.5 s at 24 fps
+
+        def run(argv, **_kwargs):
+            return subprocess.CompletedProcess(argv, 0, ivf)
+
+        monkeypatch.setattr(finetexture.subprocess, "run", run)
+        bits_per_sec = finetexture._bits("film.mkv", 10.0, "ffmpeg", (), "", fps=24.0)
+        assert bits_per_sec == pytest.approx(8.0 * len(ivf) / 0.5)
+
+    def test_hardware_decode_timeout_falls_back_to_cpu(self, monkeypatch):
+        seen = []
+
+        def run(argv, **kwargs):
+            seen.append((list(argv), kwargs.get("timeout")))
+            if "-hwaccel" in argv:
+                raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 60))
+            return subprocess.CompletedProcess(argv, 0, b"x" * 1000)
+
+        monkeypatch.setattr(finetexture.subprocess, "run", run)
+        assert finetexture._bits("film.mkv", 10.0, "ffmpeg",
+                                 ["-hwaccel", "cuda"], "", timeout=5.0) == 8000.0
+        assert len(seen) == 2
+        assert seen[0][1] == 5.0 and seen[1][1] == 5.0
+        assert "-hwaccel" in seen[0][0] and "-hwaccel" not in seen[1][0]

@@ -380,10 +380,16 @@ class Run:
         if level <= finetexture.WEAK_LEVEL:
             return
         pausecontrol.wait_while_paused()
+        rate = videosource.video_frame_rate(plan.source)
+        if "/" in rate:
+            num, den = rate.split("/", 1)
+            fps = int(num) / int(den)
+        else:
+            fps = 0.0
         megabits = finetexture.cost(
             plan.source, plan.duration, int(width), int(height),
             rules.video_ffmpeg(settings), settings.decode_accel.split(), first,
-            runlog.jobs_per_core(3))
+            runlog.jobs_per_core(3), fps=fps)
         if megabits is None:
             if not safety.abort_requested():
                 log("Noise removal: at full strength, what the noise costs could "

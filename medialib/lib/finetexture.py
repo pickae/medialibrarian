@@ -26,8 +26,9 @@ __all__ = ["PLACES", "WEAK_LEVEL", "Removal", "cost", "removal"]
 # to come out alike wherever they fall.
 PLACES = tuple(0.08 + 0.06 * step for step in range(15))
 
-# A second of film.
+# A second of film at 24 fps.
 _FRAMES = 24
+_EXCERPT_TIMEOUT = 60.0
 
 # The level is far above any used for real, and the settings are spelled out
 # because the SVT-AV1 builds have defaults of their own.
@@ -76,17 +77,19 @@ def removal(level: int, megabits: float) -> Removal:
 
 def cost(source: str, duration: float, width: int, height: int,
          binary: str = "ffmpeg", decode: Sequence[str] = (), first: str = "",
-         lanes: int = 1) -> float | None:
+         lanes: int = 1, fps: float = float(_FRAMES)) -> float | None:
     """What a second of ``source`` takes with nothing removed, in megabits at
     2160p, or None where half the places or more could not be measured. ``first``
     is a filter the encode puts the picture through as well."""
     if duration <= 0 or width <= 0 or height <= 0:
         return None
+    effective_fps = fps if fps > 0 else float(_FRAMES)
 
     def one(place: float) -> float:
         if safety.abort_requested():
             return 0.0
-        return _bits(source, duration * place, binary, decode, first)
+        return _bits(source, duration * place, binary, decode, first,
+                     fps=effective_fps)
 
     with ThreadPoolExecutor(max(1, min(lanes, len(PLACES)))) as pool:
         found = [bits for bits in pool.map(one, PLACES) if bits]
@@ -95,9 +98,29 @@ def cost(source: str, duration: float, width: int, height: int,
     return statistics.median(found) * _REFERENCE / (width * height) / 1e6
 
 
+def _ivf_frame_count(data: bytes) -> int:
+    """Count encoded frames in an IVF bitstream, or 0 for non-IVF data."""
+    if len(data) < 32 or data[:4] != b"DKIF":
+        return 0
+    pos = int.from_bytes(data[6:8], "little")
+    if pos < 32:
+        pos = 32
+    count = 0
+    total = len(data)
+    while pos + 12 <= total:
+        size = int.from_bytes(data[pos:pos + 4], "little")
+        pos += 12 + size
+        if pos > total:
+            break
+        count += 1
+    return count
+
+
 def _bits(source: str, start: float, binary: str, decode: Sequence[str],
-          first: str) -> float:
+          first: str, fps: float = float(_FRAMES),
+          timeout: float = _EXCERPT_TIMEOUT) -> float:
     filters = ",".join(part for part in (first, "format=yuv420p10le") if part)
+    effective_fps = fps if fps > 0 else float(_FRAMES)
 
     def encode(flags: Sequence[str]) -> float:
         try:
@@ -109,10 +132,13 @@ def _bits(source: str, start: float, binary: str, decode: Sequence[str],
                  "-crf", "%d" % _LEVEL, "-svtav1-params", _PARAMS,
                  "-f", "ivf", "-"],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, check=False)
-        except OSError:
+                stderr=subprocess.DEVNULL, check=False, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
             return 0.0
-        return 0.0 if ran.returncode else 8.0 * len(ran.stdout)
+        if ran.returncode or not ran.stdout:
+            return 0.0
+        frames = _ivf_frame_count(ran.stdout) or _FRAMES
+        return (8.0 * len(ran.stdout)) / (frames / effective_fps)
 
     got = encode(decode)
     if decode and not got:
