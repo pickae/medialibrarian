@@ -50,9 +50,9 @@ Several commands ask a language model for something:
   - the text of scanned PDFs, for a searchable text layer, with their headings
     and a description of their figures (`-O ocr`).
 - **`ocr-document`**: the text of scanned PDFs, as for `ingest-papers`; with
-  `-l` their pages transcribed into LaTeX, with `-t` their drawings into TikZ;
-  the same transcription serves `-l html` and `-l epub`, the HTML page and the
-  EPUB 3 book whose formulas are MathML.
+  `-f tex` their pages transcribed into LaTeX, with `-t` their drawings into
+  TikZ; the same transcription serves `-f html` and `-f epub`, the HTML page
+  and the EPUB 3 book whose formulas are MathML.
 - **`convert-comics`**:
   - whether a small comic page is worth keeping;
   - where a long comic's books or chapters start and what they are called.
@@ -76,12 +76,13 @@ need a model and refuse to start without one:
 
 - **Chapters** for `convert-audio`, `convert-video`, `ytdlp -i` and a full
   `ingest-movies`.
-- **LaTeX and TikZ** for `ocr-document` (`-l`, `-t`).
+- **LaTeX and TikZ** for `ocr-document` (`-f tex`, `-f html`, `-f epub`,
+  `-t`).
 - **`convert-video`'s per-file profile** (`-p auto`, the default under `-A`
   unless `-p` names a profile).
 
 `ingest-movies -O extras-chapters`, `convert-video -p auto` and
-`ocr-document -l` are refused without `-A`.
+`ocr-document -f` with a recreated form are refused without `-A`.
 
 A command that starts another one hands `-A` down to it. Under `-A`, each
 `…Llm` [setting](settings.md) still turns one task off.
@@ -288,7 +289,7 @@ Run with `-v` to see which model each task took, and what it was taken for.
 | `subtitle-ocr` | vision | local, cheap | light | - |
 | `pdf-ocr` (the printed lines of a scanned PDF, `ingest-papers -O ocr -A`, `ocr-document -A`) | vision | local, cheap | light | - |
 | `pdf-structure` (its headings and figures) | vision | local, cheap | light | which headings of a scanned PDF become bookmarks, and on which level |
-| `document-latex` (a scanned page as LaTeX, `ocr-document -l`) | vision | - | precise | how a document recreated in LaTeX is written |
+| `document-latex` (a scanned page as LaTeX, `ocr-document -f tex`) | vision | - | precise | how a document recreated in LaTeX is written |
 | `document-tikz` (a scanned drawing as TikZ, `ocr-document -t`) | vision | reasoning | precise | - |
 | `document-ads` (advertisement and promotional pages, `ocr-document -A`) | vision | - | light | which pages of a document are ads |
 | `scan-sheets` (whether a scanned sheet shows two pages, `ocr-document -A`) | vision | - | light | - |
@@ -379,7 +380,7 @@ A task that needs something no model has says which trait was missing, and:
   - the comic empty-page check;
   - `book-image-check`, which falls back to the fixed junk-name substrings.
 - **Is refused before any work**: the chapter commands,
-  `convert-video -A` and `ocr-document -l`.
+  `convert-video -A` and `ocr-document -f` with a recreated form.
 
 Overriding it:
 

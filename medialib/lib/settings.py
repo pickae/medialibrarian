@@ -170,9 +170,10 @@ SETTINGS: tuple[Setting, ...] = (
             "with: a comma list of `lualatex`, `xelatex`, `tectonic` and "
             "`pdflatex`, tried in the order named until one has all it takes",
             ("ocr-document",), "all of them, in this order"),
-    Setting("latexOverride", "The TeX engine binary every `-l` run uses, by "
-            "its path; a run refuses to start when it is not executable or "
-            "cannot typeset a test page", ("ocr-document",), "unset"),
+    Setting("latexOverride", "The TeX engine binary a recreated-document run "
+            "uses, by its path; a run refuses to start when it is not "
+            "executable or cannot typeset a test page", ("ocr-document",),
+            "unset"),
     Setting("latexLadder", "The directories searched for local TeX "
             "installations after `PATH`, separated as `PATH` is",
             ("ocr-document",),
