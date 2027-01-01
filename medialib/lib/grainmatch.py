@@ -255,21 +255,33 @@ def _parse_raw(buf: bytes, width: int, height: int) -> list:
             for frame in raw.reshape(-1, size)]
 
 
+_DECODE_TIMEOUT = 120.0
+_BATCH_TIMEOUT = 300.0
+
+
 def _decoded(argv: list[str], width: int, height: int, count: int) -> list:
     """The first ``count`` frames that ffmpeg gives, plane by plane."""
-    done = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-threads", "4", *argv, "-an", "-sn", "-dn",
-         "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        done = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-threads", "4", *argv, "-an", "-sn", "-dn",
+             "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=_DECODE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
     return _parse_raw(done.stdout, width, height)
 
 
 def _decoded_batch(argv: list[str], width: int, height: int) -> list:
     """All raw ``yuv420p10le`` frames emitted by a batched ffmpeg invocation."""
-    done = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", *argv, "-an", "-sn", "-dn",
-         "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        done = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", *argv, "-an", "-sn", "-dn",
+             "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=_BATCH_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
     return _parse_raw(done.stdout, width, height)
 
 

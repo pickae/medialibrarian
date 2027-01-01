@@ -279,6 +279,32 @@ def test_run_batch_retires_failed_hw_rung_and_falls_back_to_cpu(monkeypatch):
     assert pool.active_rungs() == ()
 
 
+def test_decoded_batch_timeout_returns_empty_and_triggers_cpu_fallback(monkeypatch):
+    import subprocess
+    from medialib.lib import decodepool
+
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append((list(argv), kwargs.get("timeout")))
+        if "-hwaccel" in argv:
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 300))
+        # 2 frames of 2x2 yuv420p10le: luma=4, u=1, v=1 -> 6 uint16 = 12 bytes/frame
+        return subprocess.CompletedProcess(argv, 0, b"\x00" * 24)
+
+    monkeypatch.setattr(grainmatch.subprocess, "run", fake_run)
+    pool = decodepool.as_pool("-hwaccel cuda")
+    film = grainmatch._Film("s.mkv", "", "e.mkv", 2, 2, [0.0, 0.04], accel=pool)
+    got = grainmatch._run_batch(
+        lambda flags: (["-hwaccel", "cuda"] if flags else []) + ["-i", "s.mkv"],
+        film, 2, pool)
+    assert len(got) == 2
+    assert len(seen) == 2
+    assert seen[0][1] == grainmatch._BATCH_TIMEOUT
+    assert "-hwaccel" in seen[0][0] and "-hwaccel" not in seen[1][0]
+    assert pool.active_rungs() == ()
+
+
 def test_measure_batch_uses_ffconcat_for_keyframes_and_falls_back(monkeypatch):
     times = [i * 0.04 for i in range(20)]
     film = grainmatch._Film("s.mkv", "", "e.mkv", 64, 64, times)

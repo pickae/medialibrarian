@@ -125,6 +125,33 @@ def test_a_clean_film_keeps_its_fine_texture(removed):
     assert (settings.grain_level, settings.softer) == ("4", 4)
 
 
+def test_removal_forwards_source_frame_rate_to_finetexture(
+        tmp_path, monkeypatch):
+    source_dir = tmp_path / "in"
+    source_dir.mkdir()
+    (source_dir / "film.mkv").write_text("")
+    monkeypatch.setattr(run_module.pausecontrol, "wait_while_paused",
+                        lambda *a, **k: None)
+    monkeypatch.setattr(videosource, "_media_duration", lambda path: 600.0)
+    monkeypatch.setattr(videosource, "video_dimensions",
+                        lambda path: (3840, 2160, "progressive", "1:1"))
+    monkeypatch.setattr(videosource, "video_frame_rate",
+                        lambda path: "60000/1001")
+    monkeypatch.setattr(run_module.videograin, "grain_probe_level",
+                        lambda *a, **k: "25 0.5000")
+    monkeypatch.setattr(run_module, "log", lambda *a, **k: None)
+    seen_fps = []
+    monkeypatch.setattr(run_module.finetexture, "cost",
+                        lambda *a, **k: seen_fps.append(k.get("fps")) or 5.0)
+    monkeypatch.setattr(run_module.Run, "_settle_picture",
+                        lambda *_a: (_ for _ in ()).throw(run_module._NotConverted()))
+    settings = rules.Settings(
+        input_dir=str(source_dir), output_dir=str(tmp_path / "out"),
+        chunk_root=str(tmp_path / "chunks"), cores=1, grain_probe_wanted=True)
+    run_module.Run(settings).prepare("film.mkv")
+    assert seen_fps == [pytest.approx(60000 / 1001)]
+
+
 def test_a_software_encode_pays_for_what_it_keeps_on_the_GPU_as_always(
         removed):
     """The GPU filter stands in for the encoder's denoise; the texture it
