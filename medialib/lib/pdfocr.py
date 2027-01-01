@@ -54,6 +54,7 @@ from typing import NamedTuple, TypeVar
 
 from medialib.lib import (
     booklanguage,
+    console,
     enums,
     gpu,
     headinglook,
@@ -328,6 +329,7 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
             document.turn(number, degrees)
     tagged = {}
     if extras:
+        scan.progress.phase("studying structure")
         text = "\n".join(_said(line) for page in pages.values()
                          for line in page.lines)
         code = booklanguage.detect_text_language(text)
@@ -353,6 +355,7 @@ def _write(scan: _Scan, dest: str, pages: dict[int, Page], title: str,
         runlog.detail("  %d heading(s), %d line(s) of contents, %d picture(s) "
                       "described" % (len(found.headings), len(found.contents),
                                      len(found.pictures)))
+    scan.progress.phase("writing PDF")
     pdftextlayer.lay(document, pages, tagged)
     saved = pdfpictures.shrink_pictures(document, pictures, scan.folder,
                                         limit)
@@ -627,6 +630,7 @@ class _Scan:
         self._strips = False
         self._pool: ThreadPoolExecutor | None = None
         self._finding: dict[Future, int] | None = None
+        self.progress = console.progress()
 
     def read_by_the_first(self, engines: Sequence[tuple[str, str]]
                           ) -> tuple[str, dict[int, Page]]:
@@ -663,6 +667,11 @@ class _Scan:
         for llm in models if places else ():
             try:
                 with llm.serving(runlog.detail, announce=False) as served:
+                    self.progress.phase(
+                        "describing pictures", len(places),
+                        detail="%d picture(s) with %s"
+                        % (len(places), served.model))
+
                     def ask(place: tuple[int, int], served=served) -> str:
                         try:
                             return _tidy(served.ask(
@@ -674,6 +683,8 @@ class _Scan:
                             raise
                         except llmclient.LlmError:
                             return ""
+                        finally:
+                            self.progress.advance()
                     said = llmclient.at_once(places, ask, served.lanes())
             except llmclient.RunInterruptedError:
                 raise
@@ -698,8 +709,10 @@ class _Scan:
     # --- tesseract
 
     def _by_tesseract(self) -> dict[int, Page]:
+        self.progress.phase("reading (tesseract)", len(self.numbers),
+                            detail="%d page(s)" % len(self.numbers))
         for _number in self._as_found():
-            pass
+            self.progress.advance()
         return {number: Page(width, height, DPI, [
                     Line(line.box, line.words) for line in lines if line.words])
                 for number, (width, height, lines) in self.found.items()}
@@ -773,6 +786,10 @@ class _Scan:
                     if not served.sees_images():
                         why = "%s sees no pictures" % served.model
                         continue
+                    self.progress.phase(
+                        "reading (vision)", len(self.numbers),
+                        detail="%d page(s) with %s"
+                        % (len(self.numbers), served.model))
                     return self._with_model(served)
             except llmclient.RunInterruptedError:
                 raise
@@ -826,6 +843,7 @@ class _Scan:
             waiting: list[tuple[int, int]] = []
             try:
                 for number in self._as_found():
+                    self.progress.advance()
                     waiting += [(number, at) for at in
                                 range(len(self.found[number][2]))]
                     while len(waiting) >= most:
@@ -836,8 +854,13 @@ class _Scan:
                 free = max(1, lanes - sum(not one.done() for one in asked))
                 asked += [pool.submit(together, some) for some in
                           llmbatch.spread(waiting, most, free)]
-                for one in asked:
-                    one.result()
+                if asked:
+                    done_batches = sum(one.done() for one in asked)
+                    self.progress.update(done_batches, len(asked))
+                    for one in as_completed(asked):
+                        one.result()
+                        done_batches = sum(f.done() for f in asked)
+                        self.progress.update(done_batches, len(asked))
                 if len(failed) * 2 > len(answers):
                     raise GaveUpError("%s left most lines unanswered" % llm.model)
                 doubtful = [place for place, text in answers.items()
@@ -865,6 +888,8 @@ class _Scan:
     # --- paddle
 
     def _by_paddle(self, device: str) -> dict[int, Page]:
+        self.progress.phase("reading (paddle %s)" % device, len(self.numbers),
+                            detail="%d page(s)" % len(self.numbers))
         pages: dict[int, Page] = {}
         with ocrengines.card_turn("paddle", device, self.log):
             for some in llmbatch.split(self.numbers, _PADDLE_PAGES):
@@ -872,6 +897,7 @@ class _Scan:
                     raise llmclient.RunInterruptedError("the run was interrupted")
                 with tempfile.TemporaryDirectory(dir=self.folder) as folder:
                     pages.update(self._paddled(some, folder, device))
+                self.progress.advance(len(some))
         return pages
 
     def _paddled(self, numbers: Sequence[int], folder: str,

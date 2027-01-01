@@ -29,11 +29,13 @@ import os
 import re
 import sys
 import threading
+import time
 
-from medialib.lib import runcontext, runlog, statusline
+from medialib.lib import formatting, runcontext, runlog, statusline
 
-__all__ = ["Console", "LaneRow", "LastWord", "about", "active", "current",
-           "hide_active", "relay", "subject", "write"]
+__all__ = ["Console", "LaneRow", "LastWord", "PhaseRow", "Progress", "about",
+           "active", "current", "hide_active", "progress", "relay", "subject",
+           "tracking", "write"]
 
 
 # One lock per console directory in this process, with how deep the thread
@@ -457,3 +459,136 @@ class LaneRow:
                 else:
                     parts.append("%s %d" % (lane, self._done[lane]))
         return "  " + " · ".join(parts) if parts else None
+
+
+class Progress:
+    """Thread-safe phase and item progress for one unit of work.
+
+    The base class is a no-op so library modules can call :func:`progress`
+    unconditionally while commands attach a concrete tracker with
+    :func:`tracking`.
+    """
+
+    def phase(self, label: str, total: int = 0, *, detail: str = "") -> None:
+        """Announce a new phase ``label`` with an optional ``total`` count."""
+
+    def advance(self, by: int = 1) -> None:
+        """Record ``by`` completed items in the current phase."""
+
+    def update(self, done: int, total: int) -> None:
+        """Set the current phase's ``done`` and ``total`` counts directly."""
+
+
+_NOOP_PROGRESS = Progress()
+_PROGRESS = threading.local()
+
+
+def progress() -> Progress:
+    """The :class:`Progress` active on this thread, or a no-op."""
+    stack = getattr(_PROGRESS, "stack", None)
+    return stack[-1] if stack else _NOOP_PROGRESS
+
+
+@contextlib.contextmanager
+def tracking(reporter: Progress):
+    """Make ``reporter`` the active :class:`Progress` on this thread."""
+    stack = getattr(_PROGRESS, "stack", None)
+    if stack is None:
+        stack = _PROGRESS.stack = []
+    stack.append(reporter)
+    try:
+        yield reporter
+    finally:
+        for index in range(len(stack) - 1, -1, -1):
+            if stack[index] is reporter:
+                del stack[index]
+                break
+
+
+class _ActiveItem:
+    def __init__(self, number: int, name: str) -> None:
+        self.number = number
+        self.name = name
+        self.phase = ""
+        self.done = 0
+        self.total = 0
+
+
+class _ItemProgress(Progress):
+    def __init__(self, row: "PhaseRow", item: _ActiveItem) -> None:
+        self._row = row
+        self._item = item
+
+    def phase(self, label: str, total: int = 0, *, detail: str = "") -> None:
+        with self._row._guard:
+            self._item.phase = label
+            self._item.done = 0
+            self._item.total = total
+        runlog.log("%s: %s%s" % (
+            self._item.name, label, " (%s)" % detail if detail else ""))
+
+    def advance(self, by: int = 1) -> None:
+        with self._row._guard:
+            self._item.done += by
+
+    def update(self, done: int, total: int) -> None:
+        with self._row._guard:
+            self._item.done = done
+            self._item.total = total
+
+
+class PhaseRow:
+    """The row of a run whose items each move through phases, one or several
+    at once: ``  ocr 1/5: elapsed 02:30  [2] transcribing 8/20``.
+
+    Each item enters :meth:`item`, which announces its phases through
+    :func:`runlog.log` and keeps its current phase and count on the row.
+    """
+
+    def __init__(self, label: str, total: int) -> None:
+        self._label = label
+        self._total = total
+        self._started = int(time.time())
+        self._guard = threading.Lock()
+        self._next = 0
+        self._completed = 0
+        self._active: dict[int, _ActiveItem] = {}
+
+    @contextlib.contextmanager
+    def item(self, name: str):
+        """Track one item: yields its 1-based position in the run."""
+        with self._guard:
+            self._next += 1
+            number = self._next
+            active_item = _ActiveItem(number, name)
+            self._active[number] = active_item
+        try:
+            with tracking(_ItemProgress(self, active_item)):
+                yield number
+        finally:
+            with self._guard:
+                self._active.pop(number, None)
+                self._completed += 1
+
+    def render(self) -> str | None:
+        with self._guard:
+            if not self._active and self._completed == 0:
+                return None
+            completed = self._completed
+            active_items = [(one.number, one.phase, one.done, one.total)
+                            for one in self._active.values()]
+        elapsed = max(0, int(time.time()) - self._started)
+        parts = []
+        for number, phase, done, total in active_items:
+            if not phase:
+                continue
+            if total > 0:
+                parts.append("[%d] %s %d/%d" % (number, phase, done, total))
+            else:
+                parts.append("[%d] %s" % (number, phase))
+        tail = ("  " + "  ".join(parts)) if parts else ""
+        return "  %s %d/%d: elapsed %s%s" % (
+            self._label, completed, self._total,
+            formatting.fmt_clock(elapsed), tail)
+
+
