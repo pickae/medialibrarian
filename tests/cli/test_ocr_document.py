@@ -505,7 +505,7 @@ class TestLatex:
 
     def test_html_and_epub_are_written_when_asked(self, tmp_path, capsys):
         _touch(tmp_path / "in", "a/report.pdf")
-        assert ocr_document.main(["-A", "-f", "html,epub",
+        assert ocr_document.main(["-A", "-f", "html", "-f", "epub",
                                   str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         assert self.formats == ("html", "epub")
@@ -526,7 +526,8 @@ class TestLatex:
     def test_every_form_asked_for_must_be_there(self, tmp_path):
         _touch(tmp_path / "in", "report.pdf")
         _touch(tmp_path / "out", "report/index.html")
-        assert ocr_document.main(["-A", "-f", "html,epub", str(tmp_path / "in"),
+        assert ocr_document.main(["-A", "-f", "html", "-f", "epub",
+                                  str(tmp_path / "in"),
                                   str(tmp_path / "out")]) == 0
         # The epub was missing, so the document is made again - both forms.
         assert len(self.asked) == 1
@@ -668,7 +669,7 @@ class TestDjvu:
 
     def test_pdf_and_djvu_can_be_written_together(self, tmp_path, tools):
         _touch(tmp_path / "in", "report.pdf", "digital.pdf")
-        assert self._run(tmp_path, "-f", "pdf,djvu") == 0
+        assert self._run(tmp_path, "-f", "pdf", "-f", "djvu") == 0
         assert self._held(tmp_path) == {
             "report.pdf": "read x",
             "report.djvu": "as-djvu(read x)",
@@ -695,7 +696,7 @@ class TestDjvu:
             latexbuild.Engine("lualatex", "newcm"), ""))
         monkeypatch.setattr(llmroster, "require", lambda *_a: Model())
         _touch(tmp_path / "in", "report.pdf")
-        assert self._run(tmp_path, "-A", "-f", "djvu,epub") == 0
+        assert self._run(tmp_path, "-A", "-f", "djvu", "-f", "epub") == 0
         assert self._held(tmp_path) == {
             "report.djvu": "as-djvu(read x)",
             "report/report.epub": "x",

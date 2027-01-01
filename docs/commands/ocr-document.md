@@ -26,9 +26,9 @@ like. With `-O ads` it only takes the advertisement pages out of PDFs.
 | `a/box.zip` with several PDFs or DjVu files | `a/box/<name>.pdf` each |
 
 With `-f djvu` each `.pdf` on the right is `.djvu`, and with a recreated form
-(`-f tex`, `-f html` or `-f epub`) it is a folder of that name; a
-comma-separated mix such as `-f pdf,djvu` or `-f djvu,epub` writes all of
-them. Images lying in
+(`-f tex`, `-f html` or `-f epub`) it is a folder of that name; giving `-f`
+more than once writes every format named, e.g. `-f pdf -f djvu` or
+`-f djvu -f epub`. Images lying in
 `<input>` itself make one document with that folder's name. Pages are put in the
 order of their numbers, `page 2` before `page 10`. Where two documents would get
 the same name, the second is called `<name>-2`.
@@ -63,7 +63,8 @@ With `-f djvu` each finished document is encoded as a bundled DjVu with
   compression.
 - A PDF that already has its text is still converted to DjVu rather than copied
   as a PDF.
-- Combine with other forms as needed, e.g. `-f pdf,djvu` or `-A -f djvu,epub`.
+- Combine with other forms as needed, e.g. `-f pdf -f djvu` or
+  `-A -f djvu -f epub`.
 
 ### Your own bookmarks (`-P`)
 
@@ -290,9 +291,9 @@ what is in it is what `-f` names:
 | `tex` | `<name>/` with the LaTeX project below, and its typeset PDF |
 | `html` | `<name>/index.html`: the document as one HTML page, the formulas as MathML |
 | `epub` | `<name>/<name>.epub`: an EPUB 3 book, the formulas MathML natively |
-| any mix, comma-separated | all of them, beside each other |
+| given more than once | all of them, beside each other |
 
-    ocr-document -A -f tex,html,epub scans/ out/
+    ocr-document -A -f tex -f html -f epub scans/ out/
 
 A rerun skips a document only where every form asked for is there.
 

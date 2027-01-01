@@ -75,9 +75,9 @@ With -f tex each document gets a folder with its LaTeX project instead:
     <input>/a/report.pdf         ->   <outputDir>/a/report/main.tex
                                       <outputDir>/a/report/main.pdf
 With -f html or -f epub it gets a folder with an HTML page or an EPUB 3 book
-instead, the formulas as MathML and never pictures; any comma-separated mix
-of pdf, djvu, tex, html and epub writes all of them (e.g. -f djvu,epub or
--f tex,html,epub):
+instead, the formulas as MathML and never pictures; giving -f more than once
+writes every format named beside the others (e.g. -f djvu -f epub or
+-f tex -f html -f epub):
     <input>/a/report.pdf         ->   <outputDir>/a/report/index.html
                                       <outputDir>/a/report/report.epub
 
@@ -92,15 +92,16 @@ ONLY_PHASES = (ADS,)
 
 OPT_SPEC = """
 h |  | Print this help page.
-f | <formats> | What to write for each document, comma-separated: pdf (a
-                    searchable PDF, the default without -f), djvu (a
-                    searchable DjVu), tex (a recreated LaTeX project), html
-                    (a recreated page with the formulas as MathML, as
-                    arXiv's papers carry them) and epub (a recreated EPUB 3
-                    book with the formulas MathML natively). Recreating
-                    (tex, html, epub) puts text, formulas, tables, headings
-                    and references as source, figures cut out of the scan,
-                    and needs -A with a vision model that can read a page
+f | <format> | What to write for each document. May be given more than
+                    once, one format each: pdf (a searchable PDF, the
+                    default without -f), djvu (a searchable DjVu), tex (a
+                    recreated LaTeX project), html (a recreated page with
+                    the formulas as MathML, as arXiv's papers carry them)
+                    and epub (a recreated EPUB 3 book with the formulas
+                    MathML natively). Recreating (tex, html, epub) puts
+                    text, formulas, tables, headings and references as
+                    source, figures cut out of the scan, and needs -A
+                    with a vision model that can read a page
                     (docs/models.md) and a TeX.
 t |  | Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
@@ -109,7 +110,7 @@ m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     none is scaled up: a page's height in pixels (2960h or
                     2960) or width (2000w), a resolution (300dpi), or none
                     for no limit. The text is read at full resolution first.
-                    With -f tex/html/epub it is the figures that are limited.
+                    With a recreated form it is the figures that are limited.
                     Default: the documentMaxResolution setting, 300dpi as
                     shipped.
 c |  | Crop: hide the paper around the print, so that the pages of
@@ -127,23 +128,24 @@ P | <text> | With -A: your own instructions, e.g. "keep the price list
                     at the end, only chapters as bookmarks". For which pages
                     are ads: they can keep any page, and lose only what they
                     name as unwanted. For which headings of a scan become
-                    bookmarks, and on which level. With -f tex/html/epub: for
+                    bookmarks, and on which level. With a recreated form: for
                     how the LaTeX is written. Not used for reading the text,
                     describing pictures or redrawing with -t.
 {redo}
 """.format(redo=redo.option(REDO_PARTS))
 
-OPT_CHECKS = """
-m | resolution | maximum resolution
-"""
-
-# The setting -m overrides.
-MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
-
 # What -f may name: searchable scans (pdf, djvu) and recreated forms.
 _SCAN_FORMATS = ("pdf", "djvu")
 _RECREATE_FORMATS = ("tex", "html", "epub")
 _FORMATS = (*_SCAN_FORMATS, *_RECREATE_FORMATS)
+
+OPT_CHECKS = """
+f | enum:{} | format
+m | resolution | maximum resolution
+""".format("\\|".join(_FORMATS))
+
+# The setting -m overrides.
+MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 
 OPT_VARS = "f:formats t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
@@ -180,30 +182,12 @@ def spec(program: str) -> clioptions.Spec:
         options=OPT_SPEC,
         long=OPT_LONG,
         vars=OPT_VARS,
+        flags="repeat:f",
         checks=OPT_CHECKS,
         column=OPT_COLUMN,
         credits=CREDITS,
         tail="\n",
     ))
-
-
-def _chosen_formats(wanted: str) -> list[str]:
-    """What -f names, settled: its comma-separated words each one of
-    ``_FORMATS``, without repeats, in the order given. Nothing named is an
-    empty list."""
-    wanted = wanted.strip()
-    if not wanted:
-        return []
-    formats: list[str] = []
-    for word in wanted.split(","):
-        word = word.strip()
-        if word not in _FORMATS:
-            raise clioptions.UsageError(
-                'The -f format must be one of: %s (got "%s").'
-                % (", ".join(_FORMATS), word))
-        if word not in formats:
-            formats.append(word)
-    return formats
 
 
 def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int:
@@ -218,20 +202,8 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     tikz = "t" in result.given
     only_ads = "O" in result.given
     if tikz or "f" in result.given:
-        try:
-            chosen = _chosen_formats(result.values.get("formats") or "")
-        except clioptions.UsageError as error:
-            clioptions.refuse_usage(declaration, error.message)
-            return 1
-        if not chosen:
-            if "f" in result.given:
-                clioptions.refuse_usage(
-                    declaration, "The -f format must name at least one form: "
-                    "%s." % ", ".join(_FORMATS))
-                return 1
-            # -t on its own asks for the project it draws into.
-            chosen = ["tex"]
-        formats = tuple(chosen)
+        # -t on its own asks for the project it draws into.
+        formats = tuple(dict.fromkeys(result.values["formats"])) or ("tex",)
     else:
         formats = ("pdf",)
     wants_scan = any(one in _SCAN_FORMATS for one in formats)
