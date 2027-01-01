@@ -281,6 +281,7 @@ def test_run_batch_retires_failed_hw_rung_and_falls_back_to_cpu(monkeypatch):
 
 def test_decoded_batch_timeout_returns_empty_and_triggers_cpu_fallback(monkeypatch):
     import subprocess
+
     from medialib.lib import decodepool
 
     seen = []
