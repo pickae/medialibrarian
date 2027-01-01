@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from medialib.lib import (
+    console,
     imagemagick,
     latexbuild,
     latexsource,
@@ -138,13 +139,17 @@ def redraw(drawings: Sequence[tuple[str, str, str]], folder: str, scratch: str,
     """Redraw each of ``drawings`` - a name, the picture cut out at 300 dpi,
     the caption - as ``folder``/<name>.tex: the names of those that came out
     well enough. ``cores`` bounds the programs run at once."""
+    reporter = console.progress()
     models, why = llmroster.optional(llmroster.DOCUMENT_TIKZ, environ)
     for llm in models:
         try:
             with llm.serving(runlog.detail, announce=False) as served:
                 def one(drawing: tuple[str, str, str], served=served) -> str:
-                    return _drawn(served, *drawing, folder, scratch, cores,
-                                  tex, tally)
+                    try:
+                        return _drawn(served, *drawing, folder, scratch, cores,
+                                      tex, tally)
+                    finally:
+                        reporter.advance()
                 return set(filter(None, llmclient.at_once(
                     drawings, one, served.lanes() + 4)))
         except llmclient.RunInterruptedError:

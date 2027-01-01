@@ -39,6 +39,7 @@ from dataclasses import dataclass, field, replace
 from typing import NamedTuple, TypeVar
 
 from medialib.lib import (
+    console,
     enums,
     imagemagick,
     llmclient,
@@ -234,6 +235,7 @@ class _Preparing:
         self.edges: dict[int, tuple[float, ...]] = {}
         self.languages = pdfocr.languages_told(os.environ) \
             if "clean" in steps else ""
+        self.progress = console.progress()
 
     def done(self, numbers: Sequence[int]) -> Prepared:
         document = pdfobjects.Document(self.src)
@@ -246,18 +248,28 @@ class _Preparing:
                        else (page.crop[3] - page.crop[1])
                        / (page.crop[2] - page.crop[0])
                        for number, page in enumerate(document.pages, 1)}
+        if bare:
+            self.progress.phase("preparing scan", len(bare),
+                                detail="%d page(s)" % len(bare))
         looks = self._each(bare, self._look)
         dirty = {number: look for number, look in looks.items() if look.specks}
         if dirty:
+            self.progress.phase("cleaning specks", len(dirty),
+                                detail="%d page(s)" % len(dirty))
             document = self._cleaned(document, dirty)
         looks = _righted(looks)
         cuts = self._cuts(document, looks) if "split" in self.steps else {}
         if cuts:
+            self.progress.phase("splitting sheets",
+                                detail="%d sheet(s)" % len(cuts))
             looks = self._split(document, cuts, looks)
         self.facing = {number: look.facing or 0 for number, look in looks.items()}
-        turns = self._straightened({
-            number: look.lean for number, look in looks.items() if look.lean}
-            if "straighten" in self.steps else {})
+        leaning = ({number: look.lean for number, look in looks.items()
+                    if look.lean} if "straighten" in self.steps else {})
+        if leaning:
+            self.progress.phase("straightening", len(leaning),
+                                detail="%d page(s)" % len(leaning))
+        turns = self._straightened(leaning)
         return Prepared(self.dest if turns else self.src,
                         Report(turns, self.facing, tuple(sorted(cuts)),
                                sum(len(look.specks) for look in dirty.values()),
@@ -274,6 +286,7 @@ class _Preparing:
             if shown is None:
                 raise pdfobjects.PdfError("page %d could not be drawn" % number)
             scanclean.cover(document, number, look.specks, look.facing or 0, shown)
+            self.progress.advance()
             runlog.detail("  page %d: %d speck(s) removed"
                           % (number, len(look.specks)))
         folder = os.path.join(self.folder, "clean")
@@ -427,6 +440,7 @@ class _Preparing:
                 and self.src == self.original else ())
         finally:
             os.remove(path)
+            self.progress.advance()
 
     def _specks(self, path: str, facing: int) -> list[pagedirt.Mark]:
         if facing:

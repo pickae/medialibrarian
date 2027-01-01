@@ -1104,39 +1104,48 @@ class Run:
                  if facts.kind == Kind.SCAN]
         runlog.log("%d scanned PDF(s) without text" % len(scans))
         count = 0
-        for item, attachment, path in scans:
-            target = (attachment.filename
-                      or papers.file_name(item.title, item.creators, item.date)
-                      or "paper.pdf")
-            if not self.writing:
-                count += self.change(
-                    '"%s": OCR %s' % (item.title, target), lambda: None)
-                continue
-            with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
-                dest = os.path.join(folder, target)
-                scan, prepared = scanprep.prepare(
-                    path, folder,
-                    scanprep.steps_wanted(scanprep.PAPER_STEPS_VARIABLE),
-                    judge=aiscansheets.facing_pages)
-                engine = pdfocr.add_text_layer(scan, dest, title=item.title,
-                                               turned=prepared.turned,
-                                               slanted=prepared.straightened)
-                if not engine:
-                    runlog.log('  "%s": no text could be read' % item.title)
+        row = console.PhaseRow("ocr", len(scans))
+        con = console.Console()
+        if self.writing and scans:
+            con.show(row.render, travels=False)
+        try:
+            for item, attachment, path in scans:
+                target = (attachment.filename
+                          or papers.file_name(item.title, item.creators, item.date)
+                          or "paper.pdf")
+                if not self.writing:
+                    count += self.change(
+                        '"%s": OCR %s' % (item.title, target), lambda: None)
                     continue
-                if self.change(
-                        '"%s": OCR %s, read by %s%s' % (
-                            item.title, target, engine,
-                            ", %s" % prepared if str(prepared) else ""),
-                        partial(self.store.attach, item, dest, target)):
-                    count += 1
-                    if attachment.annotated:
-                        runlog.log("  the scan it replaces has annotations, "
-                                   "and is kept beside it")
-                    else:
-                        self.change(
-                            '"%s" goes to the trash' % attachment.filename,
-                            partial(self.store.trash, attachment))
+                with tempfile.TemporaryDirectory(dir=self.scratch) as folder:
+                    dest = os.path.join(folder, target)
+                    with row.item(item.title or target):
+                        scan, prepared = scanprep.prepare(
+                            path, folder,
+                            scanprep.steps_wanted(scanprep.PAPER_STEPS_VARIABLE),
+                            judge=aiscansheets.facing_pages)
+                        engine = pdfocr.add_text_layer(
+                            scan, dest, title=item.title,
+                            turned=prepared.turned,
+                            slanted=prepared.straightened)
+                    if not engine:
+                        runlog.log('  "%s": no text could be read' % item.title)
+                        continue
+                    if self.change(
+                            '"%s": OCR %s, read by %s%s' % (
+                                item.title, target, engine,
+                                ", %s" % prepared if str(prepared) else ""),
+                            partial(self.store.attach, item, dest, target)):
+                        count += 1
+                        if attachment.annotated:
+                            runlog.log("  the scan it replaces has annotations, "
+                                       "and is kept beside it")
+                        else:
+                            self.change(
+                                '"%s" goes to the trash' % attachment.filename,
+                                partial(self.store.trash, attachment))
+        finally:
+            con.hide()
         return count
 
     def retracted(self) -> int:

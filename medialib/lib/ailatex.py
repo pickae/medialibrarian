@@ -43,6 +43,7 @@ from typing import NamedTuple
 from medialib.lib import (
     aitikz,
     booklanguage,
+    console,
     headinglook,
     headings,
     imagemagick,
@@ -385,6 +386,7 @@ class _Work:
         self.lost: list[str] = []
         self.heads: list[tuple[str, ...]] = []
         self.plan: _Plan = _Plan()
+        self.progress = console.progress()
 
     @property
     def workers(self) -> int:
@@ -396,8 +398,20 @@ class _Work:
     def done(self, tikz: bool, environ, formats: Sequence[str] = ("tex",),
              web_name: str = "") -> Outcome:
         sample = self._sample_pages()
-        llmclient.at_once(sample, self._find, min(self.workers, max(1, len(sample))))
+        self.progress.phase("planning LaTeX", len(sample),
+                            detail="%d sample page(s) with %s"
+                            % (len(sample), self.llm.model))
+
+        def sample_find(page: _Page) -> None:
+            self._find(page)
+            self.progress.advance()
+
+        llmclient.at_once(sample, sample_find,
+                          min(self.workers, max(1, len(sample))))
         self.plan = self._plan_document(sample, formats)
+        self.progress.phase("transcribing", len(self.pages),
+                            detail="%d page(s) with %s"
+                            % (len(self.pages), self.llm.model))
         llmclient.at_once(self.pages, self._read, self.workers)
         unread = [page.number for page in self.pages if page.unread]
         if len(unread) == len(self.pages):
@@ -408,11 +422,16 @@ class _Work:
             page.source = latexsource.without_heads(page.source, heads)
         os.makedirs(os.path.join(self.folder, "figures"), exist_ok=True)
         figures = self._figures()
+        if figures:
+            self.progress.phase("cutting figures", len(figures),
+                                detail="%d figure(s)" % len(figures))
         boxes = llmclient.at_once(figures, self._cut_out, self.workers)
         drawings = [figure for figure, box in zip(figures, boxes, strict=True)
                     if box and figure.kind != "photo"] if tikz else []
         redrawn: set[str] = set()
         if drawings:
+            self.progress.phase("redrawing in TikZ", len(drawings),
+                                detail="%d drawing(s)" % len(drawings))
             redrawn = self._redrawn(drawings, environ)
         scanned = self._paper()
         scale = _PAGE_SIZES[scanned][0] / _PAGE_SIZES[_sheet(environ, scanned)][0]
@@ -543,6 +562,7 @@ class _Work:
             page.unread = True
             page.source = _as_paragraphs(page.lines)
         self._put_right(page)
+        self.progress.advance()
         runlog.detail("  %s: page %d transcribed" % (self.name, page.number))
 
     def _find(self, page: _Page) -> None:
@@ -727,6 +747,7 @@ class _Work:
                 if not _has_ink(picture, box):
                     self.log("  %s: the figure %s of page %d was not found"
                              % (self.name, figure.name, page.number))
+                    self.progress.advance()
                     return None
             dpi = self._cut_dpi(page)
             wide, high = (side / 72 * dpi / 1000
@@ -751,6 +772,7 @@ class _Work:
         if not os.path.isfile(dest):
             raise pdfocr.GaveUpError("a figure of page %d could not be cut out"
                                      % page.number)
+        self.progress.advance()
         return box
 
     def _cut_dpi(self, page: _Page) -> float:
@@ -837,9 +859,13 @@ class _Work:
         text = self._levelled(text)
         built = False
         if "tex" in formats:
+            self.progress.phase("typesetting LaTeX")
             built = self._project(text, shown, front, drawings, environ,
                                   scale)
         if "html" in formats or "epub" in formats:
+            forms = " and ".join(name for name, flag in (
+                ("HTML", "html"), ("EPUB", "epub")) if flag in formats)
+            self.progress.phase("writing " + forms)
             self._web(text, shown, front, environ, formats, web_name)
             if "tex" not in formats:
                 # Nothing was typeset; what was written is the document.

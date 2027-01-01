@@ -780,3 +780,33 @@ class TestDjvu:
         assert self._held(tmp_path) == {"clean.pdf": "x"}
         assert "1 DjVu document(s) are left out" in capsys.readouterr().err
 
+    def test_phases_and_positions_are_announced_on_the_cli(
+            self, tmp_path, tools, monkeypatch, capsys):
+        from medialib.lib import console
+
+        _touch(tmp_path / "in", "manual.djvu", "scans/1.jpg", "scans/2.jpg")
+        read = pdfocr.add_text_layer
+
+        def reading_with_phases(src, dest, **options):
+            console.progress().phase("reading (tesseract)", 2, detail="2 page(s)")
+            console.progress().advance(2)
+            console.progress().phase("writing PDF")
+            return read(src, dest, **options)
+
+        monkeypatch.setattr(pdfocr, "add_text_layer", reading_with_phases)
+        assert self._run(tmp_path, "-f", "djvu") == 0
+        err = capsys.readouterr().err
+        assert "[1/2] Reading:" in err and "[2/2] Reading:" in err
+        assert "manual: decoding DjVu" in err
+        assert "scans: binding images (2 page(s))" in err
+        assert "reading (tesseract) (2 page(s))" in err
+        assert "writing PDF" in err
+        assert "encoding DjVu" in err
+        assert "[1/2] Done:" in err and "[2/2] Done:" in err
+
+    def test_quiet_suppresses_phase_announcements(
+            self, tmp_path, tools, capsys):
+        _touch(tmp_path / "in", "manual.djvu")
+        assert self._run(tmp_path, "-q", "-f", "djvu") == 0
+        assert capsys.readouterr().err == ""
+

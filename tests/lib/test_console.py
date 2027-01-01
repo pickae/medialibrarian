@@ -432,3 +432,34 @@ def test_a_lane_that_never_started_is_left_off_the_row():
     row.total("remux")
     assert row.render() == "  opus 0/3 · remux 0"
 
+
+# --- the phase row --------------------------------------------------------------
+
+def test_phase_row_announces_phases_and_renders_active_progress(capsys):
+    row = console.PhaseRow("ocr", 2)
+    assert row.render() is None
+    with row.item("a/report") as first:
+        assert first == 1
+        console.progress().phase("transcribing", 10, detail="10 page(s)")
+        console.progress().advance(3)
+        rendered = row.render()
+        assert rendered is not None
+        assert "ocr 0/2: elapsed " in rendered
+        assert "[1] transcribing 3/10" in rendered
+        console.progress().update(8, 12)
+        assert "[1] transcribing 8/12" in (row.render() or "")
+        console.progress().phase("typesetting LaTeX")
+        assert "[1] typesetting LaTeX" in (row.render() or "")
+    assert "ocr 1/2: elapsed " in (row.render() or "")
+    err = capsys.readouterr().err
+    assert "a/report: transcribing (10 page(s))" in err
+    assert "a/report: typesetting LaTeX" in err
+
+
+def test_progress_outside_tracking_is_a_noop(capsys):
+    console.progress().phase("ignored", 5, detail="5 page(s)")
+    console.progress().advance(2)
+    console.progress().update(3, 5)
+    assert capsys.readouterr().err == ""
+
+

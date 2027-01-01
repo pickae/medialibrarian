@@ -23,6 +23,7 @@ what is missing.
 import os
 import shutil
 import sys
+import threading
 from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
@@ -34,6 +35,7 @@ from medialib.lib import (
     aiscansheets,
     archives,
     clioptions,
+    console,
     djvu,
     enums,
     imagemagick,
@@ -55,6 +57,7 @@ from medialib.lib import (
     safety,
     scancrop,
     scanprep,
+    statusline,
     tooldeps,
 )
 
@@ -527,14 +530,21 @@ def _run(program: str, input_dir: str, output_dir: str,
             return 1
         at_once = max(1, min(_AT_ONCE, llm.lanes() // _LANES_EACH))
     os.makedirs(output_dir, exist_ok=True)
+    statusline.init_status_line()
     safety.init_abort_flag()
     safety.trap_run_abort()
     ramscratch.init_ram_base()
     again.announce(redo.OUTPUT, [path for one in there
                                  for path in _made(output_dir, one, formats)])
+    row = console.PhaseRow("ocr", len(todo))
+    con = console.Console()
     run = _Run(output_dir, tikz, only_ads, limit, len(todo), again,
-              crop, formats)
-    llmclient.at_once(todo, run.one, at_once)
+              crop, formats, row=row)
+    con.show(row.render, travels=False)
+    try:
+        llmclient.at_once(todo, run.one, at_once)
+    finally:
+        con.hide()
     safety.exit_if_aborted()
     again.finish()
     return run.report()
@@ -546,7 +556,8 @@ class _Run:
     def __init__(self, output_dir: str, tikz: bool,
                  only_ads: bool, limit: resolutionlimit.Limit, total: int,
                  again: redo.Redo, crop: bool = False,
-                 formats: Sequence[str] = ("pdf",)) -> None:
+                 formats: Sequence[str] = ("pdf",),
+                 row: console.PhaseRow | None = None) -> None:
         self.output_dir = output_dir
         self.tikz = tikz
         self.only_ads = only_ads
@@ -562,36 +573,43 @@ class _Run:
         self.copied = 0
         self.failed: list[str] = []
         self.tally = modelmeter.Tally()
+        self.row = row or console.PhaseRow("ocr", total)
+        self._guard = threading.Lock()
 
     def one(self, document: Document) -> None:
         """Make one document; a failure is said and counted, and the run goes
         on."""
         if safety.abort_requested():
             return
-        runlog.say("Reading: %s\n" % document.target)
-        scratch, status = ramscratch.ram_scratch_dir("ocrDocument")
-        if status != 0 or not scratch:
-            self._fail(document, "no scratch directory could be made")
-            return
-        ramscratch.add_exit_cleanup([scratch])
-        try:
-            said = self._without_ads_alone(document, scratch) if self.only_ads \
-                else self._make(document, scratch)
-        except (djvu.DjvuError, imagepdf.ImageError, OSError) as error:
-            self._fail(document, str(error))
-        except llmclient.RunInterruptedError:
-            return
-        else:
-            if said:
-                self.done += 1
-                paths = _made(self.output_dir, document, self.formats)
-                self.again.done(redo.OUTPUT, paths[0], *paths[1:])
-                runlog.say("Done: %s (%s)\n" % (document.target, said))
-        finally:
-            ramscratch.release_exit_cleanup([scratch])
+        with self.row.item(document.target) as number:
+            runlog.say("[%d/%d] Reading: %s\n"
+                       % (number, self.total, document.target))
+            scratch, status = ramscratch.ram_scratch_dir("ocrDocument")
+            if status != 0 or not scratch:
+                self._fail(document, "no scratch directory could be made")
+                return
+            ramscratch.add_exit_cleanup([scratch])
+            try:
+                said = self._without_ads_alone(document, scratch) \
+                    if self.only_ads else self._make(document, scratch)
+            except (djvu.DjvuError, imagepdf.ImageError, OSError) as error:
+                self._fail(document, str(error))
+            except llmclient.RunInterruptedError:
+                return
+            else:
+                if said:
+                    with self._guard:
+                        self.done += 1
+                    paths = _made(self.output_dir, document, self.formats)
+                    self.again.done(redo.OUTPUT, paths[0], *paths[1:])
+                    runlog.say("[%d/%d] Done: %s (%s)\n"
+                               % (number, self.total, document.target, said))
+            finally:
+                ramscratch.release_exit_cleanup([scratch])
 
     def _fail(self, document: Document, why: str) -> None:
-        self.failed.append(document.target)
+        with self._guard:
+            self.failed.append(document.target)
         runlog.error("%s: %s" % (document.source, why), files=[document.source])
 
     def _make(self, document: Document, scratch: str) -> str:
@@ -684,6 +702,7 @@ class _Run:
         ready = made if engine or scaled else source
         djvu_out = ""
         if wants_djvu:
+            console.progress().phase("encoding DjVu")
             djvu_out = os.path.join(scratch, "made.djvu")
             djvu.from_pdf(ready, djvu_out, limit=self.limit)
             if safety.abort_requested():
@@ -767,6 +786,7 @@ class _Run:
         None where that does not unpack."""
         if not document.archived:
             return list(document.members)
+        console.progress().phase("unpacking archive")
         folder = os.path.join(scratch, "unpacked")
         os.mkdir(folder)
         # By the name of what it is: a .cbr is a zip often enough.
@@ -787,8 +807,11 @@ class _Run:
         bound = os.path.join(
             scratch, os.path.basename(document.target) + ".pdf")
         if _is_djvu(document):
+            console.progress().phase("decoding DjVu")
             djvu.to_pdf((members or [document.source])[0], bound)
             return bound, []
+        console.progress().phase("binding images",
+                                 detail="%d page(s)" % len(members))
         imagepdf.write(members, bound, scratch)
         return bound, list(map(os.path.basename, members))
 
