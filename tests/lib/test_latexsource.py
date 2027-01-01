@@ -233,3 +233,40 @@ def test_headings_change_their_level_and_nothing_else():
     assert latexsource.outline(text) == [("1 Mud", 1, True), ("Slow Tides", 2, False)]
     assert latexsource.relevelled(text, [1, 2]) == text
     assert latexsource.relevelled(text, [1, 1]) == text.replace("section", "chapter")
+
+
+@pytest.mark.pure
+def test_package_safety_detection_and_preamble():
+    # Unsafe and obsolete packages are rejected; safe modern packages pass.
+    assert not latexsource.safe_package("minted")
+    assert not latexsource.safe_package("pythontex")
+    assert not latexsource.safe_package("physics")
+    assert not latexsource.safe_package("subfigure")
+    assert latexsource.safe_package("mhchem")
+    assert latexsource.safe_package("siunitx")
+
+    # Programmatic detection picks up clear chemistry and SI unit signals.
+    chem_text = ("Reaction: H2SO4 + 2 NaOH -> Na2SO4 + 2 H2O at pH 7.4 "
+                 "with 25 mL and 1.2 kJ/mol at 300 K.")
+    detected = latexsource.detect_packages(chem_text)
+    assert "mhchem" in detected
+    assert "siunitx" in detected
+
+    # Preamble emits the requested domain packages cleanly.
+    head = latexsource.preamble(book=False, packages=("mhchem", "siunitx", "minted"))
+    assert r"\usepackage[version=4]{mhchem}" in head
+    assert r"\usepackage{siunitx}" in head
+    assert "minted" not in head
+
+
+@pytest.mark.pure
+def test_cleaned_preserves_lstlisting_comments_and_hashes():
+    src = ("Intro.\n\n"
+           "\\begin{lstlisting}[language=Python]\n"
+           "# a comment with 50% ratio\n"
+           "x = 1\n"
+           "\\end{lstlisting}\n")
+    out = latexsource.cleaned(src)
+    assert "# a comment with 50% ratio" in out
+    assert r"\#" not in out
+

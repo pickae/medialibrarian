@@ -88,11 +88,25 @@ without speakers.
 
 ## A TeX for `ocr-document`
 
-Only `ocr-document -l` needs one, and it takes whichever is there - also for
-the HTML page and the EPUB 3 book `-l html`/`-l epub` writes, whose formulas
-are MathML and need no TeX of their own: the TeX typesets every page once to
-check what the model wrote before anything is rendered. On Debian
-and Ubuntu:
+Only `ocr-document -l` needs one, and it climbs a fallback ladder of local
+installations — preferring the fullest local TeX Live / MacTeX installation
+(highest `kpsewhich` package coverage, such as `texlive-full`) over minimal
+installs or Tectonic — also for the HTML page and the EPUB 3 book
+`-l html`/`-l epub` writes, whose formulas are MathML and need no TeX of their
+own: the TeX typesets every page once to check what the model wrote before
+anything is rendered.
+
+**TeX Live full** is the recommended installation, because it includes
+`newcomputermodern` and domain packages (`mhchem`, `siunitx`, `listings`,
+`tcolorbox`, `chemfig`, `circuitikz`, `tikz-cd`, `linguex`, etc.) that the AI
+can select when a document needs them. On Debian and Ubuntu:
+
+```bash
+sudo apt install texlive-full
+```
+
+If disk space is tight, a smaller Debian/Ubuntu set still covers most
+documents:
 
 ```bash
 sudo apt install texlive-luatex texlive-latex-extra texlive-pictures texlive-science texlive-fonts-extra texlive-lang-european texlive-lang-french texlive-lang-german
@@ -100,10 +114,11 @@ sudo apt install texlive-luatex texlive-latex-extra texlive-pictures texlive-sci
 
 `texlive-lang-*` is needed for the languages of your documents; without one,
 its text is hyphenated as English. `texlive-fonts-extra` brings New Computer
-Modern and is large; without it the document is set in Latin Modern. A whole
-TeX Live, MacTeX, MiKTeX or TinyTeX does as well, and so does
-[Tectonic](https://tectonic-typesetting.github.io), a single program that
-downloads the packages it needs.
+Modern and is large; without it the document is set in Latin Modern. MacTeX,
+MiKTeX, TinyTeX, or [Tectonic](https://tectonic-typesetting.github.io) (a
+single program that downloads the packages it needs) work as fallbacks. Set
+`latexOverride` to pin one engine binary or `latexLadder` to customise the
+searched directories ([settings](settings.md)).
 
 ## Keeping them up to date
 

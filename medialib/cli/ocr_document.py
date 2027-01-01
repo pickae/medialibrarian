@@ -474,7 +474,7 @@ def _run(program: str, input_dir: str, output_dir: str,
     if wants_recreate:
         tex, why = latexbuild.engine(tikz)
         if tex is None:
-            if not tooldeps.require_tools(
+            if os.environ.get(latexbuild.OVERRIDE_VARIABLE) or not tooldeps.require_tools(
                     "recreating documents in LaTeX (-l)",
                     ["|".join(latexbuild.ENGINES)]):
                 safety.refuse(
@@ -485,7 +485,7 @@ def _run(program: str, input_dir: str, output_dir: str,
         llm = llmroster.require(program, llmroster.DOCUMENT_LATEX)
         if llm is None:
             return 1
-        runlog.detail("typeset with %s" % tex.program)
+        runlog.detail("typeset with %s" % tex.executable)
         at_once = max(1, min(_AT_ONCE, llm.lanes() // _LANES_EACH))
     elif only_ads:
         llm = llmroster.require(program, llmroster.DOCUMENT_ADS)

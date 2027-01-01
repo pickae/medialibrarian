@@ -51,10 +51,13 @@ _DISPLAYS = frozenset(("equation", "align", "gather", "multline",
 _TABLE_ENVS = frozenset(("tabular", "tabularx", "longtable", "array"))
 # Environments worn as the document wears them: the tag and its class.
 _PROSE_WRAPS = {"quote": "blockquote.", "quotation": "blockquote.",
-               "verse": "blockquote.", "center": "div.center",
+               "verse": "blockquote.", "displayquote": "blockquote.",
+               "center": "div.center",
                "flushright": "div.flush-right", "flushleft": "div.flush-left",
                "abstract": "section.abstract", "verbatim": "pre.verbatim",
                "alltt": "pre.verbatim", "minipage": "div.minipage",
+               "threeparttable": "div.threeparttable",
+               "tablenotes": "div.tablenotes",
                "sidewaysfigure": "div.float-side",
                "sidewaystable": "div.float-side",
                "wrapfigure": "div.float-wrap", "wraptable": "div.float-wrap"}
@@ -174,9 +177,11 @@ _DROP = {
     "vspace": 1, "vspace*": 1, "hspace": 1, "hspace*": 1, "hskip": 1,
     "vskip": 1, "addvspace": 1, "color": 1, "pagecolor": 1,
     "hyphenation": 1, "linepenalty": 1, "clubpenalty": 1,
-    "widowpenalty": 1, "displaywidowpenalty": 1, "thispagestyle": 1,
-    "pagestyle": 1, "markright": 1, "enlargethispage": 1, "urlstyle": 1,
-    "hypersetup": 1, "textcolor": 1, "captionsetup": 1, "fontsize": 2,
+    "widowpenalty": 1, "displaywidowpenalty": 1, "thispagestyle": 1, "pagestyle": 1, "markright": 1,
+    "enlargethispage": 1, "urlstyle": 1, "hypersetup": 1,
+    "captionsetup": 1, "fontsize": 2, "lstset": 1, "sisetup": 1,
+    "tcbset": 1, "endfirsthead": 0, "endhead": 0, "endfoot": 0,
+    "endlastfoot": 0,
     "raisebox": 2, "setlength": 2, "addtocounter": 2, "setcounter": 2,
     "renewcommand": 2, "newcommand": 2, "providecommand": 2,
     "colorlet": 2, "markboth": 2, "definecolor": 3, "oldstylenums": 1,
@@ -294,6 +299,13 @@ blockquote{margin:0.8em 1.5em;font-style:italic}
 blockquote math{font-style:normal}
 div.center{text-align:center}
 pre.verbatim{font-family:monospace;white-space:pre-wrap;margin:0.8em 0;font-size:0.9em}
+pre.code,pre.algorithm{font-family:monospace;white-space:pre-wrap;margin:0.8em 0;font-size:0.88em;
+padding:0.6em 0.8em;border:1px solid #bbb;overflow-x:auto}
+aside.callout{margin:1em 0;padding:0.7em 1em;border-left:3px solid #666;
+background:rgba(127,127,127,0.08)}
+aside.callout p.callout-h{margin:0 0 0.4em}
+div.tablenotes{font-size:0.88em;margin:0.3em auto 1em}
+mark{background:rgba(255,213,79,0.35);color:inherit;padding:0 0.1em}
 ol.bibl{margin:0.6em 0;padding-left:0;list-style:none}
 ol.bibl li{margin:0.35em 0;padding-left:2.2em;text-indent:-2.2em}
 section.footnotes{margin-top:2.5em;border-top:1px solid #999;padding-top:0.6em;font-size:0.85em}
@@ -642,12 +654,38 @@ class _Book:
             return '<div class="disp">%s</div>' % said
         if base in ("figure", "table"):
             return self._float(base, body, file)
+        if base == "algorithm":
+            return self._float("figure", body, file)
+        if base == "lstlisting":
+            code = body
+            opt = re.match(r"\s*\[([^\]]*)\]\s*", code)
+            if opt:
+                code = code[opt.end():]
+            return '<pre class="code"><code>%s</code></pre>' % _escape(
+                code.strip("\n"))
+        if base in ("algorithmic", "algorithm2e"):
+            return '<pre class="algorithm">%s</pre>' % self._algorithmic(
+                body, file, depth + 1)
+        if base == "tcolorbox":
+            inner = body
+            head = ""
+            opt = re.match(r"\s*\[([^\]]*)\]", inner)
+            if opt:
+                inner = inner[opt.end():]
+                m = re.search(r"title\s*=\s*(?:\{([^}]*)\}|([^,\]]+))", opt[1])
+                if m:
+                    title = (m[1] if m[1] is not None else m[2]).strip()
+                    if title:
+                        head = '<p class="callout-h"><strong>%s</strong></p>' \
+                            % self._inline(title, file, depth + 1)
+            return '<aside class="callout">%s%s</aside>' % (
+                head, self._flow_body(inner, file, depth + 1))
         if base in ("itemize", "enumerate", "description"):
             return self._list(base, body, file, depth)
         if base == "thebibliography":
             return self._bibliography(body, file)
         if base in _TABLE_ENVS:
-            return self._tabular(body, file)
+            return self._tabular(body, file, kind=base)
         if base in _PROSE_WRAPS:
             wear = _PROSE_WRAPS[base]
             tag, _, clazz = wear.partition(".")
@@ -821,14 +859,66 @@ class _Book:
         out.append("</ol>")
         return "".join(out)
 
-    def _tabular(self, body: str, file: str) -> str:
+    def _algorithmic(self, body: str, file: str, depth: int) -> str:
+        """Tone down an ``algpseudocode`` / ``algorithm2e`` body into clean
+        indented HTML pseudocode."""
+        lines: list[str] = []
+        indent = 0
+        for raw in body.splitlines():
+            line = raw.strip()
+            if not line or re.fullmatch(r"\[[^\]]*\]", line):
+                continue
+            if (m := re.match(
+                    r"\\End(If|For|While|Function|Procedure|Loop)\b", line)):
+                indent = max(0, indent - 1)
+                tag = m[1].lower()
+                lines.append("  " * indent + "<strong>end %s</strong>" % tag)
+                continue
+            if re.match(r"\\(?:Else|ElsIf)\b", line):
+                indent = max(0, indent - 1)
+            prefix = "  " * indent
+            if (m := re.match(r"\\(Require|Ensure)\b\s*(.*)", line)):
+                lines.append("%s<strong>%s:</strong> %s" % (
+                    prefix, m[1], self._inline(m[2], file, depth)))
+            elif (m := re.match(r"\\State\b\s*(.*)", line)):
+                lines.append("%s%s" % (prefix, self._inline(m[1], file, depth)))
+            elif (m := re.match(r"\\Return\b\s*(.*)", line)):
+                lines.append("%s<strong>return</strong> %s" % (
+                    prefix, self._inline(m[1], file, depth)))
+            elif (m := re.match(r"\\(If|ElsIf|While|For|ForAll)\b\s*\{(.*)\}\s*$",
+                                line)):
+                kw = {"If": "if", "ElsIf": "else if", "While": "while",
+                      "For": "for", "ForAll": "for all"}[m[1]]
+                lines.append("%s<strong>%s</strong> %s" % (
+                    prefix, kw, self._inline(m[2], file, depth)))
+                indent += 1
+            elif re.match(r"\\Else\b", line):
+                lines.append("%s<strong>else</strong>" % prefix)
+                indent += 1
+            elif (m := re.match(
+                    r"\\(Function|Procedure)\b\s*\{([^}]*)\}\s*\{([^}]*)\}",
+                    line)):
+                lines.append("%s<strong>%s</strong> %s(%s)" % (
+                    prefix, m[1].lower(), _escape(m[2]),
+                    self._inline(m[3], file, depth)))
+                indent += 1
+            else:
+                lines.append("%s%s" % (prefix, self._inline(line, file, depth)))
+        return "\n".join(lines)
+
+    def _tabular(self, body: str, file: str, kind: str = "tabular") -> str:
         """A table as HTML: the rules booktabs prints as borders, a span as
         a span, and its cells read as prose."""
+        if kind == "tabularx":
+            width = re.match(r"\s*\{[^{}]*\}", body)
+            if width:
+                body = body[width.end():]
         specs = ["center"]
         said = re.match(r"\s*\{([^{}]*)\}", body)
         if said:
             specs = mathtexml.column_alignments(said[1]) or ["center"]
             body = body[said.end():]
+        body = re.sub(r"\\end(?:firsthead|head|foot|lastfoot)\b", "", body)
         rows = mathtexml.split_rows(body)
         widest = max((len(row) for row in rows), default=0) or 1
         events: list[dict[str, Any]] = [
@@ -1018,6 +1108,93 @@ class _Book:
                 return mathtexml.convert(inner,
                                          unknown=self.unknown_math.add), \
                     after
+        if name in ("ce", "pu"):
+            inner, after = _group(text, end)
+            if after > end:
+                return '<span class="chem">%s</span>' % (
+                    mathtexml.mhchem_html(inner)), after
+        if name in ("qty", "SI"):
+            _, cursor = _upto(text, end, "[", "]")
+            val, cursor = _group(text, cursor)
+            unit, cursor = _group(text, cursor)
+            return mathtexml.si_qty_html(val, unit), cursor
+        if name == "num":
+            _, cursor = _upto(text, end, "[", "]")
+            val, cursor = _group(text, cursor)
+            return mathtexml.si_num_html(val), cursor
+        if name in ("unit", "si"):
+            _, cursor = _upto(text, end, "[", "]")
+            unit, cursor = _group(text, cursor)
+            return mathtexml.si_unit_html(unit), cursor
+        if name == "ang":
+            _, cursor = _upto(text, end, "[", "]")
+            val, cursor = _group(text, cursor)
+            marks = ("°", "′", "″")
+            said = "".join(
+                _escape(p.strip().replace("-", "−")) + m
+                for p, m in zip(val.split(";"), marks, strict=False)
+                if p.strip())
+            return said, cursor
+        if name in ("qtyrange", "SIrange"):
+            _, cursor = _upto(text, end, "[", "]")
+            low, cursor = _group(text, cursor)
+            high, cursor = _group(text, cursor)
+            unit, cursor = _group(text, cursor)
+            return "%s–%s&#8239;%s" % (
+                mathtexml.si_num_html(low), mathtexml.si_num_html(high),
+                mathtexml.si_unit_html(unit)), cursor
+        if name == "numrange":
+            _, cursor = _upto(text, end, "[", "]")
+            low, cursor = _group(text, cursor)
+            high, cursor = _group(text, cursor)
+            return "%s–%s" % (
+                mathtexml.si_num_html(low), mathtexml.si_num_html(high)), cursor
+        if name == "enquote":
+            cursor = end
+            single = text[cursor:cursor + 1] == "*"
+            if single:
+                cursor += 1
+            inner, after = _group(text, cursor)
+            if after > cursor:
+                o, c = ("‘", "’") if single else ("“", "”")
+                return "%s%s%s" % (
+                    o, self._inline(inner, file, depth + 1), c), after
+        if name == "lstinline":
+            _, cursor = _upto(text, end, "[", "]")
+            while cursor < len(text) and text[cursor] in " \t":
+                cursor += 1
+            if cursor < len(text):
+                if text[cursor] == "{":
+                    inner, after = _group(text, cursor)
+                    return "<code>%s</code>" % _escape(inner), after
+                delim = text[cursor]
+                stop_at = text.find(delim, cursor + 1)
+                if stop_at != -1:
+                    return "<code>%s</code>" % _escape(
+                        text[cursor + 1:stop_at]), stop_at + 1
+        if name == "textcolor":
+            # Tone down hardcoded print colors so dark-mode and e-ink EPUB
+            # readers stay readable.
+            _, cursor = _upto(text, end, "[", "]")
+            _, cursor = _group(text, cursor)
+            inner, cursor = _group(text, cursor)
+            return self._inline(inner, file, depth + 1), cursor
+        if name == "colorbox":
+            _, cursor = _upto(text, end, "[", "]")
+            _, cursor = _group(text, cursor)
+            inner, cursor = _group(text, cursor)
+            return '<span class="fbox">%s</span>' % (
+                self._inline(inner, file, depth + 1)), cursor
+        if name == "hl":
+            inner, after = _group(text, end)
+            if after > end:
+                return "<mark>%s</mark>" % (
+                    self._inline(inner, file, depth + 1)), after
+        if name == "tnote":
+            inner, after = _group(text, end)
+            if after > end:
+                return "<sup>%s</sup>" % (
+                    self._inline(inner, file, depth + 1)), after
         if name in _EMPHASIS:
             inner, after = _group(text, end)
             wear = _EMPHASIS[name]

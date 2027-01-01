@@ -455,3 +455,48 @@ def test_words_of_a_repair_are_kept():
     assert ailatex._keeps("The mud settles slowly.", r"The \emph{mud} settles slowly.")
     assert not ailatex._keeps("The mud settles slowly in the bay.", "The bay.")
     assert latexsource.plain_words("a") == []
+
+
+@pytest.mark.pure
+def test_plan_parsing_extracts_json():
+    raw = ('```json\n{"domain": "chemistry", '
+           '"packages": ["mhchem", "minted", "physics", "siunitx"], '
+           '"guidance": "Use \\\\ce{} for formulas and \\\\qty{} for units."}\n```')
+    domain, pkgs, guidance = ailatex._parse_plan(raw)
+    assert domain == "chemistry"
+    assert pkgs == ["mhchem", "minted", "physics", "siunitx"]
+    assert "\\ce{}" in guidance
+
+
+@pytest.mark.fs
+def test_plan_document_filters_unsafe_missing_and_web_only(monkeypatch, tmp_path):
+    work = object.__new__(ailatex._Work)
+    work.tex = latexbuild.Engine("lualatex", "newcm", "/usr/bin/lualatex")
+    work.title = "Chemistry Lab"
+    work.name = "chem"
+    work.book = False
+    work.drawings = False
+    work.language = "en"
+    work.font_size = 10
+    work.paper = "a4"
+    work.wide_px = 1000
+    work.work_dir = str(tmp_path)
+
+    monkeypatch.setattr(latexbuild, "installed_packages",
+                        lambda _tex, pkgs: set(pkgs) - {"braket"})
+    monkeypatch.setattr(latexbuild, "has_package",
+                        lambda _tex, pkg: pkg != "braket")
+    monkeypatch.setattr(latexbuild, "_try", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        work, "_ask",
+        lambda *_a, **_kw: '{"domain": "chemistry", '
+        '"packages": ["mhchem", "chemfig", "minted", "braket", "siunitx"], '
+        '"guidance": "Use \\\\ce{} for chemical formulas."}')
+
+    sample = [ailatex._Page(1, "", "", 1000, 1400, [])]
+    plan = work._plan_document(sample, ("html", "epub"))
+    # minted is unsafe, chemfig is print-only in web-only mode, braket is missing.
+    assert plan.domain == "chemistry"
+    assert plan.packages == ("mhchem", "siunitx")
+    assert plan.web_formats is True
+

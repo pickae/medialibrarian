@@ -64,24 +64,29 @@ class TestLadder:
 
     def test_the_first_that_works(self, there):
         there.update(lualatex=("newcm", "opentype"), pdflatex=("type1",))
-        assert latexbuild.engine(environ={})[0] == ("lualatex", "newcm")
+        found = latexbuild.engine(environ={})[0]
+        assert (found.program, found.fonts) == ("lualatex", "newcm")
 
     def test_other_fonts_before_another_engine(self, there):
         there.update(lualatex=("opentype",), xelatex=("newcm",))
-        assert latexbuild.engine(environ={})[0] == ("lualatex", "opentype")
+        found = latexbuild.engine(environ={})[0]
+        assert (found.program, found.fonts) == ("lualatex", "opentype")
 
     def test_one_without_its_packages_gives_way(self, there):
         there.update(lualatex=(), tectonic=("newcm",), pdflatex=("type1",))
-        assert latexbuild.engine(environ={})[0] == ("tectonic", "newcm")
+        found = latexbuild.engine(environ={})[0]
+        assert (found.program, found.fonts) == ("tectonic", "newcm")
 
     def test_pdflatex_is_last_and_has_its_own_fonts(self, there):
         there.update(lualatex=(), pdflatex=("type1",))
-        assert latexbuild.engine(environ={})[0] == ("pdflatex", "type1")
+        found = latexbuild.engine(environ={})[0]
+        assert (found.program, found.fonts) == ("pdflatex", "type1")
 
     def test_the_setting_s_order(self, there):
         there.update(lualatex=("newcm",), xelatex=("newcm",), pdflatex=("type1",))
         told = {"latexEngines": "pdflatex, XeLaTeX, tex"}
-        assert latexbuild.engine(environ=told)[0] == ("pdflatex", "type1")
+        found = latexbuild.engine(environ=told)[0]
+        assert (found.program, found.fonts) == ("pdflatex", "type1")
 
     def test_none_says_why(self, there):
         assert latexbuild.engine(environ={})[0] is None
@@ -94,6 +99,45 @@ class TestLadder:
         for _again in range(3):
             latexbuild.engine(environ={})
         assert len(self.tried) == 1
+
+    def test_fuller_local_installation_outranks_minimal(self, monkeypatch,
+                                                        tmp_path):
+        minimal = tmp_path / "minimal" / "lualatex"
+        full = tmp_path / "texlive2025" / "lualatex"
+        for path in (minimal, full):
+            path.parent.mkdir(parents=True)
+            path.write_text("#!/bin/sh\n", encoding="utf-8")
+
+        monkeypatch.setattr(latexbuild.toolladder, "candidates",
+                            lambda name, _path, _rungs: [str(minimal), str(full)]
+                            if name == "lualatex" else [])
+        monkeypatch.setattr(latexbuild, "_completeness",
+                            lambda path: (1, 12) if "texlive2025" in path else (0, 1))
+        monkeypatch.setattr(latexbuild, "typeset",
+                            lambda found, *_args: None)
+        monkeypatch.setattr(latexbuild, "_tried", {})
+        found, _why = latexbuild.engine(environ={})
+        assert found is not None
+        assert found.binary == str(full)
+        assert found.program == "lualatex"
+
+    def test_override_pins_binary_or_refuses(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(latexbuild, "_tried", {})
+        found, why = latexbuild.engine(
+            environ={"latexOverride": str(tmp_path / "missing-lualatex")})
+        assert found is None and "latexOverride" in why
+
+        pinned = tmp_path / "xelatex"
+        pinned.write_text("#!/bin/sh\n", encoding="utf-8")
+        monkeypatch.setattr(latexbuild.toolladder, "executable",
+                            lambda path: path == str(pinned))
+        monkeypatch.setattr(latexbuild, "typeset",
+                            lambda found, *_args: None)
+        monkeypatch.setattr(latexbuild, "_tried", {})
+        found, _why = latexbuild.engine(environ={"latexOverride": str(pinned)})
+        assert found is not None
+        assert found.program == "xelatex"
+        assert found.binary == str(pinned)
 
 
 _HERE = [name for name in latexbuild.ENGINES if shutil.which(name)]
