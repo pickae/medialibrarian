@@ -94,17 +94,19 @@ OPT_SPEC = """
 h |  | Print this help page.
 f | <formats> | What to write for each document, comma-separated: pdf (a
                     searchable PDF, the default without -f), djvu (a
-                    searchable DjVu), tex (a recreated LaTeX project), html
-                    (a recreated page with the formulas as MathML, as
-                    arXiv's papers carry them) and epub (a recreated EPUB 3
-                    book with the formulas MathML natively). Recreating
-                    (tex, html, epub) puts text, formulas, tables, headings
-                    and references as source, figures cut out of the scan,
-                    and needs -A with a vision model that can read a page
-                    (docs/models.md) and a TeX.
+                    searchable DjVu), tex or latex (a recreated LaTeX
+                    project), html (a recreated page with the formulas as
+                    MathML, as arXiv's papers carry them) and epub (a
+                    recreated EPUB 3 book with the formulas MathML
+                    natively). Recreating (tex, html, epub) puts text,
+                    formulas, tables, headings and references as source,
+                    figures cut out of the scan, and needs -A with a
+                    vision model that can read a page (docs/models.md)
+                    and a TeX.
 t |  | Redraw the drawings and plots in TikZ as well, where the
                     result matches the scan; the rest stay pictures.
-                    Needs tex among what -f names; with no -f it asks for tex.
+                    Needs tex or latex among what -f names; with no -f it
+                    asks for tex.
 m | <maxRes> | The largest a scan is kept; larger ones are scaled down,
                     none is scaled up: a page's height in pixels (2960h or
                     2960) or width (2000w), a resolution (300dpi), or none
@@ -144,6 +146,10 @@ MAX_RESOLUTION_VARIABLE = "documentMaxResolution"
 _SCAN_FORMATS = ("pdf", "djvu")
 _RECREATE_FORMATS = ("tex", "html", "epub")
 _FORMATS = (*_SCAN_FORMATS, *_RECREATE_FORMATS)
+# Another word for the LaTeX project, settled to "tex" where a value is read.
+_FORMAT_ALIASES = {"latex": "tex"}
+# How a refusal names the accepted words, the alias beside its own.
+_FORMAT_WORDS = "pdf, djvu, tex/latex, html, epub"
 
 OPT_VARS = "f:formats t:tikz c:crop m:maxRes O:onlyPhases P:instructions R:redo"
 OPT_COLUMN = 20
@@ -189,18 +195,19 @@ def spec(program: str) -> clioptions.Spec:
 
 def _chosen_formats(wanted: str) -> list[str]:
     """What -f names, settled: its comma-separated words each one of
-    ``_FORMATS``, without repeats, in the order given. Nothing named is an
-    empty list."""
+    ``_FORMATS`` - ``latex`` being another name for ``tex`` - without
+    repeats, in the order given. Nothing named is an empty list."""
     wanted = wanted.strip()
     if not wanted:
         return []
     formats: list[str] = []
     for word in wanted.split(","):
-        word = word.strip()
+        typed = word.strip()
+        word = _FORMAT_ALIASES.get(typed, typed)
         if word not in _FORMATS:
             raise clioptions.UsageError(
-                'The -f format must be one of: %s (got "%s").'
-                % (", ".join(_FORMATS), word))
+                'The -f format(s) must be among: %s (got "%s").'
+                % (_FORMAT_WORDS, typed))
         if word not in formats:
             formats.append(word)
     return formats
@@ -226,8 +233,8 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
         if not chosen:
             if "f" in result.given:
                 clioptions.refuse_usage(
-                    declaration, "The -f format must name at least one form: "
-                    "%s." % ", ".join(_FORMATS))
+                    declaration, "The -f format(s) must name at least one "
+                    "form: %s." % _FORMAT_WORDS)
                 return 1
             # -t on its own asks for the project it draws into.
             chosen = ["tex"]
@@ -254,7 +261,7 @@ def main(argv: list, program: str = "ocr-document", script_dir: str = "") -> int
     if tikz and "tex" not in formats:
         clioptions.refuse_usage(
             declaration, "-t redraws the drawings into the LaTeX project,\n"
-            "which -f %s does not ask for. Name tex, or drop -t."
+            "which -f %s does not ask for. Name tex or latex, or drop -t."
             % ", ".join(formats))
         return 1
     input_dir, output_dir = paths

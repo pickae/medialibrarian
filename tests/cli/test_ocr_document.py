@@ -532,13 +532,29 @@ class TestLatex:
         assert len(self.asked) == 1
         assert self.formats == ("html", "epub")
 
+    def test_latex_is_another_name_for_tex(self, tmp_path):
+        _touch(tmp_path / "in", "report.pdf")
+        assert ocr_document.main(["-A", "-f", "latex", str(tmp_path / "in"),
+                                  str(tmp_path / "out")]) == 0
+        assert self.asked == [("report.pdf", False)]
+        assert self.formats == ("tex",)
+        assert (tmp_path / "out" / "report" / "main.tex").is_file()
+
+    def test_the_two_names_together_are_one_format(self, tmp_path):
+        _touch(tmp_path / "in", "report.pdf")
+        assert ocr_document.main(["-A", "-f", "tex,latex", str(tmp_path / "in"),
+                                  str(tmp_path / "out")]) == 0
+        # One project, not two: the pair settles to a single format.
+        assert len(self.asked) == 1
+        assert self.formats == ("tex",)
+
     def test_tikz_needs_the_project_it_draws_into(self, tmp_path, capsys):
         _touch(tmp_path / "in", "report.pdf")
         done = ocr_document.main(["-A", "-t", "-f", "html",
                                   str(tmp_path / "in"),
                                   str(tmp_path / "out")])
         assert done == 1
-        assert "Name tex, or drop -t" in capsys.readouterr().err
+        assert "Name tex or latex, or drop -t" in capsys.readouterr().err
         assert not (tmp_path / "out").exists()
 
     def test_a_word_f_does_not_know_is_named(self, tmp_path, capsys):
@@ -547,7 +563,7 @@ class TestLatex:
                                   str(tmp_path / "out")])
         assert done == 1
         said = capsys.readouterr().err
-        assert "must be one of: pdf, djvu, tex, html, epub" in said
+        assert "must be among: pdf, djvu, tex/latex, html, epub" in said
         assert '(got "book")' in said
         assert not (tmp_path / "out").exists()
 
@@ -742,7 +758,7 @@ class TestDjvu:
         assert cropped == [True]
 
     @pytest.mark.parametrize("options,why", [
-        (["-A", "-t", "-f", "djvu"], "Name tex, or drop -t"),
+        (["-A", "-t", "-f", "djvu"], "Name tex or latex, or drop -t"),
         (["-A", "-O", "ads", "-f", "djvu"], "and -f does"),
     ])
     def test_invalid_format_combinations_are_refused(
